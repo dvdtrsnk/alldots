@@ -20,6 +20,8 @@ final class SignedInModels: ScreenModelFactory {
     /// The days the calendar's and the diary's models were made for, in order.
     private(set) var calendarDays: [String] = []
     private(set) var journalDays: [String] = []
+    /// The tokens the "Set a new password" models were made for, in order.
+    private(set) var passwordResetTokens: [String] = []
     /// When set, the scene's wake guard is this scripted model, so that a test decides when a mission rings.
     var scriptedWakeGuard: ScriptedWakeGuardScreenModel?
 
@@ -37,6 +39,11 @@ final class SignedInModels: ScreenModelFactory {
     func makeSyncStatus() -> any SyncStatusScreenModel { real.makeSyncStatus() }
 
     func makeLogin() -> any LoginScreenModel { real.makeLogin() }
+
+    func makePasswordReset(serverUrl: String, token: String) -> any PasswordResetScreenModel {
+        passwordResetTokens.append(token)
+        return real.makePasswordReset(serverUrl: serverUrl, token: token)
+    }
 
     func makeOverview() -> any OverviewScreenModel { real.makeOverview() }
 

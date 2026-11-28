@@ -74,8 +74,9 @@ same shared ViewModels, so the two apps are expected to behave alike
   NavigatorUI stack, which remembers what it pushed to tell the stack's top),
   the routers `AppHomeRouter` and
   `AppSettingsRouter`, the Info.plist keys in `Project.swift`, and the macOS
-  App Sandbox entitlements (`Entitlements/Alldots.entitlements`, applied only
-  for `sdk=macosx*`). A pre-compile phase runs
+  App Sandbox entitlements (`Entitlements/Alldots.entitlements` in Debug and
+  `Entitlements/Alldots-Release.entitlements`, the same plus Associated
+  Domains, in Release, applied only for `sdk=macosx*`). A pre-compile phase runs
   `mobile/scripts/kmp-framework --embed`.
 - `docs/auth-bridge.md` — the native-session bridge contract of issue #141,
   which no code implements yet.
