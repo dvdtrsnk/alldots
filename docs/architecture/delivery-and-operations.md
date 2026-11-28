@@ -194,9 +194,10 @@ need (`alldots_side` for side tables) and is the single writer of its rows.
   types or duplicate keys) and the issue body. The catalog is authoritative
   (`issues/migration/state.json`: `authority: "repository"`); GitHub hosts pull requests, reviews
   and checks only, and missing local data stops work instead of falling back to GitHub.
-- Identities: imported issues `gh-<number>`, new issues `sp-<UUIDv4>`. Files keep their path when
-  title or state changes. Open issues are `issues/items/`; closed ones, with their handovers and decisions, are moved to
-  `issues/archive/` by `issues.mjs archive`, and `show` and `handover` read both.
+- Identities: imported issues `gh-<number>`, new issues `sp-<UUIDv4>`. A title change keeps the
+  file where it is; closing an issue moves it. Open issues are `issues/items/<id>.md`; closed ones, with their
+  handovers, decisions and history, are moved to `issues/archive/` by `issues.mjs archive`, and `show` and
+  `handover` read both. The file name `<id>.md` never changes.
 - `node .github/scripts/issues.mjs` is the only writer (`create`, `approve`,
   `reopen`, `complete`, `archive`, `validate`; read-only: `list`, `show`, `handover`, `ready`). Mutations require the file's expected SHA-256,
   reserve the record by exclusive directory creation and replace it by rename.
