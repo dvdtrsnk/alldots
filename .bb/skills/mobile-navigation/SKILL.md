@@ -218,7 +218,9 @@ The Apple app's external entry points are exactly two
 the OAuth callback `alldots://oauth`, which the browser sign-in's own session
 catches, and the universal link
 `https://alldots.app/?page=password-reset#token=<token>` (Associated Domains
-`applinks:alldots.app` in both entitlements files). `PasswordResetLinks`, a
+`applinks:alldots.app` in the iOS entitlements and in the macOS Release
+entitlements `Alldots-Release.entitlements`; the macOS Debug build, signed ad
+hoc without a profile, claims no domain). `PasswordResetLinks`, a
 modifier of `AppScene`, reads `onOpenURL` and `onContinueUserActivity`
 (`NSUserActivityTypeBrowsingWeb`) through the strict `PasswordResetLink`
 parser and opens the Auth feature's "Set a new password" sheet over the

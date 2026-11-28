@@ -35,8 +35,11 @@ Rejected:
 
 - **Entry points.** The Apple app has exactly two external entry points: the OAuth callback scheme
   `alldots://oauth`, caught by the browser sign-in's own session, and the universal link
-  `https://alldots.app/?page=password-reset#token=<token>`. Both apps declare
-  `com.apple.developer.associated-domains` with only `applinks:alldots.app` (iOS and macOS entitlements).
+  `https://alldots.app/?page=password-reset#token=<token>`. The iOS app in every configuration and the macOS
+  app in Release declare `com.apple.developer.associated-domains` with only `applinks:alldots.app`
+  (`Alldots-iOS.entitlements` and `Alldots-Release.entitlements`). The macOS Debug build applies
+  `Alldots.entitlements`, which is the same App Sandbox without the claim: on macOS the entitlement needs a
+  provisioning profile, and the Debug build and its tests are signed ad hoc without one.
   Another entry point (a scheme, a domain, another path) needs its own ADR.
 - **Strict parsing before anything else.** Each window's `AppScene` reads the URLs it is handed
   (`onOpenURL`, and `onContinueUserActivity` of `NSUserActivityTypeBrowsingWeb`) through `PasswordResetLink`,
@@ -58,7 +61,8 @@ Rejected:
 ## Consequences
 
 - A fresh link of the mail opens the app on a device where the domain's association is verified; elsewhere,
-  and on Android, the link keeps opening the web page.
+  and on Android, the link keeps opening the web page. A macOS Debug build never receives the link.
+- The two macOS entitlements files must stay equal apart from the claim; `MacSandboxEntitlementsTests` checks it.
 - The server's association file and the app's parsing must agree: a new path or query in the mailed link
   needs both changed, and a change to `APP_BASE_URL` to another host makes the app ignore the links.
 - A link is not queued: it opens the sheet of the window the system hands it to, at once.
