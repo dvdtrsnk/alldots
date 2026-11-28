@@ -199,7 +199,7 @@ need (`alldots_side` for side tables) and is the single writer of its rows.
   handovers, decisions and history, are moved to `issues/archive/` by `issues.mjs archive`, and `show` and
   `handover` read both. The file name `<id>.md` never changes.
 - `node .github/scripts/issues.mjs` is the only writer (`create`, `approve`,
-  `reopen`, `complete`, `archive`, `validate`; read-only: `list`, `show`, `handover`, `ready`). Mutations require the file's expected SHA-256,
+  `reopen`, `complete`, `archive`; read-only: `list`, `show`, `handover`, `ready`, `validate`). Mutations require the file's expected SHA-256,
   reserve the record by exclusive directory creation and replace it by rename.
 - Approval covers title, kind, parent and the exact body by SHA-256; any change invalidates it.
   Creation produces an unapproved proposal; agents never approve their own proposals.
@@ -255,9 +255,7 @@ lists accepted decisions for a platform plus `cross-cutting` (mobile selections 
 historical `apple` tag); `--all` includes other statuses. Results are candidates; read each
 decision's scope before applying it. Decisions are append-only (`adr-conventions` skill).
 
-## Backend delivery program (finished)
+## Backend delivery program
 
-The backend backlog was delivered by a controller-run program of chained sources landed on an
-integration branch. Its rules, controller notes, receipts and decisions are kept for reference
-in `issues/archive/batches/backend/` (`README.md`, `CONTROLLER.md`); nothing in the repository
-runs it any more.
+The program is complete. Its records (`README.md`, `CONTROLLER.md`, acceptance receipts and decisions)
+are in `issues/archive/batches/backend/`.
