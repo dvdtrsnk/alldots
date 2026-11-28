@@ -1,8 +1,8 @@
 Check the GitHub Actions workflows this pull request touches under
-`.github/workflows/`. These files are the merge gate: the `ci`,
-`protected-paths` and `review` job ids are required status check contexts on
-`develop` (each workflow says so in a comment), and `code-review.yml` produces
-the required `code-review` Check Run. A change here can switch the gate off for
+`.github/workflows/`. These files are the merge gate: every job carrying a
+`# required-check` marker comment is a required status check context on
+`develop` (`docs/operations/required-checks.md` is generated from the markers),
+and `code-review.yml` produces the required `code-review` Check Run. A change here can switch the gate off for
 every later pull request, so read it as the most consequential diff in the
 repository. Report nothing for files outside `.github/workflows/`.
 

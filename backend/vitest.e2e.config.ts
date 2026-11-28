@@ -68,7 +68,7 @@ export default defineConfig({
     globalSetup: ["./packages/data/src/testSupport/globalSetup.ts"],
     environment: "node",
     // Warn-level output, chiefly tenant_scope_missing, can exceed
-    // Relay's output limit and hide real failures. Preserve developer overrides.
+    // a log reader's output limit and hide real failures. Preserve developer overrides.
     // The e2e tier keeps `warn` because its scenarios still write through fixtures outside any scope; pinned here as
     // `vitest.unit.config.ts` pins the unit tier.
     env: {

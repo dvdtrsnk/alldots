@@ -93,7 +93,7 @@ export default defineConfig({
     provide: { explicitTenantScopeMode: process.env.ALLDOTS_TENANT_SCOPE ?? null },
     environment: "node",
     // Warn-level output, chiefly tenant_scope_missing, can exceed
-    // Relay's output limit and hide real failures. Preserve developer overrides.
+    // a log reader's output limit and hide real failures. Preserve developer overrides.
     env: { LOG_LEVEL: process.env.LOG_LEVEL ?? "error" },
     // Embedded Postgres cold starts and the heaviest fan-out cases take 10 to 20 s locally and more on hosted runners.
     testTimeout: 60_000,

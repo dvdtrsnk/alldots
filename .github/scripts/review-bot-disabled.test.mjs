@@ -43,11 +43,11 @@ test("missing and malformed files never become a review pause", (t) => {
 });
 
 const workflow = readFileSync(new URL("../workflows/code-review.yml", import.meta.url), "utf8");
-const bypass = workflow.match(/      - name: Report owner-authorized review pause\n[\s\S]*?        run: \|\n([\s\S]*?)\n      # Relay reviews/)[1].replace(/^          /gm, "").trim();
+const bypass = workflow.match(/      - name: Report owner-authorized review pause\n[\s\S]*?        run: \|\n([\s\S]*?)\n      - name: Checkout code-review-bot/)[1].replace(/^          /gm, "").trim();
 
-test("Actions gates all provider/delegation/finalizer steps on a valid enabled policy", () => {
+test("Actions gates all provider/finalizer steps on a valid enabled policy", () => {
   assert.ok(workflow.indexOf("name: Checkout alldots") < workflow.indexOf("name: Read owner review policy"));
-  for (const step of ["Relay delegation", "Checkout code-review-bot (private)", "Install Claude Code CLI", "Run review", "Finalize interrupted code-review check"]) {
+  for (const step of ["Checkout code-review-bot (private)", "Install Claude Code CLI", "Run review", "Finalize interrupted code-review check"]) {
     const block = workflow.split(`      - name: ${step}\n`)[1]?.split("      - name:")[0];
     assert.ok(block, step);
     assert.match(block, /if: .*steps.policy.outputs.disabled == 'false'/, step);
@@ -88,17 +88,3 @@ fi
     }
   });
 }
-
-test("Relay reads policy before review and routes only the pause to verification/passed", () => {
-  for (const [name, target] of [["implement-issue", "verify-backend"], ["review-pull-request", "passed"]]) {
-    const text = readFileSync(new URL(`../../.relay/workflows/${name}.md`, import.meta.url), "utf8");
-    assert.ok(text.indexOf("id: review-policy") < text.indexOf("uses: review-pipeline"));
-    const paused = text.split("  - id: review-paused\n")[1].split("  - id:")[0];
-    assert.match(paused, /if: "\{\{steps.review-policy.output\}\}"/);
-    assert.ok(paused.includes(`on-success: { goto: ${target} }`));
-    if (name === "review-pull-request") {
-      assert.match(text, /in: checkout\n    ref: base/);
-      assert.match(paused, /conclusion: neutral/);
-    }
-  }
-});

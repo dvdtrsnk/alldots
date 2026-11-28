@@ -115,7 +115,15 @@ export function planMirror({ cwd, have, outDir, repo = "dvdtrsnk/alldots" }) {
   if (commits.length === 0) throw new Error(`Nothing to mirror: HEAD has no commit that ${have.join(", ")} lack`);
   mkdirSync(outDir, { recursive: true });
   const steps = [];
+  // A blob GitHub already holds, because a `have` ref contains it, is referenced by SHA and not uploaded
+  // again: moving a thousand files then costs tree entries, not a thousand blob calls.
   const blobs = new Set();
+  for (const ref of have) {
+    for (const line of git(cwd, ["ls-tree", "-r", "--full-tree", ref]).split("\n")) {
+      const match = /^\d+ blob ([0-9a-f]{40})\t/.exec(line);
+      if (match) blobs.add(match[1]);
+    }
+  }
   const write = (kind, sha, value) => {
     const input = path.resolve(outDir, `${String(steps.length + 1).padStart(4, "0")}-${kind}-${sha}.json`);
     writeFileSync(input, payloadText(value));

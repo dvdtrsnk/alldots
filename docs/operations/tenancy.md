@@ -126,7 +126,7 @@ No tests, services, production checks or additional reviewers ran as part of tha
   Production sign-off still requires effective catalog/policy/grant evidence in addition to the
   verifier output. This disposition does not turn an uninspected catalog into PASS.
 - **F5, high — native runtime package resolution. Retained readiness blocker.**
-  The [existing prerequisite](../../issues/batches/backend/followups/native-runtime-package-resolution.md) and corrective issue
+  The [existing prerequisite](../../issues/archive/batches/backend/followups/native-runtime-package-resolution.md) and corrective issue
   [sp-62b97861-bb73-46ec-83d7-2dcfd881b16a](../../issues/items/sp-62b97861-bb73-46ec-83d7-2dcfd881b16a.md)
   record failure of the native compiled migration entry after build. A test-only resolver does
   not establish native deployment executability. A separately approved packaging repair and actual
@@ -175,7 +175,7 @@ R1 report or production evidence. Batch 19's four local corrective issues have
 reviewed, tested fixes and candidate-specific local acceptance; its aggregate
 may close its LOCAL lane while gh-1086 remains OPEN. Full verify still failed
 four tests on 716939c6; exact local exceptions and historical cleanup uncertainty
-are recorded in `issues/batches/backend/decisions/batch-19-local-continuation.md`.
+are recorded in `issues/archive/batches/backend/decisions/batch-19-local-continuation.md`.
 
 Production security result: **BLOCKED / NOT RUN**. The strict release tags,
 effective deployed policy/grants and host configuration, live backup/restore

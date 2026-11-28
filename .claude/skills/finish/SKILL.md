@@ -1,6 +1,6 @@
 ---
 name: finish
-description: Finish a feature branch of dvdtrsnk/alldots end to end on the Mac mini - bring it up to date with develop by merging (never rebasing), run the full CI pipeline locally (and mobile/scripts/verify when the branch changes mobile/), push it through the Access Hub GitHub authorization by recreating its commits with the Git Data API, open the pull request against develop, drive all required checks and the code-review-bot to green, resolve review threads, merge, then clean up. Use when the user says the feature is done, asks to finish, land, merge, push or ship the branch, or invokes /finish.
+description: Finish a feature branch of dvdtrsnk/alldots end to end on the Mac mini - rebase it onto develop before its first push, check what it changed locally (the full pipelines run in CI), push it through the Access Hub GitHub authorization by recreating its commits with the Git Data API, open the pull request against develop, follow the required checks and the code-review-bot to green, resolve review threads, merge, then clean up. Use when the user says the feature is done, asks to finish, land, merge, push or ship the branch, or invokes /finish.
 ---
 
 # Finish a feature branch
@@ -46,9 +46,10 @@ Several bb threads run against this repository at the same time, each in its
 own worktree, and PRs land on `develop` while your branch is open. Every step
 below is chosen so that no command can destroy someone else's commits:
 
-- **Never rebase a branch that has been pushed, and never force anything**
-  — no `--force` push and no `"force": true` on a ref update. Bring the branch
-  up to date with `git merge` instead (§2); a merge only ever adds commits.
+- **Rebase only a branch that has never been pushed, and never force
+  anything** — no `--force` push and no `"force": true` on a ref update. Once a
+  branch exists on GitHub, bring it up to date with `git merge` (§2); a merge
+  only ever adds commits.
 - **Never update `develop` or `main` directly.** Both reject force pushes and
   deletions server-side. A direct ref update of any kind bypasses the required
   checks. Everything lands through a PR.
@@ -93,14 +94,21 @@ or secrets. Do not discard anything.
 Do not sign commits (`commit.gpgsign` stays unset): GitHub cannot recreate a
 signed commit with the same SHA, and §4 refuses one.
 
-## 2. Bring the branch up to date with develop — by merging
+## 2. Bring the branch up to date with develop
 
 ```
 git fetch origin
-git merge origin/develop
+git ls-remote --heads origin <branch>
 ```
 
-`git fetch` reads anonymously, so it works without credentials.
+- **Nothing printed** (the branch was never pushed; this is the normal case
+  before the first push): `git rebase origin/develop`. The pull request then
+  opens on a linear history that already contains everything on `develop`, so
+  the one round of CI it needs is not wasted on a stale base.
+- **A line printed** (the branch is on GitHub, because you are coming back from
+  §6 or §7): `git merge origin/develop`. The branch has been published and
+  §4 pushes only fast-forwards, so rebasing it would need the force push this
+  skill forbids.
 
 `develop` has branch protection with **`strict: true` (branches must be up to
 date before merging)**, so this is not optional: if anything landed on
@@ -109,48 +117,34 @@ CI re-runs. Expect to come back here at least once during a long review loop.
 
 Resolve conflicts by hand so the feature's intent survives alongside what
 landed on trunk — read both sides, never take one wholesale. Ask the user only
-about a genuinely ambiguous semantic conflict.
+about a genuinely ambiguous semantic conflict. After a rebase, `git status`
+must be clean and `git merge-base --is-ancestor origin/develop HEAD` must hold
+before you go on.
 
-## 3. Run the full CI pipeline locally
+## 3. Check what you changed; CI runs the pipelines
 
-A CI round-trip is now ~6 minutes plus the review bot, so never use CI as your
-first check. From the repository root, run the steps of
-`.github/workflows/ci.yml` that `verify` does not contain, then `verify` itself:
+CI runs every platform's `verify` in parallel jobs, only for the areas the
+branch touches, so a full local `verify` only repeats it, slower, on one
+machine. Check what proves your own change (the same list as
+`.bb/AGENTS.md`, "Before you open a pull request"):
 
-```
-node .github/scripts/check-review-scope.mjs
-node .github/scripts/issues.mjs validate
-node .github/scripts/adr.mjs --platform backend > /dev/null
-
-cd backend
-pnpm install --frozen-lockfile
-pnpm run verify
-
-cd ../web
-pnpm install --frozen-lockfile
-pnpm run verify
-```
-
-`ci.yml` also runs `issues/check-pr-completion.mjs`. It reads the pull
-request's event, so it cannot run here. It checks one thing you control: a PR
-body whose first line is `Repository-Issue: <id>` needs that issue's record to
-exist on the base already. An issue record created in the same PR fails it.
-
-Notes:
-
-- The database-backed tiers need no service container — `globalSetup` starts an
-  embedded Postgres on a free port, so a concurrent run in another worktree
-  does not clash. `ALLDOTS_TEST_PG_PORT` pins the port if you ever need it.
+- `pnpm run lint`, `pnpm run format:check` and `pnpm run build` in each of
+  `backend/` and `web/` that `node .github/scripts/changed-areas.mjs --base origin/develop --json`
+  reports as `true` (`pnpm install --frozen-lockfile` first in a fresh worktree);
+- the test files that cover the code you changed, with the config of their
+  tier (`.bb/AGENTS.md` lists them). `ALLDOTS_TEST_PG_PORT` pins the embedded
+  Postgres port of a database-backed file if you need it;
 - `pnpm run format` (backend and web) fixes formatting; `format:check` failures
-  are never worth a CI round.
-- If a test is flaky rather than failing, do not retry until it passes and move
-  on — a test that fails under load will fail in CI. Diagnose it.
+  are never worth a CI round;
+- if a test is flaky rather than failing, do not retry until it passes — a test
+  that fails under load will fail in CI. Diagnose it.
 
 If the branch changes anything under `mobile/`
-(`git diff --name-only origin/develop... -- mobile/` prints a path), also run
-the mobile pipeline from the repository root, with an iOS simulator and an
-Android emulator reserved through `bb device-lab` (the `mobile-verify` skill in
-`.bb/skills/` explains each step), and release them afterwards:
+(`git diff --name-only origin/develop... -- mobile/` prints a path), run the
+device-backed tests **once, now**, before the first push: CI cannot run them.
+Reserve an iOS simulator and an Android emulator through `bb device-lab` (the
+`mobile-verify` skill in `.bb/skills/` explains each step), and release them
+afterwards:
 
 ```
 bb device-lab reserve --platform ios
@@ -170,24 +164,18 @@ request on a device: the `mobile-android` and `mobile-apple` checks are not
 required. Never restart CoreSimulator or a device another thread reserved.
 
 `bb device-lab list --json` shows the `udid` and adb `serial` of each device.
-CI reports the non-required `mobile-android` and `mobile-apple` jobs for
-changes under `mobile/`; Relay runs `verify-mobile` after `verify-web`. Both
-omit device steps (NOT RUN), so this local run supplies device-test evidence
-before the change merges. Put its summary into the pull request body, each
-step as PASS, FAIL or NOT RUN. Give a reason for every NOT RUN step (flag not
-given, device unavailable, device step stalled).
+CI reports the non-required `mobile-android` and `mobile-apple` jobs for the
+changed app areas, without devices (NOT RUN), so this run is the only device
+evidence. Put its summary into the pull request body, each step as PASS, FAIL
+or NOT RUN, with a reason for every NOT RUN step (flag not given, device
+unavailable, device step stalled). Do not repeat it after a merge of `develop`
+or a review fix that touches no mobile code.
 
 Then read your own diff (`git diff origin/develop`) as a strict reviewer
-applying `backend/review-rules/rules.md`, `backend/review-rules/tasks/*.md` and
-the matching `web/review-rules/` for frontend changes, `mobile/review-rules/`,
-`mobile/android/review-rules/` and `mobile/apple/review-rules/` for mobile
-changes, `review-rules/` for the repository root, `.github/` and the skills (a
-file belongs to the platform whose directory is the longest prefix of its
-path), plus the conventions in `.bb/skills/` (choke-point writes, single-writer
-ownership, the baseline schema edited in place, AI calls only through the
-gateway, English camelCase canonical keys, labels via i18n). Sweep for debug
-prints, commented-out code and files unrelated to this branch. Fix what you
-find and commit it.
+applying the `review-rules/` of every platform you touched (a file belongs to
+the platform whose directory is the longest prefix of its path) and the
+conventions in `.bb/skills/`. Sweep for debug prints, commented-out code and
+files unrelated to this branch. Fix what you find and commit it.
 
 ## 4. Push through the Git Data API
 
@@ -237,10 +225,8 @@ mobile summary of §3 when there is one.
 
 ## 6. Review loop (repeat until green, at most 4 rounds)
 
-`develop` requires the checks listed in `docs/operations/required-checks.md`
-(`ci`, `unit`, `integration`, `dependency-check`, `e2e`, `pi-agent-contract`,
-`review`, `code-review` — that document is authoritative if this list and it
-ever disagree). All of them must pass, and **`required_conversation_resolution`
+`develop` requires the checks in the table of `docs/operations/required-checks.md`
+(generated from the workflows; that table is the list). All of them must pass, and **`required_conversation_resolution`
 is on**, so every inline review thread must also be resolved before the merge
 button unblocks.
 
@@ -259,20 +245,17 @@ button unblocks.
    - inline threads:
      hub `gh api repos/dvdtrsnk/alldots/pulls/<n>/comments --jq '.[] | "\(.id) \(.path):\(.line // .original_line) \(.body)"'`
    - CI failure log: hub `gh run view <run-id> --log-failed`
-3. Triage every finding against the `review-rules/` for the platform it
-   touches, with the `fix-review-findings` skill in `.bb/skills/`. The bot is
-   configured with `REVIEW_BLOCK_SEVERITY: medium`, so **critical, high and
-   medium findings block the merge** — fix them. Fix a low finding when it is
-   cheap and clearly right; otherwise reply on the thread with the reason. A
-   finding that is simply wrong gets a reasoned reply, not a code change made
-   to appease it:
+3. Triage and fix every finding with the `fix-review-findings` skill in
+   `.bb/skills/` — it holds the verdicts (which findings block, which to fix,
+   how to answer a wrong one). Reply on a thread with
    hub `gh api repos/dvdtrsnk/alldots/pulls/<n>/comments/<id>/replies -f body=...`
-4. Fix, re-run the §3 verification for whatever you touched, commit, and push
+4. Fix, re-run the §3 checks for whatever you touched, commit, and push
    with §4 (the plan now names `origin/<branch>` too). The bot remembers earlier
    rounds — do not re-explain findings it already saw fixed.
 5. Check whether `develop` moved while you were iterating
    (`git fetch origin && git log --oneline HEAD..origin/develop`). If it did,
-   go back to §2 — `strict: true` means the merge stays blocked otherwise.
+   go back to §2 (a merge, because the branch is published) — `strict: true`
+   means the merge stays blocked otherwise.
 6. Confirm the bot actually reviewed something. A green `code-review` does not
    mean the diff was inspected — if the scope globs match nothing, the run logs
    `No platforms were reviewed (all skipped or no matching files)` and still
@@ -285,9 +268,9 @@ button unblocks.
    ```
    If everything was skipped, the review did not happen — fix the scope rules
    rather than merging on a check that inspected nothing. If
-   `.relay/review-policy.json` has `enabled: false`, the owner has paused the
-   bot. The review checks then report an explained neutral waiver, and the
-   review of §3 is the review.
+   `.github/review-policy.json` has `enabled: false`, the owner has paused the
+   bot. The review checks then report an explained neutral waiver, and your own
+   review of the diff (§3) is the review.
 7. Before declaring the round green, confirm no unresolved threads remain:
    ```
    hub gh api graphql -f query='{ repository(owner:"dvdtrsnk", name:"alldots") { pullRequest(number: <n>) { reviewThreads(first:100) { nodes { id isResolved path } } } } }'
@@ -328,9 +311,9 @@ and check that `baseRefName` is `develop`.
 
 If GitHub refuses the merge:
 
-- *"not up to date"* / behind base / head moved → back to §2. Expect this
+- *"not up to date"* / behind base / head moved → back to §2 (merge `develop`). Expect this
   whenever a sibling pull request merged while your checks were running: your
-  branch was green and is now behind. It costs one merge from `develop` and one
+  branch was green and is now behind. It costs one merge of `develop` and one
   more pass through §6 — it is not a reason to hand the branch back to the
   user.
 - *unresolved conversations* → back to §6.7.

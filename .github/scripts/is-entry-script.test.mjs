@@ -7,11 +7,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { test } from "node:test";
 
 const scripts = [
-  ["backfill-model-tiers.mjs", /Use --manifest/],
-  ["review-followups/harvest.mjs", /HARVEST_MIN_PR must be a positive integer/],
-  ["review-followups/prepare.mjs", /usage: node prepare.mjs/],
-  ["review-followups/validate.mjs", /missing argument --input/],
-  ["review-followups/publish.mjs", /usage: node publish.mjs/],
+  ["changed-areas.mjs", /--base is required/, 2],
 ];
 
 function scratch(t) {
@@ -21,13 +17,13 @@ function scratch(t) {
 }
 
 function run(args, cwd) {
-  // Invalid arguments fail before a GitHub client is created; no service credentials reach the test process.
+  // Invalid arguments fail before any work starts; no service credentials reach the test process.
   return spawnSync(process.execPath, args, {
-    cwd, env: { PATH: process.env.PATH, HARVEST_MIN_PR: "invalid" }, encoding: "utf8", timeout: 10000,
+    cwd, env: { PATH: process.env.PATH }, encoding: "utf8", timeout: 10000,
   });
 }
 
-for (const [name, error] of scripts) {
+for (const [name, error, status] of scripts) {
   const script = fileURLToPath(new URL(name, import.meta.url));
   test(`${name}: direct, file-symlink and directory-symlink invocations run argument validation`, (t) => {
     const dir = scratch(t);
@@ -35,7 +31,7 @@ for (const [name, error] of scripts) {
     symlinkSync(fileURLToPath(new URL(".", import.meta.url)), join(dir, "scripts"), "dir");
     for (const entry of [script, join(dir, "entry.mjs"), join(dir, "scripts", name)]) {
       const result = run([entry], dir);
-      assert.equal(result.status, 1, `${entry}: ${result.stderr}`);
+      assert.equal(result.status, status, `${entry}: ${result.stderr}`);
       assert.match(result.stderr, error);
     }
   });

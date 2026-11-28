@@ -4,23 +4,10 @@
  * access sits behind `ReleaseHost`, so these rules are unit-tested without a network.
  */
 
+import { REQUIRED_CHECKS } from "./requiredChecks.generated.js";
+
 const RELEASE_TAG_PATTERN = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const FULL_SHA_PATTERN = /^[0-9a-f]{40}$/;
-
-/**
- * The `ci.yml` jobs that run on a push to `main`; each must have succeeded on the tagged commit.
- * `review` and `code-review` run only on pull requests and gated the merge instead. Renaming a job
- * in `ci.yml` must update this list (`docs/operations/required-checks.md`).
- */
-const REQUIRED_CHECKS = [
-  "promotion-source",
-  "ci",
-  "unit",
-  "integration",
-  "dependency-check",
-  "e2e",
-  "pi-agent-contract",
-] as const;
 
 /** Only a check run created by GitHub Actions counts; any other app could post one named `ci`. */
 const CHECK_RUN_APP = "github-actions";

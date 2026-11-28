@@ -1,6 +1,6 @@
 ---
 name: fix-review-findings
-description: "How to address code-review-bot findings on a Alldots pull request - verify the bot's claim, check it against the issue's Task, Acceptance criteria and Out of scope, fix the whole class of defect rather than the one instance, prove a behaviour fix with a test, and reply only after the fix is committed. Load this BEFORE changing code in response to a review, whether in a Relay fix-review-findings run or by hand. Triggers on: review findings, review:changes-requested, an inline review thread, a review summary comment, FINAL_DECISION: blocked, a fix round, a Relay fix prompt, and any instruction to address, resolve or reply to review comments."
+description: "How to address code-review-bot findings on a Alldots pull request - verify the bot's claim, check it against the issue's Task, Acceptance criteria and Out of scope, fix the whole class of defect rather than the one instance, prove a behaviour fix with a test, and reply only after the fix is committed. Load this BEFORE changing code in response to a review. Triggers on: review findings, review:changes-requested, an inline review thread, a review summary comment, FINAL_DECISION: blocked, a fix round, and any instruction to address, resolve or reply to review comments."
 ---
 
 # Fixing review findings
@@ -13,9 +13,20 @@ and the longest blocked loops came from the same few habits:
 - patching one interleaving per round,
 - folding unrelated changes in.
 
-The triage verdicts themselves — fix it, fix a cheap low, reply to a wrong one —
-are in `.bb/AGENTS.md` (`## Review findings`). This skill is how you carry them
-out.
+## Verdicts
+
+This skill is the one place that says what to do with a finding. The code-review
+bot blocks the merge at `medium` severity and above (`REVIEW_BLOCK_SEVERITY` in
+`.github/workflows/code-review.yml`), so:
+
+- **Right** → fix it, re-run the tests of what you touched, commit, push.
+- **Low, cheap and clearly right** → fix it.
+- **Wrong** → reply on the thread with the concrete reason. Do not edit correct
+  code to make a mistaken finding go away; the next reader inherits both the
+  change and the confusion.
+
+While the owner has paused the bot (`.github/review-policy.json`), no finding
+exists and your own review of the diff is the review.
 
 Load the topic skills for the files each finding touches, the same way
 `implement-issue` §2 tells you to for an implementation. A finding about a
@@ -43,8 +54,7 @@ Read the finding next to the issue's `## Task`, `## Acceptance criteria` and
 - If the finding asks for something the Task forbids or assigns to a later
   issue, do not change the code. Reply on the thread and quote the issue line.
 - If applying it would break an Acceptance criterion, look for a fix that
-  satisfies both. If there is none, reply with the conflict, or end with
-  `Relay-Step-Status: blocked` when a human has to decide.
+  satisfies both. If there is none, reply with the conflict and ask the user when a human has to decide.
 
 Why: the issue is the law here (`.bb/AGENTS.md`, `## The issue is the law`).
 Review fixes that contradicted it were reverted later, every time, at the cost of
