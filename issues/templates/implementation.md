@@ -1,9 +1,6 @@
 **Blocked by:** none
-**Model tier:** medium
 
 ## Context
-
-Model tier rationale: Replace this with the concrete complexity assessment.
 
 Explain the problem, decisions and required handover context here. The issue
 must contain the complete implementation specification.
