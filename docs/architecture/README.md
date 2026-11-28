@@ -15,7 +15,7 @@ contradicts them is a defect, or the document is updated in the same pull reques
 | [domain-calendar-tasks-and-media.md](domain-calendar-tasks-and-media.md) | Calendars, Events, recurrence, timeline, Tasks, Journal, Sleep, transcription and speakers, Library, blobs and uploads. |
 | [testing.md](testing.md) | Testing policy, backend test tiers, tenant isolation harness, fixtures. |
 | [migrations-and-seeding.md](migrations-and-seeding.md) | One baseline schema with no versions or upgrades, migration runner, seeding. |
-| [delivery-and-operations.md](delivery-and-operations.md) | No speculative generality, repository layout, branches, releases, deploy, rollback, host security, issues, Relay, review, delivery program. |
+| [delivery-and-operations.md](delivery-and-operations.md) | No speculative generality, repository layout, branches, releases, deploy, rollback, host security, issues, review and landing, delivery program. |
 
 Mobile and web decisions remain ADRs in [`docs/adr/`](../adr/README.md). Operator procedures live in
 [`docs/operations/`](../operations/).
@@ -111,7 +111,7 @@ superseded behaviour) and the link points to the closest current rule.
 | `2026-10-06-system-work-fans-out-per-tenant` | [tenancy-and-security.md — System work fans out per tenant](tenancy-and-security.md#system-work-fans-out-per-tenant) |  |
 | `2026-10-07-cross-tenant-router-functions` | [tenancy-and-security.md — Cross-tenant router functions](tenancy-and-security.md#cross-tenant-router-functions) |  |
 | `2026-10-08-deploy-time-tenant-work-runs-as-the-runtime-role` | [migrations-and-seeding.md — Deploy-time tenant work](migrations-and-seeding.md#deploy-time-tenant-work) |  |
-| `2026-10-08-issue-metadata-selects-relay-model-tiers` | [delivery-and-operations.md — Model tiers](delivery-and-operations.md#model-tiers) |  |
+| `2026-10-08-issue-metadata-selects-relay-model-tiers` | [delivery-and-operations.md — Review and landing](delivery-and-operations.md#review-and-landing) | dropped |
 | `2026-10-08-items-partitions-attached-under-share-update-exclusive` | [data-model-and-writes.md — Storage](data-model-and-writes.md#storage) | dropped |
 | `2026-10-08-per-tenant-queue-lanes` | [tenancy-and-security.md — Queue lanes and job keys](tenancy-and-security.md#queue-lanes-and-job-keys) |  |
 | `2026-10-09-item-create-domain-hooks` | [data-model-and-writes.md — Create (`createItemWithClient`)](data-model-and-writes.md#create-createitemwithclient) |  |

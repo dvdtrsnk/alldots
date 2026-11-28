@@ -1,3 +1,8 @@
+> Archived: the program is finished. Its `verify.mjs` checker was removed with the move because it
+> validated the whole catalog, which is no longer in `issues/items/`; the manifest, controller rules and
+> acceptance snapshots are kept as the record. Paths below that start with `issues/batches/` now live
+> under `issues/archive/batches/`.
+
 # Backend delivery program
 
 ## Current execution: parallel program for sequences 40-74

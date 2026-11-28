@@ -106,14 +106,15 @@ test("a replay of the plan reproduces every blob, tree and commit SHA", (t) => {
   git(dir, ["merge", "-q", "--no-edit", "base"], {
     env: { ...process.env, GIT_AUTHOR_DATE: "2026-11-27T17:00:00+01:00", GIT_COMMITTER_DATE: "2026-11-27T17:00:00+01:00" },
   });
-  // The trunk commit is what GitHub already has, so base..HEAD holds the feature commits and the merge.
+  // The trunk commit is what GitHub already has, so base..HEAD holds the feature commits and the merge;
+  // trunk.txt is on `base`, so the merge references its blob and does not upload it again.
   const plan = planMirror({ cwd: dir, have: ["base"], outDir: join(dir, ".mirror") });
 
   assert.equal(plan.commits, 3);
   assert.equal(plan.head, git(dir, ["rev-parse", "HEAD"]));
   assert.deepEqual(
     plan.steps.map((step) => step.kind),
-    ["blob", "blob", "tree", "commit", "commit", "blob", "tree", "commit"],
+    ["blob", "blob", "tree", "commit", "commit", "tree", "commit"],
   );
   assert.equal(plan.steps[0].endpoint, "repos/dvdtrsnk/alldots/git/blobs");
   assert.deepEqual(replay(dir, plan), plan.steps.map((step) => step.expect));
@@ -224,4 +225,16 @@ test("what the remote branch already has is not planned again, nor what a merge 
   assert.equal(plan.head, git(dir, ["rev-parse", "HEAD"]));
   assert.deepEqual(replay(dir, plan, ["base", "origin/feature"]), plan.steps.map((step) => step.expect));
   assert.throws(() => planMirror({ cwd: dir, have: [], outDir: join(dir, ".mirror") }), /at least one ref/);
+});
+
+test("moving a file whose content GitHub already has uploads no blob", (t) => {
+  const dir = repository(t);
+  mkdirSync(join(dir, "archive"));
+  git(dir, ["mv", "kept.txt", "archive/kept.txt"]);
+  commit(dir, "Move kept.txt", "2026-11-27T10:00:00+01:00");
+
+  const plan = planMirror({ cwd: dir, have: ["base"], outDir: join(dir, ".mirror") });
+
+  assert.deepEqual(plan.steps.map((step) => step.kind), ["tree", "commit"]);
+  assert.deepEqual(replay(dir, plan), plan.steps.map((step) => step.expect));
 });

@@ -70,7 +70,6 @@ export const RULES = Object.freeze([
   { pattern: "review-rules/", areas: NONE },
   { pattern: ".bb/", areas: NONE },
   { pattern: ".claude/", areas: NONE },
-  { pattern: ".relay/", areas: NONE },
   // Brand sources; no build or test reads them.
   { pattern: "assets/", areas: NONE },
   { pattern: "README.md", areas: NONE },

@@ -40,7 +40,8 @@ whose directory is the longest prefix of its path. `mobile/` is three platforms:
 - Both branches are protected: pull request required, required checks strict, rules apply to
   administrators, no force push or deletion.
 - The required contexts are a contract; renaming or removing a `ci.yml` job is a contract change
-  that also updates branch protection, Relay's `wait-checks` and the release command. See
+  that also updates branch protection. The list in that document and the release command's job list
+  are generated from `# required-check` markers in the workflows. See
   [docs/operations/required-checks.md](../operations/required-checks.md).
 
 ### Area-scoped verification
@@ -52,8 +53,8 @@ whose directory is the longest prefix of its path. `mobile/` is three platforms:
   touches their area, and every one of them on a push to `develop` or `main`, which the release
   check needs. `ci` fails when the detection did not succeed, so a failed detection never becomes
   a green skip. The mobile jobs follow the detection on pull requests and pushes.
-- Relay's `verify-*` steps and an agent before opening a pull request run a pipeline only when
-  the comparison with a freshly fetched `develop` includes its area.
+- The full `verify` pipelines run in CI only. An agent before opening a pull request runs lint,
+  format, build and the tests of what it changed, and the device-backed mobile tests once.
 
 ## Releases
 
@@ -193,21 +194,18 @@ need (`alldots_side` for side tables) and is the single writer of its rows.
   types or duplicate keys) and the issue body. The catalog is authoritative
   (`issues/migration/state.json`: `authority: "repository"`); GitHub hosts pull requests, reviews
   and checks only, and missing local data stops work instead of falling back to GitHub.
-- Identities: imported issues `gh-<number>`, new issues `sp-<UUIDv4>`. Files keep their path when
-  title or state changes. History, attachments and handovers live under `issues/history/`,
-  `issues/attachments/` and `issues/handovers/`.
-- `node .github/scripts/issues.mjs` is the only writer (`create`, `approve`, `queue`, `block`,
-  `reopen`, `complete`, `validate`, `ready`). Mutations require the file's expected SHA-256,
+- Identities: imported issues `gh-<number>`, new issues `sp-<UUIDv4>`. A title change keeps the
+  file where it is; closing an issue moves it. Open issues are `issues/items/<id>.md`; closed ones, with their
+  handovers, decisions and history, are moved to `issues/archive/` by `issues.mjs archive`, and `show` and
+  `handover` read both. The file name `<id>.md` never changes.
+- `node .github/scripts/issues.mjs` is the only writer (`create`, `approve`,
+  `reopen`, `complete`, `archive`; read-only: `list`, `show`, `handover`, `ready`, `validate`). Mutations require the file's expected SHA-256,
   reserve the record by exclusive directory creation and replace it by rename.
 - Approval covers title, kind, parent and the exact body by SHA-256; any change invalidates it.
-  Creation produces an unapproved proposal; approval and queueing are separate; agents never
-  approve their own proposals; protected-path work stays manual.
+  Creation produces an unapproved proposal; agents never approve their own proposals.
 - Completion is proposed on the implementation branch and becomes authoritative only when the
   reviewed branch reaches the integration branch. A cancelled or rejected dependency is not a
   delivery. The pull request carries the canonical id (`Repository-Issue: <id>`).
-- Relay keeps numeric run keys through checked aliases (`gh-N` → `N`; `sp-` ids →
-  `1000000000 + (first eight SHA-256 hex digits mod 1000000000)`); a collision fails closed.
-  Runtime reservations and retry state live in Relay's journal, not in Git.
 
 Format and commands: `issues/README.md`, `.github/ISSUE_FORMAT.md`,
 [docs/operations/repository-issues-cutover.md](../operations/repository-issues-cutover.md).
@@ -223,65 +221,31 @@ Format and commands: `issues/README.md`, `.github/ISSUE_FORMAT.md`,
   lists the known hotspots (the baseline schema, registries, barrels, catalogs).
 - A batch's `NN/MM` is topological creation order, not execution order.
 
-### Model tiers
+## Review and landing
 
-- Implementation issues carry `**Model tier:** low|medium|high` on the line after `Blocked by:`,
-  with a short English rationale in Context. `.github/ISSUE_FORMAT.md` owns the grammar;
-  `.github/scripts/model-tier.mjs` is the one parser used by creation, audit and follow-up
-  publication. Epics and harvest payloads are exempt.
-- Relay selects workers by exact tier and freezes the model at admission. Missing metadata or
-  capacity holds work; there is no cross-tier fallback. Review, fix, recovery and triage runs use
-  `high`. See [docs/operations/relay-model-tiers.md](../operations/relay-model-tiers.md).
+One procedure lands a change: the `finish` skill (`.claude/skills/finish/SKILL.md`). There is no
+automated dispatcher.
 
-## Relay automation and review
-
-### Pre-review draft pull requests
-
-`.relay/workflows/implement-issue.md` reviews before it verifies:
-
-- After implementation the branch is pushed as a **draft** pull request (the Actions review job
-  skips drafts). The pinned code-review bot reviews it (`pre-review-1`); findings go back to the
-  implementing thread, which fixes, replies, resolves and commits (`self-fix-1`); a second
-  unrolled round follows.
-- Every exit (clean review, findings left after round two, bot outage, fix giving up) continues
-  to `verify-backend` and `verify-web`. Only a passing verify marks the pull request ready with
-  `review:ready`.
-- `review-pull-request` remains the merge gate on the verified head.
-- Findings are addressed per the `fix-review-findings` skill.
+- **Before the first push** the branch is rebased onto `origin/develop`, so the pull request opens
+  on a linear, current history. Nothing is rebased or force-pushed after the push; if `develop`
+  moves during review, `develop` is merged into the branch.
+- **CI** runs the full pipelines, in parallel jobs and only for the touched areas. A change is not
+  verified locally beyond lint, format, build and the tests of what it changed.
+- **Review** is the code-review bot in `.github/workflows/code-review.yml`, one run per pull
+  request update (drafts are skipped). It blocks the merge at `medium` severity and above; the
+  `fix-review-findings` skill holds the verdicts. Every inline thread must be resolved before the
+  merge.
+- **Merge** is `merge_method=merge` of the exact head that passed its checks, into `develop`.
 
 ### Owner-controlled review pause
 
-- `.relay/review-policy.json` holds `enabled` and a non-empty `reason`; only a committed change
+- `.github/review-policy.json` holds `enabled` and a non-empty `reason`; only a committed change
   to it pauses or restores automated review, never a provider error.
 - While disabled, the required `review` job publishes a `neutral` `code-review` check that
-  states the owner pause and claims no review; Relay skips pre-review and its review flow
-  publishes the same neutral check before `review:passed`, which then means "waived". Builds,
-  tests, protected-path guards and conversation resolution stay enforced, and manual merges
-  require a local review.
+  states the owner pause and claims no review. Builds, tests and conversation resolution stay
+  enforced, and the author's own review of the diff is the review.
 - Missing, malformed or unreadable policy fails closed. See
   [docs/operations/required-checks.md](../operations/required-checks.md#owner-controlled-review-pause).
-
-### Review findings become follow-up issues
-
-- A scheduled workflow (`.github/workflows/harvest-review-followups.yml`) harvests the open
-  findings of merged pull requests deterministically (no model) through
-  `.github/scripts/issues/maintenance.mjs` and `.github/scripts/review-followups/`, with a fixed
-  floor `HARVEST_MIN_PR` rather than a watermark.
-- Relay's `triage-review-followups` workflow verifies each finding against `develop` and
-  decomposes valid ones into issues. Every created issue is an unapproved proposal; nothing is
-  dispatched until a human approves and queues it.
-- State is markers in the versioned catalog and labels; changes are proposed through one reviewed
-  maintenance pull request at a time, which holds further harvests until merged or closed.
-  Closing a proposed follow-up retires its findings; reopening it is the undo.
-- Relay writes to GitHub as the Relay App through its loopback token proxy; agent steps get no
-  GitHub access.
-
-### Merge
-
-`.relay/workflows/merge-pull-request.md` merges one pull request at a time: it rebases
-deterministically onto the base (a conflict goes to a resolution agent with full context), sends
-a changed head back through review as a draft, waits for every required context plus
-`protected-paths`, and only then merges.
 
 ## Architecture decision records
 
@@ -293,46 +257,5 @@ decision's scope before applying it. Decisions are append-only (`adr-conventions
 
 ## Backend delivery program
 
-The backend backlog in `issues/batches/backend/` is delivered by a controller-run program
-(`issues/batches/backend/README.md`, `CONTROLLER.md`) instead of Relay dispatch:
-
-- **Unit.** The source record `issues/items/<id>.md` is the unit of approval, review, evidence and
-  completion. Sources are routed by `delivery:` labels and `manifest.json`, carry
-  `execution:batch-source` and `agent:blocked`, and are never cancelled or falsely completed.
-  `node issues/batches/backend/verify.mjs` checks routing, hashes and dependency placement.
-- **Chains.** A worker branch `chain/<key>`, in its own worktree, carries one to four sources of
-  one area in dependency order, one contiguous commit segment each, and lands as one merge. At
-  most six chains are implemented at once. Workers do not edit issue records, run
-  `approve`/`complete` or push.
-- **Queue runner.** The integration worktree has one writer, the queue runner: it performs every
-  merge (`git merge --no-ff`), every issue-record mutation and every catalog read a landing
-  depends on.
-- **Edges.** `Blocked by` lines are never edited. A blocker the source's own text marks as
-  `Shared-file ordering` gates landing only, and may still be open at landing (the receipt names
-  it); every other blocker gates the start and must be completed with a handover, or be an earlier
-  member of the chain. A later landing of such a blocker keeps both sides in shared files and
-  places order-sensitive entries before those of the sources that named it.
-- **Landing gate**, on the exact candidate: review of each segment by two other contexts (a third
-  security reviewer for authentication, secrets, public routes, destructive data changes or agent
-  approval), at most one full review and one focused recheck, no open finding of medium or
-  higher; one evidence row per acceptance criterion (PASS, FAIL, BLOCKED or NOT RUN); and on the
-  merged tree lint, format, build, unit tier, verify's static checks, e2e, the validating suites
-  of every touched shared file and every integration file the chain changed. Then each source is
-  completed with `issues.mjs complete`, one handover and one receipt under
-  `issues/batches/backend/acceptance/sources/`.
-- **Trains.** Up to three chains may land as one train: merged one after another (each with its
-  own merge commit after a passing build), one gate on the combined tree. On any failure the
-  runner hard-resets to the commit recorded before the train (discarding only merges it created),
-  and those chains land singly; a chain that failed in a train never joins another.
-- **Full integration tier** on the integration tip after every eight landed chains and before
-  every publication, one full run on the host at a time. A failure that reproduces alone stops
-  landings; a load-only failure is recorded with both logs, never reported as a pass. Timeouts
-  are not raised.
-- **Shared files.** Registry, barrel, manifest, catalog and baseline schema conflicts keep both
-  sides and rerun that file's validating suites.
-- **Authority and gates.** The controller acts under the owner's delegation: it approves exact
-  specification hashes at dispatch, adjudicates findings and scope, and accepts results; no
-  worker approves its own scope. Local acceptance is never production authorization: a criterion
-  that needs production or a live provider stays NOT RUN and open, a failed verify stays a
-  failure, and push, deploy, production access and provider calls need separate owner
-  authorization.
+The program is complete. Its records (`README.md`, `CONTROLLER.md`, acceptance receipts and decisions)
+are in `issues/archive/batches/backend/`.

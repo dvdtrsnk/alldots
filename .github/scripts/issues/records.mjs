@@ -1,7 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { lstat, readFile, readdir } from "node:fs/promises";
 import { resolve } from "node:path";
-import { validateIssueModelMetadata } from "../model-tier.mjs";
 
 export const ID_PATTERN = /^(?:gh-[1-9]\d*|sp-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/;
 export const BODY_LIMIT = 1_000_000;
@@ -31,19 +30,19 @@ export function identifier(value) {
   return value;
 }
 
-/** Numeric compatibility for Relay; the Markdown id remains the canonical identity. */
-export function relayNumber(id) {
+/** Numeric form of an id; the Markdown id remains the canonical identity. */
+export function numericId(id) {
   identifier(id);
   const value = id.startsWith("gh-") ? Number(id.slice(3)) : 1_000_000_000 + Number.parseInt(digest(id).slice(0, 8), 16) % 1_000_000_000;
-  if (value > 2_147_483_647) throw new Error("Issue identity exceeds Relay's numeric compatibility range");
+  if (value > 2_147_483_647) throw new Error("Issue identity exceeds the numeric range");
   return value;
 }
 
-export function relayIndex(catalog) {
+export function numericIndex(catalog) {
   const result = new Map();
   for (const [id, issue] of catalog) {
-    const number = relayNumber(id);
-    if (result.has(number)) throw new Error(`Relay identity collision between ${result.get(number).metadata.id} and ${id}`);
+    const number = numericId(id);
+    if (result.has(number)) throw new Error(`Numeric identity collision between ${result.get(number).metadata.id} and ${id}`);
     result.set(number, issue);
   }
   return result;
@@ -166,18 +165,69 @@ export async function readBounded(path, limit = FILE_LIMIT) {
   return text;
 }
 
-export async function loadCatalog(root) {
-  const directory = resolve(root, "issues/items");
-  const entries = await readdir(directory, { withFileTypes: true });
+export const ACTIVE_DIRECTORY = "issues/items";
+export const ARCHIVE_DIRECTORY = "issues/archive/items";
+
+async function readDirectory(root, relative) {
+  try { return await readdir(resolve(root, relative), { withFileTypes: true }); }
+  catch (error) { if (error instanceof Error && "code" in error && error.code === "ENOENT") return []; throw error; }
+}
+
+async function loadDirectory(root, relative, catalog) {
+  const entries = await readDirectory(root, relative);
   if (entries.length > 100000) throw new Error("Issue catalog exceeds maximum size");
-  const catalog = new Map();
   for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
     if (entry.name === ".gitkeep") continue;
     if (!entry.isFile() || !entry.name.endsWith(".md")) throw new Error(`Unexpected issue entry: ${entry.name}`);
-    const issue = parseRecord(await readBounded(resolve(directory, entry.name)));
+    const issue = parseRecord(await readBounded(resolve(root, relative, entry.name)));
     if (entry.name !== `${issue.metadata.id}.md`) throw new Error(`Issue id/filename mismatch: ${entry.name}`);
     if (catalog.has(issue.metadata.id)) throw new Error("Duplicate issue id");
     catalog.set(issue.metadata.id, issue);
+  }
+}
+
+/** Ids of the active issues, from file names alone. */
+export async function activeIds(root) {
+  return new Set((await readDirectory(root, ACTIVE_DIRECTORY)).filter(entry => entry.name.endsWith(".md")).map(entry => entry.name.slice(0, -3)));
+}
+
+/** Where an issue file lives: the active directory or the archive. Null when it does not exist. */
+export async function locateIssue(root, id) {
+  identifier(id);
+  for (const directory of [ACTIVE_DIRECTORY, ARCHIVE_DIRECTORY]) {
+    try { await lstat(resolve(root, directory, `${id}.md`)); return directory; }
+    catch (error) { if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error; }
+  }
+  return null;
+}
+
+/**
+ * Loads the active issues (`issues/items`). With `archive: "referenced"` it also loads, from
+ * `issues/archive/items`, only the archived issues the loaded ones name as parent or blocker,
+ * transitively; with `archive: "all"` it loads the whole archive.
+ */
+export async function loadCatalog(root, { archive = "none" } = {}) {
+  const catalog = new Map();
+  await loadDirectory(root, ACTIVE_DIRECTORY, catalog);
+  if (archive === "all") {
+    const archived = new Map();
+    await loadDirectory(root, ARCHIVE_DIRECTORY, archived);
+    for (const [id, issue] of archived) {
+      if (catalog.has(id)) throw new Error(`Issue exists both active and archived: ${id}`);
+      catalog.set(id, issue);
+    }
+  } else if (archive === "referenced") {
+    const pending = [...catalog.values()];
+    while (pending.length) {
+      const issue = pending.pop();
+      const references = [issue.metadata.parent];
+      try { if (issue.metadata.kind === "implementation") references.push(...blockers(issue)); } catch { /* reported by validation */ }
+      for (const id of references) {
+        if (id === null || catalog.has(id)) continue;
+        try { catalog.set(id, parseRecord(await readBounded(resolve(root, ARCHIVE_DIRECTORY, `${id}.md`)))); pending.push(catalog.get(id)); }
+        catch (error) { if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error; }
+      }
+    }
   }
   return catalog;
 }
@@ -197,8 +247,6 @@ export function blockers(issue) {
 
 export function validateSpecification(issue) {
   if (issue.metadata.kind !== "implementation") return;
-  const tier = validateIssueModelMetadata(issue.body);
-  if (!tier.ok) throw new Error(`Model tier: ${tier.error}`);
   const sections = ["Context", "Task", "Touches", "Scope", "Acceptance criteria"];
   let previous = -1;
   for (const section of sections) {
@@ -211,25 +259,20 @@ export function validateSpecification(issue) {
   blockers(issue);
 }
 
-export function touchesProtectedPaths(issue) {
-  const touches = issue.body.split(/^## Touches\s*$/m)[1]?.split(/^## /m)[0] ?? "";
-  return /\.relay\/|\.github\/workflows\/|\.github\/scripts\/(?:(?:check-protected-paths|review-bot-disabled|issues)\.mjs|issues\/)/.test(touches);
-}
-
 /** Imported completed dependencies need an exported handover before they unblock new work. */
 export function dependencyComplete(issue, handovers) {
   return issue !== undefined && issue.metadata.state === "closed" && issue.metadata.stateReason === "completed" && handovers.has(issue.metadata.id);
 }
 
-export function diagnoseCatalog(catalog) {
+/** `only` limits the diagnostics to those ids; the rest of the catalog supplies parents and blockers. */
+export function diagnoseCatalog(catalog, only = null) {
   const diagnostics = [];
   const edges = new Map();
   for (const [id, issue] of catalog) {
+    if (only && !only.has(id)) continue;
     const add = message => diagnostics.push({ id, message });
-    if (issue.metadata.kind !== "implementation" && issue.metadata.labels.includes("agent:ready")) add("Only implementation issues can be ready");
     if (issue.metadata.labels.includes("spec:approved") && issue.metadata.labels.includes("spec:proposed")) add("Conflicting spec labels");
     if (issue.metadata.labels.includes("spec:approved") && !issue.metadata.approval) add("Approved label lacks approval provenance");
-    if (issue.metadata.labels.includes("agent:ready") && touchesProtectedPaths(issue)) add("Protected-path work cannot be queued");
     if (issue.metadata.parent !== null) {
       const parent = catalog.get(issue.metadata.parent);
       if (!parent) add(`Missing parent ${issue.metadata.parent}`);
@@ -267,13 +310,13 @@ export function diagnoseCatalog(catalog) {
   return diagnostics;
 }
 
+/** Open, approved implementation issues whose blockers are completed and have a handover. */
 export function readyIssues(catalog, handovers = new Set()) {
   const invalid = new Set(diagnoseCatalog(catalog).map(diagnostic => diagnostic.id));
   return [...catalog.values()].filter(issue => {
     const meta = issue.metadata;
     return !invalid.has(meta.id) && meta.kind === "implementation" && meta.state === "open"
-      && meta.labels.includes("spec:approved") && meta.labels.includes("agent:ready")
-      && !meta.labels.some(label => ["agent:blocked", "agent:needs-human-action", "relay:needs-human-action"].includes(label))
+      && meta.labels.includes("spec:approved")
       && meta.approval?.specSha256 === specDigest(issue)
       && blockers(issue).every(id => dependencyComplete(catalog.get(id), handovers));
   });

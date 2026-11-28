@@ -1,9 +1,9 @@
 ---
-status: accepted
+status: superseded
 date: 2026-11-24
 area: [mobile, cross-cutting]
 supersedes: [2026-10-25-conditional-mobile-verification-in-ci-and-relay]
-superseded-by: null
+superseded-by: 2026-11-28-pipelines-run-in-ci-only-and-mobile-devices-stay-local
 ---
 
 # Mobile verification follows the Android and Apple areas a change touches

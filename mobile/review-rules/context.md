@@ -97,7 +97,7 @@ configuration and the embed folder check of `scripts/kmp-framework`
 shared tests on the JVM and natively on macOS, and detekt with the formatting
 and Compose rules and no baseline. CI reports the non-required `mobile-android`
 (architecture, Android and detekt) and `mobile-apple` (architecture, shared Kotlin and Apple) jobs for
-the app areas a change touches, and Relay runs the same steps in `verify-mobile` after `verify-web`. These runs omit device
+the app areas a change touches. These runs omit device
 steps, which report NOT RUN; simulator and instrumented tests need a local
 run with reserved devices. The tasks here therefore do not re-derive across the tree
 what the checks enforce, but a violation the diff itself shows is still

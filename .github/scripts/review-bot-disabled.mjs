@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { isEntryScript } from "./is-entry-script.mjs";
 
-export function reviewBotDisabled(path = new URL("../../.relay/review-policy.json", import.meta.url)) {
+export function reviewBotDisabled(path = new URL("../review-policy.json", import.meta.url)) {
   const policy = JSON.parse(readFileSync(path, "utf8"));
   if (policy === null || typeof policy !== "object" || Array.isArray(policy)
       || typeof policy.enabled !== "boolean" || typeof policy.reason !== "string" || !policy.reason.trim()) {

@@ -45,5 +45,5 @@ repository for real with nobody watching. Report nothing for files outside
    revisions, that leaves out an area whose pipeline reads the path — a test
    that opens the file, a build that compiles it, a check that scans it — or
    that turns a failed comparison into fewer areas instead of all of them —
-   high. CI, Relay and agents skip that area's required jobs and verify for
+   high. CI skips that area's required jobs for
    such a change, so a wrong rule is a check that silently stops running.

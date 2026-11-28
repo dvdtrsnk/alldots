@@ -45,7 +45,6 @@ const CASES = [
   ["review-rules/rules.md", []],
   [".bb/AGENTS.md", []],
   [".claude/settings.json", []],
-  [".relay/workflows/implement-issue.md", []],
   ["assets/brand/logo.svg", []],
   ["README.md", []],
   [".gitignore", [...AREAS]],

@@ -8,9 +8,8 @@ description: "How a change under mobile/ is built, tested, linted and reported -
 CI reports the non-required `mobile-android` job (architecture, Android and
 detekt) for a change to Android code or to what both apps share, and
 `mobile-apple` (architecture, shared Kotlin and Apple) for a change to Apple
-code or to what both apps share. Relay's `verify-mobile` step runs the same
-steps after `verify-web`; `.github/scripts/changed-areas.mjs` decides both.
-Neither reserves devices: their device steps report NOT RUN. A local run with
+code or to what both apps share; `.github/scripts/changed-areas.mjs` decides
+both. Neither reserves devices: their device steps report NOT RUN. A local run with
 reserved devices supplies the simulator and instrumented-test evidence.
 Report each command as it ran; a step that did not run is never a pass.
 
@@ -74,7 +73,7 @@ or edge it describes (`mobile-feature-create`), never to make a finding go away.
 - SwiftLint must be the version `swiftlint_version` in
   `mobile/apple/.swiftlint.yml` pins (0.65.1); `verify` fails on another one,
   and SwiftLint itself refuses to lint with that configuration.
-- Other agents and Relay build on this host at the same time. On a Gradle lock
+- Other agents build on this host at the same time. On a Gradle lock
   timeout, wait and run again. Never kill a process you did not start, and
   never select processes by name (`.bb/AGENTS.md`). Write scratch output into
   an ignored `build/` directory of your worktree or a `mktemp` path.
