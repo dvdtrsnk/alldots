@@ -6,7 +6,9 @@ import XCTest
 @testable import Alldots
 
 /// The navigation of a shown `AppScene` on its real NavigatorUI stacks: each tab registers its own stack, a route
-/// reaches the stack of its tab with its presentation, and the scene provides each destination's screen.
+/// reaches the stack of its tab with its presentation, and the scene provides each destination's screen. A
+/// password-reset link opens the window's "Set a new password" sheet, which nothing may open or keep above the wake
+/// guard.
 final class AppSceneNavigationTests: XCTestCase {
 
     // MARK: - Tests
@@ -53,6 +55,131 @@ final class AppSceneNavigationTests: XCTestCase {
         XCTAssertTrue(window.presentsSheet, "The window must show the sheet")
         window.close()
     }
+
+    // MARK: - Password-reset links
+    @MainActor
+    func testAPasswordResetLinkShowsTheSetANewPasswordSheetForItsToken() async throws {
+        let models = SignedInModels()
+        let window = try SceneWindow()
+        let scene = AppComposition(models: models)
+        try await window.show(AppScene(composition: scene))
+        _ = try await registeredStack(.overview, of: scene)
+
+        scene.navigation.openPasswordReset(try resetLink(token: "first"))
+
+        try await eventually { window.presentsSheet && models.passwordResetTokens == ["first"] }
+        XCTAssertTrue(window.presentsSheet, "The window must show the Set a new password sheet")
+        XCTAssertEqual(models.passwordResetTokens, ["first"], "The sheet must be the form of the link's token")
+        window.close()
+    }
+
+    @MainActor
+    func testAPasswordResetLinkClosesTheSheetOfAStackFirst() async throws {
+        let models = SignedInModels()
+        let window = try SceneWindow()
+        let scene = AppComposition(models: models)
+        try await window.show(AppScene(composition: scene, selectedTab: .calendar))
+        let calendar = try await registeredStack(.calendar, of: scene)
+        try await presentSettledSheet(over: calendar, of: scene, in: window)
+
+        scene.navigation.openPasswordReset(try resetLink(token: "first"))
+
+        try await eventually {
+            !calendar.navigator.isPresenting && window.presentsSheet && models.passwordResetTokens == ["first"]
+        }
+        XCTAssertFalse(calendar.navigator.isPresenting, "The stack's sheet must be closed")
+        XCTAssertTrue(window.presentsSheet, "The window must show the Set a new password sheet instead")
+        XCTAssertEqual(models.passwordResetTokens, ["first"])
+        window.close()
+    }
+
+    @MainActor
+    func testALaterPasswordResetLinkReplacesTheSheetOfTheFirst() async throws {
+        let models = SignedInModels()
+        let window = try SceneWindow()
+        let scene = AppComposition(models: models)
+        try await window.show(AppScene(composition: scene))
+        _ = try await registeredStack(.overview, of: scene)
+        scene.navigation.openPasswordReset(try resetLink(token: "first"))
+        try await eventually { window.presentsSheet && models.passwordResetTokens == ["first"] }
+
+        scene.navigation.openPasswordReset(try resetLink(token: "second"))
+
+        try await eventually { window.presentsSheet && models.passwordResetTokens == ["first", "second"] }
+        XCTAssertEqual(models.passwordResetTokens, ["first", "second"], "The second link must get its own form")
+        XCTAssertEqual(scene.navigation.passwordReset.link?.token, "second")
+        XCTAssertTrue(window.presentsSheet)
+        window.close()
+    }
+
+    @MainActor
+    func testAnotherAddressOpensNothingAndClosesNothing() async throws {
+        let models = SignedInModels()
+        let window = try SceneWindow()
+        let scene = AppComposition(models: models)
+        try await window.show(AppScene(composition: scene, selectedTab: .calendar))
+        let calendar = try await registeredStack(.calendar, of: scene)
+        try await presentSettledSheet(over: calendar, of: scene, in: window)
+
+        for text in ["alldots://oauth?state=s&code=c", "https://alldots.app/?page=login#token=first"] {
+            scene.navigation.openPasswordReset(try XCTUnwrap(URL(string: text)))
+        }
+        try await Task.sleep(for: .milliseconds(300))
+
+        XCTAssertNil(scene.navigation.passwordReset.link)
+        XCTAssertTrue(models.passwordResetTokens.isEmpty, "No Set a new password form may be made")
+        XCTAssertEqual(calendar.navigator.presentingSheetOrCover as? AppDestination, .pending(title: "Profile"))
+        window.close()
+    }
+
+    @MainActor
+    func testAMissionThatStartsRingingClosesTheSetANewPasswordSheet() async throws {
+        let models = SignedInModels()
+        let guardModel = ScriptedWakeGuardScreenModel(state: WakeGuardState())
+        models.scriptedWakeGuard = guardModel
+        let window = try SceneWindow()
+        let scene = AppComposition(models: models)
+        try await window.show(AppScene(composition: scene))
+        _ = try await registeredStack(.overview, of: scene)
+        scene.navigation.openPasswordReset(try resetLink(token: "first"))
+        try await eventually { window.presentsSheet }
+
+        guardModel.publish(WakeGuardState(phase: .scanning, codeCount: 1))
+
+        try await eventually { scene.navigation.isBlocked && !window.presentsSheet }
+        XCTAssertTrue(scene.navigation.isBlocked)
+        XCTAssertNil(scene.navigation.passwordReset.link)
+        XCTAssertFalse(window.presentsSheet, "No sheet may stay above the wake guard")
+        window.close()
+    }
+
+    @MainActor
+    func testWhileAMissionRingsAPasswordResetLinkOpensNothingAndAfterItOpensAgain() async throws {
+        let models = SignedInModels()
+        let guardModel = ScriptedWakeGuardScreenModel(state: WakeGuardState(phase: .scanning, codeCount: 1))
+        models.scriptedWakeGuard = guardModel
+        let window = try SceneWindow()
+        let scene = AppComposition(models: models)
+        try await window.show(AppScene(composition: scene))
+        _ = try await registeredStack(.overview, of: scene)
+        XCTAssertTrue(scene.navigation.isBlocked)
+
+        scene.navigation.openPasswordReset(try resetLink(token: "first"))
+        try await Task.sleep(for: .milliseconds(300))
+
+        XCTAssertNil(scene.navigation.passwordReset.link)
+        XCTAssertFalse(window.presentsSheet, "A link must not open a sheet above the wake guard")
+        XCTAssertTrue(models.passwordResetTokens.isEmpty)
+
+        guardModel.publish(WakeGuardState())
+        try await eventually { !scene.navigation.isBlocked }
+        scene.navigation.openPasswordReset(try resetLink(token: "second"))
+
+        try await eventually { window.presentsSheet && models.passwordResetTokens == ["second"] }
+        XCTAssertTrue(window.presentsSheet, "Once the guard is gone a link opens its sheet again")
+        XCTAssertEqual(models.passwordResetTokens, ["second"])
+        window.close()
+    }
 }
 
 // MARK: - Helpers
@@ -66,5 +193,24 @@ private extension AppSceneNavigationTests {
             scene.navigation.stack(for: tab) as? NavigatorStackAdapter,
             "The \(tab) tab must register its NavigatorUI stack"
         )
+    }
+
+    /// Presents a sheet over the Calendar stack and returns once it finished appearing, as a sheet the person has open
+    /// has.
+    @MainActor
+    func presentSettledSheet(
+        over calendar: NavigatorStackAdapter,
+        of scene: AppComposition,
+        in window: SceneWindow
+    ) async throws {
+        scene.navigation.presentSheet(.pending(title: "Profile"), from: .calendar)
+        try await eventually { calendar.navigator.isPresenting && window.presentsSheet }
+        XCTAssertTrue(window.presentsSheet, "The window must show the Calendar stack's sheet")
+        try await Task.sleep(for: .milliseconds(800))
+    }
+
+    /// The password-reset link the server mails for `token`.
+    func resetLink(token: String) throws -> URL {
+        try XCTUnwrap(URL(string: "https://alldots.app/?page=password-reset#token=\(token)"))
     }
 }

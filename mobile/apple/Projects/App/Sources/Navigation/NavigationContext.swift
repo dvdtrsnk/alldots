@@ -16,6 +16,8 @@ final class NavigationContext {
     /// Whether something covers the whole window, as the wake guard does: no route opens anything under it, so that a
     /// tapped notification or any other route cannot put a screen above it.
     var isBlocked = false
+    /// The window's "Set a new password" sheet, which `openPasswordReset(_:)` opens.
+    let passwordReset = PasswordResetPresentation()
 }
 
 // MARK: - Stack registration
@@ -74,11 +76,12 @@ extension NavigationContext {
         stacks[tab]?.dismissPresented()
     }
 
-    /// Dismisses the sheets presented over every registered stack: what covers the whole window, as the wake guard
-    /// does, must not have a sheet above it.
+    /// Dismisses the sheets presented over every registered stack and the window's "Set a new password" sheet: what
+    /// covers the whole window, as the wake guard does, must not have a sheet above it.
     func dismissAllPresented() {
         for stack in stacks.values {
             stack.dismissPresented()
         }
+        passwordReset.link = nil
     }
 }

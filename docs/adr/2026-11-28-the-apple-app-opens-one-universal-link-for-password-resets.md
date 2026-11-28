@@ -49,7 +49,9 @@ Rejected:
   its origin, `https://alldots.app`, whatever server the window is signed in to.
 - **What it opens.** A valid link opens the "Set a new password" sheet over the window, signed in or not,
   after closing the sheets of the window's stacks; a later link replaces it. A link that arrives while the
-  wake guard blocks the window's navigation is dropped, as every route is then.
+  wake guard blocks the window's navigation is dropped, as every route is then, and a mission that starts
+  ringing closes the sheet with the sheets of the stacks (`NavigationContext.dismissAllPresented()`), because
+  nothing may sit above the guard. Any other URL closes nothing.
 - **Where the decision lives.** The sheet is the Auth feature's `PasswordResetScreen` over the shared
   `PasswordResetViewModel` (`HomeSDK.passwordReset`), which decides whether the form can be sent and sends
   `POST /api/auth/password-reset/consume` through `ResetPassword` and the `AuthRepository` port. Each refusal
