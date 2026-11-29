@@ -5,6 +5,7 @@ import cz.alldots.app.domain.ClockTime
 import cz.alldots.app.domain.JournalBirthday
 import cz.alldots.app.domain.JournalEvent
 import cz.alldots.app.domain.JournalInboxEntry
+import cz.alldots.app.domain.JournalInboxTarget
 import cz.alldots.app.domain.JournalPeriod
 import cz.alldots.app.domain.JournalPeriodPage
 import cz.alldots.app.domain.JournalQuarterPage
@@ -94,7 +95,11 @@ internal data class JournalBirthdayDto(val id: String, val personName: String) {
 }
 
 @Serializable
-internal data class JournalInboxTypeDto(val emoji: String? = null)
+internal data class JournalInboxTypeDto(val id: String? = null, val emoji: String? = null)
+
+/** The item a confirmed processing made (`openTarget` of the backend's `JournalInboxItemSummary`). */
+@Serializable
+internal data class JournalInboxTargetDto(val itemId: String, val databaseKey: String? = null)
 
 @Serializable
 internal data class JournalInboxDto(
@@ -105,6 +110,7 @@ internal data class JournalInboxDto(
     val status: String? = null,
     val processing: String? = null,
     val attachments: List<InboxAttachmentDto> = emptyList(),
+    val openTarget: JournalInboxTargetDto? = null,
 ) {
     fun toDomain(): JournalInboxEntry = JournalInboxEntry(
         id = id,
@@ -118,6 +124,8 @@ internal data class JournalInboxDto(
         } else {
             attachments.mapNotNull { it.toServerAttachment() }
         },
+        typeId = type?.id,
+        target = openTarget?.let { JournalInboxTarget(it.itemId, it.databaseKey) },
     )
 }
 

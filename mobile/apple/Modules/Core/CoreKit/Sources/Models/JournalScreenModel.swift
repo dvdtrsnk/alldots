@@ -173,6 +173,18 @@ public enum JournalInboxStatus: Equatable, Sendable {
     case invalid
 }
 
+/// The item a confirmed processing of an Inbox item made, in the database `databaseKey`.
+public struct JournalInboxTarget: Equatable, Sendable {
+
+    public let itemId: String
+    public let databaseKey: String?
+
+    public init(itemId: String, databaseKey: String?) {
+        self.itemId = itemId
+        self.databaseKey = databaseKey
+    }
+}
+
 public struct JournalInboxItem: Equatable, Sendable, Identifiable {
 
     public let id: String
@@ -182,6 +194,10 @@ public struct JournalInboxItem: Equatable, Sendable, Identifiable {
     public let status: JournalInboxStatus
     /// Its files, in the order the item lists them.
     public let attachments: [InboxAttachment]
+    /// Its type, nil for none.
+    public let typeId: String?
+    /// What its confirmed processing made, which a tap on it opens; nil until there is one.
+    public let target: JournalInboxTarget?
 
     public init(
         id: String,
@@ -189,7 +205,9 @@ public struct JournalInboxItem: Equatable, Sendable, Identifiable {
         text: String? = nil,
         emoji: String? = nil,
         status: JournalInboxStatus = .none,
-        attachments: [InboxAttachment] = []
+        attachments: [InboxAttachment] = [],
+        typeId: String? = nil,
+        target: JournalInboxTarget? = nil
     ) {
         self.id = id
         self.time = time
@@ -197,12 +215,14 @@ public struct JournalInboxItem: Equatable, Sendable, Identifiable {
         self.emoji = emoji
         self.status = status
         self.attachments = attachments
+        self.typeId = typeId
+        self.target = target
     }
 }
 
 /// The diary: the selected period of the time axis with its note and, for a day, its events, birthdays and Inbox.
-/// A month has no `page` of its own; it lists its `weeks`. A year lists its `quarters`. A day has its own week in
-/// `weeks`.
+/// A month has its own `page` and lists its `weeks`; a year has its own `page` and lists its `quarters`. A day has its
+/// own week in `weeks`.
 public struct JournalState: Equatable, Sendable {
 
     public var phase: JournalPhase
@@ -300,6 +320,8 @@ public enum JournalAction: Equatable, Sendable {
     case showAxisAround(day: String)
     case openEvent(id: String)
     case openInbox
+    /// Opens what the processing of the Inbox entry `entryId` made; an entry without one is ignored.
+    case openInboxTarget(entryId: String)
     /// Makes the attachment `attachmentId` of the Inbox entry `entryId` ready to preview, in `JournalState.attachment`.
     case openAttachment(entryId: String, attachmentId: String)
     /// Ends the preview of an attachment, or its failure, and stops one being opened.
@@ -310,6 +332,8 @@ public enum JournalEffect: Equatable, Sendable {
 
     case openEvent(id: String)
     case openInbox
+    /// Opens the item `itemId` of the database `databaseKey`.
+    case openItem(itemId: String, databaseKey: String?)
 }
 
 public typealias JournalScreenModel = ScreenModel<JournalState, JournalAction, JournalEffect>

@@ -1,9 +1,6 @@
 import CoreKit
 import DesignSystem
-import PDFKit
-import PhotosUI
 import SwiftUI
-import UniformTypeIdentifiers
 
 /// The row under today's Inbox items that writes something down into the Inbox: a type picked from a menu, a text,
 /// and a photo, a file or, on an iPhone or iPad with the document scanner, a scanned document. The text stays in this
@@ -17,10 +14,7 @@ struct JournalCaptureRow: View {
 
     // MARK: - State
     @State private var draft = ""
-    @State private var choosingPhoto = false
-    @State private var photo: PhotosPickerItem?
-    @State private var importing = false
-    @State private var scanning = false
+    @State private var picking: CaptureFilePicking?
     /// A picked photo or file whose bytes could not be read, or a scan that could not be kept.
     @State private var unreadable = false
 
@@ -52,27 +46,19 @@ struct JournalCaptureRow: View {
                 }
             }
         }
-        .photosPicker(isPresented: $choosingPhoto, selection: $photo, matching: .images)
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.item]) { result in pickFile(result) }
-        .documentScanner(isPresented: $scanning, onFinish: attachScan) { unreadable = true }
-        .onChange(of: photo) { _, item in pickPhoto(item) }
+        .captureFilePickers(
+            $picking,
+            onFile: { file, source in viewModel.attach(file, source: source) },
+            onScan: { pages in viewModel.attachScan(pages, scannedAt: .now) },
+            onUnreadable: { unreadable = true }
+        )
         .onChange(of: viewModel.captured) { _, _ in draft = "" }
-        .alert(
-            Text("journal.capture.failed", bundle: .module),
-            isPresented: failureShown,
-            presenting: viewModel.state.failure
-        ) { _ in
-            Button(role: .cancel, action: viewModel.dismissFailure) { Text("journal.problem.dismiss", bundle: .module) }
-        } message: { failure in
-            Text(FailureKind.message(for: failure.kind))
-        }
         .alert(Text("journal.capture.failed", bundle: .module), isPresented: $unreadable) {
             Button(role: .cancel) {} label: { Text("journal.problem.dismiss", bundle: .module) }
         } message: {
             Text(FailureKind.message(for: .invalidData))
         }
         .task { viewModel.loadTypes() }
-        .task { await viewModel.observe() }
     }
 }
 
@@ -104,14 +90,14 @@ private extension JournalCaptureRow {
 
     var attachMenu: some View {
         Menu {
-            Button { choosingPhoto = true } label: {
+            Button { picking = .photo } label: {
                 Label { Text("journal.capture.photo", bundle: .module) } icon: { Image(systemName: "photo") }
             }
-            Button { importing = true } label: {
+            Button { picking = .file } label: {
                 Label { Text("journal.capture.file", bundle: .module) } icon: { Image(systemName: "doc") }
             }
             if ScanDocument.isScannerSupported {
-                Button { scanning = true } label: {
+                Button { picking = .scan } label: {
                     Label { Text("journal.capture.scan", bundle: .module) } icon: {
                         Image(systemName: "doc.viewfinder")
                     }
@@ -157,10 +143,6 @@ private extension JournalCaptureRow {
     var canSend: Bool {
         !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || viewModel.state.attachment != nil
     }
-
-    var failureShown: Binding<Bool> {
-        Binding(get: { viewModel.state.failure != nil }, set: { if !$0 { viewModel.dismissFailure() } })
-    }
 }
 
 // MARK: - Actions
@@ -169,43 +151,5 @@ private extension JournalCaptureRow {
     func send() {
         guard canSend, !viewModel.state.sending else { return }
         viewModel.submit(text: draft, day: day, time: ClockTime.string(from: .now))
-    }
-
-    func pickPhoto(_ item: PhotosPickerItem?) {
-        guard let item else { return }
-        photo = nil
-        let name = String(
-            format: String(localized: "journal.capture.photoName", bundle: .module),
-            ClockTime.string(from: .now)
-        )
-        Task {
-            do {
-                guard let data = try await item.loadTransferable(type: Data.self) else {
-                    unreadable = true
-                    return
-                }
-                let type = item.supportedContentTypes.first { $0.conforms(to: .image) }
-                viewModel.attach(CaptureFile.photo(data, type: type, named: name), source: .photoLibrary)
-            } catch {
-                unreadable = true
-            }
-        }
-    }
-
-    func attachScan(_ pages: [PDFPage]) {
-        if !viewModel.attachScan(pages, scannedAt: .now) { unreadable = true }
-    }
-
-    func pickFile(_ result: Result<URL, Error>) {
-        // A cancelled picker answers with no URL and nothing to report.
-        guard case .success(let url) = result else { return }
-        Task {
-            do {
-                let file = try await Task.detached(operation: { try CaptureFile.read(url) }).value
-                viewModel.attach(file, source: .files)
-            } catch {
-                unreadable = true
-            }
-        }
     }
 }

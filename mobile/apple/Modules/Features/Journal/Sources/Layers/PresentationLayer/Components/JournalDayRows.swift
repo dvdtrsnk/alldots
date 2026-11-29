@@ -66,95 +66,6 @@ struct JournalBirthdayRow: View {
     }
 }
 
-/// An Inbox item captured on the selected day: when, its type, its text, its attachments by name and where it
-/// stands. A tap on an attachment opens it; the one being made ready shows a progress indicator.
-struct JournalInboxRow: View {
-
-    // MARK: - Dependencies
-    let item: JournalInboxItem
-    /// The id of the attachment being made ready to preview.
-    let openingAttachment: String?
-    let onOpenAttachment: (InboxAttachment) -> Void
-
-    // MARK: - Body
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: Theme.Spacing.small) {
-            Text(item.time ?? "").font(.footnote).monospacedDigit().foregroundStyle(Theme.Colors.secondaryText)
-                .frame(minWidth: 40, alignment: .leading)
-            Text(item.emoji ?? "+")
-            VStack(alignment: .leading, spacing: 4) {
-                if let text = item.text { Text(text) }
-                ForEach(item.attachments) { attachment in
-                    attachmentButton(attachment)
-                }
-                if let status = item.status.message {
-                    Text(status).font(.footnote).foregroundStyle(item.status.color)
-                }
-            }
-            Spacer(minLength: 0)
-            if item.status == .waiting {
-                Image(systemName: "clock")
-                    .font(.footnote)
-                    .foregroundStyle(item.status.color)
-                    .accessibilityLabel(Text("journal.inbox.status.waiting", bundle: .module))
-            }
-        }
-    }
-
-}
-
-// MARK: - Subviews
-private extension JournalInboxRow {
-
-    func attachmentButton(_ attachment: InboxAttachment) -> some View {
-        let opening = openingAttachment == attachment.id
-        return Button { onOpenAttachment(attachment) } label: {
-            HStack(spacing: 6) {
-                Label(
-                    attachment.name ?? String(localized: "journal.inbox.attachment", bundle: .module),
-                    systemImage: "paperclip"
-                )
-                .font(.footnote)
-                .foregroundStyle(Theme.Colors.accent)
-                if opening {
-                    ProgressView()
-                        .controlSize(.mini)
-                        .accessibilityLabel(Text("journal.attachment.opening", bundle: .module))
-                }
-            }
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .disabled(opening)
-        .accessibilityIdentifier(JournalIdentifiers.inboxAttachmentPrefix + attachment.id)
-    }
-}
-
-// MARK: - Status
-private extension JournalInboxStatus {
-
-    var message: String? {
-        switch self {
-        case .none, .waiting: nil
-        case .pending: String(localized: "journal.inbox.status.pending", bundle: .module)
-        case .failed: String(localized: "journal.inbox.status.failed", bundle: .module)
-        case .needsClarification: String(localized: "journal.inbox.status.needsClarification", bundle: .module)
-        case .proposed: String(localized: "journal.inbox.status.proposed", bundle: .module)
-        case .confirmed: String(localized: "journal.inbox.status.confirmed", bundle: .module)
-        case .rejected: String(localized: "journal.inbox.status.rejected", bundle: .module)
-        case .invalid: String(localized: "journal.inbox.status.invalid", bundle: .module)
-        }
-    }
-
-    var color: Color {
-        switch self {
-        case .failed, .invalid, .rejected: Theme.Colors.destructive
-        case .proposed, .needsClarification: Theme.Colors.accent
-        case .none, .waiting, .pending, .confirmed: Theme.Colors.secondaryText
-        }
-    }
-}
-
 // MARK: - Preview
 #Preview("Rows") {
     VStack(alignment: .leading, spacing: 12) {
@@ -166,22 +77,6 @@ private extension JournalInboxStatus {
             onOpen: {}
         )
         JournalBirthdayRow(birthday: JournalBirthday(id: "b", personName: "Jana Kovářová"))
-        JournalInboxRow(
-            item: JournalInboxItem(
-                id: "i", time: "18:02", text: "Faktura za obklady", emoji: "💸", status: .proposed,
-                attachments: [
-                    InboxAttachment(id: "a1", name: "Faktura.pdf", mediaType: "application/pdf"),
-                    InboxAttachment(id: "a2", mediaType: "image/jpeg")
-                ]
-            ),
-            openingAttachment: "a2",
-            onOpenAttachment: { _ in }
-        )
-        JournalInboxRow(
-            item: JournalInboxItem(id: "c", time: "18:10", text: "Zavolat instalatérovi", status: .waiting),
-            openingAttachment: nil,
-            onOpenAttachment: { _ in }
-        )
     }
     .padding()
 }

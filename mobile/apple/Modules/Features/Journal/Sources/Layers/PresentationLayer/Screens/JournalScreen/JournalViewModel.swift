@@ -65,6 +65,11 @@ final class JournalViewModel: ObservableObject {
         model.send(.openEvent(id: event.id))
     }
 
+    /// Opens what the processing of `item` made.
+    func openTarget(of item: JournalInboxItem) {
+        model.send(.openInboxTarget(entryId: item.id))
+    }
+
     func openAttachment(_ item: JournalInboxItem, _ attachment: InboxAttachment) {
         model.send(.openAttachment(entryId: item.id, attachmentId: attachment.id))
     }
@@ -81,6 +86,7 @@ private extension JournalViewModel {
         switch effect {
         case .openEvent(let id): router.showEvent(id: id)
         case .openInbox: router.showInbox()
+        case .openItem(let itemId, let databaseKey): router.showItem(itemId: itemId, databaseKey: databaseKey)
         }
     }
 }

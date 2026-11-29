@@ -4,8 +4,8 @@ import NoteEditor
 import SwiftUI
 
 /// The cards of one period of the diary, from the state given: a day shows its week, events, Inbox and note; a month
-/// lists its weeks; a year shows its note and lists its quarters. While a turn of the page goes on, two of these lie
-/// side by side, the page leaving with the state it had and the page coming with the diary's.
+/// shows its note and lists its weeks; a year shows its note and lists its quarters. While a turn of the page goes on,
+/// two of these lie side by side, the page leaving with the state it had and the page coming with the diary's.
 struct JournalPageView: View {
 
     // MARK: - Dependencies
@@ -22,6 +22,8 @@ struct JournalPageView: View {
     /// The id of the Inbox attachment being made ready to preview.
     let openingAttachment: String?
     let onOpenAttachment: (JournalInboxItem, InboxAttachment) -> Void
+    /// Opens what the processing of an Inbox item made.
+    let onOpenTarget: (JournalInboxItem) -> Void
     let onCaptured: () -> Void
 
     // MARK: - Body
@@ -42,8 +44,9 @@ struct JournalPageView: View {
     static var margin: CGFloat { Theme.Spacing.medium }
     /// The room between two sections of the page, which lie on it without cards.
     static var sectionSpacing: CGFloat { Theme.Spacing.large }
-    /// The keys the events, the Inbox and the note of a day are opened or closed by, in `flippedSections`: one for
-    /// every day, so a section the person opened or closed stays so from day to day.
+    /// The keys the events, the Inbox and the note of a day, a month or a year are opened or closed by, in
+    /// `flippedSections`: one for every period, so a section the person opened or closed stays so from period to
+    /// period.
     static var eventsSectionKey: String { "events" }
     static var inboxSectionKey: String { "inbox" }
     static var notesSectionKey: String { "notes" }
@@ -70,18 +73,7 @@ private extension JournalPageView {
         }
         eventsSection
         inboxSection
-        if let page = state.page {
-            section(
-                Text("journal.notes", bundle: .module),
-                collapsing: .init(
-                    key: Self.notesSectionKey,
-                    identifier: JournalIdentifiers.notesToggle,
-                    openByDefault: true
-                )
-            ) {
-                notes.editor(page, focus: focus)
-            }
-        }
+        notesSection
     }
 
     var eventsSection: some View {
@@ -120,9 +112,13 @@ private extension JournalPageView {
                 Text("journal.inbox.none", bundle: .module).foregroundStyle(Theme.Colors.secondaryText)
             }
             ForEach(items) { item in
-                JournalInboxRow(item: item, openingAttachment: openingAttachment) { attachment in
-                    onOpenAttachment(item, attachment)
-                }
+                JournalInboxRow(
+                    item: item,
+                    openingAttachment: openingAttachment,
+                    capture: capture,
+                    onOpenAttachment: { attachment in onOpenAttachment(item, attachment) },
+                    onOpenTarget: { onOpenTarget(item) }
+                )
                 if item.id != items.last?.id || isToday { rowDivider }
             }
             if isToday {
@@ -135,6 +131,7 @@ private extension JournalPageView {
     // MARK: Month
     var monthContent: some View {
         VStack(alignment: .leading, spacing: Self.sectionSpacing) {
+            notesSection
             ForEach(state.weeks) { week in
                 weekCard(week, openByDefault: week.contains(day: state.today))
             }
@@ -144,7 +141,7 @@ private extension JournalPageView {
     // MARK: Year
     var yearContent: some View {
         VStack(alignment: .leading, spacing: Self.sectionSpacing) {
-            periodNote
+            notesSection
             ForEach(state.quarters) { quarter in
                 quarterCard(quarter)
             }
@@ -152,6 +149,23 @@ private extension JournalPageView {
     }
 
     // MARK: Own note
+    /// The period's own note under its heading, which opens and closes it; a day, a month and a year have one.
+    @ViewBuilder var notesSection: some View {
+        if let page = state.page {
+            section(
+                Text("journal.notes", bundle: .module),
+                collapsing: .init(
+                    key: Self.notesSectionKey,
+                    identifier: JournalIdentifiers.notesToggle,
+                    openByDefault: true
+                )
+            ) {
+                notes.editor(page, focus: focus)
+            }
+        }
+    }
+
+    /// The note of a quarter or a week shown as its own period, straight on the page.
     @ViewBuilder var periodNote: some View {
         if let page = state.page {
             card { notes.editor(page, focus: focus) }

@@ -107,7 +107,25 @@ struct JournalScreen: View {
                 if selection == todayBrings { todayBrings = nil } else { selectionTicks += 1 }
             }
             .journalAttachmentPreview(viewModel.state.attachment, close: viewModel.closeAttachment)
+            .alert(
+                Text(
+                    capture.lastWriteWasChange
+                        ? LocalizedStringKey("journal.inbox.changeFailed") : "journal.capture.failed",
+                    bundle: .module
+                ),
+                isPresented: captureFailureShown,
+                presenting: capture.state.failure
+            ) { _ in
+                Button(role: .cancel, action: capture.dismissFailure) {
+                    Text("journal.problem.dismiss", bundle: .module)
+                }
+            } message: { failure in
+                Text(FailureKind.message(for: failure.kind))
+            }
             .task { await viewModel.observe() }
+            // The Inbox of every day writes through the capture model: a capture, or a change of an item.
+            .task { await capture.observe() }
+            .onChange(of: capture.changed) { _, _ in viewModel.retry() }
             // Back at the front, perhaps on a later day: the period is read again, and the server's answer names
             // today, which the diary then selects if it is a new day.
             .onChange(of: scenePhase) { _, phase in
@@ -121,6 +139,11 @@ struct JournalScreen: View {
 
 // MARK: - Subviews
 private extension JournalScreen {
+
+    /// Whether a capture or a change of an Inbox item failed, until the person dismisses it.
+    var captureFailureShown: Binding<Bool> {
+        Binding(get: { capture.state.failure != nil }, set: { if !$0 { capture.dismissFailure() } })
+    }
 
     /// Whether today's own day is selected, where Today is not shown.
     var isTodaySelected: Bool {
@@ -269,6 +292,7 @@ private extension JournalScreen {
             onOpenEvent: viewModel.openEvent,
             openingAttachment: viewModel.state.attachment?.openingId,
             onOpenAttachment: viewModel.openAttachment,
+            onOpenTarget: viewModel.openTarget(of:),
             onCaptured: viewModel.retry
         )
     }

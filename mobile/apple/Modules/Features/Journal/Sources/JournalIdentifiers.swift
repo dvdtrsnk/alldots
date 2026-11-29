@@ -17,6 +17,15 @@ enum JournalIdentifiers {
     static let notesToggle = "journal.notes.toggle"
     /// Followed by the attachment id.
     static let inboxAttachmentPrefix = "journal.inbox.attachment."
+    /// The following are followed by the Inbox item's id.
+    static let inboxItemPrefix = "journal.inbox.item."
+    static let inboxTimePrefix = "journal.inbox.time."
+    static let inboxTypePrefix = "journal.inbox.type."
+    static let inboxTargetPrefix = "journal.inbox.target."
+    static let inboxTimePicker = "journal.inbox.timePicker"
+    static let inboxTimeSave = "journal.inbox.timeSave"
+    static let inboxEditText = "journal.inbox.editText"
+    static let inboxDeleteConfirm = "journal.inbox.deleteConfirm"
     static let captureText = "journal.capture.text"
     static let captureSend = "journal.capture.send"
     static let captureType = "journal.capture.type"

@@ -71,6 +71,10 @@ enum class JournalInboxStatus {
     INVALID,
 }
 
+/**
+ * An Inbox item of the day. [typeId] is its type, `null` for none. [targetItemId] is the item its confirmed processing
+ * made, in the database [targetDatabaseKey], which a tap on it opens; `null` until there is one.
+ */
 data class JournalInboxState(
     val id: String,
     val time: String?,
@@ -78,6 +82,9 @@ data class JournalInboxState(
     val emoji: String?,
     val status: JournalInboxStatus,
     val attachments: List<AttachmentState>,
+    val typeId: String? = null,
+    val targetItemId: String? = null,
+    val targetDatabaseKey: String? = null,
 )
 
 /** One cell of a row of the time axis; [start] is the first day of its period, `YYYY-MM-DD`. */

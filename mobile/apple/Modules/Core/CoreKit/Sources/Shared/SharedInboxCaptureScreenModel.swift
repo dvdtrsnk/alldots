@@ -55,7 +55,8 @@ extension SharedInboxCaptureScreenModel {
                 InboxCaptureAttachment(filename: $0.filename, mimeType: $0.mimeType, byteSize: Int($0.byteSize))
             },
             sending: state.sending,
-            failure: state.failure.map(Failed.init)
+            failure: state.failure.map(Failed.init),
+            changing: state.changing
         )
     }
 
@@ -82,6 +83,20 @@ extension SharedInboxCaptureScreenModel {
         case .removeAttachment: SharedSDK.InboxCaptureActionRemoveAttachment.shared
         case .submit(let text, let day, let time): SharedSDK.InboxCaptureActionSubmit(text: text, day: day, time: time)
         case .dismissFailure: SharedSDK.InboxCaptureActionDismissFailure.shared
+        case .editText(let itemId, let text): SharedSDK.InboxCaptureActionEditText(itemId: itemId, text: text)
+        case .changeType(let itemId, let typeId): SharedSDK.InboxCaptureActionChangeType(itemId: itemId, typeId: typeId)
+        case .changeTime(let itemId, let time): SharedSDK.InboxCaptureActionChangeTime(itemId: itemId, time: time)
+        case .attachToItem(let itemId, let filename, let mimeType, let base64, let source):
+            SharedSDK.InboxCaptureActionAttachToItem(
+                itemId: itemId,
+                filename: filename,
+                mimeType: mimeType,
+                base64: base64,
+                source: Self.source(source)
+            )
+        case .removeItemAttachment(let itemId, let attachmentId):
+            SharedSDK.InboxCaptureActionRemoveItemAttachment(itemId: itemId, attachmentId: attachmentId)
+        case .deleteItem(let itemId): SharedSDK.InboxCaptureActionDeleteItem(itemId: itemId)
         }
     }
 
@@ -96,6 +111,7 @@ extension SharedInboxCaptureScreenModel {
     static func effect(_ effect: any SharedSDK.InboxCaptureEffect) -> InboxCaptureEffect {
         switch onEnum(of: effect) {
         case .captured: .captured
+        case .changed: .changed
         }
     }
 }

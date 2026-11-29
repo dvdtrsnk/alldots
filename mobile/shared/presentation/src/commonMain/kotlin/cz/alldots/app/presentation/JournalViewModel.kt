@@ -106,9 +106,15 @@ class JournalViewModel internal constructor(
             is JournalAction.Turn -> state.value.selection.let { select(it.kind, it.shifted(action.steps).toString()) }
             is JournalAction.OpenEvent -> emit(JournalEffect.OpenEvent(action.id))
             JournalAction.OpenInbox -> emit(JournalEffect.OpenInbox)
+            is JournalAction.OpenInboxTarget -> openTarget(action.entryId)
             is JournalAction.OpenAttachment -> previews.open(action.attachmentId, attachment(action))
             JournalAction.CloseAttachment -> previews.close()
         }
+    }
+
+    private fun openTarget(entryId: String) {
+        val target = shownInbox.firstOrNull { it.id == entryId }?.target ?: return
+        emit(JournalEffect.OpenItem(target.itemId, target.databaseKey))
     }
 
     /** The attachment of an entry the diary shows, or of one it keeps beside it. */
@@ -253,12 +259,12 @@ class JournalViewModel internal constructor(
         kept[JournalPeriod.containing(kind.toType(), start)]?.toContent(JournalSelection(kind, start.toString()))
 }
 
-/** What [this] page shows for [selection]: a month has no note of its own. */
+/** What [this] page shows for [selection]. */
 private fun JournalPeriodPage.toContent(selection: JournalSelection): JournalPeriodContent {
     val ref = JournalPageRef(period.type.toKind(), period.key)
     return JournalPeriodContent(
         shown = selection,
-        page = if (period.type == JournalPeriodType.MONTH) null else pageState(ref, markdown),
+        page = pageState(ref, markdown),
         weeks = weeks.map { week -> week.toState() },
         quarters = quarters.map { quarter -> quarter.toState() },
         events = events.map { event -> event.toState() },

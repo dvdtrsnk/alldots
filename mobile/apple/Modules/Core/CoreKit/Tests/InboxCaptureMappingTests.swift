@@ -14,7 +14,8 @@ final class InboxCaptureMappingTests: XCTestCase {
             typeId: "t1",
             attachment: SharedSDK.InboxCaptureAttachmentState(filename: "a.png", mimeType: "image/png", byteSize: 3),
             sending: true,
-            failure: SharedSDK.Failed(kind: .rejected)
+            failure: SharedSDK.Failed(kind: .rejected),
+            changing: ["i1"]
         )
         XCTAssertEqual(
             SharedInboxCaptureScreenModel.state(state),
@@ -24,11 +25,12 @@ final class InboxCaptureMappingTests: XCTestCase {
                 typeId: "t1",
                 attachment: CoreKit.InboxCaptureAttachment(filename: "a.png", mimeType: "image/png", byteSize: 3),
                 sending: true,
-                failure: CoreKit.Failed(kind: .rejected)
+                failure: CoreKit.Failed(kind: .rejected),
+                changing: ["i1"]
             )
         )
         let empty = SharedSDK.InboxCaptureState(
-            types: [], typesPhase: .idle, typeId: nil, attachment: nil, sending: false, failure: nil
+            types: [], typesPhase: .idle, typeId: nil, attachment: nil, sending: false, failure: nil, changing: []
         )
         XCTAssertEqual(SharedInboxCaptureScreenModel.state(empty), CoreKit.InboxCaptureState())
     }
@@ -79,6 +81,43 @@ final class InboxCaptureMappingTests: XCTestCase {
         XCTAssertEqual(submit.time, "08:15")
     }
 
+    func testChangesOfACapturedItemCarryTheirArguments() throws {
+        let text = try XCTUnwrap(
+            SharedInboxCaptureScreenModel.action(.editText(itemId: "i1", text: "New"))
+                as? SharedSDK.InboxCaptureActionEditText
+        )
+        XCTAssertEqual([text.itemId, text.text], ["i1", "New"])
+        let type = try XCTUnwrap(
+            SharedInboxCaptureScreenModel.action(.changeType(itemId: "i1", typeId: "t2"))
+                as? SharedSDK.InboxCaptureActionChangeType
+        )
+        XCTAssertEqual([type.itemId, type.typeId], ["i1", "t2"])
+        let time = try XCTUnwrap(
+            SharedInboxCaptureScreenModel.action(.changeTime(itemId: "i1", time: "09:30"))
+                as? SharedSDK.InboxCaptureActionChangeTime
+        )
+        XCTAssertEqual([time.itemId, time.time], ["i1", "09:30"])
+        let attach = try XCTUnwrap(
+            SharedInboxCaptureScreenModel.action(
+                .attachToItem(itemId: "i1", filename: "a.png", mimeType: "image/png", base64: "YWJj", source: .files)
+            ) as? SharedSDK.InboxCaptureActionAttachToItem
+        )
+        XCTAssertEqual(
+            [attach.itemId, attach.filename, attach.mimeType, attach.base64],
+            ["i1", "a.png", "image/png", "YWJj"]
+        )
+        XCTAssertEqual(attach.source, .files)
+        let remove = try XCTUnwrap(
+            SharedInboxCaptureScreenModel.action(.removeItemAttachment(itemId: "i1", attachmentId: "a1"))
+                as? SharedSDK.InboxCaptureActionRemoveItemAttachment
+        )
+        XCTAssertEqual([remove.itemId, remove.attachmentId], ["i1", "a1"])
+        let delete = try XCTUnwrap(
+            SharedInboxCaptureScreenModel.action(.deleteItem(itemId: "i2")) as? SharedSDK.InboxCaptureActionDeleteItem
+        )
+        XCTAssertEqual(delete.itemId, "i2")
+    }
+
     func testEverySourceMaps() {
         XCTAssertEqual(SharedInboxCaptureScreenModel.source(.camera), .camera)
         XCTAssertEqual(SharedInboxCaptureScreenModel.source(.photoLibrary), .photoLibrary)
@@ -87,6 +126,7 @@ final class InboxCaptureMappingTests: XCTestCase {
 
     func testTheCapturedEffectMaps() {
         XCTAssertEqual(SharedInboxCaptureScreenModel.effect(SharedSDK.InboxCaptureEffectCaptured.shared), .captured)
+        XCTAssertEqual(SharedInboxCaptureScreenModel.effect(SharedSDK.InboxCaptureEffectChanged.shared), .changed)
     }
 
     func testTheRealViewModelStartsIdleAndClosesWithItsBridge() async throws {

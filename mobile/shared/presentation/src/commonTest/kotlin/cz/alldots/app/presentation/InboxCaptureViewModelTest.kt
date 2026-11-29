@@ -4,6 +4,8 @@ import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.InboxCapture
 import cz.alldots.app.domain.InboxCaptureRepository
 import cz.alldots.app.domain.InboxCaptureSource
+import cz.alldots.app.domain.InboxItemEdit
+import cz.alldots.app.domain.InboxItemRepository
 import cz.alldots.app.domain.InboxType
 import cz.alldots.app.domain.RepositoryResult
 import kotlinx.coroutines.CompletableDeferred
@@ -41,11 +43,29 @@ private class ScriptedCaptureRepository : InboxCaptureRepository {
     }
 }
 
+/** Changes and deletions of captured items whose answers a test replaces; every call is recorded. */
+private class ScriptedItemRepository : InboxItemRepository {
+    val edits = mutableListOf<Pair<String, InboxItemEdit>>()
+    val deletions = mutableListOf<String>()
+    var onWrite: suspend () -> RepositoryResult<Unit> = { RepositoryResult.Content(Unit) }
+
+    override suspend fun edit(itemId: String, edit: InboxItemEdit): RepositoryResult<Unit> {
+        edits += itemId to edit
+        return onWrite()
+    }
+
+    override suspend fun delete(itemId: String): RepositoryResult<Unit> {
+        deletions += itemId
+        return onWrite()
+    }
+}
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class InboxCaptureViewModelTest : MainDispatcherTest() {
     private val repository = ScriptedCaptureRepository()
+    private val items = ScriptedItemRepository()
 
-    private fun viewModel() = InboxCaptureViewModel(repository)
+    private fun viewModel() = InboxCaptureViewModel(repository, items)
 
     private fun attach(filename: String, mimeType: String, source: InboxCaptureAttachmentSource) =
         InboxCaptureAction.Attach(filename, mimeType, CAPTURE_BYTES, source)
@@ -213,4 +233,72 @@ class InboxCaptureViewModelTest : MainDispatcherTest() {
         runCurrent()
         assertEquals(0, repository.typeReads)
     }
+
+    @Test fun `a captured item's text time attachments and deletion are written and announced`() = runTest(dispatcher) {
+        val vm = viewModel()
+        val seen = effects(vm)
+        vm.onAction(InboxCaptureAction.EditText("i1", "  New text  "))
+        assertEquals(setOf("i1"), vm.state.value.changing)
+        runCurrent()
+        vm.onAction(InboxCaptureAction.ChangeTime("i1", "09:30"))
+        runCurrent()
+        vm.onAction(
+            InboxCaptureAction.AttachToItem(
+                "i1",
+                "a.png",
+                "image/png",
+                CAPTURE_BYTES,
+                InboxCaptureAttachmentSource.FILES,
+            ),
+        )
+        runCurrent()
+        vm.onAction(InboxCaptureAction.RemoveItemAttachment("i1", "att1"))
+        runCurrent()
+        vm.onAction(InboxCaptureAction.DeleteItem("i2"))
+        runCurrent()
+        assertEquals(listOf("i1", "i1", "i1", "i1"), items.edits.map { it.first })
+        val (text, time, attached, removed) = items.edits.map { it.second }
+        assertEquals("New text", text.text)
+        assertEquals("09:30", time.time)
+        assertNull(time.text)
+        assertEquals("a.png", attached.file?.filename)
+        assertEquals(InboxCaptureSource.FILES, attached.file?.source)
+        assertEquals(listOf("att1"), removed.removeAttachmentIds)
+        assertEquals(listOf("i2"), items.deletions)
+        assertEquals(List<InboxCaptureEffect>(5) { InboxCaptureEffect.Changed }, seen)
+        assertTrue(vm.state.value.changing.isEmpty())
+        vm.close()
+    }
+
+    @Test fun `a type change takes only a loaded type`() = runTest(dispatcher) {
+        val vm = viewModel()
+        vm.onAction(InboxCaptureAction.ChangeType("i1", "t1"))
+        runCurrent()
+        assertTrue(items.edits.isEmpty(), "No type is known before the types load")
+        vm.onAction(InboxCaptureAction.LoadTypes)
+        runCurrent()
+        vm.onAction(InboxCaptureAction.ChangeType("i1", "unknown"))
+        vm.onAction(InboxCaptureAction.ChangeType("i1", "t2"))
+        runCurrent()
+        assertEquals(listOf("t2"), items.edits.map { it.second.typeId })
+        vm.close()
+    }
+
+    @Test fun `a refused change shows its failure and a second change of the same item waits for none`() =
+        runTest(dispatcher) {
+            val gate = CompletableDeferred<RepositoryResult<Unit>>()
+            items.onWrite = { gate.await() }
+            val vm = viewModel()
+            val seen = effects(vm)
+            vm.onAction(InboxCaptureAction.DeleteItem("i1"))
+            vm.onAction(InboxCaptureAction.EditText("i1", "Ignored"))
+            runCurrent()
+            assertTrue(items.edits.isEmpty(), "A change asked for while one is written is ignored")
+            gate.complete(RepositoryResult.Failure(FailureKind.UNAVAILABLE))
+            runCurrent()
+            assertEquals(Failed(FailureKind.UNAVAILABLE), vm.state.value.failure)
+            assertTrue(vm.state.value.changing.isEmpty())
+            assertTrue(seen.isEmpty())
+            vm.close()
+        }
 }

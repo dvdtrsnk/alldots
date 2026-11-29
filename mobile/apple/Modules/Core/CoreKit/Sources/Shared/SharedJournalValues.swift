@@ -203,7 +203,9 @@ extension JournalInboxItem {
             text: item.text,
             emoji: item.emoji,
             status: JournalInboxStatus(item.status),
-            attachments: item.attachments.map(InboxAttachment.init)
+            attachments: item.attachments.map(InboxAttachment.init),
+            typeId: item.typeId,
+            target: item.targetItemId.map { JournalInboxTarget(itemId: $0, databaseKey: item.targetDatabaseKey) }
         )
     }
 }

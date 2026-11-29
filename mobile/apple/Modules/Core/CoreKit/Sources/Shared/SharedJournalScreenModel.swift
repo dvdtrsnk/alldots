@@ -73,6 +73,7 @@ extension SharedJournalScreenModel {
         case .showAxisAround(let day): SharedSDK.JournalActionShowAxisAround(day: day)
         case .openEvent(let id): SharedSDK.JournalActionOpenEvent(id: id)
         case .openInbox: SharedSDK.JournalActionOpenInbox.shared
+        case .openInboxTarget(let entryId): SharedSDK.JournalActionOpenInboxTarget(entryId: entryId)
         case .openAttachment(let entryId, let attachmentId):
             SharedSDK.JournalActionOpenAttachment(entryId: entryId, attachmentId: attachmentId)
         case .closeAttachment: SharedSDK.JournalActionCloseAttachment.shared
@@ -83,6 +84,7 @@ extension SharedJournalScreenModel {
         switch onEnum(of: effect) {
         case .openEvent(let openEvent): .openEvent(id: openEvent.id)
         case .openInbox: .openInbox
+        case .openItem(let openItem): .openItem(itemId: openItem.itemId, databaseKey: openItem.databaseKey)
         }
     }
 }

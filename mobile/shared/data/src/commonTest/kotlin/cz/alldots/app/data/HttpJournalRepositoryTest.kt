@@ -7,6 +7,7 @@ import cz.alldots.app.domain.CalendarDay
 import cz.alldots.app.domain.ClockTime
 import cz.alldots.app.domain.InboxAttachment
 import cz.alldots.app.domain.InboxAttachmentLocation
+import cz.alldots.app.domain.JournalInboxTarget
 import cz.alldots.app.domain.JournalPeriod
 import cz.alldots.app.domain.JournalPeriodType
 import cz.alldots.app.domain.PageDocument
@@ -45,7 +46,9 @@ private const val DAY_BODY = """{
        "pageCount":null,"thumbnailBlobId":null,"source":"files"},
        {"attachmentId":"a2","blobId":"b2","name":null,"mimeType":"image/jpeg","byteSize":2,"pageCount":null,
        "thumbnailBlobId":"t2","source":"camera"}]},
-    {"id":"i2","date":null,"time":null,"text":"  ","type":null,"status":null,"processing":null,"attachments":[]}
+    {"id":"i2","date":null,"time":null,"text":"  ","type":null,"status":null,"processing":null,"attachments":[]},
+    {"id":"i3","time":"09:00","text":"Buy tiles","type":{"id":"t2","name":"Task","emoji":"T"},"status":"confirmed",
+     "processing":"confirmed","attachments":[],"openTarget":{"itemId":"task1","databaseKey":"tasks"}}
   ],
   "events":[
     {"id":"e1","title":"Standup","type":null,"date":"2026-10-16","endDate":null,"timeFrom":"09:00","timeTo":"09:30",
@@ -126,7 +129,11 @@ class HttpJournalRepositoryTest {
             page.inbox.first().attachments,
         )
         assertEquals("x", page.inbox.first().typeEmoji)
-        assertNull(page.inbox.last().text)
+        assertEquals("t", page.inbox.first().typeId)
+        assertNull(page.inbox.first().target)
+        assertNull(page.inbox[1].text)
+        assertNull(page.inbox[1].typeId)
+        assertEquals(JournalInboxTarget("task1", "tasks"), page.inbox.last().target)
     }
 
     @Test fun `a month is read with its weeks and no page yet`() = runTest {
