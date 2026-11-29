@@ -36,7 +36,7 @@ import {
   retainForDestination,
 } from "./inboxTypeChange.js";
 import { invalidReasonLabel } from "./invalidReason.js";
-import { enqueueJournalInboxRecompute } from "./journalInboxCompute.js";
+import { recomputeJournalInboxDayWithClient } from "./journalInboxCompute.js";
 import { reverseConfirmationWithClient } from "./proposalReopen.js";
 
 /** The person's edit or deletion of their own Inbox item. */
@@ -212,6 +212,31 @@ export async function editInboxItemWithClient(
       ? await reverseConfirmationWithClient(client, card, input.actingUserId)
       : null;
 
+  // The card leaves its locked state before the item's `type` edge is replaced, whose lock hook refuses a change under
+  // a `confirmed` or `rejected` card.
+  if (card !== null) {
+    const retained = destination === null ? null : retainForDestination(card, previous, destination);
+    const cardPatch: Record<string, unknown> = {
+      status: "computing",
+      history: appendHistoryEntry(card.properties.history, SOURCE_EDITED_MESSAGE, "user", { kind: "sourceEdited" }),
+      ...(card.properties.invalidReason === undefined || card.properties.invalidReason === null
+        ? {}
+        : { invalidReason: null }),
+      ...(retained === null ? {} : { userOverrides: retained.userOverrides, userEditedKeys: retained.userEditedKeys }),
+      ...(reversal?.cardPatch ?? {}),
+    };
+    await updateItemWithClient(
+      client,
+      { databaseId: card.databaseId, itemId: card.id, propertiesPatch: cardPatch },
+      {
+        allowedSystemKeys: Object.keys(cardPatch),
+        ...(reversal === null ? {} : { writer: EDITING_USER_WRITER }),
+        actingUserId: input.actingUserId,
+      },
+    );
+    publishInboxCardChange(client, card.id, "updated");
+  }
+
   const propertiesPatch: Record<string, unknown> = {
     ...(input.text === undefined ? {} : { text: input.text }),
     ...(input.date === undefined ? {} : { date: input.date }),
@@ -243,30 +268,9 @@ export async function editInboxItemWithClient(
     for (const attachmentId of attachmentIds) await enqueueInboxAttachmentMetadata(client, attachmentId);
   }
 
-  if (card !== null) {
-    const retained = destination === null ? null : retainForDestination(card, previous, destination);
-    const cardPatch: Record<string, unknown> = {
-      status: "computing",
-      history: appendHistoryEntry(card.properties.history, SOURCE_EDITED_MESSAGE, "user", { kind: "sourceEdited" }),
-      ...(card.properties.invalidReason === undefined || card.properties.invalidReason === null
-        ? {}
-        : { invalidReason: null }),
-      ...(retained === null ? {} : { userOverrides: retained.userOverrides, userEditedKeys: retained.userEditedKeys }),
-      ...(reversal?.cardPatch ?? {}),
-    };
-    await updateItemWithClient(
-      client,
-      { databaseId: card.databaseId, itemId: card.id, propertiesPatch: cardPatch },
-      {
-        allowedSystemKeys: Object.keys(cardPatch),
-        ...(reversal === null ? {} : { writer: EDITING_USER_WRITER }),
-        actingUserId: input.actingUserId,
-      },
-    );
-    publishInboxCardChange(client, card.id, "updated");
-  }
   await triggerOnItemEventHeartbeats(client, config.inboxDatabaseId, "update", item.id);
-  for (const dayId of new Set(days)) await enqueueJournalInboxRecompute(client, dayId);
+  // In this transaction rather than as a job, so the day read right after the answer already lists the change.
+  for (const dayId of new Set(days)) await recomputeJournalInboxDayWithClient(client, dayId);
   return { itemId: item.id };
 }
 
@@ -321,5 +325,6 @@ export async function deleteInboxItemWithClient(
     writer: EDITING_USER_WRITER,
     ...(input.actingUserId === undefined ? {} : { actingUserId: input.actingUserId }),
   });
-  for (const dayId of new Set(days)) await enqueueJournalInboxRecompute(client, dayId);
+  // In this transaction rather than as a job, so the day read right after the answer already lists the change.
+  for (const dayId of new Set(days)) await recomputeJournalInboxDayWithClient(client, dayId);
 }

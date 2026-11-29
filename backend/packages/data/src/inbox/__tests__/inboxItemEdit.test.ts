@@ -30,11 +30,7 @@ import { listInboxCards } from "../inboxCardsStore.js";
 import { createDeleteInboxItemRouteHandler, createEditInboxItemRouteHandler } from "../inboxRouteHandlers.js";
 import { createAlldotsTickAction, type ComputeAlldotsProposalFn } from "../inboxTickAction.js";
 import { createInboxTypeWithClient } from "../inboxTypesStore.js";
-import {
-  JOURNAL_INBOX_COMPUTED_KEY,
-  journalInboxRecomputeJobKey,
-  recomputeJournalInboxDay,
-} from "../journalInboxCompute.js";
+import { JOURNAL_INBOX_COMPUTED_KEY, recomputeJournalInboxDay } from "../journalInboxCompute.js";
 import { confirmProposalWithClient, rejectProposalWithClient } from "../proposalActions.js";
 
 /**
@@ -198,6 +194,11 @@ const daySummarySchema = z.array(
 
 async function inboxOfDay(p: Pipeline, dayId: string) {
   await runInTenant(p.tenant, () => recomputeJournalInboxDay(pool, dayId));
+  return storedInboxOfDay(p, dayId);
+}
+
+/** The day's Inbox as its computed cache holds it now, without recomputing it first. */
+async function storedInboxOfDay(p: Pipeline, dayId: string) {
   const day = await inTenant(p, (client) => itemsStore.getItemById(client, p.journalId, dayId));
   return daySummarySchema.parse(day?.computed[JOURNAL_INBOX_COMPUTED_KEY] ?? []);
 }
@@ -295,6 +296,17 @@ describe("PATCH and DELETE /api/inbox/items/:id", () => {
         proposal: { properties: { name: "Buy oat milk" } },
       });
     });
+
+    it("changes the type of a confirmed item, reversing the confirmation first", async () => {
+      const { itemId, taskId } = await confirmedTaskItem(p);
+      const otherTypeId = await createTaskType(p, "Chore");
+
+      const answer = await edit(p, itemId, { typeId: otherTypeId });
+
+      expect(answer).toEqual({ status: 200, body: { itemId } });
+      expect((await anyItem(p, taskId)).deletedAt).not.toBeNull();
+      expect((await requireCard(p, itemId)).properties.status).toBe("computing");
+    });
   });
 
   describe("editing an item whose card is open or discarded", () => {
@@ -359,7 +371,7 @@ describe("PATCH and DELETE /api/inbox/items/:id", () => {
   });
 
   describe("the date", () => {
-    it("moves the item to the new date's Journal day and recomputes both days", async () => {
+    it("moves the item to the new date's Journal day and recomputes both days before answering", async () => {
       const itemId = await capture(p, "Dentist");
       const [oldDay] = await dayOf(p, itemId);
       if (!oldDay) throw new Error("The capture linked no Journal day");
@@ -372,9 +384,8 @@ describe("PATCH and DELETE /api/inbox/items/:id", () => {
       if (!newDay) throw new Error("The edit left the item without a Journal day");
       expect(newDay).not.toBe(oldDay);
       expect((await anyItem(p, newDay)).properties.period).toBe("2026-10-18");
-      const jobs = await queuedJobKeys();
-      expect(jobs).toContain(journalInboxRecomputeJobKey(oldDay));
-      expect(jobs).toContain(journalInboxRecomputeJobKey(newDay));
+      expect(await storedInboxOfDay(p, oldDay)).toEqual([]);
+      expect((await storedInboxOfDay(p, newDay)).map((entry) => entry.id)).toEqual([itemId]);
       expect(await inboxOfDay(p, oldDay)).toEqual([]);
       expect((await inboxOfDay(p, newDay)).map((entry) => entry.id)).toEqual([itemId]);
     });
@@ -508,8 +519,7 @@ describe("PATCH and DELETE /api/inbox/items/:id", () => {
         invalidReason: { code: "sourceDeleted", itemId },
       });
       expect(await openCardIds(p)).not.toContain(cardId);
-      expect(await queuedJobKeys()).toContain(journalInboxRecomputeJobKey(day));
-      expect(await inboxOfDay(p, day)).toEqual([]);
+      expect(await storedInboxOfDay(p, day)).toEqual([]);
 
       // The tick the deletion queued leaves the discarded card alone.
       await tick(p, itemId, taskNamed("unused"));
