@@ -98,7 +98,8 @@ final class CollectionsNavigationTests: XCTestCase {
         router.showProjectAgent(projectId: "p1")
         router.showProjectTasks(projectId: "p1")
         XCTAssertEqual(overview.dismissals, 8)
-        XCTAssertEqual(overview.pushed.count, 8)
+        XCTAssertEqual(overview.pushed.count, 7)
+        XCTAssertEqual(overview.sheets, [.details(ItemDetailsTarget(kind: .event, id: "e1", tab: .overview))])
     }
 
     @MainActor
