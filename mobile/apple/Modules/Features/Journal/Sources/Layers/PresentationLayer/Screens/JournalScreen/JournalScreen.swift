@@ -6,10 +6,9 @@ import SwiftUI
 
 /// The diary: a time axis of years, months and days, and below it the note of the selected period. A day also shows
 /// its week, events, Inbox and note; a month lists its weeks; a year shows its note and lists its quarters. Each note
-/// is edited in the light note editor, which writes it itself. The whole page scrolls on one plain colour, the
-/// heading and the Today button with it; the axis lies on a layer of that colour that ends in a divider, and only the
-/// axis row of the selected level stays at the top, with the page passing under it. Pulled down past its top, the page
-/// moves away from under the axis, which stays where it rests. The diary reads its period again each time the app comes
+/// is edited in the light note editor, which writes it itself. The axis stays whole at the top of the screen, on a
+/// layer of the page's plain colour that ends in a divider; only the page below it scrolls, and pulled down past its
+/// top it moves away from under the axis. The diary reads its period again each time the app comes
 /// to the front and when the date changes, so a new day selects itself.
 struct JournalScreen: View {
 
@@ -30,12 +29,8 @@ struct JournalScreen: View {
     @State private var flippedSections: Set<String> = []
     /// Where the axis stands, shared by its three rows.
     @State private var axisMotion = JournalAxisMotion()
-    /// How tall the heading is and the visible height of the page: the page is at least so tall that it scrolls far
-    /// enough for the selected row to reach the top. The axis's material reaches up over the heading and the top inset
-    /// of the content.
+    /// How tall the room above the axis is, which the axis's material reaches up over.
     @State private var titleHeight: CGFloat = 0
-    @State private var viewportHeight: CGFloat = 0
-    @State private var contentTop: CGFloat = 0
     /// The state the page's cards keep while the axis moves, and whether a turn of the page is under way.
     @State private var hold = JournalPageHold()
     /// The turn of the page a period of the selected kind picked on the axis asks for.
@@ -160,14 +155,7 @@ private extension JournalScreen {
         hold.axisMoved(moving, showing: viewModel.state)
     }
 
-    /// How far down the page the selected row is: below the heading and the rows above it.
-    var pinnedOffset: CGFloat {
-        let rows = viewModel.state.axis
-        let above = rows.prefix { $0.kind != viewModel.state.selection.kind }
-        return titleHeight + above.reduce(0) { $0 + $1.kind.height + Self.axisRowSpacing }
-    }
-
-    /// The room under the top of the screen and the axis below it, held where they rest while the page is pulled down.
+    /// The room under the top of the screen and the axis below it, which stay at the top while the page scrolls.
     var header: some View {
         VStack(alignment: .leading, spacing: 0) {
             titleRow
@@ -177,18 +165,10 @@ private extension JournalScreen {
                     of: { $0.size.height },
                     action: { titleHeight = $0 }
                 )
-                // The material over the top of the screen, above the content's top inset: what scrolls up there goes
-                // under it, as under a bar.
-                .overlay(alignment: .top) {
-                    JournalHeaderMaterial()
-                        .frame(height: contentTop + Self.materialOverreach)
-                        .alignmentGuide(.top) { $0[.bottom] }
-                        .keptAtTop()
-                }
-                .zIndex(2)
-            axis.zIndex(1)
+            axis
         }
-        .heldOnPull()
+        // The page scrolls under the axis's divider.
+        .zIndex(1)
     }
 
     var axis: some View {
@@ -196,7 +176,7 @@ private extension JournalScreen {
             rows: viewModel.state.axis,
             selectionStart: viewModel.state.selection.start,
             selectionKind: viewModel.state.selection.kind,
-            materialReach: contentTop + titleHeight + Self.materialOverreach,
+            materialReach: titleHeight + Self.materialOverreach,
             onSelect: pick,
             onMove: viewModel.showAxis(around:),
             onMoving: axisMoved,
@@ -212,15 +192,11 @@ private extension JournalScreen {
         case .failure(let failure):
             StatusView(.failure(message: Text(FailureKind.message(for: failure)), retry: viewModel.retry))
         case .content:
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    // While a note is focused only the page stays; it stays the same view, so the note being edited
-                    // is never made again under the person's cursor.
-                    if !noteFocus.isActive {
-                        header
-                            // The page passes under the axis.
-                            .zIndex(1)
-                    }
+            VStack(alignment: .leading, spacing: 0) {
+                // While a note is focused only the page stays; it stays the same view, so the note being edited is
+                // never made again under the person's cursor.
+                if !noteFocus.isActive { header }
+                ScrollView {
                     JournalPager(
                         current: pageState,
                         isEnabled: !noteFocus.isActive,
@@ -229,22 +205,11 @@ private extension JournalScreen {
                         page: { state, inView in page(state, inView: inView) }
                     )
                     .padding(.top, noteFocus.isActive ? Theme.Spacing.small : Theme.Spacing.medium)
+                    .padding(.bottom, Theme.Spacing.large)
                 }
-                .padding(.bottom, Theme.Spacing.large)
-                // Room for the selected row to reach the top; a focused note has no axis to pin.
-                .frame(minHeight: noteFocus.isActive ? 0 : viewportHeight + pinnedOffset, alignment: .top)
+                // As in Notes, the page pulled down takes the keyboard with it, which ends writing in the note.
+                .scrollDismissesKeyboard(.interactively)
             }
-            // As in Notes, the page pulled down takes the keyboard with it, which ends writing in the note.
-            .scrollDismissesKeyboard(.interactively)
-            .onScrollGeometryChange(
-                for: CGFloat.self,
-                // The container is already the visible height, inside the bars' insets.
-                of: { $0.containerSize.height },
-                action: { _, height in viewportHeight = height }
-            )
-            .onScrollGeometryChange(for: CGFloat.self, of: { $0.contentInsets.top }, action: { _, top in
-                contentTop = top
-            })
         }
     }
 
@@ -269,7 +234,7 @@ private extension JournalScreen {
 
     /// The space between two rows of the axis.
     static var axisRowSpacing: CGFloat { 2 }
-    /// How far the axis's material reaches past the top of the screen, so no scroll ever shows its upper edge.
+    /// How far the axis's material reaches past the top of the screen, so it never shows its upper edge.
     static var materialOverreach: CGFloat { 40 }
 }
 
