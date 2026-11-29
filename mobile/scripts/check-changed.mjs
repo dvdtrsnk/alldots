@@ -62,10 +62,11 @@ export function appleModule(path) {
 /**
  * What a change needs, from its paths relative to `mobile/`: `full` with the paths that force it, or the Gradle tasks,
  * the Apple test bundles and the other work the changed modules need. `appleTestsExist(module)` says whether a module
- * has a `Tests/` folder; `swiftSource(path)` returns a Swift file's text, for the platform conditionals a macOS build
+ * has a `Tests/` folder; `exists(path)` whether a changed path is still there (a deleted file is not linted, though its
+ * module is still tested); `swiftSource(path)` returns a Swift file's text, for the platform conditionals a macOS build
  * must compile.
  */
-export function planFor(paths, { projects, appleTestsExist, swiftSource }) {
+export function planFor(paths, { projects, appleTestsExist, exists, swiftSource }) {
   const full = paths.filter(
     (path) => FULL_PIPELINE.some((prefix) => (prefix.endsWith("/") ? path.startsWith(prefix) : path === prefix)) || path.endsWith("/Project.swift"),
   );
@@ -105,7 +106,7 @@ export function planFor(paths, { projects, appleTestsExist, swiftSource }) {
       plan.detekt = true;
     } else if (path.startsWith("apple/")) {
       plan.apple = true;
-      if (path.endsWith(".swift")) plan.swiftFiles.push(path);
+      if (path.endsWith(".swift") && exists(path)) plan.swiftFiles.push(path);
       const module = appleModule(path);
       if (module) {
         if (appleTestsExist(module)) plan.appleTests.add(module.tests);
@@ -116,7 +117,7 @@ export function planFor(paths, { projects, appleTestsExist, swiftSource }) {
         plan.appleTests.add("AlldotsTests");
         plan.uiTests = true;
       }
-      if (path.endsWith(".swift") && /#if\s+os\(/.test(swiftSource(path))) plan.macBuild = true;
+      if (path.endsWith(".swift") && exists(path) && /#if\s+os\(/.test(swiftSource(path))) plan.macBuild = true;
     }
   }
   return plan;
@@ -250,7 +251,8 @@ async function main() {
   const plan = planFor(paths, {
     projects,
     appleTestsExist: (module) => existsSync(join(MOBILE, module.directory, "Tests")),
-    swiftSource: (path) => (existsSync(join(MOBILE, path)) ? readFileSync(join(MOBILE, path), "utf8") : ""),
+    exists: (path) => existsSync(join(MOBILE, path)),
+    swiftSource: (path) => readFileSync(join(MOBILE, path), "utf8"),
   });
   const commands = commandsFor(plan, options);
   console.log(`== ${paths.length} changed path(s) under mobile/ since ${options.base}`);

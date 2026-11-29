@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { appleModule, commandsFor, gradleProjects, planFor } from "./check-changed.mjs";
 
 const projects = gradleProjects(readFileSync(new URL("../settings.gradle.kts", import.meta.url), "utf8"));
-const context = { projects, appleTestsExist: () => true, swiftSource: () => "" };
+const context = { projects, appleTestsExist: () => true, exists: () => true, swiftSource: () => "" };
 const names = (paths, devices = { iosSimulator: "SIM", androidSerial: "EMU" }) =>
   commandsFor(planFor(paths, context), devices).map((command) => command.argv.join(" "));
 
@@ -37,6 +37,13 @@ test("a feature's Swift runs its lint, its tests, the iOS build and the UI tests
   assert.ok(commands.some((command) => command.includes("-scheme AlldotsUITests")));
   assert.ok(!commands.some((command) => command.includes("gradlew")));
   assert.ok(!commands.some((command) => command.includes("platform=macOS")));
+});
+
+test("a deleted Swift file is not linted, and its module is still tested", () => {
+  const plan = planFor(["apple/Modules/Features/Journal/Sources/Gone.swift"], { ...context, exists: () => false, swiftSource: () => { throw new Error("read a deleted file"); } });
+  const commands = commandsFor(plan, { iosSimulator: "SIM" }).map((command) => command.argv.join(" "));
+  assert.ok(!commands.some((command) => command.startsWith("swiftlint")));
+  assert.ok(commands.some((command) => command.includes("-only-testing:JournalFeatureTests")));
 });
 
 test("a core module's tests run without the UI tests", () => {
