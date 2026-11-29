@@ -47,15 +47,18 @@ class CalendarDayChangeTest : MainDispatcherTest() {
             vm.close()
         }
 
-    @Test fun `a new today leaves a month where it is`() = runTest(dispatcher) {
-        val vm = loaded()
-        act(vm, CalendarAction.Navigation.Show(CalendarZoom.MONTH, "2026-09-14"))
-        serverToday = NEXT_DAY
-        act(vm, CalendarAction.Navigation.Refresh)
-        assertEquals(CalendarZoom.MONTH, vm.state.value.zoom)
-        assertEquals("2026-09-14", vm.state.value.selectedDay)
-        assertEquals("2026-10-17", vm.state.value.today)
-        vm.close()
+    @Test fun `a new today leaves a month or a year where it is`() = runTest(dispatcher) {
+        for (zoom in listOf(CalendarZoom.MONTH, CalendarZoom.YEAR)) {
+            serverToday = DAY_ZERO
+            val vm = loaded()
+            act(vm, CalendarAction.Navigation.Show(zoom, "2026-09-14"))
+            serverToday = NEXT_DAY
+            act(vm, CalendarAction.Navigation.Refresh)
+            assertEquals(zoom, vm.state.value.zoom, "$zoom")
+            assertEquals("2026-09-14", vm.state.value.selectedDay, "$zoom")
+            assertEquals("2026-10-17", vm.state.value.today, "$zoom")
+            vm.close()
+        }
     }
 
     @Test fun `a later answer naming the same today keeps the day shown`() = runTest(dispatcher) {

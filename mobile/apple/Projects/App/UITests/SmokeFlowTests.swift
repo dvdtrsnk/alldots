@@ -102,6 +102,39 @@ final class SmokeFlowTests: XCTestCase {
         XCTAssertTrue(grabber.waitForExistence(timeout: 10), "A tap on Semp's button must open the chat")
     }
 
+    /// A day of the Journal opens with its events and its Inbox closed; a tap on a heading opens the section and
+    /// another closes it again. The Inbox of today holds the capture field, which shows only while it is open. The
+    /// system's tab buttons expose no identifier to XCUITest, so the Journal is the tab bar's third button. It needs a
+    /// signed-in session, so it is skipped on a fresh simulator.
+    @MainActor
+    func testTheJournalsEventsAndInboxOpenAndCloseFromTheirHeadings() throws {
+        let app = XCUIApplication()
+        app.launch()
+        let profile = app.descendants(matching: .any)[OverviewIdentifiers.profile].firstMatch
+        try XCTSkipUnless(profile.waitForExistence(timeout: 15), "The app is signed out, so it has no Journal")
+        let journalTab = app.tabBars.firstMatch.buttons.element(boundBy: 2)
+        XCTAssertTrue(journalTab.waitForExistence(timeout: 10), "The tab bar must offer the Journal")
+        journalTab.tap()
+
+        let events = app.descendants(matching: .any)[JournalIdentifiers.eventsToggle].firstMatch
+        XCTAssertTrue(events.waitForExistence(timeout: 10), "A day must show the heading of its events")
+        let closed = events.value as? String
+        events.tap()
+        XCTAssertNotEqual(events.value as? String, closed, "A tap must open the events")
+        events.tap()
+        XCTAssertEqual(events.value as? String, closed, "Another tap must close the events again")
+
+        let inbox = app.descendants(matching: .any)[JournalIdentifiers.inboxToggle].firstMatch
+        XCTAssertTrue(inbox.waitForExistence(timeout: 10), "Today must show the heading of its Inbox")
+        let capture = app.descendants(matching: .any)[JournalIdentifiers.captureText].firstMatch
+        XCTAssertFalse(capture.exists, "The Inbox must start closed")
+        inbox.tap()
+        XCTAssertTrue(capture.waitForExistence(timeout: 5), "A tap must open the Inbox with its capture field")
+        inbox.tap()
+        let gone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: capture)
+        wait(for: [gone], timeout: 5)
+    }
+
     // MARK: - Helpers
     /// How far apart the middles of two frames are, in points.
     private static func distance(_ first: CGRect, _ second: CGRect) -> CGFloat {
