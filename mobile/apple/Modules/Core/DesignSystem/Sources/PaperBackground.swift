@@ -1,12 +1,15 @@
 import SwiftUI
 
-/// How far a page is scrolled for the paper behind it, up to a screen's height, beyond which the paper no longer
-/// changes. Only the paper reads it, so a scroll redraws the paper alone.
+/// How far a page is scrolled for the paper behind it: for the haze up to a screen's height, beyond which the haze is
+/// gone, and for the grain without a limit, so the grain goes with the page however far it scrolls. Only the paper
+/// reads it, and the grain is a view of its own, so a scroll redraws the paper alone, and past the haze only its grain.
 @MainActor
 @Observable
 public final class PaperScroll {
 
     public var offset: CGFloat = 0
+    /// How far the grain is moved up with the page. Only its place within a tile of the grain shows.
+    public var grainOffset: CGFloat = 0
 
     public init() {}
 
@@ -16,6 +19,7 @@ public final class PaperScroll {
     public func follow(from old: CGFloat, to new: CGFloat, limit: CGFloat) {
         let change = new - old
         guard abs(change) < limit else { return }
+        grainOffset += change
         let moved = min(max(offset + change, 0), limit)
         if moved != offset { offset = moved }
     }
@@ -25,19 +29,29 @@ public final class PaperScroll {
 extension View {
 
     /// Moves `scroll` with this scroll view from the top of its content: the haze is at its place while the page is
-    /// at its top and gone a screen's height below it.
+    /// at its top and gone a screen's height below it, and the grain goes with the content however far it scrolls.
     public func paperScroll(_ scroll: PaperScroll) -> some View {
         onScrollGeometryChange(
-            for: CGFloat.self,
-            of: { min(max($0.contentOffset.y + $0.contentInsets.top, 0), $0.containerSize.height) },
-            action: { _, offset in scroll.offset = offset }
+            for: PaperScrollPlace.self,
+            of: { geometry in
+                PaperScrollPlace(
+                    offset: max(geometry.contentOffset.y + geometry.contentInsets.top, 0),
+                    height: geometry.containerSize.height
+                )
+            },
+            action: { _, place in
+                let offset = min(place.offset, place.height)
+                if offset != scroll.offset { scroll.offset = offset }
+                scroll.grainOffset = place.offset
+            }
         )
     }
 
     /// Moves `scroll` with this scroll view's offset while it moves (by a finger, as it coasts or in an animation), for
     /// a scroll without a top of its own (one that goes on both ways): the haze goes up as the content does and comes
-    /// back down to its place. A scroll placed at rest (laid out anew, or brought to where it opens) leaves the haze
-    /// where it is. With `nil` the scroll moves no paper, and the view stays the same view whichever it is given.
+    /// back down to its place, the grain with it. A scroll placed at rest (laid out anew, or brought to where it
+    /// opens) leaves the haze where it is. With `nil` the scroll moves no paper, and the view stays the same view
+    /// whichever it is given.
     public func paperScrollFollowing(_ scroll: PaperScroll?) -> some View {
         modifier(PaperScrollFollowing(scroll: scroll))
     }
@@ -86,7 +100,8 @@ public struct PaperBackground: View {
 
     // MARK: - Body
     public var body: some View {
-        PaperPattern(scrolled: scroll.offset)
+        PaperPattern(scrolled: scroll.offset, showsGrain: false)
+            .overlay { PaperScrolledGrain(scroll: scroll) }
             .ignoresSafeArea()
             .accessibilityHidden(true)
     }
@@ -100,11 +115,18 @@ public struct PaperPattern: View {
     // MARK: - Dependencies
     let scrolled: CGFloat
     let pageHeight: CGFloat?
+    let showsGrain: Bool
 
     // MARK: - Init
     public init(scrolled: CGFloat, pageHeight: CGFloat? = nil) {
+        self.init(scrolled: scrolled, pageHeight: pageHeight, showsGrain: true)
+    }
+
+    /// Without `showsGrain` the paper leaves the grain to the view laid over it, which moves it with a scroll.
+    init(scrolled: CGFloat, pageHeight: CGFloat? = nil, showsGrain: Bool) {
         self.scrolled = scrolled
         self.pageHeight = pageHeight
+        self.showsGrain = showsGrain
     }
 
     // MARK: - Body
@@ -119,7 +141,9 @@ public struct PaperPattern: View {
             .frame(width: proxy.size.width, height: proxy.size.height, alignment: .top)
             .clipped()
         }
-        .overlay { PaperGrain().allowsHitTesting(false) }
+        .overlay {
+            if showsGrain { PaperGrain(scrolled: 0).allowsHitTesting(false) }
+        }
     }
 
     /// The colour of the page below the gradient, the same as the gradient's bottom row.
@@ -164,13 +188,21 @@ public struct PaperPattern: View {
 /// (the band behind the pinned row, for one) costs no drawing.
 private struct PaperGrain: View {
 
+    /// How far the grain is moved up; it repeats every tile, so only the place within a tile is drawn.
+    let scrolled: CGFloat
+
     @Environment(\.colorScheme)
     private var colorScheme
 
     var body: some View {
         if let tile = colorScheme == .dark ? Self.darkTile : Self.lightTile {
+            let shift = scrolled.truncatingRemainder(dividingBy: Self.side)
             Image(decorative: tile, scale: Self.scale)
                 .resizable(resizingMode: .tile)
+                // A tile taller than the frame on both ends, so a shift either way never shows an edge.
+                .padding(.vertical, -Self.side)
+                .offset(y: -shift)
+                .clipped()
         }
     }
 
@@ -202,6 +234,17 @@ private struct PaperGrain: View {
     /// One dot for this many square points.
     private static let areaPerDot: CGFloat = 9
     private static let dotSize = CGSize(width: 0.7, height: 0.7)
+}
+
+/// The grain of a page's paper, moved with the page's scroll: a view of its own, so a scroll past the haze redraws the
+/// grain alone.
+private struct PaperScrolledGrain: View {
+
+    let scroll: PaperScroll
+
+    var body: some View {
+        PaperGrain(scrolled: scroll.grainOffset).allowsHitTesting(false)
+    }
 }
 
 /// A small linear congruential generator, so the grain is the same on every draw.
