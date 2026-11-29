@@ -68,10 +68,14 @@ struct JournalScreen: View {
             }
             .animation(.snappy(duration: 0.3), value: noteFocus.isActive)
             .noteFormatBar(noteFocus)
-            // Today floats at the bottom leading edge, where the calendar has its own.
+            // Today floats at the bottom leading edge, where the calendar has its own, except while today's own day is
+            // selected, where it would lead nowhere.
             .safeAreaInset(edge: .bottom) {
-                if case .content = viewModel.state.phase, !noteFocus.isActive { todayBar }
+                if case .content = viewModel.state.phase, !noteFocus.isActive, !isTodaySelected {
+                    todayBar.transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .bottomLeading)))
+                }
             }
+            .animation(.snappy(duration: 0.25), value: isTodaySelected)
             .sensoryFeedback(.selection, trigger: selectionTicks)
             .sensoryFeedback(.impact(flexibility: .soft), trigger: todayTaps)
             // A turn ends once its period is shown, unless the axis still moves to it (then it ends when the axis
@@ -101,28 +105,28 @@ private extension JournalScreen {
     /// The room above the axis, under the top of the screen.
     var titleRow: some View { Color.clear.frame(height: Theme.Spacing.small) }
 
-    /// Today, as the calendar's, at the bottom leading edge.
+    /// Whether today's own day is selected, where Today is not shown.
+    var isTodaySelected: Bool {
+        viewModel.state.selection == JournalSelection(kind: .day, start: viewModel.state.today)
+    }
+
+    /// Today, as the calendar's, at the bottom leading edge: it selects today, and the axis scrolls there.
     var todayBar: some View {
         JournalTodayBar {
             todayTaps += 1
-            // Today on today only scrolls back to it; another day scrolls there once it is selected.
             let state = viewModel.state
             let today = JournalSelection(kind: .day, start: state.today)
-            if state.selection == today {
-                axisMotion.centerRequests += 1
-            } else {
-                todayBrings = today
-                // From another day the page turns to today from its side, as a swipe or a day picked on the axis
-                // turns it; from a week, a month or a year it changes in place.
-                if let request = JournalPageTurnRequest(
-                    to: today,
-                    from: state.selection,
-                    after: turnRequest,
-                    leaving: pageState
-                ) {
-                    hold.turnStarted()
-                    turnRequest = request
-                }
+            todayBrings = today
+            // From another day the page turns to today from its side, as a swipe or a day picked on the axis turns
+            // it; from a week, a month or a year it changes in place.
+            if let request = JournalPageTurnRequest(
+                to: today,
+                from: state.selection,
+                after: turnRequest,
+                leaving: pageState
+            ) {
+                hold.turnStarted()
+                turnRequest = request
             }
             viewModel.goToday()
         }

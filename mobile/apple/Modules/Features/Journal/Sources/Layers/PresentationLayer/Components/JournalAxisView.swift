@@ -80,7 +80,6 @@ struct JournalAxisView<Material: View>: View {
         .onChange(of: windowStart) { _, _ in returnIfOutside() }
         .onChange(of: selectionStart) { _, _ in follow() }
         .onChange(of: selectionKind) { _, _ in follow() }
-        .onChange(of: motion.centerRequests) { _, _ in center() }
         .onChange(of: motion.driver != nil) { _, moving in onMoving(moving) }
     }
 
@@ -141,8 +140,6 @@ struct JournalAxisMotion: Equatable {
     var driver: JournalPeriodKind?
     /// The animated scroll a row is asked to make to a moment, such as the selection after Today.
     var request: JournalAxisScrollRequest?
-    /// Counts the requests to scroll the selected period back to the middle, such as Today on today.
-    var centerRequests = 0
 }
 
 /// A request to the row of `kind` to scroll itself, animated, until `target` is in its middle. `id` tells two
