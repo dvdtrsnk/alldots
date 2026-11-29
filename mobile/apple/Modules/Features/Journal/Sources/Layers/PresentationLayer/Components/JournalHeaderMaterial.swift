@@ -1,22 +1,18 @@
-import DesignSystem
 import SwiftUI
 
-/// The glass the diary's axis lies on, as the calendar's day header: the haze the calendar's paper starts with, made
-/// as vivid as the calendar's blurred backdrop makes it and veiled a little, over a blur of the page scrolled under it,
-/// which shows through without its shapes. The haze lets a little of that blur through, as the calendar's lets the
-/// colours of its items through.
+/// The glass the diary's axis lies on, as the calendar's day header: it only blurs what lies under it and adds no
+/// colour of its own. The calendar's header shows its paper's haze because the haze is under it; the diary's page is
+/// plain, so its glass is the page's colour, with the page scrolled under it showing through blurred. The system's
+/// thinnest material greys the page, so the page's colour is laid over it again, enough to keep it the page's colour
+/// while what is under it still shows.
 struct JournalHeaderMaterial: View {
 
     var body: some View {
-        ZStack {
-            Rectangle().fill(.ultraThinMaterial)
-            LinearGradient(colors: PaperPattern.topColors, startPoint: .leading, endPoint: .trailing)
-                .saturation(1.8)
-                .opacity(0.9)
-        }
-        .overlay(.background.opacity(0.12))
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
+        Rectangle()
+            .fill(.ultraThinMaterial)
+            .overlay(JournalColors.page.opacity(0.6))
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }
 
