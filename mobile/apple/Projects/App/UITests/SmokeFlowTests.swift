@@ -135,7 +135,44 @@ final class SmokeFlowTests: XCTestCase {
         wait(for: [gone], timeout: 5)
     }
 
+    /// Today shows only away from today's own day: a day picked on the axis brings it, and Today then selects today
+    /// and hides again. The axis cells are found by their period, `journal.axis.day.<YYYY-MM-DD>`. It needs a
+    /// signed-in session, so it is skipped on a fresh simulator.
+    @MainActor
+    func testTodayShowsOnlyAwayFromTodayInTheJournal() throws {
+        let app = XCUIApplication()
+        app.launch()
+        let profile = app.descendants(matching: .any)[OverviewIdentifiers.profile].firstMatch
+        try XCTSkipUnless(profile.waitForExistence(timeout: 15), "The app is signed out, so it has no Journal")
+        let journalTab = app.tabBars.firstMatch.buttons.element(boundBy: 2)
+        XCTAssertTrue(journalTab.waitForExistence(timeout: 10), "The tab bar must offer the Journal")
+        journalTab.tap()
+
+        let today = app.descendants(matching: .any)[JournalIdentifiers.today].firstMatch
+        let events = app.descendants(matching: .any)[JournalIdentifiers.eventsToggle].firstMatch
+        XCTAssertTrue(events.waitForExistence(timeout: 10), "The Journal must open on a day")
+        XCTAssertFalse(today.exists, "Today must be hidden on today's own day")
+
+        let yesterday = app.descendants(matching: .any)[JournalIdentifiers.axisCellPrefix + "day." + Self.day(-1)]
+            .firstMatch
+        XCTAssertTrue(yesterday.waitForExistence(timeout: 10), "The axis must show yesterday")
+        yesterday.tap()
+        XCTAssertTrue(today.waitForExistence(timeout: 5), "Today must show on another day")
+        today.tap()
+        let hidden = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: today)
+        wait(for: [hidden], timeout: 5)
+    }
+
     // MARK: - Helpers
+    /// The day `offset` days from today on this device, `YYYY-MM-DD`.
+    private static func day(_ offset: Int) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        let date = Calendar.current.date(byAdding: .day, value: offset, to: Date()) ?? Date()
+        return formatter.string(from: date)
+    }
+
     /// How far apart the middles of two frames are, in points.
     private static func distance(_ first: CGRect, _ second: CGRect) -> CGFloat {
         hypot(first.midX - second.midX, first.midY - second.midY)
