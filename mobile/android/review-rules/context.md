@@ -92,7 +92,7 @@ of Koin either; the review does (`tasks/architecture.md`). Its
 `android` step builds the debug and release APKs and runs the unit tests and
 lint; detekt with the formatting and Compose rules runs in the `shared` step.
 The instrumented tests run only on a running device the caller passes in
-(`--android-serial`). No CI job runs it: the author runs `scripts/check-changed.mjs` on the Mac mini, which runs
+(`--android-serial`). No CI job runs it: the author runs `mobile/scripts/check-changed.mjs` on the Mac mini, which runs
 only what the change touches and all of it when the build changed,
 with reserved devices, before the pull request opens, and the pull request
 states each step. The tasks here therefore do not re-derive across the tree

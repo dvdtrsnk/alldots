@@ -1,6 +1,6 @@
 ---
 name: mobile-verify
-description: "How a change under mobile/ is built, tested, linted and reported - the entry point mobile/scripts/verify with its architecture, shared, android and apple steps, the Gradle, Tuist, xcodebuild and SwiftLint commands behind it, reserving a simulator or emulator through bb device-lab and passing it in, and reporting every step as PASS, FAIL or NOT RUN as it happened. Load this BEFORE running or claiming any mobile build, test or lint, and before a pull request that touches mobile/. Triggers on: mobile/scripts/verify, --ios-simulator, --android-serial, architecture.mjs, architecture-policy.json, ./gradlew, sharedJvmTest, sharedAppleTest, androidUnitTest, detektAll, lintDebug, connectedDebugAndroidTest, -Pmobile.iosSimulatorId, tuist generate, xcodebuild, AlldotsUITests, swiftlint, DEVELOPER_DIR, JAVA_HOME, bb device-lab, a UDID, an adb serial, a Gradle lock timeout, and claims such as tests pass or verified. Skip only when nothing under mobile/ changed and nothing about mobile is claimed."
+description: "How a change under mobile/ is built, tested, linted and reported - mobile/scripts/check-changed.mjs, which checks only what a branch changed, and the full pipeline mobile/scripts/verify with its architecture, shared, android and apple steps, the Gradle, Tuist, xcodebuild and SwiftLint commands behind it, reserving a simulator or emulator through bb device-lab and passing it in, and reporting every step as PASS, FAIL or NOT RUN as it happened. Load this BEFORE running or claiming any mobile build, test or lint, and before a pull request that touches mobile/. Triggers on: mobile/scripts/check-changed.mjs, mobile/scripts/verify, --ios-simulator, --android-serial, architecture.mjs, architecture-policy.json, ./gradlew, sharedJvmTest, sharedAppleTest, androidUnitTest, detektAll, lintDebug, connectedDebugAndroidTest, -Pmobile.iosSimulatorId, tuist generate, xcodebuild, AlldotsUITests, swiftlint, DEVELOPER_DIR, JAVA_HOME, bb device-lab, a UDID, an adb serial, a Gradle lock timeout, and claims such as tests pass or verified. Skip only when nothing under mobile/ changed and nothing about mobile is claimed."
 ---
 
 # One command verifies mobile/. Report exactly what it ran.
@@ -89,7 +89,8 @@ reserve one for your thread and pass its id:
    `bb device-lab reserve --platform android` reserve and boot a device;
    `bb device-lab status` shows what your thread holds, and
    `bb device-lab list --json` shows each device's `udid` and adb `serial`.
-2. Pass them: `mobile/scripts/verify --ios-simulator <UDID> --android-serial <serial>`.
+2. Pass them: `mobile/scripts/check-changed.mjs --ios-simulator <UDID> --android-serial <serial>`
+   (or `mobile/scripts/verify` with the same flags when you run the whole pipeline on purpose).
 3. `bb device-lab release --all` when you are done, also after a failure.
 
 Never touch a device another thread reserved. Why: the user watches and
@@ -163,8 +164,8 @@ coordinates.
 
 ## 5. Reporting
 
-- Report each step as the summary printed it: PASS, FAIL or NOT RUN. A device
-  step without its flag is NOT RUN, never "passed".
+- Report each command or step as the summary printed it: PASS, FAIL or NOT RUN.
+  A device command without its flag is NOT RUN, never "passed".
 - Give test counts per suite (JVM, macOS native, iOS simulator native, Android
   unit, Android instrumented, Swift on macOS, Swift on the simulator, Apple UI
   tests on the simulator). A run that executed zero tests is not a pass.
@@ -172,7 +173,7 @@ coordinates.
   type-check is not an Apple build, a built test APK is not a run test, and an
   iOS run says nothing about the macOS app at runtime.
 - Name the exact command, its exit status and where its log or result bundle
-  is (`verify` prints the path of each).
+  is (`check-changed.mjs` and `verify` print the path of each).
 
 ## 6. Fixing failures
 
@@ -190,11 +191,11 @@ coordinates.
 
 ## Before committing, check
 
-- [ ] The full `mobile/scripts/verify` ran for a change under `mobile/`, with
-      devices reserved through `bb device-lab` or the missing device step
+- [ ] `mobile/scripts/check-changed.mjs` ran for a change under `mobile/`, with
+      devices reserved through `bb device-lab` or the missing device commands
       reported as NOT RUN.
 - [ ] Every device you reserved is released.
-- [ ] The report lists each step as PASS, FAIL or NOT RUN, with test counts and
+- [ ] The report lists each command as PASS, FAIL or NOT RUN, with test counts and
       no zero-test pass.
 - [ ] No suppression, baseline, threshold or policy change was added to get a
       check green.

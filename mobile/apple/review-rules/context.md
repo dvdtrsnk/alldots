@@ -146,7 +146,7 @@ macOS, builds the iOS-only `AlldotsUITests` target for the iOS Simulator
 (`build-for-testing`, no device needed), and runs the `Alldots` scheme's tests on
 macOS; only when the caller passes an iOS simulator does it run them there and
 then the `AlldotsUITests` scheme, so without one the UI tests compile but do not
-run. No CI job runs it: the author runs `scripts/check-changed.mjs` on the Mac mini, which runs
+run. No CI job runs it: the author runs `mobile/scripts/check-changed.mjs` on the Mac mini, which runs
 only what the change touches and all of it when the build changed, with reserved
 devices, before the pull request opens, and the pull request states each step. The tasks here therefore do
 not re-derive across the tree what the checks enforce, but a violation the diff
