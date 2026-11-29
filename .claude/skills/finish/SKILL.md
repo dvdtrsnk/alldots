@@ -115,6 +115,15 @@ date before merging)**, so this is not optional: if anything landed on
 `develop` while you worked, GitHub will refuse the merge until you do this and
 CI re-runs. Expect to come back here at least once during a long review loop.
 
+Merging `develop` into a published branch has a price: the review bot narrows
+every later round to the increment since its last review, but a moved base
+forces a full pass again (all three angles over the whole diff, about 25
+minutes and several dollars on a large diff, against 7 to 8 minutes for an
+increment). Other full-pass triggers are a change under `review-rules/`, an
+increment of half the diff or more, or a file the earlier rounds never saw.
+So rebase before the first push (above), open the pull request only when it is
+ready, and keep review rounds short so `develop` has little time to move.
+
 Resolve conflicts by hand so the feature's intent survives alongside what
 landed on trunk — read both sides, never take one wholesale. Ask the user only
 about a genuinely ambiguous semantic conflict. After a rebase, `git status`
@@ -255,7 +264,8 @@ button unblocks.
 5. Check whether `develop` moved while you were iterating
    (`git fetch origin && git log --oneline HEAD..origin/develop`). If it did,
    go back to §2 (a merge, because the branch is published) — `strict: true`
-   means the merge stays blocked otherwise.
+   means the merge stays blocked otherwise. Expect the bot's next run to be a full pass, not an
+   increment (see §2).
 6. Confirm the bot actually reviewed something. A green `code-review` does not
    mean the diff was inspected — if the scope globs match nothing, the run logs
    `No platforms were reviewed (all skipped or no matching files)` and still
