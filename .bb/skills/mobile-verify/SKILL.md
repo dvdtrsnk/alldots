@@ -125,13 +125,14 @@ after every edit, as `kmp-shared` §6 says too:
 Before a pull request that touches `mobile/`, run the pipeline for the areas the
 branch touches, once, from the repository root, with the devices those steps
 use reserved. `node .github/scripts/changed-areas.mjs --base origin/develop --json`
-reports them: `android` alone needs `architecture android`, `apple` alone
-`architecture shared apple`, both need every step (no step names):
+reports them, and `<steps>` below is chosen from them: `android` alone is
+`architecture android`, `apple` alone is `architecture shared apple`, and both
+leave `<steps>` out, which runs every step:
 
 ```
 eval "$(bb device-lab env)"
 ADB_MDNS=0 adb start-server
-mobile/scripts/verify [architecture android | architecture shared apple] --ios-simulator <UDID> --android-serial <serial>
+mobile/scripts/verify <steps> --ios-simulator <UDID> --android-serial <serial>
 ```
 
 `.bb/AGENTS.md` asks for the same run, and the `finish` skill (§3) runs it and
