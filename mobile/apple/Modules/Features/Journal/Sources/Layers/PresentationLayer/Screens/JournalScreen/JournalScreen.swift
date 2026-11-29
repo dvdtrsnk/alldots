@@ -89,6 +89,8 @@ struct JournalScreen: View {
             .animation(.snappy(duration: 0.25), value: isTodaySelected)
             .sensoryFeedback(.selection, trigger: selectionTicks)
             .sensoryFeedback(.impact(flexibility: .soft), trigger: todayTaps)
+            // A week, quarter or section opened or closed answers as a toggle of a note does: a soft impact.
+            .sensoryFeedback(.impact(flexibility: .soft), trigger: flippedSections)
             // A turn ends once its period is shown, unless the axis still moves to it (then it ends when the axis
             // rests): a period picked that the axis already shows moves nothing.
             .onChange(of: viewModel.state.shown) { _, _ in

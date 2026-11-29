@@ -63,12 +63,15 @@ extension JournalPageView {
         }
     }
 
-    /// Flips the open state of the week, quarter or section `key` from what the page shows by default.
+    /// Flips the open state of the week, quarter or section `key` from what the page shows by default, animated as a
+    /// toggle of a note opens and closes.
     func toggle(_ key: String) {
-        if flippedSections.contains(key) {
-            flippedSections.remove(key)
-        } else {
-            flippedSections.insert(key)
+        withAnimation(.snappy(duration: 0.25)) {
+            if flippedSections.contains(key) {
+                flippedSections.remove(key)
+            } else {
+                flippedSections.insert(key)
+            }
         }
     }
 
