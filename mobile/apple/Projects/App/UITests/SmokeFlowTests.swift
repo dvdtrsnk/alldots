@@ -102,7 +102,77 @@ final class SmokeFlowTests: XCTestCase {
         XCTAssertTrue(grabber.waitForExistence(timeout: 10), "A tap on Semp's button must open the chat")
     }
 
+    /// A day of the Journal opens with its events and its Inbox closed; a tap on a heading opens the section and
+    /// another closes it again. The Inbox of today holds the capture field, which shows only while it is open. The
+    /// system's tab buttons expose no identifier to XCUITest, so the Journal is the tab bar's third button. It needs a
+    /// signed-in session, so it is skipped on a fresh simulator.
+    @MainActor
+    func testTheJournalsEventsAndInboxOpenAndCloseFromTheirHeadings() throws {
+        let app = XCUIApplication()
+        app.launch()
+        let profile = app.descendants(matching: .any)[OverviewIdentifiers.profile].firstMatch
+        try XCTSkipUnless(profile.waitForExistence(timeout: 15), "The app is signed out, so it has no Journal")
+        let journalTab = app.tabBars.firstMatch.buttons.element(boundBy: 2)
+        XCTAssertTrue(journalTab.waitForExistence(timeout: 10), "The tab bar must offer the Journal")
+        journalTab.tap()
+
+        let events = app.descendants(matching: .any)[JournalIdentifiers.eventsToggle].firstMatch
+        XCTAssertTrue(events.waitForExistence(timeout: 10), "A day must show the heading of its events")
+        let closed = events.value as? String
+        events.tap()
+        XCTAssertNotEqual(events.value as? String, closed, "A tap must open the events")
+        events.tap()
+        XCTAssertEqual(events.value as? String, closed, "Another tap must close the events again")
+
+        let inbox = app.descendants(matching: .any)[JournalIdentifiers.inboxToggle].firstMatch
+        XCTAssertTrue(inbox.waitForExistence(timeout: 10), "Today must show the heading of its Inbox")
+        let capture = app.descendants(matching: .any)[JournalIdentifiers.captureText].firstMatch
+        XCTAssertFalse(capture.exists, "The Inbox must start closed")
+        inbox.tap()
+        XCTAssertTrue(capture.waitForExistence(timeout: 5), "A tap must open the Inbox with its capture field")
+        inbox.tap()
+        let gone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: capture)
+        wait(for: [gone], timeout: 5)
+    }
+
+    /// Today shows only away from today's own day: a day picked on the axis brings it, and Today then selects today
+    /// and hides again. The axis cells are found by their period, `journal.axis.day.<YYYY-MM-DD>`. It needs a
+    /// signed-in session, so it is skipped on a fresh simulator.
+    @MainActor
+    func testTodayShowsOnlyAwayFromTodayInTheJournal() throws {
+        let app = XCUIApplication()
+        app.launch()
+        let profile = app.descendants(matching: .any)[OverviewIdentifiers.profile].firstMatch
+        try XCTSkipUnless(profile.waitForExistence(timeout: 15), "The app is signed out, so it has no Journal")
+        let journalTab = app.tabBars.firstMatch.buttons.element(boundBy: 2)
+        XCTAssertTrue(journalTab.waitForExistence(timeout: 10), "The tab bar must offer the Journal")
+        journalTab.tap()
+
+        let today = app.descendants(matching: .any)[JournalIdentifiers.today].firstMatch
+        let events = app.descendants(matching: .any)[JournalIdentifiers.eventsToggle].firstMatch
+        XCTAssertTrue(events.waitForExistence(timeout: 10), "The Journal must open on a day")
+        XCTAssertFalse(today.exists, "Today must be hidden on today's own day")
+
+        let yesterday = app.descendants(matching: .any)[JournalIdentifiers.axisCellPrefix + "day." + Self.day(-1)]
+            .firstMatch
+        XCTAssertTrue(yesterday.waitForExistence(timeout: 10), "The axis must show yesterday")
+        yesterday.tap()
+        XCTAssertTrue(today.waitForExistence(timeout: 5), "Today must show on another day")
+        today.tap()
+        let hidden = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: today)
+        wait(for: [hidden], timeout: 5)
+    }
+
     // MARK: - Helpers
+    /// The day `offset` days from today on this device, `YYYY-MM-DD`.
+    private static func day(_ offset: Int) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        let date = Calendar.current.date(byAdding: .day, value: offset, to: Date()) ?? Date()
+        return formatter.string(from: date)
+    }
+
     /// How far apart the middles of two frames are, in points.
     private static func distance(_ first: CGRect, _ second: CGRect) -> CGFloat {
         hypot(first.midX - second.midX, first.midY - second.midY)

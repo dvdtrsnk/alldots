@@ -46,6 +46,10 @@ internal fun initialCalendarState(initialDay: String): CalendarState {
  * of the selected month with a week on each side, so a day or a month is shown without a request, and a new one is
  * loaded when the month changes or when another screen changed the calendar data. A load supersedes the one before
  * it, and the content stays while a later load runs.
+ *
+ * Once the server has named today, an answer that names another day means the date changed while the calendar stayed
+ * open (the app came back to the front on a later day): the day view then shows the new today, whatever day it showed;
+ * a month or a year stays where it is.
  */
 abstract class CalendarWindowViewModel internal constructor(
     initialDay: String,
@@ -57,6 +61,9 @@ abstract class CalendarWindowViewModel internal constructor(
     private var seenRevision = changes.revision.value
     private var entries: Map<String, CalendarEntry> = emptyMap()
     private var hosted: Map<String, CalendarEntry> = emptyMap()
+
+    /** Today as the server last named it; `null` until its first answer, the host's day standing in before then. */
+    private var serverToday: CalendarDay? = null
 
     internal fun start() {
         load(showLoading = true)
@@ -138,6 +145,9 @@ abstract class CalendarWindowViewModel internal constructor(
                 busy = false,
             )
         }
+        val dayChanged = serverToday != null && serverToday != timeline.today
+        serverToday = timeline.today
+        if (dayChanged && state.value.zoom == CalendarZoom.DAY) navigate(CalendarZoom.DAY, timeline.today)
     }
 
     private fun failed(kind: FailureKind?) {

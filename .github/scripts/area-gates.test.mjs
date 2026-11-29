@@ -148,7 +148,6 @@ test("every required backend job runs on a push or on a backend change, and ci a
   assert.match(job("ci"), /- name: Area detection succeeded/);
   assert.match(job("integration"), /^    needs: \[changes, integration-shard\]\n    if: \$\{\{ always\(\) \}\}\n/);
   assert.match(job("promotion-source"), /^    runs-on: /);
-  assert.match(job("mobile-android"), /^    needs: changes\n    if: needs\.changes\.outputs\.android == 'true'\n/);
-  assert.match(job("mobile-apple"), /^    needs: changes\n    if: needs\.changes\.outputs\.apple == 'true'\n/);
-  assert.match(job("mobile-apple"), /run: mobile\/scripts\/verify architecture shared apple\n/);
+  // The mobile pipelines run on the Mac mini with devices, never in CI.
+  assert.doesNotMatch(ci, /mobile\/scripts\/verify/);
 });

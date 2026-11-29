@@ -150,35 +150,45 @@ machine. Check what proves your own change (the same list as
 
 If the branch changes anything under `mobile/`
 (`git diff --name-only origin/develop... -- mobile/` prints a path), run the
-device-backed tests **once, now**, before the first push: CI cannot run them.
-Reserve an iOS simulator and an Android emulator through `bb device-lab` (the
-`mobile-verify` skill in `.bb/skills/` explains each step), and release them
-afterwards:
+mobile pipeline **once, now, on this Mac mini**, before the first push. No CI
+job runs it, so this run is the only mobile evidence the pull request gets.
+Run only the areas the branch touches: `changed-areas.mjs` (above) reports
+`android` and `apple`; `android` alone needs `architecture android`, `apple`
+alone `architecture shared apple`, and both need every step. Reserve the
+devices the selected steps use (an iOS simulator for `shared` and `apple`, an
+Android emulator for `android`; the `mobile-verify` skill in `.bb/skills/`
+explains each step), and release them afterwards:
 
 ```
 bb device-lab reserve --platform ios
 bb device-lab reserve --platform android
-mobile/scripts/verify --ios-simulator <UDID> --android-serial <serial>
+eval "$(bb device-lab env)"            # DEVELOPER_DIR, ANDROID_HOME, JAVA_HOME, adb on PATH
+ADB_MDNS=0 adb start-server            # in the same command as verify: an adb server started
+                                       # by an earlier call dies with that call
+mobile/scripts/verify <steps> --ios-simulator <UDID> --android-serial <serial>
 bb device-lab release --all
 ```
 
-Run `verify` in the background and capture its PID. The simulators on this
-machine are shared and sometimes stop answering: a test runner that "hung
-before establishing connection", an `iosSimulatorArm64Test` that makes no
-progress, a screenshot that never returns. When a device cannot be reserved,
-or a device step makes no progress for 15 minutes, stop only the process you
-started. Then run `verify` again without that device's flag, so its device
-steps report NOT RUN and every other step still runs. Do not hold the pull
-request on a device: the `mobile-android` and `mobile-apple` checks are not
-required. Never restart CoreSimulator or a device another thread reserved.
+Run `verify` in the background and capture its PID. The machine is shared and
+some steps stall rather than fail: a macOS XCTest host that hangs before it
+connects (`test on macOS` printing only "If you believe this error represents
+a bug" every few minutes), a simulator test runner that "hung before
+establishing connection", an `iosSimulatorArm64Test` that makes no progress.
+When a step makes no progress for 15 minutes, stop only the process you
+started (the `xcodebuild` or Gradle child of your `verify`). `verify` then
+reports that step FAIL and the later ones NOT RUN; run the later Apple test
+steps yourself with the command `verify` prints for them (`xcodebuild test
+-workspace Alldots.xcworkspace -scheme Alldots|AlldotsUITests -destination
+id=<UDID> …` in `mobile/apple`), and report the stalled step as NOT RUN,
+stalled, with the time it ran. When a device cannot be reserved, run `verify`
+without that device's flag, so its device steps report NOT RUN. Never restart
+CoreSimulator or a device another thread reserved.
 
 `bb device-lab list --json` shows the `udid` and adb `serial` of each device.
-CI reports the non-required `mobile-android` and `mobile-apple` jobs for the
-changed app areas, without devices (NOT RUN), so this run is the only device
-evidence. Put its summary into the pull request body, each step as PASS, FAIL
-or NOT RUN, with a reason for every NOT RUN step (flag not given, device
-unavailable, device step stalled). Do not repeat it after a merge of `develop`
-or a review fix that touches no mobile code.
+Put the run's summary into the pull request body, each step as PASS, FAIL or
+NOT RUN, with a reason for every NOT RUN step (flag not given, device
+unavailable, step stalled). Do not repeat it after a merge of `develop` or a
+review fix that touches no mobile code.
 
 Then read your own diff (`git diff origin/develop`) as a strict reviewer
 applying the `review-rules/` of every platform you touched (a file belongs to

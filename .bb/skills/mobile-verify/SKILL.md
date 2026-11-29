@@ -5,12 +5,11 @@ description: "How a change under mobile/ is built, tested, linted and reported -
 
 # One command verifies mobile/. Report exactly what it ran.
 
-CI reports the non-required `mobile-android` job (architecture, Android and
-detekt) for a change to Android code or to what both apps share, and
-`mobile-apple` (architecture, shared Kotlin and Apple) for a change to Apple
-code or to what both apps share; `.github/scripts/changed-areas.mjs` decides
-both. Neither reserves devices: their device steps report NOT RUN. A local run with
-reserved devices supplies the simulator and instrumented-test evidence.
+No CI job runs this pipeline. It runs on the Mac mini, once per branch before
+its pull request opens, with a reserved iOS simulator and Android emulator,
+for the areas `.github/scripts/changed-areas.mjs` reports (`android`:
+`architecture android`; `apple`: `architecture shared apple`; both: every
+step). That run is the only mobile evidence a pull request carries.
 Report each command as it ran; a step that did not run is never a pass.
 
 ## 1. The entry point
@@ -73,6 +72,10 @@ or edge it describes (`mobile-feature-create`), never to make a finding go away.
 - SwiftLint must be the version `swiftlint_version` in
   `mobile/apple/.swiftlint.yml` pins (0.65.1); `verify` fails on another one,
   and SwiftLint itself refuses to lint with that configuration.
+- Start the adb server with `ADB_MDNS=0 adb start-server` in the same Bash
+  call as `verify`: adb's mDNS bridge aborts on this host, and a server an
+  earlier call started dies with that call, before the instrumented tests
+  reach the emulator.
 - Other agents build on this host at the same time. On a Gradle lock
   timeout, wait and run again. Never kill a process you did not start, and
   never select processes by name (`.bb/AGENTS.md`). Write scratch output into
@@ -119,15 +122,22 @@ after every edit, as `kmp-shared` §6 says too:
 | Apple UI flows | `xcodebuild test -workspace Alldots.xcworkspace -scheme AlldotsUITests -destination id=<UDID> -derivedDataPath build/DerivedData` on a simulator you reserved; the `Alldots` scheme neither builds nor runs `AlldotsUITests` |
 | a module, a manifest or the policy | `mobile/scripts/verify architecture` |
 
-Before a pull request that touches `mobile/`, run the full pipeline from the
-repository root with both devices reserved:
+Before a pull request that touches `mobile/`, run the pipeline for the areas the
+branch touches, once, from the repository root, with the devices those steps
+use reserved. `node .github/scripts/changed-areas.mjs --base origin/develop --json`
+reports them, and `<steps>` below is chosen from them: `android` alone is
+`architecture android`, `apple` alone is `architecture shared apple`, and both
+leave `<steps>` out, which runs every step:
 
 ```
-mobile/scripts/verify --ios-simulator <UDID> --android-serial <serial>
+eval "$(bb device-lab env)"
+ADB_MDNS=0 adb start-server
+mobile/scripts/verify <steps> --ios-simulator <UDID> --android-serial <serial>
 ```
 
-`.bb/AGENTS.md` asks for the same run. If a device cannot be reserved, run
-without its flag and report that step as NOT RUN.
+`.bb/AGENTS.md` asks for the same run, and the `finish` skill (§3) runs it and
+says what to do when a step stalls on this host. If a device cannot be
+reserved, run without its flag and report its steps as NOT RUN.
 
 A change to what a screen does also needs it exercised on a device: the
 instrumented `SmokeFlowTest` on Android, and on Apple `SmokeFlowTests` of

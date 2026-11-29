@@ -1317,7 +1317,6 @@
         "journal.inbox.attachment",
         "journal.attachment.failed",
         "journal.attachment.opening",
-        "journal.inbox.process",
         "journal.capture.attach",
         "journal.capture.failed",
         "journal.capture.file",

@@ -65,10 +65,6 @@ final class JournalViewModel: ObservableObject {
         model.send(.openEvent(id: event.id))
     }
 
-    func openInbox() {
-        model.send(.openInbox)
-    }
-
     func openAttachment(_ item: JournalInboxItem, _ attachment: InboxAttachment) {
         model.send(.openAttachment(entryId: item.id, attachmentId: attachment.id))
     }

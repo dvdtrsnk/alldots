@@ -13,19 +13,20 @@ struct JournalPageView: View {
     let notes: JournalNotes
     let focus: NoteEditorFocus
     @ObservedObject var capture: JournalCaptureViewModel
-    /// The weeks and quarters, by their period key, whose open state the person flipped from what the page shows by
-    /// default.
+    /// The weeks and quarters, by their period key, and the day's events and Inbox, by their section key, whose open
+    /// state the person flipped from what the page shows by default.
     @Binding var flippedSections: Set<String>
+    /// Told when the person opens or closes a week, quarter or section.
+    let onFold: () -> Void
     let onOpenEvent: (JournalEvent) -> Void
     /// The id of the Inbox attachment being made ready to preview.
     let openingAttachment: String?
     let onOpenAttachment: (JournalInboxItem, InboxAttachment) -> Void
-    let onOpenInbox: () -> Void
     let onCaptured: () -> Void
 
     // MARK: - Body
     var body: some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.medium) {
+        VStack(alignment: .leading, spacing: Self.sectionSpacing) {
             header
             switch shownPeriod.kind {
             case .day: dayContent
@@ -34,8 +35,17 @@ struct JournalPageView: View {
             case .quarter, .week: periodNote
             }
         }
-        .padding(.horizontal, Theme.Spacing.medium)
+        .padding(.horizontal, Self.margin)
     }
+
+    /// The room between the page's text and the edges of the screen.
+    static var margin: CGFloat { Theme.Spacing.medium }
+    /// The room between two sections of the page, which lie on it without cards.
+    static var sectionSpacing: CGFloat { Theme.Spacing.large }
+    /// The keys the events and the Inbox of a day are opened by, in `flippedSections`: one for every day, so a section
+    /// the person opened stays open from day to day.
+    static var eventsSectionKey: String { "events" }
+    static var inboxSectionKey: String { "inbox" }
 }
 
 // MARK: - Subviews
@@ -47,14 +57,14 @@ private extension JournalPageView {
             Text(subtitle)
                 .font(.subheadline)
                 .foregroundStyle(Theme.Colors.secondaryText)
-                .padding(.horizontal, 4)
         }
     }
 
     // MARK: Day
     @ViewBuilder var dayContent: some View {
         if let week = state.weeks.first {
-            weekCard(week, openByDefault: false)
+            // The day's own week: its days are the day's, so its title says all.
+            weekCard(week, openByDefault: false, showsSpan: false)
         }
         eventsSection
         inboxSection
@@ -68,7 +78,11 @@ private extension JournalPageView {
     var eventsSection: some View {
         let events = state.events
         let birthdays = state.birthdays
-        return section(Text("journal.events", bundle: .module), count: events.count) {
+        return section(
+            Text("journal.events", bundle: .module),
+            count: events.count,
+            collapsing: .init(key: Self.eventsSectionKey, identifier: JournalIdentifiers.eventsToggle)
+        ) {
             if events.isEmpty && birthdays.isEmpty {
                 Text("journal.events.none", bundle: .module).foregroundStyle(Theme.Colors.secondaryText)
             } else {
@@ -89,16 +103,11 @@ private extension JournalPageView {
         // Today always has the Inbox, because that is where something new is written down.
         let isToday = shownPeriod.start == state.today
         if !items.isEmpty || isToday {
-            section(Text("journal.inbox", bundle: .module), count: items.count, trailing: {
-                Button(action: onOpenInbox) {
-                    Text("journal.inbox.process", bundle: .module)
-                        .font(.subheadline.weight(.semibold))
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 9)
-                }
-                .journalAccentGlass()
-                .accessibilityIdentifier(JournalIdentifiers.inboxProcess)
-            }, content: {
+            section(
+                Text("journal.inbox", bundle: .module),
+                count: items.count,
+                collapsing: .init(key: Self.inboxSectionKey, identifier: JournalIdentifiers.inboxToggle)
+            ) {
                 ForEach(items) { item in
                     JournalInboxRow(item: item, openingAttachment: openingAttachment) { attachment in
                         onOpenAttachment(item, attachment)
@@ -108,14 +117,14 @@ private extension JournalPageView {
                 if isToday {
                     JournalCaptureRow(viewModel: capture, day: state.today)
                 }
-            })
+            }
             .onChange(of: capture.captured) { _, _ in onCaptured() }
         }
     }
 
     // MARK: Month
     var monthContent: some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.medium) {
+        VStack(alignment: .leading, spacing: Self.sectionSpacing) {
             ForEach(state.weeks) { week in
                 weekCard(week, openByDefault: week.contains(day: state.today))
             }
@@ -124,7 +133,7 @@ private extension JournalPageView {
 
     // MARK: Year
     var yearContent: some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.medium) {
+        VStack(alignment: .leading, spacing: Self.sectionSpacing) {
             periodNote
             ForEach(state.quarters) { quarter in
                 quarterCard(quarter)
@@ -140,11 +149,12 @@ private extension JournalPageView {
     }
 
     // MARK: Pieces
-    func weekCard(_ week: JournalWeek, openByDefault: Bool) -> some View {
+    /// A week; `showsSpan` adds its days at the trailing edge, as a month lists them.
+    func weekCard(_ week: JournalWeek, openByDefault: Bool, showsSpan: Bool = true) -> some View {
         collapsibleCard(
             page: week.page,
             title: String(format: String(localized: "journal.week", bundle: .module), week.number),
-            span: JournalDates.weekRange(first: week.firstDay, last: week.lastDay),
+            span: showsSpan ? JournalDates.weekRange(first: week.firstDay, last: week.lastDay) : nil,
             openByDefault: openByDefault,
             identifier: JournalIdentifiers.weekTogglePrefix + String(week.number)
         )
@@ -161,11 +171,11 @@ private extension JournalPageView {
         )
     }
 
-    /// A card of a week or a quarter: its title and days in a row that opens and closes its note.
+    /// A week or a quarter: its title and days in a row that opens and closes its note.
     func collapsibleCard(
         page: JournalPage,
         title: String,
-        span: String,
+        span: String?,
         openByDefault: Bool,
         identifier: String
     ) -> some View {
@@ -173,14 +183,13 @@ private extension JournalPageView {
         return VStack(alignment: .leading, spacing: Theme.Spacing.small) {
             Button { toggle(page.ref.period) } label: {
                 HStack(spacing: Theme.Spacing.medium) {
-                    Image(systemName: "chevron.right")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Theme.Colors.secondaryText)
-                        .rotationEffect(.degrees(isOpen ? 90 : 0))
+                    chevron(isOpen: isOpen)
                     Text(title).font(.title3.weight(.bold))
                     Spacer(minLength: 0)
-                    Text(span)
-                        .foregroundStyle(Theme.Colors.secondaryText)
+                    if let span {
+                        Text(span)
+                            .foregroundStyle(Theme.Colors.secondaryText)
+                    }
                 }
                 .padding(.vertical, 4)
                 .contentShape(.rect)
@@ -192,17 +201,7 @@ private extension JournalPageView {
                 notes.editor(page, focus: focus)
             }
         }
-        .padding(.horizontal, Theme.Spacing.medium + 4)
-        .padding(.vertical, Theme.Spacing.medium)
-        .journalCard()
-    }
-
-    func toggle(_ period: String) {
-        if flippedSections.contains(period) {
-            flippedSections.remove(period)
-        } else {
-            flippedSections.insert(period)
-        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

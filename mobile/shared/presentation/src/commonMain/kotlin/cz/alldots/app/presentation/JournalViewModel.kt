@@ -35,6 +35,10 @@ private val FALLBACK_DAY = CalendarDay(2000, 1, 1)
  * Once a period is shown, the one before and the one after it (the neighbouring day, month or year) are read in the
  * background and kept, with a few read before them: selecting a kept period shows it at once, and the period is
  * read again behind it, its answer replacing the kept one. A write elsewhere drops what is kept.
+ *
+ * Once the server has named today, an answer that names another day means the date changed while the diary stayed
+ * open (the app came back to the front on a later day): the diary then drops what it keeps, which was read for the
+ * day before, and selects the new today, whatever period was selected.
  */
 class JournalViewModel internal constructor(
     initialDay: String,
@@ -53,6 +57,9 @@ class JournalViewModel internal constructor(
 
     /** The last periods read, newest last, for a selection of one of them to show at once. */
     private val kept = LinkedHashMap<JournalPeriod, JournalPeriodPage>()
+
+    /** Today as the server last named it; `null` until its first answer, the host's day standing in before then. */
+    private var serverToday: CalendarDay? = null
 
     /** The day the windows of the axis lie around. */
     private var around: CalendarDay = CalendarDay.parse(state.value.selection.start) ?: FALLBACK_DAY
@@ -165,9 +172,20 @@ class JournalViewModel internal constructor(
             ensureActive()
             when {
                 result is RepositoryResult.Content -> {
+                    val dayChanged = serverToday != null && serverToday != result.value.today
+                    serverToday = result.value.today
+                    if (dayChanged) {
+                        // What is kept was read for the day before.
+                        prefetchJob?.cancel()
+                        kept.clear()
+                    }
                     keep(period, result.value)
                     show(result.value, selection)
-                    prefetchAround(selection)
+                    if (dayChanged) {
+                        select(JournalPeriodKind.DAY, result.value.today.toString())
+                    } else {
+                        prefetchAround(selection)
+                    }
                 }
                 stays -> Unit
                 result is RepositoryResult.Failure -> update { failed(it, around, result.kind) }

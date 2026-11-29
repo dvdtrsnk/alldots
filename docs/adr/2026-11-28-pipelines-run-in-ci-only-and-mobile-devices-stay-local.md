@@ -1,9 +1,9 @@
 ---
-status: accepted
+status: superseded
 date: 2026-11-28
 area: [mobile, cross-cutting]
 supersedes: [2026-11-24-mobile-verification-follows-the-android-and-apple-areas]
-superseded-by: null
+superseded-by: 2026-11-29-mobile-pipeline-runs-on-the-mac-mini-only
 ---
 
 # Full pipelines run in CI only; mobile device tests stay local

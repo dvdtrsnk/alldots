@@ -449,22 +449,6 @@
         }
       }
     },
-    "journal.inbox.process" : {
-      "localizations" : {
-        "cs" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Zpracovat"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Process"
-          }
-        }
-      }
-    },
     "journal.inbox.status.confirmed" : {
       "localizations" : {
         "cs" : {

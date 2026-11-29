@@ -12,7 +12,8 @@ enum JournalIdentifiers {
     static let quarterTogglePrefix = "journal.quarter.toggle."
     /// Followed by the event id.
     static let eventPrefix = "journal.event."
-    static let inboxProcess = "journal.inbox.process"
+    static let eventsToggle = "journal.events.toggle"
+    static let inboxToggle = "journal.inbox.toggle"
     /// Followed by the attachment id.
     static let inboxAttachmentPrefix = "journal.inbox.attachment."
     static let captureText = "journal.capture.text"

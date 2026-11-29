@@ -1,3 +1,4 @@
+import Combine
 import CoreKit
 import DesignSystem
 import NoteEditor
@@ -5,13 +6,17 @@ import SwiftUI
 
 /// The diary: a time axis of years, months and days, and below it the note of the selected period. A day also shows
 /// its week, events, Inbox and note; a month lists its weeks; a year shows its note and lists its quarters. Each note
-/// is edited in the light note editor, which writes it itself. The whole page scrolls over the diary's gradient, the
-/// heading and the Today button with it; the axis lies on a solid material that ends in a divider, and only the axis
-/// row of the selected level stays at the top, with the page passing under it. While the page scrolls, only the
-/// background redraws: it reads the scroll from `pageScroll`, which the screen itself never reads.
+/// is edited in the light note editor, which writes it itself. The page scrolls over the diary's paper, whose haze
+/// scrolls away with it; the axis stays whole at the top of the screen, on glass that ends in a divider, and the page
+/// shows through it blurred, as under the calendar's day header. Pulled down past its top, the page moves away from
+/// under the axis. While the page scrolls, only the paper and the glass redraw: they read the scroll from
+/// `pageScroll`, which the screen itself never reads. The diary reads its period again each time the app comes
+/// to the front and when the date changes, so a new day selects itself.
 struct JournalScreen: View {
 
     // MARK: - Dependencies
+    @Environment(\.scenePhase)
+    private var scenePhase
     @StateObject private var viewModel: JournalViewModel
     @StateObject private var capture: JournalCaptureViewModel
     /// Set while a note is edited or its blocks are selected: the diary then shows only the page, and a check ends it.
@@ -21,19 +26,17 @@ struct JournalScreen: View {
     private let notes: JournalNotes
 
     // MARK: - State
-    /// The weeks and quarters, by their period key, whose open state the person flipped from what the screen shows by
-    /// default.
+    /// The weeks and quarters, by their period key, and the day's events and Inbox, by their section key, whose open
+    /// state the person flipped from what the screen shows by default.
     @State private var flippedSections: Set<String> = []
+    /// Counts the weeks, quarters and sections the person opened or closed, for their haptic.
+    @State private var folds = 0
+    /// How far the page is scrolled, for the paper's haze and the glass that shows it, and how tall the screen is,
+    /// which the haze spans.
+    @State private var pageScroll = PaperScroll()
+    @State private var screenHeight: CGFloat = 0
     /// Where the axis stands, shared by its three rows.
     @State private var axisMotion = JournalAxisMotion()
-    /// How tall the heading is and the visible height of the page: the page is at least so tall that it scrolls far
-    /// enough for the selected row to reach the top. The axis's material reaches up over the heading and the top inset
-    /// of the content.
-    @State private var titleHeight: CGFloat = 0
-    @State private var viewportHeight: CGFloat = 0
-    @State private var contentTop: CGFloat = 0
-    /// How far the page is scrolled and how large it is, for the background and the band behind the pinned row.
-    @State private var pageScroll = PaperScroll()
     /// The state the page's cards keep while the axis moves, and whether a turn of the page is under way.
     @State private var hold = JournalPageHold()
     /// The turn of the page a period of the selected kind picked on the axis asks for.
@@ -61,6 +64,11 @@ struct JournalScreen: View {
             .background {
                 PaperBackground(scroll: pageScroll)
             }
+            .onGeometryChange(
+                for: CGFloat.self,
+                of: { $0.size.height + $0.safeAreaInsets.top + $0.safeAreaInsets.bottom },
+                action: { screenHeight = $0 }
+            )
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(JournalIdentifiers.screen)
             .navigationTitle(Text("journal.title", bundle: .module))
@@ -73,12 +81,18 @@ struct JournalScreen: View {
             }
             .animation(.snappy(duration: 0.3), value: noteFocus.isActive)
             .noteFormatBar(noteFocus)
-            // Today floats at the bottom leading edge, where the calendar has its own.
+            // Today floats at the bottom leading edge, where the calendar has its own, except while today's own day is
+            // selected, where it would lead nowhere.
             .safeAreaInset(edge: .bottom) {
-                if case .content = viewModel.state.phase, !noteFocus.isActive { todayBar }
+                if case .content = viewModel.state.phase, !noteFocus.isActive, !isTodaySelected {
+                    todayBar.transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .bottomLeading)))
+                }
             }
+            .animation(.snappy(duration: 0.25), value: isTodaySelected)
             .sensoryFeedback(.selection, trigger: selectionTicks)
             .sensoryFeedback(.impact(flexibility: .soft), trigger: todayTaps)
+            // A week, quarter or section opened or closed answers as a toggle of a note does.
+            .foldFeedback(folds)
             // A turn ends once its period is shown, unless the axis still moves to it (then it ends when the axis
             // rests): a period picked that the axis already shows moves nothing.
             .onChange(of: viewModel.state.shown) { _, _ in
@@ -89,37 +103,42 @@ struct JournalScreen: View {
             }
             .journalAttachmentPreview(viewModel.state.attachment, close: viewModel.closeAttachment)
             .task { await viewModel.observe() }
+            // Back at the front, perhaps on a later day: the period is read again, and the server's answer names
+            // today, which the diary then selects if it is a new day.
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active { viewModel.retry() }
+            }
+            .onReceive(Self.dayChanges) { _ in
+                viewModel.retry()
+            }
     }
 }
 
 // MARK: - Subviews
 private extension JournalScreen {
 
-    /// The room above the axis, under the top of the screen.
-    var titleRow: some View { Color.clear.frame(height: Theme.Spacing.small) }
+    /// Whether today's own day is selected, where Today is not shown.
+    var isTodaySelected: Bool {
+        viewModel.state.selection == JournalSelection(kind: .day, start: viewModel.state.today)
+    }
 
-    /// Today, as the calendar's, at the bottom leading edge.
+    /// Today, as the calendar's, at the bottom leading edge: it selects today, and the axis scrolls there.
     var todayBar: some View {
         JournalTodayBar {
             todayTaps += 1
-            // Today on today only scrolls back to it; another day scrolls there once it is selected.
             let state = viewModel.state
             let today = JournalSelection(kind: .day, start: state.today)
-            if state.selection == today {
-                axisMotion.centerRequests += 1
-            } else {
-                todayBrings = today
-                // From another day the page turns to today from its side, as a swipe or a day picked on the axis
-                // turns it; from a week, a month or a year it changes in place.
-                if let request = JournalPageTurnRequest(
-                    to: today,
-                    from: state.selection,
-                    after: turnRequest,
-                    leaving: pageState
-                ) {
-                    hold.turnStarted()
-                    turnRequest = request
-                }
+            todayBrings = today
+            // From another day the page turns to today from its side, as a swipe or a day picked on the axis turns
+            // it; from a week, a month or a year it changes in place.
+            if let request = JournalPageTurnRequest(
+                to: today,
+                from: state.selection,
+                after: turnRequest,
+                leaving: pageState
+            ) {
+                hold.turnStarted()
+                turnRequest = request
             }
             viewModel.goToday()
         }
@@ -152,11 +171,15 @@ private extension JournalScreen {
         hold.axisMoved(moving, showing: viewModel.state)
     }
 
-    /// How far down the page the selected row is: below the heading and the rows above it.
-    var pinnedOffset: CGFloat {
-        let rows = viewModel.state.axis
-        let above = rows.prefix { $0.kind != viewModel.state.selection.kind }
-        return titleHeight + above.reduce(0) { $0 + $1.kind.height + Self.axisRowSpacing }
+    /// The axis, which stays at the top while the page scrolls.
+    var header: some View {
+        // The years sit right under the status bar, centred where the calendar's toolbar buttons are, on one sheet
+        // of glass under the whole axis that goes on up under the status bar, as the calendar's header has.
+        axis
+            .padding(.top, Self.axisTop)
+            .background {
+                JournalHeaderMaterial(paper: pageScroll, pageHeight: screenHeight).ignoresSafeArea(edges: .top)
+            }
     }
 
     var axis: some View {
@@ -164,11 +187,9 @@ private extension JournalScreen {
             rows: viewModel.state.axis,
             selectionStart: viewModel.state.selection.start,
             selectionKind: viewModel.state.selection.kind,
-            materialReach: contentTop + titleHeight + Self.materialOverreach,
             onSelect: pick,
             onMove: viewModel.showAxis(around:),
             onMoving: axisMoved,
-            material: { JournalHeaderMaterial() },
             motion: $axisMotion
         )
     }
@@ -181,53 +202,24 @@ private extension JournalScreen {
             StatusView(.failure(message: Text(FailureKind.message(for: failure)), retry: viewModel.retry))
         case .content:
             ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    // While a note is focused only the page stays; it stays the same view, so the note being edited
-                    // is never made again under the person's cursor.
-                    if !noteFocus.isActive {
-                        titleRow
-                            .padding(.bottom, Self.axisRowSpacing)
-                            .onGeometryChange(
-                                for: CGFloat.self,
-                                of: { $0.size.height },
-                                action: { titleHeight = $0 }
-                            )
-                            // The material over the top of the screen, above the content's top inset: what scrolls up
-                            // there goes under it, as under a bar.
-                            .overlay(alignment: .top) {
-                                JournalHeaderMaterial()
-                                    .frame(height: contentTop + Self.materialOverreach)
-                                    .alignmentGuide(.top) { $0[.bottom] }
-                                    .keptAtTop()
-                            }
-                            .zIndex(2)
-                        axis.zIndex(1)
-                    }
-                    JournalPager(
-                        current: pageState,
-                        isEnabled: !noteFocus.isActive,
-                        request: turnRequest,
-                        onTurn: turn,
-                        page: { state, inView in page(state, inView: inView) }
-                    )
-                    .padding(.top, noteFocus.isActive ? Theme.Spacing.small : Theme.Spacing.medium)
-                }
+                JournalPager(
+                    current: pageState,
+                    isEnabled: !noteFocus.isActive,
+                    request: turnRequest,
+                    onTurn: turn,
+                    page: { state, inView in page(state, inView: inView) }
+                )
+                .padding(.top, noteFocus.isActive ? Theme.Spacing.small : Theme.Spacing.medium)
                 .padding(.bottom, Theme.Spacing.large)
-                // Room for the selected row to reach the top; a focused note has no axis to pin.
-                .frame(minHeight: noteFocus.isActive ? 0 : viewportHeight + pinnedOffset, alignment: .top)
             }
             // As in Notes, the page pulled down takes the keyboard with it, which ends writing in the note.
             .scrollDismissesKeyboard(.interactively)
-            .onScrollGeometryChange(
-                for: CGFloat.self,
-                // The container is already the visible height, inside the bars' insets.
-                of: { $0.containerSize.height },
-                action: { _, height in viewportHeight = height }
-            )
-            .onScrollGeometryChange(for: CGFloat.self, of: { $0.contentInsets.top }, action: { _, top in
-                contentTop = top
-            })
             .paperScroll(pageScroll)
+            // The axis stays at the top and the page scrolls under it. While a note is focused only the page stays;
+            // it stays the same view, so the note being edited is never made again under the person's cursor.
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if !noteFocus.isActive { header }
+            }
         }
     }
 
@@ -239,10 +231,10 @@ private extension JournalScreen {
             focus: inView ? noteFocus : asideFocus,
             capture: capture,
             flippedSections: $flippedSections,
+            onFold: { folds += 1 },
             onOpenEvent: viewModel.openEvent,
             openingAttachment: viewModel.state.attachment?.openingId,
             onOpenAttachment: viewModel.openAttachment,
-            onOpenInbox: viewModel.openInbox,
             onCaptured: viewModel.retry
         )
     }
@@ -250,8 +242,16 @@ private extension JournalScreen {
     /// What the page's cards show: the diary's state, or while the axis moves the state it had when it started to.
     var pageState: JournalState { hold.held ?? viewModel.state }
 
-    /// The space between two rows of the axis.
-    static var axisRowSpacing: CGFloat { 2 }
-    /// How far the axis's material reaches past the top of the screen, so no scroll ever shows its upper edge.
-    static var materialOverreach: CGFloat { 40 }
+    /// The room between the status bar and the axis, which centres the years where the calendar's toolbar buttons
+    /// are.
+    static var axisTop: CGFloat { 3 }
+}
+
+// MARK: - Day changes
+private extension JournalScreen {
+
+    /// The system's notice that the date changed (midnight passed or the clock was set), on the main thread.
+    static var dayChanges: some Publisher<Notification, Never> {
+        NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)
+    }
 }
