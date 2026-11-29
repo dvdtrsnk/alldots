@@ -3,7 +3,7 @@ Check the build and the checks this platform owns: the Gradle root
 convention plugins in `build-logic/`, `config/detekt/detekt.yml`, the scripts
 under `scripts/` and their tests, and the documentation (`README.md`, `docs/`).
 These are what every mobile pull request is built and judged with, in the
-author's `mobile/scripts/verify` run on the Mac mini. A gate that quietly passes here passes for every later change. Report
+author's `mobile/scripts/check-changed.mjs` run on the Mac mini. A gate that quietly passes here passes for every later change. Report
 nothing for shared Kotlin sources; the other tasks cover them.
 
 1. A step that can end in success without having checked — in `scripts/`, in a

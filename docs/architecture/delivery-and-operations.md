@@ -54,13 +54,15 @@ whose directory is the longest prefix of its path. `mobile/` is three platforms:
   A merge into `develop` runs nothing: `develop` merges a branch only when it is up to date, so
   the merge commit holds exactly the tree its pull request's checks passed. The workflow file
   that defines the backend and web jobs, and the detector itself, count for both; the review
-  bot's own workflow and policy count for neither. `ci` fails when the detection did not succeed, so a failed detection never becomes
-  a green skip.
+  bot's own workflow and policy count for neither. `ci` fails when the detection did not succeed,
+  so a failed detection never becomes a green skip.
 - The full backend and web `verify` pipelines run in CI only. An agent before opening a pull
   request runs lint, format, build and the tests of what it changed.
-- No CI job runs the mobile pipeline. A branch that touches `mobile/` runs `mobile/scripts/verify`
-  once on the Mac mini, with a reserved iOS simulator and Android emulator, before its pull request
-  opens, and the pull request states the result of every step.
+- No CI job runs the mobile pipeline. A branch that touches `mobile/` runs
+  `mobile/scripts/check-changed.mjs` once on the Mac mini, with a reserved iOS simulator and
+  Android emulator, before its pull request opens: the tests, builds and lint of what it changed,
+  and the whole `verify` pipeline only when the build itself changed. The pull request states the
+  result of every command.
 
 ## Releases
 
