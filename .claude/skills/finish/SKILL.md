@@ -149,46 +149,39 @@ machine. Check what proves your own change (the same list as
   that fails under load will fail in CI. Diagnose it.
 
 If the branch changes anything under `mobile/`
-(`git diff --name-only origin/develop... -- mobile/` prints a path), run the
-mobile pipeline **once, now, on this Mac mini**, before the first push. No CI
-job runs it, so this run is the only mobile evidence the pull request gets.
-Run only the areas the branch touches: `changed-areas.mjs` (above) reports
-`android` and `apple`; `android` alone needs `architecture android`, `apple`
-alone `architecture shared apple`, and both need every step. Reserve the
-devices the selected steps use (an iOS simulator for `shared` and `apple`, an
-Android emulator for `android`; the `mobile-verify` skill in `.bb/skills/`
-explains each step), and release them afterwards:
+(`git diff --name-only origin/develop... -- mobile/` prints a path), check it
+**once, now, on this Mac mini**, before the first push. No CI job runs it, so
+this run is the only mobile evidence the pull request gets. Check only what the
+branch touches, with `mobile/scripts/check-changed.mjs`: it runs the tests of
+the changed modules, the builds they can break and the lint of the changed
+files, and the whole `verify` pipeline only when the build itself changed
+(Gradle, Tuist, `mobile/scripts/`, the lint configuration). `--dry-run` prints
+its plan. Reserve the devices the plan uses (`Apple tests` and `Apple UI tests`
+need an iOS simulator, `Android instrumented tests` an Android emulator; the
+`mobile-verify` skill in `.bb/skills/` explains each command), and release them
+afterwards:
 
 ```
 bb device-lab reserve --platform ios
 bb device-lab reserve --platform android
 eval "$(bb device-lab env)"            # DEVELOPER_DIR, ANDROID_HOME, JAVA_HOME, adb on PATH
-ADB_MDNS=0 adb start-server            # in the same command as verify: an adb server started
+ADB_MDNS=0 adb start-server            # in the same command as the check: an adb server started
                                        # by an earlier call dies with that call
-mobile/scripts/verify <steps> --ios-simulator <UDID> --android-serial <serial>
+mobile/scripts/check-changed.mjs --ios-simulator <UDID> --android-serial <serial>
 bb device-lab release --all
 ```
 
-Run `verify` in the background and capture its PID. The machine is shared and
-some steps stall rather than fail: a macOS XCTest host that hangs before it
-connects (`test on macOS` printing only "If you believe this error represents
-a bug" every few minutes), a simulator test runner that "hung before
-establishing connection", an `iosSimulatorArm64Test` that makes no progress.
-When a step makes no progress for 15 minutes, stop only the process you
-started (the `xcodebuild` or Gradle child of your `verify`). `verify` then
-reports that step FAIL and the later ones NOT RUN; run the later Apple test
-steps yourself with the command `verify` prints for them (`xcodebuild test
--workspace Alldots.xcworkspace -scheme Alldots|AlldotsUITests -destination
-id=<UDID> …` in `mobile/apple`), and report the stalled step as NOT RUN,
-stalled, with the time it ran. When a device cannot be reserved, run `verify`
-without that device's flag, so its device steps report NOT RUN. Never restart
-CoreSimulator or a device another thread reserved.
+Run it in the background. Each command it runs stops after 20 minutes
+(`CHECK_CHANGED_TIMEOUT_MINUTES`) and fails, so a test runner that hangs on this
+shared machine never holds the run. When a device cannot be reserved, leave its
+flag out: its commands report NOT RUN. Never restart CoreSimulator or a device
+another thread reserved.
 
 `bb device-lab list --json` shows the `udid` and adb `serial` of each device.
-Put the run's summary into the pull request body, each step as PASS, FAIL or
-NOT RUN, with a reason for every NOT RUN step (flag not given, device
-unavailable, step stalled). Do not repeat it after a merge of `develop` or a
-review fix that touches no mobile code.
+Put the run's summary into the pull request body, each command as PASS, FAIL or
+NOT RUN, with a reason for every NOT RUN one. Run it again after a review fix
+that touches mobile code (it then checks the whole branch's change again, still
+only its modules), not after a merge of `develop`.
 
 Then read your own diff (`git diff origin/develop`) as a strict reviewer
 applying the `review-rules/` of every platform you touched (a file belongs to

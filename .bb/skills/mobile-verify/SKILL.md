@@ -5,11 +5,10 @@ description: "How a change under mobile/ is built, tested, linted and reported -
 
 # One command verifies mobile/. Report exactly what it ran.
 
-No CI job runs this pipeline. It runs on the Mac mini, once per branch before
-its pull request opens, with a reserved iOS simulator and Android emulator,
-for the areas `.github/scripts/changed-areas.mjs` reports (`android`:
-`architecture android`; `apple`: `architecture shared apple`; both: every
-step). That run is the only mobile evidence a pull request carries.
+No CI job runs this pipeline. A branch is checked on the Mac mini, once before
+its pull request opens, by `mobile/scripts/check-changed.mjs`, which runs only
+what the changed modules need and the whole pipeline only when the build itself
+changed (§4). That run is the only mobile evidence a pull request carries.
 Report each command as it ran; a step that did not run is never a pass.
 
 ## 1. The entry point
@@ -122,22 +121,29 @@ after every edit, as `kmp-shared` §6 says too:
 | Apple UI flows | `xcodebuild test -workspace Alldots.xcworkspace -scheme AlldotsUITests -destination id=<UDID> -derivedDataPath build/DerivedData` on a simulator you reserved; the `Alldots` scheme neither builds nor runs `AlldotsUITests` |
 | a module, a manifest or the policy | `mobile/scripts/verify architecture` |
 
-Before a pull request that touches `mobile/`, run the pipeline for the areas the
-branch touches, once, from the repository root, with the devices those steps
-use reserved. `node .github/scripts/changed-areas.mjs --base origin/develop --json`
-reports them, and `<steps>` below is chosen from them: `android` alone is
-`architecture android`, `apple` alone is `architecture shared apple`, and both
-leave `<steps>` out, which runs every step:
+Before a pull request that touches `mobile/`, check what the branch touches,
+once, from the repository root, with the devices its plan uses reserved:
 
 ```
 eval "$(bb device-lab env)"
 ADB_MDNS=0 adb start-server
-mobile/scripts/verify <steps> --ios-simulator <UDID> --android-serial <serial>
+mobile/scripts/check-changed.mjs --ios-simulator <UDID> --android-serial <serial>
 ```
 
-`.bb/AGENTS.md` asks for the same run, and the `finish` skill (§3) runs it and
-says what to do when a step stalls on this host. If a device cannot be
-reserved, run without its flag and report its steps as NOT RUN.
+It compares the branch, uncommitted files included, with `origin/develop` and
+runs only: the architecture rules; the JVM tests of each changed shared module,
+with detekt, the Android lint and `CoreKitTests` (both apps compile against the
+shared code); the unit tests and lint of each changed Android module, and the
+instrumented tests for the app and its features; SwiftLint on the changed Swift
+files, the test bundle of each changed Apple module (`CoreKitTests`,
+`JournalFeatureTests`, …, `AlldotsTests` for the app), the iOS Simulator build,
+a macOS build when a changed Swift file has a platform conditional, and the UI
+tests when a feature's or the app's sources changed. A change to the build
+itself (Gradle, Tuist manifests, `mobile/scripts/`, the lint configuration)
+runs `scripts/verify` with every step instead. Each command stops after 20
+minutes and fails. `--dry-run` prints the plan. `.bb/AGENTS.md` asks for the
+same run, and the `finish` skill (§3) runs it. If a device cannot be reserved,
+leave its flag out and report its commands as NOT RUN.
 
 A change to what a screen does also needs it exercised on a device: the
 instrumented `SmokeFlowTest` on Android, and on Apple `SmokeFlowTests` of

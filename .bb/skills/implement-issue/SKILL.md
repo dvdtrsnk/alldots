@@ -152,11 +152,11 @@ Steps 1–4 in this order, because each is cheaper than the one after it:
    `npx vitest run <test files>` in `web/`. A source change with no test file
    run is not checked.
 
-   When the diff touches `mobile/`, no CI job verifies it. Run the mobile
-   pipeline once before the pull request, on the Mac mini, on an iOS simulator
-   and an Android emulator you reserved through `bb device-lab` (load
-   `mobile-verify`): `mobile/scripts/verify --ios-simulator <UDID>
-   --android-serial <serial>`. Do not repeat the run after a merge of `develop`
+   When the diff touches `mobile/`, no CI job verifies it. Check it once before
+   the pull request, on the Mac mini, on an iOS simulator and an Android
+   emulator you reserved through `bb device-lab` (load `mobile-verify`):
+   `mobile/scripts/check-changed.mjs --ios-simulator <UDID> --android-serial
+   <serial>` runs only what the changed modules need. Do not repeat the run after a merge of `develop`
    or a review fix that touches no mobile code. Report any device step you could
    not run as NOT RUN.
 

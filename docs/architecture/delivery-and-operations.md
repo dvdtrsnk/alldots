@@ -58,9 +58,11 @@ whose directory is the longest prefix of its path. `mobile/` is three platforms:
   a green skip.
 - The full backend and web `verify` pipelines run in CI only. An agent before opening a pull
   request runs lint, format, build and the tests of what it changed.
-- No CI job runs the mobile pipeline. A branch that touches `mobile/` runs `mobile/scripts/verify`
-  once on the Mac mini, with a reserved iOS simulator and Android emulator, before its pull request
-  opens, and the pull request states the result of every step.
+- No CI job runs the mobile pipeline. A branch that touches `mobile/` runs
+  `mobile/scripts/check-changed.mjs` once on the Mac mini, with a reserved iOS simulator and
+  Android emulator, before its pull request opens: the tests, builds and lint of what it changed,
+  and the whole `verify` pipeline only when the build itself changed. The pull request states the
+  result of every command.
 
 ## Releases
 

@@ -1,9 +1,9 @@
 ---
-status: accepted
+status: superseded
 date: 2026-11-29
 area: [mobile, cross-cutting]
 supersedes: [2026-11-28-pipelines-run-in-ci-only-and-mobile-devices-stay-local]
-superseded-by: null
+superseded-by: 2026-11-29-a-mobile-branch-checks-only-what-it-changed
 ---
 
 # The mobile pipeline runs on the Mac mini only

@@ -95,8 +95,9 @@ macOS, and the simulator tests and UI tests with `--ios-simulator`), and the JDK
 configuration and the embed folder check of `scripts/kmp-framework`
 (`scripts/toolchain.test.mjs`). Its `shared` step runs the
 shared tests on the JVM and natively on macOS, and detekt with the formatting
-and Compose rules and no baseline. No CI job runs it: the author runs it on the
-Mac mini, with reserved devices, for the app areas a change touches, before the
+and Compose rules and no baseline. No CI job runs it: the author runs `scripts/check-changed.mjs` on the
+Mac mini, which runs
+only what the change touches and all of it when the build changed, with reserved devices, before the
 pull request opens, and the pull request states each step. The tasks here therefore do not re-derive across the tree
 what the checks enforce, but a violation the diff itself shows is still
 reported under the task item that covers it, with the check's rule ID.

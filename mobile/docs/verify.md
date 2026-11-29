@@ -22,6 +22,33 @@ mobile/scripts/verify [all|architecture|shared|android|apple]... [--ios-simulato
 - Exit status: 0 when every command that ran passed, 1 when one failed, 2 for a
   usage error. `--help` prints the steps and flags.
 
+## Checking only what a branch changed
+
+`mobile/scripts/check-changed.mjs` is the check a branch runs before its pull request. It
+compares the branch, uncommitted and untracked files included, with the merge base of
+`--base` (default `origin/develop`) and runs only what the changed modules need:
+
+| Change | Runs |
+|---|---|
+| any change | `node scripts/architecture.mjs` |
+| a shared module (`shared/<module>/`) | `:shared:<module>:jvmTest`, `detektAll`, `:android:app:lintDebug`, `CoreKitTests` and the iOS Simulator build |
+| an Android module | `<module>:testDebugUnitTest`, `<module>:lintDebug`, `detektAll`; the app or a feature also `:android:app:connectedDebugAndroidTest` |
+| an Apple module (`apple/Modules/<Core or Features>/<Name>/`) | SwiftLint on the changed Swift files, that module's test bundle, the iOS Simulator build; a feature's sources also the UI tests |
+| the app (`apple/Projects/App/`) | `AlldotsTests` and the UI tests |
+| a Swift file with `#if os(` | also the Debug macOS build |
+| documentation, `review-rules/`, `*.md` | nothing beyond the architecture rules |
+| the build itself: `scripts/`, `gradle/`, `build-logic/`, `config/`, the Gradle root files, `apple/Tuist/`, `Tuist.swift`, `Workspace.swift`, a `Project.swift`, `.swiftlint.yml`, `.tuist-version` | `scripts/verify` with every step |
+
+```
+mobile/scripts/check-changed.mjs [--base <rev>] [--ios-simulator <UDID>] [--android-serial <serial>] [--dry-run]
+```
+
+The Apple tests and UI tests run on the iOS simulator passed in, the instrumented tests on the
+Android device passed in; without the flag they are listed as NOT RUN. Each command stops after
+`CHECK_CHANGED_TIMEOUT_MINUTES` (default 20) and fails, so a hung test runner never holds the
+check. The first failure stops the run. Logs go to `mobile/build/check-changed/<run>/`.
+`--dry-run` prints the plan without running it.
+
 ## Output
 
 Before each command verify prints the command, its working directory and its log

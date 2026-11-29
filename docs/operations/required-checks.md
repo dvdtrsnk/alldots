@@ -61,9 +61,10 @@ The release command checks those per-commit results before it tags a `main` comm
 
 ## Mobile pipelines (not in CI)
 
-No CI job runs `mobile/scripts/verify`. A branch that changes `mobile/` runs it once on the Mac mini
-with a reserved iOS simulator and Android emulator before its pull request opens, and the pull
-request states each step as PASS, FAIL or NOT RUN (`.claude/skills/finish/SKILL.md`, §3).
+No CI job runs the mobile pipeline. A branch that changes `mobile/` runs
+`mobile/scripts/check-changed.mjs` once on the Mac mini with a reserved iOS simulator and Android
+emulator before its pull request opens, and the pull request states each command as PASS, FAIL or
+NOT RUN (`.claude/skills/finish/SKILL.md`, §3).
 
 ## Why there is no separate "is this head up to date" check
 
