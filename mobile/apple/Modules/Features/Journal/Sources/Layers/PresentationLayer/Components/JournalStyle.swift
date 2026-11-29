@@ -4,12 +4,6 @@ import SwiftUI
 // MARK: - Styling
 extension View {
 
-    /// A card on the diary's page: near white, softly rounded and lifted a little off the gradient.
-    func journalCard() -> some View {
-        background(JournalColors.card, in: .rect(cornerRadius: Theme.Radius.card))
-            .shadow(color: .black.opacity(0.05), radius: 14, y: 4)
-    }
-
     /// A button on liquid glass tinted in the app's accent, with white text, as the design's Today button.
     func journalAccentGlass() -> some View {
         buttonStyle(.plain)

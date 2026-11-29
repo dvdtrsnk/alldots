@@ -25,7 +25,7 @@ struct JournalPageView: View {
 
     // MARK: - Body
     var body: some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.medium) {
+        VStack(alignment: .leading, spacing: Self.sectionSpacing) {
             header
             switch shownPeriod.kind {
             case .day: dayContent
@@ -34,8 +34,13 @@ struct JournalPageView: View {
             case .quarter, .week: periodNote
             }
         }
-        .padding(.horizontal, Theme.Spacing.medium)
+        .padding(.horizontal, Self.margin)
     }
+
+    /// The room between the page's text and the edges of the screen.
+    static var margin: CGFloat { Theme.Spacing.medium }
+    /// The room between two sections of the page, which lie on it without cards.
+    static var sectionSpacing: CGFloat { Theme.Spacing.large }
 }
 
 // MARK: - Subviews
@@ -47,7 +52,6 @@ private extension JournalPageView {
             Text(subtitle)
                 .font(.subheadline)
                 .foregroundStyle(Theme.Colors.secondaryText)
-                .padding(.horizontal, 4)
         }
     }
 
@@ -115,7 +119,7 @@ private extension JournalPageView {
 
     // MARK: Month
     var monthContent: some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.medium) {
+        VStack(alignment: .leading, spacing: Self.sectionSpacing) {
             ForEach(state.weeks) { week in
                 weekCard(week, openByDefault: week.contains(day: state.today))
             }
@@ -124,7 +128,7 @@ private extension JournalPageView {
 
     // MARK: Year
     var yearContent: some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.medium) {
+        VStack(alignment: .leading, spacing: Self.sectionSpacing) {
             periodNote
             ForEach(state.quarters) { quarter in
                 quarterCard(quarter)
@@ -161,7 +165,7 @@ private extension JournalPageView {
         )
     }
 
-    /// A card of a week or a quarter: its title and days in a row that opens and closes its note.
+    /// A week or a quarter: its title and days in a row that opens and closes its note.
     func collapsibleCard(
         page: JournalPage,
         title: String,
@@ -192,9 +196,7 @@ private extension JournalPageView {
                 notes.editor(page, focus: focus)
             }
         }
-        .padding(.horizontal, Theme.Spacing.medium + 4)
-        .padding(.vertical, Theme.Spacing.medium)
-        .journalCard()
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     func toggle(_ period: String) {

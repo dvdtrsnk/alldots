@@ -1,3 +1,4 @@
+import Combine
 import CoreKit
 import DesignSystem
 import SwiftUI
@@ -72,6 +73,10 @@ struct CalendarScreen: View {
             }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active { viewModel.navigate(.refresh) }
+            }
+            // The date changed while the calendar was open: the answer names the new today, which the day view shows.
+            .onReceive(Self.dayChanges) { _ in
+                viewModel.navigate(.refresh)
             }
     }
 }
@@ -234,5 +239,14 @@ private extension CalendarScreen {
                 router: PreviewCalendarRouter()
             )
         )
+    }
+}
+
+// MARK: - Day changes
+private extension CalendarScreen {
+
+    /// The system's notice that the date changed (midnight passed or the clock was set), on the main thread.
+    static var dayChanges: some Publisher<Notification, Never> {
+        NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)
     }
 }
