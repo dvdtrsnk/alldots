@@ -51,6 +51,8 @@ final class CalendarNavigationTests: XCTestCase {
             calendar.sheets,
             [.details(ItemDetailsTarget(kind: .event, id: "e1")), .details(ItemDetailsTarget(kind: .task, id: "t1"))]
         )
+        guard case .details(let event) = calendar.sheets.first else { return XCTFail("No sheet") }
+        XCTAssertEqual(event.opening, .details, "The Calendar opens an event on its Podrobnosti")
         XCTAssertTrue(calendar.pushed.isEmpty)
     }
 

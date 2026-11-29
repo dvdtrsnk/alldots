@@ -41,6 +41,9 @@ struct JournalScreen: View {
     @State private var hold = JournalPageHold()
     /// The turn of the page a period of the selected kind picked on the axis asks for.
     @State private var turnRequest: JournalPageTurnRequest?
+    /// The way the page moves when the kind of the shown period changes next: set when a period of another kind is
+    /// asked for, before the page shows it.
+    @State private var levelChange = JournalLevelChange.longer
     /// Counts the changes of the selected period and the presses of Today, for their haptics, as in the calendar: a
     /// new period ticks, Today taps softly, and the period Today brings does not tick again.
     @State private var selectionTicks = 0
@@ -129,8 +132,9 @@ private extension JournalScreen {
             let state = viewModel.state
             let today = JournalSelection(kind: .day, start: state.today)
             todayBrings = today
+            changeLevel(to: .day)
             // From another day the page turns to today from its side, as a swipe or a day picked on the axis turns
-            // it; from a week, a month or a year it changes in place.
+            // it; from a week, a month or a year the page moves down to it.
             if let request = JournalPageTurnRequest(
                 to: today,
                 from: state.selection,
@@ -152,8 +156,10 @@ private extension JournalScreen {
         return target
     }
 
-    /// A period picked on the axis. One of the selected kind turns the page to its side, as a swipe does.
+    /// A period picked on the axis. One of the selected kind turns the page to its side, as a swipe does; one of
+    /// another kind moves the page up or down.
     func pick(_ cell: JournalAxisCell) {
+        changeLevel(to: cell.kind)
         if let request = JournalPageTurnRequest(
             picking: cell,
             from: viewModel.state.selection,
@@ -165,6 +171,17 @@ private extension JournalScreen {
         }
         viewModel.select(cell)
     }
+
+    /// Readies the move of the page to a period of kind `kind`, when that is another kind than the page shows. The
+    /// pager that comes is a new one, so it must not take up a turn the one before asked for.
+    func changeLevel(to kind: JournalPeriodKind) {
+        guard let change = JournalLevelChange(from: pageKind, to: kind) else { return }
+        levelChange = change
+        turnRequest = nil
+    }
+
+    /// The kind of the period the page shows.
+    var pageKind: JournalPeriodKind { (pageState.shown ?? pageState.selection).kind }
 
     /// The axis started or stopped moving: the page's cards wait for it to rest, unless the page turns.
     func axisMoved(_ moving: Bool) {
@@ -202,13 +219,20 @@ private extension JournalScreen {
             StatusView(.failure(message: Text(FailureKind.message(for: failure)), retry: viewModel.retry))
         case .content:
             ScrollView {
-                JournalPager(
-                    current: pageState,
-                    isEnabled: !noteFocus.isActive,
-                    request: turnRequest,
-                    onTurn: turn,
-                    page: { state, inView in page(state, inView: inView) }
-                )
+                // A period of another kind comes on a pager of its own, which moves in from below or above as the
+                // page before moves out.
+                ZStack(alignment: .top) {
+                    JournalPager(
+                        current: pageState,
+                        isEnabled: !noteFocus.isActive,
+                        request: turnRequest,
+                        onTurn: turn,
+                        page: { state, inView in page(state, inView: inView) }
+                    )
+                    .id(pageKind)
+                    .transition(levelChange.transition(distance: max(screenHeight, 1)))
+                }
+                .animation(JournalLevelChange.animation, value: pageKind)
                 .padding(.top, noteFocus.isActive ? Theme.Spacing.small : Theme.Spacing.medium)
                 .padding(.bottom, Theme.Spacing.large)
             }

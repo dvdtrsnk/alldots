@@ -8,6 +8,8 @@ final class NavigationContext {
 
     // MARK: - Properties
     private var stacks: [AppTab: any StackNavigating] = [:]
+    /// The stacks a sheet's own stack covers, per tab, the one right under the sheet last.
+    private var covered: [AppTab: [(any StackNavigating)?]] = [:]
     /// The route waiting for each tab's stack to register; it receives the context, so it holds none.
     private var waitingRoutes: [AppTab: @MainActor (NavigationContext) -> Void] = [:]
     /// The tabs a router asked to show; the scene selects each one. A subject rather than a stored closure, so that the
@@ -32,6 +34,22 @@ extension NavigationContext {
     /// The stack registered for `tab`, or nil before one is.
     func stack(for tab: AppTab) -> (any StackNavigating)? {
         stacks[tab]
+    }
+
+    /// Makes `stack`, the own stack of a sheet presented over `tab`, the stack of `tab` while the sheet shows it, so
+    /// what the sheet's page opens on `tab` opens inside the sheet. `uncover(_:from:)` gives the tab its stack back.
+    func cover(_ tab: AppTab, with stack: any StackNavigating) {
+        if let current = stacks[tab], current === stack { return }
+        covered[tab, default: []].append(stacks[tab])
+        stacks[tab] = stack
+    }
+
+    /// The sheet whose stack `stack` is no longer covers `tab`: the stack under it is the tab's again.
+    func uncover(_ tab: AppTab, from stack: any StackNavigating) {
+        guard let current = stacks[tab], current === stack, var below = covered[tab], let under = below.popLast()
+        else { return }
+        stacks[tab] = under
+        covered[tab] = below
     }
 }
 
@@ -79,7 +97,8 @@ extension NavigationContext {
     /// Dismisses the sheets presented over every registered stack and the window's "Set a new password" sheet: what
     /// covers the whole window, as the wake guard does, must not have a sheet above it.
     func dismissAllPresented() {
-        for stack in stacks.values {
+        // The stacks under a sheet's own stack first: dismissing what they present closes the sheets that cover them.
+        for stack in covered.values.flatMap({ $0 }).compactMap({ $0 }) + Array(stacks.values) {
             stack.dismissPresented()
         }
         passwordReset.link = nil

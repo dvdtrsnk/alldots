@@ -5,7 +5,8 @@ import XCTest
 
 @testable import Alldots
 
-/// The routes of the recordings, the transcript and the page of an event: which stack they reach and how.
+/// The routes of the recordings, the transcript and the page of an event: which stack they reach and how, and the
+/// event sheet's own stack, which covers the stack of its tab while the sheet shows its page.
 final class RecordingsNavigationTests: XCTestCase {
 
     // MARK: - Overview
@@ -20,7 +21,7 @@ final class RecordingsNavigationTests: XCTestCase {
 
     // MARK: - Recordings
     @MainActor
-    func testATranscriptTheEventAndItsNotesAreLeftOnTheStackOfTheTabThatAsked() {
+    func testATranscriptAndTheNotesOfTheEventAreLeftOnTheStackOfTheTabThatAsked() {
         let context = NavigationContext()
         let overview = StackSpy()
         let calendar = StackSpy()
@@ -28,17 +29,24 @@ final class RecordingsNavigationTests: XCTestCase {
         context.register(calendar, for: .calendar)
         let router = AppRecordingsRouter(context: context, tab: .calendar)
         router.showTranscript(recordingId: "r1")
-        router.showEvent(eventId: "e1")
         router.showNotes(eventId: "e1")
         XCTAssertEqual(
             calendar.pushed,
-            [
-                .transcript(recordingId: "r1", tab: .calendar),
-                .meeting(eventId: "e1", tab: .calendar),
-                .notes(itemId: "e1", tab: .calendar)
-            ]
+            [.transcript(recordingId: "r1", tab: .calendar), .notes(itemId: "e1", tab: .calendar)]
         )
         XCTAssertTrue(overview.pushed.isEmpty)
+    }
+
+    @MainActor
+    func testTheEventOfATranscriptOpensItsSheetOnItsPage() {
+        let context = NavigationContext()
+        let calendar = StackSpy()
+        context.register(calendar, for: .calendar)
+        AppRecordingsRouter(context: context, tab: .calendar).showEvent(eventId: "e1")
+        XCTAssertEqual(calendar.sheets, [.details(ItemDetailsTarget(kind: .event, id: "e1"))])
+        guard case .details(let target) = calendar.sheets.first else { return XCTFail("No sheet") }
+        XCTAssertEqual(target.opening, .page)
+        XCTAssertTrue(calendar.pushed.isEmpty)
     }
 
     @MainActor
@@ -59,33 +67,55 @@ final class RecordingsNavigationTests: XCTestCase {
         XCTAssertTrue(calendar.pushed.isEmpty)
     }
 
-    // MARK: - The page row of the Podrobnosti sheet
+    // MARK: - The event sheet's own stack
     @MainActor
-    func testTheSheetOfAnEventOpensItsPageOntoTheStackItWasPresentedOver() throws {
-        let composition = AppComposition(models: SignedInModels())
+    func testWhatThePageOfTheSheetOpensGoesIntoTheSheetUntilItCloses() {
+        let context = NavigationContext()
         let calendar = StackSpy()
-        let overview = StackSpy()
-        composition.navigation.register(calendar, for: .calendar)
-        composition.navigation.register(overview, for: .overview)
-        let target = ItemDetailsTarget(kind: .event, id: "e1", tab: .calendar)
-        let open = try XCTUnwrap(AppScene.eventPageOpener(for: target, composition: composition))
-        open()
-        XCTAssertEqual(calendar.pushed, [.meeting(eventId: "e1", tab: .calendar)])
-        XCTAssertTrue(overview.pushed.isEmpty)
+        let sheet = StackSpy()
+        context.register(calendar, for: .calendar)
+        let router = AppRecordingsRouter(context: context, tab: .calendar)
+        context.cover(.calendar, with: sheet)
+        router.showTranscript(recordingId: "r1")
+        router.showTask(taskId: "t1")
+        XCTAssertEqual(sheet.pushed, [.transcript(recordingId: "r1", tab: .calendar)])
+        XCTAssertEqual(sheet.sheets, [.details(ItemDetailsTarget(kind: .task, id: "t1"))])
+        XCTAssertTrue(calendar.pushed.isEmpty)
+        XCTAssertTrue(calendar.sheets.isEmpty)
+        context.uncover(.calendar, from: sheet)
+        router.showNotes(eventId: "e1")
+        XCTAssertEqual(calendar.pushed, [.notes(itemId: "e1", tab: .calendar)])
+        XCTAssertEqual(sheet.pushed, [.transcript(recordingId: "r1", tab: .calendar)])
     }
 
     @MainActor
-    func testATaskAndAnEventWithoutAStackHaveNoPageToOpen() {
-        let composition = AppComposition(models: SignedInModels())
-        XCTAssertNil(
-            AppScene.eventPageOpener(
-                for: ItemDetailsTarget(kind: .task, id: "t1", tab: .calendar),
-                composition: composition
-            )
-        )
-        XCTAssertNil(
-            AppScene.eventPageOpener(for: ItemDetailsTarget(kind: .event, id: "e1"), composition: composition)
-        )
+    func testASheetOverTheSheetGivesBackTheStackItCoveredAndNotTheTabs() {
+        let context = NavigationContext()
+        let calendar = StackSpy()
+        let outer = StackSpy()
+        let inner = StackSpy()
+        context.register(calendar, for: .calendar)
+        context.cover(.calendar, with: outer)
+        context.cover(.calendar, with: outer)
+        context.cover(.calendar, with: inner)
+        context.uncover(.calendar, from: inner)
+        XCTAssertTrue(context.stack(for: .calendar) === outer)
+        context.uncover(.calendar, from: inner)
+        XCTAssertTrue(context.stack(for: .calendar) === outer, "A sheet no longer on top gives back nothing")
+        context.uncover(.calendar, from: outer)
+        XCTAssertTrue(context.stack(for: .calendar) === calendar)
+    }
+
+    @MainActor
+    func testClosingEverythingAlsoClosesTheSheetThatCoversATab() {
+        let context = NavigationContext()
+        let calendar = StackSpy()
+        let sheet = StackSpy()
+        context.register(calendar, for: .calendar)
+        context.cover(.calendar, with: sheet)
+        context.dismissAllPresented()
+        XCTAssertEqual(calendar.dismissals, 1)
+        XCTAssertEqual(sheet.dismissals, 1)
     }
 }
 
@@ -96,6 +126,7 @@ private final class StackSpy: StackNavigating {
     // MARK: - Properties
     private(set) var pushed: [AppDestination] = []
     private(set) var sheets: [AppDestination] = []
+    private(set) var dismissals = 0
 
     var top: AppDestination? { pushed.last }
 
@@ -108,5 +139,7 @@ private final class StackSpy: StackNavigating {
         sheets.append(destination)
     }
 
-    func dismissPresented() {}
+    func dismissPresented() {
+        dismissals += 1
+    }
 }

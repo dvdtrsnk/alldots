@@ -42,10 +42,11 @@ struct JournalPageView: View {
     static var margin: CGFloat { Theme.Spacing.medium }
     /// The room between two sections of the page, which lie on it without cards.
     static var sectionSpacing: CGFloat { Theme.Spacing.large }
-    /// The keys the events and the Inbox of a day are opened by, in `flippedSections`: one for every day, so a section
-    /// the person opened stays open from day to day.
+    /// The keys the events, the Inbox and the note of a day are opened or closed by, in `flippedSections`: one for
+    /// every day, so a section the person opened or closed stays so from day to day.
     static var eventsSectionKey: String { "events" }
     static var inboxSectionKey: String { "inbox" }
+    static var notesSectionKey: String { "notes" }
 }
 
 // MARK: - Subviews
@@ -69,7 +70,14 @@ private extension JournalPageView {
         eventsSection
         inboxSection
         if let page = state.page {
-            section(Text("journal.notes", bundle: .module)) {
+            section(
+                Text("journal.notes", bundle: .module),
+                collapsing: .init(
+                    key: Self.notesSectionKey,
+                    identifier: JournalIdentifiers.notesToggle,
+                    openByDefault: true
+                )
+            ) {
                 notes.editor(page, focus: focus)
             }
         }

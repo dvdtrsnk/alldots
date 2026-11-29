@@ -174,7 +174,7 @@ private extension AppScene {
             NotesDestination(itemId: itemId, tab: tab, trail: trail, focusTitle: focusTitle, composition: composition)
         case .inbox(let tab):
             InboxDestination(tab: tab, composition: composition)
-        case .recordings, .transcript, .meeting:
+        case .recordings, .transcript:
             Self.recordingsDestinationView(destination, composition: composition)
         case .collectionItem(let itemId, let databaseKey):
             CollectionsScreenFactory.item(

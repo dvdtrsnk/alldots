@@ -1,7 +1,7 @@
 import RecordingsFeature
 
-/// Routes of the Recordings feature, on the stack of the tab its screen was created for: a transcript and the page of
-/// an event push onto that stack, and the Podrobnosti sheet of a task or an event is presented over it.
+/// Routes of the Recordings feature, on the stack of the tab its screen was created for: a transcript and the notes of
+/// an event push onto that stack, and the sheet of a task or an event is presented over it, an event's on its page.
 @MainActor
 final class AppRecordingsRouter {
 
@@ -24,7 +24,7 @@ extension AppRecordingsRouter: RecordingsRouting {
     }
 
     func showEvent(eventId: String) {
-        context.push(.meeting(eventId: eventId, tab: tab), in: tab)
+        context.showDetails(kind: .event, id: eventId, from: tab, opening: .page)
     }
 
     func showNotes(eventId: String) {

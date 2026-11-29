@@ -7,13 +7,14 @@ import SwiftUI
 /// has a place, an all-day switch, start and end and a company derived from its project. Both have a description, a
 /// project, people (attendees), attachments and delete. The pickers push inside the sheet. Text typed into a field
 /// stays in this view until the field is left; the shared ViewModel gets it then. The description is a note in the
-/// light note editor, kept as Markdown, which hands each change to the shared ViewModel.
-struct ItemDetailsScreen: View {
+/// light note editor, kept as Markdown, which hands each change to the shared ViewModel. A sheet that also shows
+/// another page of the item puts its switch (`principal`) in the middle of the bar, in place of the title.
+struct ItemDetailsScreen<Principal: View>: View {
 
     // MARK: - Dependencies
     @StateObject var viewModel: ItemDetailsViewModel
-    /// Opens the page of the event this sheet edits; nil where the app has no such page. The sheet closes first.
-    let openEventPage: (@MainActor () -> Void)?
+    /// What the bar shows in place of the title; nil shows the title.
+    let principal: Principal?
     /// Makes the model of the description's note editor.
     let makeNote: @MainActor (NoteEditorSource) -> any NoteEditorScreenModel
 
@@ -42,11 +43,11 @@ struct ItemDetailsScreen: View {
     init(
         viewModel: @autoclosure @escaping () -> ItemDetailsViewModel,
         makeNote: @escaping @MainActor (NoteEditorSource) -> any NoteEditorScreenModel,
-        openEventPage: (@MainActor () -> Void)? = nil
+        principal: Principal
     ) {
         _viewModel = StateObject(wrappedValue: viewModel())
         self.makeNote = makeNote
-        self.openEventPage = openEventPage
+        self.principal = principal
     }
 
     // MARK: - Body
@@ -60,6 +61,9 @@ struct ItemDetailsScreen: View {
                         Button { dismiss() } label: { Image(systemName: "xmark") }
                             .accessibilityLabel(Text("details.close", bundle: .module))
                             .accessibilityIdentifier(TasksIdentifiers.detailsClose)
+                    }
+                    if let principal {
+                        ToolbarItem(placement: .principal) { principal }
                     }
                     ToolbarItem(placement: .confirmationAction) {
                         if descriptionFocus.isActive {
@@ -109,7 +113,6 @@ private extension ItemDetailsScreen {
     var form: some View {
         List {
             titleSection
-            if isEvent, let openEventPage { eventPageSection(openEventPage) }
             scheduleSection
             relationsSection
             if !state.hostEvents.isEmpty { hostSection }
@@ -159,19 +162,6 @@ private extension ItemDetailsScreen {
             )
         }
         .onChange(of: focus) { old, _ in commit(old) }
-    }
-
-    func eventPageSection(_ open: @escaping @MainActor () -> Void) -> some View {
-        Section {
-            Button {
-                dismiss()
-                open()
-            } label: {
-                Label { Text("details.eventPage", bundle: .module) } icon: { Image(systemName: "doc.text") }
-            }
-            .listRowButton()
-            .accessibilityIdentifier(TasksIdentifiers.detailsEventPage)
-        }
     }
 
     var doneButton: some View {
@@ -226,6 +216,20 @@ private extension ItemDetailsScreen {
         } header: {
             Text("details.files", bundle: .module)
         }
+    }
+}
+
+// MARK: - Without a switch
+extension ItemDetailsScreen where Principal == EmptyView {
+
+    /// The sheet with its title in the bar.
+    init(
+        viewModel: @autoclosure @escaping () -> ItemDetailsViewModel,
+        makeNote: @escaping @MainActor (NoteEditorSource) -> any NoteEditorScreenModel
+    ) {
+        _viewModel = StateObject(wrappedValue: viewModel())
+        self.makeNote = makeNote
+        principal = nil
     }
 }
 

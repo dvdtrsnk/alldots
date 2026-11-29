@@ -6,8 +6,8 @@ import SwiftUI
 /// period beside it coming in from the side, and when the finger lifts past a third of the width, or after a short fast
 /// flick, `onTurn` selects the period one step that way (`1` the next, `-1` the one before) and the two pages move on
 /// as one. Anything less springs back. A swipe that starts along the page scrolls it instead, and one on a row of a
-/// note moves the row: the row's own sideways drag takes the touch first. A period of the same kind picked on the axis
-/// turns the page the same way (`request`).
+/// note with text moves the row: the row's own sideways drag takes the touch first; an empty row leaves it to the page.
+/// A period of the same kind picked on the axis turns the page the same way (`request`).
 ///
 /// Three slots of a page lie side by side, before, in and after the view, and keep their identity. The slots beside
 /// the view show the periods beside the shown one (`before` and `after`) once they have been read, so a turn to one

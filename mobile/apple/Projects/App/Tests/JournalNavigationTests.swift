@@ -2,15 +2,18 @@ import XCTest
 
 @testable import Alldots
 
-/// The Journal router opens Podrobnosti over the Journal stack and pushes subpages and the Inbox onto it.
+/// The Journal router opens an event's sheet over the Journal stack and pushes subpages and the Inbox onto it.
 final class JournalNavigationTests: XCTestCase {
 
     // MARK: - Tests
     @MainActor
-    func testAnEventOpensPodrobnostiAsASheet() {
+    func testAnEventOpensItsSheetOnItsPage() throws {
         let (router, stack) = makeRouter()
         router.showEvent(id: "e1")
         XCTAssertEqual(stack.sheets, [.details(ItemDetailsTarget(kind: .event, id: "e1"))])
+        guard case .details(let target) = try XCTUnwrap(stack.sheets.first) else { return XCTFail("No sheet") }
+        XCTAssertEqual(target.opening, .page)
+        XCTAssertEqual(target.tab, .journal)
         XCTAssertTrue(stack.pushed.isEmpty)
     }
 

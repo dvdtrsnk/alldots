@@ -177,6 +177,7 @@ private extension NoteEditorScreen {
             block: block,
             presentation: presentation(of: block),
             isEditing: viewModel.editingBlockId == block.id,
+            swipes: viewModel.variant.stylesBySwipe(block),
             onDragged: {
                 interaction.dragged(
                     block,
