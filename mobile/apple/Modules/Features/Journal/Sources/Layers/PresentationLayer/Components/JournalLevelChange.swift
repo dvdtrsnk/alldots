@@ -2,8 +2,9 @@ import CoreKit
 import SwiftUI
 
 /// The way the page moves when the kind of the shown period changes, as the turn of a page moves it sideways: to a
-/// longer period (a day to a month or a year, a month to a year) the page in view leaves upwards and the new one comes
-/// up from below; to a shorter one the other way round. The two pages move as one, by the height of the screen.
+/// longer period (a day to a month or a year, a month to a year) the new page comes down from above, as the axis has
+/// the longer periods above the shorter ones, and the page in view leaves downwards; to a shorter one the other way
+/// round. The two pages move as one, by the height of the screen.
 enum JournalLevelChange: Equatable {
 
     case longer
@@ -17,7 +18,7 @@ enum JournalLevelChange: Equatable {
 
     /// The pages' transition, moving them `distance` up or down.
     func transition(distance: CGFloat) -> AnyTransition {
-        let comes: CGFloat = self == .longer ? distance : -distance
+        let comes: CGFloat = self == .longer ? -distance : distance
         return .asymmetric(insertion: .offset(y: comes), removal: .offset(y: -comes))
     }
 

@@ -134,7 +134,7 @@ private extension JournalScreen {
             todayBrings = today
             changeLevel(to: .day)
             // From another day the page turns to today from its side, as a swipe or a day picked on the axis turns
-            // it; from a week, a month or a year the page moves down to it.
+            // it; from a week, a month or a year it comes up from below.
             if let request = JournalPageTurnRequest(
                 to: today,
                 from: state.selection,

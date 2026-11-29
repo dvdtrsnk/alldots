@@ -4,11 +4,16 @@ import SwiftUI
 
 /// The banner above the tabs of a signed-in scene: that the scene is offline, with how many changes wait to be sent,
 /// and how many changes the server refused, until they are dismissed. It shows nothing while the scene is online and
-/// no change was refused.
+/// no change was refused. A line comes down from the top of the screen and pushes the screen below down with it, and
+/// goes back up the same way.
 struct SyncStatusBanner: View {
 
     // MARK: - Dependencies
     @StateObject private var viewModel: SyncStatusViewModel
+
+    // MARK: - State
+    /// The lines shown, which follow the state in an animation that moves the screen below too.
+    @State private var lines: [SyncStatusLine] = []
 
     // MARK: - Init
     /// `viewModel` runs once per banner, when SwiftUI creates the state object.
@@ -18,15 +23,19 @@ struct SyncStatusBanner: View {
 
     // MARK: - Body
     var body: some View {
-        let lines = SyncStatusLine.lines(for: viewModel.state)
         VStack(spacing: 0) {
-            ForEach(lines, id: \.self) { line in
-                row(line)
+            ForEach(lines, id: \.slot) { line in
+                row(line).transition(.move(edge: .top))
             }
         }
         .frame(maxWidth: .infinity)
+        // A line coming or going is drawn only inside the banner, never over the status bar.
+        .clipped()
         // The background reaches under the status bar; with no line it is clear, so the screen below draws there.
-        .background(lines.isEmpty ? AnyShapeStyle(.clear) : AnyShapeStyle(.bar))
+        .background(.bar.opacity(lines.isEmpty ? 0 : 1))
+        .onChange(of: SyncStatusLine.lines(for: viewModel.state), initial: true) { _, new in
+            withAnimation(.snappy(duration: 0.35)) { lines = new }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AppIdentifiers.syncStatus)
         .task { await viewModel.observe() }
@@ -81,6 +90,18 @@ private extension SyncStatusBanner {
 
     static func failedText(count: Int) -> String {
         String(format: String(localized: "sync.failed"), locale: .current, count)
+    }
+}
+
+// MARK: - Identity
+private extension SyncStatusLine {
+
+    /// The place of the line in the banner: a line whose count changes stays the same line.
+    var slot: Int {
+        switch self {
+        case .offline: 0
+        case .failed: 1
+        }
     }
 }
 
