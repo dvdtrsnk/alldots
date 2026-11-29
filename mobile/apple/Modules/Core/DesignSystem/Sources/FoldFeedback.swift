@@ -19,12 +19,12 @@ public struct FoldHaptic: Equatable, Sendable {
 // MARK: - Fold feedback
 extension View {
 
-    /// Answers each fold `haptic` records: opening a toggle succeeds (`.success`), closing it is a rigid tap
-    /// (`.impact(flexibility: .rigid)`).
+    /// Answers each fold `haptic` records: opening a toggle succeeds (`.success`), closing it is a rigid tap at 70 %
+    /// of its full intensity.
     public func foldFeedback(_ haptic: FoldHaptic) -> some View {
         sensoryFeedback(trigger: haptic) { old, new in
             guard new.count != old.count else { return nil }
-            return new.opened ? .success : .impact(flexibility: .rigid)
+            return new.opened ? .success : .impact(flexibility: .rigid, intensity: 0.7)
         }
     }
 }
