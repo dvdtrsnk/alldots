@@ -1,15 +1,13 @@
 import DesignSystem
 import SwiftUI
 
-/// The glass the diary's axis lies on, the calendar's day header's: the haze the calendar's paper starts with, its
-/// colours made more vivid as the calendar's blurred backdrop makes them and veiled a little. Its colours change only
-/// across, never down, so the strip behind the selected row and the layer under the axis meet without a seam.
+/// The glass the diary's axis lies on, as the calendar's day header: see-through, so the page scrolled under it shows
+/// through blurred into its colours, without its shapes.
 struct JournalHeaderMaterial: View {
 
     var body: some View {
-        LinearGradient(colors: PaperPattern.topColors, startPoint: .leading, endPoint: .trailing)
-            .saturation(1.8)
-            .overlay(.background.opacity(0.12))
+        Rectangle()
+            .fill(.ultraThinMaterial)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }

@@ -6,9 +6,9 @@ import SwiftUI
 
 /// The diary: a time axis of years, months and days, and below it the note of the selected period. A day also shows
 /// its week, events, Inbox and note; a month lists its weeks; a year shows its note and lists its quarters. Each note
-/// is edited in the light note editor, which writes it itself. The axis stays whole at the top of the screen, on a
-/// layer of the page's plain colour that ends in a divider; only the page below it scrolls, and pulled down past its
-/// top it moves away from under the axis. The diary reads its period again each time the app comes
+/// is edited in the light note editor, which writes it itself. The axis stays whole at the top of the screen, on glass
+/// that ends in a divider; the page scrolls under it and shows through it blurred, and pulled down past its top it
+/// moves away from under the axis. The diary reads its period again each time the app comes
 /// to the front and when the date changes, so a new day selects itself.
 struct JournalScreen: View {
 
@@ -171,12 +171,10 @@ private extension JournalScreen {
                 )
             axis
         }
-        // The glass goes on up under the status bar, as the calendar's header does.
-        .background(alignment: .top) {
+        // One sheet of glass under the whole axis, up under the status bar, as the calendar's header has.
+        .background {
             JournalHeaderMaterial().ignoresSafeArea(edges: .top)
         }
-        // The page scrolls under the axis's divider.
-        .zIndex(1)
     }
 
     var axis: some View {
@@ -188,7 +186,8 @@ private extension JournalScreen {
             onSelect: pick,
             onMove: viewModel.showAxis(around:),
             onMoving: axisMoved,
-            material: { JournalHeaderMaterial() },
+            // The header's glass lies under all the rows; a second layer of it would show the page less.
+            material: { Color.clear },
             motion: $axisMotion
         )
     }
@@ -200,23 +199,23 @@ private extension JournalScreen {
         case .failure(let failure):
             StatusView(.failure(message: Text(FailureKind.message(for: failure)), retry: viewModel.retry))
         case .content:
-            VStack(alignment: .leading, spacing: 0) {
-                // While a note is focused only the page stays; it stays the same view, so the note being edited is
-                // never made again under the person's cursor.
+            ScrollView {
+                JournalPager(
+                    current: pageState,
+                    isEnabled: !noteFocus.isActive,
+                    request: turnRequest,
+                    onTurn: turn,
+                    page: { state, inView in page(state, inView: inView) }
+                )
+                .padding(.top, noteFocus.isActive ? Theme.Spacing.small : Theme.Spacing.medium)
+                .padding(.bottom, Theme.Spacing.large)
+            }
+            // As in Notes, the page pulled down takes the keyboard with it, which ends writing in the note.
+            .scrollDismissesKeyboard(.interactively)
+            // The axis stays at the top and the page scrolls under it. While a note is focused only the page stays;
+            // it stays the same view, so the note being edited is never made again under the person's cursor.
+            .safeAreaInset(edge: .top, spacing: 0) {
                 if !noteFocus.isActive { header }
-                ScrollView {
-                    JournalPager(
-                        current: pageState,
-                        isEnabled: !noteFocus.isActive,
-                        request: turnRequest,
-                        onTurn: turn,
-                        page: { state, inView in page(state, inView: inView) }
-                    )
-                    .padding(.top, noteFocus.isActive ? Theme.Spacing.small : Theme.Spacing.medium)
-                    .padding(.bottom, Theme.Spacing.large)
-                }
-                // As in Notes, the page pulled down takes the keyboard with it, which ends writing in the note.
-                .scrollDismissesKeyboard(.interactively)
             }
         }
     }
