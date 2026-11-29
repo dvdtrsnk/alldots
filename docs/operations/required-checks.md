@@ -43,7 +43,9 @@ Branch protection is a GitHub setting the script cannot read, so a new context m
 by hand.
 
 Every required job in `ci.yml` reports on every pull-request update and runs on every push to
-`develop` and `main`, so every commit on either branch carries its required results. On a pull
+`main`, so every commit on `main` carries its required results. A merge into `develop` runs no
+CI: `develop` merges only an up-to-date branch, so its merge commit holds the tree its pull
+request's checks passed. On a pull
 request the `changes` job (`.github/scripts/changed-areas.mjs`) decides which areas the change
 touches: `unit`, the `integration-shard` matrix, `dependency-check`, `e2e`, `pi-agent-contract`
 and the backend steps of `ci` run when it touches `backend`, and the web steps of `ci` when it

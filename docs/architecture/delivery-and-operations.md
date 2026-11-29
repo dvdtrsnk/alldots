@@ -50,8 +50,11 @@ whose directory is the longest prefix of its path. `mobile/` is three platforms:
   `apple` by its paths, compared from the merge base of a pull request or the `before` commit of
   a push. A path no rule names counts for every area, and so does a comparison git cannot make.
 - CI runs the backend jobs and the backend and web steps of `ci` for a pull request only when it
-  touches their area, and every one of them on a push to `develop` or `main`, which the release
-  check needs. `ci` fails when the detection did not succeed, so a failed detection never becomes
+  touches their area, and every one of them on a push to `main`, which the release check needs.
+  A merge into `develop` runs nothing: `develop` merges a branch only when it is up to date, so
+  the merge commit holds exactly the tree its pull request's checks passed. The workflow file
+  that defines the backend and web jobs, and the detector itself, count for both; the review
+  bot's own workflow and policy count for neither. `ci` fails when the detection did not succeed, so a failed detection never becomes
   a green skip.
 - The full backend and web `verify` pipelines run in CI only. An agent before opening a pull
   request runs lint, format, build and the tests of what it changed.

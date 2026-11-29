@@ -57,14 +57,22 @@ export const RULES = Object.freeze([
   // Both workspaces' format checks read the root Prettier files.
   { pattern: ".prettierignore", areas: ["backend", "web"] },
   { pattern: ".prettierrc.json", areas: ["backend", "web"] },
-  // This detector decides what runs, so a change to it runs everything.
-  { pattern: ".github/scripts/changed-areas.mjs", areas: ALL },
+  // This detector decides which CI jobs run, so a change to it runs the backend and web ones;
+  // no CI job runs the mobile pipelines.
+  { pattern: ".github/scripts/changed-areas.mjs", areas: ["backend", "web"] },
   { pattern: ".github/scripts/check-write-safety.mjs", areas: ["backend"] },
   { pattern: ".github/scripts/write-safety-baseline.json", areas: ["backend"] },
   // The `ci` job runs every repository-script test and catalog check on every change.
   { pattern: ".github/scripts/", areas: NONE },
   { pattern: ".github/ISSUE_FORMAT.md", areas: NONE },
-  { pattern: ".github/", areas: ALL },
+  // The workflow that defines the backend and web jobs; a change to it runs them.
+  { pattern: ".github/workflows/ci.yml", areas: ["backend", "web"] },
+  // Actions the backend and web jobs may use.
+  { pattern: ".github/actions/", areas: ["backend", "web"] },
+  // A backend unit test reads the release workflow.
+  { pattern: ".github/workflows/release.yml", areas: ["backend"] },
+  // The review bot's workflow and policy, which the bot's own run on the pull request exercises.
+  { pattern: ".github/", areas: NONE },
   { pattern: "docs/", areas: NONE },
   { pattern: "issues/", areas: NONE },
   { pattern: "review-rules/", areas: NONE },
@@ -73,6 +81,10 @@ export const RULES = Object.freeze([
   // Brand sources; no build or test reads them.
   { pattern: "assets/", areas: NONE },
   { pattern: "README.md", areas: NONE },
+  // A README only.
+  { pattern: "apple/", areas: NONE },
+  // CI checks out tracked files only, and each workspace's format check reads its own ignore files.
+  { pattern: ".gitignore", areas: NONE },
 ]);
 
 function ruleFor(path) {

@@ -3,10 +3,12 @@ name: CI
 on:
   pull_request:
     types: [opened, synchronize, reopened]
-  # A merge lands as a push. Running on it gives every commit on `develop` and `main`
-  # its own `ci` result, which #189's tag eligibility checks for the exact SHA.
+  # A merge into `main` lands as a push. Running on it gives every commit on `main` its own
+  # `ci` result, which #189's tag eligibility checks for the exact SHA. A merge into
+  # `develop` runs nothing: `develop` requires a branch to be up to date before it merges,
+  # so the merge commit holds exactly the tree its pull request's checks already passed.
   push:
-    branches: [develop, main]
+    branches: [main]
 
 permissions:
   contents: read
@@ -23,9 +25,9 @@ jobs:
   # Which platform pipelines this change needs: `backend`, `web`, `android` and `apple`, each
   # `true` or `false` (.github/scripts/changed-areas.mjs compares a pull request with its merge
   # base and a push with its `before` commit). A comparison git cannot make sets every area to
-  # `true`. On a push every backend job and the backend and web steps of `ci` run whatever this
-  # job says, because a release tag needs every push-triggered required job to have succeeded
-  # on the exact SHA. No CI job runs the mobile pipelines: they run on the Mac mini, with
+  # `true`. On a push to `main` every backend job and the backend and web steps of `ci` run
+  # whatever this job says, because a release tag needs every push-triggered required job to
+  # have succeeded on the exact SHA. No CI job runs the mobile pipelines: they run on the Mac mini, with
   # devices, before a pull request is opened. `ci` fails when this job did not succeed, so a
   # failed detection cannot turn into skipped jobs that report success.
   changes:
@@ -97,8 +99,8 @@ jobs:
   # (docs/operations/required-checks.md) — renaming it would leave `ci` permanently
   # pending on every pull request. It carries every check that is not one of the named
   # tiers below: repository scans, lint, format, the build and the web workspace. The
-  # repository scans run on every change; the backend and web steps run on every push and
-  # on a pull request that touches their area. It runs whatever `changes` concluded and
+  # repository scans run on every change; the backend and web steps run on a push to `main`
+  # and on a pull request that touches their area. It runs whatever `changes` concluded and
   # fails first when area detection did not succeed, which is what keeps a failed detection
   # from leaving every area-conditioned job skipped and green.
   # required-check ci develop,main - repository scans, lint, format, build and the web workspace
@@ -228,8 +230,8 @@ jobs:
   # `develop` and `main` and a stable identifier in docs/operations/required-checks.md:
   # renaming one is a contract change that must update branch protection and that
   # document together. They run alongside `ci`, not after it, so a failing tier is
-  # reported without waiting for the rest of the gate. Each backend job runs on every push
-  # and on a pull request whose `changes` result includes the backend; a job skipped by that
+  # reported without waiting for the rest of the gate. Each backend job runs on a push to
+  # `main` and on a pull request whose `changes` result includes the backend; a job skipped by that
   # condition reports success, and `ci` fails when `changes` itself did not succeed.
   # required-check unit develop,main - the backend unit tier
   unit:
