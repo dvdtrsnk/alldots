@@ -13,6 +13,6 @@ public enum NoteEditorVariant: Equatable, Sendable {
     /// block with text, and a swipe on an empty line goes to the screen around the note, as the diary's turn of the
     /// page.
     func stylesBySwipe(_ block: NoteEditorBlock) -> Bool {
-        self == .full || block.runs.contains { !$0.text.trimmingCharacters(in: .whitespaces).isEmpty }
+        self == .full || block.runs.contains { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     }
 }

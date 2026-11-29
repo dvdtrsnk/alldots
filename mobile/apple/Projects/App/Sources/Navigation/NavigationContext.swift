@@ -97,7 +97,7 @@ extension NavigationContext {
     /// Dismisses the sheets presented over every registered stack and the window's "Set a new password" sheet: what
     /// covers the whole window, as the wake guard does, must not have a sheet above it.
     func dismissAllPresented() {
-        // The stacks under a sheet's own stack first: dismissing what they present closes the sheets that cover them.
+        // The stacks under a sheet's own stack too: dismissing what they present closes the sheets that cover them.
         for stack in covered.values.flatMap({ $0 }).compactMap({ $0 }) + Array(stacks.values) {
             stack.dismissPresented()
         }

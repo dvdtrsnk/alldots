@@ -10,6 +10,7 @@ final class NoteEditorVariantTests: XCTestCase {
         let cases: [(runs: [NoteEditorRun], light: Bool)] = [
             ([], false),
             ([NoteEditorRun("  ")], false),
+            ([NoteEditorRun("\n")], false),
             ([NoteEditorRun("Buy milk")], true),
             ([NoteEditorRun(""), NoteEditorRun("a")], true)
         ]
