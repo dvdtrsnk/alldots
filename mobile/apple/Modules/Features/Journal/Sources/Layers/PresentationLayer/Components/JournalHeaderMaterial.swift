@@ -31,7 +31,8 @@ struct JournalHeaderMaterial: View {
     }
 }
 
-/// The line that ends the axis's material, as the calendar's day header ends: half a point of the system separator.
+/// The line that ends the axis, and that sets off its selected row, as the calendar's day header ends: half a point
+/// of the system separator.
 struct JournalDivider: View {
 
     var body: some View {

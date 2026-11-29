@@ -187,12 +187,9 @@ private extension JournalScreen {
             rows: viewModel.state.axis,
             selectionStart: viewModel.state.selection.start,
             selectionKind: viewModel.state.selection.kind,
-            materialReach: Self.materialOverreach,
             onSelect: pick,
             onMove: viewModel.showAxis(around:),
             onMoving: axisMoved,
-            // The header's glass lies under all the rows; a second layer of it would show the page less.
-            material: { Color.clear },
             motion: $axisMotion
         )
     }
@@ -248,8 +245,6 @@ private extension JournalScreen {
     /// The room between the status bar and the axis, which centres the years where the calendar's toolbar buttons
     /// are.
     static var axisTop: CGFloat { 3 }
-    /// How far the axis's material reaches past the top of the screen, so it never shows its upper edge.
-    static var materialOverreach: CGFloat { 40 }
 }
 
 // MARK: - Day changes
