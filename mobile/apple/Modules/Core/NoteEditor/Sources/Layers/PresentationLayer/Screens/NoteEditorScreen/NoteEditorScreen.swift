@@ -22,8 +22,8 @@ struct NoteEditorScreen: View {
     @State private var hasAppeared = false
     /// The toggles closed on this device.
     @State private var folded: Set<String> = []
-    /// Counts the folds and unfolds the person makes, for their haptic, the soft impact of holding a block.
-    @State private var foldTaps = 0
+    /// The folds and unfolds the person makes, for their haptic.
+    @State private var foldHaptic = FoldHaptic()
 
     // MARK: - Init
     /// `viewModel` runs once per editor, when SwiftUI creates the state object.
@@ -45,7 +45,7 @@ struct NoteEditorScreen: View {
             .sensoryFeedback(.selection, trigger: interaction.drag.map { [$0.target, $0.indent] })
             .sensoryFeedback(trigger: NoteSelectionHaptic(interaction)) { old, new in old.feedback(to: new) }
             .sensoryFeedback(.impact(flexibility: .soft), trigger: interaction.holds)
-            .sensoryFeedback(.impact(flexibility: .soft), trigger: foldTaps)
+            .foldFeedback(foldHaptic)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(NoteEditorIdentifiers.editor)
             .task { await viewModel.observe() }
@@ -353,8 +353,9 @@ private extension NoteEditorScreen {
 
     /// Opens or closes a toggle; closing it ends the editing of a block it hides.
     func fold(_ blockId: String) {
-        foldTaps += 1
-        if folded.remove(blockId) != nil { return }
+        let opening = folded.remove(blockId) != nil
+        foldHaptic.record(opened: opening)
+        if opening { return }
         folded.insert(blockId)
         if let editing = viewModel.editingBlockId,
            !NoteFolding.visible(state.blocks, folded: folded).contains(where: { $0.id == editing }) {

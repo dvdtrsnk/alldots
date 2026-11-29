@@ -16,6 +16,8 @@ struct JournalPageView: View {
     /// The weeks and quarters, by their period key, and the day's events and Inbox, by their section key, whose open
     /// state the person flipped from what the page shows by default.
     @Binding var flippedSections: Set<String>
+    /// Told whether the person opened (`true`) or closed a week, quarter or section.
+    let onFold: (Bool) -> Void
     let onOpenEvent: (JournalEvent) -> Void
     /// The id of the Inbox attachment being made ready to preview.
     let openingAttachment: String?
@@ -179,7 +181,7 @@ private extension JournalPageView {
     ) -> some View {
         let isOpen = flippedSections.contains(page.ref.period) != openByDefault
         return VStack(alignment: .leading, spacing: Theme.Spacing.small) {
-            Button { toggle(page.ref.period) } label: {
+            Button { toggle(page.ref.period, opening: !isOpen) } label: {
                 HStack(spacing: Theme.Spacing.medium) {
                     chevron(isOpen: isOpen)
                     Text(title).font(.title3.weight(.bold))

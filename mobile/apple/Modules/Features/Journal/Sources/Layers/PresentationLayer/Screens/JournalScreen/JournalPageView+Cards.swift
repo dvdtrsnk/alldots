@@ -26,7 +26,7 @@ extension JournalPageView {
         return VStack(alignment: .leading, spacing: Theme.Spacing.medium) {
             HStack(spacing: Theme.Spacing.small) {
                 if let collapsing {
-                    Button { toggle(collapsing.key) } label: {
+                    Button { toggle(collapsing.key, opening: !isOpen) } label: {
                         HStack(spacing: Theme.Spacing.medium) {
                             chevron(isOpen: isOpen)
                             heading(title, count: count)
@@ -64,8 +64,9 @@ extension JournalPageView {
     }
 
     /// Flips the open state of the week, quarter or section `key` from what the page shows by default, animated as a
-    /// toggle of a note opens and closes.
-    func toggle(_ key: String) {
+    /// toggle of a note opens and closes, and tells the screen whether it is `opening`, for the haptic.
+    func toggle(_ key: String, opening: Bool) {
+        onFold(opening)
         withAnimation(.snappy(duration: 0.25)) {
             if flippedSections.contains(key) {
                 flippedSections.remove(key)

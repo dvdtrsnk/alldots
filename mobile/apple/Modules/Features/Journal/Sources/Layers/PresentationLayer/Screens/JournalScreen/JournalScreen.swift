@@ -29,6 +29,8 @@ struct JournalScreen: View {
     /// The weeks and quarters, by their period key, and the day's events and Inbox, by their section key, whose open
     /// state the person flipped from what the screen shows by default.
     @State private var flippedSections: Set<String> = []
+    /// The weeks, quarters and sections the person opened or closed, for their haptic.
+    @State private var foldHaptic = FoldHaptic()
     /// How far the page is scrolled, for the paper's haze and the glass that shows it, and how tall the screen is,
     /// which the haze spans.
     @State private var pageScroll = PaperScroll()
@@ -89,8 +91,8 @@ struct JournalScreen: View {
             .animation(.snappy(duration: 0.25), value: isTodaySelected)
             .sensoryFeedback(.selection, trigger: selectionTicks)
             .sensoryFeedback(.impact(flexibility: .soft), trigger: todayTaps)
-            // A week, quarter or section opened or closed answers as a toggle of a note does: a soft impact.
-            .sensoryFeedback(.impact(flexibility: .soft), trigger: flippedSections)
+            // A week, quarter or section opened or closed answers as a toggle of a note does.
+            .foldFeedback(foldHaptic)
             // A turn ends once its period is shown, unless the axis still moves to it (then it ends when the axis
             // rests): a period picked that the axis already shows moves nothing.
             .onChange(of: viewModel.state.shown) { _, _ in
@@ -232,6 +234,7 @@ private extension JournalScreen {
             focus: inView ? noteFocus : asideFocus,
             capture: capture,
             flippedSections: $flippedSections,
+            onFold: { foldHaptic.record(opened: $0) },
             onOpenEvent: viewModel.openEvent,
             openingAttachment: viewModel.state.attachment?.openingId,
             onOpenAttachment: viewModel.openAttachment,
