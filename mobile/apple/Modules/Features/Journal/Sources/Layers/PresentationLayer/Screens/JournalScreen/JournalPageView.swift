@@ -13,8 +13,8 @@ struct JournalPageView: View {
     let notes: JournalNotes
     let focus: NoteEditorFocus
     @ObservedObject var capture: JournalCaptureViewModel
-    /// The weeks and quarters, by their period key, whose open state the person flipped from what the page shows by
-    /// default.
+    /// The weeks and quarters, by their period key, and the day's events and Inbox, by their section key, whose open
+    /// state the person flipped from what the page shows by default.
     @Binding var flippedSections: Set<String>
     let onOpenEvent: (JournalEvent) -> Void
     /// The id of the Inbox attachment being made ready to preview.
@@ -41,6 +41,10 @@ struct JournalPageView: View {
     static var margin: CGFloat { Theme.Spacing.medium }
     /// The room between two sections of the page, which lie on it without cards.
     static var sectionSpacing: CGFloat { Theme.Spacing.large }
+    /// The keys the events and the Inbox of a day are opened by, in `flippedSections`: one for every day, so a section
+    /// the person opened stays open from day to day.
+    static var eventsSectionKey: String { "events" }
+    static var inboxSectionKey: String { "inbox" }
 }
 
 // MARK: - Subviews
@@ -72,7 +76,11 @@ private extension JournalPageView {
     var eventsSection: some View {
         let events = state.events
         let birthdays = state.birthdays
-        return section(Text("journal.events", bundle: .module), count: events.count) {
+        return section(
+            Text("journal.events", bundle: .module),
+            count: events.count,
+            collapsing: .init(key: Self.eventsSectionKey, identifier: JournalIdentifiers.eventsToggle)
+        ) {
             if events.isEmpty && birthdays.isEmpty {
                 Text("journal.events.none", bundle: .module).foregroundStyle(Theme.Colors.secondaryText)
             } else {
@@ -93,7 +101,11 @@ private extension JournalPageView {
         // Today always has the Inbox, because that is where something new is written down.
         let isToday = shownPeriod.start == state.today
         if !items.isEmpty || isToday {
-            section(Text("journal.inbox", bundle: .module), count: items.count, trailing: {
+            section(
+                Text("journal.inbox", bundle: .module),
+                count: items.count,
+                collapsing: .init(key: Self.inboxSectionKey, identifier: JournalIdentifiers.inboxToggle),
+                trailing: {
                 Button(action: onOpenInbox) {
                     Text("journal.inbox.process", bundle: .module)
                         .font(.subheadline.weight(.semibold))
@@ -102,7 +114,8 @@ private extension JournalPageView {
                 }
                 .journalAccentGlass()
                 .accessibilityIdentifier(JournalIdentifiers.inboxProcess)
-            }, content: {
+                },
+                content: {
                 ForEach(items) { item in
                     JournalInboxRow(item: item, openingAttachment: openingAttachment) { attachment in
                         onOpenAttachment(item, attachment)
@@ -112,7 +125,8 @@ private extension JournalPageView {
                 if isToday {
                     JournalCaptureRow(viewModel: capture, day: state.today)
                 }
-            })
+                }
+            )
             .onChange(of: capture.captured) { _, _ in onCaptured() }
         }
     }
@@ -177,10 +191,7 @@ private extension JournalPageView {
         return VStack(alignment: .leading, spacing: Theme.Spacing.small) {
             Button { toggle(page.ref.period) } label: {
                 HStack(spacing: Theme.Spacing.medium) {
-                    Image(systemName: "chevron.right")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Theme.Colors.secondaryText)
-                        .rotationEffect(.degrees(isOpen ? 90 : 0))
+                    chevron(isOpen: isOpen)
                     Text(title).font(.title3.weight(.bold))
                     Spacer(minLength: 0)
                     Text(span)
@@ -197,14 +208,6 @@ private extension JournalPageView {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    func toggle(_ period: String) {
-        if flippedSections.contains(period) {
-            flippedSections.remove(period)
-        } else {
-            flippedSections.insert(period)
-        }
     }
 }
 

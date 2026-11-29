@@ -24,8 +24,8 @@ struct JournalScreen: View {
     private let notes: JournalNotes
 
     // MARK: - State
-    /// The weeks and quarters, by their period key, whose open state the person flipped from what the screen shows by
-    /// default.
+    /// The weeks and quarters, by their period key, and the day's events and Inbox, by their section key, whose open
+    /// state the person flipped from what the screen shows by default.
     @State private var flippedSections: Set<String> = []
     /// Where the axis stands, shared by its three rows.
     @State private var axisMotion = JournalAxisMotion()
@@ -170,6 +170,10 @@ private extension JournalScreen {
                     action: { titleHeight = $0 }
                 )
             axis
+        }
+        // The glass goes on up under the status bar, as the calendar's header does.
+        .background(alignment: .top) {
+            JournalHeaderMaterial().ignoresSafeArea(edges: .top)
         }
         // The page scrolls under the axis's divider.
         .zIndex(1)

@@ -1,12 +1,15 @@
 import DesignSystem
 import SwiftUI
 
-/// The solid layer the diary's axis lies on: the page's own plain colour, so the strip behind the pinned row and the
-/// layer under the axis meet without a seam wherever they are, and only the divider under the axis sets it off.
+/// The glass the diary's axis lies on, the calendar's day header's: the haze the calendar's paper starts with, its
+/// colours made more vivid as the calendar's blurred backdrop makes them and veiled a little. Its colours change only
+/// across, never down, so the strip behind the selected row and the layer under the axis meet without a seam.
 struct JournalHeaderMaterial: View {
 
     var body: some View {
-        JournalColors.page
+        LinearGradient(colors: PaperPattern.topColors, startPoint: .leading, endPoint: .trailing)
+            .saturation(1.8)
+            .overlay(.background.opacity(0.12))
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }

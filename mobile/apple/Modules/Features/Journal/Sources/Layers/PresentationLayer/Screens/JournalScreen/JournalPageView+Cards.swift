@@ -7,34 +7,77 @@ extension JournalPageView {
     func section<Content: View>(
         _ title: Text,
         count: Int? = nil,
+        collapsing: JournalSectionCollapsing? = nil,
         @ViewBuilder content: () -> Content
     ) -> some View {
-        section(title, count: count, trailing: { EmptyView() }, content: content)
+        section(title, count: count, collapsing: collapsing, trailing: { EmptyView() }, content: content)
     }
 
-    /// A section of the day: its heading with a count and an action, then its rows, straight on the page.
+    /// A section of the day: its heading with a count and an action, then its rows, straight on the page. With
+    /// `collapsing`, the heading opens and closes the rows with the week's chevron, and they are closed by default.
     func section<Trailing: View, Content: View>(
         _ title: Text,
         count: Int? = nil,
+        collapsing: JournalSectionCollapsing? = nil,
         @ViewBuilder trailing: () -> Trailing,
         @ViewBuilder content: () -> Content
     ) -> some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.medium) {
+        let isOpen = collapsing.map { flippedSections.contains($0.key) } ?? true
+        return VStack(alignment: .leading, spacing: Theme.Spacing.medium) {
             HStack(spacing: Theme.Spacing.small) {
-                title.font(.title2.weight(.bold)).tracking(-0.3)
-                if let count {
-                    Text(String(count))
-                        .font(.subheadline.weight(.semibold))
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 3)
-                        .background(Theme.Colors.secondaryText.opacity(0.14), in: .capsule)
+                if let collapsing {
+                    Button { toggle(collapsing.key) } label: {
+                        HStack(spacing: Theme.Spacing.medium) {
+                            chevron(isOpen: isOpen)
+                            heading(title, count: count)
+                        }
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityValue(
+                        Text(isOpen ? "journal.week.expanded" : "journal.week.collapsed", bundle: .module)
+                    )
+                    .accessibilityIdentifier(collapsing.identifier)
+                } else {
+                    heading(title, count: count)
                 }
                 Spacer(minLength: 0)
                 trailing()
             }
-            content()
+            if isOpen { content() }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// The title of a section and the count beside it.
+    func heading(_ title: Text, count: Int?) -> some View {
+        HStack(spacing: Theme.Spacing.small) {
+            title.font(.title2.weight(.bold)).tracking(-0.3)
+            if let count {
+                Text(String(count))
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 3)
+                    .background(Theme.Colors.secondaryText.opacity(0.14), in: .capsule)
+            }
+        }
+    }
+
+    /// Flips the open state of the week, quarter or section `key` from what the page shows by default.
+    func toggle(_ key: String) {
+        if flippedSections.contains(key) {
+            flippedSections.remove(key)
+        } else {
+            flippedSections.insert(key)
+        }
+    }
+
+    /// The chevron that opens and closes a section, a week or a quarter: pointing right when closed, down when open.
+    func chevron(isOpen: Bool) -> some View {
+        Image(systemName: "chevron.right")
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(Theme.Colors.secondaryText)
+            .rotationEffect(.degrees(isOpen ? 90 : 0))
     }
 
     /// A period's own note, straight on the page.
@@ -47,4 +90,12 @@ extension JournalPageView {
     var rowDivider: some View {
         Divider().padding(.leading, 26).padding(.trailing, -JournalPageView.margin)
     }
+}
+
+/// How a section of the day opens and closes: the key it is opened by in `flippedSections` and the identifier of its
+/// heading.
+struct JournalSectionCollapsing {
+
+    let key: String
+    let identifier: String
 }
