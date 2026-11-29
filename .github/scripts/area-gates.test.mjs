@@ -150,4 +150,6 @@ test("every required backend job runs on a push or on a backend change, and ci a
   assert.match(job("promotion-source"), /^    runs-on: /);
   // The mobile pipelines run on the Mac mini with devices, never in CI.
   assert.doesNotMatch(ci, /mobile\/scripts\/verify/);
+  // A merge into develop holds a tree its pull request already passed; only main's pushes run.
+  assert.match(ci, /^  push:\n    branches: \[main\]\n/m);
 });
