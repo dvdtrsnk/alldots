@@ -14,7 +14,8 @@ import SwiftUI
 /// of them starts at once with its page already drawn. A turn moves all three; the page that leaves keeps its views
 /// and the state it showed (its note stays as it was), and the page that comes shows `current` once that shows the
 /// period it came to. Once the turn ends the slots take their new places. A period not read yet waits for `current`
-/// to show it; until then the page stays as it was. The pager is as tall as the page in view.
+/// to show it; until then the page stays as it was. The pager is as tall as the page in view, and at least
+/// `minHeight`: a swipe anywhere on the screen below a short page turns it too.
 struct JournalPager<Page: View>: View {
 
     // MARK: - Dependencies
@@ -22,6 +23,7 @@ struct JournalPager<Page: View>: View {
     let isEnabled: Bool
     let request: JournalPageTurnRequest?
     let onTurn: (Int) -> JournalSelection?
+    var minHeight: CGFloat = 0
     /// A period's page, and whether it is the page in view (the one the person works in).
     @ViewBuilder let page: (JournalState, Bool) -> Page
 
@@ -54,6 +56,7 @@ struct JournalPager<Page: View>: View {
                     .accessibilityHidden(slot != slots.liveSlot)
             }
         }
+        .frame(minHeight: minHeight, alignment: .top)
         .contentShape(.rect)
         .onGeometryChange(for: CGFloat.self, of: { $0.size.width }, action: { width = $0 })
         .sidewaysDrag(in: Self.space, isEnabled: isEnabled && slots.turning == nil, RowGestureActions(

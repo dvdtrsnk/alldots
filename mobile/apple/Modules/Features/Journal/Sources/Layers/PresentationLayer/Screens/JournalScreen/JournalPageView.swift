@@ -64,8 +64,9 @@ private extension JournalPageView {
     // MARK: Day
     @ViewBuilder var dayContent: some View {
         if let week = state.weeks.first {
-            // The day's own week: its days are the day's, so its title says all.
-            weekCard(week, openByDefault: false, showsSpan: false)
+            // The day's own week: its days are the day's, so its title says all, and it is the only week, so it is
+            // not marked as today's.
+            weekCard(week, openByDefault: false, showsSpan: false, marksToday: false)
         }
         eventsSection
         inboxSection
@@ -157,13 +158,19 @@ private extension JournalPageView {
     }
 
     // MARK: Pieces
-    /// A week; `showsSpan` adds its days at the trailing edge, as a month lists them.
-    func weekCard(_ week: JournalWeek, openByDefault: Bool, showsSpan: Bool = true) -> some View {
+    /// A week; `showsSpan` adds its days at the trailing edge, as a month lists them, and `marksToday` puts the title
+    /// of the week that holds today in gold.
+    func weekCard(
+        _ week: JournalWeek,
+        openByDefault: Bool,
+        showsSpan: Bool = true,
+        marksToday: Bool = true
+    ) -> some View {
         collapsibleCard(
             page: week.page,
             title: cardTitle(
                 String(format: String(localized: "journal.week", bundle: .module), week.number),
-                isCurrent: week.contains(day: state.today)
+                isCurrent: marksToday && week.contains(day: state.today)
             ),
             span: showsSpan ? JournalDates.weekRange(first: week.firstDay, last: week.lastDay) : nil,
             openByDefault: openByDefault,

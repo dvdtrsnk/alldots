@@ -35,6 +35,8 @@ struct JournalScreen: View {
     /// which the haze spans.
     @State private var pageScroll = PaperScroll()
     @State private var screenHeight: CGFloat = 0
+    /// The height of the page's scroll view between the axis and the tab bar, which the pager fills at least.
+    @State private var pageViewport: CGFloat = 0
     /// Where the axis stands, shared by its three rows.
     @State private var axisMotion = JournalAxisMotion()
     /// The state the page's cards keep while the axis moves, and whether a turn of the page is under way.
@@ -227,18 +229,26 @@ private extension JournalScreen {
                         isEnabled: !noteFocus.isActive,
                         request: turnRequest,
                         onTurn: turn,
+                        minHeight: max(0, pageViewport - pageTop - Theme.Spacing.large),
                         page: { state, inView in page(state, inView: inView) }
                     )
                     .id(pageKind)
                     .transition(levelChange.transition(distance: max(screenHeight, 1)))
                 }
                 .animation(JournalLevelChange.animation, value: pageKind)
-                .padding(.top, noteFocus.isActive ? Theme.Spacing.small : Theme.Spacing.medium)
+                // As tall as the scroll view shows between the axis and the tab bar, measured without taking room.
+                .background {
+                    Color.clear
+                        .containerRelativeFrame(.vertical)
+                        .onGeometryChange(for: CGFloat.self, of: { $0.size.height }, action: { pageViewport = $0 })
+                }
+                .padding(.top, pageTop)
                 .padding(.bottom, Theme.Spacing.large)
             }
             // As in Notes, the page pulled down takes the keyboard with it, which ends writing in the note.
             .scrollDismissesKeyboard(.interactively)
             .paperScroll(pageScroll)
+
             // The axis stays at the top and the page scrolls under it. While a note is focused only the page stays;
             // it stays the same view, so the note being edited is never made again under the person's cursor.
             .safeAreaInset(edge: .top, spacing: 0) {
@@ -262,6 +272,9 @@ private extension JournalScreen {
             onCaptured: viewModel.retry
         )
     }
+
+    /// The room above the page, under the axis or, while a note is focused, under the bar.
+    var pageTop: CGFloat { noteFocus.isActive ? Theme.Spacing.small : Theme.Spacing.medium }
 
     /// What the page's cards show: the diary's state, or while the axis moves the state it had when it started to.
     var pageState: JournalState { hold.held ?? viewModel.state }
