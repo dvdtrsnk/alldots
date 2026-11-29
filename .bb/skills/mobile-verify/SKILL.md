@@ -5,12 +5,11 @@ description: "How a change under mobile/ is built, tested, linted and reported -
 
 # One command verifies mobile/. Report exactly what it ran.
 
-CI reports the non-required `mobile-android` job (architecture, Android and
-detekt) for a change to Android code or to what both apps share, and
-`mobile-apple` (architecture, shared Kotlin and Apple) for a change to Apple
-code or to what both apps share; `.github/scripts/changed-areas.mjs` decides
-both. Neither reserves devices: their device steps report NOT RUN. A local run with
-reserved devices supplies the simulator and instrumented-test evidence.
+No CI job runs this pipeline. It runs on the Mac mini, once per branch before
+its pull request opens, with a reserved iOS simulator and Android emulator,
+for the areas `.github/scripts/changed-areas.mjs` reports (`android`:
+`architecture android`; `apple`: `architecture shared apple`; both: every
+step). That run is the only mobile evidence a pull request carries.
 Report each command as it ran; a step that did not run is never a pass.
 
 ## 1. The entry point

@@ -178,9 +178,9 @@ fixtures. Load the `testing` skill (policy: `docs/architecture/testing.md`).
 
 ## Before you open a pull request
 
-**Full pipelines run in CI, not on your machine.** CI runs every platform's
+**The backend and web pipelines run in CI, not on your machine.** CI runs their
 `verify` (lint, format, build and all test tiers) in parallel jobs, only for the
-areas the change touches. Running the same pipeline locally first costs minutes
+areas the change touches; no CI job runs the mobile pipeline. Running the same pipeline locally first costs minutes
 and tells you nothing CI will not. Locally, run only what proves the code you
 wrote:
 
@@ -191,11 +191,11 @@ wrote:
   `vitest.e2e.config.ts` for `*.e2e.test.ts`, `vitest.integration.config.ts` for
   every other `*.test.ts` in `backend/`; `npx vitest run <files>` in `web/`). A
   source change with no test file run is not checked;
-- for a change under `mobile/`, the `mobile/scripts/verify` step of the touched
-  area (`mobile-verify` skill). Device-backed tests are the one thing CI cannot
-  run: when the change touches a screen, run them once before the pull request,
-  on devices reserved with `bb device-lab` (release them afterwards), and put
-  each step's PASS, FAIL or NOT RUN in the pull request body. Do not repeat the
+- for a change under `mobile/`, `mobile/scripts/verify` for the touched areas,
+  once before the pull request, on the Mac mini with devices reserved through
+  `bb device-lab` (`mobile-verify` skill; release them afterwards). It is the
+  only mobile check a pull request gets: put each step's PASS, FAIL or NOT RUN
+  in the pull request body. Do not repeat the
   run after a merge of `develop` or a review fix unless the fix touched mobile.
 
 After committing, ask which areas yours touches (the comparison is between

@@ -57,24 +57,11 @@ The release command checks those per-commit results before it tags a `main` comm
 ([releases](releases.md)); its list of jobs is the generated
 `backend/packages/release/src/requiredChecks.generated.ts`.
 
-## Mobile checks (reported, not required)
+## Mobile pipelines (not in CI)
 
-| Context          | Runs when `changes` reports | Runs                                                                               | Required on    |
-| ---------------- | --------------------------- | ---------------------------------------------------------------------------------- | -------------- |
-| `mobile-android` | `android`                   | `mobile/scripts/verify architecture android` on Ubuntu                             | neither branch |
-| `mobile-apple`   | `apple`                     | `mobile/scripts/verify architecture shared apple` on an Apple-silicon macOS runner | neither branch |
-
-A change under `mobile/android/` reports `android`, one under `mobile/apple/` reports `apple`, and
-any other change under `mobile/` (shared Kotlin, the Gradle build, scripts, docs) reports both,
-except a change to a `review-rules/` directory, which reports neither.
-
-Both jobs omit device flags: the shared iOS simulator tests, Android instrumented tests,
-Swift simulator tests and XCUITest execution report NOT RUN. Apple UI tests still compile.
-A failure uploads `mobile/build/verify/`. The `changes` job decides both jobs on pull requests
-and pushes alike: it compares a pull request with its merge base and a push with its `before`
-commit; an initial push, which has no `before` commit to compare with, runs both. Both jobs restore the Gradle User Home with
-`gradle/actions/setup-gradle` and its `basic` cache provider. These jobs are not added to branch
-protection or the release command's required checks.
+No CI job runs `mobile/scripts/verify`. A branch that changes `mobile/` runs it once on the Mac mini
+with a reserved iOS simulator and Android emulator before its pull request opens, and the pull
+request states each step as PASS, FAIL or NOT RUN (`.claude/skills/finish/SKILL.md`, §3).
 
 ## Why there is no separate "is this head up to date" check
 

@@ -52,9 +52,12 @@ whose directory is the longest prefix of its path. `mobile/` is three platforms:
 - CI runs the backend jobs and the backend and web steps of `ci` for a pull request only when it
   touches their area, and every one of them on a push to `develop` or `main`, which the release
   check needs. `ci` fails when the detection did not succeed, so a failed detection never becomes
-  a green skip. The mobile jobs follow the detection on pull requests and pushes.
-- The full `verify` pipelines run in CI only. An agent before opening a pull request runs lint,
-  format, build and the tests of what it changed, and the device-backed mobile tests once.
+  a green skip.
+- The full backend and web `verify` pipelines run in CI only. An agent before opening a pull
+  request runs lint, format, build and the tests of what it changed.
+- No CI job runs the mobile pipeline. A branch that touches `mobile/` runs `mobile/scripts/verify`
+  once on the Mac mini, with a reserved iOS simulator and Android emulator, before its pull request
+  opens, and the pull request states the result of every step.
 
 ## Releases
 

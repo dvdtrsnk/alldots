@@ -88,5 +88,5 @@
   rates: a force unwrap, force try or force cast (`force_unwrapping`,
   `force_try`, `force_cast`) or an import of `SharedSDK` outside CoreKit
   (`kmp_framework_outside_corekit`) is still reported under its task item,
-  naming the SwiftLint rule. CI runs these tools on changes under `mobile/`; a tool also
+  naming the SwiftLint rule. The author's `mobile/scripts/verify` run on the Mac mini runs these tools on changes under `mobile/`; a tool also
   reporting a rated defect does not make it a non-finding.
