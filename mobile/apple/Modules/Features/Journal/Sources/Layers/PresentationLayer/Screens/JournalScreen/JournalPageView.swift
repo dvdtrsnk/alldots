@@ -20,7 +20,6 @@ struct JournalPageView: View {
     /// The id of the Inbox attachment being made ready to preview.
     let openingAttachment: String?
     let onOpenAttachment: (JournalInboxItem, InboxAttachment) -> Void
-    let onOpenInbox: () -> Void
     let onCaptured: () -> Void
 
     // MARK: - Body
@@ -62,7 +61,8 @@ private extension JournalPageView {
     // MARK: Day
     @ViewBuilder var dayContent: some View {
         if let week = state.weeks.first {
-            weekCard(week, openByDefault: false)
+            // The day's own week: its days are the day's, so its title says all.
+            weekCard(week, openByDefault: false, showsSpan: false)
         }
         eventsSection
         inboxSection
@@ -104,18 +104,8 @@ private extension JournalPageView {
             section(
                 Text("journal.inbox", bundle: .module),
                 count: items.count,
-                collapsing: .init(key: Self.inboxSectionKey, identifier: JournalIdentifiers.inboxToggle),
-                trailing: {
-                Button(action: onOpenInbox) {
-                    Text("journal.inbox.process", bundle: .module)
-                        .font(.subheadline.weight(.semibold))
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 9)
-                }
-                .journalAccentGlass()
-                .accessibilityIdentifier(JournalIdentifiers.inboxProcess)
-                },
-                content: {
+                collapsing: .init(key: Self.inboxSectionKey, identifier: JournalIdentifiers.inboxToggle)
+            ) {
                 ForEach(items) { item in
                     JournalInboxRow(item: item, openingAttachment: openingAttachment) { attachment in
                         onOpenAttachment(item, attachment)
@@ -125,8 +115,7 @@ private extension JournalPageView {
                 if isToday {
                     JournalCaptureRow(viewModel: capture, day: state.today)
                 }
-                }
-            )
+            }
             .onChange(of: capture.captured) { _, _ in onCaptured() }
         }
     }
@@ -158,11 +147,12 @@ private extension JournalPageView {
     }
 
     // MARK: Pieces
-    func weekCard(_ week: JournalWeek, openByDefault: Bool) -> some View {
+    /// A week; `showsSpan` adds its days at the trailing edge, as a month lists them.
+    func weekCard(_ week: JournalWeek, openByDefault: Bool, showsSpan: Bool = true) -> some View {
         collapsibleCard(
             page: week.page,
             title: String(format: String(localized: "journal.week", bundle: .module), week.number),
-            span: JournalDates.weekRange(first: week.firstDay, last: week.lastDay),
+            span: showsSpan ? JournalDates.weekRange(first: week.firstDay, last: week.lastDay) : nil,
             openByDefault: openByDefault,
             identifier: JournalIdentifiers.weekTogglePrefix + String(week.number)
         )
@@ -183,7 +173,7 @@ private extension JournalPageView {
     func collapsibleCard(
         page: JournalPage,
         title: String,
-        span: String,
+        span: String?,
         openByDefault: Bool,
         identifier: String
     ) -> some View {
@@ -194,8 +184,10 @@ private extension JournalPageView {
                     chevron(isOpen: isOpen)
                     Text(title).font(.title3.weight(.bold))
                     Spacer(minLength: 0)
-                    Text(span)
-                        .foregroundStyle(Theme.Colors.secondaryText)
+                    if let span {
+                        Text(span)
+                            .foregroundStyle(Theme.Colors.secondaryText)
+                    }
                 }
                 .padding(.vertical, 4)
                 .contentShape(.rect)

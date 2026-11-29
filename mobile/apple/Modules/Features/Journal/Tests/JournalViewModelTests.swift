@@ -47,7 +47,6 @@ final class JournalViewModelTests: XCTestCase {
         viewModel.goToday()
         viewModel.showAxis(around: "2029-03-10")
         viewModel.openEvent(JournalEvent(id: "e1", title: "Standup"))
-        viewModel.openInbox()
         viewModel.openAttachment(JournalInboxItem(id: "i1"), InboxAttachment(id: "a1"))
         viewModel.closeAttachment()
         XCTAssertEqual(model.actions, [
@@ -56,7 +55,6 @@ final class JournalViewModelTests: XCTestCase {
             .goToday,
             .showAxisAround(day: "2029-03-10"),
             .openEvent(id: "e1"),
-            .openInbox,
             .openAttachment(entryId: "i1", attachmentId: "a1"),
             .closeAttachment
         ])

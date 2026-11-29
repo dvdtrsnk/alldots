@@ -29,8 +29,6 @@ struct JournalScreen: View {
     @State private var flippedSections: Set<String> = []
     /// Where the axis stands, shared by its three rows.
     @State private var axisMotion = JournalAxisMotion()
-    /// How tall the room above the axis is, which the axis's material reaches up over.
-    @State private var titleHeight: CGFloat = 0
     /// The state the page's cards keep while the axis moves, and whether a turn of the page is under way.
     @State private var hold = JournalPageHold()
     /// The turn of the page a period of the selected kind picked on the axis asks for.
@@ -102,9 +100,6 @@ struct JournalScreen: View {
 // MARK: - Subviews
 private extension JournalScreen {
 
-    /// The room above the axis, under the top of the screen.
-    var titleRow: some View { Color.clear.frame(height: Theme.Spacing.small) }
-
     /// Whether today's own day is selected, where Today is not shown.
     var isTodaySelected: Bool {
         viewModel.state.selection == JournalSelection(kind: .day, start: viewModel.state.today)
@@ -159,22 +154,15 @@ private extension JournalScreen {
         hold.axisMoved(moving, showing: viewModel.state)
     }
 
-    /// The room under the top of the screen and the axis below it, which stay at the top while the page scrolls.
+    /// The axis, which stays at the top while the page scrolls.
     var header: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            titleRow
-                .padding(.bottom, Self.axisRowSpacing)
-                .onGeometryChange(
-                    for: CGFloat.self,
-                    of: { $0.size.height },
-                    action: { titleHeight = $0 }
-                )
-            axis
-        }
-        // One sheet of glass under the whole axis, up under the status bar, as the calendar's header has.
-        .background {
-            JournalHeaderMaterial().ignoresSafeArea(edges: .top)
-        }
+        // The years sit right under the status bar, centred where the calendar's toolbar buttons are, on one sheet
+        // of glass under the whole axis that goes on up under the status bar, as the calendar's header has.
+        axis
+            .padding(.top, Self.axisTop)
+            .background {
+                JournalHeaderMaterial().ignoresSafeArea(edges: .top)
+            }
     }
 
     var axis: some View {
@@ -182,7 +170,7 @@ private extension JournalScreen {
             rows: viewModel.state.axis,
             selectionStart: viewModel.state.selection.start,
             selectionKind: viewModel.state.selection.kind,
-            materialReach: titleHeight + Self.materialOverreach,
+            materialReach: Self.materialOverreach,
             onSelect: pick,
             onMove: viewModel.showAxis(around:),
             onMoving: axisMoved,
@@ -231,7 +219,6 @@ private extension JournalScreen {
             onOpenEvent: viewModel.openEvent,
             openingAttachment: viewModel.state.attachment?.openingId,
             onOpenAttachment: viewModel.openAttachment,
-            onOpenInbox: viewModel.openInbox,
             onCaptured: viewModel.retry
         )
     }
@@ -239,8 +226,9 @@ private extension JournalScreen {
     /// What the page's cards show: the diary's state, or while the axis moves the state it had when it started to.
     var pageState: JournalState { hold.held ?? viewModel.state }
 
-    /// The space between two rows of the axis.
-    static var axisRowSpacing: CGFloat { 2 }
+    /// The room between the status bar and the axis, which centres the years where the calendar's toolbar buttons
+    /// are.
+    static var axisTop: CGFloat { 3 }
     /// How far the axis's material reaches past the top of the screen, so it never shows its upper edge.
     static var materialOverreach: CGFloat { 40 }
 }
