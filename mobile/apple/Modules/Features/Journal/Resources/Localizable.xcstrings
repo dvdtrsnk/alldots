@@ -886,13 +886,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Týdny v měsíci"
+            "value" : "Celý měsíc"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Weeks of the month"
+            "value" : "The whole month"
           }
         }
       }

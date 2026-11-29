@@ -59,6 +59,8 @@ struct JournalInboxRow: View {
         }
         .contentShape(.rect)
         .contextMenu { if editable { contextMenu } }
+        // The row names itself without hiding the identifiers of its time, type and text.
+        .accessibilityElement(children: .contain)
         // The types the type menu lists; loaded once for the whole diary.
         .task { if editable { capture.loadTypes() } }
         .accessibilityIdentifier(JournalIdentifiers.inboxItemPrefix + item.id)
