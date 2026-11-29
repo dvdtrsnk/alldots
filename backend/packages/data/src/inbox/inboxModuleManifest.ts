@@ -19,6 +19,8 @@ export {
   createChangeInboxItemTypeRouteHandler,
   createCaptureInboxItemRouteHandler,
   createConfirmProposalRouteHandler,
+  createDeleteInboxItemRouteHandler,
+  createEditInboxItemRouteHandler,
   createInboxCardsCountRouteHandler,
   createInboxCardsRouteHandler,
   createInboxTypesRouteHandler,
@@ -166,6 +168,23 @@ export const manifest: ModuleManifest = {
       path: "/api/inbox/items/:id/type",
       handlerExport: "createChangeInboxItemTypeRouteHandler",
       // Edge replacement, cleared manual values, `computing` status and the tick trigger commit together.
+      justification: "transactional-semantics",
+    },
+    {
+      name: "editInboxItem",
+      method: "PATCH",
+      path: "/api/inbox/items/:id",
+      handlerExport: "createEditInboxItemRouteHandler",
+      // The reversal of a confirmed card, the item's values, its Journal day and type edges, its attachments, the
+      // `computing` status and the tick trigger commit together.
+      justification: "transactional-semantics",
+    },
+    {
+      name: "deleteInboxItem",
+      method: "DELETE",
+      path: "/api/inbox/items/:id",
+      handlerExport: "createDeleteInboxItemRouteHandler",
+      // The reversal of a confirmed card and the discard of the item's cards commit with the item's trash.
       justification: "transactional-semantics",
     },
     {

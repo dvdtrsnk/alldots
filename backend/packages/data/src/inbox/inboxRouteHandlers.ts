@@ -34,12 +34,15 @@ import {
 import { createInboxItemWithClient } from "./inboxStore.js";
 import { parseCaptureSource, type CaptureSource } from "./captureSource.js";
 import {
+  MAX_CAPTURE_ATTACHMENTS,
   parseCaptureAttachments,
   readCaptureAttachments,
   requireAttachableBlobs,
   type CaptureAttachmentResponse,
 } from "./captureAttachments.js";
 import type { NewInboxAttachment } from "./inboxAttachmentsStore.js";
+import { isCalendarDate, isWallClockTime } from "./inboxCreateHook.js";
+import { deleteInboxItemWithClient, editInboxItemWithClient, type EditInboxItemInput } from "./inboxItemEdit.js";
 import {
   changeInboxItemTypeWithClient,
   lockActiveInboxType,
@@ -568,6 +571,118 @@ export function createChangeInboxItemTypeRouteHandler(pool: Pool) {
       ),
     );
     return { status: 200, body: result };
+  };
+}
+
+const removeAttachmentIdsSchema = z
+  .array(
+    z
+      .string()
+      .regex(UUID_RE)
+      .transform((id) => id.toLowerCase()),
+  )
+  .max(MAX_CAPTURE_ATTACHMENTS)
+  .refine((ids) => new Set(ids).size === ids.length);
+
+const editBodySchema = z.strictObject({
+  text: z
+    .string()
+    .refine((text) => !containsNul(text))
+    .optional(),
+  date: z.string().refine(isCalendarDate).optional(),
+  time: z.string().refine(isWallClockTime).optional(),
+  typeId: z
+    .string()
+    .regex(UUID_RE)
+    .transform((id) => id.toLowerCase())
+    .nullable()
+    .optional(),
+  // Parsed by `parseCaptureAttachments`, as in a capture.
+  addAttachments: z.unknown().optional(),
+  removeAttachmentIds: removeAttachmentIdsSchema.optional(),
+});
+
+type EditBodyKey = keyof z.infer<typeof editBodySchema>;
+
+const EDIT_FIELD_MESSAGES: Record<EditBodyKey, string> = {
+  text: "'text' must be a string without NUL characters",
+  date: "'date' must be a valid calendar date 'YYYY-MM-DD'",
+  time: "'time' must be a valid time 'HH:mm'",
+  typeId: "'typeId' must be a UUID string or null",
+  addAttachments: "'addAttachments' must be an array of attachments",
+  removeAttachmentIds: `'removeAttachmentIds' must be an array of at most ${MAX_CAPTURE_ATTACHMENTS} distinct attachment ids`,
+};
+
+function isEditBodyKey(key: PropertyKey | undefined): key is EditBodyKey {
+  return typeof key === "string" && Object.hasOwn(EDIT_FIELD_MESSAGES, key);
+}
+
+/**
+ * Strict, and at least one key. `text` may be blank: whether the item keeps an attachment is
+ * `editInboxItemWithClient`'s question, as type activity and blob eligibility are.
+ */
+function parseEditBody(body: unknown): Omit<EditInboxItemInput, "itemId" | "actingUserId"> {
+  if (!isPlainObject(body)) throw new ValidationError("Request body must be a JSON object");
+  const parsed = editBodySchema.safeParse(body);
+  if (!parsed.success) {
+    const [issue] = parsed.error.issues;
+    if (issue?.code === "unrecognized_keys") {
+      throw new ValidationError(`Unknown field '${issue.keys[0] ?? ""}'`, { field: issue.keys[0] });
+    }
+    const field = issue?.path[0];
+    if (isEditBodyKey(field)) throw new ValidationError(EDIT_FIELD_MESSAGES[field], { field });
+    throw new ValidationError("Request body is invalid");
+  }
+  const { addAttachments, removeAttachmentIds, ...fields } = parsed.data;
+  if (Object.keys(body).length === 0) {
+    throw new ValidationError(`The request must hold at least one of: ${Object.keys(EDIT_FIELD_MESSAGES).join(", ")}`);
+  }
+  return {
+    ...fields,
+    addAttachments: parseCaptureAttachments(addAttachments, "addAttachments"),
+    removeAttachmentIds: removeAttachmentIds ?? [],
+  };
+}
+
+async function resolveTickConfig(client: PoolClient) {
+  return {
+    inboxDatabaseId: await resolveDatabaseIdByModuleId(client, INBOX_MODULE_ID),
+    inboxItemTypesDatabaseId: await resolveDatabaseIdByModuleId(client, INBOX_ITEM_TYPES_MODULE_ID),
+    processingProposalsDatabaseId: await resolveDatabaseIdByModuleId(client, PROCESSING_PROPOSALS_MODULE_ID),
+  };
+}
+
+/** Thin mapping over `editInboxItemWithClient`, in the one transaction opened here. */
+export function createEditInboxItemRouteHandler(pool: Pool) {
+  return async (ctx: InboxRouteContext): Promise<InboxRouteResult> => {
+    const itemId = requireParam(ctx.params, "id");
+    if (!UUID_RE.test(itemId)) throw new ValidationError("'id' must be a UUID string", { field: "id" });
+    const input = parseEditBody(ctx.body);
+    const actingUserId = ctx.identity?.user.id;
+    const result = await withTransaction(pool, async (client) =>
+      editInboxItemWithClient(client, await resolveTickConfig(client), {
+        itemId,
+        ...input,
+        ...(actingUserId === undefined ? {} : { actingUserId }),
+      }),
+    );
+    return { status: 200, body: result };
+  };
+}
+
+/** Thin mapping over `deleteInboxItemWithClient`; answers 204 without a body. */
+export function createDeleteInboxItemRouteHandler(pool: Pool) {
+  return async (ctx: InboxRouteContext): Promise<InboxRouteResult> => {
+    const itemId = requireParam(ctx.params, "id");
+    if (!UUID_RE.test(itemId)) throw new ValidationError("'id' must be a UUID string", { field: "id" });
+    const actingUserId = ctx.identity?.user.id;
+    await withTransaction(pool, async (client) =>
+      deleteInboxItemWithClient(client, await resolveTickConfig(client), {
+        itemId,
+        ...(actingUserId === undefined ? {} : { actingUserId }),
+      }),
+    );
+    return { status: 204, body: undefined };
   };
 }
 

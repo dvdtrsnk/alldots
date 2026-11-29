@@ -302,8 +302,10 @@ The project set on a mail thread never takes part in a send decision.
 
 ### Undo, reopen, locked states
 
-- `confirmed` and `rejected` are locked (`LOCKED_PROPOSAL_STATUSES`). `reopenProposalWithClient`
-  (`POST /api/proposals/:id/reopen`, `inbox/proposalReopen.ts`) is the only exit.
+- `confirmed` and `rejected` are locked (`LOCKED_PROPOSAL_STATUSES`). The exits are `reopenProposalWithClient`
+  (`POST /api/proposals/:id/reopen`, `inbox/proposalReopen.ts`) and the person's edit or deletion of the source
+  Inbox item (`inbox/inboxItemEdit.ts`, see [domain-mail-and-inbox.md](domain-mail-and-inbox.md)), which reverse a
+  confirmation the same way (`reverseConfirmationWithClient`).
 - Reopening a confirmed card (`undoConfirmedProposal.ts`) reverses only what confirm recorded: created items
   soft-deleted, patched values restored, recorded edges reversed (`writtenRelations`, `removedRelations` written by
   `writeRecordedEdge`), derived blocks removed, stored MCP credentials deleted, queued follow-ups cancelled. Every

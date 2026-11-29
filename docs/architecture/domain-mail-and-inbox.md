@@ -1159,12 +1159,26 @@ on-demand content and attachment reads and the provider search.
     (tick) or 409 `version_conflict` (thread send, type change), mapping only SQLSTATE 55P03 after a savepoint;
   - the linked type row is taken `FOR SHARE NOWAIT`; busy is a skip;
   - a live `confirmed`/`rejected` current card makes type changes and Inbox thread sends refuse with 409
-    `proposal_locked` (`inbox/inboxTypeCardReservation.ts`, `semp`/`sempThreads` send guard);
+    `proposal_locked` (`inbox/inboxTypeCardReservation.ts`, `semp`/`sempThreads` send guard); the item edit and
+    deletion instead reverse and recompute or discard it;
   - an item-thread agent tool locks its card first, then reads the `sourceInbox` edge `FOR SHARE`, never the
     source, and requires `ifVersion`;
   - file-from-attachment confirm takes the source lock before the blob lock.
 - Inbox item-thread sends resolve the current cards through `sourceInbox` (stored `subject_proposal_id` and a
   client `proposalId` are hints) in the order source → cards (NOWAIT) → thread.
+
+### Editing and deleting an Inbox item
+
+- `PATCH /api/inbox/items/:id` (`editInboxItemWithClient`, `inbox/inboxItemEdit.ts`) and
+  `DELETE /api/inbox/items/:id` (`deleteInboxItemWithClient`) lock like a type change: source `FOR NO KEY UPDATE`,
+  type `FOR SHARE NOWAIT`, cards `FOR UPDATE NOWAIT` (busy is 409), all in one transaction.
+- An edit of a processed item means its result no longer stands: a `confirmed` card's confirmation is reversed as
+  reopening does, then the values, `journalDay` edge (a new `date` moves it to that day), `type` edge and attachments
+  are written, and the source's card, whatever its status, becomes `computing` with the tick queued. Both the day the
+  item left and the day it is on are recomputed.
+- A deletion reverses a `confirmed` card's confirmation, discards every card of the item that is not `rejected` as
+  `rejected` with a `sourceDeleted` reason (so it leaves the stack and the tick leaves it alone), then trashes the
+  item as the user.
 
 ### Proposal context
 

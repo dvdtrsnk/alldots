@@ -43,7 +43,7 @@ const previousEnvelopeSchema = z.object({
   properties: z.record(z.string(), z.unknown()).default({}),
 });
 
-type PreviousEnvelope = z.infer<typeof previousEnvelopeSchema>;
+export type PreviousEnvelope = z.infer<typeof previousEnvelopeSchema>;
 
 /** All are system-owned. */
 const CARD_WRITE_KEYS = ["status", "userOverrides", "userEditedKeys", "history", "invalidReason"];
@@ -71,7 +71,7 @@ export async function lockActiveInboxType(
  * For a page the model picks it during the tick, so the destination is assumed to be the previous one when that was a
  * page too; the tick re-judges the manual values against the real envelope.
  */
-async function destinationOfType(
+export async function destinationOfType(
   client: PoolClient,
   type: ItemRow,
   previous: PreviousEnvelope | null,
@@ -96,12 +96,12 @@ async function destinationOfType(
   };
 }
 
-function previousEnvelopeOf(card: ItemRow): PreviousEnvelope | null {
+export function previousEnvelopeOf(card: ItemRow): PreviousEnvelope | null {
   const stored = previousEnvelopeSchema.safeParse(card.properties.aiProposal ?? card.properties.proposal);
   return stored.success ? stored.data : null;
 }
 
-function retainForDestination(
+export function retainForDestination(
   card: ItemRow,
   previous: PreviousEnvelope | null,
   destination: { envelope: ProposalEnvelope; propertyKeys: string[] },
@@ -115,13 +115,13 @@ function retainForDestination(
 }
 
 /**
- * The relation is many-to-many but its write hook refuses a second edge, so the old edges are deleted first. The edge
- * hooks (type lock, tick trigger) run for each write.
+ * The relation is many-to-many but its write hook refuses a second edge, so the old edges are deleted first; `null`
+ * leaves the item untyped. The edge hooks (type lock, tick trigger) run for each write.
  */
-async function replaceTypeEdges(
+export async function replaceTypeEdges(
   client: PoolClient,
-  config: AlldotsTickActionConfig,
-  input: ChangeInboxItemTypeInput,
+  config: Pick<AlldotsTickActionConfig, "inboxDatabaseId">,
+  input: { itemId: string; typeId: string | null; actingUserId?: string },
 ): Promise<void> {
   const property = await propertiesStore.getPropertyByKey(client, config.inboxDatabaseId, "type");
   const definition = property && (await relationsStore.getRelationDefinitionByPropertyId(client, property.id));
@@ -142,6 +142,7 @@ async function replaceTypeEdges(
       input.actingUserId,
     );
   }
+  if (input.typeId === null) return;
   await createRelationWithClient(
     client,
     { relationPropertyId: property.id, callerItemId: input.itemId, targetItemId: input.typeId },
