@@ -107,28 +107,29 @@ private extension JournalPageView {
         }
     }
 
-    @ViewBuilder var inboxSection: some View {
+    /// Every day has its Inbox; today's also takes something new to write down.
+    var inboxSection: some View {
         let items = state.inbox
-        // Today always has the Inbox, because that is where something new is written down.
         let isToday = shownPeriod.start == state.today
-        if !items.isEmpty || isToday {
-            section(
-                Text("journal.inbox", bundle: .module),
-                count: items.count,
-                collapsing: .init(key: Self.inboxSectionKey, identifier: JournalIdentifiers.inboxToggle)
-            ) {
-                ForEach(items) { item in
-                    JournalInboxRow(item: item, openingAttachment: openingAttachment) { attachment in
-                        onOpenAttachment(item, attachment)
-                    }
-                    if item.id != items.last?.id || isToday { rowDivider }
-                }
-                if isToday {
-                    JournalCaptureRow(viewModel: capture, day: state.today)
-                }
+        return section(
+            Text("journal.inbox", bundle: .module),
+            count: items.count,
+            collapsing: .init(key: Self.inboxSectionKey, identifier: JournalIdentifiers.inboxToggle)
+        ) {
+            if items.isEmpty && !isToday {
+                Text("journal.inbox.none", bundle: .module).foregroundStyle(Theme.Colors.secondaryText)
             }
-            .onChange(of: capture.captured) { _, _ in onCaptured() }
+            ForEach(items) { item in
+                JournalInboxRow(item: item, openingAttachment: openingAttachment) { attachment in
+                    onOpenAttachment(item, attachment)
+                }
+                if item.id != items.last?.id || isToday { rowDivider }
+            }
+            if isToday {
+                JournalCaptureRow(viewModel: capture, day: state.today)
+            }
         }
+        .onChange(of: capture.captured) { _, _ in onCaptured() }
     }
 
     // MARK: Month
