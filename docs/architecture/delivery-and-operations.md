@@ -54,8 +54,8 @@ whose directory is the longest prefix of its path. `mobile/` is three platforms:
   A merge into `develop` runs nothing: `develop` merges a branch only when it is up to date, so
   the merge commit holds exactly the tree its pull request's checks passed. The workflow file
   that defines the backend and web jobs, and the detector itself, count for both; the review
-  bot's own workflow and policy count for neither. `ci` fails when the detection did not succeed, so a failed detection never becomes
-  a green skip.
+  bot's own workflow and policy count for neither. `ci` fails when the detection did not succeed,
+  so a failed detection never becomes a green skip.
 - The full backend and web `verify` pipelines run in CI only. An agent before opening a pull
   request runs lint, format, build and the tests of what it changed.
 - No CI job runs the mobile pipeline. A branch that touches `mobile/` runs
