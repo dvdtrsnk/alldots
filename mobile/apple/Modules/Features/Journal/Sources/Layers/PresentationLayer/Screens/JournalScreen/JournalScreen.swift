@@ -6,9 +6,11 @@ import SwiftUI
 
 /// The diary: a time axis of years, months and days, and below it the note of the selected period. A day also shows
 /// its week, events, Inbox and note; a month lists its weeks; a year shows its note and lists its quarters. Each note
-/// is edited in the light note editor, which writes it itself. The axis stays whole at the top of the screen, on glass
-/// that ends in a divider; the page scrolls under it and shows through it blurred, and pulled down past its top it
-/// moves away from under the axis. The diary reads its period again each time the app comes
+/// is edited in the light note editor, which writes it itself. The page scrolls over the diary's paper, whose haze
+/// scrolls away with it; the axis stays whole at the top of the screen, on glass that ends in a divider, and the page
+/// shows through it blurred, as under the calendar's day header. Pulled down past its top, the page moves away from
+/// under the axis. While the page scrolls, only the paper and the glass redraw: they read the scroll from
+/// `pageScroll`, which the screen itself never reads. The diary reads its period again each time the app comes
 /// to the front and when the date changes, so a new day selects itself.
 struct JournalScreen: View {
 
@@ -27,6 +29,10 @@ struct JournalScreen: View {
     /// The weeks and quarters, by their period key, and the day's events and Inbox, by their section key, whose open
     /// state the person flipped from what the screen shows by default.
     @State private var flippedSections: Set<String> = []
+    /// How far the page is scrolled, for the paper's haze and the glass that shows it, and how tall the screen is,
+    /// which the haze spans.
+    @State private var pageScroll = PaperScroll()
+    @State private var screenHeight: CGFloat = 0
     /// Where the axis stands, shared by its three rows.
     @State private var axisMotion = JournalAxisMotion()
     /// The state the page's cards keep while the axis moves, and whether a turn of the page is under way.
@@ -53,7 +59,14 @@ struct JournalScreen: View {
     // MARK: - Body
     var body: some View {
         content
-            .background(JournalColors.page)
+            .background {
+                PaperBackground(scroll: pageScroll)
+            }
+            .onGeometryChange(
+                for: CGFloat.self,
+                of: { $0.size.height + $0.safeAreaInsets.top + $0.safeAreaInsets.bottom },
+                action: { screenHeight = $0 }
+            )
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(JournalIdentifiers.screen)
             .navigationTitle(Text("journal.title", bundle: .module))
@@ -161,7 +174,7 @@ private extension JournalScreen {
         axis
             .padding(.top, Self.axisTop)
             .background {
-                JournalHeaderMaterial().ignoresSafeArea(edges: .top)
+                JournalHeaderMaterial(paper: pageScroll, pageHeight: screenHeight).ignoresSafeArea(edges: .top)
             }
     }
 
@@ -200,6 +213,7 @@ private extension JournalScreen {
             }
             // As in Notes, the page pulled down takes the keyboard with it, which ends writing in the note.
             .scrollDismissesKeyboard(.interactively)
+            .paperScroll(pageScroll)
             // The axis stays at the top and the page scrolls under it. While a note is focused only the page stays;
             // it stays the same view, so the note being edited is never made again under the person's cursor.
             .safeAreaInset(edge: .top, spacing: 0) {
