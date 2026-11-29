@@ -12,6 +12,10 @@ enum AppIdentifiers {
     static let pendingScreen = "app.pending"
     /// The handle that closes the Semp chat; Apple-only until Android has the chat.
     static let sempGrabber = "semp.grabber"
+    /// The switch between an event's Podrobnosti and its page at the top of the event's sheet, and the sheet's close
+    /// button on its page; Apple-only until Android has the sheet.
+    static let eventSheetSwitch = "eventSheet.switch"
+    static let eventSheetClose = "eventSheet.close"
     /// The banner above the tabs that tells of changes not on the server yet; Apple-only, like its lines below, until
     /// Android shows the status.
     static let syncStatus = "sync.status"

@@ -23,6 +23,9 @@ struct NoteBlockSlot<Row: View>: View {
     let block: NoteEditorBlock
     let presentation: NoteSlotPresentation
     let isEditing: Bool
+    /// Whether a sideways swipe on the block steps through its styles; when not, the swipe is left to the screen
+    /// around the note.
+    let swipes: Bool
     let onDragged: @MainActor (CGSize, CGPoint) -> Void
     let onReleased: @MainActor () -> Void
     let onHold: @MainActor () -> Void
@@ -60,6 +63,7 @@ struct NoteBlockSlot<Row: View>: View {
             .animation(.snappy(duration: 0.2), value: presentation.isHeld)
             .sidewaysDrag(
                 in: NoteEditorMetrics.space,
+                isEnabled: swipes,
                 RowGestureActions(
                     changed: { onDragged($0.translation, $0.location) },
                     ended: onReleased,

@@ -449,6 +449,22 @@
         }
       }
     },
+    "journal.inbox.none" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Žádné položky"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nothing in the Inbox"
+          }
+        }
+      }
+    },
     "journal.inbox.status.confirmed" : {
       "localizations" : {
         "cs" : {

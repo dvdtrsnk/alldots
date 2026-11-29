@@ -4,7 +4,8 @@ import SwiftUI
 
 // MARK: - Cell
 /// One period on the axis: the selection on a flat capsule in the deep accent, drawn as the calendar's week strip
-/// draws its selected day, the day, month, quarter and year of today's date in gold, weekends greyed.
+/// draws its selected day, the day, month, quarter and year of today's date in gold, weekends greyed. As in the week
+/// strip, the periods are in a regular weight, and the selected one and today's a little bolder.
 struct JournalAxisCellLabel: View {
 
     // MARK: - Dependencies
@@ -14,7 +15,7 @@ struct JournalAxisCellLabel: View {
     var body: some View {
         Text(cell.title)
             .font(font)
-            .fontWeight(emphasized ? .bold : .semibold)
+            .fontWeight(emphasized ? .semibold : .regular)
             .foregroundStyle(color)
             .lineLimit(1)
             .fixedSize()

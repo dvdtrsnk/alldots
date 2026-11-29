@@ -42,10 +42,11 @@ struct JournalPageView: View {
     static var margin: CGFloat { Theme.Spacing.medium }
     /// The room between two sections of the page, which lie on it without cards.
     static var sectionSpacing: CGFloat { Theme.Spacing.large }
-    /// The keys the events and the Inbox of a day are opened by, in `flippedSections`: one for every day, so a section
-    /// the person opened stays open from day to day.
+    /// The keys the events, the Inbox and the note of a day are opened or closed by, in `flippedSections`: one for
+    /// every day, so a section the person opened or closed stays so from day to day.
     static var eventsSectionKey: String { "events" }
     static var inboxSectionKey: String { "inbox" }
+    static var notesSectionKey: String { "notes" }
 }
 
 // MARK: - Subviews
@@ -63,13 +64,21 @@ private extension JournalPageView {
     // MARK: Day
     @ViewBuilder var dayContent: some View {
         if let week = state.weeks.first {
-            // The day's own week: its days are the day's, so its title says all.
-            weekCard(week, openByDefault: false, showsSpan: false)
+            // The day's own week: its days are the day's, so its title says all, and it is the only week, so it is
+            // not marked as today's.
+            weekCard(week, openByDefault: false, showsSpan: false, marksToday: false)
         }
         eventsSection
         inboxSection
         if let page = state.page {
-            section(Text("journal.notes", bundle: .module)) {
+            section(
+                Text("journal.notes", bundle: .module),
+                collapsing: .init(
+                    key: Self.notesSectionKey,
+                    identifier: JournalIdentifiers.notesToggle,
+                    openByDefault: true
+                )
+            ) {
                 notes.editor(page, focus: focus)
             }
         }
@@ -98,28 +107,29 @@ private extension JournalPageView {
         }
     }
 
-    @ViewBuilder var inboxSection: some View {
+    /// Every day has its Inbox; today's also takes something new to write down.
+    var inboxSection: some View {
         let items = state.inbox
-        // Today always has the Inbox, because that is where something new is written down.
         let isToday = shownPeriod.start == state.today
-        if !items.isEmpty || isToday {
-            section(
-                Text("journal.inbox", bundle: .module),
-                count: items.count,
-                collapsing: .init(key: Self.inboxSectionKey, identifier: JournalIdentifiers.inboxToggle)
-            ) {
-                ForEach(items) { item in
-                    JournalInboxRow(item: item, openingAttachment: openingAttachment) { attachment in
-                        onOpenAttachment(item, attachment)
-                    }
-                    if item.id != items.last?.id || isToday { rowDivider }
-                }
-                if isToday {
-                    JournalCaptureRow(viewModel: capture, day: state.today)
-                }
+        return section(
+            Text("journal.inbox", bundle: .module),
+            count: items.count,
+            collapsing: .init(key: Self.inboxSectionKey, identifier: JournalIdentifiers.inboxToggle)
+        ) {
+            if items.isEmpty && !isToday {
+                Text("journal.inbox.none", bundle: .module).foregroundStyle(Theme.Colors.secondaryText)
             }
-            .onChange(of: capture.captured) { _, _ in onCaptured() }
+            ForEach(items) { item in
+                JournalInboxRow(item: item, openingAttachment: openingAttachment) { attachment in
+                    onOpenAttachment(item, attachment)
+                }
+                if item.id != items.last?.id || isToday { rowDivider }
+            }
+            if isToday {
+                JournalCaptureRow(viewModel: capture, day: state.today)
+            }
         }
+        .onChange(of: capture.captured) { _, _ in onCaptured() }
     }
 
     // MARK: Month
@@ -149,11 +159,20 @@ private extension JournalPageView {
     }
 
     // MARK: Pieces
-    /// A week; `showsSpan` adds its days at the trailing edge, as a month lists them.
-    func weekCard(_ week: JournalWeek, openByDefault: Bool, showsSpan: Bool = true) -> some View {
+    /// A week; `showsSpan` adds its days at the trailing edge, as a month lists them, and `marksToday` puts the title
+    /// of the week that holds today in gold.
+    func weekCard(
+        _ week: JournalWeek,
+        openByDefault: Bool,
+        showsSpan: Bool = true,
+        marksToday: Bool = true
+    ) -> some View {
         collapsibleCard(
             page: week.page,
-            title: String(format: String(localized: "journal.week", bundle: .module), week.number),
+            title: cardTitle(
+                String(format: String(localized: "journal.week", bundle: .module), week.number),
+                isCurrent: marksToday && week.contains(day: state.today)
+            ),
             span: showsSpan ? JournalDates.weekRange(first: week.firstDay, last: week.lastDay) : nil,
             openByDefault: openByDefault,
             identifier: JournalIdentifiers.weekTogglePrefix + String(week.number)
@@ -162,19 +181,29 @@ private extension JournalPageView {
 
     /// A quarter of the shown year, open by default when it holds today.
     func quarterCard(_ quarter: JournalQuarter) -> some View {
-        collapsibleCard(
+        let holdsToday = quarter.firstDay <= state.today && state.today <= quarter.lastDay
+        return collapsibleCard(
             page: quarter.page,
-            title: String(format: String(localized: "journal.quarter", bundle: .module), quarter.number),
+            title: cardTitle(
+                String(format: String(localized: "journal.quarter", bundle: .module), quarter.number),
+                isCurrent: holdsToday
+            ),
             span: JournalDates.quarterSpan(start: quarter.firstDay),
-            openByDefault: quarter.firstDay <= state.today && state.today <= quarter.lastDay,
+            openByDefault: holdsToday,
             identifier: JournalIdentifiers.quarterTogglePrefix + String(quarter.number)
         )
+    }
+
+    /// The title of a week or a quarter: in gold for the one that holds today (`isCurrent`), as the axis has today's
+    /// periods.
+    func cardTitle(_ title: String, isCurrent: Bool) -> Text {
+        Text(title).foregroundStyle(isCurrent ? Theme.Colors.today : Color.primary)
     }
 
     /// A week or a quarter: its title and days in a row that opens and closes its note.
     func collapsibleCard(
         page: JournalPage,
-        title: String,
+        title: Text,
         span: String?,
         openByDefault: Bool,
         identifier: String
@@ -184,7 +213,7 @@ private extension JournalPageView {
             Button { toggle(page.ref.period) } label: {
                 HStack(spacing: Theme.Spacing.medium) {
                     chevron(isOpen: isOpen)
-                    Text(title).font(.title3.weight(.bold))
+                    title.font(.title3.weight(.bold))
                     Spacer(minLength: 0)
                     if let span {
                         Text(span)

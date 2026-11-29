@@ -17,18 +17,26 @@ public enum TasksScreenFactory {
         TasksScreen(viewModel: TasksViewModel(model: makeModel(), router: router))
     }
 
-    /// The Podrobnosti sheet of a task or an event: the content of the sheet, which the app presents. An event with a
-    /// page of its own shows a row that closes the sheet and calls `openEventPage`. `makeNote` makes the model of
-    /// the description's note editor.
+    /// The Podrobnosti sheet of a task or an event: the content of the sheet, which the app presents. `makeNote`
+    /// makes the model of the description's note editor.
     public static func details(
         makeModel: @escaping @MainActor () -> any ItemDetailsScreenModel,
+        makeNote: @escaping @MainActor (NoteEditorSource) -> any NoteEditorScreenModel
+    ) -> some View {
+        ItemDetailsScreen(viewModel: ItemDetailsViewModel(model: makeModel()), makeNote: makeNote)
+    }
+
+    /// The Podrobnosti sheet of an event that the app shows beside another page of the event: `principal`, the switch
+    /// between the two, stands in the middle of the bar in place of the title.
+    public static func details<Principal: View>(
+        makeModel: @escaping @MainActor () -> any ItemDetailsScreenModel,
         makeNote: @escaping @MainActor (NoteEditorSource) -> any NoteEditorScreenModel,
-        openEventPage: (@MainActor () -> Void)? = nil
+        principal: Principal
     ) -> some View {
         ItemDetailsScreen(
             viewModel: ItemDetailsViewModel(model: makeModel()),
             makeNote: makeNote,
-            openEventPage: openEventPage
+            principal: principal
         )
     }
 }

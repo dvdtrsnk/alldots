@@ -24,7 +24,6 @@ enum RecordingsIdentifiers {
     static let eventRow = "transcript.event"
 
     static let meetingScreen = "meeting.screen"
-    static let edit = "meeting.edit"
     static let taskPrefix = "meeting.task."
     static let suggestionPrefix = "meeting.suggestion."
     static let newTask = "meeting.newTask"

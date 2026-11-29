@@ -11,7 +11,8 @@ enum AppDestination: Hashable {
     case profile(opening: [ProfileSheetPage] = [])
     /// The Tasks screen, started as `start` says, on the stack of `tab`.
     case tasks(TasksStart, tab: AppTab)
-    /// The Podrobnosti sheet of a task or an event; it is presented over the stack that asked for it.
+    /// The Podrobnosti sheet of a task, or the sheet of an event with its Podrobnosti and its page; it is presented
+    /// over the stack that asked for it.
     case details(ItemDetailsTarget)
     /// A collection of any database (Projects, People, Companies, Events, Files), narrowed by its target.
     case collection(CollectionTarget)
@@ -58,8 +59,6 @@ enum AppDestination: Hashable {
     case recordings(tab: AppTab)
     /// The transcript of the recording `recordingId`, on the stack of `tab`.
     case transcript(recordingId: String, tab: AppTab)
-    /// The page of the event `eventId`: its tasks, notes, recordings and people, on the stack of `tab`.
-    case meeting(eventId: String, tab: AppTab)
 
     /// The calendar as a list from `day` (`YYYY-MM-DD`) on, on the Calendar tab's stack.
     case calendarAgenda(day: String)
@@ -75,7 +74,7 @@ extension AppDestination {
              .mailCompose, .itemSheet: true
         case .pending, .tasks, .collection, .collectionItem, .notes, .inbox, .mailList,
              .mailThread, .mailFolders, .projectMailSignals, .sempProjectAgent, .sempStatus,
-             .recordings, .transcript, .meeting, .calendarAgenda: false
+             .recordings, .transcript, .calendarAgenda: false
         }
     }
 }

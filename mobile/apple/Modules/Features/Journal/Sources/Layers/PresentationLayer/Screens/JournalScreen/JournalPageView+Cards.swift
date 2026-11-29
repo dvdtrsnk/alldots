@@ -14,7 +14,8 @@ extension JournalPageView {
     }
 
     /// A section of the day: its heading with a count and an action, then its rows, straight on the page. With
-    /// `collapsing`, the heading opens and closes the rows with the week's chevron, and they are closed by default.
+    /// `collapsing`, the heading opens and closes the rows with the week's chevron, and they are open or closed by
+    /// default as it says.
     func section<Trailing: View, Content: View>(
         _ title: Text,
         count: Int? = nil,
@@ -22,7 +23,7 @@ extension JournalPageView {
         @ViewBuilder trailing: () -> Trailing,
         @ViewBuilder content: () -> Content
     ) -> some View {
-        let isOpen = collapsing.map { flippedSections.contains($0.key) } ?? true
+        let isOpen = collapsing.map { flippedSections.contains($0.key) != $0.openByDefault } ?? true
         return VStack(alignment: .leading, spacing: Theme.Spacing.medium) {
             HStack(spacing: Theme.Spacing.small) {
                 if let collapsing {
@@ -96,10 +97,11 @@ extension JournalPageView {
     }
 }
 
-/// How a section of the day opens and closes: the key it is opened by in `flippedSections` and the identifier of its
-/// heading.
+/// How a section of the day opens and closes: the key it is flipped by in `flippedSections`, the identifier of its
+/// heading, and whether it is open until the person closes it.
 struct JournalSectionCollapsing {
 
     let key: String
     let identifier: String
+    var openByDefault = false
 }
