@@ -1,10 +1,11 @@
 import DesignSystem
 import SwiftUI
 
-/// The frame every collection shares: an optional slot for custom filters directly under the search field, and the
-/// items (list, gallery or board) below it. The filters take their own place in the layout instead of floating over
-/// the items, so no layer of glass lies over the first rows. A collection whose database declares no filters passes
-/// none and the items fill the screen.
+/// The frame every collection shares: the items (list, gallery or board) and an optional slot for custom filters
+/// directly under the search field. The items run on under the navigation bar and the search field, as in every
+/// collection, so the top zone stays translucent and shows them scrolling by. The filters are an inset with no
+/// background of its own: the items start below them and scroll under them, and the chips carry their own material.
+/// A collection whose database declares no filters passes none and the items fill the screen.
 struct CollectionContainer<Filters: View, Items: View>: View {
 
     // MARK: - Dependencies
@@ -19,9 +20,6 @@ struct CollectionContainer<Filters: View, Items: View>: View {
 
     // MARK: - Body
     var body: some View {
-        VStack(spacing: 0) {
-            filters
-            items
-        }
+        items.safeAreaInset(edge: .top, spacing: 0) { filters }
     }
 }
