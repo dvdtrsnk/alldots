@@ -64,6 +64,7 @@ class InboxCaptureViewModel internal constructor(
     }
 
     private fun attachToItem(action: InboxCaptureAction.AttachToItem) {
+        if (action.itemId in state.value.changing) return
         val bytes = decode(action.base64)
         if (bytes == null) {
             update { it.copy(changeFailure = Failed(FailureKind.INVALID_DATA)) }

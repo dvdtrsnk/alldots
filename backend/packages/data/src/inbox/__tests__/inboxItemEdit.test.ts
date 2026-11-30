@@ -412,6 +412,7 @@ describe("PATCH and DELETE /api/inbox/items/:id", () => {
       ["an attachment of another item", "removeAttachmentIds"],
       ["the last attachment of an item without text", "text"],
       ["a blob the item already has", "addAttachments"],
+      ["a blob the same edit takes away", "addAttachments"],
       ["a blob that does not exist", "addAttachments"],
     ] as const)("refuses removing or adding %s with a 400 on %s, and writes nothing", async (scenario, field) => {
       const itemId = await capture(p, scenario === "the last attachment of an item without text" ? " " : "Receipt");
@@ -422,6 +423,10 @@ describe("PATCH and DELETE /api/inbox/items/:id", () => {
         "an attachment of another item": { removeAttachmentIds: [other.attachmentId] },
         "the last attachment of an item without text": { removeAttachmentIds: [own.attachmentId] },
         "a blob the item already has": { addAttachments: [{ blobId: own.blobId, source: "files" }] },
+        "a blob the same edit takes away": {
+          removeAttachmentIds: [own.attachmentId],
+          addAttachments: [{ blobId: own.blobId, source: "files" }],
+        },
         "a blob that does not exist": { addAttachments: [{ blobId: randomUUID(), source: "files" }] },
       };
       const before = { item: await anyItem(p, itemId), attachments: await attachmentsOf(p, itemId) };

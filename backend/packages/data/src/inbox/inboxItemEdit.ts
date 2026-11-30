@@ -102,8 +102,9 @@ async function assertAttachmentChanges(
     });
   }
   const kept = current.filter((attachment) => !removed.has(attachment.attachmentId));
-  const keptBlobIds = new Set(kept.map((attachment) => attachment.blobId));
-  if (input.addAttachments.some((attachment) => keptBlobIds.has(attachment.blobId))) {
+  // A blob still attached, or one this edit takes away (its bytes go with the removal), cannot be added again.
+  const currentBlobIds = new Set(current.map((attachment) => attachment.blobId));
+  if (input.addAttachments.some((attachment) => currentBlobIds.has(attachment.blobId))) {
     throw new ValidationError("A blob can be attached only once to an Inbox item", { field: "addAttachments" });
   }
   const remaining = kept.length + input.addAttachments.length;

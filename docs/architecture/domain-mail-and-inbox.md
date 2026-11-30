@@ -1155,7 +1155,7 @@ on-demand content and attachment reads and the provider search.
 - Source-input writers (attachments, the Inbox type edge hooks, `Processing proposals.sourceInbox` association
   hooks) take the same source lock before mutating. Multi-source operations lock sources in id order.
 - Rules that keep the confirm path (card first, then source) deadlock-free:
-  - a holder of the source never waits for a card: it uses `FOR UPDATE NOWAIT` and treats busy as a skip
+  - a holder of the source never waits for a card: it uses `FOR NO KEY UPDATE NOWAIT` and treats busy as a skip
     (tick) or 409 `version_conflict` (thread send, type change), mapping only SQLSTATE 55P03 after a savepoint;
   - the linked type row is taken `FOR SHARE NOWAIT`; busy is a skip;
   - a live `confirmed`/`rejected` current card makes type changes and Inbox thread sends refuse with 409

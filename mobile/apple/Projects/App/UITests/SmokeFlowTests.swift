@@ -187,6 +187,62 @@ final class SmokeFlowTests: XCTestCase {
         wait(for: [covered], timeout: 10)
     }
 
+    /// An Inbox item of today can be edited and deleted from the menu of a long press. The test writes down an item
+    /// of its own, changes its text and deletes it, so it leaves the Inbox as it found it. It needs a signed-in
+    /// session, so it is skipped on a fresh simulator.
+    @MainActor
+    func testAnInboxItemOfTodayIsEditedAndDeletedFromItsMenu() throws {
+        let app = XCUIApplication()
+        app.launch()
+        let profile = app.descendants(matching: .any)[OverviewIdentifiers.profile].firstMatch
+        try XCTSkipUnless(profile.waitForExistence(timeout: 15), "The app is signed out, so it has no Journal")
+        let journalTab = app.tabBars.firstMatch.buttons.element(boundBy: 2)
+        XCTAssertTrue(journalTab.waitForExistence(timeout: 10), "The tab bar must offer the Journal")
+        journalTab.tap()
+        let inbox = app.descendants(matching: .any)[JournalIdentifiers.inboxToggle].firstMatch
+        XCTAssertTrue(inbox.waitForExistence(timeout: 10), "Today must show the heading of its Inbox")
+        inbox.tap()
+
+        let written = "Smoke \(UUID().uuidString.prefix(8))"
+        let field = app.descendants(matching: .any)[JournalIdentifiers.captureText].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "Today's Inbox must take something to write down")
+        field.tap()
+        field.typeText(written + "\n")
+
+        // A capture can be changed once the server holds it; until then a long press opens no menu.
+        let row = app.staticTexts[written].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 15), "The capture must show in today's Inbox")
+        let edit = app.descendants(matching: .any)[JournalIdentifiers.inboxEditMenu].firstMatch
+        XCTAssertTrue(openMenu(of: row, showing: edit), "A long press must open the item's menu")
+        edit.tap()
+        let text = app.descendants(matching: .any)[JournalIdentifiers.inboxEditText].firstMatch
+        XCTAssertTrue(text.waitForExistence(timeout: 5), "The edit must offer the item's text")
+        text.typeText(" edited")
+        app.descendants(matching: .any)[JournalIdentifiers.inboxEditSave].firstMatch.tap()
+        let edited = app.staticTexts[written + " edited"].firstMatch
+        XCTAssertTrue(edited.waitForExistence(timeout: 15), "The item must show its new text")
+
+        let delete = app.descendants(matching: .any)[JournalIdentifiers.inboxDeleteMenu].firstMatch
+        XCTAssertTrue(openMenu(of: edited, showing: delete), "A long press must open the item's menu again")
+        delete.tap()
+        let confirm = app.descendants(matching: .any)[JournalIdentifiers.inboxDeleteConfirm].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5), "A deletion must be confirmed")
+        confirm.tap()
+        let gone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: edited)
+        wait(for: [gone], timeout: 15)
+    }
+
+    /// Long-presses `element` until `entry` of its menu shows, for up to fifteen seconds; false when it never does.
+    @MainActor
+    private func openMenu(of element: XCUIElement, showing entry: XCUIElement) -> Bool {
+        let deadline = Date().addingTimeInterval(15)
+        while Date() < deadline {
+            element.press(forDuration: 1.2)
+            if entry.waitForExistence(timeout: 2) { return true }
+        }
+        return false
+    }
+
     // MARK: - Helpers
     /// The day `offset` days from today on this device, `YYYY-MM-DD`.
     private static func day(_ offset: Int) -> String {

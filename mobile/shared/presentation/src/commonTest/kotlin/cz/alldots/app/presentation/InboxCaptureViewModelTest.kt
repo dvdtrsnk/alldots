@@ -317,4 +317,23 @@ class InboxCaptureViewModelTest : MainDispatcherTest() {
             assertTrue(items.edits.isEmpty())
             vm.close()
         }
+
+    @Test fun `a file for an item whose change is being written is ignored, even an unreadable one`() =
+        runTest(dispatcher) {
+            val gate = CompletableDeferred<RepositoryResult<Unit>>()
+            items.onWrite = { gate.await() }
+            val vm = viewModel()
+            val seen = effects(vm)
+            vm.onAction(InboxCaptureAction.DeleteItem("i1"))
+            vm.onAction(
+                InboxCaptureAction.AttachToItem("i1", "a.png", "image/png", "%%%", InboxCaptureAttachmentSource.FILES),
+            )
+            assertNull(vm.state.value.changeFailure)
+            gate.complete(RepositoryResult.Content(Unit))
+            runCurrent()
+            assertNull(vm.state.value.changeFailure)
+            assertEquals(listOf<InboxCaptureEffect>(InboxCaptureEffect.Changed), seen)
+            assertTrue(items.edits.isEmpty())
+            vm.close()
+        }
 }

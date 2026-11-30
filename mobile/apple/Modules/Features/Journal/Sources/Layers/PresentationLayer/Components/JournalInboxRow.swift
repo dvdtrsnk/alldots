@@ -70,6 +70,7 @@ struct JournalInboxRow: View {
             Button(role: .cancel) {} label: { Text("journal.inbox.cancel", bundle: .module) }
             Button(action: saveText) { Text("journal.inbox.save", bundle: .module) }
                 .disabled(!canSaveText)
+                .accessibilityIdentifier(JournalIdentifiers.inboxEditSave)
         } message: {
             Text("journal.inbox.edit.message", bundle: .module)
         }
@@ -186,6 +187,7 @@ private extension JournalInboxRow {
         } label: {
             Label { Text("journal.inbox.edit", bundle: .module) } icon: { Image(systemName: "pencil") }
         }
+        .accessibilityIdentifier(JournalIdentifiers.inboxEditMenu)
         Menu {
             Button { picking = .photo } label: {
                 Label { Text("journal.capture.photo", bundle: .module) } icon: { Image(systemName: "photo") }
@@ -224,6 +226,7 @@ private extension JournalInboxRow {
         Button(role: .destructive) { confirmingDelete = true } label: {
             Label { Text("journal.inbox.delete", bundle: .module) } icon: { Image(systemName: "trash") }
         }
+        .accessibilityIdentifier(JournalIdentifiers.inboxDeleteMenu)
     }
 
     func attachmentButton(_ attachment: InboxAttachment) -> some View {

@@ -69,6 +69,16 @@ class SyncStatusViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `a window that opens offline says so only after a second`() = runTest(dispatcher) {
+        source.status.value = OfflineStatus(offline = true, waiting = 2, failed = 0)
+        val vm = SyncStatusViewModel(source)
+        runCurrent()
+        assertEquals(SyncStatusState(offline = false, waiting = 2, failed = 0), vm.state.value)
+        advanceTimeBy(1_001)
+        assertEquals(SyncStatusState(offline = true, waiting = 2, failed = 0), vm.state.value)
+        vm.close()
+    }
+
     @Test fun `dismissing the failures forgets them once and the state shows none`() = runTest(dispatcher) {
         source.status.value = OfflineStatus(offline = false, waiting = 0, failed = 2)
         val vm = SyncStatusViewModel(source)
