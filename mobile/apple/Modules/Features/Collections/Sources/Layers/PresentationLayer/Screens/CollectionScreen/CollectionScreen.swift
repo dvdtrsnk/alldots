@@ -53,13 +53,7 @@ private extension CollectionScreen {
 
     var loaded: some View {
         let state = viewModel.state
-        return CollectionContainer {
-            if let bar = state.facetBar {
-                CollectionFacetBarView(bar: bar, send: viewModel.send)
-            }
-        } items: {
-            items(state)
-        }
+        return items(state)
             .searchable(
                 text: $query,
                 placement: Self.searchPlacement,
@@ -105,15 +99,25 @@ private extension CollectionScreen {
             switch state.layout {
             case .list: list(state, appearance)
             case .gallery:
-                CollectionGalleryView(sections: state.sections, appearance: appearance, open: open)
+                CollectionGalleryView(sections: state.sections, appearance: appearance, open: open) {
+                    filters(state)
+                }
             case .board:
-                CollectionBoardView(sections: state.sections, appearance: appearance, open: open)
+                CollectionBoardView(sections: state.sections, appearance: appearance, open: open) {
+                    filters(state)
+                }
             }
         }
     }
 
     func list(_ state: CollectionState, _ appearance: CollectionAppearance) -> some View {
         List {
+            if state.facetBar != nil {
+                Section { filters(state) }
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+            }
             ForEach(state.sections) { section in
                 Section {
                     ForEach(section.rows) { row in
@@ -136,6 +140,16 @@ private extension CollectionScreen {
         }
         .overlay(alignment: .top) {
             if state.refreshing { ProgressView().padding(.top, Theme.Spacing.small) }
+        }
+    }
+
+    /// The custom filters every layout shows under the search field, in the scrolling content so that they move with
+    /// the title and the search field (a pull to refresh included) and fade under the top bar with the items. Only
+    /// a database that declares a bar has any.
+    @ViewBuilder
+    func filters(_ state: CollectionState) -> some View {
+        if let bar = state.facetBar {
+            CollectionFacetBarView(bar: bar, send: viewModel.send)
         }
     }
 
