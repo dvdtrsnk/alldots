@@ -16,17 +16,23 @@ struct CalendarScreen: View {
     @State private var hasAppeared = false
     /// Counts the taps on Today, so the day view drops a day it chose that the shared state has not reached.
     @State private var todayRequests = 0
-    /// The zoom on screen; it follows the shared state inside the animation of the change.
-    @State private var shownZoom: CalendarZoom?
-    @State private var zoomChanges = CalendarZoomChanges()
-    /// Counts the changes of zoom, the layer of the view coming in.
-    @State private var zoomLayer = 0.0
+    /// The views of the zoom that are mounted; the shown one follows the shared state inside the animation of a change.
+    @State private var stage = CalendarZoomStage()
+    /// The change whose view is mounted and being laid out, hidden, before the animation of the change starts, and
+    /// the wait that starts it should the view not report its layout.
+    @State private var pending: PendingReveal?
+    @State private var warmUp: Task<Void, Never>?
+    @State private var parking: Task<Void, Never>?
+    /// Flips with each change of zoom; see `CalendarFrameRateBeacon`.
+    @State private var isBeaconMoved = false
     /// The small months of the year view the last time it was laid out, and the size of the zoom space.
     @State private var zoomSpaceSize = CGSize.zero
     /// Where the views last laid out the places a change of zoom moves between.
     @State private var zoomMeasures = CalendarZoomMeasures()
     /// How far the shown view is scrolled, for the paper behind the calendar alone.
     @State private var paperScroll = PaperScroll()
+    /// How far the calendar lies below the top of the screen, under the status and navigation bars.
+    @State private var topBarsHeight: CGFloat = 0
 
     // MARK: - Init
     init(viewModel: @autoclosure @escaping () -> CalendarViewModel) {
@@ -93,31 +99,21 @@ private extension CalendarScreen {
                 .failure(message: Text(FailureKind.message(for: failure)), retry: { viewModel.navigate(.retry) })
             )
         case .content:
-            // The view coming in is drawn above the one going out, which keeps the layer it had.
+            // One view for each zoom that is mounted: the view coming in lies above the one going out, and each keeps
+            // its place in the hierarchy, and its scroll, from the moment it is mounted until it is removed.
             ZStack {
-                switch displayedZoom {
-                case .day:
-                    CalendarDayView(
-                        state: viewModel.state,
-                        viewModel: viewModel,
-                        todayRequests: todayRequests,
-                        paper: paperScroll
-                    )
-                    // Measured in its own copy of the zoom space, beneath the transition: a view moving in or out
-                    // reports where it rests, not where the change has carried it.
-                    .coordinateSpace(.named(CalendarZoomTransition.space))
-                    .transition(zoomChanges.transition(for: .day))
-                    .zIndex(zoomLayer)
-                case .month:
-                    CalendarMonthView(state: viewModel.state, viewModel: viewModel, paper: paperScroll)
+                ForEach(zoomLayers, id: \.zoom.stageKey) { layer in
+                    parkable(layer)
+                        // Measured in its own copy of the zoom space, beneath the look of the change: a view moving
+                        // in or out reports where it rests, not where the change has carried it.
                         .coordinateSpace(.named(CalendarZoomTransition.space))
-                        .transition(zoomChanges.transition(for: .month))
-                        .zIndex(zoomLayer)
-                case .year:
-                    CalendarYearView(state: viewModel.state, viewModel: viewModel, paper: paperScroll)
-                        .coordinateSpace(.named(CalendarZoomTransition.space))
-                        .transition(zoomChanges.transition(for: .year))
-                        .zIndex(zoomLayer)
+                        .modifier(layer.phase == .shown ? layer.hidden.shown : layer.hidden)
+                        .zIndex(Double(layer.order))
+                        .allowsHitTesting(layer.phase == .shown)
+                        .accessibilityHidden(layer.phase != .shown)
+                        .onGeometryChange(for: CGSize.self, of: { $0.size }, action: { _ in
+                            if layer.phase == .pending { revealPending() }
+                        })
                 }
             }
             // A hidden month header tells how tall the real one is, so a first change from a day to a month knows
@@ -132,26 +128,22 @@ private extension CalendarScreen {
             }
             .coordinateSpace(.named(CalendarZoomTransition.space))
             // The diary's paper, its haze moving with the shown view's scroll.
-            .background { PaperBackground(scroll: paperScroll) }
+            .background {
+                PaperBackground(scroll: paperScroll)
+            }
             .onGeometryChange(for: CGSize.self, of: { $0.size }, action: { zoomSpaceSize = $0 })
+            .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .global).minY }, action: { topBarsHeight = $0 })
+            .environment(\.calendarTopBarsHeight, topBarsHeight)
             .environment(\.calendarZoomMeasures, zoomMeasures)
-            .onAppear { shownZoom = viewModel.state.zoom }
+            .overlay(alignment: .topLeading) { CalendarFrameRateBeacon(isMoved: isBeaconMoved) }
+            .onAppear { stage.start(at: viewModel.state.zoom) }
+            .onAppear { scheduleParking() }
             .onChange(of: viewModel.state.zoom) { old, new in
-                zoomChanges.current = CalendarZoomTransition(
-                    source: old,
-                    target: new,
-                    month: CalendarDates.month(viewModel.state.selectedDay),
-                    monthFrame: zoomMeasures.monthFrames[CalendarDates.month(viewModel.state.selectedDay)],
-                    space: zoomSpaceSize,
-                    stripDay: zoomMeasures.stripDay,
-                    monthDay: zoomMeasures.monthDay?.offsetBy(dx: 0, dy: rowMove) ?? estimatedMonthDay
-                )
-                zoomLayer += 1
-                // Another view starts at its own place, with the haze at the top.
-                withAnimation(CalendarZoomTransition.animation) {
-                    shownZoom = new
-                    paperScroll.offset = 0
-                }
+                beginZoomChange(from: old, to: new)
+            }
+            .onDisappear {
+                warmUp?.cancel()
+                parking?.cancel()
             }
         }
     }
@@ -220,13 +212,129 @@ private extension CalendarScreen {
         return CGRect(x: 0, y: top, width: CalendarMonthCell.digitSize, height: CalendarMonthCell.digitSize)
     }
 
-    var displayedZoom: CalendarZoom { shownZoom ?? viewModel.state.zoom }
+    /// The views to mount: those of the stage, or the one of the zoom on screen before the stage has started.
+    var zoomLayers: [CalendarZoomStage.Layer] {
+        stage.isEmpty ? [.resting(viewModel.state.zoom)] : stage.layers
+    }
+
+    /// The view of a layer, which is not evaluated for a new state while the layer is parked.
+    func parkable(_ layer: CalendarZoomStage.Layer) -> some View {
+        let isParked = layer.phase == .parked
+        layer.visibility.isShown = layer.phase == .shown
+        return CalendarParkGate(isParked: isParked, state: viewModel.state, todayRequests: todayRequests) {
+            zoomView(layer.zoom)
+        }
+        .equatable()
+        .environment(\.calendarLayerVisibility, layer.visibility)
+    }
+
+    @ViewBuilder
+    func zoomView(_ zoom: CalendarZoom) -> some View {
+        switch zoom {
+        case .day:
+            CalendarDayView(
+                state: viewModel.state,
+                viewModel: viewModel,
+                todayRequests: todayRequests,
+                paper: paperScroll
+            )
+        case .month:
+            CalendarMonthView(state: viewModel.state, viewModel: viewModel, paper: paperScroll)
+        case .year:
+            CalendarYearView(state: viewModel.state, viewModel: viewModel, paper: paperScroll)
+        }
+    }
 
     var problem: Binding<Bool> {
         Binding(
             get: { viewModel.state.problem },
             set: { if !$0, viewModel.state.problem { viewModel.edit(.dismissProblem) } }
         )
+    }
+}
+
+// MARK: - Change of zoom
+private extension CalendarScreen {
+
+    /// A change whose view is mounted and waits to be laid out.
+    struct PendingReveal {
+
+        let zoom: CalendarZoom
+        let change: CalendarZoomTransition
+    }
+
+    /// Mounts the view of `new` hidden, so it is laid out while the one on screen still stands, and reveals it in the
+    /// animation of the change once it has been (at once when it was still mounted).
+    func beginZoomChange(from old: CalendarZoom, to new: CalendarZoom) {
+        guard !stage.isEmpty else {
+            stage.start(at: new)
+            return
+        }
+        let day = viewModel.state.selectedDay
+        let change = CalendarZoomTransition(
+            source: old,
+            target: new,
+            month: CalendarDates.month(day),
+            monthFrame: zoomMeasures.monthFrames[CalendarDates.month(day)],
+            space: zoomSpaceSize,
+            stripDay: zoomMeasures.stripDay,
+            monthDay: zoomMeasures.monthDay?.offsetBy(dx: 0, dy: rowMove) ?? estimatedMonthDay
+        )
+        warmUp?.cancel()
+        parking?.cancel()
+        pending = nil
+        switch stage.mount(new, hidden: change.effect(for: new)) {
+        case .ready:
+            reveal(new, in: change)
+        case .needsLook:
+            // The look it comes in with is set in this pass; the animation starts in the next one.
+            warmUp = Task {
+                await Task.yield()
+                guard !Task.isCancelled else { return }
+                reveal(new, in: change)
+            }
+        case .needsWarmUp:
+            pending = PendingReveal(zoom: new, change: change)
+            warmUp = Task {
+                try? await Task.sleep(for: CalendarZoomTransition.warmUp)
+                guard !Task.isCancelled else { return }
+                revealPending()
+            }
+        }
+    }
+
+    /// Mounts the views of the zooms that are not mounted, one after another and unseen, once the calendar has been
+    /// still for a moment, so a change brings in a view that is already laid out.
+    func scheduleParking() {
+        parking?.cancel()
+        parking = Task {
+            for zoom in stage.unmounted {
+                try? await Task.sleep(for: .milliseconds(450))
+                guard !Task.isCancelled else { return }
+                stage.park(zoom)
+            }
+        }
+    }
+
+    func revealPending() {
+        guard let reveal = pending else { return }
+        pending = nil
+        warmUp?.cancel()
+        self.reveal(reveal.zoom, in: reveal.change)
+    }
+
+    /// Shows the view of `zoom` and sends the others out, in the animation of the change; another view starts at its
+    /// own place, with the haze at the top.
+    func reveal(_ zoom: CalendarZoom, in change: CalendarZoomTransition) {
+        let generation = stage.generation + 1
+        withAnimation(CalendarZoomTransition.animation) {
+            isBeaconMoved.toggle()
+            stage.reveal(zoom) { change.effect(for: $0) }
+            paperScroll.offset = 0
+        } completion: {
+            stage.finish(generation)
+            scheduleParking()
+        }
     }
 }
 

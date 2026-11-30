@@ -43,6 +43,9 @@ let project = Project(
                 "NSCameraUsageDescription": "Alldots reads the barcodes and QR codes that stop your wake-up alarm, and scans documents into your Inbox.",
                 "NSMicrophoneUsageDescription": "Alldots records meetings and voice notes so that Semp can transcribe them.",
                 "UIApplicationSceneManifest": ["UIApplicationSupportsMultipleScenes": true],
+                // Without this an iPhone with a ProMotion display runs the app's own animations at 60 Hz, while the
+                // system's apps run theirs at up to 120 Hz; macOS ignores it.
+                "CADisableMinimumFrameDurationOnPhone": true,
                 // The background tasks that send the Inbox captures waiting in the device's outbox
                 // (`CaptureBackgroundTasks`, iOS only): a processing task that needs the network and an app refresh.
                 "BGTaskSchedulerPermittedIdentifiers": [

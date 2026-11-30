@@ -2,10 +2,10 @@ import CoreKit
 import SwiftUI
 
 /// How the calendar moves between a year, a month and a day, as the system Calendar does. Between a year and a
-/// month the view zooms on the place of the month in the year's grid: the month shrinks into its small month and
-/// the year opens out of it, or the other way round. Between a month and a day both views move by the distance
-/// between the selected day in the month's grid and in the day's week strip, so the week's row slides between the
-/// two places; the month's other rows and the whole day fade, while the week's row stays.
+/// month the view zooms on the place of the month in the year's grid: the month shrinks into its small month while
+/// the year opens out of it, or the other way round. Between a month and a day both views move by
+/// the distance between the selected day in the month's grid and in the day's week strip, so the week's row slides
+/// between the two places; the month's other rows and the whole day fade, while the week's row stays.
 struct CalendarZoomTransition: Equatable {
 
     // MARK: - Properties
@@ -24,6 +24,10 @@ struct CalendarZoomTransition: Equatable {
     // MARK: - Methods
     /// The animation of a change of zoom.
     static let animation = Animation.smooth(duration: 0.42)
+
+    /// How long a view that comes in may be laid out, hidden, before the animation starts at any rate: it starts as
+    /// soon as the view has been laid out, and this only keeps a view that never reports its layout from waiting.
+    static let warmUp = Duration.milliseconds(80)
 
     /// The named space the zoom measures in.
     static let space = "calendar.zoom.space"

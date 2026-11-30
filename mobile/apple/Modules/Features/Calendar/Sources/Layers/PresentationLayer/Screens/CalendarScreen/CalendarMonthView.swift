@@ -17,6 +17,8 @@ struct CalendarMonthView: View {
     /// Where a change of zoom finds the places it moves between.
     @Environment(\.calendarZoomMeasures)
     private var zoomMeasures
+    @Environment(\.calendarLayerVisibility)
+    private var visibility
 
     // MARK: - State
     /// The first day of the month at the top of the scroll.
@@ -66,7 +68,11 @@ struct CalendarMonthView: View {
             .onChange(of: selectedMonth) { _, month in
                 guard month != topMonth else { return }
                 if abs(offset(of: month)) > Self.monthsAround - 4 { anchor = month }
-                withAnimation(.smooth(duration: 0.35)) { topMonth = month }
+                if visibility.isShown {
+                    withAnimation(.smooth(duration: 0.35)) { topMonth = month }
+                } else {
+                    topMonth = month
+                }
             }
         }
         .accessibilityElement(children: .contain)
@@ -109,7 +115,21 @@ private extension CalendarMonthView {
     func section(_ month: String, rowHeight: CGFloat, items: [String: [CalendarItem]]) -> some View {
         let weeks = CalendarDates.weeks(ofMonth: month)
         let isCurrent = month == CalendarDates.firstOfMonth(state.today)
-        return VStack(spacing: 0) {
+        // The height is known from the number of weeks, so the lazy stack sizes the month without laying out its
+        // days; they are laid out once the month is near the screen.
+        return Color.clear.frame(height: Self.labelHeight + CGFloat(weeks.count) * rowHeight).overlay(alignment: .top) {
+            monthContent(month, weeks: weeks, isCurrent: isCurrent, rowHeight: rowHeight, items: items)
+        }
+    }
+
+    func monthContent(
+        _ month: String,
+        weeks: [[String?]],
+        isCurrent: Bool,
+        rowHeight: CGFloat,
+        items: [String: [CalendarItem]]
+    ) -> some View {
+        VStack(spacing: 0) {
             HStack(spacing: 0) {
                 ForEach(0..<7, id: \.self) { column in
                     Text(CalendarDates.monthShortName(month))

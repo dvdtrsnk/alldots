@@ -15,6 +15,9 @@ struct CalendarPager<Page: View>: View {
     let onTurn: (_ steps: Int) -> Void
     @ViewBuilder let page: (String) -> Page
 
+    @Environment(\.calendarLayerVisibility)
+    private var visibility
+
     // MARK: - State
     /// The key the pages are laid out around; moved when the pager nears either end.
     @State private var anchor: String?
@@ -96,7 +99,11 @@ struct CalendarPager<Page: View>: View {
             turnedTo = nil
             isUndecidedDrag = false
             recenterIfNeeded(on: new)
-            withAnimation(Self.slide) { position.scrollTo(id: new) }
+            if visibility.isShown {
+                withAnimation(Self.slide) { position.scrollTo(id: new) }
+            } else {
+                position.scrollTo(id: new)
+            }
         }
     }
 }
