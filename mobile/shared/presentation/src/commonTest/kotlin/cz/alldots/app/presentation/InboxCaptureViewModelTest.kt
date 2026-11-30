@@ -336,4 +336,20 @@ class InboxCaptureViewModelTest : MainDispatcherTest() {
             assertTrue(items.edits.isEmpty())
             vm.close()
         }
+
+    @Test fun `a change that answers after the ViewModel closed shows nothing and announces nothing`() =
+        runTest(dispatcher) {
+            val gate = CompletableDeferred<RepositoryResult<Unit>>()
+            items.onWrite = { gate.await() }
+            val vm = viewModel()
+            val seen = effects(vm)
+            vm.onAction(InboxCaptureAction.DeleteItem("i1"))
+            runCurrent()
+            vm.close()
+            gate.complete(RepositoryResult.Content(Unit))
+            runCurrent()
+            assertEquals(setOf("i1"), vm.state.value.changing)
+            assertNull(vm.state.value.changeFailure)
+            assertTrue(seen.isEmpty())
+        }
 }

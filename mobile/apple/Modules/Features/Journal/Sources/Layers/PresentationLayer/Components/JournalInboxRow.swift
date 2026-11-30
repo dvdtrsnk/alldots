@@ -1,6 +1,5 @@
 import CoreKit
 import DesignSystem
-import PDFKit
 import SwiftUI
 
 /// An Inbox item captured on the selected day: when, and under it its type, then its text, its attachments by name
