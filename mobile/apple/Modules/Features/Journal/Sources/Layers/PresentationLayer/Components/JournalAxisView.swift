@@ -12,8 +12,7 @@ import SwiftUI
 /// row. The rows keep their identity whatever is selected. A scroll that comes to rest near the edge of the windows
 /// asks for windows around the day it reached (`onMove`); the cells change only then, at rest.
 ///
-/// The axis draws no background of its own: the screen lays it on glass. A divider ends it under the last row, and
-/// another lies under the row of the selected level, so a selected month or year is set off from the rows below.
+/// The axis draws no background of its own: the screen lays it on glass. A divider ends it under the last row.
 struct JournalAxisView: View {
 
     // MARK: - Dependencies
@@ -46,9 +45,6 @@ struct JournalAxisView: View {
                 .accessibilityAdjustableAction { direction in adjust(row: row, direction: direction) }
                 .padding(.vertical, Self.rowSpacing / 2)
                 .padding(.bottom, dividerGap(under: row.kind))
-                .overlay(alignment: .bottom) {
-                    if row.kind == selectionKind { JournalDivider() }
-                }
                 .padding(.top, top(of: row.kind))
             }
         }
@@ -75,15 +71,14 @@ struct JournalAxisView: View {
         rows.prefix { $0.kind != kind }.reduce(0) { $0 + height(of: $1.kind) }
     }
 
-    /// The height a row takes on the axis, with the room above a divider under it.
+    /// The height a row takes on the axis, with the room above the divider under the last row.
     private func height(of kind: JournalPeriodKind) -> CGFloat {
         kind.height + Self.rowSpacing + dividerGap(under: kind)
     }
 
-    /// The room between a row and the divider under it, as between the calendar's week strip and its divider: under
-    /// the selected row and under the last row, where the axis ends.
+    /// The room between the last row and the divider under it, as between the calendar's week strip and its divider.
     private func dividerGap(under kind: JournalPeriodKind) -> CGFloat {
-        kind == selectionKind || kind == rows.last?.kind ? Self.dividerGap : 0
+        kind == rows.last?.kind ? Self.dividerGap : 0
     }
 
     /// The first day of the windows, which changes only when the windows move.
