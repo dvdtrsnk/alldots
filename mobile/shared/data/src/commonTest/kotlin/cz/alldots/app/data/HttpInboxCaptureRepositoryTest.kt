@@ -7,6 +7,7 @@ import cz.alldots.app.domain.CalendarDay
 import cz.alldots.app.domain.InboxCapture
 import cz.alldots.app.domain.InboxCaptureFile
 import cz.alldots.app.domain.InboxCaptureSource
+import cz.alldots.app.domain.InboxItemEdit
 import cz.alldots.app.domain.InboxType
 import cz.alldots.app.domain.RepositoryResult
 import io.ktor.client.engine.mock.MockEngine
@@ -113,6 +114,53 @@ class HttpInboxCaptureRepositoryTest {
         val attachment = sentJson(1).getValue("attachments").jsonArray.single().jsonObject
         assertEquals(CAPTURE_BLOB, attachment.getValue("blobId").jsonPrimitive.content)
         assertEquals("photoLibrary", attachment.getValue("source").jsonPrimitive.content)
+    }
+
+    @Test
+    fun aChangeOfACapturedItemSendsOnlyWhatChanged() = runTest {
+        val edit = InboxItemEdit(text = "New", day = CAPTURE_DAY, time = "09:30", typeId = "t2")
+
+        assertIs<RepositoryResult.Content<Unit>>(repository().edit("i1", edit))
+
+        val request = requests.single()
+        assertEquals(HttpMethod.Patch, request.method)
+        assertEquals("/api/inbox/items/i1", request.url.encodedPath)
+        val body = sentJson(0)
+        assertEquals(setOf("text", "date", "time", "typeId"), body.keys)
+        assertEquals("New", body.getValue("text").jsonPrimitive.content)
+        assertEquals("2026-11-16", body.getValue("date").jsonPrimitive.content)
+        assertEquals("09:30", body.getValue("time").jsonPrimitive.content)
+        assertEquals("t2", body.getValue("typeId").jsonPrimitive.content)
+    }
+
+    @Test
+    fun aFileForACapturedItemIsUploadedFirstAndAnAttachmentIsRemovedById() = runTest {
+        val file = InboxCaptureFile("scan.pdf", "application/pdf", byteArrayOf(1), InboxCaptureSource.CAMERA)
+
+        assertIs<RepositoryResult.Content<Unit>>(repository().edit("i1", InboxItemEdit(file = file)))
+        val removal = InboxItemEdit(removeAttachmentIds = listOf("a1"))
+        assertIs<RepositoryResult.Content<Unit>>(repository().edit("i1", removal))
+
+        assertEquals(
+            listOf("/api/blobs", "/api/inbox/items/i1", "/api/inbox/items/i1"),
+            requests.map { it.url.encodedPath },
+        )
+        val attachment = sentJson(1).getValue("addAttachments").jsonArray.single().jsonObject
+        assertEquals(CAPTURE_BLOB, attachment.getValue("blobId").jsonPrimitive.content)
+        assertEquals("camera", attachment.getValue("source").jsonPrimitive.content)
+        assertEquals(setOf("addAttachments"), sentJson(1).keys)
+        assertEquals("a1", sentJson(2).getValue("removeAttachmentIds").jsonArray.single().jsonPrimitive.content)
+        assertEquals(setOf("removeAttachmentIds"), sentJson(2).keys)
+    }
+
+    @Test
+    fun aCapturedItemIsDeletedAndARefusalIsAFailure() = runTest {
+        assertIs<RepositoryResult.Content<Unit>>(repository().delete("i1"))
+        assertEquals(HttpMethod.Delete, requests.single().method)
+        assertEquals("/api/inbox/items/i1", requests.single().url.encodedPath)
+
+        handler = { json("""{"error":"not found"}""", HttpStatusCode.NotFound) }
+        assertIs<RepositoryResult.Failure>(repository().delete("gone"))
     }
 
     @Test

@@ -31,6 +31,40 @@ final class JournalCaptureViewModelTests: XCTestCase {
     }
 
     @MainActor
+    func testEveryChangeOfACapturedItemIsForwardedToTheModel() {
+        let model = ScriptedInboxCaptureScreenModel(state: InboxCaptureState())
+        let viewModel = JournalCaptureViewModel(model: model, onCaptured: {})
+        let file = CaptureFile(filename: "a.png", mimeType: "image/png", base64: "YWJj")
+        viewModel.editText(of: "i1", to: "New")
+        viewModel.changeType(of: "i1", to: "t2")
+        viewModel.changeTime(of: "i1", to: "09:30")
+        viewModel.attach(file, source: .files, to: "i1")
+        viewModel.removeAttachment("a1", from: "i1")
+        viewModel.delete("i2")
+        XCTAssertEqual(model.actions, [
+            .editText(itemId: "i1", text: "New"),
+            .changeType(itemId: "i1", typeId: "t2"),
+            .changeTime(itemId: "i1", time: "09:30"),
+            .attachToItem(itemId: "i1", filename: "a.png", mimeType: "image/png", base64: "YWJj", source: .files),
+            .removeItemAttachment(itemId: "i1", attachmentId: "a1"),
+            .deleteItem(itemId: "i2")
+        ])
+    }
+
+    @MainActor
+    func testEveryChangeThatWentThroughIsCountedAndIsNoCapture() async throws {
+        let model = ScriptedInboxCaptureScreenModel(state: InboxCaptureState())
+        var reported = 0
+        let viewModel = JournalCaptureViewModel(model: model, onCaptured: { reported += 1 })
+        let observer = Task { await viewModel.observe() }
+        defer { observer.cancel() }
+        model.emit(.changed)
+        try await eventually { viewModel.changed == 1 }
+        XCTAssertEqual(viewModel.captured, 0)
+        XCTAssertEqual(reported, 0, "A change schedules no sending of captures")
+    }
+
+    @MainActor
     func testAScanIsAttachedAsOnePdfOfEveryPageFromTheCamera() throws {
         let model = ScriptedInboxCaptureScreenModel(state: InboxCaptureState())
         let viewModel = JournalCaptureViewModel(model: model, onCaptured: {})

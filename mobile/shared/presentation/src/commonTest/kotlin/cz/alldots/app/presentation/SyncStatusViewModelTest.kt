@@ -5,6 +5,7 @@ import cz.alldots.app.domain.OfflineStatus
 import cz.alldots.app.domain.OfflineStatusSource
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -33,12 +34,48 @@ class SyncStatusViewModelTest : MainDispatcherTest() {
         assertEquals(SyncStatusState(offline = false, waiting = 0, failed = 0), vm.state.value)
 
         source.status.value = OfflineStatus(offline = true, waiting = 3, failed = 0)
-        runCurrent()
+        advanceTimeBy(1_001)
         assertEquals(SyncStatusState(offline = true, waiting = 3, failed = 0), vm.state.value)
 
         source.status.value = OfflineStatus(offline = false, waiting = 0, failed = 2)
         runCurrent()
         assertEquals(SyncStatusState(offline = false, waiting = 0, failed = 2), vm.state.value)
+        vm.close()
+    }
+
+    @Test fun `a connection lost for less than a second never shows offline`() = runTest(dispatcher) {
+        val vm = SyncStatusViewModel(source)
+        runCurrent()
+        source.status.value = OfflineStatus(offline = true, waiting = 1, failed = 0)
+        advanceTimeBy(900)
+        assertEquals(SyncStatusState(offline = false, waiting = 1, failed = 0), vm.state.value)
+        source.status.value = OfflineStatus(offline = false, waiting = 0, failed = 0)
+        advanceTimeBy(2_000)
+        assertEquals(SyncStatusState(offline = false, waiting = 0, failed = 0), vm.state.value)
+        vm.close()
+    }
+
+    @Test fun `a queue that changes while offline does not hold the offline state back`() = runTest(dispatcher) {
+        val vm = SyncStatusViewModel(source)
+        runCurrent()
+        source.status.value = OfflineStatus(offline = true, waiting = 1, failed = 0)
+        advanceTimeBy(600)
+        source.status.value = OfflineStatus(offline = true, waiting = 2, failed = 0)
+        advanceTimeBy(401)
+        assertEquals(SyncStatusState(offline = true, waiting = 2, failed = 0), vm.state.value)
+        source.status.value = OfflineStatus(offline = false, waiting = 2, failed = 0)
+        runCurrent()
+        assertEquals(SyncStatusState(offline = false, waiting = 2, failed = 0), vm.state.value)
+        vm.close()
+    }
+
+    @Test fun `a window that opens offline says so only after a second`() = runTest(dispatcher) {
+        source.status.value = OfflineStatus(offline = true, waiting = 2, failed = 0)
+        val vm = SyncStatusViewModel(source)
+        runCurrent()
+        assertEquals(SyncStatusState(offline = false, waiting = 2, failed = 0), vm.state.value)
+        advanceTimeBy(1_001)
+        assertEquals(SyncStatusState(offline = true, waiting = 2, failed = 0), vm.state.value)
         vm.close()
     }
 

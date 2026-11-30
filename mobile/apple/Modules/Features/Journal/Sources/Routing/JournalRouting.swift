@@ -12,6 +12,10 @@ public protocol JournalRouting: AnyObject {
     /// Opens the Inbox, where the day's captured items are processed.
     func showInbox()
 
+    /// Opens the item `itemId` of the database `databaseKey`, which the processing of an Inbox item made, the way the
+    /// app opens items of that database.
+    func showItem(itemId: String, databaseKey: String?)
+
     // MARK: - Subpage
     /// Opens a subpage of the diary on its own screen; `title` is the caption of the link that was tapped.
     func showPage(itemId: String, title: String)
@@ -25,6 +29,8 @@ final class PreviewJournalRouter: JournalRouting {
     func showEvent(id: String) {}
 
     func showInbox() {}
+
+    func showItem(itemId: String, databaseKey: String?) {}
 
     func showPage(itemId: String, title: String) {}
 }

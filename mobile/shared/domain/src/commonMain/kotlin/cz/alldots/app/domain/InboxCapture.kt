@@ -34,3 +34,28 @@ interface InboxCaptureRepository {
      */
     suspend fun capture(capture: InboxCapture): RepositoryResult<Unit>
 }
+
+/**
+ * What the person changed on an Inbox item already captured; a `null` field stays as it is. [text] is the whole new
+ * text, [day] and [time] (`HH:mm`) when it was captured, [typeId] its type, [file] a file to attach and
+ * [removeAttachmentIds] the ids of its attachments to take away.
+ */
+class InboxItemEdit(
+    val text: String? = null,
+    val day: CalendarDay? = null,
+    val time: String? = null,
+    val typeId: String? = null,
+    val file: InboxCaptureFile? = null,
+    val removeAttachmentIds: List<String> = emptyList(),
+)
+
+/**
+ * Changes and deletions of Inbox items already on the server. The server reverses what an earlier processing of the
+ * item created and processes it again after a change; a deletion takes what the processing created with it.
+ */
+interface InboxItemRepository {
+    /** Writes [edit] on the item [itemId]; a file is uploaded first. */
+    suspend fun edit(itemId: String, edit: InboxItemEdit): RepositoryResult<Unit>
+
+    suspend fun delete(itemId: String): RepositoryResult<Unit>
+}

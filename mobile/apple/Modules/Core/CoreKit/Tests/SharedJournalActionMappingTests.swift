@@ -44,6 +44,10 @@ final class SharedJournalActionMappingTests: XCTestCase {
             SharedJournalScreenModel.action(.openEvent(id: "e")) as? SharedSDK.JournalActionOpenEvent
         )
         XCTAssertEqual(event.id, "e")
+        let target = try XCTUnwrap(
+            SharedJournalScreenModel.action(.openInboxTarget(entryId: "i1")) as? SharedSDK.JournalActionOpenInboxTarget
+        )
+        XCTAssertEqual(target.entryId, "i1")
         let around = try XCTUnwrap(
             SharedJournalScreenModel.action(.showAxisAround(day: "2029-03-10"))
                 as? SharedSDK.JournalActionShowAxisAround
@@ -59,6 +63,10 @@ final class SharedJournalActionMappingTests: XCTestCase {
             .openEvent(id: "e")
         )
         XCTAssertEqual(SharedJournalScreenModel.effect(SharedSDK.JournalEffectOpenInbox.shared), .openInbox)
+        XCTAssertEqual(
+            SharedJournalScreenModel.effect(SharedSDK.JournalEffectOpenItem(itemId: "t1", databaseKey: nil)),
+            .openItem(itemId: "t1", databaseKey: nil)
+        )
     }
 
     // MARK: - Values

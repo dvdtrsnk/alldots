@@ -2,6 +2,7 @@ package cz.alldots.app.presentation
 
 import cz.alldots.app.domain.InboxAttachmentFiles
 import cz.alldots.app.domain.InboxCaptureRepository
+import cz.alldots.app.domain.InboxItemRepository
 import cz.alldots.app.domain.JournalRepository
 import cz.alldots.app.domain.LoadJournalPeriod
 import cz.alldots.app.domain.OpenInboxAttachment
@@ -19,6 +20,7 @@ import kotlin.native.HiddenFromObjC
 class JournalViewModelFactory(
     private val repository: JournalRepository,
     private val captures: InboxCaptureRepository,
+    private val items: InboxItemRepository,
     private val attachments: InboxAttachmentFiles,
     private val changes: Flow<Unit> = emptyFlow(),
 ) {
@@ -26,6 +28,6 @@ class JournalViewModelFactory(
     fun journalViewModel(initialDay: String): JournalViewModel =
         JournalViewModel(initialDay, LoadJournalPeriod(repository), OpenInboxAttachment(attachments), changes)
 
-    /** One new ViewModel per call; the caller owns it. The capture row of the diary's Inbox. */
-    fun inboxCaptureViewModel(): InboxCaptureViewModel = InboxCaptureViewModel(captures)
+    /** One new ViewModel per call; the caller owns it. The capture row of the diary's Inbox and its items' changes. */
+    fun inboxCaptureViewModel(): InboxCaptureViewModel = InboxCaptureViewModel(captures, items)
 }

@@ -6,7 +6,8 @@ import PDFKit
 
 /// Thin adapter between the capture row of the diary's Inbox and its shared screen model: republishes the state and
 /// forwards intents. A capture that went through bumps `captured`, so the row clears its text and the diary shows the
-/// day again, and is reported to the app through `onCaptured`.
+/// day again, and is reported to the app through `onCaptured`. It also changes and deletes the items already captured;
+/// each change that went through bumps `changed`, so the diary shows the day again.
 @MainActor
 final class JournalCaptureViewModel: ObservableObject {
 
@@ -19,6 +20,8 @@ final class JournalCaptureViewModel: ObservableObject {
     @Published private(set) var state: InboxCaptureState
     /// How many captures went through; the row and the diary react to each change.
     @Published private(set) var captured = 0
+    /// How many changes of captured items went through.
+    @Published private(set) var changed = 0
 
     // MARK: - Init
     init(model: any InboxCaptureScreenModel, onCaptured: @escaping @MainActor () -> Void) {
@@ -37,6 +40,8 @@ final class JournalCaptureViewModel: ObservableObject {
                 case .captured:
                     self?.captured += 1
                     self?.onCaptured()
+                case .changed:
+                    self?.changed += 1
                 }
             }
         )
@@ -68,6 +73,47 @@ final class JournalCaptureViewModel: ObservableObject {
 
     func submit(text: String, day: String, time: String) {
         model.send(.submit(text: text, day: day, time: time))
+    }
+
+    // MARK: Captured items
+    func editText(of itemId: String, to text: String) {
+        model.send(.editText(itemId: itemId, text: text))
+    }
+
+    func changeType(of itemId: String, to typeId: String) {
+        model.send(.changeType(itemId: itemId, typeId: typeId))
+    }
+
+    func changeTime(of itemId: String, to time: String) {
+        model.send(.changeTime(itemId: itemId, time: time))
+    }
+
+    func attach(_ file: CaptureFile, source: InboxCaptureSource, to itemId: String) {
+        model.send(
+            .attachToItem(
+                itemId: itemId,
+                filename: file.filename,
+                mimeType: file.mimeType,
+                base64: file.base64,
+                source: source
+            )
+        )
+    }
+
+    /// Attaches the scanned `pages` as one PDF to the item `itemId`; false when the PDF could not be made.
+    func attachScan(_ pages: [PDFPage], scannedAt date: Date, to itemId: String) -> Bool {
+        guard let scan = ScanDocument.file(pages: pages, scannedAt: date) else { return false }
+        let file = CaptureFile(filename: scan.filename, mimeType: scan.mimeType, base64: scan.base64)
+        attach(file, source: .camera, to: itemId)
+        return true
+    }
+
+    func removeAttachment(_ attachmentId: String, from itemId: String) {
+        model.send(.removeItemAttachment(itemId: itemId, attachmentId: attachmentId))
+    }
+
+    func delete(_ itemId: String) {
+        model.send(.deleteItem(itemId: itemId))
     }
 
     func dismissFailure() {

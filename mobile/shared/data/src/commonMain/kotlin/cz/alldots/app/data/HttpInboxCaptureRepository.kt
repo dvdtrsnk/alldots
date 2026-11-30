@@ -5,11 +5,14 @@ import cz.alldots.app.domain.InboxCapture
 import cz.alldots.app.domain.InboxCaptureFile
 import cz.alldots.app.domain.InboxCaptureRepository
 import cz.alldots.app.domain.InboxCaptureSource
+import cz.alldots.app.domain.InboxItemEdit
+import cz.alldots.app.domain.InboxItemRepository
 import cz.alldots.app.domain.InboxType
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.map
 import cz.alldots.app.domain.then
 import io.ktor.http.HttpMethod
+import io.ktor.http.encodeURLPathPart
 import kotlinx.serialization.Serializable
 
 /** The route that uploads the file of a capture on its own; its answer names the blob the capture attaches. */
@@ -24,8 +27,12 @@ internal const val INBOX_ITEMS_PATH = "/api/inbox/items"
  * then attaches. With an offline layer the capture is added to its outbox ([CaptureOutbox]), which sends it in the
  * background: the capture succeeds once it is written on the device. Without one (no data directory) it is sent at
  * once, and a capture whose upload fails is not sent.
+ *
+ * An item already on the server is changed with `PATCH /api/inbox/items/:id` and deleted with
+ * `DELETE /api/inbox/items/:id`, at once and never queued: a file to attach is uploaded first, and a change whose upload
+ * fails is not sent.
  */
-class HttpInboxCaptureRepository(private val api: AuthenticatedApi) : InboxCaptureRepository {
+class HttpInboxCaptureRepository(private val api: AuthenticatedApi) : InboxCaptureRepository, InboxItemRepository {
 
     override suspend fun types(): RepositoryResult<List<InboxType>> =
         api.send(HttpMethod.Get, TYPES_PATH).decode<InboxTypesDto>().map { list ->
@@ -40,6 +47,33 @@ class HttpInboxCaptureRepository(private val api: AuthenticatedApi) : InboxCaptu
             session == null -> RepositoryResult.Failure(FailureKind.UNAUTHORIZED)
             else -> outbox.add(session, capture)
         }
+    }
+
+    override suspend fun edit(itemId: String, edit: InboxItemEdit): RepositoryResult<Unit> {
+        val file = edit.file ?: return sendEdit(itemId, edit, emptyList())
+        return upload(file).then { blobId ->
+            sendEdit(itemId, edit, listOf(InboxCaptureAttachmentDto(blobId, file.source.wire())))
+        }
+    }
+
+    override suspend fun delete(itemId: String): RepositoryResult<Unit> =
+        api.send(HttpMethod.Delete, inboxItemPath(itemId)).ignoreBody()
+
+    private suspend fun sendEdit(
+        itemId: String,
+        edit: InboxItemEdit,
+        attachments: List<InboxCaptureAttachmentDto>,
+    ): RepositoryResult<Unit> {
+        val body = InboxItemEditRequestDto(
+            text = edit.text,
+            date = edit.day?.toString(),
+            time = edit.time,
+            typeId = edit.typeId,
+            addAttachments = attachments.ifEmpty { null },
+            removeAttachmentIds = edit.removeAttachmentIds.ifEmpty { null },
+        )
+        val json = ApiJson.encodeToString(InboxItemEditRequestDto.serializer(), body)
+        return api.send(HttpMethod.Patch, inboxItemPath(itemId), body = json).ignoreBody()
     }
 
     private suspend fun sendNow(capture: InboxCapture): RepositoryResult<Unit> {
@@ -66,6 +100,20 @@ class HttpInboxCaptureRepository(private val api: AuthenticatedApi) : InboxCaptu
         const val TYPES_PATH = "/api/inbox-types"
     }
 }
+
+/** The route of the Inbox item [itemId]. */
+internal fun inboxItemPath(itemId: String): String = "$INBOX_ITEMS_PATH/${itemId.encodeURLPathPart()}"
+
+/** The body of `PATCH /api/inbox/items/:id`; an absent field stays as it is. */
+@Serializable
+internal data class InboxItemEditRequestDto(
+    val text: String? = null,
+    val date: String? = null,
+    val time: String? = null,
+    val typeId: String? = null,
+    val addAttachments: List<InboxCaptureAttachmentDto>? = null,
+    val removeAttachmentIds: List<String>? = null,
+)
 
 /** The body of `POST /api/inbox/items` for a typed capture of [text] on [date] (`YYYY-MM-DD`) at [time] (`HH:mm`). */
 internal fun inboxCaptureBody(

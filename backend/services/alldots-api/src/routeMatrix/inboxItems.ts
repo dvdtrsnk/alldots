@@ -11,6 +11,22 @@ export const INBOX_ITEMS_ROUTES: RouteMatrixEntry[] = [
     tenancy: "tenant",
   },
   {
+    name: "edit inbox item",
+    method: "PATCH",
+    path: `/api/inbox/items/${EXAMPLE_ID}`,
+    surface: "api",
+    public: false,
+    tenancy: "tenant",
+  },
+  {
+    name: "delete inbox item",
+    method: "DELETE",
+    path: `/api/inbox/items/${EXAMPLE_ID}`,
+    surface: "api",
+    public: false,
+    tenancy: "tenant",
+  },
+  {
     name: "capture inbox item",
     method: "POST",
     path: "/api/inbox/items",

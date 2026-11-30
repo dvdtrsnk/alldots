@@ -1,4 +1,5 @@
 import type { Pool, PoolClient } from "pg";
+import { z } from "zod";
 import { CORE_TASK_NAMES, enqueueJob } from "@alldots/queue";
 import * as databasesStore from "../chokePoint/databasesStore.js";
 import * as propertiesStore from "../chokePoint/propertiesStore.js";
@@ -16,6 +17,7 @@ import { JOURNAL_MODULE_ID, PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.j
 import { indexItem } from "../search/itemSearchIndexer.js";
 import type { DatabaseRow, ItemRow } from "../types.js";
 import { listInboxAttachments, type InboxAttachmentSource } from "./inboxAttachmentsStore.js";
+import { confirmationResultSchema } from "./proposalActions.js";
 import { parseStoredProposalEnvelope, selectActiveSteps, type ProposalEntityKind } from "./inboxTickAction.js";
 
 /** Declared into the seed's `ComputedKeyRegistry` so a colliding regular property key on Journal is refused. */
@@ -91,7 +93,26 @@ export interface JournalInboxItemSummary {
   processing: string | null;
   /** Null for every card state except `proposed`. */
   proposalSummary: JournalInboxProposalSummary | null;
+  /** Null for every card state except `confirmed`. */
+  openTarget: JournalInboxOpenTarget | null;
   attachments: JournalInboxAttachmentSummary[];
+}
+
+/** The item a confirmed card created, or the one it updated or linked: its primary recorded result. */
+export interface JournalInboxOpenTarget {
+  itemId: string;
+  databaseKey: string | null;
+}
+
+/** Null when the card recorded no readable primary result or that item is no longer live. */
+async function openTargetOf(client: PoolClient, card: ItemRow): Promise<JournalInboxOpenTarget | null> {
+  const results = z.array(confirmationResultSchema).safeParse(card.properties.results ?? []);
+  if (!results.success) return null;
+  const primary = results.data.find((result) => result.role === "primary");
+  if (!primary) return null;
+  // getItemsByIds filters soft-deleted items.
+  const [item] = await itemsStore.getItemsByIds(client, [primary.itemId]);
+  return item ? { itemId: item.id, databaseKey: primary.databaseKey } : null;
 }
 
 interface InboxPipelineDatabases {
@@ -338,6 +359,7 @@ async function computeJournalInboxItems(
       status,
       processing: processingOf(card, status),
       proposalSummary: card && status === "proposed" ? await buildProposalSummary(client, databases, card) : null,
+      openTarget: card && status === "confirmed" ? await openTargetOf(client, card) : null,
       attachments: attachmentsByItem.get(item.id) ?? [],
     });
   }

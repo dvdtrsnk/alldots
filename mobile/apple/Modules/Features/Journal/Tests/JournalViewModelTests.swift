@@ -47,6 +47,7 @@ final class JournalViewModelTests: XCTestCase {
         viewModel.goToday()
         viewModel.showAxis(around: "2029-03-10")
         viewModel.openEvent(JournalEvent(id: "e1", title: "Standup"))
+        viewModel.openTarget(of: JournalInboxItem(id: "i2"))
         viewModel.openAttachment(JournalInboxItem(id: "i1"), InboxAttachment(id: "a1"))
         viewModel.closeAttachment()
         XCTAssertEqual(model.actions, [
@@ -55,6 +56,7 @@ final class JournalViewModelTests: XCTestCase {
             .goToday,
             .showAxisAround(day: "2029-03-10"),
             .openEvent(id: "e1"),
+            .openInboxTarget(entryId: "i2"),
             .openAttachment(entryId: "i1", attachmentId: "a1"),
             .closeAttachment
         ])
@@ -99,7 +101,9 @@ final class JournalViewModelTests: XCTestCase {
         try await eventually { router.calls.count == 1 }
         model.emit(.openInbox)
         try await eventually { router.calls.count == 2 }
-        XCTAssertEqual(router.calls, ["event e1", "inbox"])
+        model.emit(.openItem(itemId: "t1", databaseKey: "tasks"))
+        try await eventually { router.calls.count == 3 }
+        XCTAssertEqual(router.calls, ["event e1", "inbox", "item t1 tasks"])
         observer.cancel()
         await fulfillment(of: [ended], timeout: 5)
     }
@@ -157,7 +161,7 @@ final class JournalViewModelTests: XCTestCase {
 final class RouterSpy {
 
     // MARK: - Properties
-    /// What the router was asked, as `event <id>`, `inbox` or `page <id> <title>`.
+    /// What the router was asked, as `event <id>`, `inbox`, `item <id> <database>` or `page <id> <title>`.
     var calls: [String] = []
 }
 
@@ -170,6 +174,10 @@ extension RouterSpy: JournalRouting {
 
     func showInbox() {
         calls.append("inbox")
+    }
+
+    func showItem(itemId: String, databaseKey: String?) {
+        calls.append("item \(itemId) \(databaseKey ?? "-")")
     }
 
     func showPage(itemId: String, title: String) {

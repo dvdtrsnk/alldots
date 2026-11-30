@@ -16,7 +16,7 @@ class JournalRetryTest : MainDispatcherTest() {
     private val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 
     private fun viewModel() =
-        JournalViewModelFactory(repository, UnusedInboxCaptures, FakeAttachmentFiles(), changes)
+        JournalViewModelFactory(repository, UnusedInboxCaptures, UnusedInboxItems, FakeAttachmentFiles(), changes)
             .journalViewModel("2026-10-16")
 
     private fun reads() = repository.periodCalls.count { it.key == "2026-10-16" }

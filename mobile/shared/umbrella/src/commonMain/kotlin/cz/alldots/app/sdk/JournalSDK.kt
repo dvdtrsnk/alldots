@@ -10,9 +10,11 @@ import cz.alldots.app.presentation.JournalViewModelFactory
 
 /** The diary part of [HomeSDK]. Every call creates a new ViewModel that the caller owns. */
 class JournalSDK internal constructor(api: AuthenticatedApi, attachments: FileInboxAttachmentFiles) {
+    private val captures = HttpInboxCaptureRepository(api)
     private val viewModels = JournalViewModelFactory(
         HttpJournalRepository(api),
-        HttpInboxCaptureRepository(api),
+        captures,
+        captures,
         attachments,
         api.changes.events,
     )

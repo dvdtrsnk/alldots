@@ -109,13 +109,18 @@ final class SharedJournalMappingTests: XCTestCase {
     func testStateMapsEventsBirthdaysInboxAndAxis() {
         let inbox = SharedSDK.JournalInboxState(
             id: "i1", time: "08:15", text: "Idea", emoji: "x", status: .proposed,
-            attachments: [SharedSDK.AttachmentState(id: "a1", name: "scan.pdf", mediaType: "application/pdf")]
+            attachments: [SharedSDK.AttachmentState(id: "a1", name: "scan.pdf", mediaType: "application/pdf")],
+            typeId: "t1", targetItemId: "task1", targetDatabaseKey: "tasks"
+        )
+        let unprocessed = SharedSDK.JournalInboxState(
+            id: "i2", time: nil, text: nil, emoji: nil, status: .pending, attachments: [],
+            typeId: nil, targetItemId: nil, targetDatabaseKey: nil
         )
         let state = SharedJournalScreenModel.state(JournalKotlin.state(
             .content,
             events: [JournalKotlin.event(start: 540, end: 570)],
             birthdays: [SharedSDK.JournalBirthdayState(id: "b1", personName: "Jana")],
-            inbox: [inbox],
+            inbox: [inbox, unprocessed],
             axis: [SharedSDK.JournalAxisRowState(kind: .day, cells: [JournalKotlin.cell()])]
         ))
         XCTAssertEqual(state.events.first?.startMinutes, 540)
@@ -124,6 +129,10 @@ final class SharedJournalMappingTests: XCTestCase {
         XCTAssertEqual(state.events.first?.hasTranscript, true)
         XCTAssertEqual(state.birthdays, [JournalBirthday(id: "b1", personName: "Jana")])
         XCTAssertEqual(state.inbox.first?.status, .proposed)
+        XCTAssertEqual(state.inbox.first?.typeId, "t1")
+        XCTAssertEqual(state.inbox.first?.target, JournalInboxTarget(itemId: "task1", databaseKey: "tasks"))
+        XCTAssertNil(state.inbox.last?.typeId)
+        XCTAssertNil(state.inbox.last?.target)
         XCTAssertEqual(
             state.inbox.first?.attachments,
             [InboxAttachment(id: "a1", name: "scan.pdf", mediaType: "application/pdf")]

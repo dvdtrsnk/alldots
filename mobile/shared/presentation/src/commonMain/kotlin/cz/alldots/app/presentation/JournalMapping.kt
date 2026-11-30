@@ -76,6 +76,9 @@ internal fun JournalInboxEntry.toState() = JournalInboxState(
     emoji = typeEmoji,
     status = inboxStatus(processing ?: status),
     attachments = attachments.map { it.toState() },
+    typeId = typeId,
+    targetItemId = target?.itemId,
+    targetDatabaseKey = target?.databaseKey,
 )
 
 private fun inboxStatus(key: String?): JournalInboxStatus = when (key) {

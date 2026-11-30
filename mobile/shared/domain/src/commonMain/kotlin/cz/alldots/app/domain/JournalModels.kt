@@ -15,9 +15,13 @@ data class JournalEvent(
 
 data class JournalBirthday(val id: String, val personName: String)
 
+/** The item a processed Inbox item made, which a tap on the Inbox item opens; [databaseKey] is its database's key. */
+data class JournalInboxTarget(val itemId: String, val databaseKey: String?)
+
 /**
  * One Inbox item captured on a day. [status] and [processing] are the backend's canonical keys; the app writes the
- * words for them. [attachments] are its files in the order the item lists them.
+ * words for them. [attachments] are its files in the order the item lists them. [target] is what its confirmed
+ * processing made, while that still exists.
  */
 data class JournalInboxEntry(
     val id: String,
@@ -27,6 +31,8 @@ data class JournalInboxEntry(
     val status: String?,
     val processing: String?,
     val attachments: List<InboxAttachment>,
+    val typeId: String? = null,
+    val target: JournalInboxTarget? = null,
 )
 
 /** A week's page inside a day or a month: [week] is its ISO number, [itemId] and [markdown] are `null` until written. */

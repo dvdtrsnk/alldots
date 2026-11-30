@@ -23,6 +23,9 @@ sealed interface JournalAction {
     data class OpenEvent(val id: String) : JournalAction
     data object OpenInbox : JournalAction
 
+    /** Opens what the processing of the Inbox entry [entryId] made; an entry without one is ignored. */
+    data class OpenInboxTarget(val entryId: String) : JournalAction
+
     /** Makes the attachment [attachmentId] of the Inbox entry [entryId] ready for [JournalState.attachment]. */
     data class OpenAttachment(val entryId: String, val attachmentId: String) : JournalAction
 
@@ -33,4 +36,7 @@ sealed interface JournalAction {
 sealed interface JournalEffect {
     data class OpenEvent(val id: String) : JournalEffect
     data object OpenInbox : JournalEffect
+
+    /** Opens the item [itemId] of the database [databaseKey]. */
+    data class OpenItem(val itemId: String, val databaseKey: String?) : JournalEffect
 }

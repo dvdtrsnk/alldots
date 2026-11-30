@@ -20,7 +20,7 @@ class JournalDayChangeTest : MainDispatcherTest() {
     }
 
     private fun TestScope.loaded(day: String = "2026-10-16"): JournalViewModel =
-        JournalViewModelFactory(repository, UnusedInboxCaptures, FakeAttachmentFiles(), emptyFlow())
+        JournalViewModelFactory(repository, UnusedInboxCaptures, UnusedInboxItems, FakeAttachmentFiles(), emptyFlow())
             .journalViewModel(day)
             .also { runCurrent() }
 

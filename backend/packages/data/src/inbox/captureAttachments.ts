@@ -21,38 +21,38 @@ function isAttachmentSource(value: unknown): value is InboxAttachmentSource {
   return typeof value === "string" && ATTACHMENT_SOURCES.some((source) => source === value);
 }
 
-function invalidAttachments(message: string): ValidationError {
-  return new ValidationError(message, { field: "attachments" });
+function invalidAttachments(message: string, field: string): ValidationError {
+  return new ValidationError(message, { field });
 }
 
 /**
- * Every refusal, including a non-UUID blob id, is a `ValidationError` on `attachments`. Duplicate blob ids are
- * compared case-insensitively. Existence and type are checked by `requireAttachableBlobs`.
+ * Every refusal, including a non-UUID blob id, is a `ValidationError` on `field`. Duplicate blob ids are compared
+ * case-insensitively. Existence and type are checked by `requireAttachableBlobs`.
  */
-export function parseCaptureAttachments(value: unknown): NewInboxAttachment[] {
+export function parseCaptureAttachments(value: unknown, field = "attachments"): NewInboxAttachment[] {
   if (value === undefined) return [];
-  if (!Array.isArray(value)) throw invalidAttachments("'attachments' must be an array");
+  if (!Array.isArray(value)) throw invalidAttachments(`'${field}' must be an array`, field);
   if (value.length > MAX_CAPTURE_ATTACHMENTS) {
-    throw invalidAttachments(`'attachments' holds at most ${MAX_CAPTURE_ATTACHMENTS} entries`);
+    throw invalidAttachments(`'${field}' holds at most ${MAX_CAPTURE_ATTACHMENTS} entries`, field);
   }
   const seen = new Set<string>();
   return value.map((entry: unknown) => {
     if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
-      throw invalidAttachments("Each attachment must be a JSON object");
+      throw invalidAttachments("Each attachment must be a JSON object", field);
     }
     const record = entry as Record<string, unknown>;
     for (const key of Object.keys(record)) {
-      if (key !== "blobId" && key !== "source") throw invalidAttachments(`Unknown attachment field '${key}'`);
+      if (key !== "blobId" && key !== "source") throw invalidAttachments(`Unknown attachment field '${key}'`, field);
     }
     const { blobId, source } = record;
     if (typeof blobId !== "string" || !UUID_RE.test(blobId)) {
-      throw invalidAttachments("Each attachment needs a 'blobId' that names a blob");
+      throw invalidAttachments("Each attachment needs a 'blobId' that names a blob", field);
     }
     if (!isAttachmentSource(source)) {
-      throw invalidAttachments(`Each attachment needs a 'source' of ${ATTACHMENT_SOURCES.join(", ")}`);
+      throw invalidAttachments(`Each attachment needs a 'source' of ${ATTACHMENT_SOURCES.join(", ")}`, field);
     }
     const normalized = blobId.toLowerCase();
-    if (seen.has(normalized)) throw invalidAttachments("A blob can be attached only once to a capture");
+    if (seen.has(normalized)) throw invalidAttachments("A blob can be attached only once to an Inbox item", field);
     seen.add(normalized);
     return { blobId: normalized, source };
   });
@@ -60,9 +60,13 @@ export function parseCaptureAttachments(value: unknown): NewInboxAttachment[] {
 
 /**
  * Locks the blobs against deletion until the transaction ends. A missing blob and another tenant's blob are the same
- * `ValidationError`.
+ * `ValidationError` on `field`.
  */
-export async function requireAttachableBlobs(client: PoolClient, attachments: NewInboxAttachment[]): Promise<void> {
+export async function requireAttachableBlobs(
+  client: PoolClient,
+  attachments: NewInboxAttachment[],
+  field = "attachments",
+): Promise<void> {
   if (attachments.length === 0) return;
   const blobs = await lockBlobsForReference(
     client,
@@ -71,7 +75,7 @@ export async function requireAttachableBlobs(client: PoolClient, attachments: Ne
   const mimeTypeById = new Map(blobs.map((blob) => [blob.id, blob.mimeType]));
   for (const { blobId } of attachments) {
     const mimeType = mimeTypeById.get(blobId);
-    if (mimeType === undefined) throw invalidAttachments("An attachment names a blob that does not exist");
+    if (mimeType === undefined) throw invalidAttachments("An attachment names a blob that does not exist", field);
     if (!isAllowedInboxAttachmentMime(mimeType)) throw new UnsupportedAttachmentTypeError({ blobId, mimeType });
   }
 }

@@ -76,6 +76,8 @@ const ROUTE_HANDLER_FILES: Record<string, string> = {
   "inbox cards": "packages/data/src/inbox/inboxRouteHandlers.ts",
   "inbox cards count": "packages/data/src/inbox/inboxRouteHandlers.ts",
   "change inbox item type": "packages/data/src/inbox/inboxRouteHandlers.ts",
+  "edit inbox item": "packages/data/src/inbox/inboxRouteHandlers.ts",
+  "delete inbox item": "packages/data/src/inbox/inboxRouteHandlers.ts",
   "capture inbox item": "packages/data/src/inbox/inboxRouteHandlers.ts",
   "item origin": "packages/data/src/inbox/inboxRouteHandlers.ts",
   "badge counts": "packages/data/src/notifications/badgeCountsRoute.ts",

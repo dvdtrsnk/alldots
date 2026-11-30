@@ -21,7 +21,7 @@ class JournalAttachmentTest : MainDispatcherTest() {
     private val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 
     private fun TestScope.loaded(): JournalViewModel =
-        JournalViewModelFactory(repository, UnusedInboxCaptures, attachments, changes)
+        JournalViewModelFactory(repository, UnusedInboxCaptures, UnusedInboxItems, attachments, changes)
             .journalViewModel("2026-10-16")
             .also { runCurrent() }
 

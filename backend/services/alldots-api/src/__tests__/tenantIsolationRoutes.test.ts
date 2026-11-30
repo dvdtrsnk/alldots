@@ -4054,6 +4054,67 @@ const ROUTE_CASES: Record<string, RouteCase> = {
     expect(changed.status).toBe(200);
     expect(await edgeCount(b, own.itemId, own.typeId)).toBe(1);
   },
+  // B's edit of A's item, and B's edit naming A's type or A's blob, change nothing in A; B's own
+  // edit applies.
+  "edit inbox item": async () => {
+    const seed = (tenant: TenantFixture) =>
+      inTenantTransaction(tenant.tenantId, async (client) => ({
+        typeId: await createInboxType(client, "Isolation edit type"),
+        itemId: await createInboxItem(client, "Isolation edit item"),
+      }));
+    const textOf = (tenant: TenantFixture, itemId: string) =>
+      inTenantTransaction(tenant.tenantId, async (client) => {
+        const { rows } = await client.query<{ text: string | null }>(
+          "SELECT properties->>'text' AS text FROM items WHERE id = $1",
+          [itemId],
+        );
+        return rows[0]?.text;
+      });
+    const [own, foreign] = [await seed(b), await seed(a)];
+
+    await leavesAUnchanged(async () => {
+      await expectForeign404(b.member, [foreign.itemId], ([id]) =>
+        PATCH(`/api/inbox/items/${id}`, { text: "Edited by B" }),
+      );
+      const foreignType = await expectForeignLikeRandom(b.member, [foreign.typeId], ([id]) =>
+        PATCH(`/api/inbox/items/${own.itemId}`, { typeId: id }),
+      );
+      expect(foreignType.status).toBe(400);
+      const foreignBlob = await expectForeignLikeRandom(b.member, [a.blobId], ([blobId]) =>
+        PATCH(`/api/inbox/items/${own.itemId}`, { addAttachments: [{ blobId, source: "files" }] }),
+      );
+      expect(foreignBlob.status).toBe(400);
+    });
+    expect(await textOf(a, foreign.itemId)).toBe("Isolation edit item");
+    expect(await textOf(b, own.itemId)).toBe("Isolation edit item");
+
+    const edited = await send(b.member, PATCH(`/api/inbox/items/${own.itemId}`, { text: "Edited by B" }));
+    expect(edited.status, edited.text).toBe(200);
+    expect(await textOf(b, own.itemId)).toBe("Edited by B");
+  },
+  // B's delete of A's item trashes nothing in A; B's own delete trashes B's item.
+  "delete inbox item": async () => {
+    const seed = (tenant: TenantFixture) =>
+      inTenantTransaction(tenant.tenantId, (client) => createInboxItem(client, "Isolation delete item"));
+    const trashed = (tenant: TenantFixture, itemId: string) =>
+      inTenantTransaction(tenant.tenantId, async (client) => {
+        const { rows } = await client.query<{ trashed: boolean }>(
+          "SELECT deleted_at IS NOT NULL AS trashed FROM items WHERE id = $1",
+          [itemId],
+        );
+        return rows[0]?.trashed;
+      });
+    const [own, foreign] = [await seed(b), await seed(a)];
+
+    await leavesAUnchanged(async () => {
+      await expectForeign404(b.member, [foreign], ([id]) => DELETE(`/api/inbox/items/${id}`));
+    });
+    expect(await trashed(a, foreign)).toBe(false);
+
+    const deleted = await send(b.member, DELETE(`/api/inbox/items/${own}`));
+    expect(deleted.status, deleted.text).toBe(204);
+    expect(await trashed(b, own)).toBe(true);
+  },
   // B's capture with A's type writes no item in either tenant; B's capture with its own type
   // succeeds.
   "capture inbox item": async () => {

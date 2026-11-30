@@ -26,7 +26,7 @@ class JournalViewModelTest : MainDispatcherTest() {
     private val attachments = FakeAttachmentFiles()
 
     private fun factory(changes: Flow<Unit> = emptyFlow()) =
-        JournalViewModelFactory(repository, UnusedInboxCaptures, attachments, changes)
+        JournalViewModelFactory(repository, UnusedInboxCaptures, UnusedInboxItems, attachments, changes)
 
     private fun viewModel(day: String = "2026-10-16") = factory().journalViewModel(day)
 
@@ -131,13 +131,13 @@ class JournalViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
-    @Test fun `a month lists its weeks and has no page of its own`() = runTest(dispatcher) {
+    @Test fun `a month shows its own page and lists its weeks`() = runTest(dispatcher) {
         val vm = loaded()
         vm.onAction(JournalAction.Select(JournalPeriodKind.MONTH, "2026-10-20"))
         runCurrent()
         val state = vm.state.value
         assertEquals(JournalSelection(JournalPeriodKind.MONTH, "2026-10-01"), state.selection)
-        assertNull(state.page)
+        assertEquals(JournalPageRef(JournalPeriodKind.MONTH, "2026-10"), state.page?.ref)
         assertEquals(listOf(40, 41), state.weeks.map { it.number })
         assertEquals(JournalPageRef(JournalPeriodKind.WEEK, "2026-W40"), state.weeks.first().page.ref)
         assertEquals(1, reads("2026-10"))
@@ -349,7 +349,7 @@ class JournalViewModelTest : MainDispatcherTest() {
         runCurrent()
         assertEquals(JournalSelection(JournalPeriodKind.MONTH, "2026-09-01"), vm.state.value.before?.shown)
         assertEquals(JournalSelection(JournalPeriodKind.MONTH, "2026-11-01"), vm.state.value.after?.shown)
-        assertNull(vm.state.value.after?.page)
+        assertEquals(JournalPageRef(JournalPeriodKind.MONTH, "2026-11"), vm.state.value.after?.page?.ref)
         vm.onAction(JournalAction.Select(JournalPeriodKind.YEAR, "2026-01-01"))
         runCurrent()
         assertEquals(JournalSelection(JournalPeriodKind.YEAR, "2025-01-01"), vm.state.value.before?.shown)
