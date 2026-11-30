@@ -1171,7 +1171,7 @@ on-demand content and attachment reads and the provider search.
 
 - `PATCH /api/inbox/items/:id` (`editInboxItemWithClient`, `inbox/inboxItemEdit.ts`) and
   `DELETE /api/inbox/items/:id` (`deleteInboxItemWithClient`) lock like a type change: source `FOR NO KEY UPDATE`,
-  type `FOR SHARE NOWAIT`, cards `FOR UPDATE NOWAIT` (busy is 409), all in one transaction.
+  type `FOR SHARE NOWAIT`, cards `FOR NO KEY UPDATE NOWAIT` (busy is 409), all in one transaction.
 - An edit of a processed item means its result no longer stands: a `confirmed` card's confirmation is reversed as
   reopening does, then the values, `journalDay` edge (a new `date` moves it to that day), `type` edge and attachments
   are written, and the source's card, whatever its status, becomes `computing` with the tick queued. Both the day the

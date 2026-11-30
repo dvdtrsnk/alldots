@@ -39,7 +39,7 @@ class InboxCaptureViewModel internal constructor(
             is InboxCaptureAction.Attach -> attach(action)
             InboxCaptureAction.RemoveAttachment -> removeAttachment()
             is InboxCaptureAction.Submit -> submit(action)
-            InboxCaptureAction.DismissFailure -> update { it.copy(failure = null) }
+            InboxCaptureAction.DismissFailure -> update { it.copy(failure = null, changeFailure = null) }
             is InboxCaptureAction.EditText -> editText(action)
             is InboxCaptureAction.ChangeType -> changeType(action)
             is InboxCaptureAction.ChangeTime -> change(action.itemId) {
@@ -66,7 +66,7 @@ class InboxCaptureViewModel internal constructor(
     private fun attachToItem(action: InboxCaptureAction.AttachToItem) {
         val bytes = decode(action.base64)
         if (bytes == null) {
-            update { it.copy(failure = Failed(FailureKind.INVALID_DATA)) }
+            update { it.copy(changeFailure = Failed(FailureKind.INVALID_DATA)) }
             return
         }
         val attached = InboxCaptureFile(action.filename, action.mimeType, bytes, action.source.domain())
@@ -76,7 +76,7 @@ class InboxCaptureViewModel internal constructor(
     /** Writes one change of the item [itemId], unless one of its changes is being written. */
     private fun change(itemId: String, write: suspend (String) -> RepositoryResult<Unit>) {
         if (itemId in state.value.changing) return
-        update { it.copy(changing = it.changing + itemId, failure = null) }
+        update { it.copy(changing = it.changing + itemId, changeFailure = null) }
         viewModelScope.launch {
             val written = answer { write(itemId) }
             ensureActive()
@@ -86,7 +86,7 @@ class InboxCaptureViewModel internal constructor(
                     emit(InboxCaptureEffect.Changed)
                 }
                 is Answer.Rejected -> update {
-                    it.copy(changing = it.changing - itemId, failure = Failed(written.kind))
+                    it.copy(changing = it.changing - itemId, changeFailure = Failed(written.kind))
                 }
             }
         }

@@ -163,6 +163,30 @@ final class SmokeFlowTests: XCTestCase {
         wait(for: [hidden], timeout: 5)
     }
 
+    /// A processed Inbox item of today names what its processing made with underlined text; a tap on it opens that
+    /// item over the Journal. It needs a signed-in session and a processed item today, so it is skipped without them.
+    @MainActor
+    func testTheUnderlinedTextOfAProcessedInboxItemOpensWhatItMade() throws {
+        let app = XCUIApplication()
+        app.launch()
+        let profile = app.descendants(matching: .any)[OverviewIdentifiers.profile].firstMatch
+        try XCTSkipUnless(profile.waitForExistence(timeout: 15), "The app is signed out, so it has no Journal")
+        let journalTab = app.tabBars.firstMatch.buttons.element(boundBy: 2)
+        XCTAssertTrue(journalTab.waitForExistence(timeout: 10), "The tab bar must offer the Journal")
+        journalTab.tap()
+
+        let inbox = app.descendants(matching: .any)[JournalIdentifiers.inboxToggle].firstMatch
+        XCTAssertTrue(inbox.waitForExistence(timeout: 10), "Today must show the heading of its Inbox")
+        inbox.tap()
+        let target = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH %@", JournalIdentifiers.inboxTargetPrefix))
+            .firstMatch
+        try XCTSkipUnless(target.waitForExistence(timeout: 5), "Today has no processed Inbox item")
+        target.tap()
+        let covered = expectation(for: NSPredicate(format: "isHittable == false"), evaluatedWith: inbox)
+        wait(for: [covered], timeout: 10)
+    }
+
     // MARK: - Helpers
     /// The day `offset` days from today on this device, `YYYY-MM-DD`.
     private static func day(_ offset: Int) -> String {

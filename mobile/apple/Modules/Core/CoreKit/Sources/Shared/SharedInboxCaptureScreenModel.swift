@@ -56,7 +56,8 @@ extension SharedInboxCaptureScreenModel {
             },
             sending: state.sending,
             failure: state.failure.map(Failed.init),
-            changing: state.changing
+            changing: state.changing,
+            changeFailure: state.changeFailure.map(Failed.init)
         )
     }
 

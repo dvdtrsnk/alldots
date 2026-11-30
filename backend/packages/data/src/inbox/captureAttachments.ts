@@ -52,7 +52,7 @@ export function parseCaptureAttachments(value: unknown, field = "attachments"): 
       throw invalidAttachments(`Each attachment needs a 'source' of ${ATTACHMENT_SOURCES.join(", ")}`, field);
     }
     const normalized = blobId.toLowerCase();
-    if (seen.has(normalized)) throw invalidAttachments("A blob can be attached only once to a capture", field);
+    if (seen.has(normalized)) throw invalidAttachments("A blob can be attached only once to an Inbox item", field);
     seen.add(normalized);
     return { blobId: normalized, source };
   });

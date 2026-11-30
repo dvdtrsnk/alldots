@@ -22,9 +22,6 @@ final class JournalCaptureViewModel: ObservableObject {
     @Published private(set) var captured = 0
     /// How many changes of captured items went through.
     @Published private(set) var changed = 0
-    /// Whether the last write asked for was a change of a captured item rather than a capture, which names what
-    /// `state.failure` failed to do.
-    private(set) var lastWriteWasChange = false
 
     // MARK: - Init
     init(model: any InboxCaptureScreenModel, onCaptured: @escaping @MainActor () -> Void) {
@@ -75,28 +72,23 @@ final class JournalCaptureViewModel: ObservableObject {
     }
 
     func submit(text: String, day: String, time: String) {
-        lastWriteWasChange = false
         model.send(.submit(text: text, day: day, time: time))
     }
 
     // MARK: Captured items
     func editText(of itemId: String, to text: String) {
-        lastWriteWasChange = true
         model.send(.editText(itemId: itemId, text: text))
     }
 
     func changeType(of itemId: String, to typeId: String) {
-        lastWriteWasChange = true
         model.send(.changeType(itemId: itemId, typeId: typeId))
     }
 
     func changeTime(of itemId: String, to time: String) {
-        lastWriteWasChange = true
         model.send(.changeTime(itemId: itemId, time: time))
     }
 
     func attach(_ file: CaptureFile, source: InboxCaptureSource, to itemId: String) {
-        lastWriteWasChange = true
         model.send(
             .attachToItem(
                 itemId: itemId,
@@ -117,12 +109,10 @@ final class JournalCaptureViewModel: ObservableObject {
     }
 
     func removeAttachment(_ attachmentId: String, from itemId: String) {
-        lastWriteWasChange = true
         model.send(.removeItemAttachment(itemId: itemId, attachmentId: attachmentId))
     }
 
     func delete(_ itemId: String) {
-        lastWriteWasChange = true
         model.send(.deleteItem(itemId: itemId))
     }
 

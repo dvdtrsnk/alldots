@@ -15,7 +15,8 @@ final class InboxCaptureMappingTests: XCTestCase {
             attachment: SharedSDK.InboxCaptureAttachmentState(filename: "a.png", mimeType: "image/png", byteSize: 3),
             sending: true,
             failure: SharedSDK.Failed(kind: .rejected),
-            changing: ["i1"]
+            changing: ["i1"],
+            changeFailure: SharedSDK.Failed(kind: .unavailable)
         )
         XCTAssertEqual(
             SharedInboxCaptureScreenModel.state(state),
@@ -26,11 +27,13 @@ final class InboxCaptureMappingTests: XCTestCase {
                 attachment: CoreKit.InboxCaptureAttachment(filename: "a.png", mimeType: "image/png", byteSize: 3),
                 sending: true,
                 failure: CoreKit.Failed(kind: .rejected),
-                changing: ["i1"]
+                changing: ["i1"],
+                changeFailure: CoreKit.Failed(kind: .unavailable)
             )
         )
         let empty = SharedSDK.InboxCaptureState(
-            types: [], typesPhase: .idle, typeId: nil, attachment: nil, sending: false, failure: nil, changing: []
+            types: [], typesPhase: .idle, typeId: nil, attachment: nil, sending: false, failure: nil, changing: [],
+            changeFailure: nil
         )
         XCTAssertEqual(SharedInboxCaptureScreenModel.state(empty), CoreKit.InboxCaptureState())
     }

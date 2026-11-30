@@ -108,13 +108,20 @@ struct JournalScreen: View {
             }
             .journalAttachmentPreview(viewModel.state.attachment, close: viewModel.closeAttachment)
             .alert(
-                Text(
-                    capture.lastWriteWasChange
-                        ? LocalizedStringKey("journal.inbox.changeFailed") : "journal.capture.failed",
-                    bundle: .module
-                ),
+                Text("journal.capture.failed", bundle: .module),
                 isPresented: captureFailureShown,
                 presenting: capture.state.failure
+            ) { _ in
+                Button(role: .cancel, action: capture.dismissFailure) {
+                    Text("journal.problem.dismiss", bundle: .module)
+                }
+            } message: { failure in
+                Text(FailureKind.message(for: failure.kind))
+            }
+            .alert(
+                Text("journal.inbox.changeFailed", bundle: .module),
+                isPresented: changeFailureShown,
+                presenting: capture.state.changeFailure
             ) { _ in
                 Button(role: .cancel, action: capture.dismissFailure) {
                     Text("journal.problem.dismiss", bundle: .module)
@@ -140,9 +147,14 @@ struct JournalScreen: View {
 // MARK: - Subviews
 private extension JournalScreen {
 
-    /// Whether a capture or a change of an Inbox item failed, until the person dismisses it.
+    /// Whether a capture failed, until the person dismisses it.
     var captureFailureShown: Binding<Bool> {
         Binding(get: { capture.state.failure != nil }, set: { if !$0 { capture.dismissFailure() } })
+    }
+
+    /// Whether a change of an Inbox item already captured failed, until the person dismisses it.
+    var changeFailureShown: Binding<Bool> {
+        Binding(get: { capture.state.changeFailure != nil }, set: { if !$0 { capture.dismissFailure() } })
     }
 
     /// Whether today's own day is selected, where Today is not shown.

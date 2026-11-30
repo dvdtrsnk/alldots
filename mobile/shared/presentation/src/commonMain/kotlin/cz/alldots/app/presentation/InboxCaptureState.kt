@@ -14,8 +14,8 @@ enum class InboxCapturePhase { IDLE, LOADING, READY, FAILED }
 /**
  * The capture row of the diary's Inbox. [types] load when the type picker first opens ([typesPhase]); [typeId] is the
  * picked type, `null` for none. The text is the host's until it is sent. [sending] is `true` while the capture is
- * written; [failure] says why the last capture or change was not. [changing] holds the ids of the items already
- * captured whose change or deletion is being written.
+ * written; [failure] says why the last capture was not. [changing] holds the ids of the items already captured whose
+ * change or deletion is being written; [changeFailure] says why the last of those changes was not.
  */
 data class InboxCaptureState(
     val types: List<InboxCaptureTypeState> = emptyList(),
@@ -25,6 +25,7 @@ data class InboxCaptureState(
     val sending: Boolean = false,
     val failure: Failed? = null,
     val changing: Set<String> = emptySet(),
+    val changeFailure: Failed? = null,
 )
 
 sealed interface InboxCaptureAction {
@@ -47,6 +48,7 @@ sealed interface InboxCaptureAction {
     /** Sends the capture: [text], captured on [day] (`YYYY-MM-DD`) at [time] (`HH:mm`). */
     data class Submit(val text: String, val day: String, val time: String) : InboxCaptureAction
 
+    /** Forgets the failure of the last capture and of the last change. */
     data object DismissFailure : InboxCaptureAction
 
     /** Replaces the text of the item [itemId] already captured with [text]. */

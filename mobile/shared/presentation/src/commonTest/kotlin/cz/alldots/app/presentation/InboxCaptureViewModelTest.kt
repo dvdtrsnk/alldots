@@ -296,9 +296,25 @@ class InboxCaptureViewModelTest : MainDispatcherTest() {
             assertTrue(items.edits.isEmpty(), "A change asked for while one is written is ignored")
             gate.complete(RepositoryResult.Failure(FailureKind.UNAVAILABLE))
             runCurrent()
-            assertEquals(Failed(FailureKind.UNAVAILABLE), vm.state.value.failure)
+            assertEquals(Failed(FailureKind.UNAVAILABLE), vm.state.value.changeFailure)
+            assertNull(vm.state.value.failure, "A change's failure is not a capture's")
             assertTrue(vm.state.value.changing.isEmpty())
             assertTrue(seen.isEmpty())
+            vm.onAction(InboxCaptureAction.DismissFailure)
+            assertNull(vm.state.value.changeFailure)
+            vm.close()
+        }
+
+    @Test fun `a file for a captured item that is not Base64 is invalid data and nothing is written`() =
+        runTest(dispatcher) {
+            val vm = viewModel()
+            vm.onAction(
+                InboxCaptureAction.AttachToItem("i1", "a.png", "image/png", "%%%", InboxCaptureAttachmentSource.FILES),
+            )
+            runCurrent()
+            assertEquals(Failed(FailureKind.INVALID_DATA), vm.state.value.changeFailure)
+            assertTrue(vm.state.value.changing.isEmpty())
+            assertTrue(items.edits.isEmpty())
             vm.close()
         }
 }

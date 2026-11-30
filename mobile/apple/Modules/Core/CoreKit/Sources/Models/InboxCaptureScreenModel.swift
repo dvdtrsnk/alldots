@@ -45,8 +45,8 @@ public enum InboxCapturePhase: Equatable, Sendable {
 }
 
 /// The capture row of the diary's Inbox: the item types (loaded when the picker first opens), the picked type, the
-/// attached file, whether a capture is being sent and why the last capture or change was not. `changing` holds the
-/// ids of the items already captured whose change or deletion is being written.
+/// attached file, whether a capture is being sent and why the last one was not. `changing` holds the ids of the items
+/// already captured whose change or deletion is being written; `changeFailure` says why the last change was not.
 public struct InboxCaptureState: Equatable, Sendable {
 
     public var types: [InboxCaptureType]
@@ -56,6 +56,7 @@ public struct InboxCaptureState: Equatable, Sendable {
     public var sending: Bool
     public var failure: Failed?
     public var changing: Set<String>
+    public var changeFailure: Failed?
 
     public init(
         types: [InboxCaptureType] = [],
@@ -64,7 +65,8 @@ public struct InboxCaptureState: Equatable, Sendable {
         attachment: InboxCaptureAttachment? = nil,
         sending: Bool = false,
         failure: Failed? = nil,
-        changing: Set<String> = []
+        changing: Set<String> = [],
+        changeFailure: Failed? = nil
     ) {
         self.types = types
         self.typesPhase = typesPhase
@@ -73,6 +75,7 @@ public struct InboxCaptureState: Equatable, Sendable {
         self.sending = sending
         self.failure = failure
         self.changing = changing
+        self.changeFailure = changeFailure
     }
 }
 
