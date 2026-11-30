@@ -60,8 +60,8 @@ struct JournalInboxRow: View {
         .contextMenu { if editable { contextMenu } }
         // The row names itself without hiding the identifiers of its time, type and text.
         .accessibilityElement(children: .contain)
-        // The types the type menu lists; loaded once for the whole diary.
-        .task { if editable { capture.loadTypes() } }
+        // The types the type menu lists, loaded once for the whole diary as soon as the row can be changed.
+        .task(id: editable) { if editable { capture.loadTypes() } }
         .accessibilityIdentifier(JournalIdentifiers.inboxItemPrefix + item.id)
         .alert(Text("journal.inbox.edit.title", bundle: .module), isPresented: $editingText) {
             TextField(text: $draft, axis: .vertical) { Text("journal.capture.placeholder", bundle: .module) }
@@ -267,8 +267,9 @@ private extension JournalInboxRow {
     }
 
     func saveText() {
-        guard canSaveText, draft != item.text else { return }
-        capture.editText(of: item.id, to: draft)
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard canSaveText, text != item.text else { return }
+        capture.editText(of: item.id, to: text)
     }
 
     func changeType(_ typeId: String?) {
