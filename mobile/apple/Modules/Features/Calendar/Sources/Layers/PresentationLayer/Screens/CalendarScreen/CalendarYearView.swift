@@ -15,6 +15,8 @@ struct CalendarYearView: View {
     /// Where a change of zoom finds the places it moves between.
     @Environment(\.calendarZoomMeasures)
     private var zoomMeasures
+    @Environment(\.calendarLayerVisibility)
+    private var visibility
 
     // MARK: - State
     /// The year at the top of the scroll.
@@ -55,7 +57,11 @@ struct CalendarYearView: View {
         .onChange(of: selectedYear) { _, year in
             guard year != topYear else { return }
             if abs(year - anchor) > Self.yearsAround - 2 { anchor = year }
-            withAnimation(.smooth(duration: 0.35)) { topYear = year }
+            if visibility.isShown {
+                withAnimation(.smooth(duration: 0.35)) { topYear = year }
+            } else {
+                topYear = year
+            }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(CalendarIdentifiers.yearGrid)

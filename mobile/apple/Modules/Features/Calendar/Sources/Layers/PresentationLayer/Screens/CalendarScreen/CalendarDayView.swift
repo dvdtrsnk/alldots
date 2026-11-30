@@ -68,9 +68,14 @@ struct CalendarDayView: View {
     @State var headerHeight: CGFloat = 0
     /// How far the day view sits below the top of the screen, under the status and navigation bars, and how tall it
     /// is: the paper the header shows is a screen tall, as the page's.
-    @State var topBarsHeight: CGFloat = 0
+    /// How far the calendar lies below the top of the screen. The calendar measures it, because its place does not
+    /// change as the day view moves in a change of zoom, while the day view's own place does, in every frame.
+    @Environment(\.calendarTopBarsHeight)
+    var topBarsHeight
     @State var dayHeight: CGFloat = 0
     @State var dayWidth: CGFloat = 0
+    @Environment(\.calendarLayerVisibility)
+    var visibility
 
     // MARK: - Body
     var body: some View {
@@ -111,7 +116,7 @@ struct CalendarDayView: View {
             // would not pass through.
             if let chosen = chosenDay, new == chosen || !Self.lies(new, between: old, and: chosen) { chosenDay = nil }
             defer { isTurningWeek = false }
-            if new == tickedDay || isTurningWeek { return }
+            if new == tickedDay || isTurningWeek || !visibility.isShown { return }
             tick(for: new)
         }
         .task(id: sideEdge) { await countEdgeMoments() }
@@ -125,7 +130,6 @@ struct CalendarDayView: View {
             // Today plays its own haptic where it is asked for; the day it brings does not tick again.
             if state.selectedDay != state.today { tickedDay = state.today }
         }
-        .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .global).minY }, action: { topBarsHeight = $0 })
         .onGeometryChange(for: CGFloat.self, of: { $0.size.height }, action: { dayHeight = $0 })
         .onGeometryChange(for: CGFloat.self, of: { $0.size.width }, action: { dayWidth = $0 })
         .coordinateSpace(.calendarDay)

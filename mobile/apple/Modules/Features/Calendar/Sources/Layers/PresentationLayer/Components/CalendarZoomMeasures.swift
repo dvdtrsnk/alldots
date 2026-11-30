@@ -24,8 +24,21 @@ extension View {
     /// Hands this view's frame in the calendar's zoom space to `report` whenever it changes, when `isMeasured`. Only
     /// the measured view observes its geometry; the others carry nothing.
     func measuresZoomFrame(if isMeasured: Bool, _ report: @escaping (CGRect) -> Void) -> some View {
-        background {
-            if isMeasured {
+        modifier(CalendarZoomMeasure(isMeasured: isMeasured, report: report))
+    }
+}
+
+/// Measures a view's frame in the calendar's zoom space, when it is asked to and the calendar collects measures.
+private struct CalendarZoomMeasure: ViewModifier {
+
+    let isMeasured: Bool
+    let report: (CGRect) -> Void
+    @Environment(\.calendarZoomMeasures)
+    private var measures
+
+    func body(content: Content) -> some View {
+        content.background {
+            if isMeasured, measures != nil {
                 Color.clear.onGeometryChange(
                     for: CGRect.self,
                     of: { $0.frame(in: .named(CalendarZoomTransition.space)) },
@@ -41,4 +54,12 @@ extension EnvironmentValues {
 
     /// Where the calendar's views write the places a change of zoom moves between.
     @Entry var calendarZoomMeasures = CalendarZoomMeasures?.none
+}
+
+// MARK: - Top of the screen
+extension EnvironmentValues {
+
+    /// How far the calendar's own place lies below the top of the screen, measured on the view that does not move in a
+    /// change of zoom; the day view's own measure moves with the change.
+    @Entry var calendarTopBarsHeight: CGFloat = 0
 }
