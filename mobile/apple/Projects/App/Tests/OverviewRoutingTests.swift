@@ -57,6 +57,15 @@ final class OverviewRoutingTests: XCTestCase {
     }
 
     @MainActor
+    func testTheAllProjectsRowPushesTheWholeProjectsCollection() {
+        let context = NavigationContext()
+        let overview = OverviewStackSpy()
+        context.register(overview, for: .overview)
+        AppOverviewRouter(context: context).show(.allProjects)
+        XCTAssertEqual(overview.pushed, [.collection(.whole(databaseKey: "projects", databaseId: nil))])
+    }
+
+    @MainActor
     func testACollectionRowPushesItsCollection() {
         let context = NavigationContext()
         let overview = OverviewStackSpy()

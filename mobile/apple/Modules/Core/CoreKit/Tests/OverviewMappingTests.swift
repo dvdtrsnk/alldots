@@ -77,7 +77,7 @@ final class OverviewMappingTests: XCTestCase {
     @MainActor
     func testEveryOverviewTargetMapsBothWays() {
         let targets: [CoreKit.OverviewTarget] = [
-            .inbox, .mail, .recordings, .tasks, .finance, .profile,
+            .inbox, .mail, .recordings, .tasks, .finance, .profile, .allProjects,
             .project(id: "p"), .collection(ownerModuleId: "events", databaseId: "d")
         ]
         for target in targets {
@@ -93,6 +93,7 @@ final class OverviewMappingTests: XCTestCase {
         XCTAssertEqual(SharedOverviewScreenModel.target(SharedSDK.OverviewTargetRecordings.shared), .recordings)
         XCTAssertEqual(SharedOverviewScreenModel.target(SharedSDK.OverviewTargetFinance.shared), .finance)
         XCTAssertEqual(SharedOverviewScreenModel.target(SharedSDK.OverviewTargetProfile.shared), .profile)
+        XCTAssertEqual(SharedOverviewScreenModel.target(SharedSDK.OverviewTargetAllProjects.shared), .allProjects)
         XCTAssertEqual(
             SharedOverviewScreenModel.target(
                 SharedSDK.OverviewTargetCollection(ownerModuleId: "people", databaseId: "d2")

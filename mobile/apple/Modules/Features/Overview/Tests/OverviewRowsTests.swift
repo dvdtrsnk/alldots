@@ -27,13 +27,19 @@ final class OverviewRowsTests: XCTestCase {
             OverviewProject(id: "p3", name: "Odd", color: nil, status: "unheard")
         ])
         let rows = OverviewRows.projects(content)
-        XCTAssertEqual(rows.map(\.target), [.project(id: "p1"), .project(id: "p2"), .project(id: "p3")])
-        XCTAssertEqual(rows.map(\.trailing), [.none, .none, .none])
-        XCTAssertEqual(rows.map { $0.subtitle != nil }, [true, false, false])
+        XCTAssertEqual(
+            rows.map(\.target),
+            [.allProjects, .project(id: "p1"), .project(id: "p2"), .project(id: "p3")]
+        )
+        XCTAssertEqual(rows.map(\.trailing), [.none, .none, .none, .none])
+        XCTAssertEqual(rows.map { $0.subtitle != nil }, [false, true, false, false])
     }
 
-    func testAnOverviewWithoutProjectsOrCollectionsHasNoRowsForThem() {
-        XCTAssertTrue(OverviewRows.projects(OverviewContent()).isEmpty)
+    func testAnOverviewWithoutPinnedProjectsStillOffersAllProjects() {
+        XCTAssertEqual(OverviewRows.projects(OverviewContent()).map(\.target), [.allProjects])
+    }
+
+    func testAnOverviewWithoutCollectionsHasNoRowsForThem() {
         XCTAssertTrue(OverviewRows.collections(OverviewContent()).isEmpty)
     }
 
