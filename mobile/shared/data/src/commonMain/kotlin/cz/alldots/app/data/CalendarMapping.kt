@@ -110,5 +110,5 @@ private fun EventTaskDto.toDomain(): EventTaskEntry {
         "moved" -> EventTaskState.MOVED
         else -> EventTaskState.OPEN
     }
-    return EventTaskEntry(taskId, title, mapped, note)
+    return EventTaskEntry(taskId, title, mapped, note, skipped)
 }

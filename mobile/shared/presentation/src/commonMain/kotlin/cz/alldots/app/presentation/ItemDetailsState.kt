@@ -24,6 +24,10 @@ data class ItemDetailsState(
     val kind: ItemKind = ItemKind.TASK,
     val title: String = "",
     val done: Boolean = false,
+    /** The person decided not to do the task: a cross where a done task has a check. */
+    val skipped: Boolean = false,
+    /** What happened to the task, oldest first; empty for a task that never moved. */
+    val history: List<ItemHistoryEntry> = emptyList(),
     val description: String = "",
     val place: String = "",
     val flagged: Boolean = false,

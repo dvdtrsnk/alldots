@@ -12,6 +12,8 @@ extension CalendarItem {
         case .missed: return String(localized: "calendar.trace.missed", bundle: .module)
         case .done:
             return String(format: String(localized: "calendar.trace.done", bundle: .module), dayName(traceNote))
+        case .wontDoOn:
+            return String(format: String(localized: "calendar.trace.wontDo", bundle: .module), dayName(traceNote))
         case .movedToEvent:
             return String(format: String(localized: "calendar.trace.movedToEvent", bundle: .module), traceNote ?? "")
         }
@@ -75,6 +77,9 @@ extension CalendarEventTask {
 
     /// Done in this event: a task completed elsewhere, on its own row or in another event, was not done here.
     var isDone: Bool { state == .done }
+
+    /// Done or given up somewhere else: its state is changed there, so its checkbox here is locked.
+    var isLocked: Bool { state == .doneElsewhere }
 
     /// Whether the note says the task was not done in this event: missed there, or done somewhere else.
     var isNotDoneHere: Bool { state == .missed || state == .doneElsewhere }

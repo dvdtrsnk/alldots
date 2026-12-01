@@ -2,6 +2,9 @@
 enum TasksIdentifiers {
 
     static let screen = "tasks.screen"
+    static let historyButton = "tasks.details.history"
+    static let historySheet = "tasks.history.sheet"
+    static let historyClose = "tasks.history.close"
     static let tabPrefix = "tasks.tab."
     static let rowPrefix = "tasks.row."
     static let checkPrefix = "tasks.check."

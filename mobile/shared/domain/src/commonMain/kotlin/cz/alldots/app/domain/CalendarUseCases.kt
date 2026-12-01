@@ -43,19 +43,21 @@ private fun CalendarWindow.withoutHidden(): CalendarWindow {
 
 /** Whether a person may change an entry: a stored event or task, or an occurrence of a series. */
 val CalendarEntry.isEditable: Boolean
-    get() = (kind == CalendarEntryKind.EVENT || kind == CalendarEntryKind.TASK) && (!readOnly || isVirtualOccurrence)
+    get() = (kind == CalendarEntryKind.EVENT || kind == CalendarEntryKind.TASK || kind == CalendarEntryKind.TRACE) &&
+        (!readOnly || isVirtualOccurrence)
 
 /**
  * The writes of the calendar, each guarded by the rule that decides whether it applies: only a stored event or task
  * can be moved, finished, copied or removed, only a task can be done, and only a task can be put into an event.
  */
 class EditCalendarEntry(private val repository: CalendarRepository) {
-    suspend fun reschedule(entry: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<Unit> =
-        if (entry.isEditable && schedule != entry.schedule) {
-            repository.reschedule(entry, schedule)
-        } else {
-            refused(entry.isEditable)
-        }
+    suspend fun reschedule(entry: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<Unit> = when {
+        !entry.isEditable || schedule == entry.schedule -> refused(entry.isEditable)
+        // A trace is a past day of a task's chain: only its time changes, the day stays.
+        entry.kind == CalendarEntryKind.TRACE ->
+            if (schedule.date == entry.date) repository.setTraceDayTime(entry, schedule) else refused(true)
+        else -> repository.reschedule(entry, schedule)
+    }
 
     suspend fun toggleDone(entry: CalendarEntry): RepositoryResult<Unit> =
         if (entry.isEditable && entry.kind == CalendarEntryKind.TASK) {
@@ -67,6 +69,21 @@ class EditCalendarEntry(private val repository: CalendarRepository) {
     /** The quick second tap on a task's check mark: the task will not be done. */
     suspend fun skip(entry: CalendarEntry): RepositoryResult<Unit> =
         if (entry.isEditable && entry.kind == CalendarEntryKind.TASK) repository.skipTask(entry) else refused(false)
+
+    /** The quick second tap on a task's check mark in [event]: the task will not be done there. */
+    suspend fun skipInEvent(task: CalendarEntry, event: CalendarEntry): RepositoryResult<Unit> {
+        val fits = task.isEditable && task.kind == CalendarEntryKind.TASK && event.isEditable &&
+            event.kind == CalendarEntryKind.EVENT
+        return if (fits) repository.skipTaskInEvent(task, event) else refused(false)
+    }
+
+    /** A task dragged out of its events to [schedule]: it sits in none of them afterwards. */
+    suspend fun pullOutOfEvents(task: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<Unit> =
+        if (task.isEditable && task.kind == CalendarEntryKind.TASK) {
+            repository.pullTaskOutOfEvents(task, schedule)
+        } else {
+            refused(false)
+        }
 
     suspend fun putTaskInEvent(task: CalendarEntry, event: CalendarEntry): RepositoryResult<Unit> {
         val fits = task.isEditable && task.kind == CalendarEntryKind.TASK && event.isEditable &&
@@ -83,6 +100,8 @@ class EditCalendarEntry(private val repository: CalendarRepository) {
         val stateThere = event.tasks.firstOrNull { it.id == task.id }?.state
         return when {
             stateThere == null -> toggleDone(task)
+            // Done or given up somewhere else: its state is changed there, not in this event.
+            stateThere == EventTaskState.DONE_ELSEWHERE -> refused(true)
             stateThere == EventTaskState.DONE -> toggleDone(task.copy(status = CalendarEntry.STATUS_DONE))
             task.isEditable && task.kind == CalendarEntryKind.TASK && event.kind == CalendarEntryKind.EVENT ->
                 repository.completeTaskInEvent(task, event)
@@ -91,10 +110,10 @@ class EditCalendarEntry(private val repository: CalendarRepository) {
     }
 
     suspend fun duplicate(entry: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<String> =
-        if (entry.isEditable) repository.duplicate(entry, schedule) else RepositoryResult.Failure(FailureKind.REJECTED)
+        if (entry.isEditable && entry.kind != CalendarEntryKind.TRACE) repository.duplicate(entry, schedule) else RepositoryResult.Failure(FailureKind.REJECTED)
 
     suspend fun delete(entry: CalendarEntry): RepositoryResult<Unit> =
-        if (entry.isEditable) repository.delete(entry) else refused(false)
+        if (entry.isEditable && entry.kind != CalendarEntryKind.TRACE) repository.delete(entry) else refused(false)
 
     /** A move to a place the entry already is changes nothing and is not an error. */
     private fun refused(editable: Boolean): RepositoryResult<Unit> =

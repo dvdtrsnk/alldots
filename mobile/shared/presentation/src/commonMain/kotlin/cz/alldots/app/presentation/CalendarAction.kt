@@ -39,8 +39,22 @@ sealed interface CalendarAction {
          */
         data class ToggleDone(val itemId: String, val inEventId: String? = null) : Gesture
 
-        /** A quick second tap on the checkbox of a task on its own row: the task will not be done. */
-        data class SkipTask(val itemId: String) : Gesture
+        /**
+         * A quick second tap on the checkbox of a task: on its own row, or in the event [inEventId] it sits in, the
+         * task will not be done.
+         */
+        data class SkipTask(val itemId: String, val inEventId: String? = null) : Gesture
+
+        /**
+         * A task dragged out of the events it sits in and dropped on [day]; [rawStart] is where its top is, in
+         * minutes, unless over the all-day row.
+         */
+        data class PullFromEvent(
+            val itemId: String,
+            val day: String,
+            val rawStart: Int,
+            val overAllDayRow: Boolean,
+        ) : Gesture
 
         /** The item is dragged to [day]; [rawStart] is where its top is, in minutes, unless over the all-day row. */
         data class DragMove(

@@ -42,7 +42,9 @@ final class SharedCalendarMappingTests: XCTestCase {
 
     // MARK: - Days and items
     func testStateMapsADayWithItsItemsAndSleep() {
-        let task = SharedSDK.CalendarEventTask(id: "t1", title: "Agenda", state: .doneElsewhere, note: "Review")
+        let task = SharedSDK.CalendarEventTask(
+            id: "t1", title: "Agenda", state: .doneElsewhere, note: "Review", skipped: true
+        )
         let day = SharedSDK.CalendarDayState(
             date: "2026-10-16",
             items: [CalendarKotlin.item(tasks: [task], trace: .movedToEvent)],
@@ -75,7 +77,7 @@ final class SharedCalendarMappingTests: XCTestCase {
         XCTAssertEqual(item?.trace, .movedToEvent)
         XCTAssertEqual(
             item?.tasks,
-            [CoreKit.CalendarEventTask(id: "t1", title: "Agenda", state: .doneElsewhere, note: "Review")]
+            [CoreKit.CalendarEventTask(id: "t1", title: "Agenda", state: .doneElsewhere, note: "Review", skipped: true)]
         )
         XCTAssertEqual(
             [item?.hasEnd, item?.done, item?.missed, item?.skipped, item?.tentative, item?.editable],
@@ -168,8 +170,15 @@ final class SharedCalendarMappingTests: XCTestCase {
     }
 
     func testTheSkipGestureMapsToItsKotlinAction() {
-        let skip = SharedCalendarScreenModel.action(.gesture(.skipTask(itemId: "c")))
-        XCTAssertEqual((skip as? SharedSDK.CalendarActionGestureSkipTask)?.itemId, "c")
+        let skip = SharedCalendarScreenModel.action(.gesture(.skipTask(itemId: "c", inEventId: "e")))
+        let skipped = skip as? SharedSDK.CalendarActionGestureSkipTask
+        XCTAssertEqual([skipped?.itemId, skipped?.inEventId], ["c", "e"])
+        let pull = SharedCalendarScreenModel.action(
+            .gesture(.pullFromEvent(itemId: "c", day: "2026-10-17", rawStart: 540, overAllDayRow: false))
+        )
+        let pulled = pull as? SharedSDK.CalendarActionGesturePullFromEvent
+        XCTAssertEqual([pulled?.itemId, pulled?.day], ["c", "2026-10-17"])
+        XCTAssertEqual(pulled?.rawStart, 540)
     }
 
     func testGestureActionsMapEveryCase() throws {

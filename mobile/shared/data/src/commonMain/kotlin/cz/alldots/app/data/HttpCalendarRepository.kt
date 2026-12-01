@@ -17,6 +17,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -74,6 +75,46 @@ class HttpCalendarRepository(
 
     override suspend fun skipTask(entry: CalendarEntry): RepositoryResult<Unit> =
         patch(entry, buildJsonObject { put("status", JsonPrimitive(CalendarEntry.STATUS_WONT_DO)) })
+
+    override suspend fun skipTaskInEvent(task: CalendarEntry, event: CalendarEntry): RepositoryResult<Unit> {
+        val storedTask = stored(task)
+        val storedEvent = stored(event)
+        return when {
+            storedTask is RepositoryResult.Failure -> storedTask
+            storedEvent is RepositoryResult.Failure -> storedEvent
+            storedTask is RepositoryResult.Content && storedEvent is RepositoryResult.Content ->
+                api.send(
+                    HttpMethod.Put,
+                    "/api/tasks/${storedTask.value.id}/completed-in-event/${storedEvent.value.id}",
+                    body = """{"status":"wontDo"}""",
+                ).ignoreBody().alsoChanged()
+            else -> RepositoryResult.Failure(FailureKind.INVALID_DATA)
+        }
+    }
+
+    override suspend fun pullTaskOutOfEvents(task: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<Unit> =
+        when (val item = stored(task)) {
+            is RepositoryResult.Failure -> item
+            is RepositoryResult.Content -> {
+                val body = buildJsonObject {
+                    put("date", JsonPrimitive(schedule.date.toString()))
+                    put("timeFrom", schedule.timeFrom?.let { JsonPrimitive(it.toString()) } ?: JsonNull)
+                    put("timeTo", schedule.timeTo?.let { JsonPrimitive(it.toString()) } ?: JsonNull)
+                }
+                api.send(HttpMethod.Delete, "/api/tasks/${item.value.id}/host-events", body = body.toString())
+                    .ignoreBody().alsoChanged()
+            }
+        }
+
+    override suspend fun setTraceDayTime(trace: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<Unit> {
+        val taskId = trace.sourceTaskId ?: return RepositoryResult.Failure(FailureKind.INVALID_DATA)
+        val body = buildJsonObject {
+            put("timeFrom", schedule.timeFrom?.let { JsonPrimitive(it.toString()) } ?: JsonNull)
+            put("timeTo", schedule.timeTo?.let { JsonPrimitive(it.toString()) } ?: JsonNull)
+        }
+        return api.send(HttpMethod.Put, "/api/tasks/$taskId/day-time/${trace.date}", body = body.toString())
+            .ignoreBody().alsoChanged()
+    }
 
     override suspend fun putTaskInEvent(task: CalendarEntry, event: CalendarEntry): RepositoryResult<Unit> {
         val storedTask = stored(task)

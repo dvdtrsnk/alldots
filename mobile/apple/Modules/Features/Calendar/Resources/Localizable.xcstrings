@@ -705,6 +705,22 @@
         }
       }
     },
+    "calendar.trace.wontDo" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "nesplněno · nebudu dělat %@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "not done · won\u2019t do %@"
+          }
+        }
+      }
+    },
     "calendar.transfer.allDay" : {
       "localizations" : {
         "cs" : {

@@ -14,7 +14,7 @@ enum class CalendarItemKind { EVENT, TASK, BIRTHDAY, HOLIDAY, SLEEP, TRACE }
 enum class CalendarTaskInEvent { OPEN, MISSED, DONE, DONE_ELSEWHERE, MOVED }
 
 /** How the chain of a carried-over task ended on the day of a trace. */
-enum class CalendarTraceOutcome { CARRIED, DONE, MOVED_TO_EVENT, MISSED }
+enum class CalendarTraceOutcome { CARRIED, DONE, WONT_DO_ON, MOVED_TO_EVENT, MISSED }
 
 /** The edge of a timed item a handle drags. */
 enum class CalendarEdge { START, END }
@@ -28,6 +28,8 @@ data class CalendarEventTask(
     val title: String,
     val state: CalendarTaskInEvent,
     val note: String?,
+    /** The person decided not to do the task: a cross where a done task has a check. */
+    val skipped: Boolean = false,
 )
 
 /**

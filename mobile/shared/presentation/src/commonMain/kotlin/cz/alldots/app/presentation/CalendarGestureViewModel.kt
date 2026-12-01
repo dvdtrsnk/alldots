@@ -52,7 +52,7 @@ abstract class CalendarGestureViewModel internal constructor(
         val schedule = when {
             host != null -> entry.schedule
             action.overAllDayRow -> ScheduleEditing.toAllDay(entry.schedule, day)
-            else -> ScheduleEditing.moveTo(entry.kind, entry.schedule, day, action.rawStart)
+            else -> ScheduleEditing.moveTo(entry.kind.forMoving(), entry.schedule, day, action.rawStart)
         }
         preview(entry, schedule, host?.id)
     }
@@ -96,16 +96,34 @@ abstract class CalendarGestureViewModel internal constructor(
     }
 
     /**
-     * The task on its own row will not be done. It is the second tap of a quick pair, so the write of the first is
-     * usually still on its way: this waits until it and the reload after it are done, and reads the task again, as its
-     * version has moved on.
+     * The task will not be done, on its own row or in the event [inEventId]. It is the second tap of a quick pair, so
+     * the write of the first is usually still on its way: this waits until it and the reload after it are done, and
+     * reads the task again, as its version has moved on.
      */
-    internal fun skipTask(itemId: String) {
+    internal fun skipTask(itemId: String, inEventId: String?) {
         viewModelScope.launch {
             state.first { !it.busy }
             val entry = entryOf(itemId) ?: return@launch
-            write { edit.skip(entry) }
+            val event = inEventId?.let { entryOf(it) }
+            when {
+                inEventId == null -> write { edit.skip(entry) }
+                event != null -> write { edit.skipInEvent(entry, event) }
+            }
         }
+    }
+
+    /** A task dragged out of its events: it sits in none of them afterwards and is planned where it was dropped. */
+    internal fun pullFromEvent(action: CalendarAction.Gesture.PullFromEvent) {
+        val entry = entryOf(action.itemId)
+        val day = CalendarDay.parse(action.day)
+        if (entry == null || day == null || !canDrag(entry) || entry.kind != CalendarEntryKind.TASK) return
+        val schedule = if (action.overAllDayRow) {
+            ScheduleEditing.toAllDay(entry.schedule, day)
+        } else {
+            ScheduleEditing.moveTo(entry.kind, entry.schedule, day, action.rawStart)
+        }
+        update { it.copy(selectedItemId = null) }
+        write { edit.pullOutOfEvents(entry, schedule) }
     }
 
     /** Runs a write; the window reloads when it is done, which also takes the preview of a drag away. */
@@ -150,6 +168,9 @@ abstract class CalendarGestureViewModel internal constructor(
         update { it.copy(busy = false, drag = null, sleepDrag = null, problem = true, problemFailure = kind) }
     }
 }
+
+/** A trace of a past day moves like the task it stands for. */
+private fun CalendarEntryKind.forMoving(): CalendarEntryKind = if (this == CalendarEntryKind.TRACE) CalendarEntryKind.TASK else this
 
 /** Whether this task may be dropped into [event]: another event, stored or a series occurrence. */
 private fun CalendarEntry.canBePutInto(event: CalendarEntry): Boolean =

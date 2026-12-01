@@ -68,6 +68,7 @@ extension CalendarTraceOutcome {
         switch outcome {
         case .carried: self = .carried
         case .done: self = .done
+        case .wontDoOn: self = .wontDoOn
         case .movedToEvent: self = .movedToEvent
         case .missed: self = .missed
         }
@@ -100,7 +101,10 @@ extension CalendarClipboardMode {
 extension CalendarEventTask {
 
     init(_ task: SharedSDK.CalendarEventTask) {
-        self.init(id: task.id, title: task.title, state: CalendarTaskInEvent(task.state), note: task.note)
+        self.init(
+            id: task.id, title: task.title, state: CalendarTaskInEvent(task.state), note: task.note,
+            skipped: task.skipped
+        )
     }
 }
 

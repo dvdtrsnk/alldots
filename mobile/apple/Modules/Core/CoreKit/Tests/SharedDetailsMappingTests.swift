@@ -84,6 +84,24 @@ final class SharedDetailsMappingTests: XCTestCase {
     }
 
     @MainActor
+    func testDetailsMapsTheCrossAndTheHistory() {
+        let entries: [(SharedSDK.ItemHistoryKind, CoreKit.ItemHistoryKind)] = [
+            (.planned, .planned), (.notDone, .notDone), (.dateChanged, .dateChanged), (.timeChanged, .timeChanged),
+            (.reopened, .reopened), (.hosted, .hosted), (.unhosted, .unhosted), (.done, .done), (.wontDo, .wontDo)
+        ]
+        let history = entries.map {
+            SharedSDK.ItemHistoryEntry(kind: $0.0, day: "2026-11-30", otherDay: "2026-11-28", time: "18:00", eventName: "Focus")
+        }
+        let state = SharedItemDetailsScreenModel.state(detailsState(.content, skipped: true, history: history))
+        XCTAssertTrue(state.skipped)
+        XCTAssertEqual(state.history.map(\.kind), entries.map(\.1))
+        XCTAssertEqual(
+            state.history.first,
+            CoreKit.ItemHistoryEntry(kind: .planned, day: "2026-11-30", otherDay: "2026-11-28", time: "18:00", eventName: "Focus")
+        )
+    }
+
+    @MainActor
     func testDetailsMapsEveryRepeatAndLinkState() {
         let repeats: [(SharedSDK.TaskRepeat, CoreKit.TaskRepeat)] = [
             (.none, .never), (.daily, .daily), (.weekdays, .weekdays), (.weekly, .weekly),
@@ -223,6 +241,8 @@ private extension SharedDetailsMappingTests {
         company: SharedSDK.EntityRef? = nil,
         projectLink: SharedSDK.ValueLink? = nil,
         peopleLink: SharedSDK.ValueLink? = nil,
+        skipped: Bool = false,
+        history: [SharedSDK.ItemHistoryEntry] = [],
         choices: SharedSDK.ChoicesPhase = .idle,
         projectChoices: [SharedSDK.ProjectRef] = [],
         personChoices: [SharedSDK.EntityRef] = [],
@@ -234,6 +254,8 @@ private extension SharedDetailsMappingTests {
             kind: kind,
             title: title,
             done: false,
+            skipped: skipped,
+            history: history,
             description: description,
             place: place,
             flagged: flagged,

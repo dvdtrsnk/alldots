@@ -52,6 +52,8 @@ extension SharedItemDetailsScreenModel {
             kind: ItemKind(state.kind),
             title: state.title,
             done: state.done,
+            skipped: state.skipped,
+            history: state.history.map(ItemHistoryEntry.init),
             description: state.description_,
             place: state.place,
             flagged: state.flagged,
@@ -78,7 +80,7 @@ extension SharedItemDetailsScreenModel {
 
     static func action(_ action: ItemDetailsAction) -> any SharedSDK.ItemDetailsAction {
         switch action {
-        case .retry, .dismissNotice, .loadChoices, .toggleDone, .delete:
+        case .retry, .dismissNotice, .loadChoices, .toggleDone, .skip, .delete:
             plainAction(action)
         case .setTitle, .setDescription, .setPlace, .setFlagged, .setRepeat:
             fieldAction(action)
@@ -95,6 +97,7 @@ extension SharedItemDetailsScreenModel {
         case .dismissNotice: SharedSDK.ItemDetailsActionDismissNotice.shared
         case .loadChoices: SharedSDK.ItemDetailsActionLoadChoices.shared
         case .toggleDone: SharedSDK.ItemDetailsActionToggleDone.shared
+        case .skip: SharedSDK.ItemDetailsActionSkip.shared
         default: SharedSDK.ItemDetailsActionDelete.shared
         }
     }

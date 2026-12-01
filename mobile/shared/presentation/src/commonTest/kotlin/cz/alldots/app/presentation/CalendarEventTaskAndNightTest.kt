@@ -54,7 +54,7 @@ class CalendarEventTaskAndNightTest : MainDispatcherTest() {
         runCurrent()
     }
 
-    @Test fun `a task ticked off inside an event is done there whatever it was there before`() = runTest(dispatcher) {
+    @Test fun `a task ticked off inside an event is done there, unless it was done somewhere else, which locks it there`() = runTest(dispatcher) {
         val missed = EventTaskEntry("missed", "Missed", EventTaskState.MISSED, null)
         val elsewhere = EventTaskEntry("elsewhere", "Elsewhere", EventTaskState.DONE_ELSEWHERE, "2026-10-16")
         val open = EventTaskEntry("open", "Open", EventTaskState.OPEN, null)
@@ -64,12 +64,33 @@ class CalendarEventTaskAndNightTest : MainDispatcherTest() {
             act(vm, CalendarAction.Gesture.ToggleDone(id, inEventId = "meeting"))
         }
         assertEquals(
-            listOf("complete missed in meeting", "complete elsewhere in meeting", "complete open in meeting"),
+            listOf("complete missed in meeting", "complete open in meeting"),
             repository.calls.filter { it.startsWith("complete") },
         )
         assertTrue(repository.calls.none { it.startsWith("done") })
         vm.close()
     }
+
+    @Test fun `a second quick tap in an event gives the task up there, and a quick tap on its own row skips it`() =
+        runTest(dispatcher) {
+            val open = EventTaskEntry("open", "Open", EventTaskState.OPEN, null)
+            serve(MEETING.copy(tasks = listOf(open)), INVOICE)
+            val vm = loaded()
+            act(vm, CalendarAction.Gesture.SkipTask("open", inEventId = "meeting"))
+            act(vm, CalendarAction.Gesture.SkipTask("invoice"))
+            assertEquals(listOf("skip open in meeting", "skip invoice"), repository.calls.filter { it.startsWith("skip") })
+            vm.close()
+        }
+
+    @Test fun `a task dragged out of its event is planned where it was dropped and leaves every event`() =
+        runTest(dispatcher) {
+            val open = EventTaskEntry("open", "Open", EventTaskState.OPEN, null)
+            serve(MEETING.copy(tasks = listOf(open)))
+            val vm = loaded()
+            act(vm, CalendarAction.Gesture.PullFromEvent("open", "2026-10-17", 0, overAllDayRow = true))
+            assertEquals(listOf("pull open to 2026-10-17"), repository.calls.filter { it.startsWith("pull") })
+            vm.close()
+        }
 
     @Test fun `a task done inside an event opens again from its checkbox there`() = runTest(dispatcher) {
         val done = EventTaskEntry("done", "Done", EventTaskState.DONE, null)

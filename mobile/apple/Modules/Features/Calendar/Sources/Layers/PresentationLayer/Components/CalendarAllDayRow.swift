@@ -98,7 +98,7 @@ private extension CalendarAllDayRow {
                     size: 16,
                     enabled: item.canToggle,
                     label: item.toggleLabel,
-                    onSkip: { handlers.skip(item.id) },
+                    onSkip: { handlers.skip(item.id, nil) },
                     toggle: { handlers.toggle(item.id, nil) }
                 )
             } else if item.kind == .birthday {

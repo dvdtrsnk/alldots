@@ -97,6 +97,18 @@ interface CalendarRepository {
      */
     suspend fun skipTask(entry: CalendarEntry): RepositoryResult<Unit> = RepositoryResult.Failure(FailureKind.REJECTED)
 
+    /** Marks [task] as one the person will not do, in [event], one of the events it sits in. */
+    suspend fun skipTaskInEvent(task: CalendarEntry, event: CalendarEntry): RepositoryResult<Unit> =
+        RepositoryResult.Failure(FailureKind.REJECTED)
+
+    /** Takes [task] out of every event it sits in and gives it [schedule], in one write. */
+    suspend fun pullTaskOutOfEvents(task: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<Unit> =
+        RepositoryResult.Failure(FailureKind.REJECTED)
+
+    /** Sets the time of the day [trace] stands for, and of every later day of the task's chain. */
+    suspend fun setTraceDayTime(trace: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<Unit> =
+        RepositoryResult.Failure(FailureKind.REJECTED)
+
     /** Puts a task into an event; the task is shown there until the event ends. Occurrences are stored first. */
     suspend fun putTaskInEvent(task: CalendarEntry, event: CalendarEntry): RepositoryResult<Unit>
 

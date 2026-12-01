@@ -109,7 +109,11 @@ private extension SharedCalendarScreenModel {
         case .select(let id): SharedSDK.CalendarActionGestureSelect(itemId: id)
         case .toggleDone(let id, let inEventId):
             SharedSDK.CalendarActionGestureToggleDone(itemId: id, inEventId: inEventId)
-        case .skipTask(let id): SharedSDK.CalendarActionGestureSkipTask(itemId: id)
+        case .skipTask(let id, let inEventId): SharedSDK.CalendarActionGestureSkipTask(itemId: id, inEventId: inEventId)
+        case .pullFromEvent(let id, let day, let rawStart, let overAllDayRow):
+            SharedSDK.CalendarActionGesturePullFromEvent(
+                itemId: id, day: day, rawStart: Int32(rawStart), overAllDayRow: overAllDayRow
+            )
         case .dragMove(let id, let day, let rawStart, let overAllDayRow, let overEventId):
             SharedSDK.CalendarActionGestureDragMove(
                 itemId: id,

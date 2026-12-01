@@ -25,6 +25,7 @@ struct ItemDetailsScreen<Principal: View>: View {
     @State private var titleDraft: String?
     @State private var placeDraft: String?
     @State private var confirmingDelete = false
+    @State private var showingHistory = false
     /// Set while the description is edited or its blocks are selected; the check then ends that instead of closing.
     @StateObject private var descriptionFocus = NoteEditorFocus()
     @FocusState private var focus: Field?
@@ -118,8 +119,10 @@ private extension ItemDetailsScreen {
             if !state.hostEvents.isEmpty { hostSection }
             if !state.files.isEmpty { filesSection }
             deleteSection
+            if !isEvent && !state.history.isEmpty { historySection }
         }
         .groupedListStyle()
+        .sheet(isPresented: $showingHistory) { ItemHistorySheet(entries: state.history) }
         .confirmationDialog(
             Text(isEvent ? "details.delete.askEvent" : "details.delete.askTask", bundle: .module),
             isPresented: $confirmingDelete,
@@ -141,8 +144,8 @@ private extension ItemDetailsScreen {
                     Text("details.titlePlaceholder", bundle: .module)
                 }
                 .font(.title3.weight(.semibold))
-                .strikethrough(state.done)
-                .foregroundStyle(state.done ? Theme.Colors.secondaryText : Color.primary)
+                .strikethrough(state.done || state.skipped)
+                .foregroundStyle(state.done || state.skipped ? Theme.Colors.secondaryText : Color.primary)
                 .focused($focus, equals: .title)
                 .singleLineTitle(text(\.title, draft: $titleDraft)) { focus = nil }
                 .accessibilityIdentifier(TasksIdentifiers.detailsTitle)
@@ -165,14 +168,28 @@ private extension ItemDetailsScreen {
     }
 
     var doneButton: some View {
-        Button { viewModel.send(.toggleDone) } label: {
-            Image(systemName: state.done ? "checkmark.circle.fill" : "circle")
+        let closed = state.done || state.skipped
+        return TaskMarkButton(onToggle: { viewModel.send(.toggleDone) }, onSkip: { viewModel.send(.skip) }) {
+            Image(systemName: state.skipped ? "xmark.circle.fill" : (state.done ? "checkmark.circle.fill" : "circle"))
                 .font(.title2)
-                .foregroundStyle(state.done ? Theme.Colors.accent : Theme.Colors.secondaryText)
+                .foregroundStyle(closed ? Theme.Colors.accent : Theme.Colors.secondaryText)
         }
-        .buttonStyle(.borderless)
-        .accessibilityLabel(Text(state.done ? "details.markOpen" : "details.markDone", bundle: .module))
+        .accessibilityLabel(Text(closed ? "details.markOpen" : "details.markDone", bundle: .module))
+        .accessibilityAddTraits(closed ? .isSelected : [])
+        .accessibilityAction(named: Text("tasks.row.skip", bundle: .module)) { viewModel.send(.skip) }
         .accessibilityIdentifier(TasksIdentifiers.detailsDone)
+    }
+
+    /// A quiet way to the history of the task: the calendar is where its days are seen.
+    var historySection: some View {
+        Section {
+            Button { showingHistory = true } label: {
+                Label { Text("details.history", bundle: .module) } icon: { Image(systemName: "clock.arrow.circlepath") }
+                    .font(.footnote)
+                    .foregroundStyle(Theme.Colors.secondaryText)
+            }
+            .accessibilityIdentifier(TasksIdentifiers.historyButton)
+        }
     }
 
     var deleteSection: some View {

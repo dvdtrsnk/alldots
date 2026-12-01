@@ -55,7 +55,8 @@ class ItemDetailsViewModel internal constructor(
             ItemDetailsAction.DismissNotice -> update { it.copy(notice = null) }
             ItemDetailsAction.LoadChoices -> loadChoices()
             ItemDetailsAction.Delete -> delete()
-            is ItemDetailsAction.SetTitle, ItemDetailsAction.ToggleDone, is ItemDetailsAction.SetDescription,
+            is ItemDetailsAction.SetTitle, ItemDetailsAction.ToggleDone, ItemDetailsAction.Skip,
+            is ItemDetailsAction.SetDescription,
             is ItemDetailsAction.SetPlace, is ItemDetailsAction.SetFlagged, is ItemDetailsAction.SetDate,
             is ItemDetailsAction.SetTimed, is ItemDetailsAction.SetEnded, is ItemDetailsAction.SetTimeFrom,
             is ItemDetailsAction.SetTimeTo, is ItemDetailsAction.SetAllDay, is ItemDetailsAction.SetRepeat,
@@ -219,6 +220,8 @@ private fun WorkItem.toState(previous: ItemDetailsState): ItemDetailsState {
         kind = kind,
         title = title,
         done = status == TaskStatus.DONE,
+        skipped = status == TaskStatus.WONT_DO,
+        history = history(),
         description = description,
         place = place,
         flagged = flagged,

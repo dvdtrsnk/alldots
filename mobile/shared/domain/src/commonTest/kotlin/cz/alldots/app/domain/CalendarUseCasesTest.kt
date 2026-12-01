@@ -72,6 +72,21 @@ internal class RecordingCalendarRepository(
         return RepositoryResult.Content(Unit)
     }
 
+    override suspend fun skipTaskInEvent(task: CalendarEntry, event: CalendarEntry): RepositoryResult<Unit> {
+        calls += "skip ${task.id} in ${event.id}"
+        return RepositoryResult.Content(Unit)
+    }
+
+    override suspend fun pullTaskOutOfEvents(task: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<Unit> {
+        calls += "pull ${task.id} to ${schedule.date}"
+        return RepositoryResult.Content(Unit)
+    }
+
+    override suspend fun setTraceDayTime(trace: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<Unit> {
+        calls += "trace ${trace.id} ${schedule.timeFrom}"
+        return RepositoryResult.Content(Unit)
+    }
+
     override suspend fun putTaskInEvent(task: CalendarEntry, event: CalendarEntry): RepositoryResult<Unit> {
         calls += "host ${task.id} ${event.id}"
         return RepositoryResult.Content(Unit)
@@ -211,6 +226,31 @@ class CalendarUseCasesTest {
         assertEquals(listOf("skip t", "done w false"), repository.calls)
     }
 
+    @Test fun `a trace changes only the time of its own day, and is neither deleted nor copied`() = runTest {
+        val repository = RecordingCalendarRepository()
+        val edit = EditCalendarEntry(repository)
+        val trace = entry(id = "trace:t:2026-10-16", kind = CalendarEntryKind.TRACE)
+        val later = trace.schedule.copy(timeFrom = ClockTime(9 * 60))
+        edit.reschedule(trace, later)
+        // Another day is no change of a trace: the day is the chain's, not the trace's.
+        edit.reschedule(trace, later.copy(date = CalendarDay(2026, 10, 17)))
+        edit.delete(trace)
+        edit.duplicate(trace, later)
+        assertEquals(listOf("trace trace:t:2026-10-16 09:00"), repository.calls)
+    }
+
+    @Test fun `a task is skipped in an event and pulled out of its events, and only a task is`() = runTest {
+        val repository = RecordingCalendarRepository()
+        val edit = EditCalendarEntry(repository)
+        val task = entry(id = "t", kind = CalendarEntryKind.TASK)
+        val schedule = task.schedule
+        edit.skipInEvent(task, entry(id = "ev"))
+        edit.pullOutOfEvents(task, schedule)
+        assertEquals(RepositoryResult.Failure(FailureKind.REJECTED), edit.skipInEvent(entry(), entry(id = "ev")))
+        assertEquals(RepositoryResult.Failure(FailureKind.REJECTED), edit.pullOutOfEvents(entry(), schedule))
+        assertEquals(listOf("skip t in ev", "pull t to ${schedule.date}"), repository.calls)
+    }
+
     @Test fun `a task goes into an event and nothing else does`() = runTest {
         val repository = RecordingCalendarRepository()
         val edit = EditCalendarEntry(repository)
@@ -221,7 +261,7 @@ class CalendarUseCasesTest {
         assertEquals(listOf("host t ev"), repository.calls)
     }
 
-    @Test fun `a task's checkbox in an event completes it there and opens one done there and toggles one not listed`() =
+    @Test fun `a task's checkbox in an event completes it there, opens one done there, leaves one done elsewhere locked and toggles one not listed`() =
         runTest {
             val repository = RecordingCalendarRepository()
             val edit = EditCalendarEntry(repository)
@@ -249,7 +289,6 @@ class CalendarUseCasesTest {
                 listOf(
                     "complete open in ev",
                     "complete missed in ev",
-                    "complete elsewhere in ev",
                     "complete moved in ev",
                     "done done false",
                     "done other true",

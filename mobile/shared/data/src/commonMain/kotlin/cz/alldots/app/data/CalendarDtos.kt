@@ -90,7 +90,12 @@ internal data class TimelineEntryDto(
 )
 
 @Serializable
-internal data class EventTaskDto(val taskId: String, val title: String, val state: EventTaskStateDto)
+internal data class EventTaskDto(
+    val taskId: String,
+    val title: String,
+    val state: EventTaskStateDto,
+    val skipped: Boolean = false,
+)
 
 @Serializable
 internal data class EventTaskStateDto(
