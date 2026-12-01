@@ -142,6 +142,7 @@ private extension TrashScreen {
                     .accessibilityIdentifier(AccountIdentifiers.trashRestorePrefix + id)
             }
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AccountIdentifiers.trashRowPrefix + id)
     }
 

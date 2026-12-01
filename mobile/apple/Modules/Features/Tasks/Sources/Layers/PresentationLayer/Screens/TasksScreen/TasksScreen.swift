@@ -145,7 +145,7 @@ private extension TasksScreen {
                 skip: { viewModel.send(.skip(taskId: row.id)) },
                 beginEdit: { beginEditing(row) },
                 commit: { commitEditing(row) },
-                openDetails: { viewModel.send(.openDetails(taskId: row.id)) }
+                openDetails: { openDetails(row) }
             )
         }
         if group.rows.isEmpty { allDone }
@@ -272,6 +272,13 @@ private extension TasksScreen {
         editingId = row.id
         editDraft = row.title
         focus = .row(row.id)
+    }
+
+    /// The row's editing ends before the details open, so the list is not left with a field waiting for focus.
+    func openDetails(_ row: TaskRow) {
+        commitEditing(row)
+        focus = nil
+        viewModel.send(.openDetails(taskId: row.id))
     }
 
     func commitEditing(_ row: TaskRow) {

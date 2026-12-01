@@ -9,6 +9,9 @@ import SwiftUI
 /// stays in this view until the field is left; the shared ViewModel gets it then. The description is a note in the
 /// light note editor, kept as Markdown, which hands each change to the shared ViewModel. A sheet that also shows
 /// another page of the item puts its switch (`principal`) in the middle of the bar, in place of the title.
+/// Room under the last row of the sheet for the Semp bubble, a little more than its size.
+private let detailsBubbleClearance: CGFloat = 88
+
 struct ItemDetailsScreen<Principal: View>: View {
 
     // MARK: - Dependencies
@@ -122,6 +125,8 @@ private extension ItemDetailsScreen {
             if !isEvent && !state.history.isEmpty { historySection }
         }
         .groupedListStyle()
+        // The last rows scroll clear of the Semp bubble, which floats over the bottom corner of every sheet.
+        .contentMargins(.bottom, detailsBubbleClearance, for: .scrollContent)
         .sheet(isPresented: $showingHistory) { ItemHistorySheet(entries: state.history) }
         .confirmationDialog(
             Text(isEvent ? "details.delete.askEvent" : "details.delete.askTask", bundle: .module),
