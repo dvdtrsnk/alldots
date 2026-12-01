@@ -145,7 +145,7 @@ private extension ItemDetailsScreen {
                 }
                 .font(.title3.weight(.semibold))
                 .strikethrough(state.done || state.skipped)
-                .foregroundStyle(state.done || state.skipped ? Theme.Colors.secondaryText : Color.primary)
+                .foregroundStyle(isClosed ? Theme.Colors.secondaryText : Color.primary)
                 .focused($focus, equals: .title)
                 .singleLineTitle(text(\.title, draft: $titleDraft)) { focus = nil }
                 .accessibilityIdentifier(TasksIdentifiers.detailsTitle)
@@ -168,16 +168,24 @@ private extension ItemDetailsScreen {
     }
 
     var doneButton: some View {
-        let closed = state.done || state.skipped
-        return TaskMarkButton(onToggle: { viewModel.send(.toggleDone) }, onSkip: { viewModel.send(.skip) }) {
-            Image(systemName: state.skipped ? "xmark.circle.fill" : (state.done ? "checkmark.circle.fill" : "circle"))
+        TaskMarkButton(onToggle: { viewModel.send(.toggleDone) }, onSkip: { viewModel.send(.skip) }, mark: {
+            Image(systemName: markSymbol)
                 .font(.title2)
-                .foregroundStyle(closed ? Theme.Colors.accent : Theme.Colors.secondaryText)
-        }
-        .accessibilityLabel(Text(closed ? "details.markOpen" : "details.markDone", bundle: .module))
-        .accessibilityAddTraits(closed ? .isSelected : [])
+                .foregroundStyle(isClosed ? Theme.Colors.accent : Theme.Colors.secondaryText)
+        })
+        .accessibilityLabel(Text(isClosed ? "details.markOpen" : "details.markDone", bundle: .module))
+        .accessibilityAddTraits(isClosed ? .isSelected : [])
         .accessibilityAction(named: Text("tasks.row.skip", bundle: .module)) { viewModel.send(.skip) }
         .accessibilityIdentifier(TasksIdentifiers.detailsDone)
+    }
+
+    /// Done, or one the person decided not to do.
+    var isClosed: Bool { state.done || state.skipped }
+
+    /// A check for a done task, a cross for a skipped one.
+    var markSymbol: String {
+        if state.skipped { return "xmark.circle.fill" }
+        return state.done ? "checkmark.circle.fill" : "circle"
     }
 
     /// A quiet way to the history of the task: the calendar is where its days are seen.

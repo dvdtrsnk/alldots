@@ -90,14 +90,18 @@ final class SharedDetailsMappingTests: XCTestCase {
             (.reopened, .reopened), (.hosted, .hosted), (.unhosted, .unhosted), (.done, .done), (.wontDo, .wontDo)
         ]
         let history = entries.map {
-            SharedSDK.ItemHistoryEntry(kind: $0.0, day: "2026-11-30", otherDay: "2026-11-28", time: "18:00", eventName: "Focus")
+            SharedSDK.ItemHistoryEntry(
+                kind: $0.0, day: "2026-11-30", otherDay: "2026-11-28", time: "18:00", eventName: "Focus"
+            )
         }
         let state = SharedItemDetailsScreenModel.state(detailsState(.content, skipped: true, history: history))
         XCTAssertTrue(state.skipped)
         XCTAssertEqual(state.history.map(\.kind), entries.map(\.1))
         XCTAssertEqual(
             state.history.first,
-            CoreKit.ItemHistoryEntry(kind: .planned, day: "2026-11-30", otherDay: "2026-11-28", time: "18:00", eventName: "Focus")
+            CoreKit.ItemHistoryEntry(
+                kind: .planned, day: "2026-11-30", otherDay: "2026-11-28", time: "18:00", eventName: "Focus"
+            )
         )
     }
 

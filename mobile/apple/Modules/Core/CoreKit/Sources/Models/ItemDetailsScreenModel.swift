@@ -136,7 +136,13 @@ public struct ItemHistoryEntry: Equatable, Sendable {
     public let time: String?
     public let eventName: String?
 
-    public init(kind: ItemHistoryKind, day: String?, otherDay: String? = nil, time: String? = nil, eventName: String? = nil) {
+    public init(
+        kind: ItemHistoryKind,
+        day: String?,
+        otherDay: String? = nil,
+        time: String? = nil,
+        eventName: String? = nil
+    ) {
         self.kind = kind
         self.day = day
         self.otherDay = otherDay
