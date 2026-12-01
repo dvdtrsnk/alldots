@@ -22,12 +22,14 @@ class AuthenticatedApiOfflineTest {
     private val directory = newTestDirectory()
     private val requests = mutableListOf<String>()
     private var reachable = true
+    private var patchStatus = HttpStatusCode.OK
 
     private fun TestScope.api(offline: OfflineLayer? = layer()): AuthenticatedApi {
         val engine = MockEngine { request ->
             if (!reachable) error("no network")
             requests += "${request.method.value} ${request.url.encodedPath}"
-            respond("""{"n":${requests.size}}""", HttpStatusCode.OK, headersOf("ETag", "\"v${requests.size}\""))
+            val status = if (request.method == HttpMethod.Patch) patchStatus else HttpStatusCode.OK
+            respond("""{"n":${requests.size}}""", status, headersOf("ETag", "\"v${requests.size}\""))
         }
         val storage = InMemorySessionStorage().apply { save(StoredSession("https://s.example", "tok")) }
         return AuthenticatedApi(ApiClient(engine), storage, offline = offline) {}
@@ -91,6 +93,15 @@ class AuthenticatedApiOfflineTest {
         api.send(HttpMethod.Patch, "/api/items/i1", body = "{}")
         api.send(HttpMethod.Get, "/api/overview")
         assertEquals(2, count("GET /api/overview"))
+    }
+
+    @Test fun `a write refused for a stale version makes the kept reads stale`() = runTest {
+        val api = api()
+        api.send(HttpMethod.Get, "/api/items/i1")
+        patchStatus = HttpStatusCode.Conflict
+        api.send(HttpMethod.Patch, "/api/items/i1", body = "{}")
+        api.send(HttpMethod.Get, "/api/items/i1")
+        assertEquals(2, count("GET /api/items/i1"))
     }
 
     @Test fun `saving the text of a page makes the kept reads stale`() = runTest {
