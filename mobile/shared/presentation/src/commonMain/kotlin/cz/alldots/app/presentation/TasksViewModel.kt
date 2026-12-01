@@ -59,6 +59,16 @@ class TasksViewModel internal constructor(
     private var loadJob: Job? = null
     private val writes = Mutex()
 
+    /** Writes shown on the rows that have not been answered yet. */
+    private var pendingWrites = 0
+
+    /**
+     * What each answered write left, by task id, with the version it was written against. A list read right after a
+     * write can still answer the task as it was before (the device answers at once and reads again behind); such a
+     * row keeps what the write left until a read names another version.
+     */
+    private val written = mutableMapOf<String, Pair<String, WorkItem>>()
+
     init {
         load(silent = false)
         viewModelScope.launch { dependencies.changes.events.collect { load(silent = true) } }
@@ -113,7 +123,7 @@ class TasksViewModel internal constructor(
                     }
                 }
                 is RepositoryResult.Content -> {
-                    loaded = result.value
+                    loaded = result.value.map(::notOlderThanWritten)
                     update { shaped(it.copy(phase = TasksPhase.CONTENT, failure = null)) }
                 }
             }
@@ -153,16 +163,30 @@ class TasksViewModel internal constructor(
 
     private fun write(task: WorkItem, change: ItemChange, reload: Boolean, optimistic: (WorkItem) -> WorkItem) {
         replace(optimistic(task))
+        pendingWrites += 1
         viewModelScope.launch {
             val result = writes.withLock {
-                val current = loaded.firstOrNull { it.id == task.id } ?: return@withLock null
-                try {
+                val current = loaded.firstOrNull { it.id == task.id }
+                if (current == null) {
+                    pendingWrites -= 1
+                    return@withLock null
+                }
+                val written = try {
                     dependencies.items.update(current, change)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
                     RepositoryResult.Failure(FailureKind.UNAVAILABLE)
                 }
+                pendingWrites -= 1
+                // The next queued write reads the version this one left, so it is taken before the lock is released;
+                // while later writes wait, the row keeps what they show.
+                if (written is RepositoryResult.Content) {
+                    this@TasksViewModel.written[task.id] = current.version to written.value
+                    val latest = loaded.firstOrNull { it.id == task.id }
+                    replace(if (pendingWrites > 0 && latest != null) latest.copy(version = written.value.version) else written.value)
+                }
+                written
             }
             ensureActive()
             when (result) {
@@ -171,12 +195,16 @@ class TasksViewModel internal constructor(
                     replace(task)
                     update { it.copy(notice = result.kind) }
                 }
-                is RepositoryResult.Content -> {
-                    replace(result.value)
-                    if (reload) load(silent = true)
-                }
+                is RepositoryResult.Content -> if (reload) load(silent = true)
             }
         }
+    }
+
+    private fun notOlderThanWritten(read: WorkItem): WorkItem {
+        val (before, after) = written[read.id] ?: return read
+        if (read.version == before) return after
+        written.remove(read.id)
+        return read
     }
 
     private fun add(title: String) {
