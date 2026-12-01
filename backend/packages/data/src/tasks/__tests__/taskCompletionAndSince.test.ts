@@ -10,6 +10,7 @@ import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } f
 import { taskPreWriteTransform, prepareTaskProposal } from "../taskPreWriteTransform.js";
 import { taskDisplayDay } from "../taskDisplayDay.js";
 
+const USER = { writerKind: "user" } as const;
 let admin: Pool;
 let pool: Pool;
 let tenant: string;
@@ -182,6 +183,45 @@ describe("Tasks completion and first planned day", () => {
         });
         expect(moved.properties.since ?? null).toBeNull();
         expect(moved.properties.sinceTime ?? null).toBeNull();
+      }
+    }));
+  it("lands a not done task planned before today on today at once, keeping the planned day as since", async () =>
+    runInTenant(tenant, async () => {
+      const cp = createChokePoint(pool);
+      const created = await cp.createItem(
+        {
+          databaseId: tasks,
+          properties: { name: "Two days ago", date: "2026-10-13", timeFrom: "10:00", timeTo: "11:00" },
+        },
+        undefined,
+        undefined,
+        USER,
+      );
+      expect(created.properties).toMatchObject({
+        date: "2026-10-15",
+        timeFrom: null,
+        timeTo: null,
+        since: "2026-10-13",
+        sinceTime: { from: "10:00", to: "11:00" },
+      });
+      // Planned again for an even earlier day, it keeps the day it was first planned for.
+      const replanned = await cp.updateItem(
+        { databaseId: tasks, itemId: created.id, ifVersion: created.version, propertiesPatch: { date: "2026-10-01" } },
+        undefined,
+        undefined,
+        USER,
+      );
+      expect(replanned.properties).toMatchObject({ date: "2026-10-15", since: "2026-10-13" });
+      // A day that is not past, a closed task and a task without a day stay as they are.
+      for (const properties of [
+        { name: "Today", date: "2026-10-15" },
+        { name: "Done", date: "2026-10-13", status: "done" },
+        { name: "Skipped", date: "2026-10-13", status: "wontDo" },
+        { name: "Undated" },
+      ]) {
+        const item = await cp.createItem({ databaseId: tasks, properties }, undefined, undefined, USER);
+        expect(item.properties.date ?? null).toBe(properties.date ?? null);
+        expect(item.properties.since ?? null).toBeNull();
       }
     }));
   it("captures the old overdue day and time once", async () =>

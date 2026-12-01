@@ -143,6 +143,7 @@ extension CalendarItem {
             hasEnd: item.hasEnd,
             done: item.done,
             missed: item.missed,
+            skipped: item.skipped,
             place: item.place,
             tentative: item.tentative,
             editable: item.editable,

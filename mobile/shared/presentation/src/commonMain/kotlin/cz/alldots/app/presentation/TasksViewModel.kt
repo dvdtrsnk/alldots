@@ -77,6 +77,7 @@ class TasksViewModel internal constructor(
             TasksAction.Retry -> load(silent = false)
             TasksAction.Refresh -> load(silent = true)
             is TasksAction.ToggleDone -> toggleDone(action.taskId)
+            is TasksAction.SkipTask -> skip(action.taskId)
             is TasksAction.Rename -> rename(action.taskId, singleLineTitle(action.title))
             is TasksAction.Add -> add(singleLineTitle(action.title))
             is TasksAction.OpenDetails -> emit(TasksEffect.OpenDetails(action.taskId))
@@ -131,9 +132,14 @@ class TasksViewModel internal constructor(
     private suspend fun loadCatalog(): RepositoryResult<TasksCatalog> =
         dependencies.catalog.projects().map { projects -> TasksCatalog(projects) }
 
+    private fun skip(taskId: String) {
+        val task = loaded.firstOrNull { it.id == taskId } ?: return
+        write(task, ItemChange.WontDo, reload = true) { it.copy(status = TaskStatus.WONT_DO) }
+    }
+
     private fun toggleDone(taskId: String) {
         val task = loaded.firstOrNull { it.id == taskId } ?: return
-        val done = task.status != TaskStatus.DONE
+        val done = task.status == TaskStatus.NOT_DONE || task.status == TaskStatus.MISSED
         write(task, ItemChange.Done(done), reload = true) {
             it.copy(status = if (done) TaskStatus.DONE else TaskStatus.NOT_DONE)
         }

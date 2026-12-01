@@ -18,6 +18,9 @@ import { readCalendarTimeline, readTentativeEventIds } from "../timelineRead.js"
 import { createInvitation } from "./invitationFixtures.js";
 import { hideSleepInCalendar } from "./hideSleepInCalendar.js";
 
+import { pinServerDay } from "../../testSupport/pinServerDay.js";
+
+pinServerDay("2026-09-01");
 let admin: Pool;
 let runtime: Pool;
 

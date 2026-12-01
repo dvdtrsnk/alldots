@@ -59,10 +59,14 @@ class EditCalendarEntry(private val repository: CalendarRepository) {
 
     suspend fun toggleDone(entry: CalendarEntry): RepositoryResult<Unit> =
         if (entry.isEditable && entry.kind == CalendarEntryKind.TASK) {
-            repository.setTaskDone(entry, !entry.isDone)
+            repository.setTaskDone(entry, !(entry.isDone || entry.isSkipped))
         } else {
             refused(false)
         }
+
+    /** The quick second tap on a task's check mark: the task will not be done. */
+    suspend fun skip(entry: CalendarEntry): RepositoryResult<Unit> =
+        if (entry.isEditable && entry.kind == CalendarEntryKind.TASK) repository.skipTask(entry) else refused(false)
 
     suspend fun putTaskInEvent(task: CalendarEntry, event: CalendarEntry): RepositoryResult<Unit> {
         val fits = task.isEditable && task.kind == CalendarEntryKind.TASK && event.isEditable &&

@@ -14,6 +14,7 @@ import cz.alldots.app.domain.ScheduleEditing
 import cz.alldots.app.domain.isEditable
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
@@ -91,6 +92,19 @@ abstract class CalendarGestureViewModel internal constructor(
         when {
             inEventId == null -> write { edit.toggleDone(entry) }
             event != null -> write { edit.toggleDoneInEvent(entry, event) }
+        }
+    }
+
+    /**
+     * The task on its own row will not be done. It is the second tap of a quick pair, so the write of the first is
+     * usually still on its way: this waits until it and the reload after it are done, and reads the task again, as its
+     * version has moved on.
+     */
+    internal fun skipTask(itemId: String) {
+        viewModelScope.launch {
+            state.first { !it.busy }
+            val entry = entryOf(itemId) ?: return@launch
+            write { edit.skip(entry) }
         }
     }
 

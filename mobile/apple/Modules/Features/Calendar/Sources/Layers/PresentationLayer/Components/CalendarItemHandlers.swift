@@ -19,5 +19,7 @@ struct CalendarItemHandlers {
     let dragEnded: () -> Void
     /// The checkbox of a task, on its own row or in the event `inEventId`.
     let toggle: (_ itemId: String, _ inEventId: String?) -> Void
+    /// The quick second tap on the checkbox of a task on its own row: the task will not be done.
+    let skip: (_ itemId: String) -> Void
     let openTask: (_ taskId: String) -> Void
 }

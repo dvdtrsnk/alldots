@@ -16,6 +16,8 @@ struct CalendarTimedItemView: View {
     let height: CGFloat
     /// The checkbox of the task `itemId`, on its own block or in the event `inEventId`.
     let onToggle: (_ itemId: String, _ inEventId: String?) -> Void
+    /// The quick second tap on the checkbox of the task on its own block: it will not be done.
+    let onSkip: (_ itemId: String) -> Void
     let onOpenTask: (String) -> Void
 
     // MARK: - Body
@@ -24,11 +26,14 @@ struct CalendarTimedItemView: View {
             if item.isTask {
                 CalendarTaskCheckbox(
                     done: item.done,
+                    skipped: item.skipped,
                     tint: item.tint,
                     size: 18,
                     enabled: item.canToggle,
-                    label: item.toggleLabel
-                ) { onToggle(item.id, nil) }
+                    label: item.toggleLabel,
+                    onSkip: { onSkip(item.id) },
+                    toggle: { onToggle(item.id, nil) }
+                )
                 .padding(.leading, 8)
                 .padding(.top, Layout.checkboxTop(height))
             } else {
@@ -107,7 +112,7 @@ private extension CalendarTimedItemView {
         HStack(spacing: 4) {
             Text(item.displayTitle)
                 .font(.caption.weight(.semibold))
-                .strikethrough(item.done)
+                .strikethrough(item.isClosed)
                 .foregroundStyle(titleStyle)
                 .lineLimit(Layout.titleLines(height))
             if !item.tasks.isEmpty {

@@ -6,6 +6,7 @@ import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import { runAsSystem, runInTenant } from "@alldots/shared";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
+import { SYSTEM_WRITER } from "../chokePoint/writerKind.js";
 import { createItemWithClient, updateItemWithClient } from "../chokePoint/itemWrites.js";
 import { createRelationWithClient } from "../chokePoint/relationOps.js";
 import { createViewTypeRegistry } from "../chokePoint/viewTypeRegistry.js";
@@ -247,8 +248,10 @@ function inTenant<T>(fn: () => Promise<T>): Promise<T> {
   return runInTenant(tenant, fn);
 }
 
+/** Created as the system, which keeps a day before today: a user's write would land on today at once. */
 async function task(properties: Record<string, unknown>): Promise<string> {
-  return (await inTenant(() => cp.createItem({ databaseId: tasksId, properties: { name: "Task", ...properties } }))).id;
+  const input = { databaseId: tasksId, properties: { name: "Task", ...properties } };
+  return (await inTenant(() => cp.createItem(input, undefined, undefined, SYSTEM_WRITER))).id;
 }
 
 async function row(id: string): Promise<z.infer<typeof itemRow>> {

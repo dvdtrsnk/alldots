@@ -91,6 +91,8 @@ data class CalendarItem(
     val hasEnd: Boolean,
     val done: Boolean,
     val missed: Boolean,
+    /** The person decided not to do the task: a cross where a done task has a check. */
+    val skipped: Boolean = false,
     val place: String?,
     val tentative: Boolean,
     val editable: Boolean,

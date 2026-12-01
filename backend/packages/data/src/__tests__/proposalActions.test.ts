@@ -5830,7 +5830,7 @@ describe("Processing proposal confirm/reject/revise (issue #105)", () => {
 
     it("confirm creates the task with the card's name and date, its Threads.tasks edge and the thread's project and people as inherited values", async () => {
       const { thread, project, people } = await newConversation();
-      const card = await createThreadCard(thread.itemId, { name: "Pay the invoice", date: "2026-11-20" });
+      const card = await createThreadCard(thread.itemId, { name: "Pay the invoice", date: "2027-11-20" });
 
       const confirmed = await confirm(card.id);
 
@@ -5843,7 +5843,7 @@ describe("Processing proposal confirm/reject/revise (issue #105)", () => {
       const history = confirmed.properties.history as Array<Record<string, unknown>>;
       expect(history[history.length - 1]).toMatchObject({ author: "user", message: "Confirmed by user." });
       const task = await scoped((client) => itemsStore.getItemById(client, tasksId, taskId));
-      expect(task?.properties).toMatchObject({ name: "Pay the invoice", date: "2026-11-20" });
+      expect(task?.properties).toMatchObject({ name: "Pay the invoice", date: "2027-11-20" });
       expect((await writtenState()).tasks).toEqual([taskId]);
       expect(await relatedIds("threads", "tasks", thread.itemId)).toEqual([taskId]);
       expect(await relatedIds("tasks", "project", taskId)).toEqual([project]);
@@ -5891,7 +5891,7 @@ describe("Processing proposal confirm/reject/revise (issue #105)", () => {
 
     it("a card edited before confirm uses the edited name and date", async () => {
       const { thread } = await newConversation();
-      const card = await createThreadCard(thread.itemId, { name: "Pay the invoice", date: "2026-11-20" });
+      const card = await createThreadCard(thread.itemId, { name: "Pay the invoice", date: "2027-11-20" });
 
       const revised = await revise(card.id, {
         entityKind: "database",
@@ -5932,7 +5932,7 @@ describe("Processing proposal confirm/reject/revise (issue #105)", () => {
       ],
       [
         "no name",
-        () => ({ entityKind: "database", target: tasksId, properties: { date: "2026-11-20" } }),
+        () => ({ entityKind: "database", target: tasksId, properties: { date: "2027-11-20" } }),
         "properties",
       ],
       ["an empty name", () => ({ entityKind: "database", target: tasksId, properties: { name: "" } }), "properties"],

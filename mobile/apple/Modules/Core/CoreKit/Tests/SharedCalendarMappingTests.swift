@@ -78,8 +78,8 @@ final class SharedCalendarMappingTests: XCTestCase {
             [CoreKit.CalendarEventTask(id: "t1", title: "Agenda", state: .doneElsewhere, note: "Review")]
         )
         XCTAssertEqual(
-            [item?.hasEnd, item?.done, item?.missed, item?.tentative, item?.editable],
-            [true, true, true, true, false]
+            [item?.hasEnd, item?.done, item?.missed, item?.skipped, item?.tentative, item?.editable],
+            [true, true, true, true, true, false]
         )
     }
 
@@ -165,6 +165,11 @@ final class SharedCalendarMappingTests: XCTestCase {
         XCTAssertEqual(CoreKit.CalendarZoom.year.shared, .year)
         XCTAssertEqual(CoreKit.CalendarZoom.month.shared, .month)
         XCTAssertEqual(CoreKit.CalendarZoom.day.shared, .day)
+    }
+
+    func testTheSkipGestureMapsToItsKotlinAction() {
+        let skip = SharedCalendarScreenModel.action(.gesture(.skipTask(itemId: "c")))
+        XCTAssertEqual((skip as? SharedSDK.CalendarActionGestureSkipTask)?.itemId, "c")
     }
 
     func testGestureActionsMapEveryCase() throws {

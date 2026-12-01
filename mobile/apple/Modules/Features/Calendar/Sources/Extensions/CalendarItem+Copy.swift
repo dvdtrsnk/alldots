@@ -28,9 +28,12 @@ extension CalendarItem {
         return String(format: String(localized: "calendar.hostedFrom", bundle: .module), hostEventTitle)
     }
 
+    /// Done, or one the person decided not to do: a task that is no longer open.
+    var isClosed: Bool { done || skipped }
+
     /// The label of the checkbox in front of a task.
     var toggleLabel: String {
-        let key = done ? "calendar.toggle.open" : "calendar.toggle.done"
+        let key = isClosed ? "calendar.toggle.open" : "calendar.toggle.done"
         return String(format: String(localized: String.LocalizationValue(key), bundle: .module), title)
     }
 

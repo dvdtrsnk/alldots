@@ -67,6 +67,11 @@ internal class RecordingCalendarRepository(
         return RepositoryResult.Content(Unit)
     }
 
+    override suspend fun skipTask(entry: CalendarEntry): RepositoryResult<Unit> {
+        calls += "skip ${entry.id}"
+        return RepositoryResult.Content(Unit)
+    }
+
     override suspend fun putTaskInEvent(task: CalendarEntry, event: CalendarEntry): RepositoryResult<Unit> {
         calls += "host ${task.id} ${event.id}"
         return RepositoryResult.Content(Unit)
@@ -191,6 +196,19 @@ class CalendarUseCasesTest {
         edit.toggleDone(entry(id = "u", kind = CalendarEntryKind.TASK, status = "done"))
         assertEquals(RepositoryResult.Failure(FailureKind.REJECTED), edit.toggleDone(entry()))
         assertEquals(listOf("done t true", "done u false"), repository.calls)
+    }
+
+    @Test fun `only a task can be skipped and a skipped task opens again`() = runTest {
+        val repository = RecordingCalendarRepository()
+        val edit = EditCalendarEntry(repository)
+        edit.skip(entry(id = "t", kind = CalendarEntryKind.TASK))
+        assertEquals(RepositoryResult.Failure(FailureKind.REJECTED), edit.skip(entry()))
+        assertEquals(
+            RepositoryResult.Failure(FailureKind.REJECTED),
+            edit.skip(entry(id = "r", kind = CalendarEntryKind.TASK, readOnly = true)),
+        )
+        edit.toggleDone(entry(id = "w", kind = CalendarEntryKind.TASK, status = "wontDo"))
+        assertEquals(listOf("skip t", "done w false"), repository.calls)
     }
 
     @Test fun `a task goes into an event and nothing else does`() = runTest {

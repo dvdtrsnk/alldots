@@ -76,6 +76,7 @@ class CalendarViewModel internal constructor(
             }
             is CalendarAction.Gesture.Select -> select(action.itemId)
             is CalendarAction.Gesture.ToggleDone -> toggleDone(action.itemId, action.inEventId)
+            is CalendarAction.Gesture.SkipTask -> skipTask(action.itemId)
             is CalendarAction.Gesture.SleepDrag -> sleepDrag(action)
             is CalendarAction.Gesture.EndSleepDrag -> endSleepDrag(action.commit)
             is CalendarAction.Gesture.DragMove -> dragMove(action)

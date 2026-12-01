@@ -270,6 +270,7 @@ beforeAll(async () => {
 }, 120_000);
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -277,6 +278,12 @@ afterAll(async () => {
   await pool?.end();
   await admin?.end();
 });
+
+/** The routes plan a task for 16 Oct 2026; a day before the server's today would land on today. */
+function pinDayBeforeThePlannedDay(): void {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-10-15T08:00:00Z"));
+}
 
 describe("PUT /api/tasks/:id/host-events/:eventId (issue #1764)", () => {
   it("creates the edge with the server's addedAt, whatever the body carries, and lists the event", async () => {
@@ -495,6 +502,7 @@ describe("DELETE /api/tasks/:id/host-events/:eventId (issue #1764)", () => {
 
 describe("DELETE /api/tasks/:id/host-events (issue #1764)", () => {
   it("removes every edge and sets the new date and time in the same write", async () => {
+    pinDayBeforeThePlannedDay();
     const taskId = await task({ date: "2026-10-12" });
     const [first, second, trashed] = [await event(), await event(), await event()];
     for (const eventId of [first, second, trashed]) await put(taskId, eventId);
@@ -525,6 +533,7 @@ describe("DELETE /api/tasks/:id/host-events (issue #1764)", () => {
   });
 
   it("changes nothing when the new time is refused", async () => {
+    pinDayBeforeThePlannedDay();
     const taskId = await task({ date: "2026-10-12", timeFrom: "07:00" });
     const [first, second] = [await event(), await event()];
     await put(taskId, first);
@@ -561,6 +570,7 @@ describe("DELETE /api/tasks/:id/host-events (issue #1764)", () => {
   });
 
   it("sets the date of a task that sits in no event", async () => {
+    pinDayBeforeThePlannedDay();
     const taskId = await task({ date: "2026-10-12" });
     const response = await removeAll(taskId, { date: "2026-10-16" });
     expect(response).toEqual({ status: 200, body: { taskId, hostEvents: [] } });

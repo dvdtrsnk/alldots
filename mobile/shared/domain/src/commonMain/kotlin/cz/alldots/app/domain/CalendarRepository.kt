@@ -1,5 +1,6 @@
 package cz.alldots.app.domain
 
+import cz.alldots.app.core.FailureKind
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -89,6 +90,12 @@ interface CalendarRepository {
 
     /** Marks a task done or open again; an occurrence of a series is stored first. */
     suspend fun setTaskDone(entry: CalendarEntry, done: Boolean): RepositoryResult<Unit>
+
+    /**
+     * Marks a task as one the person will not do (`wontDo`): it closes on its day like a done task. An occurrence of a
+     * series is stored first. A repository that cannot say so refuses.
+     */
+    suspend fun skipTask(entry: CalendarEntry): RepositoryResult<Unit> = RepositoryResult.Failure(FailureKind.REJECTED)
 
     /** Puts a task into an event; the task is shown there until the event ends. Occurrences are stored first. */
     suspend fun putTaskInEvent(task: CalendarEntry, event: CalendarEntry): RepositoryResult<Unit>

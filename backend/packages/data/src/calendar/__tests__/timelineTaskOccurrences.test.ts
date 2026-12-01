@@ -35,6 +35,9 @@ import { createCalendarTimelineRouteHandler } from "../timelineRouteHandler.js";
 import type { CalendarTaskOccurrence, CalendarTimelineContext, CalendarTimelineEntry } from "../timelineSources.js";
 import { readTaskOccurrenceTimelineItems } from "../timelineTaskOccurrenceSource.js";
 
+import { pinServerDay } from "../../testSupport/pinServerDay.js";
+
+pinServerDay("2026-09-01");
 interface SeededTenant {
   id: string;
   tasksId: string;
@@ -533,7 +536,7 @@ describe("calendar timeline: recurring task occurrences (issue gh-1886)", () => 
     expect(new Set(result.map((entry) => entry.id)).size).toBe(result.length);
   });
 
-  it("leaves out a stored occurrence of a series that is gone when it will not be done, and shows the others only in their range", async () => {
+  it("shows a stored occurrence of a series that is gone when it will not be done, with the others in their range", async () => {
     const w = world(await seededTenant());
     const { seriesId } = await stretchFixture(w);
     const currentId = await w.occurrenceItemId(seriesId, "2026-10-16");
@@ -546,9 +549,9 @@ describe("calendar timeline: recurring task occurrences (issue gh-1886)", () => 
 
     const result = await w.occurrences("2026-10-14", "2026-10-18");
 
-    expect(result.map((entry) => entry.occurrenceDate)).toEqual(["2026-10-14", "2026-10-15"]);
+    expect(result.map((entry) => entry.occurrenceDate)).toEqual(["2026-10-14", "2026-10-15", "2026-10-16"]);
     expect(result.map((entry) => entry.id)).toContain(doneId);
-    expect(result.map((entry) => entry.id)).not.toContain(currentId);
+    expect(result.find((entry) => entry.id === currentId)?.status).toBe("wontDo");
   });
 
   it("keeps showing a Task without a series through the core Tasks source next to the occurrences", async () => {
@@ -645,14 +648,16 @@ describe("calendar timeline: recurring task occurrences (issue gh-1886)", () => 
     expect(virtual).toMatchObject({ overridden: false, project: null, people: [] });
   });
 
-  it("leaves out a stored occurrence that will not be done, and does not show its date as virtual", async () => {
+  it("shows a stored occurrence that will not be done as itself, and does not show its date as virtual", async () => {
     const w = world(await seededTenant());
     const { seriesId } = await stretchFixture(w);
 
     await w.writeOccurrence(seriesId, "2026-10-17", { status: "wontDo" });
     const result = await w.occurrences("2026-10-16", "2026-10-18");
 
-    expect(result.map((entry) => entry.occurrenceDate)).toEqual(["2026-10-16", "2026-10-18"]);
+    expect(result.map((entry) => entry.occurrenceDate)).toEqual(["2026-10-16", "2026-10-17", "2026-10-18"]);
+    expect(result.map((entry) => entry.status)).toEqual(["notDone", "wontDo", "notDone"]);
+    expect(result[1]?.readOnly).toBe(false);
   });
 
   it("hides a stored occurrence while it sits in an Event that has not ended, and shows it afterwards", async () => {

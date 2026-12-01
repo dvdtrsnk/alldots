@@ -699,6 +699,7 @@ describe("value link state on writes", () => {
 
   afterEach(() => {
     setInvalidationHook(() => {});
+    vi.useRealTimers();
     vi.restoreAllMocks();
   });
 
@@ -2342,7 +2343,12 @@ describe("value link state on writes", () => {
     ] as const)(
       "serializes %s item and handoff writes with %s",
       async (kind, order) => {
-        if (kind === "transformed") await seedSystem(pool);
+        if (kind === "transformed") {
+          // The task is planned for 14 Oct 2026, which must not be before today.
+          vi.useFakeTimers({ toFake: ["Date"] });
+          vi.setSystemTime(new Date("2026-10-13T08:00:00Z"));
+          await seedSystem(pool);
+        }
         const tenant = kind === "transformed" ? getTenantZeroId() : await createTestTenant(pool);
         const otherTenant = await createTestTenant(pool);
         await withRuntimePool(async (userPool, userOperations) =>

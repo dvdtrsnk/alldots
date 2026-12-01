@@ -105,3 +105,4 @@ export {
   reviseProposalWithClient,
   updateProposalValuesWithClient,
 } from "../inbox/proposalActions.js";
+export { pinServerDay } from "./pinServerDay.js";

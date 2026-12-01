@@ -28,6 +28,7 @@ internal fun CalendarEntry.toItem(day: CalendarDay, color: String, lane: Timelin
         hasEnd = timeTo != null && !continuesAfter(day),
         done = isDone,
         missed = isMissed,
+        skipped = isSkipped,
         place = place,
         tentative = tentative,
         editable = isEditable,

@@ -88,8 +88,51 @@ async function withEffectiveDate(
   return { ...output, effectiveDate };
 }
 
-async function applyTaskRules(context: ItemPreWriteTransformContext): Promise<Record<string, unknown>> {
+/**
+ * A one-off `notDone` task given a day before today lands on today at once, as the nightly rollover would have moved
+ * it: `date` today, no times, and `since` (with `sinceTime`) keeping the day it was planned for, so the days between
+ * show it as not done. A task that already has a `since` keeps it, one in an Event is placed by its Events and a
+ * recurring occurrence keeps its date. A system writer's patch and any other patch are returned as they are.
+ */
+async function rollPastDate(context: ItemPreWriteTransformContext): Promise<Record<string, unknown>> {
   const { stored, patch, client } = context;
+  const planned = patch.date;
+  // System writers (the nightly rollover, series handovers, sync) place a task where they mean it.
+  if (context.writer.writerKind === "system") return patch;
+  if (
+    typeof planned !== "string" ||
+    !CALENDAR_DATE_PATTERN.test(planned) ||
+    !DateTime.fromISO(planned, { zone: "utc" }).isValid
+  ) {
+    return patch;
+  }
+  const old = stored?.properties ?? {};
+  const status = Object.hasOwn(patch, "status") ? patch.status : (old.status ?? "notDone");
+  const seriesId = Object.hasOwn(patch, "seriesId") ? patch.seriesId : old.seriesId;
+  if (status !== "notDone" || (typeof seriesId === "string" && seriesId !== "")) return patch;
+  const zone = await getSystemTimezone(client);
+  assertValidTimezone(zone);
+  const today = DateTime.now().setZone(zone).toFormat("yyyy-MM-dd");
+  if (planned >= today) return patch;
+  if (stored !== null) {
+    const relation = await loadHostEventsRelation(client);
+    if (relation && (await readLiveHostEvents(client, relation, stored.id)).length > 0) return patch;
+  }
+  // The times the write names are checked as for any other day before they are put aside.
+  await prepareTaskWrite({ stored, patch });
+  const rolled: Record<string, unknown> = { ...patch, date: today, timeFrom: null, timeTo: null };
+  if (old.since == null || old.since === "") {
+    rolled.since = planned;
+    const from = normalizeWallClockTime(patch.timeFrom ?? null, { field: "timeFrom" });
+    const to = normalizeWallClockTime(patch.timeTo ?? null, { field: "timeTo", allow2400: true });
+    if (from !== null || to !== null) rolled.sinceTime = { from, to };
+  }
+  return rolled;
+}
+
+async function applyTaskRules(context: ItemPreWriteTransformContext): Promise<Record<string, unknown>> {
+  const { stored, client } = context;
+  const patch = await rollPastDate(context);
   assertMissedWritable(patch, context.writer.writerKind);
   let output = await prepareTaskWrite({ stored, patch });
   const old = stored?.properties ?? {};

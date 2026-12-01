@@ -485,6 +485,22 @@ class CalendarViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `a task is skipped after the done tap and a skipped task is open again`() = runTest(dispatcher) {
+        serve(INVOICE, INVOICE.copy(id = "dropped", status = "wontDo"))
+        val vm = loaded()
+        act(vm, CalendarAction.Gesture.ToggleDone("invoice"))
+        act(vm, CalendarAction.Gesture.SkipTask("invoice"))
+        act(vm, CalendarAction.Gesture.ToggleDone("dropped"))
+        act(vm, CalendarAction.Gesture.SkipTask("meeting"))
+        assertEquals(
+            listOf("done invoice true", "skip invoice", "done dropped false"),
+            repository.calls.filter { it.startsWith("done") || it.startsWith("skip") },
+        )
+        assertTrue(vm.item("dropped").skipped)
+        assertFalse(vm.item("dropped").done)
+        vm.close()
+    }
+
     @Test fun `an item dropped on a day of the month view moves there and keeps its time`() = runTest(dispatcher) {
         serve(MEETING)
         val vm = loaded()

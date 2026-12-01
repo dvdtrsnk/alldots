@@ -1617,6 +1617,22 @@
         }
       }
     },
+    "tasks.row.skip" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nebudu to dělat"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Won\u2019t do"
+          }
+        }
+      }
+    },
     "tasks.row.title" : {
       "localizations" : {
         "cs" : {

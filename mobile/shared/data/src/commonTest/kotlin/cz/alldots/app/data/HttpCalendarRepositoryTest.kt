@@ -219,6 +219,18 @@ class HttpCalendarRepositoryTest {
         assertEquals(1, changes.revision.value)
     }
 
+    @Test fun `skipping a task writes its status as wontDo with its version`() = runTest {
+        val repo = repository { reads(it) }
+        val task = repo.loaded().timeline.entries.single { it.id == "t1" && it.kind == CalendarEntryKind.TASK }
+
+        repo.skipTask(task)
+
+        val patch = requests.indices.last { requests[it].method == HttpMethod.Patch }
+        assertEquals("/api/items/t1", requests[patch].path())
+        assertEquals("wontDo", sent(patch)["properties"]?.jsonObject?.get("status")?.jsonPrimitive?.content)
+        assertEquals("13", sent(patch)["ifVersion"]?.jsonPrimitive?.content)
+    }
+
     @Test fun `the version a timeline entry carries is what its next write sends`() = runTest {
         val repo = repository { reads(it) }
         val entries = repo.loaded().timeline.entries

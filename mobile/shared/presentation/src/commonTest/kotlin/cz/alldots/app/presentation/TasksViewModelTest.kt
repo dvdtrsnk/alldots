@@ -245,6 +245,27 @@ class TasksViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `a second quick tap skips the task and a tap on a skipped task reopens it`() = runTest(dispatcher) {
+        content(aTask("a"))
+        val vm = tasks()
+        runCurrent()
+
+        vm.onAction(TasksAction.SkipTask("a"))
+        assertTrue(vm.rows(TaskSectionKind.TODAY).single().skipped)
+        assertFalse(vm.rows(TaskSectionKind.TODAY).single().done)
+        assertEquals(0, vm.state.value.openCount)
+        runCurrent()
+        assertEquals(ItemChange.WontDo, fake.updates.single().second)
+
+        content(aTask("a", status = TaskStatus.WONT_DO))
+        vm.onAction(TasksAction.Refresh)
+        runCurrent()
+        vm.onAction(TasksAction.ToggleDone("a"))
+        runCurrent()
+        assertEquals(ItemChange.Done(false), fake.updates.last().second)
+        vm.close()
+    }
+
     @Test fun `a refused tick is undone with a notice`() = runTest(dispatcher) {
         content(aTask("a"))
         val vm = tasks()

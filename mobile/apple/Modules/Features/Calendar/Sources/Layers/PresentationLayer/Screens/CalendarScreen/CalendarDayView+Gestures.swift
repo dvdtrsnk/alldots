@@ -37,6 +37,7 @@ extension CalendarDayView {
                 dropQueue.push(CalendarDropEvent(kind: .ended, location: nil))
             },
             toggle: { viewModel.gesture(.toggleDone(itemId: $0, inEventId: $1)) },
+            skip: { viewModel.gesture(.skipTask(itemId: $0)) },
             openTask: { viewModel.gesture(.tap(itemId: $0)) }
         )
     }

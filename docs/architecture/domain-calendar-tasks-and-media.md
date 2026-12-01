@@ -182,6 +182,7 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
 - `attachTaskInEventState` (`calendar/timelineTaskInEvent.ts`) runs once after the sources, batched, at the context's
   single instant `at`, using `taskStateInEvent` via `readEventsTasks` — the same function as the Event tasks route.
   The Tasks source places a task on `taskDisplayDay` and omits tasks still hidden in an Event or completed in one.
+  A `wontDo` task is placed like a done one, on its own day, and is not left out; the clients draw it with a cross.
 - `includeSleep: false` makes the sleep source read nothing. The agent timeline tool
   (`calendar/calendarTimelineTool.ts`) passes `true` only when the run's project holds read access on all three sleep
   databases (`assertSleepAccess`, decision rows `FOR SHARE`); a human `/mcp` session never does. An answer containing a
@@ -462,6 +463,10 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   Every task has a status; readers do not branch on a missing one.
 - `date` is `null`/`""` (off) or an existing `YYYY-MM-DD`. Times are normalized by `normalizeWallClockTime`
   (`timeTo` accepts `24:00`). A start time needs a date; an end time needs a later start time.
+- A one-off `notDone` task written with a `date` before today (tenant zone) lands on today at once, as the nightly
+  rollover would have moved it: `date` today, no times, `since`/`sinceTime` keep the planned day and time (an existing
+  `since` stays), so the days in between read as not done. Done, `wontDo` and series tasks keep their date, as does a
+  task in a live host Event (`rollPastDate` in `tasks/taskPreWriteTransform.ts`).
 - Switching the date off clears `timeFrom`, `timeTo`, `time` in the same write. Rules run on update only when the patch
   names a key they read. `time` is derived by `deriveTaskTime`.
 - Completion (`completedOn`, `completedAt`) and `since`/`sinceTime` (first-planned-day rule, `tasks/taskSinceRule.ts`)

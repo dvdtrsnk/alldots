@@ -147,6 +147,11 @@ class FakeCalendarRepository(val changes: CalendarChanges = CalendarChanges()) :
         return write()
     }
 
+    override suspend fun skipTask(entry: CalendarEntry): RepositoryResult<Unit> {
+        calls += "skip ${entry.id}"
+        return write()
+    }
+
     override suspend fun putTaskInEvent(task: CalendarEntry, event: CalendarEntry): RepositoryResult<Unit> {
         calls += "host ${task.id} ${event.id}"
         return write()

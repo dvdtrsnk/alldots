@@ -71,6 +71,7 @@ extension SharedTasksScreenModel {
         case .retry: SharedSDK.TasksActionRetry.shared
         case .refresh: SharedSDK.TasksActionRefresh.shared
         case .toggleDone(let id): SharedSDK.TasksActionToggleDone(taskId: id)
+        case .skip(let id): SharedSDK.TasksActionSkipTask(taskId: id)
         case .rename(let id, let title): SharedSDK.TasksActionRename(taskId: id, title: title)
         case .add(let title): SharedSDK.TasksActionAdd(title: title)
         case .openDetails(let id): SharedSDK.TasksActionOpenDetails(taskId: id)
@@ -109,7 +110,8 @@ extension SharedTasksScreenModel {
             projectTitle: row.projectTitle,
             repeats: TaskRepeat(row.repeat),
             overdue: row.overdue,
-            missed: row.missed
+            missed: row.missed,
+            skipped: row.skipped
         )
     }
 

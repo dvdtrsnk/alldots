@@ -29,14 +29,14 @@ internal fun TasksState.shaped(loaded: List<WorkItem>, catalog: TasksCatalog, to
     if (phase != TasksPhase.CONTENT || day == null) return this
     val filter = TaskFilter(projectId, flaggedOnly)
     val matching = loaded.filter(filter::matches)
-    val shown = if (hideDone) matching.filter { it.status != TaskStatus.DONE } else matching
+    val shown = if (hideDone) matching.filter { !it.isClosed } else matching
     val groups = TaskSections.group(shown, day, tab)
         .filter { it.items.isNotEmpty() || it.kind == TaskSectionKind.TODAY }
         .map { section -> TaskGroup(section.kind, section.items.map { it.toRow(day) }) }
     fun count(narrowed: TaskFilter): Int = loaded.count(narrowed::matches)
     return copy(
         groups = groups,
-        openCount = matching.count { it.status != TaskStatus.DONE },
+        openCount = matching.count { !it.isClosed },
         projectOptions = catalog.projects.map { project ->
             TaskFilterOption(project.id, project.title, project.color, count(filter.copy(projectId = project.id)))
         },
@@ -45,6 +45,9 @@ internal fun TasksState.shaped(loaded: List<WorkItem>, catalog: TasksCatalog, to
     )
 }
 
+/** Done or skipped: a task that is no longer open. */
+private val WorkItem.isClosed: Boolean get() = status == TaskStatus.DONE || status == TaskStatus.WONT_DO
+
 private fun WorkItem.toRow(today: IsoDate): TaskRow {
     val moved = effectiveDate
     val day = moved ?: schedule.date
@@ -52,6 +55,7 @@ private fun WorkItem.toRow(today: IsoDate): TaskRow {
     val movedForward = planned != null && moved != null && planned < moved
     val dayDate = day?.let(IsoDate::parse)
     val done = status == TaskStatus.DONE
+    val skipped = status == TaskStatus.WONT_DO
     return TaskRow(
         id = id,
         title = title,
@@ -63,7 +67,8 @@ private fun WorkItem.toRow(today: IsoDate): TaskRow {
         movedFrom = planned.takeIf { movedForward },
         projectTitle = project?.title,
         repeat = repeat,
-        overdue = !done && dayDate != null && dayDate < today,
+        overdue = !done && !skipped && dayDate != null && dayDate < today,
         missed = status == TaskStatus.MISSED,
+        skipped = skipped,
     )
 }

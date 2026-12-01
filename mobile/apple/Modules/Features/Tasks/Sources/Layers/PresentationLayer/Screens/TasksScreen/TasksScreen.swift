@@ -142,6 +142,7 @@ private extension TasksScreen {
                 draft: $editDraft,
                 focus: $focus,
                 toggle: { viewModel.send(.toggleDone(taskId: row.id)) },
+                skip: { viewModel.send(.skip(taskId: row.id)) },
                 beginEdit: { beginEditing(row) },
                 commit: { commitEditing(row) },
                 openDetails: { viewModel.send(.openDetails(taskId: row.id)) }

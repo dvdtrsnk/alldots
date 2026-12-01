@@ -84,7 +84,7 @@ private extension CalendarAllDayRow {
     /// A held chip is the colour of its calendar all through, with white words, as a held block of the timeline.
     func titleStyle(_ item: CalendarItem, held: Bool) -> AnyShapeStyle {
         if held { return AnyShapeStyle(Color.white) }
-        return item.done ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary)
+        return item.isClosed ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary)
     }
 
     /// What a chip says: its checkbox or icon, its title and what notes it carries.
@@ -93,17 +93,20 @@ private extension CalendarAllDayRow {
             if item.isTask {
                 CalendarTaskCheckbox(
                     done: item.done,
+                    skipped: item.skipped,
                     tint: item.tint,
                     size: 16,
                     enabled: item.canToggle,
-                    label: item.toggleLabel
-                ) { handlers.toggle(item.id, nil) }
+                    label: item.toggleLabel,
+                    onSkip: { handlers.skip(item.id) },
+                    toggle: { handlers.toggle(item.id, nil) }
+                )
             } else if item.kind == .birthday {
                 Image(systemName: "gift").font(.caption).foregroundStyle(item.tint)
             }
             Text(item.displayTitle)
                 .font(.caption.weight(.semibold))
-                .strikethrough(item.done)
+                .strikethrough(item.isClosed)
                 .foregroundStyle(titleStyle(item, held: held))
                 .lineLimit(1)
             if item.isTask {

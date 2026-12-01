@@ -65,6 +65,9 @@ data class CalendarEntry(
     /** Whether a task is done. */
     val isDone: Boolean get() = status == STATUS_DONE
 
+    /** Whether the person decided not to do a task (`wontDo`). */
+    val isSkipped: Boolean get() = status == STATUS_WONT_DO
+
     /** Whether a task was left undone on its day (the nightly job marks it). */
     val isMissed: Boolean get() = status == STATUS_MISSED
 
@@ -76,6 +79,7 @@ data class CalendarEntry(
 
     companion object {
         const val STATUS_DONE: String = "done"
+        const val STATUS_WONT_DO: String = "wontDo"
         const val STATUS_MISSED: String = "missed"
         const val STATUS_OPEN: String = "notDone"
     }

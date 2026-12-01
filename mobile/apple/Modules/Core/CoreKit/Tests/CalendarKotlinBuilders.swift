@@ -27,6 +27,7 @@ enum CalendarKotlin {
             hasEnd: true,
             done: true,
             missed: true,
+            skipped: true,
             place: "Office",
             tentative: true,
             editable: false,

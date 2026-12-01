@@ -43,7 +43,8 @@ object TaskSections {
         val day = (item.effectiveDate ?: item.schedule.date)?.let(IsoDate::parse) ?: return TaskSectionKind.NONE
         val distance = today.daysUntil(day)
         return when {
-            distance < 0 -> if (item.status == TaskStatus.DONE) TaskSectionKind.TODAY else TaskSectionKind.LATE
+            distance < 0 ->
+                if (item.status == TaskStatus.DONE || item.status == TaskStatus.WONT_DO) TaskSectionKind.TODAY else TaskSectionKind.LATE
             distance == 0 -> TaskSectionKind.TODAY
             distance == 1 -> TaskSectionKind.TOMORROW
             distance <= WEEK_DAYS -> TaskSectionKind.WEEK

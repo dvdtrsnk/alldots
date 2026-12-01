@@ -15,6 +15,9 @@ import { hideSleepInCalendar } from "./hideSleepInCalendar.js";
 import { readCalendarTimeline } from "../timelineRead.js";
 import { createCalendarTimelineRouteHandler } from "../timelineRouteHandler.js";
 
+import { pinServerDay } from "../../testSupport/pinServerDay.js";
+
+pinServerDay("2026-09-01");
 vi.mock("../timelineRead.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../timelineRead.js")>();
   return { ...actual, readCalendarTimeline: vi.fn(actual.readCalendarTimeline) };
@@ -303,6 +306,8 @@ describe("GET /api/calendar/agenda (issue #1762)", () => {
   });
 
   it("continues backward from the day before the 366 scanned days", async () => {
+    // The tasks are planned for 2025: before the pinned today they would land on today.
+    vi.setSystemTime(new Date("2025-09-01T08:00:00Z"));
     const lastScanned = await create("tasks", { name: "Last scanned day", date: "2025-10-16" });
     const dayAfter = await create("tasks", { name: "Day after the horizon", date: "2025-10-15" });
 

@@ -22,6 +22,9 @@ import { createEventInCalendar } from "../defaultCalendarCreateHook.js";
 import { duplicateCalendarItem } from "../duplicateCalendarItem.js";
 import { createDuplicateCalendarItemRouteHandler } from "../duplicateCalendarItemRouteHandler.js";
 
+import { pinServerDay } from "../../testSupport/pinServerDay.js";
+
+pinServerDay("2026-09-01");
 let admin: Pool;
 let runtime: Pool;
 let tenant: string;

@@ -120,6 +120,7 @@ private extension CalendarTimelineView {
             range: range,
             height: height,
             onToggle: handlers.toggle,
+            onSkip: handlers.skip,
             onOpenTask: handlers.openTask
         )
         .frame(width: max(blockWidth - 2, 0), height: height)

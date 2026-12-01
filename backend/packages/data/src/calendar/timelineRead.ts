@@ -61,7 +61,6 @@ function taskCandidatesSql(seriesFilter: string): string {
    WHERE i.database_id = $1 AND i.deleted_at IS NULL
      AND ${seriesFilter}
      AND days.day IS NOT NULL
-     AND i.properties->>'status' IS DISTINCT FROM $5
      AND (days.day !~ $4 OR days.day COLLATE "C" BETWEEN $2 AND $3)`;
 }
 
@@ -401,7 +400,6 @@ export async function readTaskTimelineItems(
     context.from,
     context.to,
     DAY_PATTERN,
-    "wontDo",
   ]);
   return toShownTaskItems(client, tasks.id, rows, context);
 }
@@ -420,7 +418,6 @@ export async function readOrphanedSeriesTaskRows(
     context.from,
     context.to,
     DAY_PATTERN,
-    "wontDo",
   ]);
   return rows;
 }

@@ -49,6 +49,8 @@ public struct TaskRow: Equatable, Sendable, Identifiable {
     public let repeats: TaskRepeat
     public let overdue: Bool
     public let missed: Bool
+    /// The person decided not to do the task: a cross where a done task has a check.
+    public let skipped: Bool
 
     public init(
         id: String,
@@ -62,7 +64,8 @@ public struct TaskRow: Equatable, Sendable, Identifiable {
         projectTitle: String? = nil,
         repeats: TaskRepeat = .never,
         overdue: Bool = false,
-        missed: Bool = false
+        missed: Bool = false,
+        skipped: Bool = false
     ) {
         self.id = id
         self.title = title
@@ -76,6 +79,7 @@ public struct TaskRow: Equatable, Sendable, Identifiable {
         self.repeats = repeats
         self.overdue = overdue
         self.missed = missed
+        self.skipped = skipped
     }
 }
 
@@ -170,6 +174,8 @@ public enum TasksAction: Equatable, Sendable {
     case retry
     case refresh
     case toggleDone(taskId: String)
+    /// The quick second tap on a task's check mark: the task will not be done.
+    case skip(taskId: String)
     case rename(taskId: String, title: String)
     /// A new task for today in the chosen project; a blank title adds nothing.
     case add(title: String)

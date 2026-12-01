@@ -55,6 +55,7 @@ internal class HttpItemRepository(
     private suspend fun write(item: WorkItem, change: ItemChange): RepositoryResult<Unit> = when (change) {
         is ItemChange.Title,
         is ItemChange.Done,
+        is ItemChange.WontDo,
         is ItemChange.Description,
         is ItemChange.Place,
         is ItemChange.Flagged,
@@ -98,6 +99,7 @@ private fun ItemChange.properties(kind: ItemKind): JsonObject = JsonObject(
     when (this) {
         is ItemChange.Title -> mapOf(WorkKeys.NAME to JsonPrimitive(text))
         is ItemChange.Done -> mapOf(WorkKeys.STATUS to JsonPrimitive(if (done) "done" else "notDone"))
+        is ItemChange.WontDo -> mapOf(WorkKeys.STATUS to JsonPrimitive("wontDo"))
         is ItemChange.Description -> mapOf(WorkKeys.DESCRIPTION to JsonPrimitive(text))
         is ItemChange.Place -> mapOf(WorkKeys.PLACE to JsonPrimitive(text))
         is ItemChange.Flagged -> mapOf(WorkKeys.FLAGGED to JsonPrimitive(flagged))

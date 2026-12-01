@@ -20,11 +20,18 @@ internal object TaskFilters {
         Filter.dateRelative("completedOn", "today"),
     )
 
+    /** A task the person decided not to do today stays on its day, like one done today. */
+    private fun skippedToday(): JsonObject = Filter.and(
+        Filter.equals("status", "wontDo"),
+        Filter.dateRelative("effectiveDate", "today"),
+    )
+
     /** What is on today: open on its day, still open from before, done today (or done on its day without a stamp). */
     private fun today(): JsonObject = Filter.or(
         Filter.and(Filter.notEquals("status", "done"), Filter.dateRelative("effectiveDate", "today")),
         Filter.and(Filter.equals("status", "notDone"), Filter.dateRelative("effectiveDate", "past")),
         doneToday(),
+        skippedToday(),
         Filter.and(
             Filter.equals("status", "done"),
             Filter.isEmpty("completedOn"),
@@ -39,8 +46,9 @@ internal object TaskFilters {
             TaskScope.PLANNED -> Filter.or(
                 Filter.and(Filter.equals("status", "notDone"), Filter.isNotEmpty("effectiveDate")),
                 doneToday(),
+                skippedToday(),
             )
-            TaskScope.ALL -> Filter.or(Filter.equals("status", "notDone"), doneToday())
+            TaskScope.ALL -> Filter.or(Filter.equals("status", "notDone"), doneToday(), skippedToday())
         },
     )
 }

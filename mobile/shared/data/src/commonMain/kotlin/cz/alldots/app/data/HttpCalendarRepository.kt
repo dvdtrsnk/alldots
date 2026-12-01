@@ -72,6 +72,9 @@ class HttpCalendarRepository(
         return patch(entry, buildJsonObject { put("status", JsonPrimitive(status)) })
     }
 
+    override suspend fun skipTask(entry: CalendarEntry): RepositoryResult<Unit> =
+        patch(entry, buildJsonObject { put("status", JsonPrimitive(CalendarEntry.STATUS_WONT_DO)) })
+
     override suspend fun putTaskInEvent(task: CalendarEntry, event: CalendarEntry): RepositoryResult<Unit> {
         val storedTask = stored(task)
         val storedEvent = stored(event)

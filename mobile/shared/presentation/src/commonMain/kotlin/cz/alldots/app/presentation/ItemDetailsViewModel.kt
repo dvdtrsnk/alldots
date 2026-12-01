@@ -202,6 +202,7 @@ class ItemDetailsViewModel internal constructor(
 private fun WorkItem.applied(change: ItemChange): WorkItem = when (change) {
     is ItemChange.Title -> copy(title = change.text)
     is ItemChange.Done -> copy(status = if (change.done) TaskStatus.DONE else TaskStatus.NOT_DONE)
+    ItemChange.WontDo -> copy(status = TaskStatus.WONT_DO)
     is ItemChange.Description -> copy(description = change.text)
     is ItemChange.Place -> copy(place = change.text)
     is ItemChange.Flagged -> copy(flagged = change.flagged)

@@ -14,6 +14,7 @@ import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } f
 import { readCalendarTimeline } from "../timelineRead.js";
 
 const USER = { writerKind: "user" } as const;
+const SYSTEM = { writerKind: "system" } as const;
 const WEEK = { from: "2026-10-12", to: "2026-10-18" } as const;
 /** What the read of `WEEK` takes. It does not grow with the number of items, as each source reads in batches. */
 const MAX_STATEMENTS = 39;
@@ -69,7 +70,15 @@ describe("the calendar timeline of one week", () => {
         };
       });
       const create = async (databaseId: string, properties: Record<string, unknown>) =>
-        (await chokePoint.createItem({ databaseId, properties }, undefined, undefined, USER)).id;
+        // Tasks are made as the system, which keeps the days before today the week's traces are drawn from.
+        (
+          await chokePoint.createItem(
+            { databaseId, properties },
+            undefined,
+            undefined,
+            databaseId === ids.tasks ? SYSTEM : USER,
+          )
+        ).id;
       const link = async (databaseId: string, key: string, itemId: string, targetItemId: string) => {
         const property = (await chokePoint.listProperties(databaseId)).find((entry) => entry.key === key);
         if (!property) throw new Error(`No ${key} property`);

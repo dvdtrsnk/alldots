@@ -49,6 +49,9 @@ enum class TaskScope { TODAY, PLANNED, ALL }
 sealed interface ItemChange {
     data class Title(val text: String) : ItemChange
     data class Done(val done: Boolean) : ItemChange
+
+    /** The task will not be done: it closes like a done one, on its day, and a series goes on to its next day. */
+    data object WontDo : ItemChange
     data class Description(val text: String) : ItemChange
     data class Place(val text: String) : ItemChange
     data class Flagged(val flagged: Boolean) : ItemChange
