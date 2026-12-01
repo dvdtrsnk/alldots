@@ -50,10 +50,17 @@ public struct TaskMarkButton<Mark: View>: View {
     }
 
     // MARK: - Body
+    // A tap gesture rather than a Button: a Button takes a quick double tap as one tap, so the second tap of the pair
+    // that skips the task would be lost.
     public var body: some View {
-        Button(action: tapped) { mark }
-            .buttonStyle(.plain)
-            .disabled(!enabled)
+        mark
+            .contentShape(Rectangle())
+            .onTapGesture { if enabled { tapped() } }
+            .opacity(enabled ? 1 : 0.4)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityRemoveTraits(enabled ? [] : .isButton)
+            .accessibilityAction { if enabled { onToggle() } }
     }
 }
 
