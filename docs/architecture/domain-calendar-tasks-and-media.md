@@ -182,7 +182,9 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
 - `attachTaskInEventState` (`calendar/timelineTaskInEvent.ts`) runs once after the sources, batched, at the context's
   single instant `at`, using `taskStateInEvent` via `readEventsTasks` — the same function as the Event tasks route.
   The Tasks source places a task on `taskDisplayDay` and omits tasks still hidden in an Event or completed in one.
-  A `wontDo` task is placed like a done one, on its own day, and is not left out; the clients draw it with a cross.
+  A `wontDo` task is a closed task like a done one: its `completedOn` is the day it was given up, it is displayed on that
+  day and not after it, and its traces before it have the outcome `wontDoOn`; the clients draw it with a cross. In an
+  Event it is closed through the same `completedInEvent` edge as a done task, and its row there has `skipped: true`.
 - `includeSleep: false` makes the sleep source read nothing. The agent timeline tool
   (`calendar/calendarTimelineTool.ts`) passes `true` only when the run's project holds read access on all three sleep
   databases (`assertSleepAccess`, decision rows `FOR SHARE`); a human `/mcp` session never does. An answer containing a
@@ -464,14 +466,29 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
 - `date` is `null`/`""` (off) or an existing `YYYY-MM-DD`. Times are normalized by `normalizeWallClockTime`
   (`timeTo` accepts `24:00`). A start time needs a date; an end time needs a later start time.
 - A one-off `notDone` task written with a `date` before today (tenant zone) lands on today at once, as the nightly
-  rollover would have moved it: `date` today, no times, `since`/`sinceTime` keep the planned day and time (an existing
-  `since` stays), so the days in between read as not done. Done, `wontDo` and series tasks keep their date, as does a
+  rollover would have moved it: `date` today with the time it was given, `since`/`sinceTime` keep the planned day and
+  time (an existing `since` stays), so the days in between read as not done. Done, `wontDo` and series tasks keep their date, as does a
   task in a live host Event (`rollPastDate` in `tasks/taskPreWriteTransform.ts`).
 - Switching the date off clears `timeFrom`, `timeTo`, `time` in the same write. Rules run on update only when the patch
   names a key they read. `time` is derived by `deriveTaskTime`.
 - Completion (`completedOn`, `completedAt`) and `since`/`sinceTime` (first-planned-day rule, `tasks/taskSinceRule.ts`)
   are computed with the tenant zone and clock inside the real write. Proposal preparation marks an implicit
   `completedOn` as deferred and fabricates no system values.
+
+### The trail of a task
+
+- `Tasks.sinceTime` holds the trail next to the first planned time (`from`, `to`): `segments` (a time from a day on,
+  the last choice wins: a segment replaces the segments from its day on) and `log` (the newest 100 changes: `date`,
+  `time`, `reopened`, `hosted`, `unhosted`). The old `{ from, to }` shape is a trail with nothing else
+  (`tasks/taskTrail.ts`). No schema or seed change carries it.
+- The Tasks transform records a user's or agent's change of the time of a task on a chain (it has a `since`) as a
+  segment from its display day on, and its change of `date` and its reopening in the log. A write that names
+  `sinceTime` itself (`PUT /api/tasks/:id/day-time/:day`, the Tasks process) and system writes are left alone.
+- `PUT /api/tasks/:id/day-time/:day` sets the time of a day of the chain (`null` is all day) and of every later day;
+  the task's own time follows when its display day is that day or later.
+- A host-event edge change notes the Event in the log in the write of the host state. The trace source gives each
+  trace the time that applied on its day.
+- A reopened `done`/`wontDo` task goes back to today (`date`, from the day it was first planned for).
 
 ### Recurring task series
 

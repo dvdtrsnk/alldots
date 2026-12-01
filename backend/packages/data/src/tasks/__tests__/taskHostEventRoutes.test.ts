@@ -387,7 +387,11 @@ describe("PUT /api/tasks/:id/host-events/:eventId (issue #1764)", () => {
     expect(before.properties.status).toBe("done");
     expect(eventIdsOf(await put(taskId, eventId))).toEqual([eventId]);
     // The event of 16 October is past: the task is not hidden, and its effective day is the later of the two days.
-    expect((await storedTask(taskId)).properties).toEqual({ ...before.properties, effectiveDate: "2026-10-16" });
+    expect((await storedTask(taskId)).properties).toEqual({
+      ...before.properties,
+      effectiveDate: "2026-10-16",
+      sinceTime: expect.any(Object),
+    });
   });
 
   it("puts a task whose recurrence was turned off into an event", async () => {
@@ -450,7 +454,12 @@ describe("DELETE /api/tasks/:id/host-events/:eventId (issue #1764)", () => {
     expect(result.status).toBe(200);
     expect(eventIdsOf(result)).toEqual([first, third]);
     expect(await storedEdges(taskId)).toEqual(before.filter((edge) => edge.eventId !== second));
-    expect(frames).toEqual([relationFrame("task", taskId, "delete"), relationFrame("event", second, "delete")]);
+    // The task is written as well: its trail notes the Event it was taken out of.
+    expect(frames).toEqual([
+      relationFrame("task", taskId, "delete"),
+      relationFrame("event", second, "delete"),
+      expect.objectContaining({ scope: "item", itemId: taskId, op: "update" }),
+    ]);
   });
 
   it.each<[string, () => Promise<string>]>([
@@ -519,7 +528,7 @@ describe("DELETE /api/tasks/:id/host-events (issue #1764)", () => {
       effectiveDate: "2026-10-16",
     });
     // Four relation frames, the recomputation after the last edge and the write of the new date.
-    expect(frames).toHaveLength(6);
+    expect(frames).toHaveLength(8);
     expect(frames).toEqual(
       expect.arrayContaining([
         relationFrame("task", taskId, "delete"),
@@ -529,7 +538,7 @@ describe("DELETE /api/tasks/:id/host-events (issue #1764)", () => {
         { scope: "item", databaseId: home.tasksId, itemId: taskId, op: "update", updatedAt: after.updatedAt, userId },
       ]),
     );
-    expect(frames.filter((frame) => frame.scope === "item")).toHaveLength(2);
+    expect(frames.filter((frame) => frame.scope === "item")).toHaveLength(4);
   });
 
   it("changes nothing when the new time is refused", async () => {
@@ -557,8 +566,12 @@ describe("DELETE /api/tasks/:id/host-events (issue #1764)", () => {
     expect(await storedEdges(taskId)).toEqual([]);
     // Only the effective day moves, from the day of the events back to the task's own date.
     expect(before.properties.effectiveDate).toBe("2026-10-16");
-    expect((await storedTask(taskId)).properties).toEqual({ ...before.properties, effectiveDate: "2026-10-12" });
-    expect(frames).toHaveLength(4);
+    expect((await storedTask(taskId)).properties).toEqual({
+      ...before.properties,
+      effectiveDate: "2026-10-12",
+      sinceTime: expect.any(Object),
+    });
+    expect(frames).toHaveLength(5);
     expect(frames).toEqual(
       expect.arrayContaining([
         relationFrame("task", taskId, "delete"),

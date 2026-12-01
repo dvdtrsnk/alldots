@@ -36,6 +36,7 @@ export {
   createTaskHostEventRemoveRouteHandler,
   createTaskHostEventsClearRouteHandler,
 } from "../tasks/taskHostEventRouteHandlers.js";
+export { createTaskDayTimeRouteHandler } from "../tasks/taskDayTimeRouteHandler.js";
 export { createEventTasksRouteHandler } from "../tasks/eventTasksRouteHandler.js";
 export {
   createTranscriptGetTool,
@@ -471,6 +472,14 @@ export const manifest: ModuleManifest = {
       path: "/api/tasks/:id/host-events",
       handlerExport: "createTaskHostEventsClearRouteHandler",
       // Removes every host event edge and writes the task's new date and time in one transaction.
+      justification: "transactional-semantics",
+    },
+    {
+      name: "setTaskDayTime",
+      method: "PUT",
+      path: "/api/tasks/:id/day-time/:day",
+      handlerExport: "createTaskDayTimeRouteHandler",
+      // Writes the system-owned trail (`sinceTime`) and the task's own time in one transaction.
       justification: "transactional-semantics",
     },
     {

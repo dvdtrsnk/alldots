@@ -338,8 +338,10 @@ describe("a repeated done and the properties of the completion (issue #1781)", (
     await setStatus(control, "done");
     const [inEvent, alone] = [await stored(home.tasksId, taskId), await stored(home.tasksId, control)];
     expect(inEvent.properties).toMatchObject({ status: "done", completedOn: "2026-10-10", completedAt: START });
-    const { hiddenUntil, effectiveDate, ...ownProperties } = inEvent.properties;
+    // The trail notes the Event the task was put into; it is no part of the status write.
+    const { hiddenUntil, effectiveDate, sinceTime: ownTrail, ...ownProperties } = inEvent.properties;
     const { hiddenUntil: aloneHidden, effectiveDate: aloneEffective, ...aloneProperties } = alone.properties;
+    expect(ownTrail).toMatchObject({ log: [expect.objectContaining({ kind: "hosted" })] });
     expect(ownProperties).toEqual(aloneProperties);
     expect([aloneHidden ?? null, aloneEffective]).toEqual([null, "2026-10-12"]);
     // The host state comes from the host-event triggers, not from this hook.
@@ -357,8 +359,21 @@ describe("a repeated done and the properties of the completion (issue #1781)", (
   });
 });
 
+describe("wontDo closes a task in its event like done", () => {
+  it("keeps the edge and records the day it was given up", async () => {
+    const [taskId, eventId] = [await task(), await event({ date: "2026-10-20" })];
+    await put(taskId, eventId);
+    await setStatus(taskId, "wontDo");
+    expect(await completedIn(taskId)).toEqual([eventId]);
+    expect((await stored(home.tasksId, taskId)).properties).toMatchObject({
+      status: "wontDo",
+      completedOn: "2026-10-10",
+    });
+  });
+});
+
 describe("a status that is not done removes the edge (issue #1781)", () => {
-  it.each(["notDone", "wontDo"])("removes the edge when the status is set to %s", async (status) => {
+  it.each(["notDone"])("removes the edge when the status is set to %s", async (status) => {
     const [taskId, eventId] = [await task(), await event({ date: "2026-10-20" })];
     await put(taskId, eventId);
     await setStatus(taskId, "done");

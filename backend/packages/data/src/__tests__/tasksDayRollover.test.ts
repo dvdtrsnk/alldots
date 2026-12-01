@@ -413,14 +413,14 @@ describe("the midnight Tasks rollover", () => {
     await admin?.end();
   });
 
-  it("moves a notDone task of yesterday 10:00-11:00 to today without times, with since yesterday", async () => {
+  it("moves a notDone task of yesterday 10:00-11:00 to today with its times, with since yesterday", async () => {
     const id = await task({ date: day(-1), timeFrom: "10:00", timeTo: "11:00" });
     await run();
     expect((await row(id)).properties).toMatchObject({
       date: day(0),
-      timeFrom: null,
-      timeTo: null,
-      time: null,
+      timeFrom: "10:00",
+      timeTo: "11:00",
+      time: "10:00–11:00",
       since: day(-1),
       sinceTime: { from: "10:00", to: "11:00" },
     });
@@ -891,23 +891,20 @@ describe("the midnight Tasks rollover", () => {
       const first = await invalidationsDuring(() => run());
       const moved = await row(id);
       // The Tasks transform stores the effective day with the new date, so the task is not selected again.
-      expect(moved.properties).toMatchObject({ date: day(0), timeFrom: null, timeTo: null, effectiveDate: day(0) });
+      expect(moved.properties).toMatchObject({ date: day(0), effectiveDate: day(0) });
       expect(first.get(id)).toBe(1);
       const second = await invalidationsDuring(() => run());
       expect(second.get(id)).toBeUndefined();
       expect(await row(id)).toEqual(moved);
     });
 
-    it("clears the times of a task dated today once, then leaves it alone", async () => {
+    it("leaves a task dated today alone, whatever its times", async () => {
       const id = await task({ date: day(0), timeFrom: "10:00", timeTo: "11:00" });
       await setSystemProperties([id], { effectiveDate: day(-1) });
-      const first = await invalidationsDuring(() => run());
-      const moved = await row(id);
-      expect(moved.properties).toMatchObject({ date: day(0), timeFrom: null, timeTo: null, time: null });
-      expect(first.get(id)).toBe(1);
-      const second = await invalidationsDuring(() => run());
-      expect(second.size).toBe(0);
-      expect(await row(id)).toEqual(moved);
+      const before = await row(id);
+      const events = await invalidationsDuring(() => run());
+      expect(events.get(id)).toBeUndefined();
+      expect(await row(id)).toEqual(before);
     });
 
     it("moves 101 of them and a row held during the first pass, each exactly once, in one run", async () => {

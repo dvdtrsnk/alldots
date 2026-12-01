@@ -537,6 +537,7 @@ export {
   createTaskHostEventRemoveRouteHandler,
   createTaskHostEventsClearRouteHandler,
 } from "./tasks/taskHostEventRouteHandlers.js";
+export { createTaskDayTimeRouteHandler } from "./tasks/taskDayTimeRouteHandler.js";
 export { createTasksDayRolloverAction, TASKS_DAY_ROLLOVER_ACTION_ID } from "./tasks/tasksDayRolloverAction.js";
 export * from "./calendar/calendarHeartbeatActions.js";
 export { firstOccurrenceAfter, latestOccurrenceOnOrBefore } from "./tasks/nextDueDate.js";

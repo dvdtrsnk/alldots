@@ -148,13 +148,13 @@ describe("GET /api/events/:id/tasks: the state of a hosted task (issue #1801)", 
     });
   });
 
-  it("answers missed for a task given up with wontDo once the event has ended", async () => {
+  it("answers done, skipped, for a task given up with wontDo before the event ended", async () => {
     const eventId = await event("Planning", { date: "2026-10-15", timeFrom: "13:00", timeTo: "14:00" });
     const taskId = await task("Give up");
     await put(taskId, eventId);
     await setStatus(taskId, "wontDo");
     setClock("2026-10-15T12:00:00.000Z");
-    expect(asRows(await getEventTasks(eventId))).toEqual([[taskId, "missed"]]);
+    expect(asRows(await getEventTasks(eventId))).toEqual([[taskId, "done"]]);
   });
 
   it("answers moved with the name of the third event for a task that sits in three events", async () => {
@@ -349,10 +349,10 @@ describe("GET /api/events/:id/tasks: the state of a hosted task (issue #1801)", 
     expect(Object.fromEntries(asRows(answer))).toEqual({
       [open]: "missed",
       [done]: "done",
-      [gone]: "missed",
+      [gone]: "done",
       [elsewhere]: "moved",
     });
-    expect(answer.counts).toEqual({ open: 2, total: 4 });
+    expect(answer.counts).toEqual({ open: 1, total: 4 });
   });
 
   it("lists the tasks in the order of the event's edges by addedAt, not by the order they were put or created", async () => {
@@ -478,7 +478,7 @@ describe("eventTaskCounts (issue #1801)", () => {
     );
     expect(counts).toEqual(
       new Map([
-        [busy, { open: 2, total: 2 }],
+        [busy, { open: 1, total: 2 }],
         [quiet, { open: 0, total: 0 }],
       ]),
     );

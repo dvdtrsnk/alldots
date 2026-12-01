@@ -233,8 +233,19 @@ export function createTaskHostEventsClearRouteHandler(pool: Pool) {
   };
 }
 
+/** The body may name `status` `done` (the default) or `wontDo`; the task is closed in the Event either way. */
+function parseClosingStatus(body: unknown): "done" | "wontDo" {
+  if (body === undefined || body === null) return "done";
+  const parsed = z
+    .object({ status: z.enum(["done", "wontDo"]).optional() })
+    .strict()
+    .safeParse(body);
+  if (!parsed.success) throw new ValidationError("The body may name status done or wontDo", { field: "status" });
+  return parsed.data.status ?? "done";
+}
+
 /**
- * `PUT /api/tasks/:id/completed-in-event/:eventId`: the task is done in that Event, whether or not the Event has
+ * `PUT /api/tasks/:id/completed-in-event/:eventId`: the task is done (or `wontDo`, by the body) in that Event, whether or not the Event has
  * ended. Locks the task, requires a `hostEvents` edge to the Event (else not found), replaces any `completedInEvent`
  * edge with one to it as the Tasks process, and writes `status: done` through the Tasks write path as the caller, all
  * in one transaction. The edge is written first, so the completion hook, finding it, adds none of its own. Answers the
@@ -245,6 +256,7 @@ export function createTaskCompleteInEventRouteHandler(pool: Pool) {
     const id = uuidParam(ctx, "id");
     const eventId = uuidParam(ctx, "eventId");
     const userId = ctx.identity.user.id;
+    const closing = parseClosingStatus(ctx.body);
     return withTransaction(pool, async (client) => {
       const { tasksDatabaseId, taskId } = await lockLiveTask(client, id);
       const hostEvents = await hostEventsRelation(client, tasksDatabaseId);
@@ -279,7 +291,7 @@ export function createTaskCompleteInEventRouteHandler(pool: Pool) {
       }
       await updateItemWithClient(
         client,
-        { databaseId: tasksDatabaseId, itemId: taskId, propertiesPatch: { status: "done" } },
+        { databaseId: tasksDatabaseId, itemId: taskId, propertiesPatch: { status: closing } },
         { writer: USER_WRITER, actingUserId: userId, humanWriterUserId: userId },
       );
       const eventTasks = await readEventTasks(client, eventId);

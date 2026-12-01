@@ -151,12 +151,13 @@ export interface CalendarSleepTimelineItem {
 export type CalendarTaskTraceOutcome =
   | { kind: "carried" }
   | { kind: "doneOn"; date: string }
+  | { kind: "wontDoOn"; date: string }
   | { kind: "movedToEvent"; id: string; title: string }
   | { kind: "missed" };
 
 /**
  * A past day on which a Task was planned and not done, derived from its `since`; its `id` is not an item id.
- * Only the `firstDay` trace carries the time the Task had then; later ones are all-day.
+ * Each trace carries the time that applied on its day (`sinceTime`), from the Task's trail.
  */
 export interface CalendarTaskTraceTimelineItem {
   kind: "trace";

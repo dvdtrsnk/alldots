@@ -3473,6 +3473,18 @@ const ROUTE_CASES: Record<string, RouteCase> = {
     expect(readString(item, "properties", "date")).toBe("2027-10-30");
     expect(readString(item, "properties", "timeFrom")).toBe("09:00");
   },
+  "task day time set": async () => {
+    const [own, foreign] = [
+      await createItemAs(b, "tasks", { name: "Chain", date: "2026-11-20", timeFrom: "18:00" }),
+      await createItemAs(a, "tasks", { name: "Chain", date: "2026-11-20", timeFrom: "18:00" }),
+    ];
+    const request = (id: string) => PUT(`/api/tasks/${id}/day-time/2026-11-21`, { timeFrom: null, timeTo: null });
+    await expectForeign404(b.member, [foreign], ([id]) => request(id!));
+    const set = await sendOk(b.member, request(own));
+    expect(JSON.parse(set)).toEqual({ taskId: own, day: "2026-11-21", timeFrom: null, timeTo: null });
+    const untouched = await sendOk(a.member, GET(`/api/items/${foreign}`));
+    expect(readString(untouched, "properties", "timeFrom")).toBe("18:00");
+  },
   "journal period ensure": async () => {
     const request = PUT("/api/journal/periods/day/2032-08-15/doc", {});
     const owner = await sendOk(a.member, request);

@@ -6,6 +6,7 @@ import { TASK_DISPLAY_DAY_SQL } from "../tasks/taskDisplayDaySql.js";
 import { readTime } from "./eventTime.js";
 import { isCalendarDate } from "./eventValidationHook.js";
 import { logger } from "./logger.js";
+import { readTrail, timeForDay, type Trail } from "../tasks/taskTrail.js";
 import { readDecidingHostEvents, type NamedHostEvent } from "./timelineTaskInEvent.js";
 import type {
   CalendarTaskTraceOutcome,
@@ -29,9 +30,8 @@ const TASK_TRACE_CANDIDATES_SQL = `
    WHERE i.database_id = $1 AND i.deleted_at IS NULL
      AND days.since_day IS NOT NULL AND days.since_day <> ''
      AND days.live_day ~ $4
-     AND i.properties->>'status' IS DISTINCT FROM $5
      AND (days.since_day !~ $4
-          OR (days.since_day COLLATE "C" <= $3 AND days.since_day COLLATE "C" < $6
+          OR (days.since_day COLLATE "C" <= $3 AND days.since_day COLLATE "C" < $5
               AND days.live_day COLLATE "C" > $2))
    ORDER BY i.id`;
 
@@ -45,7 +45,8 @@ type SinceTime = CalendarTaskTraceTimelineItem["sinceTime"];
 interface TaskChain {
   taskId: string;
   firstDay: string;
-  sinceTime: SinceTime;
+  /** The first planned time, the time segments and the log. */
+  trail: Trail;
   /** The chain ends the day before. */
   liveDay: string;
   status: string | null;
@@ -74,13 +75,13 @@ function daysBetween(first: string, last: string): string[] {
 }
 
 /** `undefined` for an unreadable value. */
-function readSinceTime(value: unknown): SinceTime | undefined {
-  if (value === undefined || value === null) return null;
+function readSinceTime(value: unknown): Trail | undefined {
+  if (value === undefined || value === null) return readTrail(null);
   if (typeof value !== "object" || Array.isArray(value)) return undefined;
   const from = readTime("from" in value ? value.from : null, "timeFrom");
   const to = readTime("to" in value ? value.to : null, "timeTo");
   if (from === undefined || to === undefined) return undefined;
-  return from === null && to === null ? null : { from, to };
+  return readTrail(value);
 }
 
 /** An invalid display day is reported as `date`, as in the core Tasks source. */
@@ -91,20 +92,28 @@ function readChain(row: TraceCandidateRow): TaskChain | { invalidKey: "since" | 
   if (readSince === undefined) return { invalidKey: "sinceTime" };
   const liveDay = taskDisplayDay(row);
   if (!isCalendarDate(liveDay)) return { invalidKey: "date" };
-  const done = status === "done";
-  if (done && !isCalendarDate(completedOn)) return { invalidKey: "completedOn" };
+  const closed = status === "done" || status === "wontDo";
+  if (closed && !isCalendarDate(completedOn)) return { invalidKey: "completedOn" };
   return {
     taskId: row.id,
     firstDay: since,
-    sinceTime: readSince,
+    trail: readSince,
     liveDay,
     status: typeof status === "string" ? status : null,
-    completedOn: done && isCalendarDate(completedOn) ? completedOn : null,
+    completedOn: closed && isCalendarDate(completedOn) ? completedOn : null,
   };
 }
 
+/** The time that applied on `day`, `null` for an all-day trace. */
+function timeOf(trail: Trail, day: string): SinceTime {
+  const { from, to } = timeForDay(trail, day);
+  return from === null && to === null ? null : { from, to };
+}
+
 function outcomeOf(chain: TaskChain, hostEvent: NamedHostEvent | undefined): CalendarTaskTraceOutcome {
-  if (chain.completedOn !== null) return { kind: "doneOn", date: chain.completedOn };
+  if (chain.completedOn !== null) {
+    return { kind: chain.status === "wontDo" ? "wontDoOn" : "doneOn", date: chain.completedOn };
+  }
   if (chain.status === "missed") return { kind: "missed" };
   if (hostEvent !== undefined) return { kind: "movedToEvent", id: hostEvent.eventId, title: hostEvent.title };
   return { kind: "carried" };
@@ -112,7 +121,8 @@ function outcomeOf(chain: TaskChain, hostEvent: NamedHostEvent | undefined): Cal
 
 /**
  * One trace per past day from `since` to the day before the display day; the last trace is at the latest
- * yesterday. `wontDo` Tasks have no traces, like they have no live entry. An invalid Task is logged and left out.
+ * yesterday. A `done` or `wontDo` Task is displayed on its completion day, so its traces end the day before. An
+ * invalid Task is logged and left out.
  * The number of statements does not depend on the number of Tasks.
  */
 export async function readTaskTraceTimelineItems(
@@ -128,7 +138,6 @@ export async function readTaskTraceTimelineItems(
     context.from,
     context.to,
     DAY_PATTERN,
-    "wontDo",
     context.today,
   ]);
 
@@ -165,7 +174,7 @@ export async function readTaskTraceTimelineItems(
       taskId: chain.taskId,
       day,
       firstDay: chain.firstDay,
-      sinceTime: day === chain.firstDay ? chain.sinceTime : null,
+      sinceTime: timeOf(chain.trail, day),
       outcome,
       readOnly: true,
     }));
