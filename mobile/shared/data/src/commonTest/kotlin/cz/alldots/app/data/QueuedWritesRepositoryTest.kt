@@ -180,4 +180,16 @@ class QueuedWritesRepositoryTest {
         val period = JournalPeriod(JournalPeriodType.DAY, "2026-11-23")
         assertEquals(RepositoryResult.Content("made-1"), journal.ensurePage(period))
     }
+
+    @Test fun `two ticks of different tasks made offline both answer`() = runTest {
+        val api = api()
+        api.offlineAfterReading()
+        val calendar = HttpCalendarRepository(api, CalendarChanges())
+        fun task(id: String) = CalendarEntry(
+            id, CalendarEntryKind.TASK, "Task", null, OFFLINE_DAY, null, null, null, null, true, "notDone", null,
+            readOnly = false, version = "v1",
+        )
+        assertEquals(RepositoryResult.Content(Unit), calendar.setTaskDone(task("i1"), true))
+        assertEquals(RepositoryResult.Content(Unit), calendar.setTaskDone(task("s1"), true))
+    }
 }
