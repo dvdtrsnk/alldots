@@ -115,7 +115,7 @@ class CalendarViewModel internal constructor(
         val target = CalendarDay.parse(day)
         if (entry != null && target != null && entry.isEditable) {
             val schedule = ScheduleEditing.toDay(entry.schedule, target)
-            if (schedule != entry.schedule) write { edit.reschedule(entry, schedule) }
+            if (schedule != entry.schedule) queued(entry.id, null) { current, _ -> edit.reschedule(current, schedule) }
         }
         update { it.copy(selectedItemId = null) }
     }

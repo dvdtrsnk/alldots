@@ -16,11 +16,15 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * Selection, taps, dragging and the writes they lead to. A drag keeps a preview in the state, computed by the
  * scheduling rules of the domain from the raw minutes the gesture reports; the drop writes it, and the preview stays
- * until the answer of the server is shown. While a write runs, further writes are ignored.
+ * until the answer of the server is shown. A write of a task or an event waits in a queue for the writes before it and
+ * their reloads, and then reads the item again, so quick taps and drops one after another all happen, each on the
+ * version the earlier one left.
  */
 abstract class CalendarGestureViewModel internal constructor(
     initialDay: String,
@@ -30,6 +34,9 @@ abstract class CalendarGestureViewModel internal constructor(
 ) : CalendarWindowViewModel(initialDay, loadWindow, changes) {
     private var writeJob: Job? = null
     private var dragSchedule: CalendarSchedule? = null
+    /** The item the current drag previews and the event it is over, kept apart from the state a reload clears. */
+    private var dragTarget: Pair<String, String?>? = null
+    private val writeLock = Mutex()
 
     internal fun tap(itemId: String) {
         // A tap while an item is held only lets go of it; opening is for a tap on an item nothing holds.
@@ -69,46 +76,43 @@ abstract class CalendarGestureViewModel internal constructor(
 
     /** The finger lifted: write the previewed move, or drop it. */
     internal fun endDrag(commit: Boolean) {
-        val drag = state.value.drag
-        val entry = drag?.let { entryOf(it.itemId) }
+        val target = dragTarget
         val schedule = dragSchedule
-        if (drag == null || drag.committing) return
-        if (!commit || entry == null || schedule == null) {
-            dragSchedule = null
+        dragTarget = null
+        dragSchedule = null
+        if (target == null || schedule == null) {
             update { it.copy(drag = null) }
             return
         }
-        update { it.copy(drag = drag.copy(committing = true), selectedItemId = null) }
-        val host = drag.intoEventId?.let { entryOf(it) }
-        write {
+        if (!commit) {
+            update { it.copy(drag = null) }
+            return
+        }
+        update { it.copy(drag = it.drag?.copy(committing = true), selectedItemId = null) }
+        val (itemId, hostId) = target
+        queued(itemId, hostId) { entry, host ->
             if (host != null) edit.putTaskInEvent(entry, host) else edit.reschedule(entry, schedule)
         }
     }
 
     /** The checkbox of a task, on its own row or in the event [inEventId]; in an event no longer shown, nothing. */
     internal fun toggleDone(itemId: String, inEventId: String?) {
-        val entry = entryOf(itemId) ?: return
-        val event = inEventId?.let { entryOf(it) }
-        when {
-            inEventId == null -> write { edit.toggleDone(entry) }
-            event != null -> write { edit.toggleDoneInEvent(entry, event) }
+        if (entryOf(itemId) == null) return
+        if (inEventId != null && entryOf(inEventId) == null) return
+        queued(itemId, inEventId) { entry, event ->
+            if (event == null) edit.toggleDone(entry) else edit.toggleDoneInEvent(entry, event)
         }
     }
 
     /**
-     * The task will not be done, on its own row or in the event [inEventId]. It is the second tap of a quick pair, so
-     * the write of the first is usually still on its way: this waits until it and the reload after it are done, and
-     * reads the task again, as its version has moved on.
+     * The task will not be done, on its own row or in the event [inEventId]. It is the second tap of a quick pair: it
+     * is queued behind the first, so it reads the task as the first left it.
      */
     internal fun skipTask(itemId: String, inEventId: String?) {
-        viewModelScope.launch {
-            state.first { !it.busy }
-            val entry = entryOf(itemId) ?: return@launch
-            val event = inEventId?.let { entryOf(it) }
-            when {
-                inEventId == null -> write { edit.skip(entry) }
-                event != null -> write { edit.skipInEvent(entry, event) }
-            }
+        if (entryOf(itemId) == null) return
+        if (inEventId != null && entryOf(inEventId) == null) return
+        queued(itemId, inEventId) { entry, event ->
+            if (event == null) edit.skip(entry) else edit.skipInEvent(entry, event)
         }
     }
 
@@ -123,7 +127,37 @@ abstract class CalendarGestureViewModel internal constructor(
             ScheduleEditing.moveTo(entry.kind, entry.schedule, day, action.rawStart)
         }
         update { it.copy(selectedItemId = null) }
-        write { edit.pullOutOfEvents(entry, schedule) }
+        queued(entry.id, null) { current, _ -> edit.pullOutOfEvents(current, schedule) }
+    }
+
+    /**
+     * Writes after every write queued before it and the reload that follows each. [itemId] and [hostId] are read again
+     * when their turn comes, so the write names the version the earlier writes left. An item that is gone by then
+     * is left alone.
+     */
+    internal fun queued(
+        itemId: String,
+        hostId: String?,
+        operation: suspend (CalendarEntry, CalendarEntry?) -> RepositoryResult<Unit>,
+    ) {
+        viewModelScope.launch {
+            writeLock.withLock {
+                state.first { !it.busy }
+                val entry = entryOf(itemId)
+                val host = hostId?.let { entryOf(it) }
+                if (entry == null || (hostId != null && host == null)) {
+                    update { it.copy(drag = null) }
+                    return@withLock
+                }
+                update { it.copy(busy = true, problem = false, problemFailure = null) }
+                when (val result = guarded { operation(entry, host) }) {
+                    is RepositoryResult.Content -> reload()
+                    is RepositoryResult.Failure -> writeFailed(result.kind)
+                    null -> writeFailed(null)
+                }
+                state.first { !it.busy }
+            }
+        }
     }
 
     /** Runs a write; the window reloads when it is done, which also takes the preview of a drag away. */
@@ -143,10 +177,11 @@ abstract class CalendarGestureViewModel internal constructor(
         }
     }
 
-    private fun canDrag(entry: CalendarEntry): Boolean = entry.isEditable && state.value.drag?.committing != true
+    private fun canDrag(entry: CalendarEntry): Boolean = entry.isEditable
 
     private fun preview(entry: CalendarEntry, schedule: CalendarSchedule, intoEventId: String?) {
         dragSchedule = schedule
+        dragTarget = entry.id to intoEventId
         val timed = !schedule.allDay
         update {
             it.copy(

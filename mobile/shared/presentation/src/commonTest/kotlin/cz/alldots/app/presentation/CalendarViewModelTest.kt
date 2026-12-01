@@ -416,17 +416,34 @@ class CalendarViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
-    @Test fun `a drop keeps its preview until the answer and refuses a second drag meanwhile`() = runTest(dispatcher) {
-        serve(MEETING)
+    @Test fun `a drop keeps its preview until the answer and a second drop meanwhile is written after it`() =
+        runTest(dispatcher) {
+            serve(MEETING, INVOICE)
+            val vm = loaded()
+            act(vm, CalendarAction.Gesture.DragMove("meeting", "2026-10-16", 15 * 60, false, null))
+            vm.onAction(CalendarAction.Gesture.EndDrag(true))
+            assertEquals(true, vm.state.value.drag?.committing)
+            act(vm, CalendarAction.Gesture.DragMove("invoice", "2026-10-16", 8 * 60, false, null))
+            vm.onAction(CalendarAction.Gesture.EndDrag(true))
+            runCurrent()
+            assertEquals(
+                listOf("reschedule meeting", "reschedule invoice"),
+                repository.calls.filter { it.startsWith("reschedule") },
+            )
+            assertNull(vm.state.value.drag)
+            assertFalse(vm.state.value.busy)
+            vm.close()
+        }
+
+    @Test fun `quick checks of several tasks are all written one after another`() = runTest(dispatcher) {
+        serve(INVOICE, INVOICE.copy(id = "second"), INVOICE.copy(id = "third"))
         val vm = loaded()
-        act(vm, CalendarAction.Gesture.DragMove("meeting", "2026-10-16", 15 * 60, false, null))
-        vm.onAction(CalendarAction.Gesture.EndDrag(true))
-        assertEquals(true, vm.state.value.drag?.committing)
-        assertTrue(vm.state.value.busy)
-        vm.onAction(CalendarAction.Gesture.DragMove("meeting", "2026-10-16", 8 * 60, false, null))
-        assertEquals(15 * 60, vm.state.value.drag?.startMinutes)
+        listOf("invoice", "second", "third").forEach { vm.onAction(CalendarAction.Gesture.ToggleDone(it)) }
         runCurrent()
-        assertNull(vm.state.value.drag)
+        assertEquals(
+            listOf("done invoice true", "done second true", "done third true"),
+            repository.calls.filter { it.startsWith("done") },
+        )
         vm.close()
     }
 
