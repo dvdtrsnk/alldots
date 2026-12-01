@@ -93,6 +93,13 @@ internal enum class QueuedRoute(
     SET_TASK_RECURRENCE(HttpMethod.Put, "/api/tasks/[^/]+/recurrence", "PUT /api/tasks/:id/recurrence"),
     CLEAR_TASK_RECURRENCE(HttpMethod.Delete, "/api/tasks/[^/]+/recurrence", "DELETE /api/tasks/:id/recurrence"),
     HOST_EVENT(HttpMethod.Put, "/api/tasks/[^/]+/host-events/[^/]+", "PUT /api/tasks/:id/host-events/:event"),
+    COMPLETE_IN_EVENT(
+        HttpMethod.Put,
+        "/api/tasks/[^/]+/completed-in-event/[^/]+",
+        "PUT /api/tasks/:id/completed-in-event/:event",
+    ),
+    PULL_FROM_EVENTS(HttpMethod.Delete, "/api/tasks/[^/]+/host-events", "DELETE /api/tasks/:id/host-events"),
+    TASK_DAY_TIME(HttpMethod.Put, "/api/tasks/[^/]+/day-time/[^/]+", "PUT /api/tasks/:id/day-time/:day"),
     INVITATION_ANSWER(
         HttpMethod.Post,
         "/api/calendar/invitations/[^/]+/respond",
