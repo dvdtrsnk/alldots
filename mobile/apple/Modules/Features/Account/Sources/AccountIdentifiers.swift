@@ -29,6 +29,7 @@ enum AccountIdentifiers {
     static let trashTabPrefix = "trash.tab."
     static let trashRowPrefix = "trash.row."
     static let trashRestorePrefix = "trash.restore."
+    static let trashPickPrefix = "trash.pick."
     static let trashSelect = "trash.select"
     static let trashSelectAll = "trash.selectAll"
     static let trashRestoreSelected = "trash.restoreSelected"
