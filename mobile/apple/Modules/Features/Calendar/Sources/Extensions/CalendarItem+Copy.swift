@@ -11,11 +11,23 @@ extension CalendarItem {
         case .carried: return String(localized: "calendar.trace.carried", bundle: .module)
         case .missed: return String(localized: "calendar.trace.missed", bundle: .module)
         case .done:
-            return String(format: String(localized: "calendar.trace.done", bundle: .module), dayName(traceNote))
+            return String(
+                format: String(localized: "calendar.trace.done", bundle: .module),
+                locale: .current,
+                dayName(traceNote)
+            )
         case .wontDoOn:
-            return String(format: String(localized: "calendar.trace.wontDo", bundle: .module), dayName(traceNote))
+            return String(
+                format: String(localized: "calendar.trace.wontDo", bundle: .module),
+                locale: .current,
+                dayName(traceNote)
+            )
         case .movedToEvent:
-            return String(format: String(localized: "calendar.trace.movedToEvent", bundle: .module), traceNote ?? "")
+            return String(
+                format: String(localized: "calendar.trace.movedToEvent", bundle: .module),
+                locale: .current,
+                traceNote ?? ""
+            )
         }
     }
 

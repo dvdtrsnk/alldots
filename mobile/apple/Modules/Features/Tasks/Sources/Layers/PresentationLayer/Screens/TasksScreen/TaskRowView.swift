@@ -45,7 +45,7 @@ private extension TaskRowView {
         TaskMarkButton(onToggle: toggle, onSkip: skip) {
             Image(systemName: markSymbol)
                 .font(.title2)
-                .foregroundStyle(row.done ? Theme.Colors.accent : Theme.Colors.secondaryText)
+                .foregroundStyle(isClosed ? Theme.Colors.accent : Theme.Colors.secondaryText)
         }
         .accessibilityLabel(checkLabel)
         .accessibilityAddTraits(isClosed ? .isSelected : [])

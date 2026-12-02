@@ -51,26 +51,50 @@ enum HistoryWords {
         let day = entry.day.map(dayText) ?? ""
         switch entry.kind {
         case .planned:
-            return String(format: String(localized: "history.planned", bundle: .module), when(day, entry.time))
+            return String(
+                format: String(localized: "history.planned", bundle: .module),
+                locale: .current,
+                when(day, entry.time)
+            )
         case .notDone:
             let last = entry.otherDay.map(dayText) ?? ""
             let key = entry.otherDay == entry.day ? "history.notDone.one" : "history.notDone.range"
-            return String(format: String(localized: String.LocalizationValue(key), bundle: .module), day, last)
+            return String(
+                format: String(localized: String.LocalizationValue(key), bundle: .module),
+                locale: .current,
+                day, last
+            )
         case .dateChanged:
             let from = entry.otherDay.map(dayText) ?? ""
-            return String(format: String(localized: "history.dateChanged", bundle: .module), from, day)
+            return String(
+                format: String(localized: "history.dateChanged", bundle: .module),
+                locale: .current,
+                from, day
+            )
         case .timeChanged:
-            return String(format: String(localized: "history.timeChanged", bundle: .module), day, timeText(entry.time))
+            return String(
+                format: String(localized: "history.timeChanged", bundle: .module),
+                locale: .current,
+                day, timeText(entry.time)
+            )
         case .reopened:
-            return String(format: String(localized: "history.reopened", bundle: .module), day)
+            return String(format: String(localized: "history.reopened", bundle: .module), locale: .current, day)
         case .hosted:
-            return String(format: String(localized: "history.hosted", bundle: .module), entry.eventName ?? "", day)
+            return String(
+                format: String(localized: "history.hosted", bundle: .module),
+                locale: .current,
+                entry.eventName ?? "", day
+            )
         case .unhosted:
-            return String(format: String(localized: "history.unhosted", bundle: .module), entry.eventName ?? "")
+            return String(
+                format: String(localized: "history.unhosted", bundle: .module),
+                locale: .current,
+                entry.eventName ?? ""
+            )
         case .done:
-            return String(format: String(localized: "history.done", bundle: .module), day)
+            return String(format: String(localized: "history.done", bundle: .module), locale: .current, day)
         case .wontDo:
-            return String(format: String(localized: "history.wontDo", bundle: .module), day)
+            return String(format: String(localized: "history.wontDo", bundle: .module), locale: .current, day)
         }
     }
 

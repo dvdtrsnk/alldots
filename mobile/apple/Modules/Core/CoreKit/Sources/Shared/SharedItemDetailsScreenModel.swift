@@ -80,25 +80,18 @@ extension SharedItemDetailsScreenModel {
 
     static func action(_ action: ItemDetailsAction) -> any SharedSDK.ItemDetailsAction {
         switch action {
-        case .retry, .dismissNotice, .loadChoices, .toggleDone, .skip, .delete:
-            plainAction(action)
+        case .retry: SharedSDK.ItemDetailsActionRetry.shared
+        case .dismissNotice: SharedSDK.ItemDetailsActionDismissNotice.shared
+        case .loadChoices: SharedSDK.ItemDetailsActionLoadChoices.shared
+        case .toggleDone: SharedSDK.ItemDetailsActionToggleDone.shared
+        case .skip: SharedSDK.ItemDetailsActionSkip.shared
+        case .delete: SharedSDK.ItemDetailsActionDelete.shared
         case .setTitle, .setDescription, .setPlace, .setFlagged, .setRepeat:
             fieldAction(action)
         case .setDate, .setTimed, .setEnded, .setTimeFrom, .setTimeTo, .setAllDay:
             scheduleAction(action)
         case .selectProject, .togglePerson, .removeFile, .unlink, .relink:
             relationAction(action)
-        }
-    }
-
-    private static func plainAction(_ action: ItemDetailsAction) -> any SharedSDK.ItemDetailsAction {
-        switch action {
-        case .retry: SharedSDK.ItemDetailsActionRetry.shared
-        case .dismissNotice: SharedSDK.ItemDetailsActionDismissNotice.shared
-        case .loadChoices: SharedSDK.ItemDetailsActionLoadChoices.shared
-        case .toggleDone: SharedSDK.ItemDetailsActionToggleDone.shared
-        case .skip: SharedSDK.ItemDetailsActionSkip.shared
-        default: SharedSDK.ItemDetailsActionDelete.shared
         }
     }
 
