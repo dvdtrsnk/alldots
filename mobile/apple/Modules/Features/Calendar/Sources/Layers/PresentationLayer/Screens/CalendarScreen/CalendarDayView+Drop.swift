@@ -86,6 +86,15 @@ extension CalendarDayView {
     /// How long after an item reports its lift the drag can still be taken as the one that lifted it, in seconds.
     static var liftWindow: TimeInterval { 2 }
 
+    /// The task row of an event under a finger at `location`, if any.
+    func taskRow(at location: CGPoint) -> CalendarTaskRowFrame? {
+        taskRowFrames.values.first { $0.frame.contains(location) }
+    }
+
+    func rowFrame(of taskId: String) -> CGRect? {
+        taskRowFrames.values.first { $0.taskId == taskId }?.frame
+    }
+
     /// An item lifts into a drag under a finger at `location`: it is held, selected with its menu, and the drag that
     /// comes over the day carries it with the finger where it took hold.
     func noteLift(of item: CalendarItem, at location: CGPoint?) {
@@ -282,15 +291,6 @@ extension CalendarDayView {
                 dropQueue.push(CalendarDropEvent(kind: .ended, location: nil))
             }
         )
-    }
-
-    /// The task row of an event under a finger at `location`, if any.
-    func taskRow(at location: CGPoint) -> CalendarTaskRowFrame? {
-        taskRowFrames.values.first { $0.frame.contains(location) }
-    }
-
-    func rowFrame(of taskId: String) -> CGRect? {
-        taskRowFrames.values.first { $0.taskId == taskId }?.frame
     }
 
     /// An item of the shown day that is drawn in its header rather than among its timed items.
