@@ -49,6 +49,9 @@ sealed interface CalendarAction {
          * A task dragged out of the events it sits in and dropped on [day]; [rawStart] is where its top is, in
          * minutes, unless over the all-day row.
          */
+        /** A task's row dragged from the events it sits in onto the event [eventId]: it sits in that one only. */
+        data class MoveToEvent(val itemId: String, val eventId: String) : Gesture
+
         data class PullFromEvent(
             val itemId: String,
             val day: String,

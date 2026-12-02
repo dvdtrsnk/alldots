@@ -114,6 +114,7 @@ private extension SharedCalendarScreenModel {
             SharedSDK.CalendarActionGesturePullFromEvent(
                 itemId: id, day: day, rawStart: Int32(rawStart), overAllDayRow: overAllDayRow
             )
+        case .moveToEvent(let id, let eventId): SharedSDK.CalendarActionGestureMoveToEvent(itemId: id, eventId: eventId)
         case .dragMove(let id, let day, let rawStart, let overAllDayRow, let overEventId):
             SharedSDK.CalendarActionGestureDragMove(
                 itemId: id,

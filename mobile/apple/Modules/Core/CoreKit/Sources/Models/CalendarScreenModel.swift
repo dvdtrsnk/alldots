@@ -343,6 +343,8 @@ public enum CalendarGesture: Equatable, Sendable {
     case skipTask(itemId: String, inEventId: String?)
     /// A task dragged out of the events it sits in and dropped on `day`; `rawStart` is where its top is, in minutes.
     case pullFromEvent(itemId: String, day: String, rawStart: Int, overAllDayRow: Bool)
+    /// A task's row dragged from its events onto the event `eventId`: it sits in that one only.
+    case moveToEvent(itemId: String, eventId: String)
     case dragMove(itemId: String, day: String, rawStart: Int, overAllDayRow: Bool, overEventId: String?)
     case dragResize(itemId: String, edge: CalendarEdge, rawMinutes: Int)
     case endDrag(commit: Bool)

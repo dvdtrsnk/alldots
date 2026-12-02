@@ -85,6 +85,13 @@ class EditCalendarEntry(private val repository: CalendarRepository) {
             refused(false)
         }
 
+    /** Takes [task] out of the events it sits in, keeping its day and time, and puts it into [event]. */
+    suspend fun moveToEvent(task: CalendarEntry, event: CalendarEntry): RepositoryResult<Unit> =
+        when (val out = pullOutOfEvents(task, task.schedule)) {
+            is RepositoryResult.Failure -> out
+            is RepositoryResult.Content -> putTaskInEvent(task, event)
+        }
+
     suspend fun putTaskInEvent(task: CalendarEntry, event: CalendarEntry): RepositoryResult<Unit> {
         val fits = task.isEditable && task.kind == CalendarEntryKind.TASK && event.isEditable &&
             event.kind == CalendarEntryKind.EVENT

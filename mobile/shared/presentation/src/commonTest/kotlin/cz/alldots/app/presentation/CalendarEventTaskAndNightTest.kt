@@ -92,6 +92,19 @@ class CalendarEventTaskAndNightTest : MainDispatcherTest() {
             vm.close()
         }
 
+    @Test fun `a task row dropped on another event leaves its events and sits in that one`() = runTest(dispatcher) {
+        val open = EventTaskEntry("open", "Open", EventTaskState.OPEN, null)
+        val review = entry("review", schedule = schedule("15:00", "16:00"))
+        serve(MEETING.copy(tasks = listOf(open)), review)
+        val vm = loaded()
+        act(vm, CalendarAction.Gesture.MoveToEvent("open", "review"))
+        assertEquals(
+            listOf("pull open to ${DAY_ZERO}", "host open review"),
+            repository.calls.filter { it.startsWith("pull") || it.startsWith("host") },
+        )
+        vm.close()
+    }
+
     @Test fun `a task done inside an event opens again from its checkbox there`() = runTest(dispatcher) {
         val done = EventTaskEntry("done", "Done", EventTaskState.DONE, null)
         serve(MEETING.copy(tasks = listOf(done)))

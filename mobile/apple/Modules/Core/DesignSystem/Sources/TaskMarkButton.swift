@@ -55,12 +55,11 @@ public struct TaskMarkButton<Mark: View>: View {
     public var body: some View {
         mark
             .contentShape(Rectangle())
-            .onTapGesture { if enabled { tapped() } }
-            .opacity(enabled ? 1 : 0.4)
+            .onTapGesture(perform: tapped)
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isButton)
-            .accessibilityRemoveTraits(enabled ? [] : .isButton)
-            .accessibilityAction { if enabled { onToggle() } }
+            .accessibilityAction { onToggle() }
+            .disabled(!enabled)
     }
 }
 

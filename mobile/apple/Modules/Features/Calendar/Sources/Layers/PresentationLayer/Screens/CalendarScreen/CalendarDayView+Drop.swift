@@ -196,10 +196,7 @@ extension CalendarDayView {
         let rawStart = minutes(at: location.y)
         let allDay = location.y < headerHeight
         if let over {
-            viewModel.gesture(.dragMove(
-                itemId: row.taskId, day: shownDay, rawStart: rawStart, overAllDayRow: false, overEventId: over
-            ))
-            viewModel.gesture(.endDrag(commit: true))
+            viewModel.gesture(.moveToEvent(itemId: row.taskId, eventId: over))
         } else {
             viewModel.gesture(.pullFromEvent(
                 itemId: row.taskId, day: shownDay, rawStart: rawStart, overAllDayRow: allDay

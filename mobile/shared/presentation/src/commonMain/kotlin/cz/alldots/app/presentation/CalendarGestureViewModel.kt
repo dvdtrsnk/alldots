@@ -116,6 +116,14 @@ abstract class CalendarGestureViewModel internal constructor(
         }
     }
 
+    /** A task's row dragged onto another event: it leaves the events it sat in and sits in that one. */
+    internal fun moveToEvent(itemId: String, eventId: String) {
+        val entry = entryOf(itemId)
+        if (entry == null || !canDrag(entry) || entry.kind != CalendarEntryKind.TASK || entryOf(eventId) == null) return
+        update { it.copy(selectedItemId = null) }
+        queued(itemId, eventId) { current, event -> if (event == null) RepositoryResult.Content(Unit) else edit.moveToEvent(current, event) }
+    }
+
     /** A task dragged out of its events: it sits in none of them afterwards and is planned where it was dropped. */
     internal fun pullFromEvent(action: CalendarAction.Gesture.PullFromEvent) {
         val entry = entryOf(action.itemId)

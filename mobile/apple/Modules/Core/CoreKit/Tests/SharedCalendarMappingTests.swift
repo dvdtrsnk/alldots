@@ -179,6 +179,9 @@ final class SharedCalendarMappingTests: XCTestCase {
         let pulled = pull as? SharedSDK.CalendarActionGesturePullFromEvent
         XCTAssertEqual([pulled?.itemId, pulled?.day], ["c", "2026-10-17"])
         XCTAssertEqual(pulled?.rawStart, 540)
+        let move = SharedCalendarScreenModel.action(.gesture(.moveToEvent(itemId: "c", eventId: "e")))
+        let moved = move as? SharedSDK.CalendarActionGestureMoveToEvent
+        XCTAssertEqual([moved?.itemId, moved?.eventId], ["c", "e"])
     }
 
     func testGestureActionsMapEveryCase() throws {
