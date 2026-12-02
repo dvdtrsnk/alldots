@@ -133,6 +133,20 @@ final class CalendarDragCoordinator: NSObject, UIDragInteractionDelegate {
         model.ended()
     }
 
+    /// A held item let go of before it was dragged anywhere: its lift runs back to the start and no session begins or
+    /// ends, so the drag is over there, and the next hold can lift an item again.
+    func dragInteraction(
+        _ interaction: UIDragInteraction,
+        willAnimateLiftWith animator: UIDragAnimating,
+        session: UIDragSession
+    ) {
+        animator.addCompletion { [weak self] position in
+            guard let self, position == .start, self.dragged != nil else { return }
+            self.dragged = nil
+            self.model.ended()
+        }
+    }
+
     /// A drag that is let go of where nothing takes it ends without the card flying back to the day.
     func dragInteraction(
         _ interaction: UIDragInteraction,
