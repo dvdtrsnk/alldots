@@ -165,6 +165,7 @@ class HttpCalendarRepositoryTest {
         assertEquals("Meeting", trace.traceNote)
         assertEquals(ClockTime(15 * 60), trace.timeFrom)
         assertEquals("t1", trace.sourceTaskId)
+        assertEquals(false, trace.readOnly)
         val sleep = entries.single { it.kind == CalendarEntryKind.SLEEP }.sleep
         assertEquals(ClockTime(23 * 60), sleep?.bedTime)
         assertEquals(true, sleep?.alarm)
