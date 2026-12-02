@@ -173,6 +173,19 @@ class HttpCalendarRepositoryTest {
         assertEquals("2026-10-15T22:30:00+02:00", sleep?.prepReminderAt)
     }
 
+    @Test fun `a trace of a task given up on a day carries that day`() = runTest {
+        val givenUp = TIMELINE.replace(
+            """"outcome":{"kind":"movedToEvent","id":"ev1","title":"Meeting"}""",
+            """"outcome":{"kind":"wontDoOn","date":"2026-10-14"}""",
+        )
+        val entries = repository { request ->
+            if (request.path() == "/api/calendar/timeline") json(givenUp) else reads(request)
+        }.loaded().timeline.entries
+        val trace = entries.single { it.kind == CalendarEntryKind.TRACE }
+        assertEquals(TraceOutcome.WONT_DO_ON, trace.trace)
+        assertEquals("2026-10-14", trace.traceNote)
+    }
+
     @Test fun `a failing timeline calendars or badge fails the window`() = runTest {
         val onTimeline = repository { request ->
             if (request.path() == "/api/calendar/timeline") json("{}", HttpStatusCode.BadGateway) else reads(request)
