@@ -74,7 +74,8 @@ class CalendarListViewModel internal constructor(
             changes.revision.collect { revision ->
                 if (revision != seenRevision) {
                     seenRevision = revision
-                    load()
+                    // A write of this sheet reads the list itself once it is answered; reading now would cancel it.
+                    if (!state.value.busy) load()
                 }
             }
         }

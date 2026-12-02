@@ -221,6 +221,8 @@ class FakeCatalogRepository(val changes: CalendarChanges = CalendarChanges()) : 
         RepositoryResult.Content(CalendarCancellationImpact(3, 2, 1))
     /** When set, every write waits for it before it answers. */
     var writeGate: CompletableDeferred<Unit>? = null
+    /** When set, runs after a write announced its change and before it answers, as a real repository may suspend. */
+    var afterChange: (suspend () -> Unit)? = null
 
     override suspend fun calendars(): RepositoryResult<List<CalendarInfo>> {
         calls += "list"
@@ -257,6 +259,7 @@ class FakeCatalogRepository(val changes: CalendarChanges = CalendarChanges()) : 
     private suspend fun write(): RepositoryResult<Unit> {
         writeGate?.await()
         if (writeResult is RepositoryResult.Content) changes.changed()
+        afterChange?.invoke()
         return writeResult
     }
 }

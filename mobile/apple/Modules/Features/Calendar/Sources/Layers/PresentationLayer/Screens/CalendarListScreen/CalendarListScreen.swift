@@ -177,6 +177,7 @@ private extension CalendarListScreen {
                     Text("calendars.showAll", tableName: "Sheets", bundle: .module)
                 }
             }
+            .disabled(state.busy)
             .accessibilityIdentifier(CalendarSheetIdentifiers.calendarsToggleAll)
         }
     }
