@@ -109,6 +109,18 @@ describe("the trail of a task on a chain of days", () => {
     expect(trail.log.at(-1)).toMatchObject({ kind: "time", day: "2026-11-29" });
   });
 
+  it("gives a closed task's past day a new time in its trail and leaves the task's own time", async () => {
+    const { id } = await task({ date: "2026-11-28", timeFrom: "18:00" });
+    await patch(id, { status: "wontDo", completedOn: "2026-12-01" });
+    const response = await setDayTime(id, "2026-11-29", { timeFrom: "09:00", timeTo: "10:00" });
+    expect(response.status).toBe(200);
+    const after = await stored(id);
+    expect(after).toMatchObject({ status: "wontDo", timeFrom: "18:00" });
+    const trail = readTrail(after.sinceTime);
+    expect(timeForDay(trail, "2026-11-29")).toEqual({ from: "09:00", to: "10:00" });
+    expect(trail.log.at(-1)).toMatchObject({ kind: "time", day: "2026-11-29" });
+  });
+
   it("logs the day a task lands on when a write gives it a day before today, and nothing when it stays on today", async () => {
     const { id } = await task({ date: "2026-11-28", timeFrom: "18:00" });
     const stayed = await patch(id, { date: "2026-11-30" });
