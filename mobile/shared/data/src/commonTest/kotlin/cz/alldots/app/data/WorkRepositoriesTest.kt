@@ -191,6 +191,19 @@ class WorkRepositoriesTest {
     }
 
     @Test
+    fun anEventWithoutACompanyOfItsOwnShowsTheOneDerivedFromItsProject() = runTest {
+        val event = """{"id":"e","databaseId":"d","version":"2","properties":{"name":"Zubar","date":"2026-10-15"},
+            "relations":{"company":[]},"derived":{"company":{"values":[{"id":"c","title":"Firma","color":"#5AC8FA"}],
+            "via":"project","projectIds":["p"]}},"links":{"company":{"valueKind":"derived","sources":[]}}}"""
+        val data = work { json(event) }
+
+        val item = assertIs<RepositoryResult.Content<WorkItem>>(data.details.load(ItemKind.EVENT, "e")).value
+
+        assertEquals(EntityRef("c", "Firma", "#5AC8FA"), item.company)
+        assertEquals("links,derived,relations", requests.single().url.parameters["include"])
+    }
+
+    @Test
     fun createAddsATaskForTodayInTheProjectAndReadsItBack() = runTest {
         val data = work { standard(it) }
 

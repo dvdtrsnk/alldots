@@ -58,7 +58,8 @@ internal fun ItemDto.toWorkItem(kind: ItemKind): WorkItem {
         people = people,
         files = relations[WorkKeys.FILES].visible().map { it.toEntity() },
         hostEvents = relations[WorkKeys.HOST_EVENTS].visible().map { it.toEntity() },
-        company = relations[WorkKeys.COMPANY].visible().firstOrNull()?.toEntity(),
+        company = relations[WorkKeys.COMPANY].visible().firstOrNull()?.toEntity()
+            ?: derived?.company?.values?.firstOrNull()?.let { EntityRef(it.id, it.title, it.color) },
         projectLink = links[WorkKeys.PROJECT]?.toValueLink(),
         peopleLink = links["people"]?.toValueLink(),
         trail = if (kind == ItemKind.TASK) properties.trail() else null,

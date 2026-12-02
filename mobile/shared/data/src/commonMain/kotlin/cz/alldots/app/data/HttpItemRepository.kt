@@ -29,9 +29,11 @@ internal class HttpItemRepository(
      * moved to the occurrence's day, under the occurrence's id: it has no row of its own until it is changed.
      */
     override suspend fun load(kind: ItemKind, id: String): RepositoryResult<WorkItem> {
+        val derived = kind == ItemKind.EVENT
         val occurrence = SeriesOccurrence.parse(id)
-            ?: return items.get(id, WorkKeys.detailRelations(kind), links = true).map { it.toWorkItem(kind) }
-        return items.get(occurrence.seriesId, WorkKeys.detailRelations(kind), links = true)
+            ?: return items.get(id, WorkKeys.detailRelations(kind), links = true, derived = derived)
+                .map { it.toWorkItem(kind) }
+        return items.get(occurrence.seriesId, WorkKeys.detailRelations(kind), links = true, derived = derived)
             .map { occurrence.of(it.toWorkItem(kind)) }
     }
 
