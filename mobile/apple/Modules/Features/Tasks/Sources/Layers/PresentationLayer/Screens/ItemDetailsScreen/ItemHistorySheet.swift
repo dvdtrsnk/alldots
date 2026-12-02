@@ -114,7 +114,7 @@ enum HistoryWords {
         switch kind {
         case .notDone: .orange
         case .done: Theme.Colors.accent
-        default: Theme.Colors.secondaryText
+        case .planned, .dateChanged, .timeChanged, .reopened, .hosted, .unhosted, .wontDo: Theme.Colors.secondaryText
         }
     }
 

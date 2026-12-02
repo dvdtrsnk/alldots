@@ -46,7 +46,7 @@ private fun WorkItem.endLine(trail: TaskTrail): ItemHistoryEntry? {
     return when (status) {
         TaskStatus.DONE -> ItemHistoryEntry(ItemHistoryKind.DONE, completedOn)
         TaskStatus.WONT_DO -> ItemHistoryEntry(ItemHistoryKind.WONT_DO, completedOn)
-        else -> null
+        TaskStatus.NOT_DONE, TaskStatus.MISSED -> null
     }
 }
 
