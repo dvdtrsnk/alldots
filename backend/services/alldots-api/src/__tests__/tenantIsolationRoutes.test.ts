@@ -2927,8 +2927,8 @@ const ROUTE_CASES: Record<string, RouteCase> = {
     threadTaskGatewayCalls.length = 0;
 
     await leavesAUnchanged(async () => {
-      const named = await expectExcludesA(b.member, create(own, { name: "Own task", date: "2026-12-01" }));
-      expect(JSON.parse(named.text)).toEqual({ id: expect.any(String), name: "Own task", date: "2026-12-01" });
+      const named = await expectExcludesA(b.member, create(own, { name: "Own task", date: "2027-12-01" }));
+      expect(JSON.parse(named.text)).toEqual({ id: expect.any(String), name: "Own task", date: "2027-12-01" });
       expect(threadTaskGatewayCalls).toHaveLength(0);
       const generated = await expectExcludesA(b.member, create(own, {}));
       expect(JSON.parse(generated.text)).toEqual({ id: expect.any(String), name: THREAD_TASK_AI_NAME, date: null });
