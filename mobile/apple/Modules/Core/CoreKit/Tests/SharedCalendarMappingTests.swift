@@ -108,11 +108,6 @@ final class SharedCalendarMappingTests: XCTestCase {
         XCTAssertEqual(states.map { CoreKit.CalendarTaskInEvent($0) }, [.open, .missed, .done, .doneElsewhere, .moved])
     }
 
-    func testTraceOutcomesMapOneToOne() {
-        let outcomes: [SharedSDK.CalendarTraceOutcome] = [.carried, .done, .movedToEvent, .missed]
-        XCTAssertEqual(outcomes.map { CoreKit.CalendarTraceOutcome($0) }, [.carried, .done, .movedToEvent, .missed])
-    }
-
     // MARK: - Drag, clipboard and delete
     func testStateMapsTheDragTheClipboardAndTheDelete() {
         let drag = SharedSDK.CalendarDrag(
@@ -275,5 +270,17 @@ final class SharedCalendarMappingTests: XCTestCase {
         XCTAssertEqual(Model.effect(SharedSDK.CalendarEffectOpenNewItem(day: "d")), .openNewItem(day: "d"))
         XCTAssertEqual(Model.effect(SharedSDK.CalendarEffectOpenSleep(night: "n")), .openSleep(night: "n"))
         XCTAssertEqual(Model.effect(SharedSDK.CalendarEffectOpenAgenda(day: "d")), .openAgenda(day: "d"))
+    }
+}
+
+// MARK: - Trace outcomes
+extension SharedCalendarMappingTests {
+
+    func testTraceOutcomesMapOneToOne() {
+        let outcomes: [SharedSDK.CalendarTraceOutcome] = [.carried, .done, .wontDoOn, .movedToEvent, .missed]
+        XCTAssertEqual(
+            outcomes.map { CoreKit.CalendarTraceOutcome($0) },
+            [.carried, .done, .wontDoOn, .movedToEvent, .missed]
+        )
     }
 }

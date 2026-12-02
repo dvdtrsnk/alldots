@@ -314,6 +314,20 @@ class CalendarGesturesTest : MainDispatcherTest() {
             vm.close()
         }
 
+    @Test fun `a move refused for an item that is gone when the window is read again is not made again`() =
+        runTest(dispatcher) {
+            serve(MEETING)
+            val vm = loaded()
+            act(vm, CalendarAction.Edit.Cut("meeting"))
+            serve()
+            repository.writeResults += RepositoryResult.Failure(FailureKind.REJECTED)
+            act(vm, CalendarAction.Edit.Paste("2026-10-17", 9 * 60, false))
+            assertEquals(1, repository.calls.count { it == "reschedule meeting" })
+            assertTrue(vm.state.value.problem)
+            assertEquals(FailureKind.REJECTED, vm.state.value.problemFailure)
+            vm.close()
+        }
+
     @Test fun `copy and paste duplicate an item and the clipboard stays`() = runTest(dispatcher) {
         serve(MEETING)
         val vm = loaded()

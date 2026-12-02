@@ -54,6 +54,9 @@ internal class RecordingCalendarRepository(
     /** The event a task cannot be put into, as the server would refuse it. */
     var refusedHost: String? = null
 
+    /** Whether pulling a task out of its events fails, as when the server is unreachable. */
+    var pullFails = false
+
     override suspend fun window(from: CalendarDay, to: CalendarDay): RepositoryResult<CalendarWindow> {
         lastRange = from to to
         calls += "window"
@@ -82,7 +85,7 @@ internal class RecordingCalendarRepository(
 
     override suspend fun pullTaskOutOfEvents(task: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<Unit> {
         calls += "pull ${task.id} to ${schedule.date}"
-        return RepositoryResult.Content(Unit)
+        return if (pullFails) RepositoryResult.Failure(FailureKind.UNAVAILABLE) else RepositoryResult.Content(Unit)
     }
 
     override suspend fun setTraceDayTime(trace: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<Unit> {
@@ -276,6 +279,18 @@ class CalendarUseCasesTest {
                 repository.calls,
             )
         }
+
+    @Test fun `a task that cannot leave its events is not put into another`() = runTest {
+        val repository = RecordingCalendarRepository().apply { pullFails = true }
+        val edit = EditCalendarEntry(repository)
+        val task = entry(id = "t", kind = CalendarEntryKind.TASK)
+
+        assertEquals(
+            RepositoryResult.Failure(FailureKind.UNAVAILABLE),
+            edit.moveToEvent(task, entry(id = "target"), listOf(entry(id = "e1"))),
+        )
+        assertEquals(listOf("pull t to ${task.schedule.date}"), repository.calls)
+    }
 
     @Test fun `a task goes into an event and nothing else does`() = runTest {
         val repository = RecordingCalendarRepository()
