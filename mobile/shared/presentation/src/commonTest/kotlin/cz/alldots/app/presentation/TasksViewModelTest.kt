@@ -287,6 +287,28 @@ class TasksViewModelTest : MainDispatcherTest() {
             vm.close()
         }
 
+    @Test fun `a list read from before either of two quick writes keeps what the second left`() = runTest(dispatcher) {
+        content(aTask("a"))
+        val vm = tasks()
+        runCurrent()
+        fake.onUpdate = { item, change ->
+            val status = if (change == ItemChange.WontDo) TaskStatus.WONT_DO else TaskStatus.DONE
+            RepositoryResult.Content(item.copy(status = status, version = item.version + "+"))
+        }
+        vm.onAction(TasksAction.ToggleDone("a"))
+        runCurrent()
+        vm.onAction(TasksAction.SkipTask("a"))
+        runCurrent()
+
+        for (stale in listOf("v1", "v1+")) {
+            content(aTask("a", version = stale))
+            vm.onAction(TasksAction.Refresh)
+            runCurrent()
+            assertTrue(vm.rows(TaskSectionKind.TODAY).single().skipped, stale)
+        }
+        vm.close()
+    }
+
     @Test fun `a list read with a newer version replaces what a write left`() = runTest(dispatcher) {
         content(aTask("a"))
         val vm = tasks()

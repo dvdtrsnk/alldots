@@ -225,22 +225,27 @@ private fun TasksTab.scope(): TaskScope = when (this) {
 }
 
 /**
- * What each answered write left, by task id, with the version it was written against. A list read right after a
- * write can still answer the task as it was before (the device answers at once and reads again behind); such a row
- * keeps what the write left until a read names another version.
+ * What the last answered write of each task left, with every version the writes of the task were made against. A
+ * list read right after a write can still answer the task as it was before any of them (the device answers at once
+ * and reads again behind), so a row keeps what the last write left until a read names a version no write was made
+ * against.
  */
 private class WrittenTasks {
-    private val byId = mutableMapOf<String, Pair<String, WorkItem>>()
+    private class Written(val against: MutableSet<String>, var after: WorkItem)
+
+    private val byId = mutableMapOf<String, Written>()
 
     fun record(taskId: String, writtenAgainst: String, after: WorkItem) {
-        byId[taskId] = writtenAgainst to after
+        val written = byId.getOrPut(taskId) { Written(mutableSetOf(), after) }
+        written.against += writtenAgainst
+        written.after = after
     }
 
     fun notOlderThan(read: WorkItem): WorkItem {
-        val entry = byId[read.id]
+        val written = byId[read.id]
         return when {
-            entry == null -> read
-            read.version == entry.first -> entry.second
+            written == null -> read
+            read.version in written.against -> written.after
             else -> {
                 byId.remove(read.id)
                 read
