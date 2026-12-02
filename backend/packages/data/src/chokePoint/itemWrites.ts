@@ -775,8 +775,7 @@ export type RolloverTaskInput =
 
 /** Nightly Tasks ownership handover. */
 export async function rolloverTaskWithClient(client: PoolClient, input: RolloverTaskInput): Promise<ItemRow> {
-  const propertiesPatch =
-    input.status === "missed" ? { status: "missed" } : { date: input.date };
+  const propertiesPatch = input.status === "missed" ? { status: "missed" } : { date: input.date };
   return updateItemWithClient(client, { databaseId: input.databaseId, itemId: input.itemId, propertiesPatch });
 }
 
