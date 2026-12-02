@@ -1,5 +1,6 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.CalendarEntryKind
 import cz.alldots.app.domain.ClockTime
 import cz.alldots.app.domain.EventTaskEntry
@@ -101,6 +102,22 @@ class CalendarEventTaskAndNightTest : MainDispatcherTest() {
         act(vm, CalendarAction.Gesture.MoveToEvent("open", "review"))
         assertEquals(
             listOf("pull open to ${DAY_ZERO}", "host open review"),
+            repository.calls.filter { it.startsWith("pull") || it.startsWith("host") },
+        )
+        vm.close()
+    }
+
+    @Test fun `a task row refused by the other event goes back into the event it sat in`() = runTest(dispatcher) {
+        val open = EventTaskEntry("open", "Open", EventTaskState.OPEN, null)
+        val review = entry("review", schedule = schedule("15:00", "16:00"))
+        serve(MEETING.copy(tasks = listOf(open)), review)
+        val vm = loaded()
+        repository.writeResults.addAll(
+            listOf(RepositoryResult.Content(Unit), RepositoryResult.Failure(FailureKind.UNAVAILABLE)),
+        )
+        act(vm, CalendarAction.Gesture.MoveToEvent("open", "review"))
+        assertEquals(
+            listOf("pull open to ${DAY_ZERO}", "host open review", "host open meeting"),
             repository.calls.filter { it.startsWith("pull") || it.startsWith("host") },
         )
         vm.close()

@@ -51,6 +51,9 @@ internal class RecordingCalendarRepository(
     val calls = mutableListOf<String>()
     var lastRange: Pair<CalendarDay, CalendarDay>? = null
 
+    /** The event a task cannot be put into, as the server would refuse it. */
+    var refusedHost: String? = null
+
     override suspend fun window(from: CalendarDay, to: CalendarDay): RepositoryResult<CalendarWindow> {
         lastRange = from to to
         calls += "window"
@@ -89,7 +92,8 @@ internal class RecordingCalendarRepository(
 
     override suspend fun putTaskInEvent(task: CalendarEntry, event: CalendarEntry): RepositoryResult<Unit> {
         calls += "host ${task.id} ${event.id}"
-        return RepositoryResult.Content(Unit)
+        val refused = event.id == refusedHost
+        return if (refused) RepositoryResult.Failure(FailureKind.REJECTED) else RepositoryResult.Content(Unit)
     }
 
     override suspend fun completeTaskInEvent(task: CalendarEntry, event: CalendarEntry): RepositoryResult<Unit> {
@@ -250,6 +254,28 @@ class CalendarUseCasesTest {
         assertEquals(RepositoryResult.Failure(FailureKind.REJECTED), edit.pullOutOfEvents(entry(), schedule))
         assertEquals(listOf("skip t in ev", "pull t to ${schedule.date}"), repository.calls)
     }
+
+    @Test fun `a task moved to another event leaves its events and goes back to them when the move is refused`() =
+        runTest {
+            val repository = RecordingCalendarRepository()
+            val edit = EditCalendarEntry(repository)
+            val task = entry(id = "t", kind = CalendarEntryKind.TASK)
+            val former = listOf(entry(id = "e1"), entry(id = "e2"))
+
+            assertEquals(RepositoryResult.Content(Unit), edit.moveToEvent(task, entry(id = "target"), former))
+            assertEquals(listOf("pull t to ${task.schedule.date}", "host t target"), repository.calls)
+
+            repository.calls.clear()
+            repository.refusedHost = "target"
+            assertEquals(
+                RepositoryResult.Failure(FailureKind.REJECTED),
+                edit.moveToEvent(task, entry(id = "target"), former),
+            )
+            assertEquals(
+                listOf("pull t to ${task.schedule.date}", "host t target", "host t e1", "host t e2"),
+                repository.calls,
+            )
+        }
 
     @Test fun `a task goes into an event and nothing else does`() = runTest {
         val repository = RecordingCalendarRepository()

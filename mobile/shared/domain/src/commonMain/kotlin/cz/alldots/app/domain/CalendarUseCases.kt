@@ -85,12 +85,23 @@ class EditCalendarEntry(private val repository: CalendarRepository) {
             refused(false)
         }
 
-    /** Takes [task] out of the events it sits in, keeping its day and time, and puts it into [event]. */
-    suspend fun moveToEvent(task: CalendarEntry, event: CalendarEntry): RepositoryResult<Unit> =
-        when (val out = pullOutOfEvents(task, task.schedule)) {
-            is RepositoryResult.Failure -> out
-            is RepositoryResult.Content -> putTaskInEvent(task, event)
-        }
+    /**
+     * Takes [task] out of the events it sits in, keeping its day and time, and puts it into [event]. When it cannot be
+     * put there, it is put back into [formerEvents], the events it sat in, so it is not left in none; the answer is
+     * the failure of putting it into [event].
+     */
+    suspend fun moveToEvent(
+        task: CalendarEntry,
+        event: CalendarEntry,
+        formerEvents: List<CalendarEntry>,
+    ): RepositoryResult<Unit> {
+        val out = pullOutOfEvents(task, task.schedule)
+        if (out is RepositoryResult.Failure) return out
+        val moved = putTaskInEvent(task, event)
+        // A put back that fails too leaves the failure of the move as the answer: that is what the person tried.
+        if (moved is RepositoryResult.Failure) formerEvents.forEach { putTaskInEvent(task, it) }
+        return moved
+    }
 
     suspend fun putTaskInEvent(task: CalendarEntry, event: CalendarEntry): RepositoryResult<Unit> {
         val fits = task.isEditable && task.kind == CalendarEntryKind.TASK && event.isEditable &&
