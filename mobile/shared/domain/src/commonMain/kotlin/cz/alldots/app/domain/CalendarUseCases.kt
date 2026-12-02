@@ -43,26 +43,65 @@ private fun CalendarWindow.withoutHidden(): CalendarWindow {
 
 /** Whether a person may change an entry: a stored event or task, or an occurrence of a series. */
 val CalendarEntry.isEditable: Boolean
-    get() = (kind == CalendarEntryKind.EVENT || kind == CalendarEntryKind.TASK) && (!readOnly || isVirtualOccurrence)
+    get() = (kind == CalendarEntryKind.EVENT || kind == CalendarEntryKind.TASK || kind == CalendarEntryKind.TRACE) &&
+        (!readOnly || isVirtualOccurrence)
 
 /**
  * The writes of the calendar, each guarded by the rule that decides whether it applies: only a stored event or task
  * can be moved, finished, copied or removed, only a task can be done, and only a task can be put into an event.
  */
 class EditCalendarEntry(private val repository: CalendarRepository) {
-    suspend fun reschedule(entry: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<Unit> =
-        if (entry.isEditable && schedule != entry.schedule) {
-            repository.reschedule(entry, schedule)
-        } else {
-            refused(entry.isEditable)
-        }
+    suspend fun reschedule(entry: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<Unit> = when {
+        !entry.isEditable || schedule == entry.schedule -> refused(entry.isEditable)
+        // A trace is a past day of a task's chain: only its time changes, the day stays.
+        entry.kind == CalendarEntryKind.TRACE ->
+            if (schedule.date == entry.date) repository.setTraceDayTime(entry, schedule) else refused(true)
+        else -> repository.reschedule(entry, schedule)
+    }
 
     suspend fun toggleDone(entry: CalendarEntry): RepositoryResult<Unit> =
         if (entry.isEditable && entry.kind == CalendarEntryKind.TASK) {
-            repository.setTaskDone(entry, !entry.isDone)
+            repository.setTaskDone(entry, !(entry.isDone || entry.isSkipped))
         } else {
             refused(false)
         }
+
+    /** The quick second tap on a task's check mark: the task will not be done. */
+    suspend fun skip(entry: CalendarEntry): RepositoryResult<Unit> =
+        if (entry.isEditable && entry.kind == CalendarEntryKind.TASK) repository.skipTask(entry) else refused(false)
+
+    /** The quick second tap on a task's check mark in [event]: the task will not be done there. */
+    suspend fun skipInEvent(task: CalendarEntry, event: CalendarEntry): RepositoryResult<Unit> {
+        val fits = task.isEditable && task.kind == CalendarEntryKind.TASK && event.isEditable &&
+            event.kind == CalendarEntryKind.EVENT
+        return if (fits) repository.skipTaskInEvent(task, event) else refused(false)
+    }
+
+    /** A task dragged out of its events to [schedule]: it sits in none of them afterwards. */
+    suspend fun pullOutOfEvents(task: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<Unit> =
+        if (task.isEditable && task.kind == CalendarEntryKind.TASK) {
+            repository.pullTaskOutOfEvents(task, schedule)
+        } else {
+            refused(false)
+        }
+
+    /**
+     * Takes [task] out of the events it sits in, keeping its day and time, and puts it into [event]. When it cannot be
+     * put there, it is put back into [formerEvents], the events it sat in, so it is not left in none; the answer is
+     * the failure of putting it into [event].
+     */
+    suspend fun moveToEvent(
+        task: CalendarEntry,
+        event: CalendarEntry,
+        formerEvents: List<CalendarEntry>,
+    ): RepositoryResult<Unit> {
+        val out = pullOutOfEvents(task, task.schedule)
+        if (out is RepositoryResult.Failure) return out
+        val moved = putTaskInEvent(task, event)
+        // A put back that fails too leaves the failure of the move as the answer: that is what the person tried.
+        if (moved is RepositoryResult.Failure) formerEvents.forEach { putTaskInEvent(task, it) }
+        return moved
+    }
 
     suspend fun putTaskInEvent(task: CalendarEntry, event: CalendarEntry): RepositoryResult<Unit> {
         val fits = task.isEditable && task.kind == CalendarEntryKind.TASK && event.isEditable &&
@@ -79,6 +118,8 @@ class EditCalendarEntry(private val repository: CalendarRepository) {
         val stateThere = event.tasks.firstOrNull { it.id == task.id }?.state
         return when {
             stateThere == null -> toggleDone(task)
+            // Done or given up somewhere else: its state is changed there, not in this event.
+            stateThere == EventTaskState.DONE_ELSEWHERE -> refused(true)
             stateThere == EventTaskState.DONE -> toggleDone(task.copy(status = CalendarEntry.STATUS_DONE))
             task.isEditable && task.kind == CalendarEntryKind.TASK && event.kind == CalendarEntryKind.EVENT ->
                 repository.completeTaskInEvent(task, event)
@@ -87,15 +128,19 @@ class EditCalendarEntry(private val repository: CalendarRepository) {
     }
 
     suspend fun duplicate(entry: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<String> =
-        if (entry.isEditable) repository.duplicate(entry, schedule) else RepositoryResult.Failure(FailureKind.REJECTED)
+        if (entry.isEditable && entry.kind != CalendarEntryKind.TRACE) {
+            repository.duplicate(entry, schedule)
+        } else {
+            RepositoryResult.Failure(FailureKind.REJECTED)
+        }
 
     suspend fun delete(entry: CalendarEntry): RepositoryResult<Unit> =
-        if (entry.isEditable) repository.delete(entry) else refused(false)
-
-    /** A move to a place the entry already is changes nothing and is not an error. */
-    private fun refused(editable: Boolean): RepositoryResult<Unit> =
-        if (editable) RepositoryResult.Content(Unit) else RepositoryResult.Failure(FailureKind.REJECTED)
+        if (entry.isEditable && entry.kind != CalendarEntryKind.TRACE) repository.delete(entry) else refused(false)
 }
+
+/** A move to a place the entry already is changes nothing and is not an error. */
+private fun refused(editable: Boolean): RepositoryResult<Unit> =
+    if (editable) RepositoryResult.Content(Unit) else RepositoryResult.Failure(FailureKind.REJECTED)
 
 /** What creating a new item came to: the item, or a form the checks refused before the server was asked. */
 sealed interface NewCalendarItemOutcome {

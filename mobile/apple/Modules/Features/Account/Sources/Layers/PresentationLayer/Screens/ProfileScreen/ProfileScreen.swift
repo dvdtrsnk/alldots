@@ -35,6 +35,7 @@ struct ProfileScreen: View {
             footer
         }
         .formStyle(.grouped)
+        .clearsFloatingControls()
         .navigationTitle(Text("profile.title", bundle: .module))
         .inlineNavigationTitle()
         .toolbar {

@@ -57,7 +57,7 @@ internal fun TimelineEntryDto.toTrace(taskTitles: Map<String, String>): Calendar
         allDay = from == null,
         status = null,
         place = null,
-        readOnly = true,
+        readOnly = false,
         version = null,
         trace = result.first,
         traceNote = result.second,
@@ -68,6 +68,7 @@ internal fun TimelineEntryDto.toTrace(taskTitles: Map<String, String>): Calendar
 private fun TraceOutcomeDto.toDomain(): Pair<TraceOutcome, String?>? = when (kind) {
     "carried" -> TraceOutcome.CARRIED to null
     "doneOn" -> TraceOutcome.DONE to date
+    "wontDoOn" -> TraceOutcome.WONT_DO_ON to date
     "movedToEvent" -> TraceOutcome.MOVED_TO_EVENT to title
     "missed" -> TraceOutcome.MISSED to null
     else -> null

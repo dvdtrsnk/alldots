@@ -16,6 +16,8 @@ struct CalendarTimedItemView: View {
     let height: CGFloat
     /// The checkbox of the task `itemId`, on its own block or in the event `inEventId`.
     let onToggle: (_ itemId: String, _ inEventId: String?) -> Void
+    /// The quick second tap on the checkbox of the task on its own block: it will not be done.
+    let onSkip: (_ itemId: String, _ inEventId: String?) -> Void
     let onOpenTask: (String) -> Void
 
     // MARK: - Body
@@ -24,11 +26,14 @@ struct CalendarTimedItemView: View {
             if item.isTask {
                 CalendarTaskCheckbox(
                     done: item.done,
+                    skipped: item.skipped,
                     tint: item.tint,
                     size: 18,
                     enabled: item.canToggle,
-                    label: item.toggleLabel
-                ) { onToggle(item.id, nil) }
+                    label: item.toggleLabel,
+                    onSkip: { onSkip(item.id, nil) },
+                    toggle: { onToggle(item.id, nil) }
+                )
                 .padding(.leading, 8)
                 .padding(.top, Layout.checkboxTop(height))
             } else {
@@ -107,9 +112,12 @@ private extension CalendarTimedItemView {
         HStack(spacing: 4) {
             Text(item.displayTitle)
                 .font(.caption.weight(.semibold))
-                .strikethrough(item.done)
+                .strikethrough(item.isClosed)
                 .foregroundStyle(titleStyle)
                 .lineLimit(Layout.titleLines(height))
+            if let note = item.traceDescription {
+                Text(note).font(.caption2).foregroundStyle(Color.orange).lineLimit(1)
+            }
             if !item.tasks.isEmpty {
                 Text("\(item.tasks.filter(\.isDone).count)/\(item.tasks.count)")
                     .font(.caption2)
@@ -125,11 +133,14 @@ private extension CalendarTimedItemView {
         HStack(spacing: 4) {
             CalendarTaskCheckbox(
                 done: task.isDone,
+                skipped: task.skipped,
                 tint: item.tint,
                 size: 12,
-                enabled: true,
-                label: task.toggleLabel
-            ) { onToggle(task.id, item.id) }
+                enabled: !task.isLocked,
+                label: task.toggleLabel,
+                onSkip: { onSkip(task.id, item.id) },
+                toggle: { onToggle(task.id, item.id) }
+            )
             Text(task.title)
                 .font(.caption2)
                 .strikethrough(task.isDone)
@@ -144,6 +155,9 @@ private extension CalendarTimedItemView {
         }
         .contentShape(Rectangle())
         .onTapGesture { onOpenTask(task.id) }
+        .background {
+            CalendarTaskRowReporter(taskId: task.id, eventId: item.id, title: task.title, done: task.isDone)
+        }
     }
 
     /// A held block is the colour of its calendar all through, with white words, as in the system Calendar.

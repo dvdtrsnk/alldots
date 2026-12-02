@@ -20,11 +20,18 @@ internal object TaskFilters {
         Filter.dateRelative("completedOn", "today"),
     )
 
+    /** A task the person decided not to do today stays on its day, like one done today. */
+    private fun skippedToday(): JsonObject = Filter.and(
+        Filter.equals("status", "wontDo"),
+        Filter.dateRelative("completedOn", "today"),
+    )
+
     /** What is on today: open on its day, still open from before, done today (or done on its day without a stamp). */
     private fun today(): JsonObject = Filter.or(
         Filter.and(Filter.notEquals("status", "done"), Filter.dateRelative("effectiveDate", "today")),
         Filter.and(Filter.equals("status", "notDone"), Filter.dateRelative("effectiveDate", "past")),
         doneToday(),
+        skippedToday(),
         Filter.and(
             Filter.equals("status", "done"),
             Filter.isEmpty("completedOn"),
@@ -32,15 +39,18 @@ internal object TaskFilters {
         ),
     )
 
-    fun forScope(scope: TaskScope): JsonObject = Filter.and(
-        visible(),
-        when (scope) {
-            TaskScope.TODAY -> today()
-            TaskScope.PLANNED -> Filter.or(
-                Filter.and(Filter.equals("status", "notDone"), Filter.isNotEmpty("effectiveDate")),
-                doneToday(),
-            )
-            TaskScope.ALL -> Filter.or(Filter.equals("status", "notDone"), doneToday())
-        },
-    )
+    /**
+     * Only Today leaves out what sits in an event that has not ended or was done inside one: it is shown there. The
+     * other lists, and so a project's tasks, list every open task wherever it sits, so a task put into an event stays
+     * on its project.
+     */
+    fun forScope(scope: TaskScope): JsonObject = when (scope) {
+        TaskScope.TODAY -> Filter.and(visible(), today())
+        TaskScope.PLANNED -> Filter.or(
+            Filter.and(Filter.equals("status", "notDone"), Filter.isNotEmpty("effectiveDate")),
+            doneToday(),
+            skippedToday(),
+        )
+        TaskScope.ALL -> Filter.or(Filter.equals("status", "notDone"), doneToday(), skippedToday())
+    }
 }

@@ -1,5 +1,6 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.CalendarEntryKind
 import cz.alldots.app.domain.ClockTime
 import cz.alldots.app.domain.EventTaskEntry
@@ -54,7 +55,7 @@ class CalendarEventTaskAndNightTest : MainDispatcherTest() {
         runCurrent()
     }
 
-    @Test fun `a task ticked off inside an event is done there whatever it was there before`() = runTest(dispatcher) {
+    @Test fun `a task ticked in an event is done there unless done elsewhere which locks it`() = runTest(dispatcher) {
         val missed = EventTaskEntry("missed", "Missed", EventTaskState.MISSED, null)
         val elsewhere = EventTaskEntry("elsewhere", "Elsewhere", EventTaskState.DONE_ELSEWHERE, "2026-10-16")
         val open = EventTaskEntry("open", "Open", EventTaskState.OPEN, null)
@@ -64,10 +65,61 @@ class CalendarEventTaskAndNightTest : MainDispatcherTest() {
             act(vm, CalendarAction.Gesture.ToggleDone(id, inEventId = "meeting"))
         }
         assertEquals(
-            listOf("complete missed in meeting", "complete elsewhere in meeting", "complete open in meeting"),
+            listOf("complete missed in meeting", "complete open in meeting"),
             repository.calls.filter { it.startsWith("complete") },
         )
         assertTrue(repository.calls.none { it.startsWith("done") })
+        vm.close()
+    }
+
+    @Test fun `a second quick tap in an event gives the task up there and a quick tap on its own row skips it`() =
+        runTest(dispatcher) {
+            val open = EventTaskEntry("open", "Open", EventTaskState.OPEN, null)
+            serve(MEETING.copy(tasks = listOf(open)), INVOICE)
+            val vm = loaded()
+            act(vm, CalendarAction.Gesture.SkipTask("open", inEventId = "meeting"))
+            act(vm, CalendarAction.Gesture.SkipTask("invoice"))
+            val skips = repository.calls.filter { it.startsWith("skip") }
+            assertEquals(listOf("skip open in meeting", "skip invoice"), skips)
+            vm.close()
+        }
+
+    @Test fun `a task dragged out of its event is planned where it was dropped and leaves every event`() =
+        runTest(dispatcher) {
+            val open = EventTaskEntry("open", "Open", EventTaskState.OPEN, null)
+            serve(MEETING.copy(tasks = listOf(open)))
+            val vm = loaded()
+            act(vm, CalendarAction.Gesture.PullFromEvent("open", "2026-10-17", 0, overAllDayRow = true))
+            assertEquals(listOf("pull open to 2026-10-17"), repository.calls.filter { it.startsWith("pull") })
+            vm.close()
+        }
+
+    @Test fun `a task row dropped on another event leaves its events and sits in that one`() = runTest(dispatcher) {
+        val open = EventTaskEntry("open", "Open", EventTaskState.OPEN, null)
+        val review = entry("review", schedule = schedule("15:00", "16:00"))
+        serve(MEETING.copy(tasks = listOf(open)), review)
+        val vm = loaded()
+        act(vm, CalendarAction.Gesture.MoveToEvent("open", "review"))
+        assertEquals(
+            listOf("pull open to ${DAY_ZERO}", "host open review"),
+            repository.calls.filter { it.startsWith("pull") || it.startsWith("host") },
+        )
+        vm.close()
+    }
+
+    @Test fun `a task row refused by the other event goes back into the event it sat in`() = runTest(dispatcher) {
+        val open = EventTaskEntry("open", "Open", EventTaskState.OPEN, null)
+        val review = entry("review", schedule = schedule("15:00", "16:00"))
+        serve(MEETING.copy(tasks = listOf(open)), review)
+        val vm = loaded()
+        repository.writeResults.addAll(
+            listOf(RepositoryResult.Content(Unit), RepositoryResult.Failure(FailureKind.UNAVAILABLE)),
+        )
+        act(vm, CalendarAction.Gesture.MoveToEvent("open", "review"))
+        assertEquals(
+            listOf("pull open to ${DAY_ZERO}", "host open review", "host open meeting"),
+            repository.calls.filter { it.startsWith("pull") || it.startsWith("host") },
+        )
         vm.close()
     }
 

@@ -14,12 +14,17 @@ import cz.alldots.app.domain.ScheduleEditing
 import cz.alldots.app.domain.isEditable
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * Selection, taps, dragging and the writes they lead to. A drag keeps a preview in the state, computed by the
  * scheduling rules of the domain from the raw minutes the gesture reports; the drop writes it, and the preview stays
- * until the answer of the server is shown. While a write runs, further writes are ignored.
+ * until the answer of the server is shown. A write of a task or an event waits in a queue for the writes before it and
+ * their reloads, and then reads the item again, so quick taps and drops one after another all happen, each on the
+ * version the earlier one left.
  */
 abstract class CalendarGestureViewModel internal constructor(
     initialDay: String,
@@ -29,6 +34,9 @@ abstract class CalendarGestureViewModel internal constructor(
 ) : CalendarWindowViewModel(initialDay, loadWindow, changes) {
     private var writeJob: Job? = null
     private var dragSchedule: CalendarSchedule? = null
+    /** The item the current drag previews and the event it is over, kept apart from the state a reload clears. */
+    private var dragTarget: Pair<String, String?>? = null
+    private val writeLock = Mutex()
 
     internal fun tap(itemId: String) {
         // A tap while an item is held only lets go of it; opening is for a tap on an item nothing holds.
@@ -39,6 +47,11 @@ abstract class CalendarGestureViewModel internal constructor(
         entryOf(itemId)?.let { emit(CalendarEffect.OpenDetails(itemId, it.kind.toItemKind(), it.date.toString())) }
     }
 
+    /** Lets go of the held item and closes its menu. */
+    internal fun deselect() {
+        update { it.copy(selectedItemId = null) }
+    }
+
     internal fun select(itemId: String) {
         if (entryOf(itemId)?.isEditable == true) update { it.copy(selectedItemId = itemId) }
     }
@@ -46,19 +59,19 @@ abstract class CalendarGestureViewModel internal constructor(
     internal fun dragMove(action: CalendarAction.Gesture.DragMove) {
         val entry = entryOf(action.itemId)
         val day = CalendarDay.parse(action.day)
-        if (entry == null || day == null || !canDrag(entry)) return
+        if (entry == null || day == null || !entry.isEditable) return
         val host = action.overEventId?.let { entryOf(it) }?.takeIf { entry.canBePutInto(it) }
         val schedule = when {
             host != null -> entry.schedule
             action.overAllDayRow -> ScheduleEditing.toAllDay(entry.schedule, day)
-            else -> ScheduleEditing.moveTo(entry.kind, entry.schedule, day, action.rawStart)
+            else -> ScheduleEditing.moveTo(entry.kind.forMoving(), entry.schedule, day, action.rawStart)
         }
         preview(entry, schedule, host?.id)
     }
 
     internal fun dragResize(action: CalendarAction.Gesture.DragResize) {
         val entry = entryOf(action.itemId)
-        if (entry == null || !canDrag(entry)) return
+        if (entry == null || !entry.isEditable) return
         val schedule = when (action.edge) {
             CalendarEdge.START -> ScheduleEditing.resizeStart(entry.schedule, action.rawMinutes)
             CalendarEdge.END -> ScheduleEditing.resizeEnd(entry.schedule, action.rawMinutes)
@@ -68,29 +81,69 @@ abstract class CalendarGestureViewModel internal constructor(
 
     /** The finger lifted: write the previewed move, or drop it. */
     internal fun endDrag(commit: Boolean) {
-        val drag = state.value.drag
-        val entry = drag?.let { entryOf(it.itemId) }
+        val target = dragTarget
         val schedule = dragSchedule
-        if (drag == null || drag.committing) return
-        if (!commit || entry == null || schedule == null) {
-            dragSchedule = null
+        dragTarget = null
+        dragSchedule = null
+        if (target == null || schedule == null) {
             update { it.copy(drag = null) }
             return
         }
-        update { it.copy(drag = drag.copy(committing = true), selectedItemId = null) }
-        val host = drag.intoEventId?.let { entryOf(it) }
-        write {
+        if (!commit) {
+            update { it.copy(drag = null) }
+            return
+        }
+        update { it.copy(drag = it.drag?.copy(committing = true), selectedItemId = null) }
+        val (itemId, hostId) = target
+        queued(itemId, hostId) { entry, host ->
             if (host != null) edit.putTaskInEvent(entry, host) else edit.reschedule(entry, schedule)
         }
     }
 
-    /** The checkbox of a task, on its own row or in the event [inEventId]; in an event no longer shown, nothing. */
-    internal fun toggleDone(itemId: String, inEventId: String?) {
-        val entry = entryOf(itemId) ?: return
-        val event = inEventId?.let { entryOf(it) }
-        when {
-            inEventId == null -> write { edit.toggleDone(entry) }
-            event != null -> write { edit.toggleDoneInEvent(entry, event) }
+    /**
+     * Writes after every write queued before it and the reload that follows each. [itemId] and [hostId] are read again
+     * when their turn comes, so the write names the version the earlier writes left. An item that is gone by then
+     * is left alone. A refused write is made once more after the window is read again.
+     */
+    internal fun queued(
+        itemId: String,
+        hostId: String?,
+        operation: suspend (CalendarEntry, CalendarEntry?) -> RepositoryResult<Unit>,
+    ) {
+        viewModelScope.launch {
+            writeLock.withLock {
+                state.first { !it.busy }
+                val entry = entryOf(itemId)
+                val host = hostId?.let { entryOf(it) }
+                if (entry == null || (hostId != null && host == null)) {
+                    update { it.copy(drag = null) }
+                    return@withLock
+                }
+                update { it.copy(busy = true, problem = false, problemFailure = null) }
+                val first = guarded { operation(entry, host) }
+                // Refused, most often because the item changed elsewhere since the window was read: the window is read
+                // again and the change is made once more to the item as it is now.
+                val result = if (first is RepositoryResult.Failure && first.kind == FailureKind.REJECTED) {
+                    reload()
+                    state.first { !it.busy }
+                    val fresh = entryOf(itemId)
+                    val freshHost = hostId?.let { entryOf(it) }
+                    if (fresh == null || (hostId != null && freshHost == null)) {
+                        first
+                    } else {
+                        update { it.copy(busy = true) }
+                        guarded { operation(fresh, freshHost) }
+                    }
+                } else {
+                    first
+                }
+                when (result) {
+                    is RepositoryResult.Content -> reload()
+                    is RepositoryResult.Failure -> writeFailed(result.kind)
+                    null -> writeFailed(null)
+                }
+                state.first { !it.busy }
+            }
         }
     }
 
@@ -111,10 +164,9 @@ abstract class CalendarGestureViewModel internal constructor(
         }
     }
 
-    private fun canDrag(entry: CalendarEntry): Boolean = entry.isEditable && state.value.drag?.committing != true
-
     private fun preview(entry: CalendarEntry, schedule: CalendarSchedule, intoEventId: String?) {
         dragSchedule = schedule
+        dragTarget = entry.id to intoEventId
         val timed = !schedule.allDay
         update {
             it.copy(
@@ -136,6 +188,10 @@ abstract class CalendarGestureViewModel internal constructor(
         update { it.copy(busy = false, drag = null, sleepDrag = null, problem = true, problemFailure = kind) }
     }
 }
+
+/** A trace of a past day moves like the task it stands for. */
+private fun CalendarEntryKind.forMoving(): CalendarEntryKind =
+    if (this == CalendarEntryKind.TRACE) CalendarEntryKind.TASK else this
 
 /** Whether this task may be dropped into [event]: another event, stored or a series occurrence. */
 private fun CalendarEntry.canBePutInto(event: CalendarEntry): Boolean =

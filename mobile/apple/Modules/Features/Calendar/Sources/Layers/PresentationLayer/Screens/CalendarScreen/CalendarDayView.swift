@@ -45,6 +45,10 @@ struct CalendarDayView: View {
     @State var droppedItem: CalendarDroppedItem?
     /// The item a drag carried out of the day, carried on should it come back.
     @State var reentry: CalendarReentry?
+    /// Where each task row inside an event block is drawn.
+    @State var taskRowFrames: [String: CalendarTaskRowFrame] = [:]
+    /// The task a drag lifted out of its event, until it is dropped.
+    @State var rowDrag: CalendarTaskRowFrame?
     /// How fast the day scrolls under a sliding finger, in points a second; zero when it does not.
     @State var autoScrollSpeed: CGFloat = 0
     /// Which side edge of the screen a held item is at: -1 the left, 1 the right, 0 neither.
@@ -135,6 +139,7 @@ struct CalendarDayView: View {
         .coordinateSpace(.calendarDay)
         .onPreferenceChange(CalendarEventFramesKey.self) { eventFrames = $0 }
         .onPreferenceChange(CalendarItemFramesKey.self) { itemFrames = $0 }
+        .onPreferenceChange(CalendarTaskRowFramesKey.self) { taskRowFrames = $0 }
         .onPreferenceChange(CalendarSelectedFrameKey.self) { selectedFrame = $0 }
         // The held item's movement is read here, on the view that stays while the day turns under the finger.
         #if os(iOS)
@@ -163,7 +168,8 @@ extension CalendarDayView {
     /// not being dragged.
     @ViewBuilder var editMenu: some View {
         ZStack(alignment: .topLeading) {
-            if let item = selectedItem, let anchor = selectedFrame, state.drag == nil {
+            // A trace of a past day can be moved in time, but is not cut, copied, duplicated or deleted.
+            if let item = selectedItem, item.kind != .trace, let anchor = selectedFrame, state.drag == nil {
                 let origin = CalendarMenuPlacement.origin(
                     menu: menuSize,
                     anchor: anchor,

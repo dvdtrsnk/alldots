@@ -1025,7 +1025,7 @@ describe("item routes", () => {
       expect(response.status).toBe(200);
       return versionedItem.parse(await response.json());
     };
-    const normalized = await patch({ date: "2026-10-13", timeFrom: "9:00" }, task.version);
+    const normalized = await patch({ date: "2027-10-13", timeFrom: "9:00" }, task.version);
     expect(normalized.properties).toMatchObject({ timeFrom: "09:00", time: "09:00" });
     const late = await patch({ timeFrom: "23:55", timeTo: "24:00" }, normalized.version);
     expect(late.properties).toMatchObject({ timeFrom: "23:55", timeTo: "24:00", time: "23:55–24:00" });
@@ -1033,7 +1033,7 @@ describe("item routes", () => {
     expect(cleared.properties).toMatchObject({ date: null, timeFrom: null, timeTo: null, time: null });
     const replayHeaders = { ...headers, "Idempotency-Key": randomUUID() };
     const request = () =>
-      createIn(tasks.id, replayHeaders, { properties: { name: "Replay", date: "2026-10-13", timeFrom: "9:00" } });
+      createIn(tasks.id, replayHeaders, { properties: { name: "Replay", date: "2027-10-13", timeFrom: "9:00" } });
     const first = await request();
     const second = await request();
     expect(first.status).toBe(201);

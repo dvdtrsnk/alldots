@@ -37,6 +37,8 @@ export interface EventTaskRow {
   taskId: string;
   title: string;
   state: EventTaskState;
+  /** Only when the person decided not to do the task (`wontDo`); its states read as for a done task. */
+  skipped?: true;
 }
 
 export interface EventTasks {
@@ -67,7 +69,7 @@ export interface TaskStateInEventInput {
 /**
  * The state of a task in `event`, the first that applies:
  *
- * 1. `done`, no `completedInEvent` edge and a `completedOn`: `doneElsewhere` (that day). A task is done in an Event
+ * 1. `done` (or `wontDo`), no `completedInEvent` edge and a `completedOn`: `doneElsewhere` (that day). A task is done in an Event
  *    only when it was completed there; completed from its own row, on whatever day, it was not done in the Event.
  * 2. The edge points here, or `done` without an edge and without a `completedOn`: `done`.
  * 3. The edge points to another Event: `doneElsewhere` with its name.
@@ -75,10 +77,10 @@ export interface TaskStateInEventInput {
  * 5. The Event has ended (end at or before `now`; no `date` means no end): `missed`.
  * 6. Otherwise `open`.
  *
- * Steps 1-3 answer every `done` task, so from step 5 on the status is `notDone`, `wontDo` or `missed`.
+ * Steps 1-3 answer every `done` and `wontDo` task, so from step 5 on the status is `notDone` or `missed`.
  */
 export function taskStateInEvent({ task, event, hostEvents, now, timezone }: TaskStateInEventInput): EventTaskState {
-  const done = task.status === "done";
+  const done = task.status === "done" || task.status === "wontDo";
   if (done && task.completedIn === null && task.completedOn !== null) {
     return { kind: "doneElsewhere", completedOn: task.completedOn };
   }
@@ -244,6 +246,7 @@ async function buildEventTasks(
         return {
           taskId: task.id,
           title: readText(task.properties.name),
+          ...(task.properties.status === "wontDo" ? { skipped: true as const } : {}),
           state: taskStateInEvent({
             task: {
               status: typeof task.properties.status === "string" ? task.properties.status : null,

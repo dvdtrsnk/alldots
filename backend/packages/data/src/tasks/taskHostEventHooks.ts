@@ -12,7 +12,15 @@ const EVENT_SCHEDULE_KEYS = ["date", "endDate", "timeFrom", "timeTo", "time"] as
 export const taskHostEventEdgeChangedHook: RelationEdgeChangedHook = async (context) => {
   const relation = await loadHostEventsRelation(context.client);
   if (!relation || relation.definitionId !== context.relationDefinitionId) return;
-  await recomputeTaskHostState(context.client, relation.taskIsItemA ? context.itemA : context.itemB);
+  const taskId = relation.taskIsItemA ? context.itemA : context.itemB;
+  const eventId = relation.taskIsItemA ? context.itemB : context.itemA;
+  const logged =
+    context.op === "create" && context.repeated !== true
+      ? { eventId, added: true }
+      : context.op === "delete"
+        ? { eventId, added: false }
+        : undefined;
+  await recomputeTaskHostState(context.client, taskId, logged);
 };
 
 /**

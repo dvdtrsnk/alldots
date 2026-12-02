@@ -514,12 +514,13 @@ internal class Freshness(private val timeSource: TimeSource) {
     }
 
     /**
-     * Whether a kept answer that is not fresh may still be given at once, its request going out behind it: when this
-     * process has not kept it (it was read from disk), or no write went to the server after its request went out (only
-     * time or a change on the server made it stale). After a write the read waits, so it shows the write.
+     * Whether a kept answer that is not fresh may still be given at once, its request going out behind it: when no write
+     * went to the server after its request went out (only time or a change on the server made it stale), or, for one
+     * this process has not kept (it was read from disk), when this process has written nothing yet. After a write the
+     * read waits, so it shows the write.
      */
     fun servesAtOnce(account: String, key: String): Boolean {
-        val (sentAt, _) = kept[freshnessKey(account, key)] ?: return true
+        val (sentAt, _) = kept[freshnessKey(account, key)] ?: return signal.writes == 0L
         return sentAt.writes == signal.writes
     }
 

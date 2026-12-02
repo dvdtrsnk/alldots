@@ -318,7 +318,7 @@ class InboxCaptureViewModelTest : MainDispatcherTest() {
             vm.close()
         }
 
-    @Test fun `a file for an item whose change is being written is ignored, even an unreadable one`() =
+    @Test fun `a file for an item whose change is being written is ignored even an unreadable one`() =
         runTest(dispatcher) {
             val gate = CompletableDeferred<RepositoryResult<Unit>>()
             items.onWrite = { gate.await() }

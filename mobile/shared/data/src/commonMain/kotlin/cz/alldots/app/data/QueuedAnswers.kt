@@ -52,6 +52,9 @@ internal object QueuedAnswers {
         QueuedRoute.SET_TASK_RECURRENCE,
         QueuedRoute.CLEAR_TASK_RECURRENCE,
         QueuedRoute.HOST_EVENT,
+        QueuedRoute.COMPLETE_IN_EVENT,
+        QueuedRoute.PULL_FROM_EVENTS,
+        QueuedRoute.TASK_DAY_TIME,
         QueuedRoute.INVITATION_ANSWER,
         -> ApiResponse.Success(OK_STATUS, "{}")
     }

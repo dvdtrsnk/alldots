@@ -239,7 +239,7 @@ describe("PUT /api/tasks/:id/host-events/:eventId for an occurrence of a recurri
     expect(await seriesItems(seriesId)).toEqual([
       expect.objectContaining({
         id: currentId,
-        properties: { ...before.items[0]?.properties, hiddenUntil: END_OF_TODAY },
+        properties: { ...before.items[0]?.properties, hiddenUntil: END_OF_TODAY, sinceTime: expect.any(Object) },
       }),
       before.items[1],
     ]);
@@ -268,7 +268,12 @@ describe("PUT /api/tasks/:id/host-events/:eventId for an occurrence of a recurri
       expect.objectContaining({
         id: occurrenceId,
         // The event is today's, so the 17 October occurrence is hidden until its end and counts as today's.
-        properties: { ...before.items[1]?.properties, hiddenUntil: END_OF_TODAY, effectiveDate: TODAY },
+        properties: {
+          ...before.items[1]?.properties,
+          hiddenUntil: END_OF_TODAY,
+          effectiveDate: TODAY,
+          sinceTime: expect.any(Object),
+        },
       }),
     ]);
     expect(await projected(seriesId, TODAY, "2026-10-18")).toEqual([

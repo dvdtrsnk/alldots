@@ -16,7 +16,9 @@ internal object ItemDetailsChanges {
     private fun field(action: ItemDetailsAction, item: WorkItem): ItemChange? = when (action) {
         is ItemDetailsAction.SetTitle ->
             singleLineTitle(action.title).takeIf { it.isNotEmpty() }?.let { ItemChange.Title(it) }
-        ItemDetailsAction.ToggleDone -> ItemChange.Done(item.status != TaskStatus.DONE)
+        ItemDetailsAction.ToggleDone ->
+            ItemChange.Done(item.status == TaskStatus.NOT_DONE || item.status == TaskStatus.MISSED)
+        ItemDetailsAction.Skip -> ItemChange.WontDo
         is ItemDetailsAction.SetDescription -> ItemChange.Description(action.text)
         is ItemDetailsAction.SetPlace -> ItemChange.Place(action.text)
         is ItemDetailsAction.SetFlagged -> ItemChange.Flagged(action.flagged)

@@ -39,6 +39,7 @@ struct SleepNightPage: View {
             .padding(.bottom, Theme.Spacing.large)
         }
         .background(Theme.Colors.groupedBackground)
+        .clearsFloatingControls()
     }
 }
 

@@ -17,5 +17,7 @@ export const TASKS_ROUTES: RouteMatrixEntry[] = [
   // prettier-ignore
   { name: "task host event remove", method: "DELETE", path: `/api/tasks/${EXAMPLE_ID}/host-events/${EXAMPLE_ID}`, surface: "api", public: false, tenancy: "tenant" },
   // prettier-ignore
+  { name: "task day time set", method: "PUT", path: `/api/tasks/${EXAMPLE_ID}/day-time/2026-10-16`, surface: "api", public: false, tenancy: "tenant" },
+  // prettier-ignore
   { name: "task host events clear", method: "DELETE", path: `/api/tasks/${EXAMPLE_ID}/host-events`, surface: "api", public: false, tenancy: "tenant" },
 ];

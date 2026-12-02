@@ -55,7 +55,8 @@ class ItemDetailsViewModel internal constructor(
             ItemDetailsAction.DismissNotice -> update { it.copy(notice = null) }
             ItemDetailsAction.LoadChoices -> loadChoices()
             ItemDetailsAction.Delete -> delete()
-            is ItemDetailsAction.SetTitle, ItemDetailsAction.ToggleDone, is ItemDetailsAction.SetDescription,
+            is ItemDetailsAction.SetTitle, ItemDetailsAction.ToggleDone, ItemDetailsAction.Skip,
+            is ItemDetailsAction.SetDescription,
             is ItemDetailsAction.SetPlace, is ItemDetailsAction.SetFlagged, is ItemDetailsAction.SetDate,
             is ItemDetailsAction.SetTimed, is ItemDetailsAction.SetEnded, is ItemDetailsAction.SetTimeFrom,
             is ItemDetailsAction.SetTimeTo, is ItemDetailsAction.SetAllDay, is ItemDetailsAction.SetRepeat,
@@ -106,12 +107,16 @@ class ItemDetailsViewModel internal constructor(
         viewModelScope.launch {
             // The answer is applied before the next write starts, so that the next write names the version of this one.
             writes.withLock {
-                val result = try {
-                    dependencies.items.update(item ?: current, change)
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+                val first = guardedUpdate(item ?: current, change)
+                // Refused, most often because the item changed elsewhere since it was read: the change the person
+                // just made is made once more against the item as the server holds it now.
+                val result = if (first is RepositoryResult.Failure && first.kind == FailureKind.REJECTED) {
+                    when (val fresh = guardedLoad()) {
+                        is RepositoryResult.Content -> guardedUpdate(fresh.value, change)
+                        is RepositoryResult.Failure -> first
+                    }
+                } else {
+                    first
                 }
                 ensureActive()
                 pendingWrites -= 1
@@ -124,6 +129,22 @@ class ItemDetailsViewModel internal constructor(
                 }
             }
         }
+    }
+
+    private suspend fun guardedUpdate(target: WorkItem, change: ItemChange): RepositoryResult<WorkItem> = try {
+        dependencies.items.update(target, change)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+    }
+
+    private suspend fun guardedLoad(): RepositoryResult<WorkItem> = try {
+        dependencies.items.load(kind, item?.id ?: itemId)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        RepositoryResult.Failure(FailureKind.UNAVAILABLE)
     }
 
     /** The item as the server holds it after a write; edits still waiting keep what they show and take the version. */
@@ -202,6 +223,7 @@ class ItemDetailsViewModel internal constructor(
 private fun WorkItem.applied(change: ItemChange): WorkItem = when (change) {
     is ItemChange.Title -> copy(title = change.text)
     is ItemChange.Done -> copy(status = if (change.done) TaskStatus.DONE else TaskStatus.NOT_DONE)
+    ItemChange.WontDo -> copy(status = TaskStatus.WONT_DO)
     is ItemChange.Description -> copy(description = change.text)
     is ItemChange.Place -> copy(place = change.text)
     is ItemChange.Flagged -> copy(flagged = change.flagged)
@@ -218,6 +240,8 @@ private fun WorkItem.toState(previous: ItemDetailsState): ItemDetailsState {
         kind = kind,
         title = title,
         done = status == TaskStatus.DONE,
+        skipped = status == TaskStatus.WONT_DO,
+        history = history(),
         description = description,
         place = place,
         flagged = flagged,

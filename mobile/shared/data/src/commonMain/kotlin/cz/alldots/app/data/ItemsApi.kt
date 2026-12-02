@@ -71,13 +71,21 @@ internal class ItemsApi(private val api: AuthenticatedApi) {
         return RepositoryResult.Content(items.take(limit))
     }
 
-    /** `GET /api/items/:id`, with the named relations expanded (each to the target properties listed). */
+    /**
+     * `GET /api/items/:id`, with the named relations expanded (each to the target properties listed), and with the
+     * value links and the values the server derives (an event's company, from its project) when asked.
+     */
     suspend fun get(
         itemId: String,
         relations: Map<String, List<String>> = emptyMap(),
         links: Boolean = false,
+        derived: Boolean = false,
     ): RepositoryResult<ItemDto> {
-        val include = listOfNotNull("links".takeIf { links }, "relations".takeIf { relations.isNotEmpty() })
+        val include = listOfNotNull(
+            "links".takeIf { links },
+            "derived".takeIf { derived },
+            "relations".takeIf { relations.isNotEmpty() },
+        )
         val query = buildList {
             if (include.isNotEmpty()) add("include" to include.joinToString(","))
             relations.forEach { (key, projection) -> add("relations.$key" to projection.joinToString(",")) }

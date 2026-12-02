@@ -1,3 +1,5 @@
+import { readTrail, trailToStored } from "./taskTrail.js";
+
 /**
  * For a write that changes `date`; a patch not naming a different `date` captures nothing. `firstPlannedDay` is
  * the same rule for writers that change the effective day instead.
@@ -28,8 +30,18 @@ export function firstPlannedDay(stored: Record<string, unknown>, today: string):
   )
     return {};
   const result: Record<string, unknown> = { since: effectiveDate };
-  if (stored.sinceTime == null && effectiveDate === currentDate && (stored.timeFrom != null || stored.timeTo != null)) {
-    result.sinceTime = { from: stored.timeFrom ?? null, to: stored.timeTo ?? null };
+  const trail = readTrail(stored.sinceTime);
+  if (
+    trail.from === null &&
+    trail.to === null &&
+    effectiveDate === currentDate &&
+    (stored.timeFrom != null || stored.timeTo != null)
+  ) {
+    result.sinceTime = trailToStored({
+      ...trail,
+      from: typeof stored.timeFrom === "string" ? stored.timeFrom : null,
+      to: typeof stored.timeTo === "string" ? stored.timeTo : null,
+    });
   }
   return result;
 }

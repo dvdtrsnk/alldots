@@ -11,7 +11,8 @@ import kotlinx.serialization.json.doubleOrNull
 
 /**
  * One item of the generic item API (`GET /api/items/:id`, `POST /api/databases/:id/query`). [properties] is the
- * open-ended map of the item's own values; [relations] and [links] are present only when the request asked for them.
+ * open-ended map of the item's own values; [relations], [links] and [derived] are present only when the request asked
+ * for them.
  * [version] is the item's optimistic-concurrency token, a decimal integer string the next write sends as `ifVersion`.
  */
 @Serializable
@@ -21,6 +22,7 @@ internal data class ItemDto(
     val properties: JsonObject = JsonObject(emptyMap()),
     val relations: Map<String, List<RelationTargetDto>> = emptyMap(),
     val links: Map<String, ValueLinkDto> = emptyMap(),
+    val derived: DerivedDto? = null,
     val version: String = "",
 )
 

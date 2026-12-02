@@ -180,4 +180,43 @@ class QueuedWritesRepositoryTest {
         val period = JournalPeriod(JournalPeriodType.DAY, "2026-11-23")
         assertEquals(RepositoryResult.Content("made-1"), journal.ensurePage(period))
     }
+
+    @Test fun `two ticks of different tasks made offline both answer`() = runTest {
+        val api = api()
+        api.offlineAfterReading()
+        val calendar = HttpCalendarRepository(api, CalendarChanges())
+        fun task(id: String) = CalendarEntry(
+            id, CalendarEntryKind.TASK, "Task", null, OFFLINE_DAY, null, null, null, null, true, "notDone", null,
+            readOnly = false, version = "v1",
+        )
+        assertEquals(RepositoryResult.Content(Unit), calendar.setTaskDone(task("i1"), true))
+        assertEquals(RepositoryResult.Content(Unit), calendar.setTaskDone(task("s1"), true))
+    }
+
+    @Test fun `a task pulled out of events closed in one or given a day time offline answers as done`() = runTest {
+        val api = api()
+        api.offlineAfterReading()
+        val calendar = HttpCalendarRepository(api, CalendarChanges())
+        fun entry(id: String, kind: CalendarEntryKind) = CalendarEntry(
+            id, kind, "Item", null, OFFLINE_DAY, null, null, null, null, true, "notDone", null,
+            readOnly = false, version = "v1", sourceTaskId = id,
+        )
+        val schedule = CalendarSchedule(OFFLINE_DAY, null, null, null)
+        assertEquals(
+            RepositoryResult.Content(Unit),
+            calendar.pullTaskOutOfEvents(entry("i1", CalendarEntryKind.TASK), schedule),
+        )
+        assertEquals(
+            RepositoryResult.Content(Unit),
+            calendar.completeTaskInEvent(entry("i1", CalendarEntryKind.TASK), entry("s1", CalendarEntryKind.EVENT)),
+        )
+        assertEquals(
+            RepositoryResult.Content(Unit),
+            calendar.skipTaskInEvent(entry("i1", CalendarEntryKind.TASK), entry("s1", CalendarEntryKind.EVENT)),
+        )
+        assertEquals(
+            RepositoryResult.Content(Unit),
+            calendar.setTraceDayTime(entry("i1", CalendarEntryKind.TRACE), schedule),
+        )
+    }
 }

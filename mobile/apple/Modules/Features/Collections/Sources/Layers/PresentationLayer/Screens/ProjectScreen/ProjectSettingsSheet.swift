@@ -26,6 +26,7 @@ struct ProjectSettingsSheet: View {
                 pinnedSection
                 mailSignalsSection
             }
+            .clearsFloatingControls()
             .sheet(isPresented: $isChoosingTags) {
                 if let tags = field("tags") {
                     ProjectTagsSheet(

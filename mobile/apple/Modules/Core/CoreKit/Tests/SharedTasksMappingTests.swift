@@ -76,7 +76,8 @@ final class SharedTasksMappingTests: XCTestCase {
             projectTitle: "Účetnictví",
             repeat: .daily,
             overdue: true,
-            missed: true
+            missed: true,
+            skipped: true
         )
         let mapped = Tasks.state(
             tasksState(.content, groups: [SharedSDK.TaskGroup(kind: .today, rows: [row])])
@@ -95,7 +96,8 @@ final class SharedTasksMappingTests: XCTestCase {
                 projectTitle: "Účetnictví",
                 repeats: .daily,
                 overdue: true,
-                missed: true
+                missed: true,
+                skipped: true
             )
         )
     }
@@ -133,6 +135,8 @@ final class SharedTasksMappingTests: XCTestCase {
         XCTAssertTrue(Tasks.action(.refresh) is SharedSDK.TasksActionRefresh)
         let toggle = try XCTUnwrap(Tasks.action(.toggleDone(taskId: "t1")) as? SharedSDK.TasksActionToggleDone)
         XCTAssertEqual(toggle.taskId, "t1")
+        let skip = try XCTUnwrap(Tasks.action(.skip(taskId: "t1")) as? SharedSDK.TasksActionSkipTask)
+        XCTAssertEqual(skip.taskId, "t1")
         let rename = try XCTUnwrap(
             Tasks.action(.rename(taskId: "t1", title: "Nový")) as? SharedSDK.TasksActionRename
         )

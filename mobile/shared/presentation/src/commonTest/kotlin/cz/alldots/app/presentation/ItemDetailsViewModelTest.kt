@@ -173,6 +173,35 @@ class ItemDetailsViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `giving a task up writes won't do and ticking a given-up task opens it again`() = runTest(dispatcher) {
+        data class Case(
+            val from: TaskStatus,
+            val action: ItemDetailsAction,
+            val change: ItemChange,
+            val to: TaskStatus,
+            val skipped: Boolean,
+        )
+        val cases = listOf(
+            Case(TaskStatus.NOT_DONE, ItemDetailsAction.Skip, ItemChange.WontDo, TaskStatus.WONT_DO, skipped = true),
+            Case(TaskStatus.WONT_DO, ItemDetailsAction.ToggleDone, ItemChange.Done(false), TaskStatus.NOT_DONE, false),
+        )
+        for (case in cases) {
+            fake.updates.clear()
+            task(invoice.copy(status = case.from))
+            val vm = sheet()
+            runCurrent()
+            fake.onUpdate = { item, _ -> RepositoryResult.Content(item.copy(status = case.to, version = "v2")) }
+
+            vm.onAction(case.action)
+            runCurrent()
+
+            assertEquals(case.change, fake.updates.single().second, "$case")
+            assertEquals(case.skipped, vm.state.value.skipped, "$case")
+            assertEquals(false, vm.state.value.done, "$case")
+            vm.close()
+        }
+    }
+
     @Test fun `text and flag edits are written as they are`() = runTest(dispatcher) {
         task(meeting)
         val vm = sheet(ItemKind.EVENT, "e1")
@@ -307,6 +336,36 @@ class ItemDetailsViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `a write refused because the item changed elsewhere is made again against the server's item`() =
+        runTest(dispatcher) {
+            task()
+            val vm = sheet()
+            runCurrent()
+            val server = fake.onLoad
+            fake.onLoad = { kind, id ->
+                when (val read = server(kind, id)) {
+                    is RepositoryResult.Content ->
+                        RepositoryResult.Content(read.value.copy(title = "Z webu", version = "v7"))
+                    is RepositoryResult.Failure -> read
+                }
+            }
+            fake.onUpdate = { item, _ ->
+                if (item.version == "v7") {
+                    RepositoryResult.Content(item.copy(title = "Jiný", version = "v8"))
+                } else {
+                    RepositoryResult.Failure(FailureKind.REJECTED)
+                }
+            }
+
+            vm.onAction(ItemDetailsAction.SetTitle("Jiný"))
+            runCurrent()
+
+            assertEquals(listOf("v1", "v7"), fake.updates.map { it.first.version })
+            assertEquals("Jiný", vm.state.value.title)
+            assertNull(vm.state.value.notice)
+            vm.close()
+        }
+
     @Test fun `once a write stored an occurrence of a series the sheet reloads the stored row`() = runTest(dispatcher) {
         val occurrence = meeting.copy(id = "s1@2026-11-24")
         val loaded = mutableListOf<String>()
@@ -324,7 +383,8 @@ class ItemDetailsViewModelTest : MainDispatcherTest() {
         vm.onAction(ItemDetailsAction.SetTitle("Jiná"))
         runCurrent()
 
-        assertEquals(listOf("s1@2026-11-24", "o1"), loaded)
+        // The refused write reads the stored row once to try again and once more to show it.
+        assertEquals(listOf("s1@2026-11-24", "o1", "o1"), loaded)
         assertEquals("Server", vm.state.value.title)
         vm.close()
     }

@@ -28,6 +28,7 @@ internal fun CalendarEntry.toItem(day: CalendarDay, color: String, lane: Timelin
         hasEnd = timeTo != null && !continuesAfter(day),
         done = isDone,
         missed = isMissed,
+        skipped = isSkipped,
         place = place,
         tentative = tentative,
         editable = isEditable,
@@ -47,11 +48,12 @@ internal fun CalendarEntry.toItem(day: CalendarDay, color: String, lane: Timelin
 private fun TraceOutcome.toState(): CalendarTraceOutcome = when (this) {
     TraceOutcome.CARRIED -> CalendarTraceOutcome.CARRIED
     TraceOutcome.DONE -> CalendarTraceOutcome.DONE
+    TraceOutcome.WONT_DO_ON -> CalendarTraceOutcome.WONT_DO_ON
     TraceOutcome.MOVED_TO_EVENT -> CalendarTraceOutcome.MOVED_TO_EVENT
     TraceOutcome.MISSED -> CalendarTraceOutcome.MISSED
 }
 
-private fun EventTaskEntry.toState(): CalendarEventTask = CalendarEventTask(id, title, state.toState(), note)
+private fun EventTaskEntry.toState(): CalendarEventTask = CalendarEventTask(id, title, state.toState(), note, skipped)
 
 private fun EventTaskState.toState(): CalendarTaskInEvent = when (this) {
     EventTaskState.OPEN -> CalendarTaskInEvent.OPEN

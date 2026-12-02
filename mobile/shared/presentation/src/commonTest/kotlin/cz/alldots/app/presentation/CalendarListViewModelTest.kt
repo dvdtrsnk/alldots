@@ -267,6 +267,15 @@ class CalendarListViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `a new calendar opens its settings although its write announced a change before it answered`() =
+        runTest(dispatcher) {
+            val vm = loaded()
+            catalog.afterChange = { kotlinx.coroutines.yield() }
+            act(vm, CalendarListAction.Add("Trips"))
+            assertEquals("new-cal", vm.state.value.detailId)
+            vm.close()
+        }
+
     @Test fun `a nameless calendar is not added`() = runTest(dispatcher) {
         val vm = loaded()
         act(vm, CalendarListAction.Add("  "))

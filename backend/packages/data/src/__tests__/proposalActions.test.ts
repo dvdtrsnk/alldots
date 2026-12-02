@@ -4221,34 +4221,34 @@ describe("Processing proposal confirm/reject/revise (issue #105)", () => {
           "a task",
           "stores empty times when the card is all-day, though the envelope carried them",
           "tasks",
-          { date: "2026-12-01", ...TIMES },
+          { date: "2027-12-01", ...TIMES },
           true,
-          { date: "2026-12-01" },
+          { date: "2027-12-01" },
           NO_TIMES,
         ],
         [
           "a task",
           "stores the calendar date when the card is all-day and its date carries a time of day",
           "tasks",
-          { date: "2026-12-01T10:00" },
+          { date: "2027-12-01T10:00" },
           true,
-          { date: "2026-12-01" },
+          { date: "2027-12-01" },
           ["timeFrom", "timeTo"],
         ],
         [
           "a task",
           "stores the times when the card is not all-day",
           "tasks",
-          { date: "2026-12-01", ...TIMES },
+          { date: "2027-12-01", ...TIMES },
           false,
-          { ...TIMES, date: "2026-12-01" },
+          { ...TIMES, date: "2027-12-01" },
           [],
         ],
         [
           "a task",
           "stores the times when allDay was never set",
           "tasks",
-          { date: "2026-12-01", ...TIMES },
+          { date: "2027-12-01", ...TIMES },
           undefined,
           TIMES,
           [],
@@ -4257,16 +4257,16 @@ describe("Processing proposal confirm/reject/revise (issue #105)", () => {
           "an event",
           "stores null times when the card is all-day, though the envelope carried them",
           "events",
-          { date: "2026-12-01", ...TIMES },
+          { date: "2027-12-01", ...TIMES },
           true,
-          { date: "2026-12-01", timeFrom: null, timeTo: null },
+          { date: "2027-12-01", timeFrom: null, timeTo: null },
           [],
         ],
         [
           "an event",
           "stores null times for an all-day card whose envelope carried none",
           "events",
-          { date: "2026-12-01" },
+          { date: "2027-12-01" },
           true,
           { timeFrom: null, timeTo: null },
           [],
@@ -4275,9 +4275,9 @@ describe("Processing proposal confirm/reject/revise (issue #105)", () => {
           "an event",
           "stores the calendar date and null times when the card is all-day and its date carries a wall-clock time",
           "events",
-          { date: "2026-12-01T10:00" },
+          { date: "2027-12-01T10:00" },
           true,
-          { date: "2026-12-01", timeFrom: null, timeTo: null },
+          { date: "2027-12-01", timeFrom: null, timeTo: null },
           ["time"],
         ],
         // 23:30 UTC is 00:30 the next day in the default tenant zone, Europe/Prague.
@@ -4285,25 +4285,25 @@ describe("Processing proposal confirm/reject/revise (issue #105)", () => {
           "an event",
           "stores the date in the tenant zone and null times when the card is all-day and its date is an instant",
           "events",
-          { date: "2026-12-01T23:30:00Z", ...TIMES },
+          { date: "2027-12-01T23:30:00Z", ...TIMES },
           true,
-          { date: "2026-12-02", timeFrom: null, timeTo: null },
+          { date: "2027-12-02", timeFrom: null, timeTo: null },
           ["time"],
         ],
         [
           "an event",
           "stores the time of day of the date when the card is not all-day",
           "events",
-          { date: "2026-12-01T10:00" },
+          { date: "2027-12-01T10:00" },
           false,
-          { date: "2026-12-01", timeFrom: "10:00", timeTo: "11:00" },
+          { date: "2027-12-01", timeFrom: "10:00", timeTo: "11:00" },
           [],
         ],
         [
           "an event",
           "stores the times when the card is not all-day",
           "events",
-          { date: "2026-12-01", ...TIMES },
+          { date: "2027-12-01", ...TIMES },
           false,
           TIMES,
           [],
@@ -4312,7 +4312,7 @@ describe("Processing proposal confirm/reject/revise (issue #105)", () => {
           "an event",
           "stores no times when it was never marked all-day and has none",
           "events",
-          { date: "2026-12-01" },
+          { date: "2027-12-01" },
           undefined,
           {},
           ["timeFrom"],
@@ -4328,8 +4328,8 @@ describe("Processing proposal confirm/reject/revise (issue #105)", () => {
       });
 
       it("stores the same properties for an all-day task whose envelope carried no times as for a task without allDay", async () => {
-        const plain = await cardFor("tasks", { name: "Call", date: "2026-12-01" });
-        const allDay = await cardFor("tasks", { name: "Call", date: "2026-12-01" });
+        const plain = await cardFor("tasks", { name: "Call", date: "2027-12-01" });
+        const allDay = await cardFor("tasks", { name: "Call", date: "2027-12-01" });
         await edit(allDay, { primary: { allDay: true } });
 
         const plainTask = await confirmedItem(plain, "tasks");
@@ -4346,14 +4346,14 @@ describe("Processing proposal confirm/reject/revise (issue #105)", () => {
             op: "create",
             databaseKey: "tasks",
             role: "primary",
-            properties: { name: "Call", date: "2026-12-01", ...TIMES },
+            properties: { name: "Call", date: "2027-12-01", ...TIMES },
           },
           {
             ref: "followup",
             op: "create",
             databaseKey: "tasks",
             role: "secondary",
-            properties: { name: "Follow up", date: "2026-12-01", ...TIMES },
+            properties: { name: "Follow up", date: "2027-12-01", ...TIMES },
           },
         ];
         const card = await storeCard({
@@ -5830,7 +5830,7 @@ describe("Processing proposal confirm/reject/revise (issue #105)", () => {
 
     it("confirm creates the task with the card's name and date, its Threads.tasks edge and the thread's project and people as inherited values", async () => {
       const { thread, project, people } = await newConversation();
-      const card = await createThreadCard(thread.itemId, { name: "Pay the invoice", date: "2026-11-20" });
+      const card = await createThreadCard(thread.itemId, { name: "Pay the invoice", date: "2027-11-20" });
 
       const confirmed = await confirm(card.id);
 
@@ -5843,7 +5843,7 @@ describe("Processing proposal confirm/reject/revise (issue #105)", () => {
       const history = confirmed.properties.history as Array<Record<string, unknown>>;
       expect(history[history.length - 1]).toMatchObject({ author: "user", message: "Confirmed by user." });
       const task = await scoped((client) => itemsStore.getItemById(client, tasksId, taskId));
-      expect(task?.properties).toMatchObject({ name: "Pay the invoice", date: "2026-11-20" });
+      expect(task?.properties).toMatchObject({ name: "Pay the invoice", date: "2027-11-20" });
       expect((await writtenState()).tasks).toEqual([taskId]);
       expect(await relatedIds("threads", "tasks", thread.itemId)).toEqual([taskId]);
       expect(await relatedIds("tasks", "project", taskId)).toEqual([project]);
@@ -5891,12 +5891,12 @@ describe("Processing proposal confirm/reject/revise (issue #105)", () => {
 
     it("a card edited before confirm uses the edited name and date", async () => {
       const { thread } = await newConversation();
-      const card = await createThreadCard(thread.itemId, { name: "Pay the invoice", date: "2026-11-20" });
+      const card = await createThreadCard(thread.itemId, { name: "Pay the invoice", date: "2027-11-20" });
 
       const revised = await revise(card.id, {
         entityKind: "database",
         target: tasksId,
-        properties: { name: "Pay the November invoice", date: "2026-12-01" },
+        properties: { name: "Pay the November invoice", date: "2027-12-01" },
       });
       expect(revised.properties.proposal).toMatchObject({ properties: { name: "Pay the November invoice" } });
       const confirmed = await confirm(card.id);
@@ -5905,7 +5905,7 @@ describe("Processing proposal confirm/reject/revise (issue #105)", () => {
       const task = await scoped((client) =>
         itemsStore.getItemById(client, tasksId, z.string().parse(confirmed.properties.resultItemId)),
       );
-      expect(task?.properties).toMatchObject({ name: "Pay the November invoice", date: "2026-12-01" });
+      expect(task?.properties).toMatchObject({ name: "Pay the November invoice", date: "2027-12-01" });
     });
 
     const longName = "n".repeat(501);
@@ -5932,7 +5932,7 @@ describe("Processing proposal confirm/reject/revise (issue #105)", () => {
       ],
       [
         "no name",
-        () => ({ entityKind: "database", target: tasksId, properties: { date: "2026-11-20" } }),
+        () => ({ entityKind: "database", target: tasksId, properties: { date: "2027-11-20" } }),
         "properties",
       ],
       ["an empty name", () => ({ entityKind: "database", target: tasksId, properties: { name: "" } }), "properties"],

@@ -230,6 +230,7 @@ const ROUTE_HANDLER_FILES: Record<string, string> = {
   "task complete in event": "packages/data/src/tasks/taskHostEventRouteHandlers.ts",
   "task host event remove": "packages/data/src/tasks/taskHostEventRouteHandlers.ts",
   "task host events clear": "packages/data/src/tasks/taskHostEventRouteHandlers.ts",
+  "task day time set": "packages/data/src/tasks/taskDayTimeRouteHandler.ts",
   "event people": "packages/data/src/calendar/eventParticipantsRouteHandlers.ts",
   "event people replace": "packages/data/src/calendar/eventParticipantsRouteHandlers.ts",
   "event person invite": "packages/data/src/calendar/eventParticipantsRouteHandlers.ts",

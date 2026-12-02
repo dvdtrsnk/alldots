@@ -130,6 +130,7 @@ class OverviewViewModelTest : MainDispatcherTest() {
             OverviewTarget.Tasks,
             OverviewTarget.Finance,
             OverviewTarget.Profile,
+            OverviewTarget.AllProjects,
             OverviewTarget.Project("p1"),
             OverviewTarget.Collection("events", "d1"),
         )

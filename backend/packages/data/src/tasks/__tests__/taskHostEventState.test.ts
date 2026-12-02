@@ -101,13 +101,20 @@ async function stored(databaseId: string, itemId: string, tenant: SeededTenant =
   return item;
 }
 
+function trailBase(value: unknown): { from: unknown; to: unknown } | null {
+  if (typeof value !== "object" || value === null) return null;
+  const { from = null, to = null } = value as { from?: unknown; to?: unknown };
+  return from === null && to === null ? null : { from, to };
+}
+
 async function hostState(taskId: string, tenant: SeededTenant = home) {
   const { properties } = await stored(tenant.tasksId, taskId, tenant);
   return {
     hiddenUntil: properties.hiddenUntil ?? null,
     effectiveDate: properties.effectiveDate ?? null,
     since: properties.since ?? null,
-    sinceTime: properties.sinceTime ?? null,
+    // The first planned time only; the trail's log and segments have their own tests.
+    sinceTime: trailBase(properties.sinceTime),
   };
 }
 
@@ -512,7 +519,7 @@ describe("the first planned day on a change of the effective day (issue #1780)",
     expect(await hostState(taskId)).toMatchObject({ effectiveDate: "2026-10-14", since: "2026-10-05" });
   });
 
-  it("does not record it, and writes nothing, when the effective day stays the same", async () => {
+  it("does not record it, and writes only the trail, when the effective day stays the same", async () => {
     const taskId = await task({ date: "2026-10-05" });
     const before = await version(taskId);
     // An event that has ended on the task's own day changes neither the day nor the hiding.
@@ -523,7 +530,8 @@ describe("the first planned day on a change of the effective day (issue #1780)",
       since: null,
       sinceTime: null,
     });
-    expect(await version(taskId)).toBe(before);
+    // The put is noted in the trail, which is the one write.
+    expect(await version(taskId)).not.toBe(before);
   });
 
   it("does not record it when only the hiding changes and the day does not", async () => {

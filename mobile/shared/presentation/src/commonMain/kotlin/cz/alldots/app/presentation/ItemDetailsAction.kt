@@ -12,6 +12,9 @@ sealed interface ItemDetailsAction {
     data object LoadChoices : ItemDetailsAction
     data class SetTitle(val title: String) : ItemDetailsAction
     data object ToggleDone : ItemDetailsAction
+
+    /** The quick second tap on the check mark: the task will not be done. */
+    data object Skip : ItemDetailsAction
     data class SetDescription(val text: String) : ItemDetailsAction
     data class SetPlace(val text: String) : ItemDetailsAction
     data class SetFlagged(val flagged: Boolean) : ItemDetailsAction

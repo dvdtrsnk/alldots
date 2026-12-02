@@ -241,6 +241,22 @@
         }
       }
     },
+    "overview.row.allProjects" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Všechny"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "All"
+          }
+        }
+      }
+    },
     "overview.row.finance" : {
       "localizations" : {
         "cs" : {

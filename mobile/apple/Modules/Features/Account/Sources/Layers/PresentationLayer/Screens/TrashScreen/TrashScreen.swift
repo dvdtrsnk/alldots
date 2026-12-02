@@ -129,7 +129,9 @@ private extension TrashScreen {
                         .foregroundStyle(selected ? Theme.Colors.accent : Theme.Colors.secondaryText)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(Text(title))
                 .accessibilityAddTraits(selected ? .isSelected : [])
+                .accessibilityIdentifier(AccountIdentifiers.trashPickPrefix + id)
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).lineLimit(1)
@@ -142,6 +144,7 @@ private extension TrashScreen {
                     .accessibilityIdentifier(AccountIdentifiers.trashRestorePrefix + id)
             }
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AccountIdentifiers.trashRowPrefix + id)
     }
 

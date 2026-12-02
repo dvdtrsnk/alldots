@@ -15,10 +15,10 @@ const COMPLETED_IN_EVENT_KEY = "completedInEvent";
 const TASKS_CONTEXT = { ownerProcess: TASKS_MODULE_ID };
 
 /**
- * Statuses that remove the `completedInEvent` edge. `missed` is included because the Tasks transform turns a
+ * Statuses that remove the `completedInEvent` edge (`wontDo` closes a task in its event like `done`). `missed` is included because the Tasks transform turns a
  * reopening `notDone` write on a past series occurrence into `missed`.
  */
-const NOT_COMPLETED_STATUSES: readonly unknown[] = ["notDone", "wontDo", "missed"];
+const NOT_COMPLETED_STATUSES: readonly unknown[] = ["notDone", "missed"];
 
 interface CompletedInEventRelation {
   propertyId: string;
@@ -54,9 +54,9 @@ async function eventOfCompletion(client: PoolClient, taskId: string): Promise<st
 /**
  * After a write naming `status`:
  *
- * - A move into `done` (the transform stores `completedAt` only then) without an edge creates the edge to the
+ * - A move into `done` or `wontDo` (the transform stores `completedAt` only then) without an edge creates the edge to the
  *   event of the completion, if any.
- * - `notDone`, `wontDo` or `missed` deletes the edge, if any.
+ * - `notDone` or `missed` deletes the edge, if any.
  *
  * Only the edge is written, as the Tasks process in the status write's transaction, so announcements follow the
  * commit and a refused edge write rolls the status back. A Tasks database without the property is left alone.
@@ -64,7 +64,7 @@ async function eventOfCompletion(client: PoolClient, taskId: string): Promise<st
 export const taskCompletedInEventHook: ItemUpdateHook = async ({ client, database, item, propertiesPatch }) => {
   if (database.ownerModuleId !== TASKS_MODULE_ID || !Object.hasOwn(propertiesPatch, "status")) return;
   const { status } = propertiesPatch;
-  const enteringDone = status === "done" && typeof propertiesPatch.completedAt === "string";
+  const enteringDone = (status === "done" || status === "wontDo") && typeof propertiesPatch.completedAt === "string";
   if (!enteringDone && !NOT_COMPLETED_STATUSES.includes(status)) return;
   const relation = await loadCompletedInEventRelation(client, database.id);
   if (!relation) return;

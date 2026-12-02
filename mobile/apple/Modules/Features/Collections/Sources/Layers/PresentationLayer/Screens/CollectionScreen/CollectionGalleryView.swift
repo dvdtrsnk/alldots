@@ -3,17 +3,19 @@ import DesignSystem
 import SwiftUI
 
 /// The items as tiles, grouped under the same headings as the list.
-struct CollectionGalleryView: View {
+struct CollectionGalleryView<Filters: View>: View {
 
     // MARK: - Dependencies
     let sections: [CollectionSection]
     let appearance: CollectionAppearance
     let open: (CollectionRow) -> Void
+    @ViewBuilder let filters: Filters
 
     // MARK: - Body
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: Theme.Spacing.medium, pinnedViews: []) {
+                filters
                 ForEach(sections) { section in
                     if section.kind != .none {
                         CollectionSectionHeader(section: section, format: appearance.format)

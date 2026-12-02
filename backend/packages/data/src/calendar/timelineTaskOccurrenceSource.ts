@@ -101,14 +101,12 @@ function virtualEntry(
 }
 
 function storedRows(occurrences: StoredOccurrence[]): StoredRow[] {
-  return occurrences
-    .filter(({ item }) => item.properties.status !== "wontDo")
-    .map(({ item }) => ({
-      id: item.id,
-      properties: item.properties,
-      updated_at: new Date(item.updatedAt),
-      version: item.version,
-    }));
+  return occurrences.map(({ item }) => ({
+    id: item.id,
+    properties: item.properties,
+    updated_at: new Date(item.updatedAt),
+    version: item.version,
+  }));
 }
 
 interface OccurrenceKey {

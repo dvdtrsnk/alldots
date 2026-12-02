@@ -107,6 +107,7 @@ private extension CalendarListScreen {
             }
         }
         .refreshable { send(.refresh) }
+        .clearsFloatingControls()
     }
 
     /// Adds a calendar with a default name; the shared ViewModel opens its settings once it exists.
@@ -177,6 +178,7 @@ private extension CalendarListScreen {
                     Text("calendars.showAll", tableName: "Sheets", bundle: .module)
                 }
             }
+            .disabled(state.busy)
             .accessibilityIdentifier(CalendarSheetIdentifiers.calendarsToggleAll)
         }
     }

@@ -24,6 +24,9 @@ import {
   withTenantTransaction,
 } from "../testSupport/testDb.js";
 
+import { pinServerDay } from "../testSupport/pinServerDay.js";
+
+pinServerDay("2026-09-01");
 let adminPool: Pool;
 let dataPool: Pool;
 

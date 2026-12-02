@@ -24,6 +24,10 @@ import cz.alldots.app.domain.NewCalendarItem
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SleepNightEntry
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
 
 val DAY_ZERO = CalendarDay(2026, 10, 16)
 
@@ -127,7 +131,10 @@ class FakeCalendarRepository(val changes: CalendarChanges = CalendarChanges()) :
     var onWindow: suspend (CalendarDay, CalendarDay) -> RepositoryResult<CalendarWindow> =
         { _, _ -> RepositoryResult.Content(window(emptyList())) }
     var writeResult: RepositoryResult<Unit> = RepositoryResult.Content(Unit)
+    /** Answers taken one by one before [writeResult]. */
+    val writeResults = ArrayDeque<RepositoryResult<Unit>>()
     var lastSchedule: CalendarSchedule? = null
+    var lastRescheduled: CalendarEntry? = null
     var lastDraft: NewCalendarItem? = null
 
     override suspend fun window(from: CalendarDay, to: CalendarDay): RepositoryResult<CalendarWindow> {
@@ -139,11 +146,27 @@ class FakeCalendarRepository(val changes: CalendarChanges = CalendarChanges()) :
     override suspend fun reschedule(entry: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<Unit> {
         calls += "reschedule ${entry.id}"
         lastSchedule = schedule
+        lastRescheduled = entry
         return write()
     }
 
     override suspend fun setTaskDone(entry: CalendarEntry, done: Boolean): RepositoryResult<Unit> {
         calls += "done ${entry.id} $done"
+        return write()
+    }
+
+    override suspend fun skipTask(entry: CalendarEntry): RepositoryResult<Unit> {
+        calls += "skip ${entry.id}"
+        return write()
+    }
+
+    override suspend fun skipTaskInEvent(task: CalendarEntry, event: CalendarEntry): RepositoryResult<Unit> {
+        calls += "skip ${task.id} in ${event.id}"
+        return write()
+    }
+
+    override suspend fun pullTaskOutOfEvents(task: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<Unit> {
+        calls += "pull ${task.id} to ${schedule.date}"
         return write()
     }
 
@@ -182,8 +205,9 @@ class FakeCalendarRepository(val changes: CalendarChanges = CalendarChanges()) :
     }
 
     private fun write(): RepositoryResult<Unit> {
-        if (writeResult is RepositoryResult.Content) changes.changed()
-        return writeResult
+        val answer = writeResults.removeFirstOrNull() ?: writeResult
+        if (answer is RepositoryResult.Content) changes.changed()
+        return answer
     }
 }
 
@@ -201,6 +225,8 @@ class FakeCatalogRepository(val changes: CalendarChanges = CalendarChanges()) : 
         RepositoryResult.Content(CalendarCancellationImpact(3, 2, 1))
     /** When set, every write waits for it before it answers. */
     var writeGate: CompletableDeferred<Unit>? = null
+    /** When set, runs after a write announced its change and before it answers, as a real repository may suspend. */
+    var afterChange: (suspend () -> Unit)? = null
 
     override suspend fun calendars(): RepositoryResult<List<CalendarInfo>> {
         calls += "list"
@@ -237,6 +263,7 @@ class FakeCatalogRepository(val changes: CalendarChanges = CalendarChanges()) : 
     private suspend fun write(): RepositoryResult<Unit> {
         writeGate?.await()
         if (writeResult is RepositoryResult.Content) changes.changed()
+        afterChange?.invoke()
         return writeResult
     }
 }
@@ -287,3 +314,19 @@ fun invitation(
 )
 
 val unavailable = RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+
+fun CalendarViewModel.item(id: String): CalendarItem = state.value.days.flatMap { it.items }.first { it.id == id }
+
+fun CalendarViewModel.day(date: String): CalendarDayState = state.value.days.first { it.date == date }
+
+fun TestScope.effectsOf(vm: CalendarViewModel): List<CalendarEffect> {
+    val received = mutableListOf<CalendarEffect>()
+    backgroundScope.launch { vm.effects.collect { received += it } }
+    return received
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+fun TestScope.act(vm: CalendarViewModel, action: CalendarAction) {
+    vm.onAction(action)
+    runCurrent()
+}

@@ -27,7 +27,11 @@ private fun EventTaskEntry.toEntry(event: CalendarEntry): CalendarEntry {
         timeTo = null,
         effectiveTo = null,
         allDay = true,
-        status = if (done) CalendarEntry.STATUS_DONE else CalendarEntry.STATUS_OPEN,
+        status = when {
+            skipped -> CalendarEntry.STATUS_WONT_DO
+            done -> CalendarEntry.STATUS_DONE
+            else -> CalendarEntry.STATUS_OPEN
+        },
         place = null,
         readOnly = false,
         version = null,

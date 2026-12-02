@@ -49,8 +49,8 @@ describe("taskStateInEvent (issue #1801)", () => {
       expect(stateOf({}, { now: AT_END })).toEqual({ kind: "missed" });
     });
 
-    it("is missed for a task given up with wontDo once the event has ended", () => {
-      expect(stateOf({ status: "wontDo" }, { now: AT_END })).toEqual({ kind: "missed" });
+    it("reads a task given up with wontDo as done, also once the event has ended", () => {
+      expect(stateOf({ status: "wontDo" }, { now: AT_END })).toEqual({ kind: "done" });
     });
 
     it("is missed for a task whose status is missed once the event has ended", () => {

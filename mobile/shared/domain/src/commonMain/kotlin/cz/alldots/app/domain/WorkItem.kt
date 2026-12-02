@@ -40,6 +40,26 @@ data class WorkItem(
     val company: EntityRef? = null,
     val projectLink: ValueLink? = null,
     val peopleLink: ValueLink? = null,
+    val trail: TaskTrail? = null,
+)
+
+/** One thing that happened to a task, as the server notes it in the trail (`kind` as stored). */
+data class TrailLogEntry(
+    val kind: String,
+    val day: String? = null,
+    val fromDay: String? = null,
+    val from: String? = null,
+    val to: String? = null,
+    val eventName: String? = null,
+)
+
+/** What the server keeps of a task's way through the days: the day it was first planned for, how it ended, its log. */
+data class TaskTrail(
+    val since: String?,
+    val completedOn: String?,
+    val firstFrom: String?,
+    val firstTo: String?,
+    val log: List<TrailLogEntry>,
 )
 
 /** Which tasks a list asks for; each is a superset of the one before it. */
@@ -49,6 +69,9 @@ enum class TaskScope { TODAY, PLANNED, ALL }
 sealed interface ItemChange {
     data class Title(val text: String) : ItemChange
     data class Done(val done: Boolean) : ItemChange
+
+    /** The task will not be done: it closes like a done one, on its day, and a series goes on to its next day. */
+    data object WontDo : ItemChange
     data class Description(val text: String) : ItemChange
     data class Place(val text: String) : ItemChange
     data class Flagged(val flagged: Boolean) : ItemChange

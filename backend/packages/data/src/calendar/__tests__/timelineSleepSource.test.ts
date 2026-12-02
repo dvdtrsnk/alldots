@@ -23,6 +23,9 @@ import { logger } from "../logger.js";
 import { readCalendarTimeline } from "../timelineRead.js";
 import { CALENDAR_TIMELINE_SOURCES } from "../timelineSources.js";
 
+import { pinServerDay } from "../../testSupport/pinServerDay.js";
+
+pinServerDay("2026-09-01");
 let adminPool: Pool;
 let dataPool: Pool;
 

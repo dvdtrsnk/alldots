@@ -25,6 +25,8 @@ data class TaskRow(
     val repeat: TaskRepeat,
     val overdue: Boolean,
     val missed: Boolean,
+    /** The person decided not to do the task: a cross where a done one has a check. */
+    val skipped: Boolean = false,
 )
 
 data class TaskGroup(val kind: TaskSectionKind, val rows: List<TaskRow>)

@@ -17,6 +17,9 @@ sealed interface TasksAction {
     /** Loads the tasks again without leaving the list (pull to refresh). */
     data object Refresh : TasksAction
     data class ToggleDone(val taskId: String) : TasksAction
+
+    /** The task will not be done: a quick second tap on its check mark. */
+    data class SkipTask(val taskId: String) : TasksAction
     data class Rename(val taskId: String, val title: String) : TasksAction
 
     /** A new task for today, in the chosen project. A blank title adds nothing. */

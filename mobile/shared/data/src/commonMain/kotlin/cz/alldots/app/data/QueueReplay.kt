@@ -162,7 +162,8 @@ internal class OfflineWrites(
         val response = transmit(request)
         state.answered(response)
         if (response.waitsInQueue()) return enqueue(account, route, request, made, wait = false)
-        if (response is ApiResponse.Success) state.locked { state.freshness.wrote() }
+        // A stale version means the server holds what the device has not read: the next read waits for it.
+        if (response is ApiResponse.Success || response.isStaleVersion()) state.locked { state.freshness.wrote() }
         return response
     }
 
@@ -409,6 +410,9 @@ internal class QueueWaiters {
 }
 
 private fun QueueState.status() = QueueStatus(writes.size, failures)
+
+/** Whether [this] answer refuses a write made against a version the item no longer has. */
+private fun ApiResponse.isStaleVersion(): Boolean = this is ApiResponse.Failure && status == CONFLICT_STATUS
 
 /** Whether [this] answer means the write waits in the queue: no answer, a server error or a throttle. */
 private fun ApiResponse.waitsInQueue(): Boolean =

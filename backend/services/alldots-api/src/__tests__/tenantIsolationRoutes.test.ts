@@ -2927,8 +2927,8 @@ const ROUTE_CASES: Record<string, RouteCase> = {
     threadTaskGatewayCalls.length = 0;
 
     await leavesAUnchanged(async () => {
-      const named = await expectExcludesA(b.member, create(own, { name: "Own task", date: "2026-12-01" }));
-      expect(JSON.parse(named.text)).toEqual({ id: expect.any(String), name: "Own task", date: "2026-12-01" });
+      const named = await expectExcludesA(b.member, create(own, { name: "Own task", date: "2027-12-01" }));
+      expect(JSON.parse(named.text)).toEqual({ id: expect.any(String), name: "Own task", date: "2027-12-01" });
       expect(threadTaskGatewayCalls).toHaveLength(0);
       const generated = await expectExcludesA(b.member, create(own, {}));
       expect(JSON.parse(generated.text)).toEqual({ id: expect.any(String), name: THREAD_TASK_AI_NAME, date: null });
@@ -3462,7 +3462,7 @@ const ROUTE_CASES: Record<string, RouteCase> = {
     const [own, foreign] = [await taskAndEvent(b), await taskAndEvent(a)];
     await sendOk(b.member, PUT(hostEventPath(own.taskId, own.eventId)));
     await sendOk(a.member, PUT(hostEventPath(foreign.taskId, foreign.eventId)));
-    const request = (id: string) => DELETE(`/api/tasks/${id}/host-events`, { date: "2026-10-30", timeFrom: "09:00" });
+    const request = (id: string) => DELETE(`/api/tasks/${id}/host-events`, { date: "2027-10-30", timeFrom: "09:00" });
     const before = await hostEventState(a, foreign.taskId);
     expect(before.edges).toHaveLength(1);
     await expectForeign404(b.member, [foreign.taskId], ([id]) => request(id!));
@@ -3470,8 +3470,20 @@ const ROUTE_CASES: Record<string, RouteCase> = {
     const cleared = await sendOk(b.member, request(own.taskId));
     expect(JSON.parse(cleared)).toEqual({ taskId: own.taskId, hostEvents: [] });
     const item = await sendOk(b.member, GET(`/api/items/${own.taskId}`));
-    expect(readString(item, "properties", "date")).toBe("2026-10-30");
+    expect(readString(item, "properties", "date")).toBe("2027-10-30");
     expect(readString(item, "properties", "timeFrom")).toBe("09:00");
+  },
+  "task day time set": async () => {
+    const [own, foreign] = [
+      await createItemAs(b, "tasks", { name: "Chain", date: "2026-11-20", timeFrom: "18:00" }),
+      await createItemAs(a, "tasks", { name: "Chain", date: "2026-11-20", timeFrom: "18:00" }),
+    ];
+    const request = (id: string) => PUT(`/api/tasks/${id}/day-time/2026-11-21`, { timeFrom: null, timeTo: null });
+    await expectForeign404(b.member, [foreign], ([id]) => request(id!));
+    const set = await sendOk(b.member, request(own));
+    expect(JSON.parse(set)).toEqual({ taskId: own, day: "2026-11-21", timeFrom: null, timeTo: null });
+    const untouched = await sendOk(a.member, GET(`/api/items/${foreign}`));
+    expect(readString(untouched, "properties", "timeFrom")).toBe("18:00");
   },
   "journal period ensure": async () => {
     const request = PUT("/api/journal/periods/day/2032-08-15/doc", {});
@@ -4570,8 +4582,17 @@ const ROUTE_CASES: Record<string, RouteCase> = {
         await create("tasks", { name: "Reminder probe", date: "2026-10-16", timeFrom: "14:00", notifications: true }),
       ];
     };
-    const foreign = await seedReminders(a);
-    const own = await seedReminders(b);
+    // The Task is planned for 16 Oct 2026, which must not be before the server's today.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-15T08:00:00Z"));
+    let foreign: string[];
+    let own: string[];
+    try {
+      foreign = await seedReminders(a);
+      own = await seedReminders(b);
+    } finally {
+      vi.useRealTimers();
+    }
     const request: Request = GET("/api/calendar/reminders?from=2026-10-16T00%3A00%3A00Z");
     const asB = await expectExcludesA(b.member, request, own);
     expectNoneOf(asB.text, foreign, "B's calendar reminders");

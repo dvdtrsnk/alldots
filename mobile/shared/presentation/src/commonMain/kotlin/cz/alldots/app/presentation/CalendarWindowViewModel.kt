@@ -80,6 +80,10 @@ abstract class CalendarWindowViewModel internal constructor(
     /** The entry with [id]: one of the window, or a task that is listed inside one of its events. */
     internal fun entryOf(id: String): CalendarEntry? = entries[id] ?: hosted[id]
 
+    /** The events of the window the task [taskId] sits in. */
+    internal fun hostsOf(taskId: String): List<CalendarEntry> =
+        entries.values.filter { entry -> entry.tasks.any { it.id == taskId } }
+
     internal fun reload() = load(showLoading = false)
 
     internal fun retry() = load(showLoading = true)

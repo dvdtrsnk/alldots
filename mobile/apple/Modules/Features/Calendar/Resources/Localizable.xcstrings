@@ -625,6 +625,22 @@
         }
       }
     },
+    "calendar.toggle.skip" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nebudu to dělat"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Won\u2019t do"
+          }
+        }
+      }
+    },
     "calendar.trace.carried" : {
       "localizations" : {
         "cs" : {
@@ -685,6 +701,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "not done · moved to the event %@"
+          }
+        }
+      }
+    },
+    "calendar.trace.wontDo" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "nesplněno · nebudu dělat %@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "not done · won\u2019t do %@"
           }
         }
       }

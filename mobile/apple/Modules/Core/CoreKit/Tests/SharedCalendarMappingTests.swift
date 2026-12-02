@@ -42,7 +42,9 @@ final class SharedCalendarMappingTests: XCTestCase {
 
     // MARK: - Days and items
     func testStateMapsADayWithItsItemsAndSleep() {
-        let task = SharedSDK.CalendarEventTask(id: "t1", title: "Agenda", state: .doneElsewhere, note: "Review")
+        let task = SharedSDK.CalendarEventTask(
+            id: "t1", title: "Agenda", state: .doneElsewhere, note: "Review", skipped: true
+        )
         let day = SharedSDK.CalendarDayState(
             date: "2026-10-16",
             items: [CalendarKotlin.item(tasks: [task], trace: .movedToEvent)],
@@ -75,11 +77,11 @@ final class SharedCalendarMappingTests: XCTestCase {
         XCTAssertEqual(item?.trace, .movedToEvent)
         XCTAssertEqual(
             item?.tasks,
-            [CoreKit.CalendarEventTask(id: "t1", title: "Agenda", state: .doneElsewhere, note: "Review")]
+            [CoreKit.CalendarEventTask(id: "t1", title: "Agenda", state: .doneElsewhere, note: "Review", skipped: true)]
         )
         XCTAssertEqual(
-            [item?.hasEnd, item?.done, item?.missed, item?.tentative, item?.editable],
-            [true, true, true, true, false]
+            [item?.hasEnd, item?.done, item?.missed, item?.skipped, item?.tentative, item?.editable],
+            [true, true, true, true, true, false]
         )
     }
 
@@ -104,11 +106,6 @@ final class SharedCalendarMappingTests: XCTestCase {
     func testTaskStatesInAnEventMapOneToOne() {
         let states: [SharedSDK.CalendarTaskInEvent] = [.open, .missed, .done, .doneElsewhere, .moved]
         XCTAssertEqual(states.map { CoreKit.CalendarTaskInEvent($0) }, [.open, .missed, .done, .doneElsewhere, .moved])
-    }
-
-    func testTraceOutcomesMapOneToOne() {
-        let outcomes: [SharedSDK.CalendarTraceOutcome] = [.carried, .done, .movedToEvent, .missed]
-        XCTAssertEqual(outcomes.map { CoreKit.CalendarTraceOutcome($0) }, [.carried, .done, .movedToEvent, .missed])
     }
 
     // MARK: - Drag, clipboard and delete
@@ -165,6 +162,21 @@ final class SharedCalendarMappingTests: XCTestCase {
         XCTAssertEqual(CoreKit.CalendarZoom.year.shared, .year)
         XCTAssertEqual(CoreKit.CalendarZoom.month.shared, .month)
         XCTAssertEqual(CoreKit.CalendarZoom.day.shared, .day)
+    }
+
+    func testTheSkipGestureMapsToItsKotlinAction() {
+        let skip = SharedCalendarScreenModel.action(.gesture(.skipTask(itemId: "c", inEventId: "e")))
+        let skipped = skip as? SharedSDK.CalendarActionGestureSkipTask
+        XCTAssertEqual([skipped?.itemId, skipped?.inEventId], ["c", "e"])
+        let pull = SharedCalendarScreenModel.action(
+            .gesture(.pullFromEvent(itemId: "c", day: "2026-10-17", rawStart: 540, overAllDayRow: false))
+        )
+        let pulled = pull as? SharedSDK.CalendarActionGesturePullFromEvent
+        XCTAssertEqual([pulled?.itemId, pulled?.day], ["c", "2026-10-17"])
+        XCTAssertEqual(pulled?.rawStart, 540)
+        let move = SharedCalendarScreenModel.action(.gesture(.moveToEvent(itemId: "c", eventId: "e")))
+        let moved = move as? SharedSDK.CalendarActionGestureMoveToEvent
+        XCTAssertEqual([moved?.itemId, moved?.eventId], ["c", "e"])
     }
 
     func testGestureActionsMapEveryCase() throws {
@@ -258,5 +270,17 @@ final class SharedCalendarMappingTests: XCTestCase {
         XCTAssertEqual(Model.effect(SharedSDK.CalendarEffectOpenNewItem(day: "d")), .openNewItem(day: "d"))
         XCTAssertEqual(Model.effect(SharedSDK.CalendarEffectOpenSleep(night: "n")), .openSleep(night: "n"))
         XCTAssertEqual(Model.effect(SharedSDK.CalendarEffectOpenAgenda(day: "d")), .openAgenda(day: "d"))
+    }
+}
+
+// MARK: - Trace outcomes
+extension SharedCalendarMappingTests {
+
+    func testTraceOutcomesMapOneToOne() {
+        let outcomes: [SharedSDK.CalendarTraceOutcome] = [.carried, .done, .wontDoOn, .movedToEvent, .missed]
+        XCTAssertEqual(
+            outcomes.map { CoreKit.CalendarTraceOutcome($0) },
+            [.carried, .done, .wontDoOn, .movedToEvent, .missed]
+        )
     }
 }

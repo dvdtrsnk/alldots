@@ -8,7 +8,10 @@ import cz.alldots.app.core.TaskRepeat
 import cz.alldots.app.core.TaskStatus
 import cz.alldots.app.core.ValueLink
 import cz.alldots.app.domain.Schedule
+import cz.alldots.app.domain.TaskTrail
+import cz.alldots.app.domain.TrailLogEntry
 import cz.alldots.app.domain.WorkItem
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 
 private val STATUSES = mapOf(
@@ -55,9 +58,11 @@ internal fun ItemDto.toWorkItem(kind: ItemKind): WorkItem {
         people = people,
         files = relations[WorkKeys.FILES].visible().map { it.toEntity() },
         hostEvents = relations[WorkKeys.HOST_EVENTS].visible().map { it.toEntity() },
-        company = relations[WorkKeys.COMPANY].visible().firstOrNull()?.toEntity(),
+        company = relations[WorkKeys.COMPANY].visible().firstOrNull()?.toEntity()
+            ?: derived?.company?.values?.firstOrNull()?.let { EntityRef(it.id, it.title, it.color) },
         projectLink = links[WorkKeys.PROJECT]?.toValueLink(),
         peopleLink = links["people"]?.toValueLink(),
+        trail = if (kind == ItemKind.TASK) properties.trail() else null,
     )
 }
 
@@ -66,6 +71,26 @@ private fun List<RelationTargetDto>?.visible(): List<RelationTargetDto> = orEmpt
 internal fun RelationTargetDto.toEntity(): EntityRef = EntityRef(id, title, color)
 
 private fun RelationTargetDto.toProject(): ProjectRef = ProjectRef(id, title, color)
+
+/** The trail the server keeps in `sinceTime`: its first planned time, and its log. `null` when there is nothing. */
+private fun JsonObject.trail(): TaskTrail? {
+    val since = text(WorkKeys.SINCE)
+    val stored = this[WorkKeys.SINCE_TIME] as? JsonObject
+    val log = (stored?.get("log") as? JsonArray).orEmpty().mapNotNull { element ->
+        val entry = element as? JsonObject ?: return@mapNotNull null
+        val kind = entry.text("kind") ?: return@mapNotNull null
+        TrailLogEntry(
+            kind = kind,
+            day = entry.text("day"),
+            fromDay = entry.text("fromDay"),
+            from = entry.text("from"),
+            to = entry.text("to"),
+            eventName = entry.text("eventName"),
+        )
+    }
+    if (since == null && log.isEmpty()) return null
+    return TaskTrail(since, text(WorkKeys.COMPLETED_ON), stored?.text("from"), stored?.text("to"), log)
+}
 
 private fun JsonObject.repeat(): TaskRepeat {
     val recurrence = this[WorkKeys.RECURRENCE]

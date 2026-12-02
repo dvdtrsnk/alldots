@@ -71,11 +71,12 @@ class CalendarViewModel internal constructor(
     private fun gesture(action: CalendarAction.Gesture) {
         when (action) {
             is CalendarAction.Gesture.Tap -> tap(action.itemId)
-            CalendarAction.Gesture.TapBackground -> if (state.value.drag == null) {
-                update { it.copy(selectedItemId = null) }
-            }
+            CalendarAction.Gesture.TapBackground -> tapBackground()
             is CalendarAction.Gesture.Select -> select(action.itemId)
             is CalendarAction.Gesture.ToggleDone -> toggleDone(action.itemId, action.inEventId)
+            is CalendarAction.Gesture.SkipTask -> skipTask(action.itemId, action.inEventId)
+            is CalendarAction.Gesture.PullFromEvent -> pullFromEvent(action)
+            is CalendarAction.Gesture.MoveToEvent -> moveToEvent(action.itemId, action.eventId)
             is CalendarAction.Gesture.SleepDrag -> sleepDrag(action)
             is CalendarAction.Gesture.EndSleepDrag -> endSleepDrag(action.commit)
             is CalendarAction.Gesture.DragMove -> dragMove(action)
@@ -83,6 +84,11 @@ class CalendarViewModel internal constructor(
             is CalendarAction.Gesture.EndDrag -> endDrag(action.commit)
             is CalendarAction.Gesture.MoveToDay -> moveToDay(action.itemId, action.day)
         }
+    }
+
+    /** A tap beside every item lets go of the held one, unless it is being dragged. */
+    private fun tapBackground() {
+        if (state.value.drag == null) deselect()
     }
 
     private fun editing(action: CalendarAction.Edit) {
@@ -113,7 +119,7 @@ class CalendarViewModel internal constructor(
         val target = CalendarDay.parse(day)
         if (entry != null && target != null && entry.isEditable) {
             val schedule = ScheduleEditing.toDay(entry.schedule, target)
-            if (schedule != entry.schedule) write { edit.reschedule(entry, schedule) }
+            if (schedule != entry.schedule) queued(entry.id, null) { current, _ -> edit.reschedule(current, schedule) }
         }
         update { it.copy(selectedItemId = null) }
     }
@@ -141,7 +147,12 @@ class CalendarViewModel internal constructor(
         when (mode) {
             CalendarClipboardMode.COPIED -> write { edit.duplicate(entry, schedule) }
             CalendarClipboardMode.CUT -> {
-                write { edit.reschedule(entry, schedule) }
+                // The item as the window shows it now: it may have changed since it was cut.
+                if (entryOf(entry.id) != null) {
+                    queued(entry.id, null) { current, _ -> edit.reschedule(current, schedule) }
+                } else {
+                    write { edit.reschedule(entry, schedule) }
+                }
                 copied = null
                 update { it.copy(clipboard = null) }
             }

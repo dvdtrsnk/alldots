@@ -64,7 +64,23 @@ enum OverviewRows {
     }
 
     // MARK: - Projects
+    /// "All" first, always, then the pinned projects.
     static func projects(_ content: OverviewContent) -> [OverviewRow] {
+        [allProjects] + pinnedProjects(content)
+    }
+
+    private static var allProjects: OverviewRow {
+        OverviewRow(
+            id: "allProjects",
+            symbol: "square.stack",
+            tile: .tile("#AF52DE"),
+            title: Text("overview.row.allProjects", bundle: .module),
+            target: .allProjects,
+            identifier: OverviewIdentifiers.rowPrefix + "allProjects"
+        )
+    }
+
+    private static func pinnedProjects(_ content: OverviewContent) -> [OverviewRow] {
         content.projects.map { project in
             OverviewRow(
                 id: project.id,

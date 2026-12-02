@@ -66,6 +66,8 @@ extension CalendarDayView {
     /// of a drag are read only at its drop, so a drag from another window is known only then.
     func dragEntered(at location: CGPoint) {
         frames.dropLocation = location
+        // A task lifted out of its event is placed where it is dropped; nothing is carried about the day meanwhile.
+        if rowDrag != nil { return }
         if let lifted, Date().timeIntervalSince(lifted.time) < Self.liftWindow {
             self.lifted = nil
             carryDragged(lifted.itemId, liftedAt: lifted.location)
@@ -84,9 +86,25 @@ extension CalendarDayView {
     /// How long after an item reports its lift the drag can still be taken as the one that lifted it, in seconds.
     static var liftWindow: TimeInterval { 2 }
 
+    /// The task row of an event under a finger at `location`, if any.
+    func taskRow(at location: CGPoint) -> CalendarTaskRowFrame? {
+        taskRowFrames.values.first { $0.frame.contains(location) }
+    }
+
+    func rowFrame(of taskId: String) -> CGRect? {
+        taskRowFrames.values.first { $0.taskId == taskId }?.frame
+    }
+
     /// An item lifts into a drag under a finger at `location`: it is held, selected with its menu, and the drag that
     /// comes over the day carries it with the finger where it took hold.
     func noteLift(of item: CalendarItem, at location: CGPoint?) {
+        if let location, let row = taskRow(at: location), row.taskId == item.id {
+            rowDrag = row
+            lifted = nil
+            tapsHeldBackUntil = .distantFuture
+            return
+        }
+        rowDrag = nil
         lifted = CalendarLift(itemId: item.id, time: Date(), location: location)
         tapsHeldBackUntil = .distantFuture
         viewModel.gesture(.select(itemId: item.id))
@@ -159,6 +177,11 @@ extension CalendarDayView {
 
     /// Moves an item dropped from another window, once read, to the day and the time under the finger.
     func placeDropped(_ dropped: CalendarDroppedItem) {
+        if let row = rowDrag, row.taskId == dropped.id {
+            rowDrag = nil
+            placeTask(of: row, at: dropped.location)
+            return
+        }
         guard let item = state.days.lazy.flatMap(\.items).first(where: { $0.id == dropped.id }), item.editable else {
             return
         }
@@ -170,6 +193,24 @@ extension CalendarDayView {
         sendMove()
         releaseCarry()
         viewModel.gesture(.endDrag(commit: true))
+    }
+
+    /// A task dropped from its event: into another event when it lands on one, nowhere when it lands on its own event,
+    /// else on the day, at the dropped time or in the all-day row, out of every event.
+    func placeTask(of row: CalendarTaskRowFrame, at location: CGPoint) {
+        tapsHeldBackUntil = Date().addingTimeInterval(Self.tapHoldBack)
+        guard location.y >= allDayZoneTop else { return }
+        let over = eventId(at: location, excluding: "")
+        if over == row.eventId { return }
+        let rawStart = minutes(at: location.y)
+        let allDay = location.y < headerHeight
+        if let over {
+            viewModel.gesture(.moveToEvent(itemId: row.taskId, eventId: over))
+        } else {
+            viewModel.gesture(.pullFromEvent(
+                itemId: row.taskId, day: shownDay, rawStart: rawStart, overAllDayRow: allDay
+            ))
+        }
     }
 
     /// The system's drag of an item ended, wherever it was dropped: one carried back later is a new drag, and one
@@ -231,12 +272,14 @@ extension CalendarDayView {
     var dragSourceModel: CalendarDragSourceModel {
         CalendarDragSourceModel(
             item: { location in
+                // A task's row inside an event lifts the task out of the event, not the event.
+                if state.drag == nil, let row = taskRow(at: location) { return row.asItem(on: shownDay) }
                 guard state.drag == nil, let id = itemId(at: location),
                     let item = dayState(shownDay).items.first(where: { $0.id == id }) ?? heldItemOnDay(id),
-                    item.kind == .event || item.kind == .task else { return nil }
+                    item.kind == .event || item.kind == .task || item.kind == .trace else { return nil }
                 return item
             },
-            frame: { itemFrames[$0] },
+            frame: { itemFrames[$0] ?? rowFrame(of: $0) },
             transfer: { CalendarItemTransfer($0, timezone: state.timezone) },
             isOverDay: { location in
                 location.y >= allDayZoneTop && location.y <= frames.viewport.maxY && location.x >= 0

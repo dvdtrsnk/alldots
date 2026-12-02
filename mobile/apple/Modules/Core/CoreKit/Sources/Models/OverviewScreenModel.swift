@@ -86,6 +86,7 @@ public enum OverviewTarget: Equatable, Sendable {
     case tasks
     case finance
     case profile
+    case allProjects
     case project(id: String)
     case collection(ownerModuleId: String, databaseId: String)
 }

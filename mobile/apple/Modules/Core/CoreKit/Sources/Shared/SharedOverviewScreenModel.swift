@@ -92,6 +92,7 @@ extension SharedOverviewScreenModel {
         case .tasks: .tasks
         case .finance: .finance
         case .profile: .profile
+        case .allProjects: .allProjects
         case .project(let project): .project(id: project.id)
         case .collection(let collection):
             .collection(ownerModuleId: collection.ownerModuleId, databaseId: collection.databaseId)
@@ -106,6 +107,7 @@ extension SharedOverviewScreenModel {
         case .tasks: SharedSDK.OverviewTargetTasks.shared
         case .finance: SharedSDK.OverviewTargetFinance.shared
         case .profile: SharedSDK.OverviewTargetProfile.shared
+        case .allProjects: SharedSDK.OverviewTargetAllProjects.shared
         case .project(let id): SharedSDK.OverviewTargetProject(id: id)
         case .collection(let ownerModuleId, let databaseId):
             SharedSDK.OverviewTargetCollection(ownerModuleId: ownerModuleId, databaseId: databaseId)

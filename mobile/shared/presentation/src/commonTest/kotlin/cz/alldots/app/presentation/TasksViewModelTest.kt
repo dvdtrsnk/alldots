@@ -245,6 +245,86 @@ class TasksViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `a second quick tap skips the task and a tap on a skipped task reopens it`() = runTest(dispatcher) {
+        content(aTask("a"))
+        val vm = tasks()
+        runCurrent()
+
+        vm.onAction(TasksAction.SkipTask("a"))
+        assertTrue(vm.rows(TaskSectionKind.TODAY).single().skipped)
+        assertFalse(vm.rows(TaskSectionKind.TODAY).single().done)
+        assertEquals(0, vm.state.value.openCount)
+        runCurrent()
+        assertEquals(ItemChange.WontDo, fake.updates.single().second)
+
+        content(aTask("a", status = TaskStatus.WONT_DO))
+        vm.onAction(TasksAction.Refresh)
+        runCurrent()
+        vm.onAction(TasksAction.ToggleDone("a"))
+        runCurrent()
+        assertEquals(ItemChange.Done(false), fake.updates.last().second)
+        vm.close()
+    }
+
+    @Test fun `a tap after a tick is written against the tick's version even when the list still reads the old one`() =
+        runTest(dispatcher) {
+            content(aTask("a"))
+            val vm = tasks()
+            runCurrent()
+            fake.onUpdate = { item, change ->
+                val status = if (change == ItemChange.WontDo) TaskStatus.WONT_DO else TaskStatus.DONE
+                RepositoryResult.Content(item.copy(status = status, version = item.version + "+"))
+            }
+
+            vm.onAction(TasksAction.ToggleDone("a"))
+            runCurrent()
+            assertTrue(vm.rows(TaskSectionKind.TODAY).single().done)
+            vm.onAction(TasksAction.SkipTask("a"))
+            runCurrent()
+
+            assertEquals(listOf("v1", "v1+"), fake.updates.map { it.first.version })
+            assertEquals(listOf(ItemChange.Done(true), ItemChange.WontDo), fake.updates.map { it.second })
+            vm.close()
+        }
+
+    @Test fun `a list read from before either of two quick writes keeps what the second left`() = runTest(dispatcher) {
+        content(aTask("a"))
+        val vm = tasks()
+        runCurrent()
+        fake.onUpdate = { item, change ->
+            val status = if (change == ItemChange.WontDo) TaskStatus.WONT_DO else TaskStatus.DONE
+            RepositoryResult.Content(item.copy(status = status, version = item.version + "+"))
+        }
+        vm.onAction(TasksAction.ToggleDone("a"))
+        runCurrent()
+        vm.onAction(TasksAction.SkipTask("a"))
+        runCurrent()
+
+        for (stale in listOf("v1", "v1+")) {
+            content(aTask("a", version = stale))
+            vm.onAction(TasksAction.Refresh)
+            runCurrent()
+            assertTrue(vm.rows(TaskSectionKind.TODAY).single().skipped, stale)
+        }
+        vm.close()
+    }
+
+    @Test fun `a list read with a newer version replaces what a write left`() = runTest(dispatcher) {
+        content(aTask("a"))
+        val vm = tasks()
+        runCurrent()
+        fake.onUpdate = { item, _ -> RepositoryResult.Content(item.copy(status = TaskStatus.DONE, version = "v2")) }
+        vm.onAction(TasksAction.ToggleDone("a"))
+        runCurrent()
+
+        content(aTask("a", version = "v3"))
+        vm.onAction(TasksAction.Refresh)
+        runCurrent()
+
+        assertFalse(vm.rows(TaskSectionKind.TODAY).single().done)
+        vm.close()
+    }
+
     @Test fun `a refused tick is undone with a notice`() = runTest(dispatcher) {
         content(aTask("a"))
         val vm = tasks()

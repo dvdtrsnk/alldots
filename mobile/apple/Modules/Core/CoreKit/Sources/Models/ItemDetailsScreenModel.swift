@@ -26,6 +26,10 @@ public struct ItemDetailsState: Equatable, Sendable {
     public var kind: ItemKind
     public var title: String
     public var done: Bool
+    /// The person decided not to do the task: a cross where a done task has a check.
+    public var skipped: Bool
+    /// What happened to the task, oldest first; empty for a task that never moved.
+    public var history: [ItemHistoryEntry]
     public var description: String
     public var place: String
     public var flagged: Bool
@@ -54,6 +58,8 @@ public struct ItemDetailsState: Equatable, Sendable {
         kind: ItemKind = .task,
         title: String = "",
         done: Bool = false,
+        skipped: Bool = false,
+        history: [ItemHistoryEntry] = [],
         description: String = "",
         place: String = "",
         flagged: Bool = false,
@@ -80,6 +86,8 @@ public struct ItemDetailsState: Equatable, Sendable {
         self.kind = kind
         self.title = title
         self.done = done
+        self.skipped = skipped
+        self.history = history
         self.description = description
         self.place = place
         self.flagged = flagged
@@ -104,6 +112,45 @@ public struct ItemDetailsState: Equatable, Sendable {
     }
 }
 
+/// What a line of a task's history says.
+public enum ItemHistoryKind: Equatable, Sendable {
+
+    case planned
+    case notDone
+    case dateChanged
+    case timeChanged
+    case reopened
+    case hosted
+    case unhosted
+    case done
+    case wontDo
+}
+
+/// One line of a task's history. `day` is the day it happened on or began, `otherDay` the day a date was moved from
+/// or the last day of a run of days not done; `time` is `HH:mm` or `HH:mm-HH:mm`, `nil` for all day.
+public struct ItemHistoryEntry: Equatable, Sendable {
+
+    public let kind: ItemHistoryKind
+    public let day: String?
+    public let otherDay: String?
+    public let time: String?
+    public let eventName: String?
+
+    public init(
+        kind: ItemHistoryKind,
+        day: String?,
+        otherDay: String? = nil,
+        time: String? = nil,
+        eventName: String? = nil
+    ) {
+        self.kind = kind
+        self.day = day
+        self.otherDay = otherDay
+        self.time = time
+        self.eventName = eventName
+    }
+}
+
 public enum ItemDetailsAction: Equatable, Sendable {
 
     case retry
@@ -112,6 +159,8 @@ public enum ItemDetailsAction: Equatable, Sendable {
     case loadChoices
     case setTitle(String)
     case toggleDone
+    /// The quick second tap on the check mark: the task will not be done.
+    case skip
     case setDescription(String)
     case setPlace(String)
     case setFlagged(Bool)

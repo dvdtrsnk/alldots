@@ -42,6 +42,7 @@ public enum CalendarTraceOutcome: Equatable, Sendable {
 
     case carried
     case done
+    case wontDoOn
     case movedToEvent
     case missed
 }
@@ -66,12 +67,15 @@ public struct CalendarEventTask: Equatable, Sendable, Identifiable {
     public let title: String
     public let state: CalendarTaskInEvent
     public let note: String?
+    /// The person decided not to do the task: a cross where a done task has a check.
+    public let skipped: Bool
 
-    public init(id: String, title: String, state: CalendarTaskInEvent, note: String?) {
+    public init(id: String, title: String, state: CalendarTaskInEvent, note: String?, skipped: Bool = false) {
         self.id = id
         self.title = title
         self.state = state
         self.note = note
+        self.skipped = skipped
     }
 }
 
@@ -95,6 +99,8 @@ public struct CalendarItem: Equatable, Sendable {
     public let hasEnd: Bool
     public let done: Bool
     public let missed: Bool
+    /// The person decided not to do the task: a cross where a done task has a check.
+    public let skipped: Bool
     public let place: String?
     public let tentative: Bool
     public let editable: Bool
@@ -122,6 +128,7 @@ public struct CalendarItem: Equatable, Sendable {
         hasEnd: Bool = false,
         done: Bool = false,
         missed: Bool = false,
+        skipped: Bool = false,
         place: String? = nil,
         tentative: Bool = false,
         editable: Bool = true,
@@ -148,6 +155,7 @@ public struct CalendarItem: Equatable, Sendable {
         self.hasEnd = hasEnd
         self.done = done
         self.missed = missed
+        self.skipped = skipped
         self.place = place
         self.tentative = tentative
         self.editable = editable
@@ -331,6 +339,12 @@ public enum CalendarGesture: Equatable, Sendable {
     case select(itemId: String)
     /// The checkbox of a task: on its own row, or in the event `inEventId` it sits in.
     case toggleDone(itemId: String, inEventId: String?)
+    /// The quick second tap on the checkbox of a task, on its own row or in the event `inEventId`: it will not be done.
+    case skipTask(itemId: String, inEventId: String?)
+    /// A task dragged out of the events it sits in and dropped on `day`; `rawStart` is where its top is, in minutes.
+    case pullFromEvent(itemId: String, day: String, rawStart: Int, overAllDayRow: Bool)
+    /// A task's row dragged from its events onto the event `eventId`: it sits in that one only.
+    case moveToEvent(itemId: String, eventId: String)
     case dragMove(itemId: String, day: String, rawStart: Int, overAllDayRow: Bool, overEventId: String?)
     case dragResize(itemId: String, edge: CalendarEdge, rawMinutes: Int)
     case endDrag(commit: Bool)

@@ -518,37 +518,37 @@ describe("POST /api/mail/threads/:threadId/tasks (issue gh-1900)", () => {
     const thread = await newThread("<named@example.test>");
     const stub = gatewayAnswering(() => ({ name: "never used" }));
 
-    const answer = await createTask(thread.threadId, { name: "  Pay the invoice ", date: "2026-12-01" }, stub.client);
+    const answer = await createTask(thread.threadId, { name: "  Pay the invoice ", date: "2027-12-01" }, stub.client);
 
     expect(answer).toEqual({
       status: 201,
-      body: { id: expect.any(String), name: "Pay the invoice", date: "2026-12-01" },
+      body: { id: expect.any(String), name: "Pay the invoice", date: "2027-12-01" },
     });
     expect(stub.calls).toEqual([]);
     const [shown] = (await threadDetail(thread)).tasks;
-    expect(shown).toMatchObject({ id: answer.body.id, name: "Pay the invoice", date: "2026-12-01" });
+    expect(shown).toMatchObject({ id: answer.body.id, name: "Pay the invoice", date: "2027-12-01" });
   });
 
   it("asks the AI for the name only and stores the date of the request, or none without one", async () => {
     const thread = await newThread("<aidate@example.test>");
     const stub = gatewayAnswering(() => ({ name: "Send the contract" }));
 
-    const dated = await createTask(thread.threadId, { date: "2026-12-01" }, stub.client);
+    const dated = await createTask(thread.threadId, { date: "2027-12-01" }, stub.client);
 
     expect(dated).toEqual({
       status: 201,
-      body: { id: expect.any(String), name: "Send the contract", date: "2026-12-01" },
+      body: { id: expect.any(String), name: "Send the contract", date: "2027-12-01" },
     });
     expect(stub.calls).toHaveLength(1);
-    expect(stub.calls[0]?.system).not.toContain("2026-12-01");
-    expect(stub.calls[0]?.messages[0]?.content).not.toContain("2026-12-01");
+    expect(stub.calls[0]?.system).not.toContain("2027-12-01");
+    expect(stub.calls[0]?.messages[0]?.content).not.toContain("2027-12-01");
 
     const undated = await createTask(thread.threadId, {}, stub.client);
 
     expect(undated.body).toEqual({ id: expect.any(String), name: "Send the contract", date: null });
     expect(stub.calls).toHaveLength(2);
     const shown = (await threadDetail(thread)).tasks;
-    expect(shown.find((task) => task.id === dated.body.id)).toMatchObject({ date: "2026-12-01" });
+    expect(shown.find((task) => task.id === dated.body.id)).toMatchObject({ date: "2027-12-01" });
     expect(shown.find((task) => task.id === undated.body.id)).toMatchObject({ date: null });
   });
 

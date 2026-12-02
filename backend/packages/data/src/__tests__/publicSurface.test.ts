@@ -431,6 +431,7 @@ const EXPECTED_RUNTIME_EXPORTS = [
   "createSetHeartbeatEnabledRouteHandler",
   "createSmtpTransporter",
   "createTaskCompleteInEventRouteHandler",
+  "createTaskDayTimeRouteHandler",
   "createTaskHostEventPutRouteHandler",
   "createTaskHostEventRemoveRouteHandler",
   "createTaskHostEventsClearRouteHandler",

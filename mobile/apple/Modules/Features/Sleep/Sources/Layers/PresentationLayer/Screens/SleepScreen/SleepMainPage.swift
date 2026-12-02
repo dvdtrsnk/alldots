@@ -21,6 +21,7 @@ struct SleepMainPage: View {
             calendarSection
         }
         .formStyle(.grouped)
+        .clearsFloatingControls()
     }
 }
 

@@ -7,10 +7,17 @@ enum class CalendarEntryKind { EVENT, TASK, BIRTHDAY, HOLIDAY, SLEEP, TRACE }
 enum class EventTaskState { OPEN, MISSED, DONE, DONE_ELSEWHERE, MOVED }
 
 /** A task that sits in an event, with its state there; [note] is the day or event name a state refers to. */
-data class EventTaskEntry(val id: String, val title: String, val state: EventTaskState, val note: String?)
+data class EventTaskEntry(
+    val id: String,
+    val title: String,
+    val state: EventTaskState,
+    val note: String?,
+    /** The person decided not to do the task: its [state] reads as for a done task, drawn with a cross. */
+    val skipped: Boolean = false,
+)
 
 /** How the chain of a carried-over task ended on the day of a trace. */
-enum class TraceOutcome { CARRIED, DONE, MOVED_TO_EVENT, MISSED }
+enum class TraceOutcome { CARRIED, DONE, WONT_DO_ON, MOVED_TO_EVENT, MISSED }
 
 /**
  * A night of sleep derived by the server (`kind` sleep): the evening it starts on, the times and whether they were
@@ -65,6 +72,9 @@ data class CalendarEntry(
     /** Whether a task is done. */
     val isDone: Boolean get() = status == STATUS_DONE
 
+    /** Whether the person decided not to do a task (`wontDo`). */
+    val isSkipped: Boolean get() = status == STATUS_WONT_DO
+
     /** Whether a task was left undone on its day (the nightly job marks it). */
     val isMissed: Boolean get() = status == STATUS_MISSED
 
@@ -76,6 +86,7 @@ data class CalendarEntry(
 
     companion object {
         const val STATUS_DONE: String = "done"
+        const val STATUS_WONT_DO: String = "wontDo"
         const val STATUS_MISSED: String = "missed"
         const val STATUS_OPEN: String = "notDone"
     }

@@ -155,12 +155,12 @@ describe("completing a task in an event through PATCH /api/items/:id (issue #178
     expect(await completedIn(taskId)).toEqual([]);
   });
 
-  it("removes the edge on wontDo", async () => {
+  it("keeps the edge on wontDo, which closes the task in the event like done", async () => {
     const { taskId, eventId } = await taskInEvent(dayFromNow(2));
     await patch(taskId, "done");
     expect(await completedIn(taskId)).toEqual([eventId]);
     expect((await patch(taskId, "wontDo")).status).toBe(200);
-    expect(await completedIn(taskId)).toEqual([]);
+    expect(await completedIn(taskId)).toEqual([eventId]);
   });
 
   it("records no edge for a completion after the event has ended", async () => {

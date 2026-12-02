@@ -27,6 +27,9 @@ import {
   createTranscriptDetailRouteHandler,
 } from "../transcriptionRouteHandlers.js";
 
+import { pinServerDay } from "../../testSupport/pinServerDay.js";
+
+pinServerDay("2026-09-01");
 let admin: Pool;
 let runtime: Pool;
 let tenant: string;

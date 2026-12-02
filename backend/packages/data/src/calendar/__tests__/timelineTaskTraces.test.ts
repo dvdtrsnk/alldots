@@ -79,7 +79,7 @@ function trace(
     taskId,
     day,
     firstDay: options.firstDay ?? "2026-10-13",
-    sinceTime: options.sinceTime ?? null,
+    sinceTime: options.sinceTime === undefined ? TEN_TO_ELEVEN : options.sinceTime,
     outcome,
     readOnly: true,
   };
@@ -210,7 +210,7 @@ describe("calendar timeline: carry-over and traces (issue gh-1884)", () => {
       trace(taskId, "2026-10-15", CARRIED),
     ]);
     expect(items.filter(isTask)).toMatchObject([
-      { id: taskId, date: "2026-10-16", status: "notDone", allDay: true, carriedFrom: "2026-10-13" },
+      { id: taskId, date: "2026-10-16", status: "notDone", allDay: false, carriedFrom: "2026-10-13" },
     ]);
   });
 
@@ -329,7 +329,7 @@ describe("calendar timeline: carry-over and traces (issue gh-1884)", () => {
     expect((await w.entries("2026-10-20", "2026-10-20")).map((entry) => entry.id)).not.toContain(early);
   });
 
-  it("omits the days outside the range and returns firstDay in full, with sinceTime on the first day only", async () => {
+  it("omits the days outside the range and returns firstDay in full, with the time of the trail on every day", async () => {
     const w = world(await seededTenant());
     const taskId = await w.carriedTask("Pay rent");
 
@@ -410,7 +410,7 @@ describe("calendar timeline: carry-over and traces (issue gh-1884)", () => {
     ]);
   });
 
-  it("returns no trace for a task that will not be done, a trashed task or a task without since", async () => {
+  it("returns traces for a task that will not be done, none for a trashed task or a task without since", async () => {
     const w = world(await seededTenant());
     const wontDo = await w.carriedTask("Dropped");
     await w.update(wontDo, { status: "wontDo" });
@@ -422,8 +422,10 @@ describe("calendar timeline: carry-over and traces (issue gh-1884)", () => {
 
     const items = await w.entries("2026-10-13", "2026-10-17");
 
-    expect(new Set(items.filter(isTrace).map((entry) => entry.taskId)).size).toBe(1);
-    expect(items.filter(isTrace).map((entry) => entry.taskId)).not.toContain(wontDo);
+    expect(new Set(items.filter(isTrace).map((entry) => entry.taskId)).size).toBe(2);
+    const dropped = items.filter(isTrace).filter((entry) => entry.taskId === wontDo);
+    expect(dropped.length).toBeGreaterThan(0);
+    expect(dropped.every((entry) => entry.outcome.kind === "wontDoOn")).toBe(true);
     expect(items.filter(isTrace).map((entry) => entry.taskId)).not.toContain(trashed);
     expect(items.filter(isTrace).map((entry) => entry.taskId)).not.toContain(plain);
     expect(items.map((entry) => entry.id)).toContain(plain);
@@ -457,8 +459,8 @@ describe("calendar timeline: carry-over and traces (issue gh-1884)", () => {
       `trace:${taskId}:2026-10-13`,
       lateTask,
       allDayEvent,
-      `trace:${taskId}:2026-10-14`,
       allDayTask,
+      `trace:${taskId}:2026-10-14`,
     ]);
   });
 
@@ -556,8 +558,8 @@ describe("calendar timeline: carry-over and traces (issue gh-1884)", () => {
     expect(body.today).toBe("2026-10-16");
     expect(body.items.filter((entry) => entry.kind !== "sleep")).toMatchObject([
       { kind: "trace", taskId, day: "2026-10-13", firstDay: "2026-10-13", sinceTime: TEN_TO_ELEVEN },
-      { kind: "trace", taskId, day: "2026-10-14", firstDay: "2026-10-13", sinceTime: null },
-      { kind: "trace", taskId, day: "2026-10-15", firstDay: "2026-10-13", sinceTime: null },
+      { kind: "trace", taskId, day: "2026-10-14", firstDay: "2026-10-13", sinceTime: TEN_TO_ELEVEN },
+      { kind: "trace", taskId, day: "2026-10-15", firstDay: "2026-10-13", sinceTime: TEN_TO_ELEVEN },
       { kind: "task", id: taskId, carriedFrom: "2026-10-13" },
     ]);
   });

@@ -165,11 +165,25 @@ class HttpCalendarRepositoryTest {
         assertEquals("Meeting", trace.traceNote)
         assertEquals(ClockTime(15 * 60), trace.timeFrom)
         assertEquals("t1", trace.sourceTaskId)
+        assertEquals(false, trace.readOnly)
         val sleep = entries.single { it.kind == CalendarEntryKind.SLEEP }.sleep
         assertEquals(ClockTime(23 * 60), sleep?.bedTime)
         assertEquals(true, sleep?.alarm)
         assertEquals(true, sleep?.changed)
         assertEquals("2026-10-15T22:30:00+02:00", sleep?.prepReminderAt)
+    }
+
+    @Test fun `a trace of a task given up on a day carries that day`() = runTest {
+        val givenUp = TIMELINE.replace(
+            """"outcome":{"kind":"movedToEvent","id":"ev1","title":"Meeting"}""",
+            """"outcome":{"kind":"wontDoOn","date":"2026-10-14"}""",
+        )
+        val entries = repository { request ->
+            if (request.path() == "/api/calendar/timeline") json(givenUp) else reads(request)
+        }.loaded().timeline.entries
+        val trace = entries.single { it.kind == CalendarEntryKind.TRACE }
+        assertEquals(TraceOutcome.WONT_DO_ON, trace.trace)
+        assertEquals("2026-10-14", trace.traceNote)
     }
 
     @Test fun `a failing timeline calendars or badge fails the window`() = runTest {
@@ -217,6 +231,18 @@ class HttpCalendarRepositoryTest {
         assertEquals("15:00", properties["timeTo"]?.jsonPrimitive?.content)
         assertEquals(JsonNull, properties["endDate"])
         assertEquals(1, changes.revision.value)
+    }
+
+    @Test fun `skipping a task writes its status as wontDo with its version`() = runTest {
+        val repo = repository { reads(it) }
+        val task = repo.loaded().timeline.entries.single { it.id == "t1" && it.kind == CalendarEntryKind.TASK }
+
+        repo.skipTask(task)
+
+        val patch = requests.indices.last { requests[it].method == HttpMethod.Patch }
+        assertEquals("/api/items/t1", requests[patch].path())
+        assertEquals("wontDo", sent(patch)["properties"]?.jsonObject?.get("status")?.jsonPrimitive?.content)
+        assertEquals("13", sent(patch)["ifVersion"]?.jsonPrimitive?.content)
     }
 
     @Test fun `the version a timeline entry carries is what its next write sends`() = runTest {
