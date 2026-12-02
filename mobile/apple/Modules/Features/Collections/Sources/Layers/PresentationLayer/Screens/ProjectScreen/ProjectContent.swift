@@ -33,6 +33,15 @@ struct ProjectContent: View {
                 destination("project.tasks.all", symbol: "checkmark.circle", to: .tasks)
             }
             RelatedSection(related: state.related, send: send)
+            // A project of a system module (it carries `systemActive`) is deactivated in its settings, never deleted.
+            if field("systemActive")?.content ?? .empty == .empty {
+                Section {
+                    Button(role: .destructive) { send(.deletion(.request)) } label: {
+                        Text("item.delete", bundle: .module)
+                    }
+                    .accessibilityIdentifier(CollectionsIdentifiers.deleteButton)
+                }
+            }
         }
         .toolbar {
             PlainToolbarItem(placement: .primaryAction) {
