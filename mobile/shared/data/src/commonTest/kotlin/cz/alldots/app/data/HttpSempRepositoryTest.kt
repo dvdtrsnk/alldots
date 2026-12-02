@@ -186,7 +186,13 @@ class HttpSempRepositoryTest {
 
     @Test
     fun `a message to a new chat carries only the references the server takes`() = runTest {
-        val repository = repository { json("""{"threadId":"t9","messageId":"m1","assistantMessageId":"m2"}""") }
+        val repository = repository { request ->
+            if (request.url.encodedPath == "/api/items/i2") {
+                json("""{"id":"i2","databaseId":"d2"}""")
+            } else {
+                json("""{"threadId":"t9","messageId":"m1","assistantMessageId":"m2"}""")
+            }
+        }
 
         val receipt = repository.send(
             SempSendRequest(
@@ -203,17 +209,30 @@ class HttpSempRepositoryTest {
         )
 
         assertEquals("t9", (receipt as RepositoryResult.Content).value.threadId)
-        val request = requests.single()
+        assertEquals(listOf("/api/items/i2", "/api/semp/threads"), requests.map { it.url.encodedPath })
+        val request = requests.last()
         assertEquals(HttpMethod.Post, request.method)
-        assertEquals("/api/semp/threads", request.url.encodedPath)
-        val body = Json.parseToJsonElement(bodies.single()).jsonObject
+        val body = Json.parseToJsonElement(bodies.last()).jsonObject
         assertEquals("Move it", body.getValue("text").jsonPrimitive.content)
         val context = body.getValue("context").toString()
         assertEquals(
-            """[{"kind":"item","itemId":"i1","databaseId":"d1"},{"kind":"agentRun","agentRunId":"r1"}]""",
+            """[{"kind":"item","itemId":"i1","databaseId":"d1"},{"kind":"item","itemId":"i2","databaseId":"d2"},""" +
+                """{"kind":"agentRun","agentRunId":"r1"}]""",
             context,
         )
         assertTrue("subject" !in body)
+    }
+
+    @Test
+    fun `an item whose database cannot be read is not sent without it`() = runTest {
+        val repository = repository { request ->
+            if (request.url.encodedPath == "/api/items/i2") json("{}", HttpStatusCode.NotFound) else json("{}")
+        }
+
+        val receipt = repository.send(SempSendRequest(null, null, "Move it", listOf(SempRefInput(SempRefKind.ITEM, "i2", null))))
+
+        assertEquals(RepositoryResult.Failure(FailureKind.NOT_FOUND), receipt)
+        assertEquals(listOf("/api/items/i2"), requests.map { it.url.encodedPath })
     }
 
     @Test

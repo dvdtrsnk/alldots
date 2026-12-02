@@ -97,5 +97,5 @@ class SempSession {
 private fun SempTarget.toRef(): SempRefInput? = when (kind) {
     SempTargetKind.RUN -> runId?.let { SempRefInput(SempRefKind.AGENT_RUN, it, null) }
     SempTargetKind.MAIL -> mailThreadId?.let { SempRefInput(SempRefKind.MAIL_THREAD, it, null) }
-    else -> itemId?.let { id -> databaseId?.let { SempRefInput(SempRefKind.ITEM, id, it) } }
+    else -> itemId?.let { SempRefInput(SempRefKind.ITEM, it, databaseId) }
 }

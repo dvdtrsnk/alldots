@@ -2,6 +2,8 @@ package cz.alldots.app.presentation
 
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.SempRefInput
+import cz.alldots.app.domain.SempRefKind
 import cz.alldots.app.domain.SempThreadKind
 import cz.alldots.app.domain.SempThreadsPage
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -83,6 +85,18 @@ class SempBubbleViewModelTest : MainDispatcherTest() {
             assertEquals(listOf(sempRefItem()), session.refs())
             vm.close()
         }
+
+    @Test fun `a row that knows only its item id is staged with the database left to the send`() = runTest(dispatcher) {
+        val vm = bubble()
+        runCurrent()
+
+        vm.onAction(SempBubbleAction.Drop(target(SempTargetKind.TASK, databaseId = null)))
+        runCurrent()
+
+        assertEquals(SempBubbleToast.ADDED, vm.state.value.toast)
+        assertEquals(listOf(SempRefInput(SempRefKind.ITEM, "i1", null)), session.refs())
+        vm.close()
+    }
 
     @Test fun `the same object dropped again is not staged twice`() = runTest(dispatcher) {
         val vm = bubble()
