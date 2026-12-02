@@ -482,7 +482,8 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   `time`, `reopened`, `hosted`, `unhosted`). The old `{ from, to }` shape is a trail with nothing else
   (`tasks/taskTrail.ts`). No schema or seed change carries it.
 - The Tasks transform records a user's or agent's change of the time of a task on a chain (it has a `since`) as a
-  segment from its display day on, and its change of `date` and its reopening in the log. A write that names
+  segment from its `date` (the day it is planned for after the write) on, and its change of `date` and its reopening
+  in the log. A write that names
   `sinceTime` itself (`PUT /api/tasks/:id/day-time/:day`, the Tasks process) and system writes are left alone.
 - `PUT /api/tasks/:id/day-time/:day` sets the time of a day of the chain (`null` is all day) and of every later day;
   the task's own time follows when the task is open (not `done` or `wontDo`) and its display day is that day or later.
