@@ -155,6 +155,7 @@ final class SharedDetailsMappingTests: XCTestCase {
         XCTAssertTrue(Details.action(.dismissNotice) is SharedSDK.ItemDetailsActionDismissNotice)
         XCTAssertTrue(Details.action(.loadChoices) is SharedSDK.ItemDetailsActionLoadChoices)
         XCTAssertTrue(Details.action(.toggleDone) is SharedSDK.ItemDetailsActionToggleDone)
+        XCTAssertTrue(Details.action(.skip) is SharedSDK.ItemDetailsActionSkip)
         XCTAssertTrue(Details.action(.delete) is SharedSDK.ItemDetailsActionDelete)
     }
 
