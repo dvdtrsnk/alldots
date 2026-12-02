@@ -73,9 +73,9 @@ function put(taskId: string, eventId: string, tenant = home) {
 }
 
 /** Through the route that completes a task in one of its events. */
-function completeIn(taskId: string, eventId: string, tenant = home) {
+function completeIn(taskId: string, eventId: string, tenant = home, body: Record<string, unknown> = {}) {
   return runInTenant(tenant.id, () =>
-    createTaskCompleteInEventRouteHandler(pool)({ params: { id: taskId, eventId }, body: {}, identity }),
+    createTaskCompleteInEventRouteHandler(pool)({ params: { id: taskId, eventId }, body, identity }),
   );
 }
 
@@ -229,6 +229,24 @@ describe("GET /api/events/:id/tasks: the state of a hosted task (issue #1801)", 
         },
       });
       expect((await readTask(taskId))?.properties.status).toBe("done");
+      expect(await getEventTasks(eventId)).toEqual(answer.body);
+    });
+
+    it("gives a task up in the event with wontDo: the edge is kept and the row reads done, skipped", async () => {
+      const eventId = await event("Planning", { date: "2026-10-15", timeFrom: "08:00", timeTo: "09:00" });
+      const taskId = await task("Given up in the event");
+      await put(taskId, eventId);
+      setClock("2026-10-15T08:00:00.000Z");
+      const answer = await completeIn(taskId, eventId, home, { status: "wontDo" });
+      expect(answer).toEqual({
+        status: 200,
+        body: {
+          eventId,
+          tasks: [{ taskId, title: "Given up in the event", skipped: true, state: { kind: "done" } }],
+          counts: { open: 0, total: 1 },
+        },
+      });
+      expect((await readTask(taskId))?.properties.status).toBe("wontDo");
       expect(await getEventTasks(eventId)).toEqual(answer.body);
     });
 
