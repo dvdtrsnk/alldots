@@ -49,6 +49,8 @@ struct JournalAxisView: View {
             }
         }
         .overlay(alignment: .bottom) { JournalDivider() }
+        // The periods sit in cells of a fixed size, so their text may grow only as far as the cells hold it.
+        .dynamicTypeSize(...Self.largestText)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text("journal.axis.label", bundle: .module))
         .onChange(of: windowStart) { _, _ in returnIfOutside() }
@@ -166,6 +168,8 @@ private extension JournalAxisView {
 
     static var rowSpacing: CGFloat { 2 }
     static var dividerGap: CGFloat { 3 }
+    /// The largest text size whose periods still fit their cells.
+    static var largestText: DynamicTypeSize { .xxLarge }
     /// How close to the edge of the windows a scroll may rest before they move: a year, so that the periods around
     /// the one in the middle are always there.
     static var edgeDays: Double { 365 }
