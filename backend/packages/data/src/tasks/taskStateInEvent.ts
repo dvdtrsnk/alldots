@@ -77,7 +77,7 @@ export interface TaskStateInEventInput {
  * 5. The Event has ended (end at or before `now`; no `date` means no end): `missed`.
  * 6. Otherwise `open`.
  *
- * Steps 1-3 answer every `done` task, so from step 5 on the status is `notDone`, `wontDo` or `missed`.
+ * Steps 1-3 answer every `done` and `wontDo` task, so from step 5 on the status is `notDone` or `missed`.
  */
 export function taskStateInEvent({ task, event, hostEvents, now, timezone }: TaskStateInEventInput): EventTaskState {
   const done = task.status === "done" || task.status === "wontDo";
