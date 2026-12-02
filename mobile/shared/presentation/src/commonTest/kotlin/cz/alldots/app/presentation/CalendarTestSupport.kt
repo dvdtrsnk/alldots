@@ -127,7 +127,10 @@ class FakeCalendarRepository(val changes: CalendarChanges = CalendarChanges()) :
     var onWindow: suspend (CalendarDay, CalendarDay) -> RepositoryResult<CalendarWindow> =
         { _, _ -> RepositoryResult.Content(window(emptyList())) }
     var writeResult: RepositoryResult<Unit> = RepositoryResult.Content(Unit)
+    /** Answers taken one by one before [writeResult]. */
+    val writeResults = ArrayDeque<RepositoryResult<Unit>>()
     var lastSchedule: CalendarSchedule? = null
+    var lastRescheduled: CalendarEntry? = null
     var lastDraft: NewCalendarItem? = null
 
     override suspend fun window(from: CalendarDay, to: CalendarDay): RepositoryResult<CalendarWindow> {
@@ -139,6 +142,7 @@ class FakeCalendarRepository(val changes: CalendarChanges = CalendarChanges()) :
     override suspend fun reschedule(entry: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<Unit> {
         calls += "reschedule ${entry.id}"
         lastSchedule = schedule
+        lastRescheduled = entry
         return write()
     }
 
@@ -197,8 +201,9 @@ class FakeCalendarRepository(val changes: CalendarChanges = CalendarChanges()) :
     }
 
     private fun write(): RepositoryResult<Unit> {
-        if (writeResult is RepositoryResult.Content) changes.changed()
-        return writeResult
+        val answer = writeResults.removeFirstOrNull() ?: writeResult
+        if (answer is RepositoryResult.Content) changes.changed()
+        return answer
     }
 }
 

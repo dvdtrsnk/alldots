@@ -144,7 +144,12 @@ class CalendarViewModel internal constructor(
         when (mode) {
             CalendarClipboardMode.COPIED -> write { edit.duplicate(entry, schedule) }
             CalendarClipboardMode.CUT -> {
-                write { edit.reschedule(entry, schedule) }
+                // The item as the window shows it now: it may have changed since it was cut.
+                if (entryOf(entry.id) != null) {
+                    queued(entry.id, null) { current, _ -> edit.reschedule(current, schedule) }
+                } else {
+                    write { edit.reschedule(entry, schedule) }
+                }
                 copied = null
                 update { it.copy(clipboard = null) }
             }

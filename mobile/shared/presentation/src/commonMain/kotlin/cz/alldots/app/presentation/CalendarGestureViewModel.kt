@@ -141,7 +141,7 @@ abstract class CalendarGestureViewModel internal constructor(
     /**
      * Writes after every write queued before it and the reload that follows each. [itemId] and [hostId] are read again
      * when their turn comes, so the write names the version the earlier writes left. An item that is gone by then
-     * is left alone.
+     * is left alone. A refused write is made once more after the window is read again.
      */
     internal fun queued(
         itemId: String,
@@ -158,7 +158,24 @@ abstract class CalendarGestureViewModel internal constructor(
                     return@withLock
                 }
                 update { it.copy(busy = true, problem = false, problemFailure = null) }
-                when (val result = guarded { operation(entry, host) }) {
+                val first = guarded { operation(entry, host) }
+                // Refused, most often because the item changed elsewhere since the window was read: the window is read
+                // again and the change is made once more to the item as it is now.
+                val result = if (first is RepositoryResult.Failure && first.kind == FailureKind.REJECTED) {
+                    reload()
+                    state.first { !it.busy }
+                    val fresh = entryOf(itemId)
+                    val freshHost = hostId?.let { entryOf(it) }
+                    if (fresh == null || (hostId != null && freshHost == null)) {
+                        first
+                    } else {
+                        update { it.copy(busy = true) }
+                        guarded { operation(fresh, freshHost) }
+                    }
+                } else {
+                    first
+                }
+                when (result) {
                     is RepositoryResult.Content -> reload()
                     is RepositoryResult.Failure -> writeFailed(result.kind)
                     null -> writeFailed(null)

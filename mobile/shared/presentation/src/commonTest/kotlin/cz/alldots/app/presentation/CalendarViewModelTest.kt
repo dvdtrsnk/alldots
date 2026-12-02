@@ -544,6 +544,31 @@ class CalendarViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `a cut item changed elsewhere is pasted as the window shows it now`() = runTest(dispatcher) {
+        serve(MEETING)
+        val vm = loaded()
+        act(vm, CalendarAction.Edit.Cut("meeting"))
+        serve(MEETING.copy(version = "v-changed", place = "Jinde"))
+        act(vm, CalendarAction.Navigation.Refresh)
+        act(vm, CalendarAction.Edit.Paste("2026-10-17", 9 * 60, false))
+        assertEquals("v-changed", repository.lastRescheduled?.version)
+        vm.close()
+    }
+
+    @Test fun `a move refused for a stale version is made again on the item as the window reads it now`() =
+        runTest(dispatcher) {
+            serve(MEETING)
+            val vm = loaded()
+            act(vm, CalendarAction.Edit.Cut("meeting"))
+            serve(MEETING.copy(version = "v-changed"))
+            repository.writeResults += RepositoryResult.Failure(FailureKind.REJECTED)
+            act(vm, CalendarAction.Edit.Paste("2026-10-17", 9 * 60, false))
+            assertEquals(2, repository.calls.count { it == "reschedule meeting" })
+            assertEquals("v-changed", repository.lastRescheduled?.version)
+            assertNull(vm.state.value.problemFailure)
+            vm.close()
+        }
+
     @Test fun `copy and paste duplicate an item and the clipboard stays`() = runTest(dispatcher) {
         serve(MEETING)
         val vm = loaded()
