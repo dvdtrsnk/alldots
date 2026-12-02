@@ -95,6 +95,14 @@ class AuthenticatedApiOfflineTest {
         assertEquals(2, count("GET /api/overview"))
     }
 
+    @Test fun `a read kept on disk by an earlier process waits for the server after a write`() = runTest {
+        api(layer()).send(HttpMethod.Get, "/api/overview")
+        val api = api(layer())
+        api.send(HttpMethod.Patch, "/api/items/i1", body = "{}")
+        api.send(HttpMethod.Get, "/api/overview")
+        assertEquals(2, count("GET /api/overview"))
+    }
+
     @Test fun `a write refused for a stale version makes the kept reads stale`() = runTest {
         val api = api()
         api.send(HttpMethod.Get, "/api/items/i1")
