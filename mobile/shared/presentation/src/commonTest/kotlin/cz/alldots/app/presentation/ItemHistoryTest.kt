@@ -50,7 +50,7 @@ class ItemHistoryTest {
         assertEquals(ItemHistoryEntry(ItemHistoryKind.DONE, "2026-11-30"), done.last())
     }
 
-    @Test fun `the log is told in order, with the events by name`() {
+    @Test fun `the log is told in order with the events by name`() {
         val log = listOf(
             TrailLogEntry("time", day = "2026-11-29", from = null),
             TrailLogEntry("date", day = "2026-12-05", fromDay = "2026-12-01"),

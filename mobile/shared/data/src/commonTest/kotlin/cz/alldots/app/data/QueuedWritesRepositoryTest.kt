@@ -193,7 +193,7 @@ class QueuedWritesRepositoryTest {
         assertEquals(RepositoryResult.Content(Unit), calendar.setTaskDone(task("s1"), true))
     }
 
-    @Test fun `a task pulled out of events, closed in one or given a day time offline answers as done`() = runTest {
+    @Test fun `a task pulled out of events closed in one or given a day time offline answers as done`() = runTest {
         val api = api()
         api.offlineAfterReading()
         val calendar = HttpCalendarRepository(api, CalendarChanges())

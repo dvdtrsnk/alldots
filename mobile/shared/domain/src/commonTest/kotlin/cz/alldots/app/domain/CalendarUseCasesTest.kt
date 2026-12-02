@@ -226,7 +226,7 @@ class CalendarUseCasesTest {
         assertEquals(listOf("skip t", "done w false"), repository.calls)
     }
 
-    @Test fun `a trace changes only the time of its own day, and is neither deleted nor copied`() = runTest {
+    @Test fun `a trace changes only the time of its own day and is neither deleted nor copied`() = runTest {
         val repository = RecordingCalendarRepository()
         val edit = EditCalendarEntry(repository)
         val trace = entry(id = "trace:t:2026-10-16", kind = CalendarEntryKind.TRACE)
@@ -239,7 +239,7 @@ class CalendarUseCasesTest {
         assertEquals(listOf("trace trace:t:2026-10-16 09:00"), repository.calls)
     }
 
-    @Test fun `a task is skipped in an event and pulled out of its events, and only a task is`() = runTest {
+    @Test fun `a task is skipped in an event and pulled out of its events and only a task is`() = runTest {
         val repository = RecordingCalendarRepository()
         val edit = EditCalendarEntry(repository)
         val task = entry(id = "t", kind = CalendarEntryKind.TASK)
@@ -261,7 +261,7 @@ class CalendarUseCasesTest {
         assertEquals(listOf("host t ev"), repository.calls)
     }
 
-    @Test fun `an event's task checkbox completes, reopens done, locks done elsewhere, toggles one not listed`() =
+    @Test fun `an event's task checkbox completes reopens done locks done elsewhere toggles one not listed`() =
         runTest {
             val repository = RecordingCalendarRepository()
             val edit = EditCalendarEntry(repository)

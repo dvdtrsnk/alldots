@@ -54,7 +54,7 @@ class CalendarEventTaskAndNightTest : MainDispatcherTest() {
         runCurrent()
     }
 
-    @Test fun `a task ticked in an event is done there, unless done elsewhere, which locks it`() = runTest(dispatcher) {
+    @Test fun `a task ticked in an event is done there unless done elsewhere which locks it`() = runTest(dispatcher) {
         val missed = EventTaskEntry("missed", "Missed", EventTaskState.MISSED, null)
         val elsewhere = EventTaskEntry("elsewhere", "Elsewhere", EventTaskState.DONE_ELSEWHERE, "2026-10-16")
         val open = EventTaskEntry("open", "Open", EventTaskState.OPEN, null)
@@ -71,7 +71,7 @@ class CalendarEventTaskAndNightTest : MainDispatcherTest() {
         vm.close()
     }
 
-    @Test fun `a second quick tap in an event gives the task up there, and a quick tap on its own row skips it`() =
+    @Test fun `a second quick tap in an event gives the task up there and a quick tap on its own row skips it`() =
         runTest(dispatcher) {
             val open = EventTaskEntry("open", "Open", EventTaskState.OPEN, null)
             serve(MEETING.copy(tasks = listOf(open)), INVOICE)
