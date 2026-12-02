@@ -2,9 +2,9 @@ package cz.alldots.app.data
 
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.SempMessagesPage
 import cz.alldots.app.domain.SempRefInput
 import cz.alldots.app.domain.SempRefKind
-import cz.alldots.app.domain.SempMessagesPage
 import cz.alldots.app.domain.SempRepository
 import cz.alldots.app.domain.SempSendReceipt
 import cz.alldots.app.domain.SempSendRequest

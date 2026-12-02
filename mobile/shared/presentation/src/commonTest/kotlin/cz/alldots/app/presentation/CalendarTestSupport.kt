@@ -24,6 +24,10 @@ import cz.alldots.app.domain.NewCalendarItem
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SleepNightEntry
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
 
 val DAY_ZERO = CalendarDay(2026, 10, 16)
 
@@ -310,3 +314,19 @@ fun invitation(
 )
 
 val unavailable = RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+
+fun CalendarViewModel.item(id: String): CalendarItem = state.value.days.flatMap { it.items }.first { it.id == id }
+
+fun CalendarViewModel.day(date: String): CalendarDayState = state.value.days.first { it.date == date }
+
+fun TestScope.effectsOf(vm: CalendarViewModel): List<CalendarEffect> {
+    val received = mutableListOf<CalendarEffect>()
+    backgroundScope.launch { vm.effects.collect { received += it } }
+    return received
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+fun TestScope.act(vm: CalendarViewModel, action: CalendarAction) {
+    vm.onAction(action)
+    runCurrent()
+}

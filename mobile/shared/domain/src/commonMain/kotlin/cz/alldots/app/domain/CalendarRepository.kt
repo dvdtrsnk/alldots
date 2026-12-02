@@ -80,8 +80,25 @@ data class CalendarWindow(
     val pendingInvitations: Int
 )
 
+/** The writes that put a task into the events it is done in, finish or give it up there, and take it out again. */
+interface EventTaskRepository {
+    /** Puts a task into an event; the task is shown there until the event ends. Occurrences are stored first. */
+    suspend fun putTaskInEvent(task: CalendarEntry, event: CalendarEntry): RepositoryResult<Unit>
+
+    /** Marks [task] done in [event], one of the events it sits in, ended or not. */
+    suspend fun completeTaskInEvent(task: CalendarEntry, event: CalendarEntry): RepositoryResult<Unit>
+
+    /** Marks [task] as one the person will not do, in [event], one of the events it sits in. */
+    suspend fun skipTaskInEvent(task: CalendarEntry, event: CalendarEntry): RepositoryResult<Unit> =
+        RepositoryResult.Failure(FailureKind.REJECTED)
+
+    /** Takes [task] out of every event it sits in and gives it [schedule], in one write. */
+    suspend fun pullTaskOutOfEvents(task: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<Unit> =
+        RepositoryResult.Failure(FailureKind.REJECTED)
+}
+
 /** The calendar timeline and the writes that move, finish, copy and remove its events and tasks. */
-interface CalendarRepository {
+interface CalendarRepository : EventTaskRepository {
     /** Everything on the calendar from [from] to [to], both days included (at most 93 days). */
     suspend fun window(from: CalendarDay, to: CalendarDay): RepositoryResult<CalendarWindow>
 
@@ -97,23 +114,9 @@ interface CalendarRepository {
      */
     suspend fun skipTask(entry: CalendarEntry): RepositoryResult<Unit> = RepositoryResult.Failure(FailureKind.REJECTED)
 
-    /** Marks [task] as one the person will not do, in [event], one of the events it sits in. */
-    suspend fun skipTaskInEvent(task: CalendarEntry, event: CalendarEntry): RepositoryResult<Unit> =
-        RepositoryResult.Failure(FailureKind.REJECTED)
-
-    /** Takes [task] out of every event it sits in and gives it [schedule], in one write. */
-    suspend fun pullTaskOutOfEvents(task: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<Unit> =
-        RepositoryResult.Failure(FailureKind.REJECTED)
-
     /** Sets the time of the day [trace] stands for, and of every later day of the task's chain. */
     suspend fun setTraceDayTime(trace: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<Unit> =
         RepositoryResult.Failure(FailureKind.REJECTED)
-
-    /** Puts a task into an event; the task is shown there until the event ends. Occurrences are stored first. */
-    suspend fun putTaskInEvent(task: CalendarEntry, event: CalendarEntry): RepositoryResult<Unit>
-
-    /** Marks [task] done in [event], one of the events it sits in, ended or not. */
-    suspend fun completeTaskInEvent(task: CalendarEntry, event: CalendarEntry): RepositoryResult<Unit>
 
     /** Copies an event or a task to [schedule]; answers the id of the copy. */
     suspend fun duplicate(entry: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<String>

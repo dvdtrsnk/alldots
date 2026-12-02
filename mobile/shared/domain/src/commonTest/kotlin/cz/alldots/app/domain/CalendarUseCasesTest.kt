@@ -261,7 +261,7 @@ class CalendarUseCasesTest {
         assertEquals(listOf("host t ev"), repository.calls)
     }
 
-    @Test fun `a task's checkbox in an event completes it there, opens one done there, leaves one done elsewhere locked and toggles one not listed`() =
+    @Test fun `an event's task checkbox completes, reopens done, locks done elsewhere, toggles one not listed`() =
         runTest {
             val repository = RecordingCalendarRepository()
             val edit = EditCalendarEntry(repository)

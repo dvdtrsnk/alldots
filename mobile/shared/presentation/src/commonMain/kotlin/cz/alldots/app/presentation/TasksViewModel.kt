@@ -62,12 +62,7 @@ class TasksViewModel internal constructor(
     /** Writes shown on the rows that have not been answered yet. */
     private var pendingWrites = 0
 
-    /**
-     * What each answered write left, by task id, with the version it was written against. A list read right after a
-     * write can still answer the task as it was before (the device answers at once and reads again behind); such a
-     * row keeps what the write left until a read names another version.
-     */
-    private val written = mutableMapOf<String, Pair<String, WorkItem>>()
+    private val written = WrittenTasks()
 
     init {
         load(silent = false)
@@ -83,7 +78,7 @@ class TasksViewModel internal constructor(
             }
             TasksAction.ToggleHideDone, is TasksAction.SetProject, is TasksAction.SetFlaggedOnly,
             TasksAction.ClearFilters,
-            -> reshape(action)
+            -> update { shaped(it.after(action)) }
             TasksAction.Retry -> load(silent = false)
             TasksAction.Refresh -> load(silent = true)
             is TasksAction.ToggleDone -> toggleDone(action.taskId)
@@ -93,10 +88,6 @@ class TasksViewModel internal constructor(
             is TasksAction.OpenDetails -> emit(TasksEffect.OpenDetails(action.taskId))
             TasksAction.DismissNotice -> update { it.copy(notice = null) }
         }
-    }
-
-    private fun reshape(action: TasksAction) {
-        update { shaped(it.after(action)) }
     }
 
     private fun shaped(next: TasksState): TasksState = next.shaped(loaded, catalog, today())
@@ -123,7 +114,7 @@ class TasksViewModel internal constructor(
                     }
                 }
                 is RepositoryResult.Content -> {
-                    loaded = result.value.map(::notOlderThanWritten)
+                    loaded = result.value.map(written::notOlderThan)
                     update { shaped(it.copy(phase = TasksPhase.CONTENT, failure = null)) }
                 }
             }
@@ -132,15 +123,16 @@ class TasksViewModel internal constructor(
 
     private suspend fun fetch(tab: TasksTab): RepositoryResult<List<WorkItem>> {
         val known = catalog.projects.isNotEmpty()
-        val prepared = if (known) RepositoryResult.Content(catalog) else loadCatalog()
+        val prepared = if (known) {
+            RepositoryResult.Content(catalog)
+        } else {
+            dependencies.catalog.projects().map { projects -> TasksCatalog(projects) }
+        }
         return prepared.then { ready ->
             catalog = ready
             dependencies.tasks.tasks(tab.scope())
         }
     }
-
-    private suspend fun loadCatalog(): RepositoryResult<TasksCatalog> =
-        dependencies.catalog.projects().map { projects -> TasksCatalog(projects) }
 
     private fun skip(taskId: String) {
         val task = loaded.firstOrNull { it.id == taskId } ?: return
@@ -182,9 +174,9 @@ class TasksViewModel internal constructor(
                 // The next queued write reads the version this one left, so it is taken before the lock is released;
                 // while later writes wait, the row keeps what they show.
                 if (written is RepositoryResult.Content) {
-                    this@TasksViewModel.written[task.id] = current.version to written.value
-                    val latest = loaded.firstOrNull { it.id == task.id }
-                    replace(if (pendingWrites > 0 && latest != null) latest.copy(version = written.value.version) else written.value)
+                    this@TasksViewModel.written.record(task.id, current.version, written.value)
+                    val latest = loaded.firstOrNull { it.id == task.id }?.takeIf { pendingWrites > 0 }
+                    replace(latest?.copy(version = written.value.version) ?: written.value)
                 }
                 written
             }
@@ -198,13 +190,6 @@ class TasksViewModel internal constructor(
                 is RepositoryResult.Content -> if (reload) load(silent = true)
             }
         }
-    }
-
-    private fun notOlderThanWritten(read: WorkItem): WorkItem {
-        val (before, after) = written[read.id] ?: return read
-        if (read.version == before) return after
-        written.remove(read.id)
-        return read
     }
 
     private fun add(title: String) {
@@ -237,4 +222,29 @@ private fun TasksTab.scope(): TaskScope = when (this) {
     TasksTab.TODAY -> TaskScope.TODAY
     TasksTab.PLANNED -> TaskScope.PLANNED
     TasksTab.ALL -> TaskScope.ALL
+}
+
+/**
+ * What each answered write left, by task id, with the version it was written against. A list read right after a
+ * write can still answer the task as it was before (the device answers at once and reads again behind); such a row
+ * keeps what the write left until a read names another version.
+ */
+private class WrittenTasks {
+    private val byId = mutableMapOf<String, Pair<String, WorkItem>>()
+
+    fun record(taskId: String, writtenAgainst: String, after: WorkItem) {
+        byId[taskId] = writtenAgainst to after
+    }
+
+    fun notOlderThan(read: WorkItem): WorkItem {
+        val entry = byId[read.id]
+        return when {
+            entry == null -> read
+            read.version == entry.first -> entry.second
+            else -> {
+                byId.remove(read.id)
+                read
+            }
+        }
+    }
 }

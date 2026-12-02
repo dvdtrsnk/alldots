@@ -47,6 +47,11 @@ abstract class CalendarGestureViewModel internal constructor(
         entryOf(itemId)?.let { emit(CalendarEffect.OpenDetails(itemId, it.kind.toItemKind(), it.date.toString())) }
     }
 
+    /** Lets go of the held item and closes its menu. */
+    internal fun deselect() {
+        update { it.copy(selectedItemId = null) }
+    }
+
     internal fun select(itemId: String) {
         if (entryOf(itemId)?.isEditable == true) update { it.copy(selectedItemId = itemId) }
     }
@@ -54,7 +59,7 @@ abstract class CalendarGestureViewModel internal constructor(
     internal fun dragMove(action: CalendarAction.Gesture.DragMove) {
         val entry = entryOf(action.itemId)
         val day = CalendarDay.parse(action.day)
-        if (entry == null || day == null || !canDrag(entry)) return
+        if (entry == null || day == null || !entry.isEditable) return
         val host = action.overEventId?.let { entryOf(it) }?.takeIf { entry.canBePutInto(it) }
         val schedule = when {
             host != null -> entry.schedule
@@ -66,7 +71,7 @@ abstract class CalendarGestureViewModel internal constructor(
 
     internal fun dragResize(action: CalendarAction.Gesture.DragResize) {
         val entry = entryOf(action.itemId)
-        if (entry == null || !canDrag(entry)) return
+        if (entry == null || !entry.isEditable) return
         val schedule = when (action.edge) {
             CalendarEdge.START -> ScheduleEditing.resizeStart(entry.schedule, action.rawMinutes)
             CalendarEdge.END -> ScheduleEditing.resizeEnd(entry.schedule, action.rawMinutes)
@@ -93,49 +98,6 @@ abstract class CalendarGestureViewModel internal constructor(
         queued(itemId, hostId) { entry, host ->
             if (host != null) edit.putTaskInEvent(entry, host) else edit.reschedule(entry, schedule)
         }
-    }
-
-    /** The checkbox of a task, on its own row or in the event [inEventId]; in an event no longer shown, nothing. */
-    internal fun toggleDone(itemId: String, inEventId: String?) {
-        if (entryOf(itemId) == null) return
-        if (inEventId != null && entryOf(inEventId) == null) return
-        queued(itemId, inEventId) { entry, event ->
-            if (event == null) edit.toggleDone(entry) else edit.toggleDoneInEvent(entry, event)
-        }
-    }
-
-    /**
-     * The task will not be done, on its own row or in the event [inEventId]. It is the second tap of a quick pair: it
-     * is queued behind the first, so it reads the task as the first left it.
-     */
-    internal fun skipTask(itemId: String, inEventId: String?) {
-        if (entryOf(itemId) == null) return
-        if (inEventId != null && entryOf(inEventId) == null) return
-        queued(itemId, inEventId) { entry, event ->
-            if (event == null) edit.skip(entry) else edit.skipInEvent(entry, event)
-        }
-    }
-
-    /** A task's row dragged onto another event: it leaves the events it sat in and sits in that one. */
-    internal fun moveToEvent(itemId: String, eventId: String) {
-        val entry = entryOf(itemId)
-        if (entry == null || !canDrag(entry) || entry.kind != CalendarEntryKind.TASK || entryOf(eventId) == null) return
-        update { it.copy(selectedItemId = null) }
-        queued(itemId, eventId) { current, event -> if (event == null) RepositoryResult.Content(Unit) else edit.moveToEvent(current, event) }
-    }
-
-    /** A task dragged out of its events: it sits in none of them afterwards and is planned where it was dropped. */
-    internal fun pullFromEvent(action: CalendarAction.Gesture.PullFromEvent) {
-        val entry = entryOf(action.itemId)
-        val day = CalendarDay.parse(action.day)
-        if (entry == null || day == null || !canDrag(entry) || entry.kind != CalendarEntryKind.TASK) return
-        val schedule = if (action.overAllDayRow) {
-            ScheduleEditing.toAllDay(entry.schedule, day)
-        } else {
-            ScheduleEditing.moveTo(entry.kind, entry.schedule, day, action.rawStart)
-        }
-        update { it.copy(selectedItemId = null) }
-        queued(entry.id, null) { current, _ -> edit.pullOutOfEvents(current, schedule) }
     }
 
     /**
@@ -202,8 +164,6 @@ abstract class CalendarGestureViewModel internal constructor(
         }
     }
 
-    private fun canDrag(entry: CalendarEntry): Boolean = entry.isEditable
-
     private fun preview(entry: CalendarEntry, schedule: CalendarSchedule, intoEventId: String?) {
         dragSchedule = schedule
         dragTarget = entry.id to intoEventId
@@ -230,7 +190,8 @@ abstract class CalendarGestureViewModel internal constructor(
 }
 
 /** A trace of a past day moves like the task it stands for. */
-private fun CalendarEntryKind.forMoving(): CalendarEntryKind = if (this == CalendarEntryKind.TRACE) CalendarEntryKind.TASK else this
+private fun CalendarEntryKind.forMoving(): CalendarEntryKind =
+    if (this == CalendarEntryKind.TRACE) CalendarEntryKind.TASK else this
 
 /** Whether this task may be dropped into [event]: another event, stored or a series occurrence. */
 private fun CalendarEntry.canBePutInto(event: CalendarEntry): Boolean =

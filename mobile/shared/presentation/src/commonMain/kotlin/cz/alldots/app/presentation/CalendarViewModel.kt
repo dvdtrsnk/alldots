@@ -71,9 +71,7 @@ class CalendarViewModel internal constructor(
     private fun gesture(action: CalendarAction.Gesture) {
         when (action) {
             is CalendarAction.Gesture.Tap -> tap(action.itemId)
-            CalendarAction.Gesture.TapBackground -> if (state.value.drag == null) {
-                update { it.copy(selectedItemId = null) }
-            }
+            CalendarAction.Gesture.TapBackground -> tapBackground()
             is CalendarAction.Gesture.Select -> select(action.itemId)
             is CalendarAction.Gesture.ToggleDone -> toggleDone(action.itemId, action.inEventId)
             is CalendarAction.Gesture.SkipTask -> skipTask(action.itemId, action.inEventId)
@@ -86,6 +84,11 @@ class CalendarViewModel internal constructor(
             is CalendarAction.Gesture.EndDrag -> endDrag(action.commit)
             is CalendarAction.Gesture.MoveToDay -> moveToDay(action.itemId, action.day)
         }
+    }
+
+    /** A tap beside every item lets go of the held one, unless it is being dragged. */
+    private fun tapBackground() {
+        if (state.value.drag == null) deselect()
     }
 
     private fun editing(action: CalendarAction.Edit) {

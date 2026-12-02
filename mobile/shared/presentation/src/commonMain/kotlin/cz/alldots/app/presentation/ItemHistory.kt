@@ -1,6 +1,9 @@
 package cz.alldots.app.presentation
 
 import cz.alldots.app.core.TaskStatus
+import cz.alldots.app.domain.CalendarDay
+import cz.alldots.app.domain.TaskTrail
+import cz.alldots.app.domain.TrailLogEntry
 import cz.alldots.app.domain.WorkItem
 
 /** What a line of a task's history says; native code turns it into words. */
@@ -25,31 +28,29 @@ data class ItemHistoryEntry(
  */
 internal fun WorkItem.history(): List<ItemHistoryEntry> {
     val trail = trail ?: return emptyList()
-    val lines = mutableListOf<ItemHistoryEntry>()
-    val since = trail.since
-    val displayDay = when {
-        trail.completedOn != null && (status == TaskStatus.DONE || status == TaskStatus.WONT_DO) -> trail.completedOn
-        else -> effectiveDate ?: schedule.date
-    }
-    if (since != null) {
-        lines += ItemHistoryEntry(ItemHistoryKind.PLANNED, since, time = timeOf(trail.firstFrom, trail.firstTo))
-        val lastMissed = displayDay?.let { previousDay(it) }
-        if (lastMissed != null && lastMissed >= since) {
-            lines += ItemHistoryEntry(ItemHistoryKind.NOT_DONE, since, otherDay = lastMissed)
-        }
-    }
-    lines += trail.log.mapNotNull { it.toLine() }
-    if (trail.completedOn != null) {
-        when (status) {
-            TaskStatus.DONE -> lines += ItemHistoryEntry(ItemHistoryKind.DONE, trail.completedOn)
-            TaskStatus.WONT_DO -> lines += ItemHistoryEntry(ItemHistoryKind.WONT_DO, trail.completedOn)
-            else -> Unit
-        }
-    }
-    return lines
+    val closed = status == TaskStatus.DONE || status == TaskStatus.WONT_DO
+    val displayDay = trail.completedOn?.takeIf { closed } ?: effectiveDate ?: schedule.date
+    return trail.plannedLines(displayDay) + trail.log.mapNotNull { it.toLine() } + listOfNotNull(endLine(trail))
 }
 
-private fun cz.alldots.app.domain.TrailLogEntry.toLine(): ItemHistoryEntry? = when (kind) {
+/** The day and time first planned for, and the run of days not done from then to the day before [displayDay]. */
+private fun TaskTrail.plannedLines(displayDay: String?): List<ItemHistoryEntry> {
+    val since = since ?: return emptyList()
+    val planned = ItemHistoryEntry(ItemHistoryKind.PLANNED, since, time = timeOf(firstFrom, firstTo))
+    val lastMissed = displayDay?.let { previousDay(it) }?.takeIf { it >= since }
+    return listOfNotNull(planned, lastMissed?.let { ItemHistoryEntry(ItemHistoryKind.NOT_DONE, since, otherDay = it) })
+}
+
+private fun WorkItem.endLine(trail: TaskTrail): ItemHistoryEntry? {
+    val completedOn = trail.completedOn ?: return null
+    return when (status) {
+        TaskStatus.DONE -> ItemHistoryEntry(ItemHistoryKind.DONE, completedOn)
+        TaskStatus.WONT_DO -> ItemHistoryEntry(ItemHistoryKind.WONT_DO, completedOn)
+        else -> null
+    }
+}
+
+private fun TrailLogEntry.toLine(): ItemHistoryEntry? = when (kind) {
     "date" -> ItemHistoryEntry(ItemHistoryKind.DATE_CHANGED, day, otherDay = fromDay)
     "time" -> ItemHistoryEntry(ItemHistoryKind.TIME_CHANGED, day, time = timeOf(from, to))
     "reopened" -> ItemHistoryEntry(ItemHistoryKind.REOPENED, day)
@@ -66,4 +67,4 @@ private fun timeOf(from: String?, to: String?): String? = when {
 
 /** The day before [day] (`YYYY-MM-DD`), `null` for text that is no day. */
 private fun previousDay(day: String): String? =
-    cz.alldots.app.domain.CalendarDay.parse(day)?.let { cz.alldots.app.domain.CalendarDay.ofEpochDay(it.epochDay - 1).toString() }
+    CalendarDay.parse(day)?.let { CalendarDay.ofEpochDay(it.epochDay - 1).toString() }

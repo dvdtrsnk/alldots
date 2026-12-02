@@ -117,15 +117,19 @@ class EditCalendarEntry(private val repository: CalendarRepository) {
     }
 
     suspend fun duplicate(entry: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<String> =
-        if (entry.isEditable && entry.kind != CalendarEntryKind.TRACE) repository.duplicate(entry, schedule) else RepositoryResult.Failure(FailureKind.REJECTED)
+        if (entry.isEditable && entry.kind != CalendarEntryKind.TRACE) {
+            repository.duplicate(entry, schedule)
+        } else {
+            RepositoryResult.Failure(FailureKind.REJECTED)
+        }
 
     suspend fun delete(entry: CalendarEntry): RepositoryResult<Unit> =
         if (entry.isEditable && entry.kind != CalendarEntryKind.TRACE) repository.delete(entry) else refused(false)
-
-    /** A move to a place the entry already is changes nothing and is not an error. */
-    private fun refused(editable: Boolean): RepositoryResult<Unit> =
-        if (editable) RepositoryResult.Content(Unit) else RepositoryResult.Failure(FailureKind.REJECTED)
 }
+
+/** A move to a place the entry already is changes nothing and is not an error. */
+private fun refused(editable: Boolean): RepositoryResult<Unit> =
+    if (editable) RepositoryResult.Content(Unit) else RepositoryResult.Failure(FailureKind.REJECTED)
 
 /** What creating a new item came to: the item, or a form the checks refused before the server was asked. */
 sealed interface NewCalendarItemOutcome {

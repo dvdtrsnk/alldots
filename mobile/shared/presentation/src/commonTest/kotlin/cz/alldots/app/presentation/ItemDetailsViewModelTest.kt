@@ -315,7 +315,8 @@ class ItemDetailsViewModelTest : MainDispatcherTest() {
             val server = fake.onLoad
             fake.onLoad = { kind, id ->
                 when (val read = server(kind, id)) {
-                    is RepositoryResult.Content -> RepositoryResult.Content(read.value.copy(title = "Z webu", version = "v7"))
+                    is RepositoryResult.Content ->
+                        RepositoryResult.Content(read.value.copy(title = "Z webu", version = "v7"))
                     is RepositoryResult.Failure -> read
                 }
             }

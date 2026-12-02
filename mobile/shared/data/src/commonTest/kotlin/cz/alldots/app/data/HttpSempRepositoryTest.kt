@@ -229,7 +229,9 @@ class HttpSempRepositoryTest {
             if (request.url.encodedPath == "/api/items/i2") json("{}", HttpStatusCode.NotFound) else json("{}")
         }
 
-        val receipt = repository.send(SempSendRequest(null, null, "Move it", listOf(SempRefInput(SempRefKind.ITEM, "i2", null))))
+        val request = SempSendRequest(null, null, "Move it", listOf(SempRefInput(SempRefKind.ITEM, "i2", null)))
+
+        val receipt = repository.send(request)
 
         assertEquals(RepositoryResult.Failure(FailureKind.NOT_FOUND), receipt)
         assertEquals(listOf("/api/items/i2"), requests.map { it.url.encodedPath })
