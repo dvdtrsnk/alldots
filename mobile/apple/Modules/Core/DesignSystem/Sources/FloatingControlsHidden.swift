@@ -17,4 +17,10 @@ extension View {
     public func hidesFloatingControls() -> some View {
         preference(key: FloatingControlsHiddenKey.self, value: true)
     }
+
+    /// Room under the last row of a scrolling sheet, so that its last controls can scroll clear of the Semp bubble,
+    /// which floats over the bottom corner of every sheet.
+    public func clearsFloatingControls() -> some View {
+        contentMargins(.bottom, 88, for: .scrollContent)
+    }
 }
