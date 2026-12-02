@@ -58,7 +58,7 @@ public struct TaskMarkButton<Mark: View>: View {
             .onTapGesture(perform: tapped)
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isButton)
-            .accessibilityAction { onToggle() }
+            .accessibilityAction { if enabled { onToggle() } }
             .disabled(!enabled)
     }
 }
@@ -67,6 +67,7 @@ public struct TaskMarkButton<Mark: View>: View {
 private extension TaskMarkButton {
 
     func tapped() {
+        guard enabled else { return }
         let now = Date()
         switch TaskMarkTapRule.tap(previous: lastTap, now: now) {
         case .toggle:
