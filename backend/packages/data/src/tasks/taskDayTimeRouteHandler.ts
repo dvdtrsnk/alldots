@@ -8,7 +8,8 @@ import type { CustomRouteResult, RouteBody, RouteParams, RouteUser } from "../cu
 import { withTransaction } from "../db/pool.js";
 import { NotFoundError, ValidationError } from "../errors.js";
 import { TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
-import { normalizeWallClockTime } from "../timezone.js";
+import { getSystemTimezone } from "../systemSettings.js";
+import { assertValidTimezone, normalizeWallClockTime } from "../timezone.js";
 import { taskDisplayDay } from "./taskDisplayDay.js";
 import { appendLog, readTrail, timeForDay, withSegment } from "./taskTrail.js";
 import { writeTrail } from "./taskTrailWrites.js";
@@ -30,8 +31,9 @@ export interface TaskDayTimeBody {
 /**
  * `PUT /api/tasks/:id/day-time/:day`: the time of a task on a day of its chain, `null` for all day. From that day on
  * every later day has the time (the last choice wins), the days before keep theirs. The task's own time follows
- * when its display day is that day or later. Locks the task and writes the trail and the time in one transaction.
- * A task without a chain (no `since`) or a day before its first day is refused.
+ * when it is open and its display day is that day or later. Locks the task and writes the trail and the time in one
+ * transaction. A task without a chain (no `since`), a day before its first day or a day after today (in the tenant's
+ * zone) is refused.
  */
 export function createTaskDayTimeRouteHandler(pool: Pool) {
   return async (ctx: RouteParams & RouteBody & RouteUser): Promise<CustomRouteResult<TaskDayTimeBody>> => {
@@ -57,7 +59,10 @@ export function createTaskDayTimeRouteHandler(pool: Pool) {
       const task = tasks ? await itemsStore.lockItemById(client, tasks.id, id.data.toLowerCase()) : null;
       if (!tasks || !task || task.deletedAt) throw new NotFoundError(`Task ${id.data} not found`);
       const since = task.properties.since;
-      if (typeof since !== "string" || since === "" || day < since) {
+      const zone = await getSystemTimezone(client);
+      assertValidTimezone(zone);
+      const today = DateTime.now().setZone(zone).toFormat("yyyy-MM-dd");
+      if (typeof since !== "string" || since === "" || day < since || day > today) {
         throw new ValidationError("The day is not on the chain of the task", { field: "day" });
       }
       const trail = appendLog(withSegment(readTrail(task.properties.sinceTime), day, timeFrom, timeTo), {

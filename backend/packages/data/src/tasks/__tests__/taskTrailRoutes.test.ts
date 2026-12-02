@@ -109,6 +109,26 @@ describe("the trail of a task on a chain of days", () => {
     expect(trail.log.at(-1)).toMatchObject({ kind: "time", day: "2026-11-29" });
   });
 
+  it("logs the day a task lands on when a write gives it a day before today, and nothing when it stays on today", async () => {
+    const { id } = await task({ date: "2026-11-28", timeFrom: "18:00" });
+    const stayed = await patch(id, { date: "2026-11-30" });
+    expect(stayed.date).toBe("2026-12-01");
+    expect(readTrail(stayed.sinceTime).log.filter((entry) => entry.kind === "date")).toEqual([]);
+    const moved = await patch(id, { date: "2026-12-03" });
+    expect(readTrail(moved.sinceTime).log.at(-1)).toMatchObject({
+      kind: "date",
+      fromDay: "2026-12-01",
+      day: "2026-12-03",
+    });
+    const back = await patch(id, { date: "2026-11-29" });
+    expect(back.date).toBe("2026-12-01");
+    expect(readTrail(back.sinceTime).log.at(-1)).toMatchObject({
+      kind: "date",
+      fromDay: "2026-12-03",
+      day: "2026-12-01",
+    });
+  });
+
   it("records the time a user gives today as the time from today on, leaving the days before", async () => {
     const { id } = await task({ date: "2026-11-28", timeFrom: "18:00" });
     const after = await patch(id, { timeFrom: "20:00", timeTo: "21:00" });
@@ -117,9 +137,12 @@ describe("the trail of a task on a chain of days", () => {
     expect(timeForDay(trail, "2026-12-01")).toEqual({ from: "20:00", to: "21:00" });
   });
 
-  it("refuses a day before the chain starts, a task without a chain and a bad time", async () => {
+  it("refuses a day before the chain starts, a day after today, a task without a chain and a bad time", async () => {
     const { id } = await task({ date: "2026-11-28", timeFrom: "18:00" });
+    const trailBefore = (await stored(id)).sinceTime;
     await expect(setDayTime(id, "2026-11-27", { timeFrom: null })).rejects.toMatchObject({ code: "validation_failed" });
+    await expect(setDayTime(id, "2026-12-02", { timeFrom: null })).rejects.toMatchObject({ code: "validation_failed" });
+    expect((await stored(id)).sinceTime).toEqual(trailBefore);
     const plain = await task({ date: "2026-12-05" });
     await expect(setDayTime(plain.id, "2026-12-05", { timeFrom: null })).rejects.toMatchObject({
       code: "validation_failed",

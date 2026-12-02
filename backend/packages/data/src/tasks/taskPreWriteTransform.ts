@@ -250,14 +250,16 @@ function withTrail(
   if (typeof day === "string" && day !== "" && (from !== oldFrom || to !== oldTo)) {
     trail = appendLog(withSegment(trail, day, from, to), { at, kind: "time", day, from, to });
   }
+  // The day the task lands on: a day before today given by the write lands on today.
+  const landed = Object.hasOwn(output, "date") ? output.date : patch.date;
   if (
     Object.hasOwn(patch, "date") &&
-    typeof patch.date === "string" &&
+    typeof landed === "string" &&
     typeof old.date === "string" &&
     old.date !== "" &&
-    patch.date !== old.date
+    landed !== old.date
   ) {
-    trail = appendLog(trail, { at, kind: "date", fromDay: old.date, day: patch.date });
+    trail = appendLog(trail, { at, kind: "date", fromDay: old.date, day: landed });
   }
   if (state.leavingClosed) trail = appendLog(trail, { at, kind: "reopened", day: state.today });
   if (JSON.stringify(trail) === before) return output;
