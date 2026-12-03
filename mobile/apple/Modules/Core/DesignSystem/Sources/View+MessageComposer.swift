@@ -8,8 +8,9 @@ public struct MessageDraft: Equatable, Identifiable, Sendable {
 
     public var id: String { (recipient ?? "") + "\n" + body }
 
-    /// Whether this device can send text messages: an iPhone (or an iPad) with Messages; never a Mac or the
-    /// simulator, which have no message composer. Offer `messageComposer(draft:)` only when this is `true`.
+    /// Whether this device can send text messages: an iPhone (or an iPad) with Messages; never a Mac, which has
+    /// no message composer, nor the simulator, which cannot send. Offer `messageComposer(draft:)` only when this
+    /// is `true`.
     public static var canSend: Bool {
         #if os(iOS)
             MessageComposer.canSendText

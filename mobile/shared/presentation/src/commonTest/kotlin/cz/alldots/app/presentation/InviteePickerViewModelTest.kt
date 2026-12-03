@@ -73,7 +73,7 @@ class InviteePickerViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
-    @Test fun `a typed phone number finds who has it, and one nobody has offers a message`() = runTest(dispatcher) {
+    @Test fun `a typed phone number finds who has it and one nobody has offers a message`() = runTest(dispatcher) {
         serving(EVA, KAREL)
         val vm = picker()
         vm.onAction(InviteePickerAction.Search("601123456"))
