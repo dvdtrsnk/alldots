@@ -6,6 +6,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { createUser } from "../auth/usersStore.js";
 import { createEventInCalendar } from "../calendar/defaultCalendarCreateHook.js";
+import { ensureEventPage } from "../calendar/eventPages.js";
 import {
   CalendarSyncReauthorizationRequiredError,
   CalendarSyncProviderError,
@@ -641,5 +642,94 @@ describe("the per-field merge", () => {
   ])("%s", (_case, local, remote, merged, overwritten) => {
     const result = mergeEventFields({ ...base }, { ...base, ...local }, { ...base, ...remote });
     expect(result).toEqual({ fields: { ...base, ...merged }, overwritten });
+  });
+});
+
+describe("the page of an occurrence of a synced series", () => {
+  /** A Friday series from 27 November 2026, 8:00-8:30 in Prague. */
+  const WEEKLY: RemoteEvent = remoteEvent("weekly", {
+    fields: remoteFields({
+      name: "Weekly",
+      date: "2026-11-27",
+      timeFrom: "08:00",
+      timeTo: "08:30",
+      timeZone: "Europe/Prague",
+      recurrenceRule: "FREQ=WEEKLY;BYDAY=FR",
+    }),
+  });
+
+  async function seriesAndPage(fake: FakeCalendarProvider): Promise<{ accountId: string; pageId: string }> {
+    fake.putEvent("family", WEEKLY);
+    const accountId = await syncedAccount(fake);
+    const series = await eventOf("weekly");
+    const userId = randomUUID();
+    const { eventId } = await inTenant((client) =>
+      ensureEventPage(client, `${series}@2026-12-04`, { writer: USER, actingUserId: userId }),
+    );
+    return { accountId, pageId: eventId };
+  }
+
+  it("is sent nowhere while it equals its series", async () => {
+    const fake = provider();
+    const { pageId } = await seriesAndPage(fake);
+
+    expect(await properties(pageId)).toMatchObject({
+      name: "Weekly",
+      date: "2026-12-04",
+      recurrenceId: "2026-12-04T08:00",
+    });
+    expect(await pushState(pageId)).toBeNull();
+    expect(await pushJobs(pageId)).toBe(0);
+  });
+
+  it("is sent as an override once its time changes", async () => {
+    const fake = provider();
+    const { pageId } = await seriesAndPage(fake);
+
+    await patchEvent(pageId, { timeFrom: "09:00", timeTo: "09:30" });
+
+    expect(await pushState(pageId)).toMatchObject({ operation: "create", status: "pending" });
+    expect(await pushJobs(pageId)).toBe(1);
+  });
+
+  it("cancelled before it was sent is sent as an exception date of its series", async () => {
+    const fake = provider();
+    const { pageId } = await seriesAndPage(fake);
+    const { eventsDatabaseId } = await ids();
+
+    await inTenant((client) =>
+      itemDeleteWithClient(client, eventsDatabaseId, pageId, {
+        writer: USER,
+        queueAffinity: createActionQueueAffinity(),
+      }),
+    );
+    await runPush(pageId, fake);
+
+    expect(fake.event("family", "weekly").fields.exceptionDates).toContain("2026-12-04T08:00");
+  });
+
+  it("becomes the provider's override of that day, instead of a second Event of it", async () => {
+    const fake = provider();
+    const { accountId, pageId } = await seriesAndPage(fake);
+    fake.putEvent(
+      "family",
+      remoteEvent("weekly-2026-12-04", {
+        seriesRemoteId: "weekly",
+        fields: remoteFields({
+          name: "Weekly (moved)",
+          date: "2026-12-04",
+          timeFrom: "10:00",
+          timeTo: "10:30",
+          timeZone: "Europe/Prague",
+          recurrenceId: "2026-12-04T08:00",
+        }),
+      }),
+    );
+
+    expect((await runPass(accountId, fake))?.kind).toBe("applied");
+
+    expect(await eventOf("weekly-2026-12-04")).toBe(pageId);
+    expect(await properties(pageId)).toMatchObject({ name: "Weekly (moved)", timeFrom: "10:00", date: "2026-12-04" });
+    expect(await liveEventsNamed("Weekly (moved)")).toEqual([pageId]);
   });
 });

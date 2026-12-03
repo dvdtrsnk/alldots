@@ -136,6 +136,12 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   creates at most one item per occurrence. `POST /api/events/series/:seriesId/occurrences/:date` is idempotent (201
   then 200).
 - Cancelling an occurrence is trashing its item; readers treat a trashed occurrence item as cancelled.
+- An occurrence item without a remote state follows its series (`calendar/eventOccurrenceFollow.ts`): when a series
+  write changes `name`, `type`, `place`, `url`, `description`, `alertMinutes`, `travelMinutes`, `timeFrom`, `timeTo`
+  or the series' length, every such live occurrence item whose value was the series' old one takes the new one, in
+  the series write's transaction and as its writer; a field the occurrence changed itself keeps its value, and its day
+  never moves. An update or trash of an occurrence item locks its series' row first (an update and a delete pre-lock
+  hook), the order the follow takes.
 - A synced series may carry a raw `recurrenceRule` (RRULE text) and its `exceptionDates` instead of `recurrence`.
   It is expanded by `expandRecurringSeries` (`calendar/recurrenceExpansion.ts`, shared with subscribed events) in
   the series' zone, without the starts `exceptionDates` names; a rule outside the supported subset, or a zone that
@@ -179,6 +185,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   - sleep nights: id `sleep:<night>`, `readOnly: false` (edited through the sleep module, never `/api/items`);
   - subscribed events: stored rows of `subscribedEvents`, `readOnly: true`, told apart by `databaseId`.
 - A stored Event of a read-only account calendar is `readOnly: true`; one of a writable account calendar is not.
+- A companion Event (one with `subscribedEventKey`, see *Event pages*) is never a timeline entry: the subscribed
+  event it is the page of is.
 - `attachTaskInEventState` (`calendar/timelineTaskInEvent.ts`) runs once after the sources, batched, at the context's
   single instant `at`, using `taskStateInEvent` via `readEventsTasks` — the same function as the Event tasks route.
   The Tasks source places a task on `taskDisplayDay` and omits tasks still hidden in an Event or completed in one.
@@ -199,6 +207,26 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   `COUNT`, `UNTIL`, `BYDAY`, `BYMONTHDAY`, `BYMONTH`; anything else is shown once and counted as `unsupportedRules`.
 - Days are computed in the series' zone and converted to tenant wall clock; at most 100 entries per series and 20,000
   rule periods per iteration. Occurrence ids are `<row id>@<date>`.
+
+### Event pages
+
+- The page of a calendar event is the Events item its notes (the item's blocks), recordings (transcripts linked to
+  it) and hosted tasks belong to. `POST /api/events/pages/:ref` (`calendar/eventPages.ts`,
+  `calendar/eventPageRouteHandler.ts`) answers `{ eventId }` for the id a timeline event entry carries, 201 when it
+  made the page and 200 when it existed: a stored Event is its own page; a virtual occurrence `<seriesId>@<day>` gets
+  its occurrence item (`materializeEventOccurrence`); a subscribed event row, or its occurrence `<rowId>@<day>`, gets a
+  companion Event. A trashed Event, a cancelled occurrence, a trashed subscription calendar and anything that is no
+  event of the tenant are `404`.
+- A companion Event carries the system property `subscribedEventKey` (owner process `calendar`), the JSON text
+  `[subscription calendar id, feed UID, occurrence day or null]`: the day of an occurrence of a feed series, or the
+  original day an override row replaces. It is found by that key under
+  `pg_advisory_xact_lock(hashtextextended('eventPage:<tenant>:<key>', 0))`, so a feed event that is renamed, moved, or dropped and listed
+  again keeps its page. It copies the feed event's title, place, day and times (an occurrence's on its own day); the
+  feed import refreshes them in its transaction after it creates or changes a row (`refreshCompanionEvents`): a series
+  row the companions of its occurrences that no override replaces, an override row the one of the day it replaces.
+  A companion is never sent to a provider and never shown on the timeline.
+- The mobile event page asks for its page once, then reads and writes everything on the page's id
+  (`MeetingViewModel`); the details sheet keeps the calendar's id.
 
 ### Internet account calendar sync
 
@@ -310,7 +338,10 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   remote state deleted; an Event whose `base_snapshot` (fields, series, organizer, attendees, and the iCalendar UID,
   `SEQUENCE` and the account's own answer where the provider reports them) equals the fetched one writes nothing, and
   only its remote state when its href or etag changed; otherwise the fields the provider changed since the snapshot
-  are written and other fields keep local edits. Overrides follow their series (`seriesId`, `recurrenceId`). Each
+  are written and other fields keep local edits. Overrides follow their series (`seriesId`, `recurrenceId`). A new
+  override of an occurrence that already has a live item here without a remote state (an event page made before the
+  provider had one) takes over that item: the provider's fields are written onto it and its remote state stored, or,
+  while its push is pending, only its remote state, for the push to merge against. Each
   Event runs in a savepoint: a `ValidationError` from an Event rule skips that Event. Event writes pass
   `allowedSystemKeys` for the provider fields and `seriesId` and no `systemOwnerProcess`; calendar writes pass
   `systemOwnerProcess: "calendar"`. An Event whose push is pending (read under its row lock, after the calendar's
@@ -326,7 +357,10 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   of a writable tracked account calendar, records the desired state in `calendar_event_push_state` (`operation`
   `create` | `update` | `delete` | `move`, a `desired_revision` every change raises, `status` `pending` | `sent` |
   `conflict` | `failed`, `attempts`, `last_error_code`) in the write's transaction and queues `calendarEventPush` (key
-  `calendar-event-push:<event>`, replaced). One job runs per Event at a time: its first transaction takes the push's
+  `calendar-event-push:<event>`, replaced). A companion Event is never recorded. An occurrence item the provider never
+  had (no remote state, no push state) is recorded as a `create` only once a provider field differs from what its live
+  series gives that day, so an event page sends nothing; its trash is still recorded as a `delete`, sent as an
+  exception date of the series. One job runs per Event at a time: its first transaction takes the push's
   lease (`lease_id`, `lease_until`: the adapter deadline plus 8 min; an expired one is taken over), and a job that
   finds it held is queued again for the lease's end; the holder ends the lease when it settles and queues a change
   recorded meanwhile at once. The job decides from the Event, its remote state and its calendar, with

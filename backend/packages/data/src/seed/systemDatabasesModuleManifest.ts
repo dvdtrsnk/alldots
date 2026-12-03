@@ -75,6 +75,7 @@ export {
 } from "../calendar/eventParticipantsRouteHandlers.js";
 export { createDuplicateCalendarItemRouteHandler } from "../calendar/duplicateCalendarItemRouteHandler.js";
 export { createMaterializeEventOccurrenceRouteHandler } from "../calendar/eventOccurrenceRouteHandlers.js";
+export { createEnsureEventPageRouteHandler } from "../calendar/eventPageRouteHandler.js";
 export { createRemindersFeedRouteHandler } from "../calendar/remindersFeedRouteHandler.js";
 
 type QuickFilters = NonNullable<ModuleDatabaseDescriptor["quickFilters"]>;
@@ -611,6 +612,15 @@ export const manifest: ModuleManifest = {
       handlerExport: "createMaterializeEventOccurrenceRouteHandler",
       // The existence check, the copy of the series Event and its edges commit together under the occurrence's
       // advisory lock.
+      justification: "transactional-semantics",
+    },
+    {
+      name: "ensureEventPage",
+      method: "POST",
+      path: "/api/events/pages/:ref",
+      handlerExport: "createEnsureEventPageRouteHandler",
+      // The lookup of an event's page and its create commit together under the occurrence's or the subscribed
+      // event's advisory lock.
       justification: "transactional-semantics",
     },
     {

@@ -5,6 +5,7 @@ import cz.alldots.app.core.AudioRecorder
 import cz.alldots.app.core.CapturedAudio
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.RecordingsRepository
+import cz.alldots.app.domain.RepositoryResult
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
@@ -17,14 +18,16 @@ internal const val RECORDER_LEVEL_COUNT = 40
 
 /**
  * Makes a recording: asks for the microphone, runs the take (start, pause, resume, stop), and sends the file to the
- * server, to [eventId] when one is named. A file that failed to upload stays on the device until it is retried or
- * thrown away. Leaving the screen with the microphone open ends the take and drops it; the screen keeps people from
- * leaving while [RecorderState.busy].
+ * server, to the page of the calendar event [eventId] when one is named: the event [pageOf] names for it, asked before
+ * the first upload, which makes the page when the event had none yet. A file that failed to upload (or whose page
+ * could not be had) stays on the device until it is retried or thrown away. Leaving the screen with the microphone
+ * open ends the take and drops it; the screen keeps people from leaving while [RecorderState.busy].
  */
 class RecorderViewModel internal constructor(
     private val eventId: String?,
     private val recorder: AudioRecorder,
     private val recordings: RecordingsRepository,
+    private val pageOf: suspend (eventId: String) -> RepositoryResult<String>,
 ) : ScreenViewModel<RecorderState, RecorderAction, RecorderEffect>(RecorderState()) {
     private val take = RecorderTake(recorder, viewModelScope, { isClosed }) { seconds, level ->
         update { it.copy(elapsedSeconds = seconds, levels = (it.levels + level).takeLast(RECORDER_LEVEL_COUNT)) }
@@ -32,6 +35,7 @@ class RecorderViewModel internal constructor(
     private var uploadJob: Job? = null
     private var kept: CapturedAudio? = null
     private var asking = false
+    private var pageId: String? = null
 
     override fun onAction(action: RecorderAction) {
         if (isClosed) return
@@ -110,7 +114,7 @@ class RecorderViewModel internal constructor(
         update { RecorderState(RecorderPhase.UPLOADING, audio.durationSeconds) }
         uploadJob?.cancel()
         uploadJob = viewModelScope.launch {
-            val result = answer { recordings.upload(audio, eventId) }
+            val result = answer { send(audio) }
             ensureActive()
             when (result) {
                 is Answer.Done -> {
@@ -121,6 +125,15 @@ class RecorderViewModel internal constructor(
                 }
                 is Answer.Rejected -> fail(RecorderProblem.UPLOAD_FAILED, result.kind)
             }
+        }
+    }
+
+    private suspend fun send(audio: CapturedAudio): RepositoryResult<Unit> {
+        val known = pageId
+        val page = if (eventId == null || known != null) RepositoryResult.Content(known) else pageOf(eventId)
+        return when (page) {
+            is RepositoryResult.Content -> recordings.upload(audio, page.value).also { pageId = page.value }
+            is RepositoryResult.Failure -> page
         }
     }
 

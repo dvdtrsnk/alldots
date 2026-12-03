@@ -62,14 +62,27 @@ private fun recording(status: RecordingStatus = RecordingStatus.DONE) =
         "Client meeting", null,
     )
 
+/** Each event is its own page, unless [pages] scripts the answers. */
 private class ScriptedMeeting(
     tasks: List<ScriptedStep<List<MeetingTask>>> = listOf({ RepositoryResult.Content(TASKS) }),
     var write: ScriptedStep<Unit> = { RepositoryResult.Content(Unit) },
+    pages: List<ScriptedStep<String>>? = null,
 ) : MeetingRepository {
     val taskCalls = CallScript(tasks)
+    val pageCalls = pages?.let { CallScript(it) }
+    val pageRefs = mutableListOf<String>()
+    val taskReads = mutableListOf<String>()
     val writes = mutableListOf<String>()
 
-    override suspend fun tasks(eventId: String) = taskCalls.next()
+    override suspend fun page(ref: String): RepositoryResult<String> {
+        pageRefs += ref
+        return pageCalls?.next() ?: RepositoryResult.Content(ref)
+    }
+
+    override suspend fun tasks(eventId: String): RepositoryResult<List<MeetingTask>> {
+        taskReads += eventId
+        return taskCalls.next()
+    }
 
     override suspend fun suggestions(eventId: String): RepositoryResult<List<MeetingSuggestion>> =
         RepositoryResult.Content(SUGGESTIONS)
@@ -136,6 +149,7 @@ class MeetingViewModelTest : MainDispatcherTest() {
 
     private fun setup(
         meeting: ScriptedMeeting = ScriptedMeeting(),
+        ref: String = "ev-1",
         events: List<ScriptedStep<WorkItem>> = listOf({ RepositoryResult.Content(EVENT) }),
         recordings: List<ScriptedStep<List<RecordingEntry>>> =
             listOf({ RepositoryResult.Content(listOf(recording())) }),
@@ -145,7 +159,7 @@ class MeetingViewModelTest : MainDispatcherTest() {
         val tasks = SuggestionTasks()
         val vm =
             MeetingViewModel(
-                "ev-1", ScriptedEvents(eventCalls), meeting, ScriptedEventRecordings(recordingCalls), tasks,
+                ref, ScriptedEvents(eventCalls), meeting, ScriptedEventRecordings(recordingCalls), tasks,
             )
         return Setup(meeting, eventCalls, recordingCalls, tasks, vm)
     }
@@ -367,6 +381,76 @@ class MeetingViewModelTest : MainDispatcherTest() {
             ),
             received,
         )
+        s.vm.close()
+    }
+
+    @Test fun `an occurrence's page is read and takes tasks and notes as the page's event`() = runTest(dispatcher) {
+        val s = setup(
+            meeting = ScriptedMeeting(pages = listOf({ RepositoryResult.Content("occ-1") })),
+            ref = "series-1@2026-10-16",
+        )
+        runCurrent()
+        val received = mutableListOf<MeetingEffect>()
+        val collector = launch { s.vm.effects.collect { received += it } }
+        s.vm.onAction(MeetingAction.AddTask("Book room"))
+        runCurrent()
+        s.vm.onAction(MeetingAction.OpenNotes)
+        s.vm.onAction(MeetingAction.OpenDetails)
+        runCurrent()
+        collector.cancel()
+        assertEquals(listOf("series-1@2026-10-16"), s.meeting.pageRefs)
+        assertEquals(listOf("occ-1", "occ-1"), s.meeting.taskReads)
+        assertEquals(listOf("add:occ-1:Book room"), s.meeting.writes)
+        assertEquals(
+            listOf(MeetingEffect.ShowNotes("occ-1"), MeetingEffect.ShowDetails("series-1@2026-10-16")),
+            received,
+        )
+        s.vm.close()
+    }
+
+    @Test fun `notes are not opened before the page is known`() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val s = setup(
+            meeting = ScriptedMeeting(pages = listOf(answersLate(gate, RepositoryResult.Content("occ-1")))),
+            ref = "series-1@2026-10-16",
+        )
+        runCurrent()
+        val received = mutableListOf<MeetingEffect>()
+        val collector = launch { s.vm.effects.collect { received += it } }
+        s.vm.onAction(MeetingAction.OpenNotes)
+        runCurrent()
+        assertEquals(emptyList(), received)
+        gate.complete(Unit)
+        runCurrent()
+        s.vm.onAction(MeetingAction.OpenNotes)
+        runCurrent()
+        collector.cancel()
+        assertEquals(listOf<MeetingEffect>(MeetingEffect.ShowNotes("occ-1")), received)
+        s.vm.close()
+    }
+
+    @Test fun `a page the server cannot give is an error and retry asks for it again`() = runTest(dispatcher) {
+        val s = setup(
+            meeting = ScriptedMeeting(
+                pages = listOf(
+                    { RepositoryResult.Failure(FailureKind.NOT_FOUND) },
+                    { RepositoryResult.Content("occ-1") },
+                ),
+            ),
+            ref = "series-1@2026-10-16",
+        )
+        runCurrent()
+        assertEquals(MeetingState(MeetingPhase.ERROR, FailureKind.NOT_FOUND), s.vm.state.value)
+        assertEquals(emptyList(), s.meeting.taskReads)
+        s.vm.onAction(MeetingAction.OpenNotes)
+        s.vm.onAction(MeetingAction.Retry)
+        runCurrent()
+        assertEquals(MeetingPhase.CONTENT, s.vm.state.value.phase)
+        assertEquals(listOf("occ-1"), s.meeting.taskReads)
+        s.vm.onAction(MeetingAction.Refresh)
+        runCurrent()
+        assertEquals(2, s.meeting.pageRefs.size)
+        assertEquals(listOf("occ-1", "occ-1"), s.meeting.taskReads)
         s.vm.close()
     }
 

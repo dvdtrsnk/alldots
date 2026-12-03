@@ -30,8 +30,9 @@ class RecordingsViewModelFactory(
     /** One new ViewModel per call; the caller owns it (see [ScreenViewModel]). */
     fun recordingsViewModel(): RecordingsViewModel = RecordingsViewModel(recordings, changes)
 
-    /** The recorder; its recording belongs to [eventId] when one is named. */
-    fun recorderViewModel(eventId: String?): RecorderViewModel = RecorderViewModel(eventId, recorder, recordings)
+    /** The recorder; its recording belongs to the page of the calendar event [eventId] when one is named. */
+    fun recorderViewModel(eventId: String?): RecorderViewModel =
+        RecorderViewModel(eventId, recorder, recordings, meetings::page)
 
     fun transcriptViewModel(transcriptId: String): TranscriptViewModel =
         TranscriptViewModel(transcriptId, transcripts, player)

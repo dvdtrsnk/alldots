@@ -1,5 +1,6 @@
 // Identity of a recurring Event's occurrence: the two properties a materialized occurrence carries, and the
-// synthetic id `<seriesId>@<YYYY-MM-DD>` of a still-virtual one.
+// synthetic id `<seriesId>@<YYYY-MM-DD>` of a still-virtual one. Also the identity a companion Event carries of the
+// subscribed event it is the page of.
 import { z } from "zod";
 import { isCalendarDate } from "./eventValidationHook.js";
 
@@ -7,6 +8,12 @@ export const EVENT_SERIES_ID_PROPERTY_KEY = "seriesId";
 
 /** The day the series rule assigns to an occurrence item. */
 export const EVENT_OCCURRENCE_DATE_PROPERTY_KEY = "occurrenceDate";
+
+/**
+ * On a companion Event: `[subscribed calendar id, feed UID, occurrence day or null]` as JSON text. Written only by
+ * `eventPages.ts`, at the companion's create.
+ */
+export const SUBSCRIBED_EVENT_KEY_PROPERTY_KEY = "subscribedEventKey";
 
 const seriesIdSchema = z.uuid();
 

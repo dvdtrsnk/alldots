@@ -57,6 +57,8 @@ private class RecordingItems(private val loaded: RepositoryResult<WorkItem>) : I
 class HttpMeetingRepositoryTest {
     private fun recorder(items: String = "") = Recorder { request ->
         when (request.url.encodedPath) {
+            "/api/events/pages/s1@2026-10-14" -> json("""{"eventId":"o1"}""", HttpStatusCode.Created)
+            "/api/events/pages/gone" -> json("""{"error":{"code":"not_found"}}""", HttpStatusCode.NotFound)
             "/api/events/e1/tasks" -> json(MEETING_TASKS)
             "/api/events/e1/transcript-action-items" -> json(items.ifEmpty { "[]" })
             "/api/databases" -> json("""{"databases":[{"id":"$MEETING_TASKS_DB","key":"tasks","name":"Tasks"}]}""")
@@ -70,6 +72,21 @@ class HttpMeetingRepositoryTest {
         items: ItemRepository = RecordingItems(RepositoryResult.Content(aTask())),
     ) =
         HttpMeetingRepository(recorder.api, ItemsApi(recorder.api), ItemWrites(recorder.api), items)
+
+    @Test
+    fun `the page of a calendar event is the event the server names for it`() = runTest {
+        val recorder = recorder()
+
+        val page = repository(recorder).page("s1@2026-10-14")
+
+        assertEquals(RepositoryResult.Content("o1"), page)
+        assertEquals(HttpMethod.Post, recorder.requests.single().method)
+    }
+
+    @Test
+    fun `an event without a page is not found`() = runTest {
+        assertEquals(RepositoryResult.Failure(FailureKind.NOT_FOUND), repository(recorder()).page("gone"))
+    }
 
     @Test
     fun `the tasks of an event carry how each stands in it`() = runTest {

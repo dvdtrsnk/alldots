@@ -163,6 +163,7 @@
   "property.events.recurrenceRule.name": "Recurrence rule",
   "property.events.exceptionDates.name": "Exception dates",
   "property.events.recurrenceId.name": "Recurrence ID",
+  "property.events.subscribedEventKey.name": "Subscribed event key",
   "property.events.project.name": "Project",
   "property.events.people.name": "People",
   "property.events.transcript.name": "Transcript",

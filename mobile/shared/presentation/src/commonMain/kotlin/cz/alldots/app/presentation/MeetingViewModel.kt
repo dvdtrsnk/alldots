@@ -32,7 +32,9 @@ private class MeetingData(
 )
 
 /**
- * The page of the event [eventId]. A change is a request and the page is read again after it, so what is shown is
+ * The page of the event the calendar names [eventId]. Its first read asks the server for the event the page is
+ * (`MeetingRepository.page`), and every read, task and note after it uses that event, which stays the same when the
+ * calendar event moves or changes. A change is a request and the page is read again after it, so what is shown is
  * what the server holds. While a recording of the event is being processed the page reads again on its own. A newer
  * read supersedes the one before it.
  */
@@ -46,6 +48,9 @@ class MeetingViewModel internal constructor(
 ) : ScreenViewModel<MeetingState, MeetingAction, MeetingEffect>(MeetingState()) {
     private var loadJob: Job? = null
     private var pollJob: Job? = null
+
+    /** The event that is the page, once the server named it. */
+    private var pageId: String? = null
 
     init {
         reloadOnChanges(changes) { onAction(MeetingAction.Refresh) }
@@ -62,7 +67,7 @@ class MeetingViewModel internal constructor(
             is MeetingAction.AddSuggestion -> addSuggestion(action)
             is MeetingAction.OpenTask -> emit(MeetingEffect.ShowTask(action.taskId))
             is MeetingAction.OpenRecording -> emit(MeetingEffect.ShowRecording(action.recordingId))
-            MeetingAction.OpenNotes -> emit(MeetingEffect.ShowNotes(eventId))
+            MeetingAction.OpenNotes -> pageId?.let { emit(MeetingEffect.ShowNotes(it)) }
             MeetingAction.OpenDetails -> emit(MeetingEffect.ShowDetails(eventId))
             MeetingAction.DismissFailure -> update { it.copy(writeFailure = null) }
         }
@@ -79,8 +84,9 @@ class MeetingViewModel internal constructor(
     }
 
     private fun addTask(title: String) {
-        if (title.isEmpty()) return
-        change { meetings.addTask(eventId, title) }
+        val page = pageId
+        if (title.isEmpty() || page == null) return
+        change { meetings.addTask(page, title) }
     }
 
     private fun addSuggestion(action: MeetingAction.AddSuggestion) {
@@ -118,13 +124,25 @@ class MeetingViewModel internal constructor(
         }
     }
 
-    /** The event, its tasks, the suggestions and the recordings, asked together; the first failure is the answer. */
-    private suspend fun load(): RepositoryResult<MeetingData> = coroutineScope {
-        val event = async { details.load(ItemKind.EVENT, eventId) }
-        val tasks = async { meetings.tasks(eventId) }
-        val suggestions = async { meetings.suggestions(eventId) }
-        val recorded = async { recordings.list(eventId) }
-        combine(event.await(), tasks.await(), suggestions.await(), recorded.await())
+    /**
+     * The page's event, its tasks, the suggestions and the recordings, asked together once the page is known; the
+     * first failure is the answer.
+     */
+    private suspend fun load(): RepositoryResult<MeetingData> {
+        val page = when (val known = pageId) {
+            null -> when (val asked = meetings.page(eventId)) {
+                is RepositoryResult.Content -> asked.value.also { pageId = it }
+                is RepositoryResult.Failure -> return asked
+            }
+            else -> known
+        }
+        return coroutineScope {
+            val event = async { details.load(ItemKind.EVENT, page) }
+            val tasks = async { meetings.tasks(page) }
+            val suggestions = async { meetings.suggestions(page) }
+            val recorded = async { recordings.list(page) }
+            combine(event.await(), tasks.await(), suggestions.await(), recorded.await())
+        }
     }
 
     /** Runs a change, then reads the page again; one that fails leaves the page as it was and says why. */

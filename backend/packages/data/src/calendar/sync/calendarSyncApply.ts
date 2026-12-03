@@ -798,6 +798,10 @@ async function applyEvent(
           ? { kind: "updated", eventItemId: existing.eventItemId, news }
           : { kind: "unchanged", eventItemId: existing.eventItemId, restated: true };
       }
+      if (seriesItemId !== null) {
+        const adopted = await adoptLocalOccurrence(client, { ids, seriesItemId, event, remoteState, options, notify });
+        if (adopted !== null) return adopted;
+      }
       const created = await createEventInCalendar(
         client,
         { properties: createProperties(event.fields, seriesItemId) },
@@ -812,6 +816,62 @@ async function applyEvent(
     logger.warn({ ...log, field: refusedField(error) }, "Calendar sync skipped an Event an Event rule refused");
     return { kind: "skipped" };
   }
+}
+
+/**
+ * A provider override of an occurrence that has an item here the provider never had (made for the occurrence's page
+ * and sent nowhere while it equals its series) becomes that item's, instead of a second item of the same day: the
+ * provider's fields are written onto it and its remote state stored. An item whose push is pending keeps its fields
+ * for the push, which merges the provider's in against the stored snapshot. `null` when there is no such item.
+ */
+async function adoptLocalOccurrence(
+  client: PoolClient,
+  input: {
+    ids: CalendarSyncIds;
+    seriesItemId: string;
+    event: RemoteEvent;
+    remoteState: Omit<Parameters<typeof upsertEventRemoteState>[1], "eventItemId">;
+    options: Parameters<typeof updateItemWithClient>[2];
+    notify: boolean;
+  },
+): Promise<EventOutcome | null> {
+  const { ids, seriesItemId, event, remoteState, options, notify } = input;
+  const recurrenceId = event.fields.recurrenceId;
+  if (typeof recurrenceId !== "string") return null;
+  const { rows } = await client.query<{ id: string }>(
+    `SELECT i.id FROM items i
+      WHERE i.database_id = $1 AND i.deleted_at IS NULL AND i.properties->>'${EVENT_SERIES_ID_PROPERTY_KEY}' = $2
+        AND (i.properties->>'occurrenceDate' = $3 OR left(i.properties->>'recurrenceId', 10) = $3)
+        AND NOT EXISTS (SELECT 1 FROM event_remote_state s WHERE s.event_item_id = i.id)
+      ORDER BY i.id
+      LIMIT 1`,
+    [ids.eventsDatabaseId, seriesItemId, recurrenceId.slice(0, 10)],
+  );
+  const local = rows[0];
+  if (local === undefined) return null;
+  if (await hasPendingPush(client, ids, local.id)) {
+    await upsertEventRemoteState(client, { ...remoteState, eventItemId: local.id });
+    return { kind: "pendingPush", eventItemId: local.id };
+  }
+  const before = await getItemById(client, ids.eventsDatabaseId, local.id);
+  if (before === null) return null;
+  const patch = providerChanges(event.fields, before.properties, true);
+  const news =
+    notify &&
+    NOTIFIED_EVENT_FIELD_KEYS.some(
+      (key) => Object.hasOwn(patch, key) && !isDeepStrictEqual(before.properties[key] ?? null, patch[key]),
+    );
+  if (Object.keys(patch).length > 0) {
+    await updateItemWithClient(
+      client,
+      { databaseId: ids.eventsDatabaseId, itemId: local.id, propertiesPatch: patch },
+      options,
+    );
+  }
+  await upsertEventRemoteState(client, { ...remoteState, eventItemId: local.id });
+  return Object.keys(patch).length > 0
+    ? { kind: "updated", eventItemId: local.id, news }
+    : { kind: "unchanged", eventItemId: local.id, restated: true };
 }
 
 /**

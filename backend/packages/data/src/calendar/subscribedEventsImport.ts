@@ -18,6 +18,7 @@ import type { CalendarFeedInput } from "./calendarSubscriptionSweep.js";
 import type { PropertyRow } from "../types.js";
 import { CALENDAR_MODULE_ID } from "./calendarModuleId.js";
 import { logger } from "./logger.js";
+import { refreshCompanionEvents } from "./eventPages.js";
 import { ruleText } from "./icalRecurrenceRuleText.js";
 import { parseRecurrenceRule } from "./recurrenceExpansion.js";
 
@@ -387,6 +388,8 @@ export async function importSubscribedEvents(
         { relationPropertyId: calendarProperty.id, callerItemId: created.id, targetItemId: calendar.id },
         { ownerProcess: CALENDAR_MODULE_ID },
       );
+      // An event the feed dropped and lists again finds the page it had.
+      await refreshCompanionEvents(client, created, calendar.id);
       result.created += 1;
       continue;
     }
@@ -398,11 +401,12 @@ export async function importSubscribedEvents(
       result.unchanged += 1;
       continue;
     }
-    await updateItemWithClient(
+    const updated = await updateItemWithClient(
       client,
       { databaseId: subscribedEvents.id, itemId: row.id, propertiesPatch: patch },
       options,
     );
+    await refreshCompanionEvents(client, updated, calendar.id);
     result.updated += 1;
   }
 

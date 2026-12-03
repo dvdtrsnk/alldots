@@ -95,10 +95,18 @@ class RecorderViewModelTest : MainDispatcherTest() {
         recorder: LoggedRecorder,
         vararg uploads: ScriptedStep<Unit>,
         eventId: String? = "event-1",
+        pages: List<ScriptedStep<String>>? = null,
     ): Pair<RecorderViewModel, UploadingRecordings> {
         val repository = UploadingRecordings(uploads.toList().ifEmpty { listOf(ok) })
-        return RecorderViewModel(eventId, recorder, repository) to repository
+        val pageCalls = pages?.let { CallScript(it) }
+        val pageOf: suspend (String) -> RepositoryResult<String> = { ref ->
+            pageRefs += ref
+            pageCalls?.next() ?: RepositoryResult.Content(ref)
+        }
+        return RecorderViewModel(eventId, recorder, repository, pageOf) to repository
     }
+
+    private val pageRefs = mutableListOf<String>()
 
     private suspend fun TestScope.effectsAfter(vm: RecorderViewModel, block: suspend () -> Unit): List<RecorderEffect> {
         val received = mutableListOf<RecorderEffect>()
@@ -333,6 +341,50 @@ class RecorderViewModelTest : MainDispatcherTest() {
         vm.close()
         runCurrent()
         assertEquals(listOf("permission", "start", "stop"), recorder.log)
+    }
+
+    @Test fun `a recording of a calendar event goes to the page the server names and asks for it once`() =
+        runTest(dispatcher) {
+            val recorder = LoggedRecorder()
+            val (vm, repository) = viewModel(
+                recorder,
+                ok,
+                ok,
+                eventId = "series-1@2026-10-16",
+                pages = listOf({ RepositoryResult.Content("occ-1") }),
+            )
+            vm.onAction(RecorderAction.Import("/a.m4a"))
+            runCurrent()
+            vm.onAction(RecorderAction.Import("/b.m4a"))
+            runCurrent()
+            assertEquals(listOf("series-1@2026-10-16"), pageRefs)
+            assertEquals(listOf<Pair<String, String?>>("take.m4a" to "occ-1", "take.m4a" to "occ-1"), repository.sent)
+            vm.close()
+        }
+
+    @Test fun `a page that cannot be had keeps the file and retry asks for the page again`() = runTest(dispatcher) {
+        val recorder = LoggedRecorder()
+        val (vm, repository) = viewModel(
+            recorder,
+            ok,
+            eventId = "series-1@2026-10-16",
+            pages = listOf(
+                { RepositoryResult.Failure(FailureKind.UNAVAILABLE) },
+                { RepositoryResult.Content("occ-1") },
+            ),
+        )
+        vm.onAction(RecorderAction.Import("/a.m4a"))
+        runCurrent()
+        assertEquals(RecorderPhase.FAILED, vm.state.value.phase)
+        assertEquals(RecorderProblem.UPLOAD_FAILED, vm.state.value.problem)
+        assertEquals(emptyList<Pair<String, String?>>(), repository.sent)
+        assertTrue("delete:take.m4a" !in recorder.log)
+        vm.onAction(RecorderAction.Retry)
+        runCurrent()
+        assertEquals(RecorderPhase.IDLE, vm.state.value.phase)
+        assertEquals(listOf("series-1@2026-10-16", "series-1@2026-10-16"), pageRefs)
+        assertEquals(listOf<Pair<String, String?>>("take.m4a" to "occ-1"), repository.sent)
+        vm.close()
     }
 
     @Test fun `a closed ViewModel ignores actions`() = runTest(dispatcher) {

@@ -16,6 +16,13 @@ data class MeetingSuggestion(
 
 /** The tasks of an event, and the tasks its transcripts offer. */
 interface MeetingRepository {
+    /**
+     * The id of the page of the event the calendar names [ref] (a stored event, an occurrence `<seriesId>@<day>` or
+     * an event of a subscribed calendar), made the first time it is asked for. The page is the event the tasks,
+     * notes and recordings of [ref] belong to, and stays the same when the event is moved, renamed or changed.
+     */
+    suspend fun page(ref: String): RepositoryResult<String>
+
     suspend fun tasks(eventId: String): RepositoryResult<List<MeetingTask>>
 
     suspend fun suggestions(eventId: String): RepositoryResult<List<MeetingSuggestion>>
