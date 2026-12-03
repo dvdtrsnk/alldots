@@ -384,7 +384,7 @@ class MeetingViewModelTest : MainDispatcherTest() {
         s.vm.close()
     }
 
-    @Test fun `an occurrence's page is read, takes tasks and opens notes as the page's event`() = runTest(dispatcher) {
+    @Test fun `an occurrence's page is read and takes tasks and notes as the page's event`() = runTest(dispatcher) {
         val s = setup(
             meeting = ScriptedMeeting(pages = listOf({ RepositoryResult.Content("occ-1") })),
             ref = "series-1@2026-10-16",
