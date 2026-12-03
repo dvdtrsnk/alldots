@@ -82,7 +82,11 @@ export const seriesOccurrenceFollowItemUpdateHook: ItemUpdateHook = async ({
     if (occurrence === null) continue;
     const patch = followPatch(occurrence.properties, before, item.properties);
     if (Object.keys(patch).length === 0) continue;
-    await updateItemWithClient(client, { databaseId: database.id, itemId: occurrenceId, propertiesPatch: patch }, { writer });
+    await updateItemWithClient(
+      client,
+      { databaseId: database.id, itemId: occurrenceId, propertiesPatch: patch },
+      { writer },
+    );
   }
 };
 

@@ -63,7 +63,13 @@ export async function ensureEventPage(
   const subscribedEvents = await databasesStore.getDatabaseByModuleId(client, SUBSCRIBED_EVENTS_MODULE_ID);
   const row = subscribedEvents ? await itemsStore.getItemById(client, subscribedEvents.id, id) : null;
   if (subscribedEvents === null || row === null || row.deletedAt !== null) throw new NotFoundError("Event not found");
-  return ensureCompanionEvent(client, { eventsDatabaseId: events.id, subscribedEventsDatabaseId: subscribedEvents.id }, row, day, options);
+  return ensureCompanionEvent(
+    client,
+    { eventsDatabaseId: events.id, subscribedEventsDatabaseId: subscribedEvents.id },
+    row,
+    day,
+    options,
+  );
 }
 
 function text(value: unknown): string | null {
@@ -118,7 +124,11 @@ async function ensureCompanionEvent(
   const calendar = calendars.get(row.id);
   if (calendar?.calendar_trashed === true) throw new NotFoundError("Event not found");
   // A feed event without a UID is matched by its row, which is the import's identity of it too.
-  const key = subscribedEventKey(calendar?.calendar_id ?? null, text(row.properties.uid) ?? row.id, occurrenceDay(row, day));
+  const key = subscribedEventKey(
+    calendar?.calendar_id ?? null,
+    text(row.properties.uid) ?? row.id,
+    occurrenceDay(row, day),
+  );
   await lockCompanionKey(client, key);
   const { rows } = await client.query<{ id: string }>(
     `SELECT id FROM items

@@ -66,9 +66,7 @@ async function isUnchangedOccurrence(client: PoolClient, eventsDatabaseId: strin
     date: occurrenceDate,
     endDate: copiedEndDate(series.properties, occurrenceDate, undefined) ?? null,
   };
-  return OCCURRENCE_PUSHED_KEYS.every((key) =>
-    isDeepStrictEqual(event.properties[key] ?? null, expected[key] ?? null),
-  );
+  return OCCURRENCE_PUSHED_KEYS.every((key) => isDeepStrictEqual(event.properties[key] ?? null, expected[key] ?? null));
 }
 
 /**
