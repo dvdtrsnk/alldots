@@ -414,6 +414,25 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   server's scheduling to reply; no iTIP e-mail is sent. Success queues a pass. An Event the provider no longer has,
   one without the account as an attendee, or the last failed attempt makes the invitation pending again, while it
   still holds that answer; a refused credential or grant also records the account's status and Semp problem.
+- **Attendance** (`eventAttendanceRouteHandlers.ts`,
+  [ADR](../adr/2026-12-03-a-synced-event-attendance-is-read-from-its-provider-snapshot.md)).
+  `GET /api/calendar/events/:id/attendance` (`:id` an Event id or a virtual occurrence `<seriesId>@<date>`, which reads
+  the provider override of that day when the series has one as an Event, else the series) answers the organizer and the
+  attendees of the Event's `base_snapshot` (without the organizer's own attendee entry), each attendee's `status`
+  (`accepted` | `tentative` | `declined` | `needsAction`, `null` for any other value), `isSelf` for the account's
+  addresses, `canRespond` (someone else organizes, the account attends, the calendar is not read-only) and `recurring`.
+  An Event outside an account calendar has an empty attendance; another tenant's id, or a day the series' rule does not
+  have, answers 404. `POST /api/calendar/events/:id/attendance/respond` (`{ response, onlyOccurrence? }`; 409 unless
+  `canRespond`, 400 for `onlyOccurrence` on an id that names no occurrence) finds or creates the meeting's invitation as
+  the apply does (also for a meeting already answered, holding that answer, without a notification). For the whole
+  meeting it answers that invitation as the invitation respond route does, sending again an answer the invitation
+  holds when the provider shows another one; for one occurrence it queues `calendarInvitationRespond` with the
+  occurrence's `recurrenceId` (key `calendar-invitation-respond:<invitation>:<recurrenceId>`) and leaves the
+  invitation's status alone. That job answers only the occurrence (CalDAV: the attendee's `PARTSTAT` in the override of
+  that `RECURRENCE-ID`, added as a copy of the master when missing; Google and Graph: the series' instance at that
+  original start) and, when given up, withdraws nothing. 202 when an answer was queued, 200 when the meeting already
+  held it. A CalDAV participant's address is its `mailto:` value, else its `EMAIL` parameter (iCloud sends a principal
+  path as the value).
 - **Status.** `calendar_account_sync_state` (`status` `ok` | `error` | `never` | `needsReauthorization` |
   `needsConsent`, `last_successful_sync_at`, `failing_since`, `last_error_code`, `initial_sync_completed_at`,
   `manual_sync_requested_at`, `apply_pass_id`). `calendarStatusOf` derives the rows' `calendarStatus`: `off` with Calendars off,

@@ -1,7 +1,8 @@
 // The invitations of an internet account with Calendars on come from its synced calendars, not from iMIP mail: a
 // synced Event in which one of the account's addresses is an attendee still to answer (NEEDS-ACTION) and someone else
 // is the organizer gets an Invitations row linked to it, and the provider's deletion of the Event cancels it. Runs in
-// the sync's apply transaction, after its Event writes.
+// the sync's apply transaction, after its Event writes. An answer given in the app to a meeting already answered
+// elsewhere creates its row through `ensureSyncedInvitation`.
 import type { PoolClient } from "pg";
 import { getDatabaseByModuleId } from "../../chokePoint/databasesStore.js";
 import { lockItemById } from "../../chokePoint/itemsStore.js";
