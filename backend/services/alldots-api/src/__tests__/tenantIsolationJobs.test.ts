@@ -1433,6 +1433,28 @@ const cases: Record<string, TaskCase> = {
       );
     },
   },
+  [CORE_TASK_NAMES.CALENDAR_ATTENDEES_CHANGE]: {
+    tenancy: "tenant",
+    async seed(tenant) {
+      const eventsId = await moduleDatabaseId(tenant, "events");
+      const event = await inTenant(tenant, () =>
+        withTransaction(pool, (client) =>
+          createItemWithClient(client, { databaseId: eventsId, properties: { name: "Dinner", date: "2026-11-27" } }),
+        ),
+      );
+      return { eventItemId: event.id, add: [{ email: "jan@example.test", name: null }], remove: [] };
+    },
+    // The Event is in no account calendar, so the change waits for it to reach a provider.
+    expectedError: /^The Event is not at the provider yet$/,
+    async expectDone(tenant, payload) {
+      await expectRows(
+        tenant,
+        "SELECT properties->>'name' AS name, deleted_at IS NULL AS live FROM items WHERE id = $1",
+        [str(payload, "eventItemId")],
+        [{ name: "Dinner", live: true }],
+      );
+    },
+  },
   [CORE_TASK_NAMES.CALENDAR_INVITATION_RESPOND]: {
     tenancy: "tenant",
     async seed(tenant) {
