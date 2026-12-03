@@ -52,6 +52,11 @@ public struct ItemDetailsState: Equatable, Sendable {
     public var personChoices: [EntityRef]
     /// A write that failed; the sheet shows what the server holds again.
     public var notice: FailureKind?
+    /// Who an event's meeting invites and how each answered; `nil` for a task, for an event without attendees and
+    /// until it is read.
+    public var attendance: ItemAttendance?
+    /// The person's answer that was sent and that no read has returned yet.
+    public var sentAnswer: AttendanceReply?
 
     public init(
         phase: ItemDetailsPhase = .loading,
@@ -80,7 +85,9 @@ public struct ItemDetailsState: Equatable, Sendable {
         choices: ChoicesPhase = .idle,
         projectChoices: [ProjectRef] = [],
         personChoices: [EntityRef] = [],
-        notice: FailureKind? = nil
+        notice: FailureKind? = nil,
+        attendance: ItemAttendance? = nil,
+        sentAnswer: AttendanceReply? = nil
     ) {
         self.phase = phase
         self.kind = kind
@@ -109,6 +116,8 @@ public struct ItemDetailsState: Equatable, Sendable {
         self.projectChoices = projectChoices
         self.personChoices = personChoices
         self.notice = notice
+        self.attendance = attendance
+        self.sentAnswer = sentAnswer
     }
 }
 
@@ -185,6 +194,9 @@ public enum ItemDetailsAction: Equatable, Sendable {
     case relink(LinkedValue)
     /// Moves the item to the trash.
     case delete
+    /// Answers an event's meeting: with `onlyOccurrence` this occurrence of a recurring event alone, else the whole
+    /// meeting. An event that is not recurring is always answered whole.
+    case answerAttendance(AttendanceReply, onlyOccurrence: Bool)
 }
 
 public enum ItemDetailsEffect: Equatable, Sendable {

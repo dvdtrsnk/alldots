@@ -17,6 +17,10 @@ enum class ChoicesPhase { IDLE, LOADING, READY, ERROR }
  * item that lasts all day ([allDay] is only for events: a task without a time has none). [lengthMinutes] is derived
  * from start and end. Fields the other kind does not have stay at their empty value. [notice] is a failed write; the
  * sheet shows what the server holds again.
+ *
+ * [attendance] is who an event's meeting invites and how each answered, `null` for a task, for an event without
+ * attendees and until it is read. [sentAnswer] is the person's answer to it that was sent and that no read has
+ * returned yet; the attendance shows it until a read returns it or the sheet is left.
  */
 data class ItemDetailsState(
     val phase: ItemDetailsPhase = ItemDetailsPhase.LOADING,
@@ -49,4 +53,6 @@ data class ItemDetailsState(
     val projectChoices: List<ProjectRef> = emptyList(),
     val personChoices: List<EntityRef> = emptyList(),
     val notice: FailureKind? = null,
+    val attendance: ItemAttendance? = null,
+    val sentAnswer: AttendanceReply? = null,
 )

@@ -24,4 +24,17 @@ enum TasksIdentifiers {
     static let detailsDate = "taskDetails.date"
     static let detailsProject = "taskDetails.project"
     static let detailsPeople = "taskDetails.people"
+
+    static let invitedSection = "taskDetails.invited"
+    static let invitedOrganizer = "taskDetails.invited.organizer"
+    /// Followed by the attendee's position in the provider's order, from 0.
+    static let invitedAttendeePrefix = "taskDetails.invited.attendee."
+    static let invitedAll = "taskDetails.invited.all"
+    static let invitedPage = "taskDetails.invited.page"
+    static let attendanceBar = "taskDetails.attendance.bar"
+    static let attendanceAccept = "taskDetails.attendance.accept"
+    static let attendanceTentative = "taskDetails.attendance.tentative"
+    static let attendanceDecline = "taskDetails.attendance.decline"
+    static let attendanceThisEvent = "taskDetails.attendance.thisEvent"
+    static let attendanceAllEvents = "taskDetails.attendance.allEvents"
 }

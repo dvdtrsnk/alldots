@@ -40,6 +40,7 @@ import cz.alldots.app.domain.NoOfflineStatus
 import cz.alldots.app.domain.RevokePushSubscription
 import cz.alldots.app.domain.SearchEverything
 import cz.alldots.app.domain.SyncChanges
+import cz.alldots.app.domain.SyncTopic
 import cz.alldots.app.domain.note.PageChanges
 import cz.alldots.app.presentation.CollectionTarget
 import cz.alldots.app.presentation.CollectionViewModel
@@ -70,6 +71,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.merge
 
 /**
  * Native SDK and composition root of the screens. Its owner decides which screens share its data:
@@ -96,8 +98,8 @@ import kotlinx.coroutines.flow.emptyFlow
  * screens of every window share; [debugAlarms] are the alarms of the debug tool, which ring through the same device
  * alarms.
  *
- * The sync socket of the window ([sync]) tells the calendar, invitation and mailbox screens of this SDK when the
- * server changed what they show.
+ * The sync socket of the window ([sync]) tells the calendar, invitation and mailbox screens of this SDK, and the
+ * attendance of an open event's Podrobnosti sheet, when the server changed what they show.
  */
 class HomeSDK(
     sessionStorage: SessionStorage = InMemorySessionStorage(),
@@ -176,7 +178,14 @@ class HomeSDK(
 
     // The task lists and the Podrobnosti sheet; any write of the window reaches the open lists of the same window.
     private val work = WorkData(auth.api)
-    private val workViewModels = WorkViewModelFactory(work.tasks, work.details, work.catalog, auth.api.changes)
+    private val workViewModels = WorkViewModelFactory(
+        work.tasks,
+        work.details,
+        work.catalog,
+        auth.api.changes,
+        work.attendance,
+        merge(syncChanges.changes(SyncTopic.CALENDAR), syncChanges.changes(SyncTopic.INVITATIONS)),
+    )
 
     /** The Tasks screen. [today] is `yyyy-MM-dd`, asked again whenever the screen groups its tasks. */
     fun tasksViewModel(today: () -> String, start: TasksStart): TasksViewModel =

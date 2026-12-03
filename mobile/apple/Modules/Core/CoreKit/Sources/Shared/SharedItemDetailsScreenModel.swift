@@ -74,7 +74,9 @@ extension SharedItemDetailsScreenModel {
             choices: choices(state.choices),
             projectChoices: state.projectChoices.map(ProjectRef.init),
             personChoices: state.personChoices.map(EntityRef.init),
-            notice: state.notice.map(FailureKind.init)
+            notice: state.notice.map(FailureKind.init),
+            attendance: state.attendance.map(ItemAttendance.init),
+            sentAnswer: state.sentAnswer.map(AttendanceReply.init)
         )
     }
 
@@ -86,6 +88,8 @@ extension SharedItemDetailsScreenModel {
         case .toggleDone: SharedSDK.ItemDetailsActionToggleDone.shared
         case .skip: SharedSDK.ItemDetailsActionSkip.shared
         case .delete: SharedSDK.ItemDetailsActionDelete.shared
+        case .answerAttendance(let reply, let onlyOccurrence):
+            SharedSDK.ItemDetailsActionAnswerAttendance(reply: reply.shared, onlyOccurrence: onlyOccurrence)
         case .setTitle, .setDescription, .setPlace, .setFlagged, .setRepeat:
             fieldAction(action)
         case .setDate, .setTimed, .setEnded, .setTimeFrom, .setTimeTo, .setAllDay:

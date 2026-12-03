@@ -5,7 +5,10 @@ import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.ItemKind
 import cz.alldots.app.core.ProjectRef
 import cz.alldots.app.core.TaskStatus
+import cz.alldots.app.domain.AttendanceAnswer
 import cz.alldots.app.domain.CatalogRepository
+import cz.alldots.app.domain.EventAttendance
+import cz.alldots.app.domain.EventAttendanceRepository
 import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.ItemChanges
 import cz.alldots.app.domain.ItemRepository
@@ -15,6 +18,7 @@ import cz.alldots.app.domain.Schedule
 import cz.alldots.app.domain.TaskRepository
 import cz.alldots.app.domain.TaskScope
 import cz.alldots.app.domain.WorkItem
+import kotlinx.coroutines.flow.MutableSharedFlow
 
 const val WORK_TODAY = "2026-10-16"
 
@@ -67,6 +71,35 @@ class FakeWork {
     var catalogCalls = 0
     val changes = ItemChanges()
 
+    /** Read by an event's sheet; a task never reads it. */
+    var onAttendance: suspend (String) -> RepositoryResult<EventAttendance> = {
+        RepositoryResult.Content(EventAttendance(null, emptyList(), canRespond = false, recurring = false))
+    }
+    var onRespond: suspend (String, AttendanceAnswer, Boolean) -> RepositoryResult<Unit> = { _, _, _ ->
+        RepositoryResult.Content(Unit)
+    }
+    val attendanceReads = mutableListOf<String>()
+    val responses = mutableListOf<Triple<String, AttendanceAnswer, Boolean>>()
+
+    /** The server's reports that the calendar or the invitations changed. */
+    val serverChanges = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+
+    private val attendanceRepository = object : EventAttendanceRepository {
+        override suspend fun attendance(eventId: String): RepositoryResult<EventAttendance> {
+            attendanceReads += eventId
+            return onAttendance(eventId)
+        }
+
+        override suspend fun respond(
+            eventId: String,
+            answer: AttendanceAnswer,
+            onlyOccurrence: Boolean,
+        ): RepositoryResult<Unit> {
+            responses += Triple(eventId, answer, onlyOccurrence)
+            return onRespond(eventId, answer, onlyOccurrence)
+        }
+    }
+
     private val taskRepository = object : TaskRepository {
         override suspend fun tasks(scope: TaskScope): RepositoryResult<List<WorkItem>> {
             scopes += scope
@@ -102,5 +135,12 @@ class FakeWork {
         override suspend fun people(): RepositoryResult<List<EntityRef>> = peopleAnswer
     }
 
-    fun factory() = WorkViewModelFactory(taskRepository, itemRepository, catalogRepository, changes)
+    fun factory() = WorkViewModelFactory(
+        taskRepository,
+        itemRepository,
+        catalogRepository,
+        changes,
+        attendanceRepository,
+        serverChanges,
+    )
 }

@@ -105,6 +105,11 @@ internal enum class QueuedRoute(
         "/api/calendar/invitations/[^/]+/respond",
         "POST /api/calendar/invitations/:id/respond",
     ),
+    EVENT_ATTENDANCE_ANSWER(
+        HttpMethod.Post,
+        "/api/calendar/events/[^/]+/attendance/respond",
+        "POST /api/calendar/events/:id/attendance/respond",
+    ),
     PERIOD_PAGE(
         HttpMethod.Put,
         "/api/journal/periods/[^/]+/[^/]+/doc",

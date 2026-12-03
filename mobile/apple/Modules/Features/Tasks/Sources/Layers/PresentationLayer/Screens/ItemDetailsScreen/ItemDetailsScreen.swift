@@ -4,11 +4,12 @@ import NoteEditor
 import SwiftUI
 
 /// Podrobnosti: the sheet that edits a task or an event. A task has done, day, times, repeat and a flag; an event
-/// has a place, an all-day switch, start and end and a company derived from its project. Both have a description, a
-/// project, people (attendees), attachments and delete. The pickers push inside the sheet. Text typed into a field
-/// stays in this view until the field is left; the shared ViewModel gets it then. The description is a note in the
-/// light note editor, kept as Markdown, which hands each change to the shared ViewModel. A sheet that also shows
-/// another page of the item puts its switch (`principal`) in the middle of the bar, in place of the title.
+/// has a place, an all-day switch, start and end and a company derived from its project, and a synced meeting shows
+/// who it invites with a bar to answer it. Both have a description, a project, people, attachments and delete. The
+/// pickers push inside the sheet. Text typed into a field stays in this view until the field is left; the shared
+/// ViewModel gets it then. The description is a note in the light note editor, kept as Markdown, which hands each
+/// change to the shared ViewModel. A sheet that also shows another page of the item puts its switch (`principal`) in
+/// the middle of the bar, in place of the title.
 struct ItemDetailsScreen<Principal: View>: View {
 
     // MARK: - Dependencies
@@ -115,6 +116,7 @@ private extension ItemDetailsScreen {
         List {
             titleSection
             scheduleSection
+            if let attendance = state.attendance { invitedSection(attendance) }
             relationsSection
             if !state.hostEvents.isEmpty { hostSection }
             if !state.files.isEmpty { filesSection }
@@ -123,6 +125,7 @@ private extension ItemDetailsScreen {
         }
         .groupedListStyle()
         .clearsFloatingControls()
+        .safeAreaInset(edge: .bottom) { attendanceBar }
         .sheet(isPresented: $showingHistory) { ItemHistorySheet(entries: state.history) }
         .confirmationDialog(
             Text(isEvent ? "details.delete.askEvent" : "details.delete.askTask", bundle: .module),
@@ -324,6 +327,7 @@ private extension ItemDetailsScreen {
         case .project: ProjectPickerPage(state: state, send: viewModel.send, pick: { path.removeLast() })
         case .people: PeoplePickerPage(state: state, send: viewModel.send)
         case .repeats: RepeatPickerPage(state: state, send: viewModel.send, pick: { path.removeLast() })
+        case .invited: InvitedPage(attendance: state.attendance)
         }
     }
 }

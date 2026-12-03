@@ -47,6 +47,12 @@ sealed interface ItemDetailsAction {
 
     /** Moves the item to the trash. */
     data object Delete : ItemDetailsAction
+
+    /**
+     * Answers an event's meeting with [reply]: with [onlyOccurrence] this occurrence of a recurring event alone, else
+     * the whole meeting (all its events). An event that is not recurring is always answered whole.
+     */
+    data class AnswerAttendance(val reply: AttendanceReply, val onlyOccurrence: Boolean) : ItemDetailsAction
 }
 
 sealed interface ItemDetailsEffect {

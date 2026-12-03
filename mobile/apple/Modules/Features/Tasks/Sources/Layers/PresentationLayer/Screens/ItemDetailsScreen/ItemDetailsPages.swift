@@ -8,6 +8,8 @@ enum ItemDetailsPage: Hashable {
     case project
     case people
     case repeats
+    /// Everyone an event's meeting invites.
+    case invited
 }
 
 /// The projects to put the item in, or none.
@@ -69,7 +71,7 @@ private extension ProjectPickerPage {
     }
 }
 
-/// The people of a task, or the attendees of an event: tap to add or remove each.
+/// The people of a task or an event: tap to add or remove each.
 struct PeoplePickerPage: View {
 
     // MARK: - Dependencies
@@ -102,7 +104,7 @@ struct PeoplePickerPage: View {
                 }
             }
         })
-        .navigationTitle(Text(state.kind == .event ? "details.attendees" : "details.people", bundle: .module))
+        .navigationTitle(Text("details.people", bundle: .module))
         .inlineNavigationTitle()
         .task { send(.loadChoices) }
     }

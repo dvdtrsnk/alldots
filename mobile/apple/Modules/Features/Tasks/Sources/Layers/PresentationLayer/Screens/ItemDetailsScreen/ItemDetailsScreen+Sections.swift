@@ -114,7 +114,7 @@ extension ItemDetailsScreen {
                     LabeledContent {
                         Text(peopleText).lineLimit(1)
                     } label: {
-                        rowLabel(isEvent ? "details.attendees" : "details.people", symbol: "person.2", tint: .teal)
+                        rowLabel("details.people", symbol: "person.2", tint: .teal)
                     }
                 }
                 .accessibilityIdentifier(TasksIdentifiers.detailsPeople)

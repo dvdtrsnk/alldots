@@ -33,7 +33,8 @@ final class ItemDetailsViewModelTests: XCTestCase {
             .retry, .dismissNotice, .loadChoices, .setTitle("A"), .toggleDone, .setDescription("B"), .setPlace("C"),
             .setFlagged(true), .setDate("2026-10-16"), .setDate(nil), .setTimed(true), .setEnded(false),
             .setTimeFrom("09:00"), .setTimeTo("10:00"), .setAllDay(true), .setRepeat(.weekly), .selectProject("p1"),
-            .selectProject(nil), .togglePerson("u1"), .removeFile("f1"), .unlink(.project), .relink(.people), .delete
+            .selectProject(nil), .togglePerson("u1"), .removeFile("f1"), .unlink(.project), .relink(.people), .delete,
+            .answerAttendance(.accept, onlyOccurrence: false), .answerAttendance(.tentative, onlyOccurrence: true)
         ]
         actions.forEach(viewModel.send)
         XCTAssertEqual(model.actions, actions)

@@ -56,6 +56,7 @@ internal object QueuedAnswers {
         QueuedRoute.PULL_FROM_EVENTS,
         QueuedRoute.TASK_DAY_TIME,
         QueuedRoute.INVITATION_ANSWER,
+        QueuedRoute.EVENT_ATTENDANCE_ANSWER,
         -> ApiResponse.Success(OK_STATUS, "{}")
     }
 
