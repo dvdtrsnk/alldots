@@ -124,6 +124,9 @@ const remoteEventSchema = z.strictObject({
   selfStatus: nullableShortText.optional(),
 });
 
+/** What `snapshotOf` stores in `base_snapshot`: a `RemoteEvent` without its address. */
+export const baseSnapshotSchema = remoteEventSchema.omit({ remoteId: true, href: true, etag: true });
+
 const changesSchema = z.strictObject({
   full: z.boolean(),
   upserts: z.array(remoteEventSchema).max(MAX_EVENT_CHANGES_PER_CALENDAR),

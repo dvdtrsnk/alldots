@@ -318,13 +318,14 @@ export function createCalDavAdapter(
 
     // The attendee's PARTSTAT written to the resource: a server with scheduling (RFC 6638) sends the organizer the
     // reply itself.
-    respondToInvitation: (_calendar, ref, { response, attendeeEmails }, signal) =>
+    respondToInvitation: (_calendar, ref, { response, attendeeEmails, occurrence }, signal) =>
       session(signal, async (s) => {
         const href = eventHref(ref);
         const current = await fetchResource(s, href);
         if (current === null) return "gone";
         const addresses = new Set(attendeeEmails.map((email) => email.toLowerCase()));
-        const text = edited(() => setAttendeeParticipation(current.text, addresses, PARTSTATS[response]));
+        const recurrenceId = occurrence?.recurrenceId ?? null;
+        const text = edited(() => setAttendeeParticipation(current.text, addresses, PARTSTATS[response], recurrenceId));
         if (text === null)
           throw new CalendarSyncWriteUnsupportedError("The account is no attendee of the CalDAV Event");
         const outcome = await replaceResource(s, href, text, current.etag);

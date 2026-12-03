@@ -12,6 +12,10 @@ export { calendarSendEventInvitationPayloadSchema, handleCalendarSendEventInvita
 export { calendarSendInvitationReplyPayloadSchema, handleCalendarSendInvitationReply } from "./invitationReplyJob.js";
 export { createCalendarCancellationImpactRouteHandler } from "./cancellationImpactRouteHandler.js";
 export { createRespondToInvitationRouteHandler } from "./invitationRouteHandlers.js";
+export {
+  createEventAttendanceRouteHandler,
+  createRespondToEventAttendanceRouteHandler,
+} from "./eventAttendanceRouteHandlers.js";
 export { createCalendarAccountSyncRouteHandler } from "./sync/calendarAccountSyncJob.js";
 export {
   calendarTimelineArgsSchema,
@@ -145,6 +149,22 @@ export const manifest: ModuleManifest = {
       path: "/api/calendar/invitations/:id/respond",
       handlerExport: "createRespondToInvitationRouteHandler",
       // The answer and the Event it creates, restores or trashes must commit together.
+      justification: "transactional-semantics",
+    },
+    {
+      name: "eventAttendance",
+      method: "GET",
+      path: "/api/calendar/events/:id/attendance",
+      handlerExport: "createEventAttendanceRouteHandler",
+      // A synced Event's organizer and attendees live in its provider snapshot, which no item endpoint exposes.
+      justification: "single-consumer-read",
+    },
+    {
+      name: "respondToEventAttendance",
+      method: "POST",
+      path: "/api/calendar/events/:id/attendance/respond",
+      handlerExport: "createRespondToEventAttendanceRouteHandler",
+      // The invitation found or created for the meeting, its answer and the provider job commit together.
       justification: "transactional-semantics",
     },
     {

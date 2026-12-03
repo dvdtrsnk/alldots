@@ -44,6 +44,8 @@ const UPDATE_KEYS = [...FIELD_KEYS, "status", "respondedAt"] as const;
 /** The account's own attendance, as the providers' values map onto it; any other value is no invitation. */
 type SelfStatus = "needsAction" | "accepted" | "tentative" | "declined";
 
+export type ParticipationStatus = SelfStatus;
+
 const SELF_STATUSES: ReadonlyMap<string, SelfStatus> = new Map([
   // CalDAV `PARTSTAT`, Google `responseStatus`, Graph `responseStatus.response`, lower-cased.
   ["needs-action", "needsAction"],
@@ -54,6 +56,14 @@ const SELF_STATUSES: ReadonlyMap<string, SelfStatus> = new Map([
   ["tentativelyaccepted", "tentative"],
   ["declined", "declined"],
 ]);
+
+/**
+ * A participant's status as the providers' values map onto the four; an absent status is NEEDS-ACTION, the iCalendar
+ * default, and any other value (`DELEGATED`, Graph `none`, …) is `null`.
+ */
+export function participationStatusOf(status: string | null): ParticipationStatus | null {
+  return status === null ? "needsAction" : (SELF_STATUSES.get(status.toLowerCase()) ?? null);
+}
 
 /** An Event the apply wrote, or whose provider snapshot changed, in this pass. */
 export interface RestatedEvent {
@@ -89,7 +99,7 @@ function selfStatusOf(event: RemoteEvent, ownAddresses: ReadonlySet<string>): Se
     (attendee) => attendee.email !== null && ownAddresses.has(normalizeEmailAddress(attendee.email)),
   );
   if (own === undefined) return null;
-  return own.status === null ? "needsAction" : (SELF_STATUSES.get(own.status.toLowerCase()) ?? null);
+  return participationStatusOf(own.status);
 }
 
 /** The invitation an Event stands for: a master or single Event with someone else as its organizer. */
@@ -221,7 +231,9 @@ function changedFields(invitation: ItemRow, fields: InvitationFields): Record<st
 /**
  * Finds or creates the invitation of the Event. An invitation of the same `UID` without a linked Event (one an
  * e-mail delivered before) is adopted; one linked to another Event, or trashed, is left alone and nothing is
- * created, so one meeting keeps one invitation. Returns the invitation and whether it was created here.
+ * created, so one meeting keeps one invitation. A meeting the account already answered gets a new invitation only
+ * with `createAnswered` (an answer given in the app), holding that answer. Returns the invitation and whether it was
+ * created here.
  */
 async function invitationForEvent(
   client: PoolClient,
@@ -230,6 +242,7 @@ async function invitationForEvent(
   restated: RestatedEvent,
   status: SelfStatus,
   notify: boolean,
+  createAnswered = false,
 ): Promise<{ invitation: ItemRow; created: boolean } | null> {
   const { event, eventItemId } = restated;
   const linked = await lockLinkedInvitation(client, context, eventItemId);
@@ -244,11 +257,12 @@ async function invitationForEvent(
     await link(client, context, existing.id, "event", eventItemId);
     return { invitation: existing, created: false };
   }
-  // An answered meeting new to this account is no invitation to answer.
-  if (status !== "needsAction") return null;
+  // An answered meeting new to this account is no invitation to answer, unless the account answers it again here.
+  if (status !== "needsAction" && !createAnswered) return null;
   const fields = invitationFields(event, context.tenantZone);
+  const initial = status === "needsAction" ? "pending" : status;
   const properties = Object.fromEntries(
-    Object.entries({ ...fields, status: "pending", kind: "invite", uid }).filter(([, value]) => value !== null),
+    Object.entries({ ...fields, status: initial, kind: "invite", uid }).filter(([, value]) => value !== null),
   );
   const invitation = await createItemWithClient(
     client,
@@ -316,6 +330,31 @@ async function updateInvitation(
   return true;
 }
 
+async function invitationsContext(client: PoolClient): Promise<InvitationsContext> {
+  const invitations = await getDatabaseByModuleId(client, INVITATIONS_MODULE_ID);
+  if (!invitations) throw new Error("The tenant has no Invitations database");
+  const tenantZone = await getSystemTimezone(client);
+  assertValidTimezone(tenantZone);
+  return { databaseId: invitations.id, tenantZone, relationPropertyIds: new Map() };
+}
+
+/**
+ * The invitation of a synced master or single Event in which the account is invited, found or created (without a
+ * notification) as the apply does, so the account can answer a meeting it already answered elsewhere; `null` when
+ * the account is not invited to it or its `UID`'s invitation belongs to another Event. Takes the same locks as the
+ * apply: the linked invitation's row, else the `UID` advisory lock and then the row.
+ */
+export async function ensureSyncedInvitation(
+  client: PoolClient,
+  input: { accountItemId: string; ownAddresses: readonly string[]; restated: RestatedEvent },
+): Promise<ItemRow | null> {
+  const status = invitationOf(input.restated.event, new Set(input.ownAddresses));
+  if (status === null) return null;
+  const context = await invitationsContext(client);
+  const found = await invitationForEvent(client, context, input.accountItemId, input.restated, status, false, true);
+  return found?.invitation ?? null;
+}
+
 /**
  * Runs in the apply's transaction after its Event writes, which hold the Events' rows; each invitation is then
  * locked (after the `UID`'s advisory lock when it may be created). Nothing is notified in the account's initial
@@ -338,11 +377,7 @@ export async function reconcileSyncedInvitations(
     return status === null ? [] : [{ restated, status }];
   });
   if (invited.length === 0 && input.cancelledEventItemIds.length === 0) return notified;
-  const invitations = await getDatabaseByModuleId(client, INVITATIONS_MODULE_ID);
-  if (!invitations) throw new Error("The tenant has no Invitations database");
-  const tenantZone = await getSystemTimezone(client);
-  assertValidTimezone(tenantZone);
-  const context: InvitationsContext = { databaseId: invitations.id, tenantZone, relationPropertyIds: new Map() };
+  const context = await invitationsContext(client);
   const notify = !input.initialSync;
 
   for (const { restated, status } of invited) {

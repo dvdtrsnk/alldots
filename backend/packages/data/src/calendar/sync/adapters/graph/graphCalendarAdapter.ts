@@ -27,6 +27,7 @@ import {
   type RemoteCalendar,
   type RemoteEvent,
   type RemoteEventRef,
+  type SeriesOccurrence,
 } from "../../adapter.js";
 import { GRAPH_API_ROOT, GraphCalendarHttp, type GraphRequest } from "./graphCalendarHttp.js";
 import {
@@ -283,17 +284,24 @@ export class GraphCalendarAdapter implements CalendarSyncAdapter {
     });
   }
 
-  /** Microsoft's own answer actions, with `sendResponse` so the organizer gets the answer. */
+  /**
+   * Microsoft's own answer actions, with `sendResponse` so the organizer gets the answer; an `occurrence` is answered
+   * on the series' occurrence at its original start.
+   */
   async respondToInvitation(
     _calendar: RemoteCalendar,
     ref: RemoteEventRef,
-    answer: { response: InvitationResponse; attendeeEmails: readonly string[] },
+    answer: { response: InvitationResponse; attendeeEmails: readonly string[]; occurrence?: SeriesOccurrence },
     signal: AbortSignal,
   ): Promise<"answered" | "gone"> {
+    const eventId =
+      answer.occurrence === undefined
+        ? ref.remoteId
+        : (await this.occurrenceAt(ref.remoteId, answer.occurrence.recurrenceId, signal)).id;
     const response = await this.http.send(
       {
         method: "POST",
-        url: `${eventPath(ref.remoteId)}/${GRAPH_ANSWER_ACTIONS[answer.response]}`,
+        url: `${eventPath(eventId)}/${GRAPH_ANSWER_ACTIONS[answer.response]}`,
         body: { sendResponse: true },
         tolerate: [404],
       },
@@ -576,7 +584,7 @@ export class GraphCalendarAdapter implements CalendarSyncAdapter {
     );
     const [occurrence] = found;
     if (occurrence === undefined) {
-      throw new GraphCalendarWriteUnsupportedError("The Microsoft series has no occurrence at the override's start");
+      throw new GraphCalendarWriteUnsupportedError("The Microsoft series has no occurrence at that start");
     }
     return occurrence;
   }

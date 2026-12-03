@@ -9,6 +9,7 @@ import {
   type CalendarSyncAdapterRegistry,
   type CalendarSyncCursor,
   type InvitationResponse,
+  type SeriesOccurrence,
   type PutRemoteEventInput,
   type RemoteCalendar,
   type RemoteEvent,
@@ -57,7 +58,12 @@ export class FakeCalendarProvider {
     remoteId: string | null;
   }> = [];
   /** Every answer an adapter gave, in order. */
-  readonly responses: Array<{ remoteId: string; response: InvitationResponse; attendeeEmails: readonly string[] }> = [];
+  readonly responses: Array<{
+    remoteId: string;
+    response: InvitationResponse;
+    attendeeEmails: readonly string[];
+    occurrence?: SeriesOccurrence;
+  }> = [];
   /** Thrown by the next adapter write (`putEvent`, `deleteEvent`), then cleared. */
   failNextWrite: Error | null = null;
   /**
@@ -192,7 +198,7 @@ export class FakeCalendarProvider {
   private adapterRespond(
     calendarRemoteId: string,
     ref: RemoteEventRef,
-    answer: { response: InvitationResponse; attendeeEmails: readonly string[] },
+    answer: { response: InvitationResponse; attendeeEmails: readonly string[]; occurrence?: SeriesOccurrence },
   ): "answered" | "gone" {
     this.throwPendingWriteFailure();
     this.writes.push({ kind: "respond", calendarRemoteId, remoteId: ref.remoteId });
@@ -204,7 +210,14 @@ export class FakeCalendarProvider {
     if (event.selfStatus == null && !event.attendees.some((attendee) => own(attendee.email))) {
       throw new CalendarSyncWriteUnsupportedError("The account is no attendee of the Event");
     }
-    this.responses.push({ remoteId: ref.remoteId, response: answer.response, attendeeEmails: answer.attendeeEmails });
+    this.responses.push({
+      remoteId: ref.remoteId,
+      response: answer.response,
+      attendeeEmails: answer.attendeeEmails,
+      ...(answer.occurrence === undefined ? {} : { occurrence: answer.occurrence }),
+    });
+    // An occurrence's answer is only recorded: the fake keeps no per-occurrence attendance.
+    if (answer.occurrence !== undefined) return "answered";
     const partstat = answer.response.toUpperCase();
     this.putEvent(calendarRemoteId, {
       ...event,

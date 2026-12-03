@@ -1,8 +1,9 @@
 // Sends the answer to an invitation of a synced Event through the account's provider (task
-// `calendarInvitationRespond`), which tells the organizer itself; no iTIP REPLY e-mail is sent. The respond route
-// queues it in the answer's own transaction. A short read transaction plans the call, the adapter call runs with no
+// `calendarInvitationRespond`), which tells the organizer itself; no iTIP REPLY e-mail is sent. The respond routes
+// queue it in the answer's own transaction. A short read transaction plans the call, the adapter call runs with no
 // transaction open, and an answer the provider cannot take makes the invitation pending again, so it is not shown
-// as answered when it was not.
+// as answered when it was not. An answer to one occurrence of a series (`recurrenceId`) is not stored on the
+// invitation: it neither checks nor withdraws the invitation's status, and one given up is only logged.
 import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
@@ -13,7 +14,9 @@ import { updateItemWithClient } from "../../chokePoint/itemWrites.js";
 import { getPropertyByKey } from "../../chokePoint/propertiesStore.js";
 import { getRelationDefinitionByPropertyId, listRelationsForItem, otherSide } from "../../chokePoint/relationsStore.js";
 import { withTransaction, type Queryable } from "../../db/pool.js";
+import { getCalendarClock } from "../../calendarTime.js";
 import { INVITATIONS_MODULE_ID } from "../../seed/invitationsKeys.js";
+import { EVENTS_MODULE_ID } from "../../seed/tenDatabaseKeys.js";
 import type { ItemRow } from "../../types.js";
 import { CALENDAR_MODULE_ID } from "../calendarModuleId.js";
 import { logger } from "../logger.js";
@@ -22,6 +25,7 @@ import {
   type CalendarSyncAdapterRegistry,
   type InvitationResponse,
   type RemoteEventRef,
+  type SeriesOccurrence,
 } from "./adapter.js";
 import { CALENDAR_SYNC_ADAPTERS } from "./adapters/index.js";
 import { enqueueCalendarAccountSync } from "./calendarAccountSyncEnqueue.js";
@@ -37,25 +41,31 @@ const MAX_INVITATION_RESPOND_ATTEMPTS = 5;
 
 const RESPONSES = ["accepted", "tentative", "declined"] as const satisfies readonly InvitationResponse[];
 
+/** An occurrence's original start in its series' zone: `YYYY-MM-DDTHH:MM`, or `YYYY-MM-DD` for an all-day series. */
+export const occurrenceRecurrenceIdSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$/);
+
 export const calendarInvitationRespondPayloadSchema = z.strictObject({
   invitationId: z.uuid(),
   response: z.enum(RESPONSES),
   respondedAt: z.iso.datetime(),
+  recurrenceId: occurrenceRecurrenceIdSchema.optional(),
 });
 export type CalendarInvitationRespondPayload = z.infer<typeof calendarInvitationRespondPayloadSchema>;
 
-export function calendarInvitationRespondJobKey(invitationId: string): string {
-  return `calendar-invitation-respond:${invitationId}`;
+/** One key per invitation, and one per answered occurrence of it. */
+export function calendarInvitationRespondJobKey(invitationId: string, recurrenceId?: string): string {
+  const base = `calendar-invitation-respond:${invitationId}`;
+  return recurrenceId === undefined ? base : `${base}:${recurrenceId}`;
 }
 
-/** Queued in the answer's transaction; a newer answer replaces a queued one. */
+/** Queued in the answer's transaction; a newer answer replaces a queued one of the same key. */
 export async function enqueueCalendarInvitationRespond(
   client: Queryable,
   input: CalendarInvitationRespondPayload,
 ): Promise<void> {
   const payload = calendarInvitationRespondPayloadSchema.parse(input);
   await enqueueJob(client, CORE_TASK_NAMES.CALENDAR_INVITATION_RESPOND, payload, {
-    jobKey: calendarInvitationRespondJobKey(payload.invitationId),
+    jobKey: calendarInvitationRespondJobKey(payload.invitationId, payload.recurrenceId),
     maxAttempts: MAX_INVITATION_RESPOND_ATTEMPTS,
   });
 }
@@ -81,7 +91,20 @@ export interface InvitationRespondOptions {
 type Plan =
   | { kind: "superseded" }
   | { kind: "failed"; reason: string }
-  | { kind: "respond"; endpoint: Endpoint; ref: RemoteEventRef; attendeeEmails: string[] };
+  | {
+      kind: "respond";
+      endpoint: Endpoint;
+      ref: RemoteEventRef;
+      attendeeEmails: string[];
+      occurrence: SeriesOccurrence | undefined;
+    };
+
+/** An occurrence's answer needs only a live invitation that was not cancelled. */
+function stillAnswerable(invitation: ItemRow | null): boolean {
+  if (invitation === null || invitation.deletedAt !== null) return false;
+  const stored = storedAnswerSchema.safeParse(invitation.properties);
+  return stored.success && stored.data.status !== "cancelled";
+}
 
 /** Whether the stored invitation still holds the payload's answer. */
 function holdsAnswer(invitation: ItemRow | null, payload: CalendarInvitationRespondPayload): boolean {
@@ -109,10 +132,11 @@ async function planRespond(client: PoolClient, payload: CalendarInvitationRespon
   const ids = await resolveCalendarSyncIds(client);
   if (invitations === null || ids === null) return { kind: "superseded" };
   const invitation = await getItemById(client, invitations.id, payload.invitationId);
-  if (!holdsAnswer(invitation, payload)) return { kind: "superseded" };
+  const current = payload.recurrenceId === undefined ? holdsAnswer(invitation, payload) : stillAnswerable(invitation);
+  if (!current) return { kind: "superseded" };
   const eventItemId = await linkedEventId(client, invitations.id, payload.invitationId);
   const stored = eventItemId === null ? null : await getEventRemoteState(client, eventItemId);
-  if (stored === null) return { kind: "failed", reason: "eventNotSynced" };
+  if (eventItemId === null || stored === null) return { kind: "failed", reason: "eventNotSynced" };
   const endpoint = await endpointOf(client, ids, stored.calendarItemId);
   if (endpoint === null) return { kind: "failed", reason: "accountUnavailable" };
   const account = await getItemById(client, ids.mailboxesDatabaseId, endpoint.account.accountItemId);
@@ -121,15 +145,36 @@ async function planRespond(client: PoolClient, payload: CalendarInvitationRespon
     endpoint,
     ref: { remoteId: stored.remoteId, href: stored.href, etag: stored.etag },
     attendeeEmails: await accountOwnAddresses(client, endpoint.account.accountItemId, account?.properties ?? {}),
+    occurrence:
+      payload.recurrenceId === undefined ? undefined : await occurrenceOf(client, eventItemId, payload.recurrenceId),
   };
 }
 
-/** Only while the invitation still holds this answer, which is then withdrawn. */
+/** The occurrence in its series' zone: the series Event's own, else the tenant's; none for an all-day series. */
+async function occurrenceOf(client: PoolClient, seriesItemId: string, recurrenceId: string): Promise<SeriesOccurrence> {
+  if (!recurrenceId.includes("T")) return { recurrenceId, timeZone: null };
+  const events = await getDatabaseByModuleId(client, EVENTS_MODULE_ID);
+  const series = events === null ? null : await getItemById(client, events.id, seriesItemId);
+  const own = series?.properties.timeZone;
+  return { recurrenceId, timeZone: typeof own === "string" ? own : (await getCalendarClock(client)).zone };
+}
+
+/**
+ * Only while the invitation still holds this answer, which is then withdrawn. An occurrence's answer is not stored
+ * on the invitation, so giving it up withdraws nothing.
+ */
 async function giveUp(
   pool: Pool,
   payload: CalendarInvitationRespondPayload,
   reason: string,
 ): Promise<InvitationRespondResult> {
+  if (payload.recurrenceId !== undefined) {
+    logger.warn(
+      { invitationId: payload.invitationId, response: payload.response, reason, occurrence: true },
+      "An occurrence answer did not reach the provider",
+    );
+    return { kind: "failed", reason };
+  }
   const withdrawn = await withTransaction(pool, async (client) => {
     const invitations = await getDatabaseByModuleId(client, INVITATIONS_MODULE_ID);
     if (invitations === null) return false;
@@ -177,7 +222,11 @@ export async function handleCalendarInvitationRespondTask(
     outcome = await adapter.respondToInvitation(
       endpoint.remote,
       plan.ref,
-      { response: payload.response, attendeeEmails: plan.attendeeEmails },
+      {
+        response: payload.response,
+        attendeeEmails: plan.attendeeEmails,
+        ...(plan.occurrence === undefined ? {} : { occurrence: plan.occurrence }),
+      },
       signal,
     );
   } catch (error) {

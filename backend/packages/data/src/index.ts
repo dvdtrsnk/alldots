@@ -625,6 +625,10 @@ export { createCalendarAgendaRouteHandler } from "./calendar/agendaRouteHandler.
 export { createRemindersFeedRouteHandler } from "./calendar/remindersFeedRouteHandler.js";
 export { createCalendarCancellationImpactRouteHandler } from "./calendar/cancellationImpactRouteHandler.js";
 export { createRespondToInvitationRouteHandler } from "./calendar/invitationRouteHandlers.js";
+export {
+  createEventAttendanceRouteHandler,
+  createRespondToEventAttendanceRouteHandler,
+} from "./calendar/eventAttendanceRouteHandlers.js";
 export * from "./calendar/calendarSubscriptionSweep.js";
 export {
   createInviteEventPersonRouteHandler,
