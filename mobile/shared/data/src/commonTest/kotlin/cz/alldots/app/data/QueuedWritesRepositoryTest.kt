@@ -11,6 +11,7 @@ import cz.alldots.app.domain.CalendarEntryKind
 import cz.alldots.app.domain.CalendarRepeat
 import cz.alldots.app.domain.CalendarSchedule
 import cz.alldots.app.domain.ClockTime
+import cz.alldots.app.domain.EventInvitee
 import cz.alldots.app.domain.InvitationAnswer
 import cz.alldots.app.domain.JournalPeriod
 import cz.alldots.app.domain.JournalPeriodType
@@ -183,6 +184,24 @@ class QueuedWritesRepositoryTest {
         assertEquals(
             RepositoryResult.Content(Unit),
             attendance.respond("s1@2026-11-23", AttendanceAnswer.TENTATIVE, onlyOccurrence = true),
+        )
+    }
+
+    @Test fun `a change of an event's invitees waits in the queue and answers as done`() = runTest {
+        val api = api()
+        reachable = false
+        val attendance = HttpEventAttendanceRepository(api)
+        val path = "/api/calendar/events/s1@2026-11-23/attendance/invitees"
+        assertEquals(QueuedRoute.EVENT_INVITEES, QueuedRoute.of(HttpMethod.Post, path))
+        assertEquals(
+            RepositoryResult.Content(Unit),
+            attendance.changeInvitees(
+                "s1@2026-11-23",
+                listOf(EventInvitee("eva@example.test", "Eva", "p-eva")),
+                listOf("petr@example.test"),
+                onlyOccurrence = true,
+                mailboxId = null,
+            ),
         )
     }
 

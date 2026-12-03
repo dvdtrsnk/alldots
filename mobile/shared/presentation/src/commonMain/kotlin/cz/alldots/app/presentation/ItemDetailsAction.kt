@@ -53,9 +53,28 @@ sealed interface ItemDetailsAction {
      * the whole meeting (all its events). An event that is not recurring is always answered whole.
      */
     data class AnswerAttendance(val reply: AttendanceReply, val onlyOccurrence: Boolean) : ItemDetailsAction
+
+    /**
+     * Invites [invitees] to an event's meeting: with [onlyOccurrence] this occurrence of a recurring event alone, else
+     * all its events. [mailboxId] is the mailbox an event that invites by mail sends the invitations from.
+     */
+    data class Invite(
+        val invitees: List<Invitee>,
+        val onlyOccurrence: Boolean,
+        val mailboxId: String?,
+    ) : ItemDetailsAction
+
+    /** Removes the attendee with the address [address], with [onlyOccurrence] from this occurrence alone. */
+    data class RemoveAttendee(val address: String, val onlyOccurrence: Boolean) : ItemDetailsAction
+
+    /** Opens the People item [personId] of an attendee. */
+    data class OpenPerson(val personId: String) : ItemDetailsAction
 }
 
 sealed interface ItemDetailsEffect {
     /** The item is in the trash: the sheet closes. */
     data object Deleted : ItemDetailsEffect
+
+    /** Shows the People item [personId]. */
+    data class ShowPerson(val personId: String) : ItemDetailsEffect
 }

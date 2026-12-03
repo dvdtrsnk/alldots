@@ -7,6 +7,7 @@ import cz.alldots.app.domain.AttendanceAnswer
 import cz.alldots.app.domain.AttendanceStatus
 import cz.alldots.app.domain.EventAttendance
 import cz.alldots.app.domain.EventAttendee
+import cz.alldots.app.domain.EventInvitee
 import cz.alldots.app.domain.EventOrganizer
 import cz.alldots.app.domain.RepositoryResult
 import io.ktor.client.engine.mock.MockEngine
@@ -27,13 +28,13 @@ import kotlin.test.assertIs
 
 private const val ATTENDANCE =
     """{"organizer":{"name":"Daniel","email":"daniel@example.test","isSelf":false},"attendees":[""" +
-        """{"name":"Me","email":"me@example.test","isSelf":true,"status":"accepted"},""" +
+        """{"name":"Me","email":"me@example.test","isSelf":true,"status":"accepted","personId":null},""" +
         """{"name":null,"email":"eva@example.test","isSelf":false,"status":"tentative"},""" +
         """{"name":"Jana","email":null,"isSelf":false,"status":"declined"},""" +
-        """{"name":"Petr","email":"petr@example.test","isSelf":false,"status":"needsAction"},""" +
+        """{"name":"Petr","email":"petr@example.test","isSelf":false,"status":"needsAction","personId":"p-petr"},""" +
         """{"name":"Odd","email":"odd@example.test","isSelf":false,"status":null},""" +
         """{"name":"New","email":"new@example.test","isSelf":false,"status":"delegated"}],""" +
-        """"canRespond":true,"recurring":true}"""
+        """"canRespond":true,"canInvite":true,"canRemove":false,"recurring":true}"""
 
 class HttpEventAttendanceRepositoryTest {
     private val requests = mutableListOf<HttpRequestData>()
@@ -63,12 +64,14 @@ class HttpEventAttendanceRepositoryTest {
                     EventAttendee("Me", "me@example.test", AttendanceStatus.ACCEPTED, isSelf = true),
                     EventAttendee(null, "eva@example.test", AttendanceStatus.TENTATIVE, isSelf = false),
                     EventAttendee("Jana", null, AttendanceStatus.DECLINED, isSelf = false),
-                    EventAttendee("Petr", "petr@example.test", AttendanceStatus.NEEDS_ACTION, isSelf = false),
+                    EventAttendee("Petr", "petr@example.test", AttendanceStatus.NEEDS_ACTION, isSelf = false, "p-petr"),
                     EventAttendee("Odd", "odd@example.test", AttendanceStatus.UNKNOWN, isSelf = false),
                     EventAttendee("New", "new@example.test", AttendanceStatus.UNKNOWN, isSelf = false),
                 ),
                 canRespond = true,
                 recurring = true,
+                canInvite = true,
+                canRemove = false,
             ),
             assertIs<RepositoryResult.Content<EventAttendance>>(result).value,
         )
@@ -118,4 +121,45 @@ class HttpEventAttendanceRepositoryTest {
         val result = repository().respond("e1", AttendanceAnswer.ACCEPT, false)
         assertEquals(FailureKind.REJECTED, assertIs<RepositoryResult.Failure>(result).kind)
     }
+
+    @Test fun `an invitee change is sent with only what it holds`() = runTest {
+        handler = { json("""{"queued":true}""", HttpStatusCode.Accepted) }
+        val repository = repository()
+        val eva = EventInvitee("eva@example.test", "Eva", "p-eva")
+        val typed = EventInvitee("new@example.test", null, null)
+        listOf(
+            InviteesCall(listOf(eva, typed), emptyList(), false, null) to
+                """{"add":[{"email":"eva@example.test","name":"Eva","personId":"p-eva"},""" +
+                """{"email":"new@example.test"}]}""",
+            InviteesCall(emptyList(), listOf("petr@example.test"), true, null) to
+                """{"remove":["petr@example.test"],"onlyOccurrence":true}""",
+            InviteesCall(listOf(eva), listOf("petr@example.test"), false, "m2") to
+                """{"add":[{"email":"eva@example.test","name":"Eva","personId":"p-eva"}],""" +
+                """"remove":["petr@example.test"],"mailboxId":"m2"}""",
+        ).forEachIndexed { index, (call, body) ->
+            val result = repository.changeInvitees("s1@2026-11-24", call.add, call.remove, call.only, call.mailbox)
+            assertEquals(RepositoryResult.Content(Unit), result)
+            assertEquals(HttpMethod.Post, requests[index].method)
+            assertEquals("/api/calendar/events/s1@2026-11-24/attendance/invitees", requests[index].url.encodedPath)
+            assertEquals(Json.parseToJsonElement(body), Json.parseToJsonElement(bodies[index]))
+        }
+    }
+
+    @Test fun `an invitee change the server refuses is a failure and one by mail is done at once`() = runTest {
+        handler = { json("""{"error":"conflict"}""", HttpStatusCode.Conflict) }
+        val refused = repository().changeInvitees("e1", emptyList(), listOf("a@b.test"), false, null)
+        assertEquals(FailureKind.REJECTED, assertIs<RepositoryResult.Failure>(refused).kind)
+
+        handler = { json("""{"queued":false}""") }
+        val invite = listOf(EventInvitee("a@b.test", null, "p-a"))
+        val result = repository().changeInvitees("e1", invite, emptyList(), false, null)
+        assertEquals(RepositoryResult.Content(Unit), result)
+    }
+
+    private data class InviteesCall(
+        val add: List<EventInvitee>,
+        val remove: List<String>,
+        val only: Boolean,
+        val mailbox: String?,
+    )
 }

@@ -41,8 +41,9 @@ internal class ItemDetailsDependencies(
  *
  * An event also shows its meeting's attendance, read after the item, again with every load of the item and whenever
  * the server reports a change of the calendar or the invitations; a failed read keeps what the sheet shows. An answer
- * shows at once and stays shown until a read returns it or the sheet is left, because the provider applies it later;
- * an answer the server refuses shows a notice and the attendance as read.
+ * shows at once and stays shown until a read returns it or the sheet is left, because the provider applies it later.
+ * Invitees added or removed show at once until the next read after the server took the change. An answer or a change
+ * the server refuses shows a notice and the attendance as read.
  */
 class ItemDetailsViewModel internal constructor(
     private val kind: ItemKind,
@@ -80,6 +81,15 @@ class ItemDetailsViewModel internal constructor(
             ItemDetailsAction.LoadChoices -> loadChoices()
             ItemDetailsAction.Delete -> delete()
             is ItemDetailsAction.AnswerAttendance -> meeting?.answer(action.reply, action.onlyOccurrence)
+            is ItemDetailsAction.Invite -> meeting?.change(
+                add = action.invitees.map { it.toEventInvitee() },
+                remove = emptyList(),
+                onlyOccurrence = action.onlyOccurrence,
+                mailboxId = action.mailboxId,
+            )
+            is ItemDetailsAction.RemoveAttendee ->
+                meeting?.change(emptyList(), listOf(action.address), action.onlyOccurrence, mailboxId = null)
+            is ItemDetailsAction.OpenPerson -> emit(ItemDetailsEffect.ShowPerson(action.personId))
             is ItemDetailsAction.SetTitle, ItemDetailsAction.ToggleDone, ItemDetailsAction.Skip,
             is ItemDetailsAction.SetDescription,
             is ItemDetailsAction.SetPlace, is ItemDetailsAction.SetFlagged, is ItemDetailsAction.SetDate,

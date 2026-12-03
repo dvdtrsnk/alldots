@@ -109,6 +109,7 @@ internal object QueuedWriteProjection {
             QueuedRoute.TASK_DAY_TIME,
             QueuedRoute.PERIOD_PAGE,
             QueuedRoute.EVENT_ATTENDANCE_ANSWER,
+            QueuedRoute.EVENT_INVITEES,
             -> element
         }
 

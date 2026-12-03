@@ -53,6 +53,7 @@ import cz.alldots.app.presentation.DetailViewModel
 import cz.alldots.app.presentation.HomeViewModel
 import cz.alldots.app.presentation.HomeViewModelFactory
 import cz.alldots.app.presentation.InboxViewModelFactory
+import cz.alldots.app.presentation.InviteeViewModelFactory
 import cz.alldots.app.presentation.ItemDetailsViewModel
 import cz.alldots.app.presentation.ItemViewModel
 import cz.alldots.app.presentation.LoginViewModel
@@ -194,6 +195,9 @@ class HomeSDK(
     /** The Podrobnosti sheet of the task or event [itemId]. */
     fun itemDetailsViewModel(kind: ItemKind, itemId: String): ItemDetailsViewModel =
         workViewModels.itemDetailsViewModel(kind, itemId)
+
+    /** The picker of whom to invite to an event from its Podrobnosti sheet. */
+    val invitees: InviteeSDK = InviteeSDK(InviteeViewModelFactory(work.people, work.mailboxes))
 
     /** The mail screens: the thread list, a thread, writing a message, the mailboxes and the accounts. */
     val mail: MailSDK = MailSDK(auth.api, syncChanges, threadLists)

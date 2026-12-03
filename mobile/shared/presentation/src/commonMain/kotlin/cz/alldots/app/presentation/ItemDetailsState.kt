@@ -19,7 +19,7 @@ enum class ChoicesPhase { IDLE, LOADING, READY, ERROR }
  * sheet shows what the server holds again.
  *
  * [attendance] is who an event's meeting invites and how each answered, `null` for a task, for an event without
- * attendees and until it is read. [sentAnswer] is the person's answer to it that was sent and that no read has
+ * attendees that the person cannot invite to, and until it is read. [sentAnswer] is the person's answer to it that was sent and that no read has
  * returned yet; the attendance shows it until a read returns it or the sheet is left.
  */
 data class ItemDetailsState(

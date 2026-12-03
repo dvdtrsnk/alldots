@@ -330,6 +330,12 @@ class QueuedWriteProjectionTest {
                 "/api/calendar/events/i1/attendance/respond",
                 """{"response":"accepted"}""",
             ),
+            pending(
+                QueuedRoute.EVENT_INVITEES,
+                HttpMethod.Post,
+                "/api/calendar/events/i1/attendance/invitees",
+                """{"remove":["eva@example.test"]}""",
+            ),
         ).forEach { write -> assertSame(keptItem, project(itemRead, keptItem, write)) }
     }
 

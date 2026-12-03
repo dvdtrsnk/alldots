@@ -9,6 +9,7 @@ import cz.alldots.app.domain.AttendanceAnswer
 import cz.alldots.app.domain.CatalogRepository
 import cz.alldots.app.domain.EventAttendance
 import cz.alldots.app.domain.EventAttendanceRepository
+import cz.alldots.app.domain.EventInvitee
 import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.ItemChanges
 import cz.alldots.app.domain.ItemRepository
@@ -78,8 +79,10 @@ class FakeWork {
     var onRespond: suspend (String, AttendanceAnswer, Boolean) -> RepositoryResult<Unit> = { _, _, _ ->
         RepositoryResult.Content(Unit)
     }
+    var onChangeInvitees: suspend (InviteesCall) -> RepositoryResult<Unit> = { RepositoryResult.Content(Unit) }
     val attendanceReads = mutableListOf<String>()
     val responses = mutableListOf<Triple<String, AttendanceAnswer, Boolean>>()
+    val inviteeChanges = mutableListOf<InviteesCall>()
 
     /** The server's reports that the calendar or the invitations changed. */
     val serverChanges = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
@@ -97,6 +100,18 @@ class FakeWork {
         ): RepositoryResult<Unit> {
             responses += Triple(eventId, answer, onlyOccurrence)
             return onRespond(eventId, answer, onlyOccurrence)
+        }
+
+        override suspend fun changeInvitees(
+            eventId: String,
+            add: List<EventInvitee>,
+            remove: List<String>,
+            onlyOccurrence: Boolean,
+            mailboxId: String?,
+        ): RepositoryResult<Unit> {
+            val call = InviteesCall(eventId, add, remove, onlyOccurrence, mailboxId)
+            inviteeChanges += call
+            return onChangeInvitees(call)
         }
     }
 
@@ -144,3 +159,12 @@ class FakeWork {
         serverChanges,
     )
 }
+
+/** One call of [EventAttendanceRepository.changeInvitees]. */
+data class InviteesCall(
+    val eventId: String,
+    val add: List<EventInvitee>,
+    val remove: List<String>,
+    val onlyOccurrence: Boolean,
+    val mailboxId: String?,
+)
