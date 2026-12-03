@@ -26,6 +26,7 @@ import {
   CalDavServerUnreachableError,
 } from "../calendar/sync/adapters/caldav/caldavErrors.js";
 import { discoverCalendarHome } from "../calendar/sync/adapters/caldav/caldavClient.js";
+import { overrideRemoteId } from "../calendar/sync/adapters/caldav/caldavIcal.js";
 import {
   allowsWellKnownDelegation,
   caldavCredentialScope,
@@ -682,6 +683,28 @@ describe("CalDAV adapter against a fake server", () => {
     expect(await caldav.respondToInvitation(work, lunch, { response: "accepted", attendeeEmails: [] }, signal())).toBe(
       "gone",
     );
+  });
+
+  it("answers one occurrence in its override, leaving the series' answer as it was", async () => {
+    const caldav = adapter();
+    const work = await calendarNamed(caldav, "Work");
+    const events = (await caldav.fetchChanges(work, null, fetchOptions())).upserts;
+    const standup = eventNamed(events, "Standup");
+    const answer = {
+      response: "tentative",
+      attendeeEmails: ["owner@example.test"],
+      occurrence: { recurrenceId: "2026-12-09T09:00", timeZone: "Europe/Prague" },
+    } as const;
+
+    expect(await caldav.respondToInvitation(work, standup, answer, signal())).toBe("answered");
+
+    const after = byRemoteId((await caldav.fetchChanges(work, null, fetchOptions())).upserts);
+    expect(after.get("standup-uid")?.attendees[0]?.status).toBe("NEEDS-ACTION");
+    expect(after.get(overrideRemoteId("standup-uid", "2026-12-09T09:00"))).toMatchObject({
+      seriesRemoteId: "standup-uid",
+      fields: { date: "2026-12-09", timeFrom: "09:00", timeTo: "09:15", recurrenceId: "2026-12-09T09:00" },
+      attendees: [{ email: "owner@example.test", status: "TENTATIVE" }],
+    });
   });
 
   describe("an edit of a resource that holds a value ical.js cannot read", () => {

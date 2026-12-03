@@ -9,6 +9,7 @@ import { createUser } from "../auth/usersStore.js";
 import { logger as calendarLogger } from "../calendar/logger.js";
 import {
   CalendarSyncEventConflictError,
+  CalendarSyncWriteUnsupportedError,
   type RemoteCalendar,
   type RemoteEventFields,
 } from "../calendar/sync/adapter.js";
@@ -1021,6 +1022,71 @@ describe("Google Calendar adapter", () => {
           adapter.respondToInvitation(calendar, { remoteId: "gone", href: null, etag: null }, answer, signal()),
         ),
       ).toBe("gone");
+    });
+
+    it("answers one occurrence on the series' instance at its original start", async () => {
+      const instance = {
+        id: "standup_20261125T140000Z",
+        etag: '"o1"',
+        status: "confirmed",
+        recurringEventId: "standup",
+        originalStartTime: { dateTime: "2026-11-25T09:00:00-05:00", timeZone: "America/New_York" },
+        start: { dateTime: "2026-11-25T09:00:00-05:00", timeZone: "America/New_York" },
+        end: { dateTime: "2026-11-25T09:30:00-05:00", timeZone: "America/New_York" },
+        organizer: { email: "olga@example.test" },
+        attendees: [{ email: "me.alias@example.test", self: true, responseStatus: "accepted" }],
+      };
+      google.on("GET", `/calendars/${PRIMARY}/events/standup/instances`, () => ({
+        status: 200,
+        body: { items: [instance] },
+      }));
+      google.on("GET", `/calendars/${PRIMARY}/events/standup_20261125T140000Z`, () => ({
+        status: 200,
+        body: instance,
+      }));
+      google.on("PATCH", `/calendars/${PRIMARY}/events/standup_20261125T140000Z`, () => ({
+        status: 200,
+        body: { ...instance, etag: '"o2"' },
+      }));
+      google.on("GET", `/users/me/calendarList/${PRIMARY}`, () => ({
+        status: 200,
+        body: { timeZone: "America/New_York", defaultReminders: [] },
+      }));
+      const run = adapterIn(await createGoogleAccount(GRANT));
+      const answer = {
+        response: "declined",
+        attendeeEmails: [PRIMARY],
+        occurrence: { recurrenceId: "2026-11-25T09:00", timeZone: "America/New_York" },
+      } as const;
+
+      expect(
+        await run((adapter) =>
+          adapter.respondToInvitation(calendar, { remoteId: "standup", href: null, etag: '"e-1"' }, answer, signal()),
+        ),
+      ).toBe("answered");
+      const patch = google.requests.find((request) => request.method === "PATCH");
+      expect(patch?.path).toBe(`/calendars/${PRIMARY}/events/standup_20261125T140000Z`);
+      expect(patch?.body).toEqual({
+        attendees: [{ email: "me.alias@example.test", responseStatus: "declined" }],
+        attendeesOmitted: true,
+      });
+    });
+
+    it("refuses one occurrence the series does not have", async () => {
+      google.on("GET", `/calendars/${PRIMARY}/events/standup/instances`, () => ({ status: 200, body: { items: [] } }));
+      const run = adapterIn(await createGoogleAccount(GRANT));
+      const answer = {
+        response: "accepted",
+        attendeeEmails: [PRIMARY],
+        occurrence: { recurrenceId: "2026-11-26T09:00", timeZone: "America/New_York" },
+      } as const;
+
+      await expect(
+        run((adapter) =>
+          adapter.respondToInvitation(calendar, { remoteId: "standup", href: null, etag: '"e-1"' }, answer, signal()),
+        ),
+      ).rejects.toBeInstanceOf(CalendarSyncWriteUnsupportedError);
+      expect(google.requests.some((request) => request.method === "PATCH")).toBe(false);
     });
 
     it("an adapter running in another tenant cannot use the account's credential", async () => {

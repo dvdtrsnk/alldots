@@ -8,7 +8,9 @@ import {
   parseCalendarResource,
   parseOverrideRemoteId,
   serializeNewResource,
+  setAttendeeParticipation,
 } from "../sync/adapters/caldav/caldavIcal.js";
+import { CalendarSyncWriteUnsupportedError } from "../sync/adapter.js";
 
 const ADDRESS = { href: "https://caldav.example.test/cal/event.ics", etag: '"1"' };
 
@@ -310,5 +312,128 @@ describe("a generated VTIMEZONE", () => {
     expect(serializeNewResource("u1", base)).toContain("TZID:America/New_York");
     expect(serializeNewResource("u2", { ...base, timeZone: "UTC" })).not.toContain("BEGIN:VTIMEZONE");
     expect(serializeNewResource("u3", { ...base, timeFrom: null, timeTo: null })).not.toContain("BEGIN:VTIMEZONE");
+  });
+});
+
+const ICLOUD_ORGANIZER = "ORGANIZER;CN=Daniel;EMAIL=daniel@example.test:/aODY2/principal/";
+const ICLOUD_SELF = "ATTENDEE;CN=Me;EMAIL=me@example.test;PARTSTAT=ACCEPTED;ROLE=REQ-PARTICIPANT:/aMTUz/principal/";
+
+describe("CalDAV participant addresses", () => {
+  function eventOf(...lines: string[]) {
+    const event = parseCalendarResource(
+      resource("DTSTART:20261127T090000Z", "DTEND:20261127T100000Z", "SUMMARY:Review", ...lines),
+      ADDRESS,
+    )?.events[0];
+    if (event === undefined) throw new Error("the resource did not parse");
+    return event;
+  }
+
+  it("takes iCloud's EMAIL parameter for a principal path", () => {
+    const event = eventOf(ICLOUD_ORGANIZER, ICLOUD_SELF);
+
+    expect(event.organizer).toEqual({ email: "daniel@example.test", name: "Daniel", role: null, status: null });
+    expect(event.attendees).toEqual([
+      { email: "me@example.test", name: "Me", role: "REQ-PARTICIPANT", status: "ACCEPTED" },
+    ]);
+  });
+
+  it("has no address for a principal path without EMAIL", () => {
+    const event = eventOf("ATTENDEE;CN=Petr;PARTSTAT=DECLINED:/aNDEy/principal/");
+
+    expect(event.attendees).toEqual([{ email: null, name: "Petr", role: null, status: "DECLINED" }]);
+  });
+
+  it("keeps a mailto address and prefers it to EMAIL", () => {
+    const event = eventOf("ATTENDEE;CN=Jana;EMAIL=other@example.test:mailto:jana@example.test");
+
+    expect(event.attendees[0]?.email).toBe("jana@example.test");
+  });
+});
+
+describe("writing the account's PARTSTAT", () => {
+  const OWN = new Set(["me@example.test"]);
+  const SERIES = [
+    "DTSTART;TZID=Europe/Prague:20261126T073000",
+    "DTEND;TZID=Europe/Prague:20261126T090000",
+    "RRULE:FREQ=WEEKLY",
+    "EXDATE;TZID=Europe/Prague:20261217T073000",
+    "SUMMARY:Gym",
+    ICLOUD_ORGANIZER,
+    ICLOUD_SELF,
+    "ATTENDEE;CN=Petr;EMAIL=petr@example.test;PARTSTAT=ACCEPTED:/aNDEy/principal/",
+  ];
+
+  function withOverride(text: string): string {
+    return text.replace(
+      "END:VCALENDAR",
+      [
+        "BEGIN:VEVENT",
+        "UID:event-uid",
+        "DTSTAMP:20261101T000000Z",
+        "RECURRENCE-ID;TZID=Europe/Prague:20261203T073000",
+        "DTSTART;TZID=Europe/Prague:20261203T080000",
+        "DTEND;TZID=Europe/Prague:20261203T093000",
+        "SUMMARY:Gym late",
+        ICLOUD_ORGANIZER,
+        ICLOUD_SELF,
+        "END:VEVENT",
+        "END:VCALENDAR",
+      ].join("\r\n"),
+    );
+  }
+
+  function selfStatuses(text: string) {
+    const parsed = parseCalendarResource(text, ADDRESS);
+    return (parsed?.events ?? []).map((event) => ({
+      recurrenceId: event.fields.recurrenceId,
+      self: event.attendees.find((attendee) => attendee.email === "me@example.test")?.status ?? null,
+      others: event.attendees.filter((attendee) => attendee.email !== "me@example.test").map((a) => a.status),
+    }));
+  }
+
+  it("finds the account's attendee through EMAIL in the series and every override", () => {
+    const text = setAttendeeParticipation(withOverride(resource(...SERIES)), OWN, "DECLINED");
+
+    expect(text).not.toBeNull();
+    expect(selfStatuses(text ?? "")).toEqual([
+      { recurrenceId: null, self: "DECLINED", others: ["ACCEPTED"] },
+      { recurrenceId: "2026-12-03T07:30", self: "DECLINED", others: [] },
+    ]);
+  });
+
+  it("answers only the override of an occurrence that has one", () => {
+    const text = setAttendeeParticipation(withOverride(resource(...SERIES)), OWN, "TENTATIVE", "2026-12-03T07:30");
+
+    expect(selfStatuses(text ?? "")).toEqual([
+      { recurrenceId: null, self: "ACCEPTED", others: ["ACCEPTED"] },
+      { recurrenceId: "2026-12-03T07:30", self: "TENTATIVE", others: [] },
+    ]);
+  });
+
+  it("adds the override of an occurrence that has none, with the master's attendees and duration", () => {
+    const text = setAttendeeParticipation(resource(...SERIES), OWN, "DECLINED", "2026-12-10T07:30");
+    const events = parseCalendarResource(text ?? "", ADDRESS)?.events ?? [];
+
+    expect(selfStatuses(text ?? "")).toEqual([
+      { recurrenceId: null, self: "ACCEPTED", others: ["ACCEPTED"] },
+      { recurrenceId: "2026-12-10T07:30", self: "DECLINED", others: ["ACCEPTED"] },
+    ]);
+    expect(events[1]?.fields).toMatchObject({
+      name: "Gym",
+      date: "2026-12-10",
+      timeFrom: "07:30",
+      timeTo: "09:00",
+      timeZone: "Europe/Prague",
+      recurrenceRule: null,
+      exceptionDates: null,
+    });
+    expect(events[1]?.organizer?.email).toBe("daniel@example.test");
+  });
+
+  it("refuses an occurrence the series excludes, and answers nothing without the account's attendee", () => {
+    expect(() => setAttendeeParticipation(resource(...SERIES), OWN, "ACCEPTED", "2026-12-17T07:30")).toThrow(
+      CalendarSyncWriteUnsupportedError,
+    );
+    expect(setAttendeeParticipation(resource(...SERIES), new Set(["x@example.test"]), "ACCEPTED")).toBeNull();
   });
 });

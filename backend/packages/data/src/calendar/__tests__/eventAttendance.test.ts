@@ -390,9 +390,9 @@ describe("the attendance of a synced Event", () => {
     it("refuses an Event the account cannot answer, with nothing written", async () => {
       await syncedAccount(provider(true), [meeting()]);
 
-      await expect(respond(await eventId("Design review", "2026-11-27"), { response: "accepted" })).rejects.toBeInstanceOf(
-        ConflictError,
-      );
+      await expect(
+        respond(await eventId("Design review", "2026-11-27"), { response: "accepted" }),
+      ).rejects.toBeInstanceOf(ConflictError);
       expect(await invitations()).toEqual([]);
       expect(await respondJobs()).toEqual([]);
     });
@@ -401,9 +401,7 @@ describe("the attendance of a synced Event", () => {
       await syncedAccount(provider(), [meeting()]);
       const id = await eventId("Design review", "2026-11-27");
 
-      await expect(respond(id, { response: "accepted", onlyOccurrence: true })).rejects.toBeInstanceOf(
-        ValidationError,
-      );
+      await expect(respond(id, { response: "accepted", onlyOccurrence: true })).rejects.toBeInstanceOf(ValidationError);
       await expect(respond(id, { response: "maybe" })).rejects.toBeInstanceOf(ValidationError);
       await expect(respond(id, { response: "accepted", extra: 1 })).rejects.toBeInstanceOf(ValidationError);
       expect(await invitations()).toEqual([]);

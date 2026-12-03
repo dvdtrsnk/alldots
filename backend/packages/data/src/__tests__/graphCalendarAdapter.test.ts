@@ -810,6 +810,44 @@ describe("Microsoft Graph calendar adapter", () => {
       ).toBe("gone");
     });
 
+    it("answers one occurrence through the series' occurrence at its original start", async () => {
+      const graph = new FakeGraph({
+        ...workRoutes(),
+        "POST /me/events/AAMkSeries-standup-occ-1130/decline": () => new Response(null, { status: 202 }),
+      });
+      const seriesRef = { remoteId: "AAMkSeries-standup", href: null, etag: null };
+      const answer = {
+        response: "declined",
+        attendeeEmails: [],
+        occurrence: { recurrenceId: "2026-11-30T09:00", timeZone: "Europe/Prague" },
+      } as const;
+
+      expect(await adapterOn(graph).respondToInvitation(WORK, seriesRef, answer, signal())).toBe("answered");
+      const answers = graph.graphRequests().filter((request) => request.method === "POST");
+      expect(answers.map((request) => [request.url.pathname, request.body])).toEqual([
+        [expect.stringMatching(/\/me\/events\/AAMkSeries-standup-occ-1130\/decline$/), { sendResponse: true }],
+      ]);
+    });
+
+    it("refuses to answer an occurrence the series does not have", async () => {
+      const graph = new FakeGraph(workRoutes());
+      const answer = {
+        response: "accepted",
+        attendeeEmails: [],
+        occurrence: { recurrenceId: "2026-11-18T09:00", timeZone: "Europe/Prague" },
+      } as const;
+
+      await expect(
+        adapterOn(graph).respondToInvitation(
+          WORK,
+          { remoteId: "AAMkSeries-standup", href: null, etag: null },
+          answer,
+          signal(),
+        ),
+      ).rejects.toBeInstanceOf(GraphCalendarWriteUnsupportedError);
+      expect(graph.graphRequests().filter((request) => request.method === "POST")).toEqual([]);
+    });
+
     it("deletes with If-Match, and an Event already gone is deleted", async () => {
       const graph = new FakeGraph({ "DELETE /me/events/AAMkEv-review": () => json({}, 404) });
       await adapterOn(graph).deleteEvent(WORK, { remoteId: "AAMkEv-review", href: null, etag: 'W/"r1"' }, signal());
