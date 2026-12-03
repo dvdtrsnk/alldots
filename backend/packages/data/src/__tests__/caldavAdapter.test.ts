@@ -685,6 +685,57 @@ describe("CalDAV adapter against a fake server", () => {
     );
   });
 
+  it("invites to an Event the account organizes and removes from it, conditional on the etag", async () => {
+    const caldav = adapter();
+    const work = await calendarNamed(caldav, "Work");
+    const events = (await caldav.fetchChanges(work, null, fetchOptions())).upserts;
+    const lunch = eventNamed(events, "Lunch");
+    const base = { remove: [], ownAddresses: ["owner@example.test"], asGuest: false };
+
+    expect(
+      await caldav.changeAttendees(
+        work,
+        lunch,
+        { ...base, add: [{ email: "anna@example.test", name: "Anna" }] },
+        signal(),
+      ),
+    ).toBe("changed");
+
+    const window = { window: WINDOW, signal: signal() };
+    const invited = await caldav.getEvent(work, { ...lunch, etag: null }, window);
+    expect(invited?.organizer?.email).toBe("owner@example.test");
+    expect(invited?.attendees).toEqual([
+      { email: "anna@example.test", name: "Anna", role: "REQ-PARTICIPANT", status: "NEEDS-ACTION" },
+    ]);
+    const current = { ...lunch, etag: server.resource("work", "lunch.ics")?.etag ?? null };
+    expect(
+      await caldav.changeAttendees(work, current, { ...base, add: [], remove: ["anna@example.test"] }, signal()),
+    ).toBe("changed");
+    expect((await caldav.getEvent(work, { ...lunch, etag: null }, window))?.attendees).toEqual([]);
+
+    server.refuseNextWrite = true;
+    await expect(
+      caldav.changeAttendees(work, current, { ...base, add: [{ email: "jiri@example.test", name: null }] }, signal()),
+    ).rejects.toBeInstanceOf(CalendarSyncEventConflictError);
+    await expect(
+      caldav.changeAttendees(
+        work,
+        current,
+        { ...base, asGuest: true, add: [{ email: "jiri@example.test", name: null }] },
+        signal(),
+      ),
+    ).rejects.toBeInstanceOf(CalendarSyncWriteUnsupportedError);
+    await caldav.deleteEvent(work, { ...lunch, etag: null }, signal());
+    expect(
+      await caldav.changeAttendees(
+        work,
+        current,
+        { ...base, add: [{ email: "jiri@example.test", name: null }] },
+        signal(),
+      ),
+    ).toBe("gone");
+  });
+
   it("answers one occurrence in its override, leaving the series' answer as it was", async () => {
     const caldav = adapter();
     const work = await calendarNamed(caldav, "Work");

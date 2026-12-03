@@ -4507,7 +4507,14 @@ const ROUTE_CASES: Record<string, RouteCase> = {
     await expectForeign404(b.member, [foreign.eventId], ([id]) => attendanceOf(id));
     await expectForeign404(b.member, [foreign.seriesId], ([id]) => attendanceOf(`${id}@2026-10-23`));
     const empty = await sendOk(b.member, attendanceOf(own.eventId));
-    expect(JSON.parse(empty)).toEqual({ organizer: null, attendees: [], canRespond: false, recurring: false });
+    expect(JSON.parse(empty)).toEqual({
+      organizer: null,
+      attendees: [],
+      canRespond: false,
+      canInvite: true,
+      canRemove: true,
+      recurring: false,
+    });
     expect(JSON.parse(await sendOk(b.member, attendanceOf(`${own.seriesId}@2026-10-23`)))).toMatchObject({
       recurring: true,
     });
@@ -4532,6 +4539,22 @@ const ROUTE_CASES: Record<string, RouteCase> = {
     expect(
       await sendOk(a.member, POST(`/api/databases/${await databaseIdFor(a.tenantId, "invitations")}/query`, {})),
     ).toBe(invitationsOfA);
+  },
+  // B's change to the invitees of A's Event answers like a random id and leaves A's people as they were; B's own Event
+  // outside an account calendar refuses an address without its person, so the 404 is not what every request gets.
+  "calendar event invitees": async () => {
+    const [own, foreign] = [
+      await createItemAs(b, "events", { name: "Invitee probe of B", date: "2026-10-16" }),
+      await createItemAs(a, "events", { name: "Invitee probe of A", date: "2026-10-16" }),
+    ];
+    const invite = (id: string | undefined): Request =>
+      POST(`/api/calendar/events/${id}/attendance/invitees`, { add: [{ email: "probe@example.test" }] });
+    const peopleOfA = await sendOk(a.member, GET(`/api/events/${foreign}/people`));
+
+    await expectForeign404(b.member, [foreign], ([id]) => invite(id));
+    const refused = await send(b.member, invite(own));
+    expect(refused.status, refused.text).toBe(400);
+    expect(await sendOk(a.member, GET(`/api/events/${foreign}/people`))).toBe(peopleOfA);
   },
   // B's request naming A's account answers like a random id, queues nothing for A and does not debounce A's own.
   "calendar account sync": async () => {
