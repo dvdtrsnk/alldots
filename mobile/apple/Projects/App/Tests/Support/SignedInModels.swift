@@ -55,6 +55,10 @@ final class SignedInModels: ScreenModelFactory {
         real.makeItemDetails(kind: kind, itemId: itemId)
     }
 
+    func makeInviteePicker(invitesByMail: Bool) -> any InviteePickerScreenModel {
+        real.makeInviteePicker(invitesByMail: invitesByMail)
+    }
+
     func makeCollection(target: CollectionTarget) -> any CollectionScreenModel { real.makeCollection(target: target) }
 
     func makeItem(itemId: String, databaseKey: String?) -> any ItemScreenModel {

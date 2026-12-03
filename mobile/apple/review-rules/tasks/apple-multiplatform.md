@@ -47,8 +47,10 @@ finding of this task.
    (a gesture that begins only with two touches, which no SwiftUI gesture
    waits for), DesignSystem's `PresentationLayer.swift` (which presentation
    a drop target is on and which one is on top at a point, which SwiftUI does
-   not say) and DesignSystem's `DocumentScanner.swift` (the system document
-   scanner, a view controller SwiftUI has no view for). Any other UIKit use, or one of these files grown beyond what its
+   not say), DesignSystem's `DocumentScanner.swift` (the system document
+   scanner, a view controller SwiftUI has no view for) and DesignSystem's
+   `MessageComposer.swift` (the system message composer, a view controller
+   SwiftUI has no view for). Any other UIKit use, or one of these files grown beyond what its
    comment names, is this finding.
 7. A `Button` that is a whole `List` row without `.listRowButton()` — low: on
    macOS it stays a small bordered push button that reacts only on its

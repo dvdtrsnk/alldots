@@ -152,10 +152,11 @@ final class SharedDetailsMappingTests: XCTestCase {
     func testDetailsMapsTheAttendanceAndTheSentAnswer() {
         let attendance = SharedSDK.ItemAttendance(
             organizer: nil,
-            attendees: [SharedSDK.AttendanceAttendee(name: "Me", address: nil, status: .accepted, isSelf: true)],
-            canRespond: true,
-            recurring: false,
-            answer: .accept
+            attendees: [
+                SharedSDK.AttendanceAttendee(name: "Me", address: nil, status: .accepted, isSelf: true, personId: nil)
+            ],
+            canRespond: true, recurring: false, answer: .accept,
+            canInvite: false, canRemove: false, invitesByMail: false, changeAsksOccurrence: false
         )
         let state = Details.state(detailsState(.content, kind: .event, attendance: attendance, sentAnswer: .accept))
         XCTAssertEqual(

@@ -88,14 +88,32 @@ extension SharedItemDetailsScreenModel {
         case .toggleDone: SharedSDK.ItemDetailsActionToggleDone.shared
         case .skip: SharedSDK.ItemDetailsActionSkip.shared
         case .delete: SharedSDK.ItemDetailsActionDelete.shared
-        case .answerAttendance(let reply, let onlyOccurrence):
-            SharedSDK.ItemDetailsActionAnswerAttendance(reply: reply.shared, onlyOccurrence: onlyOccurrence)
+        case .answerAttendance, .invite, .removeAttendee, .openPerson:
+            attendanceAction(action)
         case .setTitle, .setDescription, .setPlace, .setFlagged, .setRepeat:
             fieldAction(action)
         case .setDate, .setTimed, .setEnded, .setTimeFrom, .setTimeTo, .setAllDay:
             scheduleAction(action)
         case .selectProject, .togglePerson, .removeFile, .unlink, .relink:
             relationAction(action)
+        }
+    }
+
+    private static func attendanceAction(_ action: ItemDetailsAction) -> any SharedSDK.ItemDetailsAction {
+        switch action {
+        case .answerAttendance(let reply, let onlyOccurrence):
+            SharedSDK.ItemDetailsActionAnswerAttendance(reply: reply.shared, onlyOccurrence: onlyOccurrence)
+        case .invite(let invitees, let onlyOccurrence, let mailboxId):
+            SharedSDK.ItemDetailsActionInvite(
+                invitees: invitees.map(\.shared),
+                onlyOccurrence: onlyOccurrence,
+                mailboxId: mailboxId
+            )
+        case .removeAttendee(let address, let onlyOccurrence):
+            SharedSDK.ItemDetailsActionRemoveAttendee(address: address, onlyOccurrence: onlyOccurrence)
+        case .openPerson(let personId):
+            SharedSDK.ItemDetailsActionOpenPerson(personId: personId)
+        default: SharedSDK.ItemDetailsActionRetry.shared
         }
     }
 
@@ -144,6 +162,7 @@ extension SharedItemDetailsScreenModel {
     static func effect(_ effect: any SharedSDK.ItemDetailsEffect) -> ItemDetailsEffect {
         switch onEnum(of: effect) {
         case .deleted: .deleted
+        case .showPerson(let effect): .showPerson(personId: effect.personId)
         }
     }
 

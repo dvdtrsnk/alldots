@@ -32,25 +32,36 @@ public struct AttendanceOrganizer: Equatable, Sendable {
     }
 }
 
-/// One attendee of a meeting; `isSelf` is the person.
+/// One attendee of a meeting; `isSelf` is the person, `personId` the People item that has their address.
 public struct AttendanceAttendee: Equatable, Sendable {
 
     public let name: String?
     public let address: String?
     public let status: AttendeeStatus
     public let isSelf: Bool
+    public let personId: String?
 
-    public init(name: String?, address: String?, status: AttendeeStatus, isSelf: Bool = false) {
+    public init(
+        name: String?,
+        address: String?,
+        status: AttendeeStatus,
+        isSelf: Bool = false,
+        personId: String? = nil
+    ) {
         self.name = name
         self.address = address
         self.status = status
         self.isSelf = isSelf
+        self.personId = personId
     }
 }
 
-/// Who a synced event invites and how each answered. `attendees` are in the provider's order and never hold the
-/// organizer; the person's own attendee already shows an answer being sent. `canRespond` shows the answer bar, which
-/// marks `answer`. A `recurring` event asks whether an answer is for this event only or for all events.
+/// Who an event invites and how each answered. `attendees` are in the provider's order and never hold the organizer;
+/// the person's own attendee already shows an answer being sent, and invitees being added or removed already show so.
+/// `canRespond` shows the answer bar, which marks `answer`. A `recurring` event asks whether an answer is for this
+/// event only or for all events, and `changeAsksOccurrence` the same before invitees are added or removed.
+/// `canInvite` offers adding invitees and `canRemove` removing them. `invitesByMail` is an event outside an account
+/// calendar, which invites People from one of the person's mailboxes.
 public struct ItemAttendance: Equatable, Sendable {
 
     public let organizer: AttendanceOrganizer?
@@ -58,18 +69,44 @@ public struct ItemAttendance: Equatable, Sendable {
     public let canRespond: Bool
     public let recurring: Bool
     public let answer: AttendanceReply?
+    public let canInvite: Bool
+    public let canRemove: Bool
+    public let invitesByMail: Bool
+    public let changeAsksOccurrence: Bool
 
     public init(
         organizer: AttendanceOrganizer?,
         attendees: [AttendanceAttendee],
         canRespond: Bool = false,
         recurring: Bool = false,
-        answer: AttendanceReply? = nil
+        answer: AttendanceReply? = nil,
+        canInvite: Bool = false,
+        canRemove: Bool = false,
+        invitesByMail: Bool = false,
+        changeAsksOccurrence: Bool = false
     ) {
         self.organizer = organizer
         self.attendees = attendees
         self.canRespond = canRespond
         self.recurring = recurring
         self.answer = answer
+        self.canInvite = canInvite
+        self.canRemove = canRemove
+        self.invitesByMail = invitesByMail
+        self.changeAsksOccurrence = changeAsksOccurrence
+    }
+}
+
+/// Someone the person picked to invite: `address` is invited, `personId` is the People item that has it, if any.
+public struct Invitee: Equatable, Sendable {
+
+    public let address: String
+    public let name: String?
+    public let personId: String?
+
+    public init(address: String, name: String?, personId: String?) {
+        self.address = address
+        self.name = name
+        self.personId = personId
     }
 }

@@ -9,7 +9,11 @@ extension ItemAttendance {
             attendees: attendance.attendees.map(AttendanceAttendee.init),
             canRespond: attendance.canRespond,
             recurring: attendance.recurring,
-            answer: attendance.answer.map(AttendanceReply.init)
+            answer: attendance.answer.map(AttendanceReply.init),
+            canInvite: attendance.canInvite,
+            canRemove: attendance.canRemove,
+            invitesByMail: attendance.invitesByMail,
+            changeAsksOccurrence: attendance.changeAsksOccurrence
         )
     }
 }
@@ -30,8 +34,22 @@ extension AttendanceAttendee {
             name: attendee.name,
             address: attendee.address,
             status: AttendeeStatus(attendee.status),
-            isSelf: attendee.isSelf
+            isSelf: attendee.isSelf,
+            personId: attendee.personId
         )
+    }
+}
+
+// MARK: - Invitee
+extension Invitee {
+
+    init(_ invitee: SharedSDK.Invitee) {
+        self.init(address: invitee.address, name: invitee.name, personId: invitee.personId)
+    }
+
+    /// The Kotlin invitee of this Swift invitee.
+    var shared: SharedSDK.Invitee {
+        SharedSDK.Invitee(address: address, name: name, personId: personId)
     }
 }
 

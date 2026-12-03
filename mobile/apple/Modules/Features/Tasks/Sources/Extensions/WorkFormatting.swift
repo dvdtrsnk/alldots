@@ -133,7 +133,8 @@ enum WorkFormatting {
     }
 
     // MARK: - Dates
-    private static func date(_ day: String, calendar: Calendar) -> Date? {
+    /// The date of the `yyyy-MM-dd` day; nil when it is no day.
+    static func date(_ day: String, calendar: Calendar) -> Date? {
         let numbers = day.split(separator: "-").compactMap { Int($0) }
         guard numbers.count == 3 else { return nil }
         return calendar.date(from: DateComponents(year: numbers[0], month: numbers[1], day: numbers[2]))

@@ -94,6 +94,15 @@ extension NavigationContext {
         stacks[tab]?.dismissPresented()
     }
 
+    /// Dismisses every sheet over the tab's own stack, also one whose own stack covers it, and makes that stack the
+    /// tab's again, so that what opens next opens on the tab rather than inside a sheet that is closing.
+    func leaveSheets(in tab: AppTab) {
+        if let below = covered.removeValue(forKey: tab), let own = below.first {
+            stacks[tab] = own
+        }
+        stacks[tab]?.dismissPresented()
+    }
+
     /// Dismisses the sheets presented over every registered stack and the window's "Set a new password" sheet: what
     /// covers the whole window, as the wake guard does, must not have a sheet above it.
     func dismissAllPresented() {

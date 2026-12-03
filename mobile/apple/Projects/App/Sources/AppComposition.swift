@@ -96,6 +96,11 @@ final class AppComposition: ObservableObject {
         AppTasksRouter(context: navigation, tab: tab)
     }
 
+    /// The router of a Podrobnosti sheet presented over the stack of `tab`.
+    func itemDetailsRouter(in tab: AppTab) -> AppItemDetailsRouter {
+        AppItemDetailsRouter(context: navigation, tab: tab)
+    }
+
     /// The router of a recordings, transcript or event page screen that sits on the stack of `tab`.
     func recordingsRouter(in tab: AppTab) -> AppRecordingsRouter {
         AppRecordingsRouter(context: navigation, tab: tab)

@@ -197,12 +197,21 @@ public enum ItemDetailsAction: Equatable, Sendable {
     /// Answers an event's meeting: with `onlyOccurrence` this occurrence of a recurring event alone, else the whole
     /// meeting. An event that is not recurring is always answered whole.
     case answerAttendance(AttendanceReply, onlyOccurrence: Bool)
+    /// Invites people to an event's meeting: with `onlyOccurrence` this occurrence of a recurring event alone, else
+    /// all its events. `mailboxId` is the mailbox an event that invites by mail sends the invitations from.
+    case invite([Invitee], onlyOccurrence: Bool, mailboxId: String?)
+    /// Removes the attendee with the address, with `onlyOccurrence` from this occurrence alone.
+    case removeAttendee(address: String, onlyOccurrence: Bool)
+    /// Opens the People item of an attendee.
+    case openPerson(String)
 }
 
 public enum ItemDetailsEffect: Equatable, Sendable {
 
     /// The item is in the trash: the sheet closes.
     case deleted
+    /// Shows the People item `personId`.
+    case showPerson(personId: String)
 }
 
 public typealias ItemDetailsScreenModel = ScreenModel<ItemDetailsState, ItemDetailsAction, ItemDetailsEffect>

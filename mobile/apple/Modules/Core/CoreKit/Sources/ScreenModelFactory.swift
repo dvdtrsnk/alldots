@@ -24,6 +24,8 @@ public protocol ScreenModelFactory: AnyObject, Sendable {
     func makeSearch() -> any SearchScreenModel
     func makeTasks(start: TasksStart) -> any TasksScreenModel
     func makeItemDetails(kind: ItemKind, itemId: String) -> any ItemDetailsScreenModel
+    /// The picker of whom to invite to an event; `invitesByMail` is the event's `ItemAttendance.invitesByMail`.
+    func makeInviteePicker(invitesByMail: Bool) -> any InviteePickerScreenModel
 
     // MARK: - Collections
     func makeCollection(target: CollectionTarget) -> any CollectionScreenModel

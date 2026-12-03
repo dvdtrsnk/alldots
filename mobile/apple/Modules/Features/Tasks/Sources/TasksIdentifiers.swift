@@ -37,4 +37,20 @@ enum TasksIdentifiers {
     static let attendanceDecline = "taskDetails.attendance.decline"
     static let attendanceThisEvent = "taskDetails.attendance.thisEvent"
     static let attendanceAllEvents = "taskDetails.attendance.allEvents"
+    static let invitedAdd = "taskDetails.invited.add"
+    static let invitedRemove = "taskDetails.invited.remove"
+    static let inviteesThisEvent = "taskDetails.invitees.thisEvent"
+    static let inviteesAllEvents = "taskDetails.invitees.allEvents"
+
+    static let inviteesScreen = "invitees.screen"
+    static let inviteesCancel = "invitees.cancel"
+    static let inviteesConfirm = "invitees.confirm"
+    static let inviteesMailboxes = "invitees.mailboxes"
+    /// Followed by the row's position in the results, from 0.
+    static let inviteesRowPrefix = "invitees.row."
+    /// Followed by the picked address.
+    static let inviteesPickedPrefix = "invitees.picked."
+    /// Followed by the picked address.
+    static let inviteesSavePrefix = "invitees.save."
+    static let inviteesSendLink = "invitees.sendLink"
 }

@@ -34,7 +34,9 @@ final class ItemDetailsViewModelTests: XCTestCase {
             .setFlagged(true), .setDate("2026-10-16"), .setDate(nil), .setTimed(true), .setEnded(false),
             .setTimeFrom("09:00"), .setTimeTo("10:00"), .setAllDay(true), .setRepeat(.weekly), .selectProject("p1"),
             .selectProject(nil), .togglePerson("u1"), .removeFile("f1"), .unlink(.project), .relink(.people), .delete,
-            .answerAttendance(.accept, onlyOccurrence: false), .answerAttendance(.tentative, onlyOccurrence: true)
+            .answerAttendance(.accept, onlyOccurrence: false), .answerAttendance(.tentative, onlyOccurrence: true),
+            .invite([Invitee(address: "eva@x.test", name: nil, personId: nil)], onlyOccurrence: true, mailboxId: "m1"),
+            .removeAttendee(address: "petr@x.test", onlyOccurrence: false), .openPerson("p1")
         ]
         actions.forEach(viewModel.send)
         XCTAssertEqual(model.actions, actions)
@@ -63,6 +65,29 @@ final class ItemDetailsViewModelTests: XCTestCase {
     }
 
     @MainActor
+    func testAnAttendeesPersonOpensThroughTheRouterOnce() async throws {
+        let model = ScriptedItemDetailsScreenModel(
+            state: ItemDetailsState(phase: .content),
+            effects: [.showPerson(personId: "p1")]
+        )
+        let router = RouterSpy()
+        let viewModel = ItemDetailsViewModel(model: model, router: router)
+        XCTAssertTrue(viewModel.opensPeople)
+        let observer = Task { await viewModel.observe() }
+        defer { observer.cancel() }
+        try await eventually { router.people == ["p1"] }
+        model.emit(.showPerson(personId: "p2"))
+        try await eventually { router.people == ["p1", "p2"] }
+        XCTAssertFalse(viewModel.deleted)
+    }
+
+    @MainActor
+    func testWithoutARouterAttendeesDoNotOpen() {
+        let viewModel = ItemDetailsViewModel(model: ScriptedItemDetailsScreenModel(state: ItemDetailsState()))
+        XCTAssertFalse(viewModel.opensPeople)
+    }
+
+    @MainActor
     func testReleasingTheViewModelReleasesItsModel() {
         weak var weakModel: ScriptedItemDetailsScreenModel?
         var viewModel: ItemDetailsViewModel?
@@ -85,5 +110,18 @@ final class ItemDetailsViewModelTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(10))
         }
         XCTFail("The condition did not hold in time")
+    }
+}
+
+/// The people the sheet asked the app to open.
+@MainActor
+private final class RouterSpy: ItemDetailsRouting {
+
+    // MARK: - Properties
+    private(set) var people: [String] = []
+
+    // MARK: - Methods
+    func showPerson(personId: String) {
+        people.append(personId)
     }
 }
