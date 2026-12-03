@@ -30,7 +30,11 @@ import { PROJECTS_OWNER_PROCESS } from "../projects/projectWriteTransform.js";
 import { TRANSCRIPTION_OWNER_PROCESS } from "../transcription/transcriptionJob.js";
 import { createTasksTodayView } from "../tasks/todayView.js";
 import { CALENDAR_MODULE_ID } from "../calendar/calendarModuleId.js";
-import { EVENT_OCCURRENCE_DATE_PROPERTY_KEY, EVENT_SERIES_ID_PROPERTY_KEY } from "../calendar/eventOccurrenceId.js";
+import {
+  EVENT_OCCURRENCE_DATE_PROPERTY_KEY,
+  EVENT_SERIES_ID_PROPERTY_KEY,
+  SUBSCRIBED_EVENT_KEY_PROPERTY_KEY,
+} from "../calendar/eventOccurrenceId.js";
 import {
   EVENT_EXCEPTION_DATES_PROPERTY_KEY,
   EVENT_RECURRENCE_ID_PROPERTY_KEY,
@@ -285,6 +289,15 @@ export async function seedTenDatabasesInTransaction(
     { key: EVENT_EXCEPTION_DATES_PROPERTY_KEY, name: "Exception dates", type: "json", owner: "system" },
     // On an override (an occurrence item of a synced series): the original start it replaces, as above.
     { key: EVENT_RECURRENCE_ID_PROPERTY_KEY, name: "Recurrence ID", type: "text", owner: "system" },
+    // On the companion Event that is the page of a subscribed calendar's event; written only by
+    // `calendar/eventPages.ts`.
+    {
+      key: SUBSCRIBED_EVENT_KEY_PROPERTY_KEY,
+      name: "Subscribed event key",
+      type: "text",
+      owner: "system",
+      ownerProcess: CALENDAR_MODULE_ID,
+    },
   ]);
 
   const healthRecords = await createDb(client, HEALTH_RECORDS_MODULE_ID);

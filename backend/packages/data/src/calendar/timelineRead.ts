@@ -4,7 +4,7 @@ import { INVITATIONS_MODULE_ID } from "../seed/invitationsKeys.js";
 import { EVENTS_MODULE_ID, TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { taskDisplayDay } from "../tasks/taskDisplayDay.js";
 import { TASK_DISPLAY_DAY_SQL } from "../tasks/taskDisplayDaySql.js";
-import { EVENT_SERIES_ID_PROPERTY_KEY } from "./eventOccurrenceId.js";
+import { EVENT_SERIES_ID_PROPERTY_KEY, SUBSCRIBED_EVENT_KEY_PROPERTY_KEY } from "./eventOccurrenceId.js";
 import { isEventSeriesRow } from "./eventSeries.js";
 import { readTime } from "./eventTime.js";
 import { isCalendarDate } from "./eventValidationHook.js";
@@ -34,6 +34,7 @@ export interface StoredRow {
 const DAY_PATTERN = "^[0-9]{4}-[0-9]{2}-[0-9]{2}$";
 
 /**
+ * A companion Event is the page of a subscribed event, which the subscribed source shows; it is left out here.
  * Stored days are compared as text, never cast, so an unreadable value cannot fail the statement. A row whose days
  * do not start with a date is always a candidate, so `readSchedule` can log it. An Event with its own `timeZone` can
  * be stored a day away from the tenant day it is shown on, so its days are compared with `$5`..`$6`, a day wider.
@@ -46,6 +47,7 @@ const EVENT_CANDIDATES_SQL = `
                               jsonb_typeof(i.properties->'timeZone') = 'string' AS zoned) days
    WHERE i.database_id = $1 AND i.deleted_at IS NULL
      AND i.properties->>'date' <> ''
+     AND i.properties->'${SUBSCRIBED_EVENT_KEY_PROPERTY_KEY}' IS NULL
      AND (days.first_day !~ $4
           OR days.last_day !~ $4
           OR (days.first_day COLLATE "C" <= $3 AND coalesce(days.last_day, days.first_day) COLLATE "C" >= $2)

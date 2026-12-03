@@ -163,6 +163,7 @@
   "property.events.recurrenceRule.name": "Pravidlo opakování",
   "property.events.exceptionDates.name": "Vynechaná data",
   "property.events.recurrenceId.name": "ID výskytu",
+  "property.events.subscribedEventKey.name": "Klíč odebírané události",
   "property.events.project.name": "Projekt",
   "property.events.people.name": "Lidé",
   "property.events.transcript.name": "Přepis",

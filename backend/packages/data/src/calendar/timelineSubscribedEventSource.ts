@@ -49,6 +49,24 @@ const SUBSCRIBED_EVENT_CALENDARS_SQL = `
     JOIN items c ON c.database_id = (p.config->>'targetDatabaseId')::uuid AND c.id = e.item_a
    WHERE p.database_id = $1 AND p.type = 'relation' AND p.key = 'calendar'`;
 
+export interface SubscribedEventCalendar {
+  calendar_id: string;
+  calendar_trashed: boolean;
+}
+
+/** The calendar of each of `eventIds` that has one, by event id. */
+export async function readSubscribedEventCalendars(
+  client: PoolClient,
+  databaseId: string,
+  eventIds: readonly string[],
+): Promise<Map<string, SubscribedEventCalendar>> {
+  const { rows } = await client.query<SubscribedEventCalendar & { event_id: string }>(SUBSCRIBED_EVENT_CALENDARS_SQL, [
+    databaseId,
+    eventIds,
+  ]);
+  return new Map(rows.map((row) => [row.event_id, row]));
+}
+
 /** No offset: the feed import stores tenant wall-clock time. */
 const WALL_CLOCK_PATTERN = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})(?::\d{2}(?:\.\d+)?)?$/;
 
@@ -68,16 +86,16 @@ function readWallClock(value: unknown): WallClock | null {
   return { date, time };
 }
 
-type SubscribedEventKey = "startsAt" | "endsAt" | "allDay" | "recurrenceRule" | "exceptionDates";
+export type SubscribedEventKey = "startsAt" | "endsAt" | "allDay" | "recurrenceRule" | "exceptionDates";
 
-interface ReadSchedule {
+export interface ReadSchedule {
   schedule: Schedule;
   starts: WallClock;
   ends: WallClock | null;
 }
 
 /** Returns the first invalid key instead of a schedule. */
-function readSchedule(properties: Record<string, unknown>): ReadSchedule | { invalidKey: SubscribedEventKey } {
+export function readSchedule(properties: Record<string, unknown>): ReadSchedule | { invalidKey: SubscribedEventKey } {
   const starts = readWallClock(properties.startsAt);
   if (starts === null) return { invalidKey: "startsAt" };
   const rawEnd = properties.endsAt;
@@ -214,11 +232,10 @@ export async function readSubscribedEventTimelineItems(
     seriesUids.length === 0
       ? []
       : (await client.query<StoredRow>(SUBSCRIBED_EVENT_OVERRIDES_SQL, [database.id, seriesUids])).rows;
-  const { rows: edges } = await client.query<{ event_id: string; calendar_id: string; calendar_trashed: boolean }>(
-    SUBSCRIBED_EVENT_CALENDARS_SQL,
-    [database.id, [...scheduled.map(({ row }) => row.id), ...overrides.map((row) => row.id)]],
-  );
-  const calendarByEvent = new Map(edges.map((edge) => [edge.event_id, edge]));
+  const calendarByEvent = await readSubscribedEventCalendars(client, database.id, [
+    ...scheduled.map(({ row }) => row.id),
+    ...overrides.map((row) => row.id),
+  ]);
   const seriesKey = (calendarId: string | undefined, uid: string | null): string =>
     JSON.stringify([calendarId ?? null, uid]);
   const overridden = new Map<string, Set<string>>();

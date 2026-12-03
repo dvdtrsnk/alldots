@@ -109,6 +109,11 @@ import {
 import { eventIcalIdentityTransform, prepareEventIcalIdentity } from "./calendar/eventIcalIdentityTransform.js";
 import { nextOccurrenceDateTransform, prepareNextOccurrenceDate } from "./calendar/nextOccurrenceDateTransform.js";
 import {
+  seriesOccurrenceDeletePreLockHook,
+  seriesOccurrenceFollowItemUpdateHook,
+  seriesOccurrenceUpdatePreLockHook,
+} from "./calendar/eventOccurrenceFollow.js";
+import {
   nextOccurrenceSeriesItemDeleteHook,
   nextOccurrenceSeriesItemRestoreHook,
   nextOccurrenceSeriesItemUpdateHook,
@@ -294,6 +299,8 @@ const itemUpdatePreLockHooks: readonly (readonly [string, ItemUpdatePreLockHook]
   [MAILBOXES_MODULE_ID, mailboxServiceItemUpdatePreLockHook],
   // Lock order: an Event's account calendar before the Event's row, as a calendar trash takes them.
   [EVENTS_MODULE_ID, accountCalendarEventUpdatePreLockHook],
+  // Lock order: a series' row before its occurrence item's, as a series change its occurrences follow takes them.
+  [EVENTS_MODULE_ID, seriesOccurrenceUpdatePreLockHook],
 ];
 
 const itemDeletePreLockHooks: readonly (readonly [string, ItemDeletePreLockHook])[] = [
@@ -303,6 +310,8 @@ const itemDeletePreLockHooks: readonly (readonly [string, ItemDeletePreLockHook]
   [TASKS_MODULE_ID, taskSeriesItemDeletePreLockHook],
   // Lock order: an Event's account calendar before the Event's row, as a calendar trash takes them.
   [EVENTS_MODULE_ID, accountCalendarEventDeletePreLockHook],
+  // Lock order: a series' row before its occurrence item's, as a series change its occurrences follow takes them.
+  [EVENTS_MODULE_ID, seriesOccurrenceDeletePreLockHook],
 ];
 
 const itemRestorePreLockHooks: readonly (readonly [string, ItemRestorePreLockHook])[] = [
@@ -366,6 +375,8 @@ const itemUpdateHooks: readonly ItemUpdateHook[] = [
   eventValidationItemUpdateHook,
   eventRecurrenceItemUpdateHook,
   syncedEventItemUpdateHook,
+  // After the Event rules, so a refused series change changes no occurrence.
+  seriesOccurrenceFollowItemUpdateHook,
   blobReferenceItemUpdateHook,
   mcpServerItemUpdateHook,
   recipePhotoWriteHook,

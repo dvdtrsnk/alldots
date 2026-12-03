@@ -225,6 +225,7 @@ const ROUTE_HANDLER_FILES: Record<string, string> = {
   "Microsoft Graph calendar webhook": "services/alldots-api/src/calendarWebhookHandlers.ts",
   "calendar reminders": "packages/data/src/calendar/remindersFeedRouteHandler.ts",
   "event occurrence materialize": "packages/data/src/calendar/eventOccurrenceRouteHandlers.ts",
+  "event page ensure": "packages/data/src/calendar/eventPageRouteHandler.ts",
   "task occurrence materialize": "packages/data/src/tasks/taskOccurrenceRoutes.ts",
   "task host event put": "packages/data/src/tasks/taskHostEventRouteHandlers.ts",
   "task complete in event": "packages/data/src/tasks/taskHostEventRouteHandlers.ts",

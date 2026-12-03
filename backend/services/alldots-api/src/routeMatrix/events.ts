@@ -50,4 +50,12 @@ export const EVENTS_ROUTES: RouteMatrixEntry[] = [
     public: false,
     tenancy: "tenant",
   },
+  {
+    name: "event page ensure",
+    method: "POST",
+    path: `/api/events/pages/${EXAMPLE_ID}@2026-10-14`,
+    surface: "api",
+    public: false,
+    tenancy: "tenant",
+  },
 ];
