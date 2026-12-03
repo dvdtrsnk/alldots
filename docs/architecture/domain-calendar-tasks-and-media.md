@@ -220,7 +220,7 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
 - A companion Event carries the system property `subscribedEventKey` (owner process `calendar`), the JSON text
   `[subscription calendar id, feed UID, occurrence day or null]`: the day of an occurrence of a feed series, or the
   original day an override row replaces. It is found by that key under
-  `pg_advisory_xact_lock('eventPage:<tenant>:<key>')`, so a feed event that is renamed, moved, or dropped and listed
+  `pg_advisory_xact_lock(hashtextextended('eventPage:<tenant>:<key>', 0))`, so a feed event that is renamed, moved, or dropped and listed
   again keeps its page. It copies the feed event's title, place, day and times (an occurrence's on its own day); the
   feed import refreshes them in its transaction after it creates or changes a row (`refreshCompanionEvents`): a series
   row the companions of its occurrences that no override replaces, an override row the one of the day it replaces.

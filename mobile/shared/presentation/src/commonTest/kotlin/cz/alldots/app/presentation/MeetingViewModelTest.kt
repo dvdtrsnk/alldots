@@ -408,6 +408,27 @@ class MeetingViewModelTest : MainDispatcherTest() {
         s.vm.close()
     }
 
+    @Test fun `notes are not opened before the page is known`() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val s = setup(
+            meeting = ScriptedMeeting(pages = listOf(answersLate(gate, RepositoryResult.Content("occ-1")))),
+            ref = "series-1@2026-10-16",
+        )
+        runCurrent()
+        val received = mutableListOf<MeetingEffect>()
+        val collector = launch { s.vm.effects.collect { received += it } }
+        s.vm.onAction(MeetingAction.OpenNotes)
+        runCurrent()
+        assertEquals(emptyList(), received)
+        gate.complete(Unit)
+        runCurrent()
+        s.vm.onAction(MeetingAction.OpenNotes)
+        runCurrent()
+        collector.cancel()
+        assertEquals(listOf<MeetingEffect>(MeetingEffect.ShowNotes("occ-1")), received)
+        s.vm.close()
+    }
+
     @Test fun `a page the server cannot give is an error and retry asks for it again`() = runTest(dispatcher) {
         val s = setup(
             meeting = ScriptedMeeting(

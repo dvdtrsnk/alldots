@@ -20,8 +20,8 @@ internal const val RECORDER_LEVEL_COUNT = 40
  * Makes a recording: asks for the microphone, runs the take (start, pause, resume, stop), and sends the file to the
  * server, to the page of the calendar event [eventId] when one is named: the event [pageOf] names for it, asked before
  * the first upload, which makes the page when the event had none yet. A file that failed to upload (or whose page
- * could not be had) stays on the device until it is retried or thrown away. Leaving the screen with the microphone open ends the take and drops it; the screen keeps people from
- * leaving while [RecorderState.busy].
+ * could not be had) stays on the device until it is retried or thrown away. Leaving the screen with the microphone
+ * open ends the take and drops it; the screen keeps people from leaving while [RecorderState.busy].
  */
 class RecorderViewModel internal constructor(
     private val eventId: String?,
