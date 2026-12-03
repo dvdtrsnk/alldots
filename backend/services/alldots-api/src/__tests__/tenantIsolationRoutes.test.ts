@@ -4490,6 +4490,49 @@ const ROUTE_CASES: Record<string, RouteCase> = {
     );
     expect(generic.status, generic.text).toBe(403);
   },
+  // B reads the attendance of A's Event, and of an occurrence of A's series, like a random id; B's own Event outside an
+  // account calendar answers with its empty attendance, so the refusal is not what every request gets.
+  "calendar event attendance": async () => {
+    const seed = async (tenant: TenantFixture) => ({
+      eventId: await createItemAs(tenant, "events", { name: "Attendance probe", date: "2026-10-16" }),
+      seriesId: await createItemAs(tenant, "events", {
+        name: "Attendance series probe",
+        date: "2026-10-16",
+        recurrence: { kind: "weekdays", days: ["fri"] },
+      }),
+    });
+    const [own, foreign] = [await seed(b), await seed(a)];
+    const attendanceOf = (id: string | undefined): Request => GET(`/api/calendar/events/${id}/attendance`);
+
+    await expectForeign404(b.member, [foreign.eventId], ([id]) => attendanceOf(id));
+    await expectForeign404(b.member, [foreign.seriesId], ([id]) => attendanceOf(`${id}@2026-10-23`));
+    const empty = await sendOk(b.member, attendanceOf(own.eventId));
+    expect(JSON.parse(empty)).toEqual({ organizer: null, attendees: [], canRespond: false, recurring: false });
+    expect(JSON.parse(await sendOk(b.member, attendanceOf(`${own.seriesId}@2026-10-23`)))).toMatchObject({
+      recurring: true,
+    });
+  },
+  // B's answer to A's Event answers like a random id and writes nothing in A; B's own Event outside an account
+  // calendar is refused as one the account cannot answer, so the 404 is not what every request gets.
+  "calendar event attendance respond": async () => {
+    const [own, foreign] = [
+      await createItemAs(b, "events", { name: "Answer probe of B", date: "2026-10-16" }),
+      await createItemAs(a, "events", { name: "Answer probe of A", date: "2026-10-16" }),
+    ];
+    const respondTo = (id: string | undefined): Request =>
+      POST(`/api/calendar/events/${id}/attendance/respond`, { response: "accepted" });
+    const invitationsOfA = await sendOk(
+      a.member,
+      POST(`/api/databases/${await databaseIdFor(a.tenantId, "invitations")}/query`, {}),
+    );
+
+    await expectForeign404(b.member, [foreign], ([id]) => respondTo(id));
+    const refused = await send(b.member, respondTo(own));
+    expect(refused.status, refused.text).toBe(409);
+    expect(
+      await sendOk(a.member, POST(`/api/databases/${await databaseIdFor(a.tenantId, "invitations")}/query`, {})),
+    ).toBe(invitationsOfA);
+  },
   // B's request naming A's account answers like a random id, queues nothing for A and does not debounce A's own.
   "calendar account sync": async () => {
     const switchOn = (tenant: TenantFixture) =>

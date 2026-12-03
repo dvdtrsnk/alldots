@@ -759,7 +759,9 @@ function occurrenceComponent(parts: ResourceParts, recurrenceId: string): ICAL.C
     series.endDate === null
       ? null
       : (DateTime.fromISO(series.endDate, { zone: "UTC" }).plus({ days }).toISODate() ?? series.endDate);
-  const override = new ICAL.Component(structuredClone(master.toJSON()));
+  const jcal: unknown = master.toJSON();
+  if (!Array.isArray(jcal)) throw new CalendarResourceUnreadableError();
+  const override = new ICAL.Component(structuredClone(jcal));
   override.removeAllProperties("rdate");
   const fields: RemoteEventFields = {
     ...series,
