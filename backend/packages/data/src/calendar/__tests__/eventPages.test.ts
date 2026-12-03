@@ -11,6 +11,7 @@ import { createItemWithClient, updateItemWithClient } from "../../chokePoint/ite
 import type { WriterIdentity } from "../../chokePoint/writerKind.js";
 import { withTransaction } from "../../db/pool.js";
 import { NotFoundError } from "../../errors.js";
+import { createActionQueueAffinity } from "../../scheduler/actions.js";
 import { CALENDARS_MODULE_ID, SUBSCRIBED_EVENTS_MODULE_ID } from "../../seed/calendarsKeys.js";
 import { seedSystem } from "../../seed/seedSystem.js";
 import { EVENTS_MODULE_ID } from "../../seed/tenDatabaseKeys.js";
@@ -218,9 +219,13 @@ describe("the page of a calendar event", () => {
     const series = await createEvent(STANDUP);
     const { body } = await ensurePage(`${series}@2026-10-14`);
     const events = await databaseId(EVENTS_MODULE_ID);
-    await inTenant((client) => itemDeleteWithClient(client, events, body.eventId, { writer: USER }));
+    await inTenant((client) =>
+      itemDeleteWithClient(client, events, body.eventId, { writer: USER, queueAffinity: createActionQueueAffinity() }),
+    );
     const lunch = await createEvent({ name: "Lunch", date: "2026-10-14" });
-    await inTenant((client) => itemDeleteWithClient(client, events, lunch, { writer: USER }));
+    await inTenant((client) =>
+      itemDeleteWithClient(client, events, lunch, { writer: USER, queueAffinity: createActionQueueAffinity() }),
+    );
 
     expect(await refusal(`${series}@2026-10-14`)).toBeInstanceOf(NotFoundError);
     expect(await refusal(lunch)).toBeInstanceOf(NotFoundError);
@@ -338,7 +343,9 @@ describe("the page of a calendar event", () => {
 
       await runImport(
         calendar,
-        feed("UID:weekly@example.test\r\nSUMMARY:Weekly review\r\nDTSTART:20261020T150000\r\nDTEND:20261020T160000\r\nRRULE:FREQ=WEEKLY"),
+        feed(
+          "UID:weekly@example.test\r\nSUMMARY:Weekly review\r\nDTSTART:20261020T150000\r\nDTEND:20261020T160000\r\nRRULE:FREQ=WEEKLY",
+        ),
       );
 
       expect(await event(body.eventId)).toMatchObject({

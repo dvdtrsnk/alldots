@@ -697,7 +697,12 @@ describe("the page of an occurrence of a synced series", () => {
     const { pageId } = await seriesAndPage(fake);
     const { eventsDatabaseId } = await ids();
 
-    await inTenant((client) => itemDeleteWithClient(client, eventsDatabaseId, pageId, { writer: USER }));
+    await inTenant((client) =>
+      itemDeleteWithClient(client, eventsDatabaseId, pageId, {
+        writer: USER,
+        queueAffinity: createActionQueueAffinity(),
+      }),
+    );
     await runPush(pageId, fake);
 
     expect(fake.event("family", "weekly").fields.exceptionDates).toContain("2026-12-04T08:00");
