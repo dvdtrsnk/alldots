@@ -15,6 +15,10 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
+/** `POST /api/events/pages/:ref`. */
+@Serializable
+internal data class EventPageDto(val eventId: String)
+
 /** `GET /api/events/:id/tasks`. */
 @Serializable
 internal data class MeetingTasksDto(val tasks: List<MeetingTaskDto> = emptyList())
@@ -51,6 +55,9 @@ internal class HttpMeetingRepository(
     private val writes: ItemWrites,
     private val details: ItemRepository,
 ) : MeetingRepository {
+
+    override suspend fun page(ref: String): RepositoryResult<String> =
+        api.send(HttpMethod.Post, "/api/events/pages/$ref").decode<EventPageDto>().map { it.eventId }
 
     override suspend fun tasks(eventId: String): RepositoryResult<List<MeetingTask>> =
         api.send(HttpMethod.Get, "/api/events/$eventId/tasks").decode<MeetingTasksDto>()
