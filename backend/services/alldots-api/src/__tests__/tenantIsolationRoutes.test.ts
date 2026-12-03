@@ -4678,6 +4678,65 @@ const ROUTE_CASES: Record<string, RouteCase> = {
     expect((await send(b.member, materializeOf(own.seriesId, "2026-10-17"))).status).toBe(400);
     expectNoneOf(await eventsOf(b.member, own.eventsDatabaseId), [foreign.seriesId, foreignOccurrenceId], "B's Events");
   },
+  // A's page of its occurrence already exists, so B naming A's series, A's stored Event or A's page
+  // meets stored rows of A and must still answer like a random id, and make nothing.
+  "event page ensure": async () => {
+    const seed = async (tenant: TenantFixture): Promise<{ seriesId: string; eventsDatabaseId: string }> => {
+      const eventsDatabaseId = await databaseIdFor(tenant.tenantId, "events");
+      const seriesId = readString(
+        await sendOk(
+          tenant.member,
+          POST(`/api/databases/${eventsDatabaseId}/items`, {
+            properties: {
+              name: "Page probe",
+              date: "2026-10-12",
+              timeFrom: "09:00",
+              timeTo: "09:30",
+              recurrence: { kind: "weekdays", days: ["mon", "tue", "wed", "thu", "fri"] },
+            },
+          }),
+        ),
+        "id",
+      );
+      return { seriesId, eventsDatabaseId };
+    };
+    const [own, foreign] = [await seed(b), await seed(a)];
+    const pageOf = (ref: string): Request => POST(`/api/events/pages/${ref}`);
+    const eventsOf = (caller: Caller, databaseId: string): Promise<string> =>
+      sendOk(caller, POST(`/api/databases/${databaseId}/query`, {}));
+
+    const foreignCreated = await send(a.member, pageOf(`${foreign.seriesId}@2026-10-14`));
+    expect(foreignCreated.status, foreignCreated.text).toBe(201);
+    const foreignPageId = readString(foreignCreated.text, "eventId");
+    const [eventsOfA, eventsOfB] = [
+      await eventsOf(a.member, foreign.eventsDatabaseId),
+      await eventsOf(b.member, own.eventsDatabaseId),
+    ];
+
+    for (const date of ["2026-10-14", "2026-10-15"]) {
+      const answer = await expectForeign404(b.member, [foreign.seriesId], ([id]) => pageOf(`${id}@${date}`));
+      expectNoneOf(answer.text, [foreign.seriesId, foreignPageId], "B's refusal");
+    }
+    for (const id of [foreign.seriesId, foreignPageId]) {
+      const answer = await expectForeign404(b.member, [id], ([ref]) => pageOf(ref ?? ""));
+      expectNoneOf(answer.text, [foreign.seriesId, foreignPageId], "B's refusal");
+    }
+    expect(await eventsOf(a.member, foreign.eventsDatabaseId)).toBe(eventsOfA);
+    expect(await eventsOf(b.member, own.eventsDatabaseId)).toBe(eventsOfB);
+
+    // The answers a foreign event must not get.
+    const created = await send(b.member, pageOf(`${own.seriesId}@2026-10-14`));
+    expect(created.status, created.text).toBe(201);
+    const ownPageId = readString(created.text, "eventId");
+    expect(ownPageId).not.toBe(own.seriesId);
+    const again = await send(b.member, pageOf(`${own.seriesId}@2026-10-14`));
+    expect(again.status).toBe(200);
+    expect(readString(again.text, "eventId")).toBe(ownPageId);
+    const series = await send(b.member, pageOf(own.seriesId));
+    expect(series.status).toBe(200);
+    expect(readString(series.text, "eventId")).toBe(own.seriesId);
+    expectNoneOf(await eventsOf(b.member, own.eventsDatabaseId), [foreign.seriesId, foreignPageId], "B's Events");
+  },
   // A's own list holds A's seeded trashed item, so the absence of A's rows from B's answer is
   // isolation and not an empty fixture.
   "list trash items": async () => {
