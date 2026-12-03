@@ -222,6 +222,7 @@ const ROUTE_HANDLER_FILES: Record<string, string> = {
   "calendar invitation respond": "packages/data/src/calendar/invitationRouteHandlers.ts",
   "calendar event attendance": "packages/data/src/calendar/eventAttendanceRouteHandlers.ts",
   "calendar event attendance respond": "packages/data/src/calendar/eventAttendanceRouteHandlers.ts",
+  "calendar event invitees": "packages/data/src/calendar/eventAttendanceRouteHandlers.ts",
   "calendar account sync": "packages/data/src/calendar/sync/calendarAccountSyncJob.ts",
   "Google Calendar webhook": "services/alldots-api/src/calendarWebhookHandlers.ts",
   "Microsoft Graph calendar webhook": "services/alldots-api/src/calendarWebhookHandlers.ts",

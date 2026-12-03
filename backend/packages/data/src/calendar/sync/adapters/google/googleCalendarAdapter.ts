@@ -12,6 +12,7 @@ import {
   CalendarSyncEventConflictError,
   CalendarSyncProviderError,
   CalendarSyncWriteUnsupportedError,
+  type AttendeeChange,
   type CalendarChanges,
   type CalendarSyncAccount,
   type CalendarSyncAdapter,
@@ -40,6 +41,14 @@ import {
   type GoogleEvent,
   type GoogleSeries,
 } from "./googleCalendarMapping.js";
+
+/** An event's attendees as Google gives them, every field kept, since a written list replaces Google's. */
+const attendeeListSchema = z.object({
+  etag: z.string().optional(),
+  status: z.string().optional(),
+  guestsCanInviteOthers: z.boolean().optional(),
+  attendees: z.array(z.looseObject({ email: z.string().optional() })).optional(),
+});
 
 /** The `credential_access_log` purpose of the token refreshes of a calendar sync pass. */
 const GOOGLE_CALENDAR_SYNC_PURPOSE = "google_calendar_sync";
@@ -461,6 +470,56 @@ export class GoogleCalendarAdapter implements CalendarSyncAdapter {
       [404, 410],
     );
     return status === 200 ? "answered" : "gone";
+  }
+
+  /**
+   * Writes the merged `attendees` with `sendUpdates=all` and `If-Match`, so Google invites the added and cancels the
+   * removed. The whole list is sent, each attendee as Google gave it, because Google replaces the list. A guest only
+   * adds, and only when the event's `guestsCanInviteOthers` is not `false`. An `occurrence` changes the series'
+   * instance at its original start.
+   */
+  async changeAttendees(
+    calendar: RemoteCalendar,
+    ref: RemoteEventRef,
+    change: AttendeeChange,
+    signal: AbortSignal,
+  ): Promise<"changed" | "gone"> {
+    if (change.asGuest && change.remove.length > 0) {
+      throw new CalendarSyncWriteUnsupportedError("A guest cannot remove attendees of a Google event");
+    }
+    const eventId =
+      change.occurrence === undefined
+        ? ref.remoteId
+        : (await this.instanceAt(calendar, ref.remoteId, change.occurrence, signal)).remoteId;
+    const read = await this.readEventBody(calendar, eventId, signal);
+    if (!read.found) return "gone";
+    const event = parseGoogleBody(attendeeListSchema, read.body);
+    if (event.status === "cancelled") return "gone";
+    if (change.asGuest && event.guestsCanInviteOthers === false) {
+      throw new CalendarSyncWriteUnsupportedError("The organizer does not let guests invite others");
+    }
+    const removed = new Set(change.remove.map((email) => email.toLowerCase()));
+    const kept = (event.attendees ?? []).filter(
+      (attendee) => attendee.email === undefined || !removed.has(attendee.email.toLowerCase()),
+    );
+    const present = new Set(kept.flatMap((attendee) => (attendee.email === undefined ? [] : [attendee.email.toLowerCase()])));
+    const added = change.add
+      .filter((invited) => !present.has(invited.email.toLowerCase()))
+      .map((invited) => ({ email: invited.email, ...(invited.name === null ? {} : { displayName: invited.name }) }));
+    if (added.length === 0 && kept.length === (event.attendees ?? []).length) return "changed";
+    const { status } = await this.http.request(
+      {
+        method: "PATCH",
+        path: `${calendarPath(calendar)}/events/${encodeURIComponent(eventId)}`,
+        query: new URLSearchParams({ sendUpdates: "all" }),
+        body: { attendees: [...kept, ...added] },
+        ifMatch: event.etag ?? null,
+      },
+      signal,
+      [404, 410, 412],
+    );
+    if (status === 412) throw new CalendarSyncEventConflictError();
+    return status === 200 ? "changed" : "gone";
   }
 
   /** Google's own move: the event keeps its id and series in the other calendar. */

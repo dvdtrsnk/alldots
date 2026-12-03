@@ -142,6 +142,9 @@ export const CORE_TASK_NAMES = {
   // Answers an invitation of a synced Event through the account's provider; job key
   // `calendar-invitation-respond:<invitationId>`, replaced by a newer answer.
   CALENDAR_INVITATION_RESPOND: "calendarInvitationRespond",
+  // Invites and removes attendees of a synced Event through the account's provider; queue
+  // `calendar-attendees:<eventItemId>`, so the changes of one Event reach the provider in order.
+  CALENDAR_ATTENDEES_CHANGE: "calendarAttendeesChange",
   // Creates, renews and stops one account's calendar push channels; job key `calendar-push-channels:<accountItemId>`.
   CALENDAR_PUSH_CHANNELS: "calendarPushChannels",
   // Queues that maintenance for every account that has a push channel or could have one.
@@ -214,6 +217,7 @@ export const CORE_TASK_AFFINITY: Record<CoreTaskName, TaskAffinity> = {
   [CORE_TASK_NAMES.CALENDAR_ACCOUNT_CLEANUP]: "api",
   [CORE_TASK_NAMES.CALENDAR_EVENT_PUSH]: "api",
   [CORE_TASK_NAMES.CALENDAR_INVITATION_RESPOND]: "api",
+  [CORE_TASK_NAMES.CALENDAR_ATTENDEES_CHANGE]: "api",
   [CORE_TASK_NAMES.CALENDAR_PUSH_CHANNELS]: "api",
   [CORE_TASK_NAMES.CALENDAR_PUSH_CHANNELS_SWEEP]: "api",
 };
@@ -294,6 +298,7 @@ export const TASK_TENANCY: Record<CoreTaskName | AgentTaskName, TaskTenancy> = {
   [CORE_TASK_NAMES.CALENDAR_ACCOUNT_CLEANUP]: "tenant",
   [CORE_TASK_NAMES.CALENDAR_EVENT_PUSH]: "tenant",
   [CORE_TASK_NAMES.CALENDAR_INVITATION_RESPOND]: "tenant",
+  [CORE_TASK_NAMES.CALENDAR_ATTENDEES_CHANGE]: "tenant",
   [CORE_TASK_NAMES.CALENDAR_PUSH_CHANNELS]: "tenant",
   [CORE_TASK_NAMES.CALENDAR_PUSH_CHANNELS_SWEEP]: "system",
   [AGENT_TASK_NAMES.HEARTBEAT_FIRE_AGENT]: "tenant",

@@ -14,6 +14,7 @@ export { createCalendarCancellationImpactRouteHandler } from "./cancellationImpa
 export { createRespondToInvitationRouteHandler } from "./invitationRouteHandlers.js";
 export {
   createEventAttendanceRouteHandler,
+  createChangeEventInviteesRouteHandler,
   createRespondToEventAttendanceRouteHandler,
 } from "./eventAttendanceRouteHandlers.js";
 export { createCalendarAccountSyncRouteHandler } from "./sync/calendarAccountSyncJob.js";
@@ -165,6 +166,14 @@ export const manifest: ModuleManifest = {
       path: "/api/calendar/events/:id/attendance/respond",
       handlerExport: "createRespondToEventAttendanceRouteHandler",
       // The invitation found or created for the meeting, its answer and the provider job commit together.
+      justification: "transactional-semantics",
+    },
+    {
+      name: "changeEventInvitees",
+      method: "POST",
+      path: "/api/calendar/events/:id/attendance/invitees",
+      handlerExport: "createChangeEventInviteesRouteHandler",
+      // The change's checks and its provider job, or the edges and the iMIP jobs of a local Event, commit together.
       justification: "transactional-semantics",
     },
     {

@@ -8,6 +8,7 @@ import {
   parseCalendarResource,
   parseOverrideRemoteId,
   serializeNewResource,
+  changeAttendeeList,
   setAttendeeParticipation,
 } from "../sync/adapters/caldav/caldavIcal.js";
 import { CalendarSyncWriteUnsupportedError } from "../sync/adapter.js";
@@ -435,5 +436,108 @@ describe("writing the account's PARTSTAT", () => {
       CalendarSyncWriteUnsupportedError,
     );
     expect(setAttendeeParticipation(resource(...SERIES), new Set(["x@example.test"]), "ACCEPTED")).toBeNull();
+  });
+});
+
+describe("changing the attendees of a CalDAV resource", () => {
+  const OWN_SERIES = [
+    "DTSTART;TZID=Europe/Prague:20261126T073000",
+    "DTEND;TZID=Europe/Prague:20261126T090000",
+    "RRULE:FREQ=WEEKLY",
+    "EXDATE;TZID=Europe/Prague:20261217T073000",
+    "SUMMARY:Gym",
+    "ORGANIZER;CN=Me;EMAIL=me@example.test:/aMTUz/principal/",
+    "ATTENDEE;CN=Petr;EMAIL=petr@example.test;PARTSTAT=ACCEPTED:/aNDEy/principal/",
+  ];
+  const OVERRIDE = [
+    "BEGIN:VEVENT",
+    "UID:event-uid",
+    "DTSTAMP:20261101T000000Z",
+    "RECURRENCE-ID;TZID=Europe/Prague:20261203T073000",
+    "DTSTART;TZID=Europe/Prague:20261203T080000",
+    "DTEND;TZID=Europe/Prague:20261203T093000",
+    "SUMMARY:Gym late",
+    "ORGANIZER;CN=Me;EMAIL=me@example.test:/aMTUz/principal/",
+    "ATTENDEE;CN=Petr;EMAIL=petr@example.test;PARTSTAT=ACCEPTED:/aNDEy/principal/",
+    "END:VEVENT",
+  ];
+  const withOverride = (text: string) => text.replace("END:VCALENDAR", [...OVERRIDE, "END:VCALENDAR"].join("\r\n"));
+  const ANNA = { email: "anna@example.test", name: "Anna" };
+  const change = (overrides: Partial<Parameters<typeof changeAttendeeList>[1]> = {}) => ({
+    add: [] as { email: string; name: string | null }[],
+    remove: [] as string[],
+    organizer: "me@example.test",
+    recurrenceId: null,
+    ...overrides,
+  });
+
+  function attendeesOf(text: string) {
+    return (parseCalendarResource(text, ADDRESS)?.events ?? []).map((event) => ({
+      recurrenceId: event.fields.recurrenceId,
+      organizer: event.organizer?.email ?? null,
+      attendees: event.attendees.map((attendee) => `${attendee.email ?? "?"}:${attendee.status ?? "?"}`),
+    }));
+  }
+
+  it("invites to the master and every override, as a required attendee asked to answer", () => {
+    const text = changeAttendeeList(withOverride(resource(...OWN_SERIES)), change({ add: [ANNA] })) ?? "";
+
+    expect(attendeesOf(text)).toEqual([
+      {
+        recurrenceId: null,
+        organizer: "me@example.test",
+        attendees: ["petr@example.test:ACCEPTED", "anna@example.test:NEEDS-ACTION"],
+      },
+      {
+        recurrenceId: "2026-12-03T07:30",
+        organizer: "me@example.test",
+        attendees: ["petr@example.test:ACCEPTED", "anna@example.test:NEEDS-ACTION"],
+      },
+    ]);
+    expect(text.replaceAll("\r\n ", "")).toContain(
+      "ATTENDEE;CN=Anna;ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:anna@example.test",
+    );
+  });
+
+  it("invites to one occurrence only, adding its override when it has none", () => {
+    const text = changeAttendeeList(resource(...OWN_SERIES), change({ add: [ANNA], recurrenceId: "2026-12-10T07:30" }));
+
+    expect(attendeesOf(text ?? "")).toEqual([
+      { recurrenceId: null, organizer: "me@example.test", attendees: ["petr@example.test:ACCEPTED"] },
+      {
+        recurrenceId: "2026-12-10T07:30",
+        organizer: "me@example.test",
+        attendees: ["petr@example.test:ACCEPTED", "anna@example.test:NEEDS-ACTION"],
+      },
+    ]);
+  });
+
+  it("removes an attendee found through EMAIL from every targeted component", () => {
+    const text = changeAttendeeList(withOverride(resource(...OWN_SERIES)), change({ remove: ["PETR@example.test"] }));
+
+    expect(attendeesOf(text ?? "").map((event) => event.attendees)).toEqual([[], []]);
+  });
+
+  it("does not invite an address twice and reports no change", () => {
+    expect(
+      changeAttendeeList(resource(...OWN_SERIES), change({ add: [{ email: "petr@example.test", name: null }] })),
+    ).toBeNull();
+    expect(changeAttendeeList(resource(...OWN_SERIES), change({ remove: ["nobody@example.test"] }))).toBeNull();
+  });
+
+  it("makes the account the organizer of an Event that has none", () => {
+    const own = resource("DTSTART:20261201T100000Z", "DTEND:20261201T110000Z", "SUMMARY:Lunch");
+    const text = changeAttendeeList(own, change({ add: [{ email: "anna@example.test", name: null }] })) ?? "";
+
+    expect(attendeesOf(text)).toEqual([
+      { recurrenceId: null, organizer: "me@example.test", attendees: ["anna@example.test:NEEDS-ACTION"] },
+    ]);
+    expect(text).toContain("ORGANIZER:mailto:me@example.test");
+  });
+
+  it("refuses an occurrence the series excludes", () => {
+    expect(() =>
+      changeAttendeeList(resource(...OWN_SERIES), change({ add: [ANNA], recurrenceId: "2026-12-17T07:30" })),
+    ).toThrow(CalendarSyncWriteUnsupportedError);
   });
 });

@@ -59,6 +59,14 @@ export const CALENDAR_ROUTES: RouteMatrixEntry[] = [
     tenancy: "tenant",
   },
   {
+    name: "calendar event invitees",
+    method: "POST",
+    path: `/api/calendar/events/${EXAMPLE_ID}/attendance/invitees`,
+    surface: "api",
+    public: false,
+    tenancy: "tenant",
+  },
+  {
     name: "calendar reminders",
     method: "GET",
     path: "/api/calendar/reminders?from=2026-10-16T00%3A00%3A00Z",

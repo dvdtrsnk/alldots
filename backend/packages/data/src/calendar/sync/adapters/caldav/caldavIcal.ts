@@ -810,6 +810,61 @@ export function setAttendeeParticipation(
   return found ? parts.root.toString() : null;
 }
 
+/**
+ * The resource with `add` invited and `remove` removed, in the occurrence `recurrenceId`'s override (added when
+ * missing) or else in the master and every override. An address already invited is not added again; a component
+ * without `ORGANIZER` gets `organizer` before its first attendee. `null` when nothing changed.
+ */
+export function changeAttendeeList(
+  text: string,
+  change: {
+    add: readonly { email: string; name: string | null }[];
+    remove: readonly string[];
+    organizer: string;
+    recurrenceId: string | null;
+  },
+): string | null {
+  const parts = editableParts(text);
+  const components =
+    change.recurrenceId !== null
+      ? [occurrenceComponent(parts, change.recurrenceId)]
+      : parts.master === null
+        ? parts.overrides
+        : [parts.master, ...parts.overrides];
+  const removed = new Set(change.remove.map((email) => email.toLowerCase()));
+  let changed = false;
+  for (const component of components) {
+    for (const attendee of component.getAllProperties("attendee")) {
+      const email = participantAddress(attendee);
+      if (email === null || !removed.has(email.toLowerCase())) continue;
+      component.removeProperty(attendee);
+      changed = true;
+    }
+    const present = new Set(
+      component
+        .getAllProperties("attendee")
+        .map((attendee) => participantAddress(attendee)?.toLowerCase())
+        .filter((email) => email !== undefined),
+    );
+    for (const invited of change.add) {
+      if (present.has(invited.email.toLowerCase())) continue;
+      if (!component.hasProperty("organizer")) {
+        component.addPropertyWithValue("organizer", `mailto:${change.organizer}`);
+      }
+      const attendee = new ICAL.Property("attendee");
+      if (invited.name !== null) attendee.setParameter("cn", invited.name);
+      attendee.setParameter("role", "REQ-PARTICIPANT");
+      attendee.setParameter("partstat", "NEEDS-ACTION");
+      attendee.setParameter("rsvp", "TRUE");
+      attendee.setValue(`mailto:${invited.email}`);
+      component.addProperty(attendee);
+      present.add(invited.email.toLowerCase());
+      changed = true;
+    }
+  }
+  return changed ? parts.root.toString() : null;
+}
+
 /** The resource without the occurrence `recurrenceId`: its override is removed and the series excludes it. */
 export function removeOccurrence(text: string, recurrenceId: string): string {
   const parts = editableParts(text);
