@@ -258,8 +258,18 @@ export class FakeCalendarProvider {
     const present = new Set(kept.map((attendee) => attendee.email?.toLowerCase()));
     const added = change.add
       .filter((invited) => !present.has(invited.email.toLowerCase()))
-      .map((invited) => ({ email: invited.email, name: invited.name, role: "REQ-PARTICIPANT", status: "NEEDS-ACTION" }));
-    const organizer = event.organizer ?? { email: change.ownAddresses[0] ?? null, name: null, role: null, status: null };
+      .map((invited) => ({
+        email: invited.email,
+        name: invited.name,
+        role: "REQ-PARTICIPANT",
+        status: "NEEDS-ACTION",
+      }));
+    const organizer = event.organizer ?? {
+      email: change.ownAddresses[0] ?? null,
+      name: null,
+      role: null,
+      status: null,
+    };
     this.putEvent(calendarRemoteId, {
       ...event,
       etag: `"r${this.version + 1}"`,

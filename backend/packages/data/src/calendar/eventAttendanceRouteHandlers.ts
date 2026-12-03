@@ -173,7 +173,12 @@ function noAttendance(recurring: boolean, rights: { canInvite: boolean; synced: 
   };
 }
 
-const LOCAL_STATUS = { pending: "needsAction", accepted: "accepted", tentative: "tentative", declined: "declined" } as const;
+const LOCAL_STATUS = {
+  pending: "needsAction",
+  accepted: "accepted",
+  tentative: "tentative",
+  declined: "declined",
+} as const;
 
 /**
  * An Event outside an account calendar: its invited `people` edges, organized by the tenant's own person. The
@@ -184,7 +189,9 @@ async function localAttendance(client: PoolClient, target: AttendanceTarget): Pr
   const invited = participants.filter((participant) => participant.invitation !== null);
   const organizerEdge = participants.find((participant) => participant.role === "organizer");
   const organizer =
-    invited.length === 0 || organizerEdge === undefined ? null : { name: organizerEdge.name, email: null, isSelf: true };
+    invited.length === 0 || organizerEdge === undefined
+      ? null
+      : { name: organizerEdge.name, email: null, isSelf: true };
   const attendees = invited.flatMap((participant) =>
     participant.invitation === null
       ? []
@@ -199,7 +206,14 @@ async function localAttendance(client: PoolClient, target: AttendanceTarget): Pr
         ],
   );
   return {
-    attendance: { organizer, attendees, canRespond: false, canInvite: true, canRemove: true, recurring: target.recurring },
+    attendance: {
+      organizer,
+      attendees,
+      canRespond: false,
+      canInvite: true,
+      canRemove: true,
+      recurring: target.recurring,
+    },
     account: null,
     synced: false,
     asGuest: false,
@@ -417,7 +431,11 @@ const inviteesBodySchema = z
   .strict();
 
 function cannotChangeAttendees(): ConflictError {
-  return new ConflictError("The account cannot make this change to the Event's attendees", { field: "event" }, "conflict");
+  return new ConflictError(
+    "The account cannot make this change to the Event's attendees",
+    { field: "event" },
+    "conflict",
+  );
 }
 
 /**

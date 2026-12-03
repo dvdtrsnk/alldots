@@ -502,7 +502,9 @@ export class GoogleCalendarAdapter implements CalendarSyncAdapter {
     const kept = (event.attendees ?? []).filter(
       (attendee) => attendee.email === undefined || !removed.has(attendee.email.toLowerCase()),
     );
-    const present = new Set(kept.flatMap((attendee) => (attendee.email === undefined ? [] : [attendee.email.toLowerCase()])));
+    const present = new Set(
+      kept.flatMap((attendee) => (attendee.email === undefined ? [] : [attendee.email.toLowerCase()])),
+    );
     const added = change.add
       .filter((invited) => !present.has(invited.email.toLowerCase()))
       .map((invited) => ({ email: invited.email, ...(invited.name === null ? {} : { displayName: invited.name }) }));

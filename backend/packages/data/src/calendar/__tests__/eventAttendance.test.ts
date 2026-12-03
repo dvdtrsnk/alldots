@@ -26,7 +26,11 @@ import {
   createEventAttendanceRouteHandler,
   createRespondToEventAttendanceRouteHandler,
 } from "../eventAttendanceRouteHandlers.js";
-import { createInviteEventPersonRouteHandler } from "../eventParticipantsRouteHandlers.js";
+import { CALENDAR_SEND_EVENT_INVITATION_TASK } from "../eventInvitationJob.js";
+import {
+  createInviteEventPersonRouteHandler,
+  createReplaceEventPeopleRouteHandler,
+} from "../eventParticipantsRouteHandlers.js";
 import { AttendeesChangeEventNotSyncedError, handleCalendarAttendeesChangeTask } from "../sync/attendeesChangeJob.js";
 import { CalendarSyncWriteUnsupportedError, type RemoteEvent } from "../sync/adapter.js";
 import { calendarAccountSyncJobKey } from "../sync/calendarAccountSyncEnqueue.js";
@@ -664,10 +668,10 @@ describe("the attendance of a synced Event", () => {
         expect(await changeJobs()).toEqual([]);
       });
 
-      it("refuses the mailbox invitation of a person to an Event in an account calendar", async () => {
+      it("refuses the mailbox invitations of people to an Event in an account calendar, and still links them", async () => {
         const accountId = await syncedAccount(provider(), [own()]);
         const id = await eventId("Design review", "2026-11-27");
-        const result = await inTenant(async (client) => {
+        const linked = await inTenant(async (client) => {
           const databases = await createChokePoint(runtime).listDatabases();
           const dbOf = (key: string) => databases.find((database) => database.ownerModuleId === key)?.id ?? "";
           const cp = createChokePoint(runtime);
@@ -682,8 +686,13 @@ describe("the attendance of a synced Event", () => {
             { relationPropertyId: people?.id ?? "", callerItemId: id, targetItemId: petr.id },
             { writerKind: "user" },
           );
-          return petr.id;
+          const jana = await cp.createItem({
+            databaseId: dbOf("people"),
+            properties: { name: "Jana", emails: "jana@example.test" },
+          });
+          return { petr: petr.id, jana: jana.id };
         });
+        const result = linked.petr;
 
         await expect(
           runInTenant(tenant, () =>
@@ -694,6 +703,17 @@ describe("the attendance of a synced Event", () => {
             }),
           ),
         ).rejects.toMatchObject({ status: 409, code: "syncedEvent" });
+        const replace = (sendInvites: boolean) =>
+          runInTenant(tenant, () =>
+            createReplaceEventPeopleRouteHandler(runtime)({
+              params: { id },
+              body: { people: [{ personId: result }, { personId: linked.jana }], sendInvites, mailboxId: accountId },
+              identity: { user: { id: userId, locale: "en" } },
+            }),
+          );
+        await expect(replace(true)).rejects.toMatchObject({ status: 409, code: "syncedEvent" });
+        expect((await replace(false)).status).toBe(200);
+        expect(await countJobsByIdentifier(admin, CALENDAR_SEND_EVENT_INVITATION_TASK)).toBe(0);
       });
     });
 

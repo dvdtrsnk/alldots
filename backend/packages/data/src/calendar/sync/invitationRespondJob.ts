@@ -151,7 +151,11 @@ async function planRespond(client: PoolClient, payload: CalendarInvitationRespon
 }
 
 /** The occurrence in its series' zone: the series Event's own, else the tenant's; none for an all-day series. */
-export async function occurrenceOf(client: PoolClient, seriesItemId: string, recurrenceId: string): Promise<SeriesOccurrence> {
+export async function occurrenceOf(
+  client: PoolClient,
+  seriesItemId: string,
+  recurrenceId: string,
+): Promise<SeriesOccurrence> {
   if (!recurrenceId.includes("T")) return { recurrenceId, timeZone: null };
   const events = await getDatabaseByModuleId(client, EVENTS_MODULE_ID);
   const series = events === null ? null : await getItemById(client, events.id, seriesItemId);

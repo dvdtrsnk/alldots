@@ -243,7 +243,14 @@ export const REMOTE_EVENT_FIELD_KEYS = [
 export function snapshotOf(
   event: Pick<
     RemoteEvent,
-    "fields" | "seriesRemoteId" | "organizer" | "attendees" | "icalUid" | "sequence" | "selfStatus" | "guestsCanInviteOthers"
+    | "fields"
+    | "seriesRemoteId"
+    | "organizer"
+    | "attendees"
+    | "icalUid"
+    | "sequence"
+    | "selfStatus"
+    | "guestsCanInviteOthers"
   >,
 ) {
   return {

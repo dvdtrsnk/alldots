@@ -28,8 +28,6 @@ export function attendeeRights(input: {
   if (organizes) return { asGuest: false, canInvite: input.ownAddresses.length > 0, canRemove: true };
   const attends = input.attendees.some(isOwn);
   const guestMayInvite =
-    input.syncMode === "gmail_api"
-      ? input.guestsCanInviteOthers !== false
-      : input.syncMode === "graph_api";
+    input.syncMode === "gmail_api" ? input.guestsCanInviteOthers !== false : input.syncMode === "graph_api";
   return { asGuest: true, canInvite: attends && guestMayInvite, canRemove: false };
 }

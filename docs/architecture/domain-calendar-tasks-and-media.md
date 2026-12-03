@@ -433,6 +433,26 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   original start) and, when given up, withdraws nothing. 202 when an answer was queued, 200 when the meeting already
   held it. A CalDAV participant's address is its `mailto:` value, else its `EMAIL` parameter (iCloud sends a principal
   path as the value).
+- **Invitees** (`eventAttendanceRouteHandlers.ts`, `sync/attendeesChangeJob.ts`, `sync/attendeeRights.ts`,
+  [ADR](../adr/2026-12-03-attendees-of-a-synced-event-are-changed-through-its-provider.md)). The attendance also answers
+  `canInvite`, `canRemove` and each attendee's `personId` (the live People item of that address in
+  `person_email_index`). The organizer (one of the account's addresses, or none) may invite and remove; a guest may
+  invite on Google unless `guestsCanInviteOthers` is false and on Microsoft (a forward), never on CalDAV, and never
+  removes; a read-only calendar allows neither. `POST /api/calendar/events/:id/attendance/invitees`
+  (`{ add?: [{ email, name?, personId? }], remove?: [email], onlyOccurrence?, mailboxId? }`, at least one address,
+  at most 50 in each list) on an Event in an account calendar answers 409 for a change the rights refuse, else queues
+  `calendarAttendeesChange`
+  (queue `calendar-attendees:<series or single Event>`, 5 attempts, `api`; `recurrenceId` for `onlyOccurrence`) and
+  answers 202. The job rechecks the rights and calls the adapter's `changeAttendees` with no transaction open: CalDAV
+  adds or removes `ATTENDEE` lines (and an `ORGANIZER` when the Event has none) with `If-Match`, Google patches
+  `attendees` with `sendUpdates=all` and `If-Match`, Graph patches `attendees` as the organizer and posts `forward` as
+  a guest. Success queues a pass; a refused change or an Event the provider no longer has is given up at once, an
+  Event not at the provider yet and provider failures are retried; nothing is stored. An Event outside an account
+  calendar has the invitations of its `people` edges as its attendance (organizer the tenant's own person, `canInvite`
+  and `canRemove` true) and the same route invites a People item at one of its addresses from a mailbox
+  (`changeEventInvitees`, 400 `personRequired` without one, 400 `mailboxRequired` when several mailboxes could send) or
+  withdraws an invitation with a CANCEL; it answers 200. The mailbox invitation routes of `people` refuse an Event in an
+  account calendar with 409 `syncedEvent`.
 - **Status.** `calendar_account_sync_state` (`status` `ok` | `error` | `never` | `needsReauthorization` |
   `needsConsent`, `last_successful_sync_at`, `failing_since`, `last_error_code`, `initial_sync_completed_at`,
   `manual_sync_requested_at`, `apply_pass_id`). `calendarStatusOf` derives the rows' `calendarStatus`: `off` with Calendars off,
