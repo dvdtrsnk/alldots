@@ -2,18 +2,24 @@ package cz.alldots.app.presentation
 
 import cz.alldots.app.core.ApnsEnvironment
 import cz.alldots.app.core.AppPlatform
+import cz.alldots.app.domain.CalendarDay
 import cz.alldots.app.domain.LoadAppBadge
 import cz.alldots.app.domain.LoadDeviceReminders
 import cz.alldots.app.domain.RegisterPushSubscription
 import cz.alldots.app.domain.ReminderKind
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.UpcomingReminder
+import kotlinx.coroutines.flow.Flow
+import kotlinx.datetime.Instant
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toLocalDateTime
 
-enum class DeviceReminderKind { EVENT, TASK }
+enum class DeviceReminderKind { EVENT, TASK, BEDTIME }
 
 /**
  * A reminder the device shows itself. [identifier] names its local notification and is the same for the same
- * reminder on every read; [fireAt] and [startsAt] are ISO 8601 instants.
+ * reminder at the same moment on every read; [fireAt] and [startsAt] are ISO 8601 instants. A bedtime reminder has
+ * an empty [itemId] and [title]; its [startsAt] is the bedtime.
  */
 data class DeviceReminder(
     val identifier: String,
@@ -38,27 +44,34 @@ sealed interface NotificationTarget {
 
 /**
  * What the device does with notifications, apart from showing them: it registers its APNs token for the
- * signed-in person, reads the reminders it schedules itself and the number on its icon, and tells where a tapped
- * notification leads. Every call answers a value; a failed read is `null`, and cancellation is rethrown.
+ * signed-in person, plans the reminders it schedules itself from what it keeps, reads the number on its icon, and
+ * tells where a tapped notification leads. Every call answers a value; a failed read is `null`, and cancellation is
+ * rethrown. [changes] emits whenever what the reminders are planned from may have changed, so they are read again.
  */
 class DeviceNotifications internal constructor(
     private val registerSubscription: RegisterPushSubscription,
     private val loadReminders: LoadDeviceReminders,
     private val loadBadge: LoadAppBadge,
+    val changes: Flow<Unit>,
+    private val zone: () -> TimeZone = { TimeZone.currentSystemDefault() },
 ) {
     /** Uploads [deviceToken] (the token's bytes in lower-case hex); answers whether the server registered it. */
     suspend fun register(deviceToken: String, environment: ApnsEnvironment, platform: AppPlatform): Boolean =
         guarded { registerSubscription(deviceToken, environment, platform) } is RepositoryResult.Content
 
     /**
-     * The reminders to schedule from [from] (an ISO 8601 instant) on, soonest first; they replace every reminder
-     * scheduled before. `null` when they could not be read, so the scheduled ones stay.
+     * The reminders to schedule from [from] (an ISO 8601 instant) on, soonest first, at most as many as the device
+     * holds; they replace every reminder scheduled before. `null` when they could not be read or [from] is no instant,
+     * so the scheduled ones stay.
      */
-    suspend fun reminders(from: String): List<DeviceReminder>? =
-        when (val read = guarded { loadReminders(from) }) {
+    suspend fun reminders(from: String): List<DeviceReminder>? {
+        val now = parseInstant(from) ?: return null
+        val today = now.toLocalDateTime(zone()).date.let { CalendarDay(it.year, it.monthNumber, it.dayOfMonth) }
+        return when (val read = guarded { loadReminders(now, today) }) {
             is RepositoryResult.Content -> read.value.map { it.toDeviceReminder() }
             is RepositoryResult.Failure, null -> null
         }
+    }
 
     /** The number for the app icon, `0` for none; `null` when it could not be read, so the icon keeps its number. */
     suspend fun badge(): Int? = when (val read = guarded { loadBadge() }) {
@@ -87,6 +100,7 @@ class DeviceNotifications internal constructor(
     fun payload(reminder: DeviceReminder): Map<String, String> = when (reminder.kind) {
         DeviceReminderKind.EVENT -> mapOf(EVENT_ID to reminder.itemId)
         DeviceReminderKind.TASK -> mapOf(TASK_ID to reminder.itemId)
+        DeviceReminderKind.BEDTIME -> emptyMap()
     }
 
     /** What a silent push with [payload] asks the device to read again, or `null` when it asks for nothing. */
@@ -111,9 +125,16 @@ private fun UpcomingReminder.toDeviceReminder() = DeviceReminder(
     kind = when (kind) {
         ReminderKind.EVENT -> DeviceReminderKind.EVENT
         ReminderKind.TASK -> DeviceReminderKind.TASK
+        ReminderKind.BEDTIME -> DeviceReminderKind.BEDTIME
     },
     itemId = itemId,
     title = title,
-    fireAt = fireAt,
-    startsAt = startsAt,
+    fireAt = fireAt.toString(),
+    startsAt = startsAt.toString(),
 )
+
+private fun parseInstant(text: String): Instant? = try {
+    Instant.parse(text)
+} catch (_: IllegalArgumentException) {
+    null
+}

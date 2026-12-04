@@ -51,7 +51,8 @@ private const val TIMELINE =
         """"calendarId":"cal-h"},""" +
         """{"kind":"event","id":"ev1","title":"Meeting","date":"2026-10-16","endDate":null,"timeFrom":"10:00",""" +
         """"timeTo":"11:30","effectiveTo":"11:30","hasEnd":true,"allDay":false,"calendarId":"cal-w","status":null,""" +
-        """"place":"Office","readOnly":false,"updatedAt":"2026-10-16T08:00:00.000Z","version":"11",""" +
+        """"place":"Office","alertMinutes":15,"travelMinutes":30,"notifications":false,"readOnly":false,""" +
+        """"updatedAt":"2026-10-16T08:00:00.000Z","version":"11",""" +
         """"attendance":"tentative",""" +
         """"tasks":[{"taskId":"t9","title":"Agenda","state":{"kind":"doneElsewhere","eventName":"Review"}},""" +
         """{"taskId":"t8","title":"Slides","state":{"kind":"open"}}],"counts":{"open":1,"total":2}},""" +
@@ -60,7 +61,8 @@ private const val TIMELINE =
         """"readOnly":true,"version":"12","seriesId":"series1","occurrenceDate":"2026-10-16",""" +
         """"overridden":false},""" +
         """{"kind":"task","id":"t1","title":"Invoice","date":"2026-10-16","timeFrom":"14:00","timeTo":null,""" +
-        """"effectiveTo":"14:00","allDay":false,"calendarId":"cal-t","status":"notDone","readOnly":false,""" +
+        """"effectiveTo":"14:00","allDay":false,"calendarId":"cal-t","status":"notDone","notifications":true,""" +
+        """"readOnly":false,""" +
         """"version":"13","carriedFrom":"2026-10-14","hostEvent":{"id":"ev1","title":"Meeting"}},""" +
         """{"kind":"trace","id":"trace:t1:2026-10-14","taskId":"t1","day":"2026-10-14","firstDay":"2026-10-14",""" +
         """"sinceTime":{"from":"15:00","to":null},"outcome":{"kind":"movedToEvent","id":"ev1",""" +
@@ -150,8 +152,15 @@ class HttpCalendarRepositoryTest {
         assertEquals(true, event.tentative)
         assertEquals(listOf(EventTaskState.DONE_ELSEWHERE, EventTaskState.OPEN), event.tasks.map { it.state })
         assertEquals("Review", event.tasks[0].note)
+        assertEquals(listOf(15, 30), listOf(event.alertMinutes, event.travelMinutes))
         assertEquals(true, entries[2].isVirtualOccurrence)
+        val occurrence = entries[2]
+        assertEquals(
+            listOf(null, null, false),
+            listOf(occurrence.alertMinutes, occurrence.travelMinutes, occurrence.notifications),
+        )
         val task = entries[3]
+        assertEquals(true, task.notifications)
         assertEquals(DAY.plusDays(-2), task.carriedFrom)
         assertEquals("Meeting", task.hostEventTitle)
         assertNull(task.timeTo)

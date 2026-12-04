@@ -23,7 +23,6 @@ private const val INVITATION_SEGMENT = 4
 private const val EVENTS_KEY = "events"
 private const val TASKS_KEY = "tasks"
 private const val STATUS_DONE = "done"
-private const val STATUS_WONT_DO = "wontDo"
 private const val STATUS_NOT_DONE = "notDone"
 
 /** The timeline and agenda fields an item change sets, by the item property that holds each. */
@@ -35,10 +34,10 @@ private val ENTRY_FIELDS = mapOf(
     "timeTo" to "timeTo",
     "status" to "status",
     "place" to "place",
+    "alertMinutes" to "alertMinutes",
+    "travelMinutes" to "travelMinutes",
+    "notifications" to "notifications",
 )
-
-/** The item properties whose change moves or ends the reminder of an item. */
-private val REMINDER_INPUTS = setOf("date", "timeFrom", "alertMinutes", "travelMinutes")
 
 /** A queued write as a projection reads it: its route, its request with the server ids known so far, its new id. */
 internal class PendingWrite(val route: QueuedRoute, val request: ApiRequest, val newId: String?, val queuedAt: String)
@@ -118,7 +117,6 @@ internal object QueuedWriteProjection {
         val change = parseJsonObject(write.request.body)?.objectAt("properties") ?: return element
         val tasks = context.databases[TASKS_KEY]
         return element.rewritten(
-            drop = { it.isReminderOf(id) && movesReminder(change) },
             change = { node ->
                 when {
                     node.isItem(id) -> {
@@ -129,7 +127,6 @@ internal object QueuedWriteProjection {
                     node.isEntry(id) -> JsonObject(
                         node + ENTRY_FIELDS.mapNotNull { (property, field) -> change[property]?.let { field to it } },
                     )
-                    node.isReminderOf(id) -> change["name"]?.let { JsonObject(node + ("title" to it)) } ?: node
                     else -> node
                 }
             },
@@ -137,7 +134,7 @@ internal object QueuedWriteProjection {
     }
 
     private fun deleted(element: JsonElement, id: String): JsonElement = element.rewritten(
-        drop = { node -> node.text("id") == id || node.text("seriesId") == id || node.isReminderOf(id) },
+        drop = { node -> node.text("id") == id || node.text("seriesId") == id },
     )
 
     private fun created(
@@ -219,11 +216,6 @@ internal object QueuedWriteProjection {
         }
         change["date"]?.let { put("effectiveDate", it) }
     }
-
-    private fun movesReminder(change: JsonObject): Boolean {
-        val status = (change["status"] as? JsonPrimitive)?.takeIf { it.isString }?.content
-        return change.keys.any { it in REMINDER_INPUTS } || status == STATUS_DONE || status == STATUS_WONT_DO
-    }
 }
 
 /** [this] tree with every object passed through [change] (its children first) and the array elements [drop] names left out. */
@@ -251,8 +243,6 @@ internal fun itemIdOf(read: ApiRequest): String? =
 private fun JsonObject.isItem(id: String) = text("id") == id && this["properties"] is JsonObject
 
 private fun JsonObject.isEntry(id: String) = text("id") == id && text("kind") != null && this["properties"] == null
-
-private fun JsonObject.isReminderOf(id: String) = text("itemId") == id && containsKey("fireAt")
 
 internal fun JsonObject.objectAt(key: String): JsonObject? = this[key] as? JsonObject
 

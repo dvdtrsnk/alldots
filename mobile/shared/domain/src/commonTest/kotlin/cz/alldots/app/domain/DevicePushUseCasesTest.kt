@@ -24,25 +24,18 @@ private val ALL_ON = AccountNotificationPrefs(
     badgeInbox = true,
 )
 
-private val REMINDER =
-    UpcomingReminder("e1:t", "e1", ReminderKind.EVENT, "Dinner", "2026-11-21T08:45:00Z", "2026-11-21T09:00:00Z")
-
 private class FakePush(
     val registered: RepositoryResult<String> = RepositoryResult.Content("sub-1"),
     val revoked: RepositoryResult<Unit> = RepositoryResult.Content(Unit),
-    val reminders: RepositoryResult<List<UpcomingReminder>> = RepositoryResult.Content(listOf(REMINDER)),
     val counts: RepositoryResult<BadgeCounts> = RepositoryResult.Content(BadgeCounts(3, 2, 5)),
 ) : PushRepository {
     val registrations = mutableListOf<Triple<String, ApnsEnvironment, AppPlatform>>()
     val revocations = mutableListOf<String>()
-    val windows = mutableListOf<Pair<String, Int>>()
 
     override suspend fun register(deviceToken: String, environment: ApnsEnvironment, platform: AppPlatform) =
         registered.also { registrations += Triple(deviceToken, environment, platform) }
 
     override suspend fun revoke(subscriptionId: String) = revoked.also { revocations += subscriptionId }
-
-    override suspend fun upcomingReminders(from: String, hours: Int) = reminders.also { windows += from to hours }
 
     override suspend fun badgeCounts() = counts
 }
@@ -105,30 +98,6 @@ class DevicePushUseCasesTest {
 
         assertEquals(RepositoryResult.Content(Unit), result)
         assertTrue(push.revocations.isEmpty())
-    }
-
-    @Test
-    fun theDeviceRemindsOfTheNextTwoDaysOnlyWhileRemindersAreOn() = runTest {
-        val on = FakePush()
-        assertEquals(
-            RepositoryResult.Content(listOf(REMINDER)),
-            LoadDeviceReminders(on, FakePrefs(RepositoryResult.Content(ALL_ON)))("2026-11-21T08:00:00Z"),
-        )
-        assertEquals(listOf("2026-11-21T08:00:00Z" to 48), on.windows)
-
-        val off = FakePush()
-        assertEquals(
-            RepositoryResult.Content(emptyList()),
-            LoadDeviceReminders(off, FakePrefs(RepositoryResult.Content(ALL_ON.copy(reminders = false))))("now"),
-        )
-        assertTrue(off.windows.isEmpty())
-
-        val unknown = FakePush()
-        assertEquals(
-            RepositoryResult.Failure(FailureKind.UNAVAILABLE),
-            LoadDeviceReminders(unknown, FakePrefs(RepositoryResult.Failure(FailureKind.UNAVAILABLE)))("now"),
-        )
-        assertTrue(unknown.windows.isEmpty())
     }
 
     @Test

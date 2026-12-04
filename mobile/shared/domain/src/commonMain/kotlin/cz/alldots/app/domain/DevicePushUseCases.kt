@@ -35,30 +35,6 @@ class RevokePushSubscription(private val push: PushRepository, private val stora
     }
 }
 
-/**
- * The reminders this device shows itself, for the next [REMINDER_HOURS] hours from [from]; none while the person
- * has turned reminders off.
- */
-class LoadDeviceReminders(
-    private val push: PushRepository,
-    private val preferences: AccountNotificationRepository,
-) {
-    suspend operator fun invoke(from: String): RepositoryResult<List<UpcomingReminder>> =
-        when (val prefs = preferences.load()) {
-            is RepositoryResult.Failure -> prefs
-            is RepositoryResult.Content -> if (prefs.value.reminders) {
-                push.upcomingReminders(from, REMINDER_HOURS)
-            } else {
-                RepositoryResult.Content(emptyList())
-            }
-        }
-
-    companion object {
-        /** The server's default window; a silent push asks for a new read whenever a reminder in it changes. */
-        const val REMINDER_HOURS = 48
-    }
-}
-
 /** The number on the app icon: the sum of the counts whose badge switch the person left on. */
 class LoadAppBadge(private val push: PushRepository, private val preferences: AccountNotificationRepository) {
     suspend operator fun invoke(): RepositoryResult<Int> {

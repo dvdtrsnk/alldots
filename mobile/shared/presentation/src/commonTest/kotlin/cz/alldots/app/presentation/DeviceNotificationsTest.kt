@@ -9,15 +9,23 @@ import cz.alldots.app.core.InMemoryPushSubscriptionStorage
 import cz.alldots.app.domain.AccountNotificationPrefs
 import cz.alldots.app.domain.AccountNotificationRepository
 import cz.alldots.app.domain.BadgeCounts
+import cz.alldots.app.domain.CalendarDay
+import cz.alldots.app.domain.CalendarEntryKind
+import cz.alldots.app.domain.LoadAppBadge
+import cz.alldots.app.domain.LoadDeviceReminders
 import cz.alldots.app.domain.PushRepository
-import cz.alldots.app.domain.ReminderKind
+import cz.alldots.app.domain.RegisterPushSubscription
 import cz.alldots.app.domain.RepositoryResult
-import cz.alldots.app.domain.UpcomingReminder
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
+import kotlinx.datetime.TimeZone
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 private val PREFS = AccountNotificationPrefs(
@@ -34,15 +42,12 @@ private val PREFS = AccountNotificationPrefs(
 
 private class ScriptedPush(
     var registered: () -> RepositoryResult<String> = { RepositoryResult.Content("sub-1") },
-    var reminders: () -> RepositoryResult<List<UpcomingReminder>> = { RepositoryResult.Content(emptyList()) },
     var counts: () -> RepositoryResult<BadgeCounts> = { RepositoryResult.Content(BadgeCounts(1, 2, 4)) },
 ) : PushRepository {
     override suspend fun register(deviceToken: String, environment: ApnsEnvironment, platform: AppPlatform) =
         registered()
 
     override suspend fun revoke(subscriptionId: String): RepositoryResult<Unit> = error("not used")
-
-    override suspend fun upcomingReminders(from: String, hours: Int) = reminders()
 
     override suspend fun badgeCounts() = counts()
 }
@@ -58,8 +63,23 @@ private object StoredPrefs : AccountNotificationRepository {
 class DeviceNotificationsTest {
     private val storage = InMemoryPushSubscriptionStorage()
 
-    private fun notifications(push: ScriptedPush = ScriptedPush()) =
-        DeviceNotificationsFactory(push, StoredPrefs, storage).deviceNotifications()
+    private val calendar = FakeCalendarRepository().apply {
+        val alerted = entry("e1").copy(alertMinutes = 15)
+        val task = entry("t1", kind = CalendarEntryKind.TASK, schedule = schedule("14:00", null))
+            .copy(notifications = true)
+        onWindow = { _, _ -> RepositoryResult.Content(window(listOf(alerted, task))) }
+    }
+    private val sleep =
+        FakeSleepRepository(sleepContent(sleepOverview(settings = sleepSettings().copy(enabled = false))))
+
+    private fun notifications(push: ScriptedPush = ScriptedPush(), changes: Flow<Unit> = emptyFlow()) =
+        DeviceNotifications(
+            RegisterPushSubscription(push, storage),
+            LoadDeviceReminders(calendar, sleep, StoredPrefs),
+            LoadAppBadge(push, StoredPrefs),
+            changes,
+            zone = { TimeZone.UTC },
+        )
 
     @Test fun `a registered token is reported and its subscription kept`() = runTest {
         assertTrue(notifications().register("ab12", ApnsEnvironment.SANDBOX, AppPlatform.IOS))
@@ -74,36 +94,64 @@ class DeviceNotificationsTest {
         assertNull(storage.load())
     }
 
-    @Test fun `reminders keep their key as identifier and their kind`() = runTest {
-        val push = ScriptedPush(
-            reminders = {
-                RepositoryResult.Content(
-                    listOf(
-                        UpcomingReminder("e1:a", "e1", ReminderKind.EVENT, "Dinner", "2026-11-21T08:45:00Z", "s1"),
-                        UpcomingReminder("t1:b", "t1", ReminderKind.TASK, "Call", "2026-11-21T10:00:00Z", "s2"),
-                    ),
-                )
-            },
-        )
+    @Test fun `reminders are planned from the device's day and keep their key and kind`() = runTest {
+        // 10:00 and 14:00 in Prague on 16 October 2026 are 08:00Z and 12:00Z.
         assertEquals(
             listOf(
-                DeviceReminder("e1:a", DeviceReminderKind.EVENT, "e1", "Dinner", "2026-11-21T08:45:00Z", "s1"),
-                DeviceReminder("t1:b", DeviceReminderKind.TASK, "t1", "Call", "2026-11-21T10:00:00Z", "s2"),
+                DeviceReminder(
+                    "e1:2026-10-16T07:45:00Z", DeviceReminderKind.EVENT, "e1", "Title e1",
+                    "2026-10-16T07:45:00Z", "2026-10-16T08:00:00Z",
+                ),
+                DeviceReminder(
+                    "t1:2026-10-16T12:00:00Z", DeviceReminderKind.TASK, "t1", "Title t1",
+                    "2026-10-16T12:00:00Z", "2026-10-16T12:00:00Z",
+                ),
             ),
-            notifications(push).reminders("2026-11-21T08:00:00Z"),
+            notifications().reminders("2026-10-16T00:00:00Z"),
         )
+        assertEquals(CalendarDay(2026, 10, 15).calendarWindow(), calendar.ranges.first())
     }
 
     @Test fun `unreadable reminders and badge are null so the device keeps what it has`() = runTest {
-        val failing = ScriptedPush(
-            reminders = { RepositoryResult.Failure(FailureKind.UNAVAILABLE) },
-            counts = { RepositoryResult.Failure(FailureKind.UNAUTHORIZED) },
-        )
-        assertNull(notifications(failing).reminders("now"))
+        val failing = ScriptedPush(counts = { RepositoryResult.Failure(FailureKind.UNAUTHORIZED) })
+        calendar.onWindow = { _, _ -> RepositoryResult.Failure(FailureKind.UNAVAILABLE) }
+        assertNull(notifications(failing).reminders("2026-10-16T00:00:00Z"))
         assertNull(notifications(failing).badge())
-        val crashing = ScriptedPush(reminders = { error("boom") }, counts = { error("boom") })
-        assertNull(notifications(crashing).reminders("now"))
+        val crashing = ScriptedPush(counts = { error("boom") })
+        calendar.onWindow = { _, _ -> error("boom") }
+        assertNull(notifications(crashing).reminders("2026-10-16T00:00:00Z"))
         assertNull(notifications(crashing).badge())
+    }
+
+    @Test fun `a bedtime reminder carries no item and its payload leads nowhere`() = runTest {
+        val withBedtime = FakeSleepRepository(
+            sleepContent(sleepOverview()),
+            nightsAnswer = RepositoryResult.Content(listOf(sleepFridayNight())),
+        )
+        val notifications = DeviceNotifications(
+            RegisterPushSubscription(ScriptedPush(), storage),
+            LoadDeviceReminders(FakeCalendarRepository(), withBedtime, StoredPrefs),
+            LoadAppBadge(ScriptedPush(), StoredPrefs),
+            emptyFlow(),
+            zone = { TimeZone.UTC },
+        )
+
+        val bedtime = notifications.reminders("${sleepFridayNight().night}T00:00:00Z").orEmpty().single()
+
+        assertEquals(DeviceReminderKind.BEDTIME, bedtime.kind)
+        assertEquals("" to "", bedtime.itemId to bedtime.title)
+        assertEquals(emptyMap(), notifications.payload(bedtime))
+        assertNull(notifications.target(notifications.payload(bedtime)))
+    }
+
+    @Test fun `a start that is no instant reads nothing and keeps what the device has`() = runTest {
+        assertNull(notifications().reminders("now"))
+        assertTrue(calendar.ranges.isEmpty())
+    }
+
+    @Test fun `the changes are those the notifications were created with`() {
+        val changes = flowOf(Unit)
+        assertSame(changes, notifications(changes = changes).changes)
     }
 
     @Test fun `the badge counts the approvals and invitations the person counts`() = runTest {

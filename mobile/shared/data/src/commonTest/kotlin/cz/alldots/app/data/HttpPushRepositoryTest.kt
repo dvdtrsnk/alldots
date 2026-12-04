@@ -4,9 +4,7 @@ import cz.alldots.app.core.ApnsEnvironment
 import cz.alldots.app.core.AppPlatform
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.BadgeCounts
-import cz.alldots.app.domain.ReminderKind
 import cz.alldots.app.domain.RepositoryResult
-import cz.alldots.app.domain.UpcomingReminder
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.test.runTest
@@ -79,45 +77,6 @@ class HttpPushRepositoryTest {
         assertEquals(
             "/api/push-subscriptions/5f0c8a52-0000-4000-8000-000000000001/revoke",
             recorder.requests.single().url.encodedPath,
-        )
-    }
-
-    @Test
-    fun remindersAreReadForTheWindowAndAnUnknownKindIsLeftOut() = runTest {
-        val recorder = Recorder {
-            json(
-                """[
-                {"key":"e1:2026-11-21T08:45:00.000Z","itemId":"e1","kind":"event","title":"Dinner",
-                 "fireAt":"2026-11-21T08:45:00.000Z","startsAt":"2026-11-21T09:00:00.000Z"},
-                {"key":"x1:2026-11-21T09:00:00.000Z","itemId":"x1","kind":"birthday","title":"Eva",
-                 "fireAt":"2026-11-21T09:00:00.000Z","startsAt":"2026-11-21T09:00:00.000Z"},
-                {"key":"t1:2026-11-21T10:00:00.000Z","itemId":"t1","kind":"task","title":"Call",
-                 "fireAt":"2026-11-21T10:00:00.000Z","startsAt":"2026-11-21T10:00:00.000Z"}
-                ]""",
-            )
-        }
-
-        val reminders = assertIs<RepositoryResult.Content<List<UpcomingReminder>>>(
-            HttpPushRepository(recorder.api).upcomingReminders("2026-11-21T08:00:00.000Z", 48),
-        ).value
-
-        val request = recorder.requests.single()
-        assertEquals(HttpMethod.Get, request.method)
-        assertEquals("/api/calendar/reminders", request.url.encodedPath)
-        assertEquals("2026-11-21T08:00:00.000Z", request.url.parameters["from"])
-        assertEquals("48", request.url.parameters["hours"])
-        assertEquals(
-            listOf(
-                UpcomingReminder(
-                    "e1:2026-11-21T08:45:00.000Z", "e1", ReminderKind.EVENT, "Dinner",
-                    "2026-11-21T08:45:00.000Z", "2026-11-21T09:00:00.000Z",
-                ),
-                UpcomingReminder(
-                    "t1:2026-11-21T10:00:00.000Z", "t1", ReminderKind.TASK, "Call",
-                    "2026-11-21T10:00:00.000Z", "2026-11-21T10:00:00.000Z",
-                ),
-            ),
-            reminders,
         )
     }
 

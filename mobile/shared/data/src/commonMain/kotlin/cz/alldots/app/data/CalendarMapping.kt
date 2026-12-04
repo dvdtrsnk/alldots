@@ -78,6 +78,9 @@ private fun TimelineEntryDto.toStored(entryKind: CalendarEntryKind): CalendarEnt
         tasks = tasks.orEmpty().map { it.toDomain() },
         hostEventTitle = hostEvent?.title,
         carriedFrom = parseDay(carriedFrom),
+        alertMinutes = alertMinutes,
+        travelMinutes = travelMinutes,
+        notifications = notifications ?: false,
     )
 }
 

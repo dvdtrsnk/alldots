@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -135,6 +136,13 @@ class OfflineLayer internal constructor(
     val changes: Flow<Unit> = state.changes
 
     /**
+     * Emits whenever what the device keeps may differ from what the server holds: with every emission of [changes],
+     * after a write of a window reached the server, when the sync socket connects and with every frame it receives.
+     * For an owner without a window, such as the reminders the device schedules, which must read again then.
+     */
+    val keptMayHaveChanged: Flow<Unit> = state.signals
+
+    /**
      * Whether the process is offline, and what the queue of the account signed in and the captures of its person
      * hold, as they change.
      */
@@ -180,11 +188,13 @@ class OfflineLayer internal constructor(
             state.freshness.wrote()
             state.connectivity.offline = false
         }
+        state.signal()
     }
 
     /** The sync socket of a window connected: the server is reached, what it sent meanwhile is unknown. */
     internal suspend fun connected() {
         state.connected()
+        state.signal()
         warmups.due()
         writes.replaySoon()
         captures.sendSoon()
@@ -218,6 +228,7 @@ class OfflineLayer internal constructor(
     /** The sync socket of a window received a frame: something the server keeps changed. */
     internal suspend fun frameArrived() {
         state.locked { state.freshness.changed() }
+        state.signal()
     }
 
     override suspend fun forgetFailures() {
@@ -428,7 +439,14 @@ internal class LayerState(timeSource: TimeSource) {
     val connectivity = Connectivity(timeSource)
     private val mutableChanges = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val changes: Flow<Unit> = mutableChanges.asSharedFlow()
+    private val mutableSignals = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val signals: Flow<Unit> = merge(changes, mutableSignals)
     var onReachedAgain: () -> Unit = {}
+
+    /** Tells an owner without a window that what is kept may be stale, without telling the windows. */
+    fun signal() {
+        mutableSignals.tryEmit(Unit)
+    }
 
     suspend fun <T> locked(block: () -> T): T = lock.withLock { block() }
 

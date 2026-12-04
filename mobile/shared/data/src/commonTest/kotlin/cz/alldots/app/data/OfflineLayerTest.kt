@@ -74,6 +74,15 @@ class OfflineLayerTest {
         return { count }
     }
 
+    /** Counts what [OfflineLayer.keptMayHaveChanged] emits while the test runs. */
+    private fun TestScope.signals(layer: OfflineLayer): () -> Int {
+        var count = 0
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler), start = CoroutineStart.UNDISPATCHED) {
+            layer.keptMayHaveChanged.collect { count += 1 }
+        }
+        return { count }
+    }
+
     /** Leaves the layer offline with "a" kept for [overview]. */
     private suspend fun TestScope.offlineWithKept(layer: OfflineLayer, server: ScriptedServer) {
         server.next(answered("a"))
@@ -445,6 +454,26 @@ class OfflineLayerTest {
         assertEquals(0, emitted())
         server.next(answered("b"))
         assertEquals(answered("b"), layer.read(server))
+    }
+
+    @Test fun `a write a frame and a connect tell an owner without a window but not the windows`() = runTest {
+        val layer = layer()
+        val windows = emissions(layer)
+        val owner = signals(layer)
+        layer.wrote()
+        layer.frameArrived()
+        layer.connected()
+        assertEquals(0, windows())
+        assertEquals(3, owner())
+    }
+
+    @Test fun `what the windows are told an owner without a window is told too`() = runTest {
+        val server = ScriptedServer(answered("a"))
+        val layer = layer()
+        offlineWithKept(layer, server)
+        val owner = signals(layer)
+        layer.observed(ApiResponse.Failure(FailureKind.REJECTED, 400))
+        assertEquals(1, owner())
     }
 
     @Test fun `kept answers are answered at once after a restart and read again behind`() = runTest {

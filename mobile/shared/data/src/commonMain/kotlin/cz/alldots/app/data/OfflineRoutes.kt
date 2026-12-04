@@ -5,7 +5,8 @@ import io.ktor.http.HttpMethod
 /**
  * The reads of the offline set: the requests whose answers [OfflineLayer] keeps on the device
  * (docs/adr/2026-11-23-mobile-answers-from-the-device-at-once-and-reads-again-behind.md). Mail, files, recordings, transcripts, search,
- * Semp, the account and the session are not among them, so their reads always go to the server.
+ * Semp, the account apart from its notification preferences, and the session are not among them, so their reads always
+ * go to the server.
  */
 internal object OfflineRoutes {
     private val keptGets: List<Regex> = listOf(
@@ -16,8 +17,8 @@ internal object OfflineRoutes {
         "/api/items/[^/]+/page",
         "/api/calendar/timeline",
         "/api/calendar/agenda",
-        "/api/calendar/reminders",
         "/api/badge-counts",
+        "/api/notification-preferences",
         "/api/journal/periods/[^/]+/[^/]+",
         "/api/overview",
         "/api/sleep/nights",
