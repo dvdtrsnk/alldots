@@ -87,10 +87,40 @@ export interface RemoteEvent {
    * marked `self`, Graph's `responseStatus`); absent or `null` when the attendee is found by address instead.
    */
   selfStatus?: string | null;
+  /** Whether attendees may add guests (Google's `guestsCanInviteOthers`); absent for providers without the setting. */
+  guestsCanInviteOthers?: boolean | null;
 }
 
 /** An answer to an invitation, as the account's attendee gives it at the provider. */
 export type InvitationResponse = "accepted" | "tentative" | "declined";
+
+/** An attendee to invite, by its address; `name` is shown by the provider when given. */
+export interface InvitedAttendee {
+  email: string;
+  name: string | null;
+}
+
+/**
+ * A change of an Event's attendees. `ownAddresses` are the account's, the first written as the organizer of an Event
+ * that has none. `asGuest`: the account attends someone else's Event and may only add, where the provider lets a guest
+ * invite. With `occurrence`, the Event is the series and only that occurrence changes.
+ */
+export interface AttendeeChange {
+  add: readonly InvitedAttendee[];
+  remove: readonly string[];
+  ownAddresses: readonly string[];
+  asGuest: boolean;
+  occurrence?: SeriesOccurrence;
+}
+
+/**
+ * One occurrence of a series: its original start in the series' zone (`YYYY-MM-DDTHH:MM`, `YYYY-MM-DD` for an
+ * all-day series), the format of `RemoteEventFields.recurrenceId`, and that zone (`null` for an all-day series).
+ */
+export interface SeriesOccurrence {
+  recurrenceId: string;
+  timeZone: string | null;
+}
 
 /**
  * The result of one fetch. With `full`, `upserts` is every Event of the calendar in the window, and a stored Event
@@ -174,15 +204,30 @@ export interface CalendarSyncAdapter {
    * the organizer: Google patches the attendee's `responseStatus` with `sendUpdates=all`, Graph answers through
    * `accept` / `tentativelyAccept` / `decline` with `sendResponse`, CalDAV writes the attendee's `PARTSTAT` so the
    * server schedules the reply. `attendeeEmails` are the account's addresses, for providers that find the attendee
-   * by address. `gone` when the provider no longer has the Event; an Event without the account as an attendee throws
-   * `CalendarSyncWriteUnsupportedError`.
+   * by address. With `occurrence`, `event` is the series and only that occurrence is answered: CalDAV writes the
+   * `PARTSTAT` in the occurrence's override (adding it), Google and Graph answer the series' instance at that original
+   * start. `gone` when the provider no longer has the Event; an Event without the account as an attendee, or an
+   * occurrence the series does not have, throws `CalendarSyncWriteUnsupportedError`.
    */
   respondToInvitation(
     calendar: RemoteCalendar,
     event: RemoteEventRef,
-    answer: { response: InvitationResponse; attendeeEmails: readonly string[] },
+    answer: { response: InvitationResponse; attendeeEmails: readonly string[]; occurrence?: SeriesOccurrence },
     signal: AbortSignal,
   ): Promise<"answered" | "gone">;
+  /**
+   * Invites and removes attendees, and the provider tells them: CalDAV writes the `ATTENDEE` lines so the server
+   * schedules the invitations and cancellations, Google writes the merged `attendees` with `sendUpdates=all`, Graph
+   * patches the merged `attendees` or, for a guest, forwards the meeting. Without `occurrence` a CalDAV series changes
+   * in its master and every override. `gone` when the provider no longer has the Event; a change the provider does not
+   * let the account make, or an occurrence the series does not have, throws `CalendarSyncWriteUnsupportedError`.
+   */
+  changeAttendees(
+    calendar: RemoteCalendar,
+    event: RemoteEventRef,
+    change: AttendeeChange,
+    signal: AbortSignal,
+  ): Promise<"changed" | "gone">;
   /**
    * Moves an Event to another calendar of the account, keeping its identity at the provider. A provider without a
    * move leaves it out, and the caller deletes the Event and creates it in the other calendar.

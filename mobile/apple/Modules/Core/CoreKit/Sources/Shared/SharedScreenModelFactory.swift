@@ -104,6 +104,10 @@ extension SharedScreenModelFactory: ScreenModelFactory {
         SharedItemDetailsScreenModel(sdk.itemDetailsViewModel(kind: kind.shared, itemId: itemId))
     }
 
+    public func makeInviteePicker(invitesByMail: Bool) -> any InviteePickerScreenModel {
+        SharedInviteePickerScreenModel(sdk.invitees.pickerViewModel(invitesByMail: invitesByMail))
+    }
+
     // Journal slice
     public func makeJournal(initialDay: String) -> any JournalScreenModel {
         SharedJournalScreenModel(sdk.journal.journalViewModel(initialDay: initialDay))

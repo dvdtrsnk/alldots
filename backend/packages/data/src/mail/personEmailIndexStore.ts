@@ -15,6 +15,25 @@ export async function lookupPersonIdByEmail(client: Queryable, address: string):
   return rows[0]?.item_id ?? null;
 }
 
+/**
+ * The live person of each address that one has, by normalized address; RLS confines the read to the tenant. The index
+ * follows People writes through a queued action, so a person changed a moment ago can still be missing.
+ */
+export async function lookupPersonIdsByEmails(
+  client: Queryable,
+  addresses: readonly string[],
+): Promise<Map<string, string>> {
+  const normalized = [...new Set(addresses.map(normalizeEmailAddress))];
+  if (normalized.length === 0) return new Map();
+  const { rows } = await client.query<{ email: string; item_id: string }>(
+    `SELECT pei.email, pei.item_id FROM person_email_index pei
+       JOIN items i ON i.tenant_id = pei.tenant_id AND i.id = pei.item_id AND i.deleted_at IS NULL
+      WHERE pei.email = ANY($1::text[])`,
+    [normalized],
+  );
+  return new Map(rows.map((row) => [row.email, row.item_id]));
+}
+
 export interface ReindexPersonEmailsResult {
   /** Addresses already mapped to a different Person: the first writer keeps them. */
   conflicts: string[];

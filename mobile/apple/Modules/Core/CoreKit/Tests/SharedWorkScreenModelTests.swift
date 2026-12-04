@@ -166,6 +166,14 @@ final class SharedWorkScreenModelTests: XCTestCase {
     }
 
     @MainActor
+    func testOpeningAnAttendeesPersonReachesTheSheetOnce() async throws {
+        let model = isolatedFactory().makeItemDetails(kind: .event, itemId: "e1")
+        model.send(.openPerson("p-eva"))
+        let received = await effects(of: model, count: 1)
+        XCTAssertEqual(received, [.showPerson(personId: "p-eva")])
+    }
+
+    @MainActor
     func testReleasingTheDetailsBridgeClosesTheKotlinViewModelAndEndsItsEffects() async throws {
         var model: SharedItemDetailsScreenModel? = try XCTUnwrap(
             isolatedFactory().makeItemDetails(kind: .task, itemId: "t1") as? SharedItemDetailsScreenModel

@@ -45,6 +45,7 @@ export const googleEventSchema = z.object({
     .optional(),
   organizer: personSchema.optional(),
   attendees: z.array(attendeeSchema).optional(),
+  guestsCanInviteOthers: z.boolean().optional(),
   source: z.object({ url: z.string().optional() }).optional(),
   extendedProperties: z.object({ private: z.record(z.string(), z.string()).optional() }).optional(),
 });
@@ -248,6 +249,7 @@ export function googleRemoteEvent(
     icalUid: event.iCalUID !== undefined && event.iCalUID.length <= MAX_ID_LENGTH ? event.iCalUID : null,
     sequence: event.sequence ?? null,
     selfStatus: (event.attendees ?? []).find((attendee) => attendee.self === true)?.responseStatus ?? null,
+    guestsCanInviteOthers: event.guestsCanInviteOthers ?? null,
   };
 }
 

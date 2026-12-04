@@ -8,7 +8,9 @@ import {
   type CalendarSyncAdapter,
   type CalendarSyncAdapterRegistry,
   type CalendarSyncCursor,
+  type AttendeeChange,
   type InvitationResponse,
+  type SeriesOccurrence,
   type PutRemoteEventInput,
   type RemoteCalendar,
   type RemoteEvent,
@@ -52,12 +54,19 @@ export class FakeCalendarProvider {
   listCalls = 0;
   /** Every write an adapter made, in order. */
   readonly writes: Array<{
-    kind: "put" | "delete" | "get" | "respond";
+    kind: "put" | "delete" | "get" | "respond" | "attendees";
     calendarRemoteId: string;
     remoteId: string | null;
   }> = [];
   /** Every answer an adapter gave, in order. */
-  readonly responses: Array<{ remoteId: string; response: InvitationResponse; attendeeEmails: readonly string[] }> = [];
+  readonly responses: Array<{
+    remoteId: string;
+    response: InvitationResponse;
+    attendeeEmails: readonly string[];
+    occurrence?: SeriesOccurrence;
+  }> = [];
+  /** Every attendee change an adapter made, in order. */
+  readonly attendeeChanges: Array<{ remoteId: string; change: AttendeeChange }> = [];
   /** Thrown by the next adapter write (`putEvent`, `deleteEvent`), then cleared. */
   failNextWrite: Error | null = null;
   /**
@@ -133,6 +142,7 @@ export class FakeCalendarProvider {
       },
       deleteEvent: async (calendar, ref) => this.adapterDelete(calendar.remoteId, ref),
       respondToInvitation: async (calendar, ref, answer) => this.adapterRespond(calendar.remoteId, ref, answer),
+      changeAttendees: async (calendar, ref, change) => this.adapterChangeAttendees(calendar.remoteId, ref, change),
       getEvent: async (calendar, ref) => {
         this.writes.push({ kind: "get", calendarRemoteId: calendar.remoteId, remoteId: ref.remoteId });
         this.throwPendingFailure();
@@ -192,7 +202,7 @@ export class FakeCalendarProvider {
   private adapterRespond(
     calendarRemoteId: string,
     ref: RemoteEventRef,
-    answer: { response: InvitationResponse; attendeeEmails: readonly string[] },
+    answer: { response: InvitationResponse; attendeeEmails: readonly string[]; occurrence?: SeriesOccurrence },
   ): "answered" | "gone" {
     this.throwPendingWriteFailure();
     this.writes.push({ kind: "respond", calendarRemoteId, remoteId: ref.remoteId });
@@ -204,7 +214,14 @@ export class FakeCalendarProvider {
     if (event.selfStatus == null && !event.attendees.some((attendee) => own(attendee.email))) {
       throw new CalendarSyncWriteUnsupportedError("The account is no attendee of the Event");
     }
-    this.responses.push({ remoteId: ref.remoteId, response: answer.response, attendeeEmails: answer.attendeeEmails });
+    this.responses.push({
+      remoteId: ref.remoteId,
+      response: answer.response,
+      attendeeEmails: answer.attendeeEmails,
+      ...(answer.occurrence === undefined ? {} : { occurrence: answer.occurrence }),
+    });
+    // An occurrence's answer is only recorded: the fake keeps no per-occurrence attendance.
+    if (answer.occurrence !== undefined) return "answered";
     const partstat = answer.response.toUpperCase();
     this.putEvent(calendarRemoteId, {
       ...event,
@@ -215,6 +232,51 @@ export class FakeCalendarProvider {
       ),
     });
     return "answered";
+  }
+
+  /**
+   * A series' change, or one of a single Event, adds and removes the attendees in the stored Event; an occurrence's
+   * change is only recorded. A guest's change is refused unless the Event lets guests invite and it only adds.
+   */
+  private adapterChangeAttendees(
+    calendarRemoteId: string,
+    ref: RemoteEventRef,
+    change: AttendeeChange,
+  ): "changed" | "gone" {
+    this.throwPendingWriteFailure();
+    this.writes.push({ kind: "attendees", calendarRemoteId, remoteId: ref.remoteId });
+    const found = this.calendarOf(calendarRemoteId).events.get(ref.remoteId);
+    if (!found) return "gone";
+    const { event } = found;
+    if (change.asGuest && (change.remove.length > 0 || event.guestsCanInviteOthers === false)) {
+      throw new CalendarSyncWriteUnsupportedError("A guest cannot make this change");
+    }
+    this.attendeeChanges.push({ remoteId: ref.remoteId, change });
+    if (change.occurrence !== undefined) return "changed";
+    const removed = new Set(change.remove.map((email) => email.toLowerCase()));
+    const kept = event.attendees.filter((attendee) => !removed.has(attendee.email?.toLowerCase() ?? ""));
+    const present = new Set(kept.map((attendee) => attendee.email?.toLowerCase()));
+    const added = change.add
+      .filter((invited) => !present.has(invited.email.toLowerCase()))
+      .map((invited) => ({
+        email: invited.email,
+        name: invited.name,
+        role: "REQ-PARTICIPANT",
+        status: "NEEDS-ACTION",
+      }));
+    const organizer = event.organizer ?? {
+      email: change.ownAddresses[0] ?? null,
+      name: null,
+      role: null,
+      status: null,
+    };
+    this.putEvent(calendarRemoteId, {
+      ...event,
+      etag: `"r${this.version + 1}"`,
+      organizer,
+      attendees: [...kept, ...added],
+    });
+    return "changed";
   }
 
   private adapterDelete(calendarRemoteId: string, ref: RemoteEventRef): void {

@@ -39,7 +39,9 @@ extension AppScene {
         } else {
             TasksScreenFactory.details(
                 makeModel: { composition.models.makeItemDetails(kind: target.kind, itemId: target.id) },
-                makeNote: { composition.models.makeNoteEditor(source: $0) }
+                makeNote: { composition.models.makeNoteEditor(source: $0) },
+                makeInvitees: { composition.models.makeInviteePicker(invitesByMail: $0) },
+                router: target.tab.map { composition.itemDetailsRouter(in: $0) }
             )
         }
     }

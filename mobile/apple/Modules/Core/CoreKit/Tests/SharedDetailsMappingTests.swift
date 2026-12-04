@@ -148,6 +148,32 @@ final class SharedDetailsMappingTests: XCTestCase {
         XCTAssertEqual(state.notice, .unavailable)
     }
 
+    @MainActor
+    func testDetailsMapsTheAttendanceAndTheSentAnswer() {
+        let attendance = SharedSDK.ItemAttendance(
+            organizer: nil,
+            attendees: [
+                SharedSDK.AttendanceAttendee(name: "Me", address: nil, status: .accepted, isSelf: true, personId: nil)
+            ],
+            canRespond: true, recurring: false, answer: .accept,
+            canInvite: false, canRemove: false, invitesByMail: false, changeAsksOccurrence: false
+        )
+        let state = Details.state(detailsState(.content, kind: .event, attendance: attendance, sentAnswer: .accept))
+        XCTAssertEqual(
+            state.attendance,
+            CoreKit.ItemAttendance(
+                organizer: nil,
+                attendees: [CoreKit.AttendanceAttendee(name: "Me", address: nil, status: .accepted, isSelf: true)],
+                canRespond: true,
+                answer: .accept
+            )
+        )
+        XCTAssertEqual(state.sentAnswer, .accept)
+        let none = Details.state(detailsState(.content))
+        XCTAssertNil(none.attendance)
+        XCTAssertNil(none.sentAnswer)
+    }
+
     // MARK: - Podrobnosti actions and effects
     @MainActor
     func testDetailsMapsTheActionsWithoutAnArgument() {
@@ -216,6 +242,23 @@ final class SharedDetailsMappingTests: XCTestCase {
     }
 
     @MainActor
+    func testDetailsMapsTheAttendanceAnswer() throws {
+        let replies: [(CoreKit.AttendanceReply, SharedSDK.AttendanceReply)] = [
+            (.accept, .accept), (.tentative, .tentative), (.decline, .decline)
+        ]
+        for (native, shared) in replies {
+            for onlyOccurrence in [true, false] {
+                let action = try XCTUnwrap(
+                    Details.action(.answerAttendance(native, onlyOccurrence: onlyOccurrence))
+                        as? SharedSDK.ItemDetailsActionAnswerAttendance
+                )
+                XCTAssertEqual(action.reply, shared)
+                XCTAssertEqual(action.onlyOccurrence, onlyOccurrence)
+            }
+        }
+    }
+
+    @MainActor
     func testDetailsMapsTheDeletedEffect() {
         XCTAssertEqual(Details.effect(SharedSDK.ItemDetailsEffectDeleted.shared), .deleted)
     }
@@ -251,7 +294,9 @@ private extension SharedDetailsMappingTests {
         choices: SharedSDK.ChoicesPhase = .idle,
         projectChoices: [SharedSDK.ProjectRef] = [],
         personChoices: [SharedSDK.EntityRef] = [],
-        notice: SharedSDK.FailureKind? = nil
+        notice: SharedSDK.FailureKind? = nil,
+        attendance: SharedSDK.ItemAttendance? = nil,
+        sentAnswer: SharedSDK.AttendanceReply? = nil
     ) -> SharedSDK.ItemDetailsState {
         SharedSDK.ItemDetailsState(
             phase: phase,
@@ -281,7 +326,9 @@ private extension SharedDetailsMappingTests {
             choices: choices,
             projectChoices: projectChoices,
             personChoices: personChoices,
-            notice: notice
+            notice: notice,
+            attendance: attendance,
+            sentAnswer: sentAnswer
         )
     }
 }

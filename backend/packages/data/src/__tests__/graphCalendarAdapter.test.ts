@@ -13,6 +13,7 @@ import {
   CalendarSyncEventConflictError,
   CalendarSyncProviderError,
   CalendarSyncReauthorizationRequiredError,
+  type AttendeeChange,
   type CalendarSyncWindow,
   type RemoteCalendar,
   type RemoteEventFields,
@@ -808,6 +809,146 @@ describe("Microsoft Graph calendar adapter", () => {
           signal(),
         ),
       ).toBe("gone");
+    });
+
+    describe("changing the attendees", () => {
+      const change = (overrides: Partial<AttendeeChange> = {}): AttendeeChange => ({
+        add: [],
+        remove: [],
+        ownAddresses: ["me@example.test"],
+        asGuest: false,
+        ...overrides,
+      });
+      const ref = { remoteId: "AAMkEv-review", href: null, etag: null };
+      const listed = () =>
+        json({
+          "@odata.etag": 'W/"r1"',
+          attendees: [
+            { type: "required", emailAddress: { name: "Petr", address: "petr@example.test" } },
+            { type: "optional", emailAddress: { address: "jana@example.test" } },
+          ],
+        });
+
+      it("the organizer patches the list with If-Match, keeping the attendees that stay as they are", async () => {
+        const graph = new FakeGraph({
+          "GET /me/events/AAMkEv-review": listed,
+          "PATCH /me/events/AAMkEv-review": () => json({}),
+        });
+
+        const outcome = await adapterOn(graph).changeAttendees(
+          WORK,
+          ref,
+          change({ add: [{ email: "anna@example.test", name: "Anna" }], remove: ["JANA@example.test"] }),
+          signal(),
+        );
+
+        expect(outcome).toBe("changed");
+        const [read, patch] = graph.graphRequests();
+        expect(read?.url.searchParams.get("$select")).toBe("attendees");
+        expect(patch?.headers.get("if-match")).toBe('W/"r1"');
+        expect(patch?.body).toEqual({
+          attendees: [
+            { type: "required", emailAddress: { name: "Petr", address: "petr@example.test" } },
+            { type: "required", emailAddress: { name: "Anna", address: "anna@example.test" } },
+          ],
+        });
+      });
+
+      it("the organizer sends nothing for an address already listed, and a gone Event is reported", async () => {
+        const graph = new FakeGraph({
+          "GET /me/events/AAMkEv-review": listed,
+          "GET /me/events/AAMkEv-gone": () => json({ error: { code: "ErrorItemNotFound" } }, 404),
+        });
+        const adapter = adapterOn(graph);
+        const add = change({ add: [{ email: "petr@example.test", name: null }] });
+
+        expect(await adapter.changeAttendees(WORK, ref, add, signal())).toBe("changed");
+        expect(
+          await adapter.changeAttendees(WORK, { remoteId: "AAMkEv-gone", href: null, etag: null }, add, signal()),
+        ).toBe("gone");
+        expect(graph.graphRequests().some((request) => request.method === "PATCH")).toBe(false);
+      });
+
+      it("a guest forwards the invitation and cannot remove", async () => {
+        const graph = new FakeGraph({
+          "POST /me/events/AAMkEv-review/forward": () => new Response(null, { status: 202 }),
+        });
+        const adapter = adapterOn(graph);
+
+        expect(
+          await adapter.changeAttendees(
+            WORK,
+            ref,
+            change({ add: [{ email: "anna@example.test", name: null }], asGuest: true }),
+            signal(),
+          ),
+        ).toBe("changed");
+        await expect(
+          adapter.changeAttendees(WORK, ref, change({ remove: ["petr@example.test"], asGuest: true }), signal()),
+        ).rejects.toBeInstanceOf(GraphCalendarWriteUnsupportedError);
+        expect(graph.graphRequests().map((request) => request.body)).toEqual([
+          { toRecipients: [{ emailAddress: { address: "anna@example.test" } }] },
+        ]);
+      });
+
+      it("changes one occurrence through the series' occurrence at its original start", async () => {
+        const graph = new FakeGraph({
+          ...workRoutes(),
+          "POST /me/events/AAMkSeries-standup-occ-1130/forward": () => new Response(null, { status: 202 }),
+        });
+
+        expect(
+          await adapterOn(graph).changeAttendees(
+            WORK,
+            { remoteId: "AAMkSeries-standup", href: null, etag: null },
+            change({
+              add: [{ email: "anna@example.test", name: null }],
+              asGuest: true,
+              occurrence: { recurrenceId: "2026-11-30T09:00", timeZone: "Europe/Prague" },
+            }),
+            signal(),
+          ),
+        ).toBe("changed");
+        expect(graph.graphRequests().filter((request) => request.method === "POST")).toHaveLength(1);
+      });
+    });
+
+    it("answers one occurrence through the series' occurrence at its original start", async () => {
+      const graph = new FakeGraph({
+        ...workRoutes(),
+        "POST /me/events/AAMkSeries-standup-occ-1130/decline": () => new Response(null, { status: 202 }),
+      });
+      const seriesRef = { remoteId: "AAMkSeries-standup", href: null, etag: null };
+      const answer = {
+        response: "declined",
+        attendeeEmails: [],
+        occurrence: { recurrenceId: "2026-11-30T09:00", timeZone: "Europe/Prague" },
+      } as const;
+
+      expect(await adapterOn(graph).respondToInvitation(WORK, seriesRef, answer, signal())).toBe("answered");
+      const answers = graph.graphRequests().filter((request) => request.method === "POST");
+      expect(answers.map((request) => [request.url.pathname, request.body])).toEqual([
+        [expect.stringMatching(/\/me\/events\/AAMkSeries-standup-occ-1130\/decline$/), { sendResponse: true }],
+      ]);
+    });
+
+    it("refuses to answer an occurrence the series does not have", async () => {
+      const graph = new FakeGraph(workRoutes());
+      const answer = {
+        response: "accepted",
+        attendeeEmails: [],
+        occurrence: { recurrenceId: "2026-11-18T09:00", timeZone: "Europe/Prague" },
+      } as const;
+
+      await expect(
+        adapterOn(graph).respondToInvitation(
+          WORK,
+          { remoteId: "AAMkSeries-standup", href: null, etag: null },
+          answer,
+          signal(),
+        ),
+      ).rejects.toBeInstanceOf(GraphCalendarWriteUnsupportedError);
+      expect(graph.graphRequests().filter((request) => request.method === "POST")).toEqual([]);
     });
 
     it("deletes with If-Match, and an Event already gone is deleted", async () => {

@@ -6,6 +6,7 @@ import cz.alldots.app.core.ItemKind
 import cz.alldots.app.core.TaskStatus
 import cz.alldots.app.domain.CatalogRepository
 import cz.alldots.app.domain.Choices
+import cz.alldots.app.domain.EventAttendanceRepository
 import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.ItemChanges
 import cz.alldots.app.domain.ItemRepository
@@ -16,21 +17,33 @@ import cz.alldots.app.domain.WorkItem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-/** What the Podrobnosti sheet is made of: one item, the catalogs it picks from, and the signal to the open lists. */
+/**
+ * What the Podrobnosti sheet is made of: one item, the catalogs it picks from, the signal to the open lists, an
+ * event's attendance, and [serverChanges], the server's reports that the calendar or the invitations changed.
+ */
 internal class ItemDetailsDependencies(
     val items: ItemRepository,
     val catalog: CatalogRepository,
     val changes: ItemChanges,
+    val attendance: EventAttendanceRepository,
+    val serverChanges: Flow<Unit>,
 )
 
 /**
  * The Podrobnosti sheet of one task or event. Every edit shows at once and is written in turn, each naming the version
  * the one before it produced; a write that fails shows a notice and loads the item again, so that the sheet shows what
  * the server holds. Text typed into a field arrives only when it is committed.
+ *
+ * An event also shows its meeting's attendance, read after the item, again with every load of the item and whenever
+ * the server reports a change of the calendar or the invitations; a failed read keeps what the sheet shows. An answer
+ * shows at once and stays shown until a read returns it or the sheet is left, because the provider applies it later.
+ * Invitees added or removed show at once until the next read after the server took the change. An answer or a change
+ * the server refuses shows a notice and the attendance as read.
  */
 class ItemDetailsViewModel internal constructor(
     private val kind: ItemKind,
@@ -43,9 +56,21 @@ class ItemDetailsViewModel internal constructor(
     private var choicesJob: Job? = null
     private val writes = Mutex()
     private var pendingWrites = 0
+    private val meeting: EventAttendanceFlow? = if (kind == ItemKind.EVENT) {
+        EventAttendanceFlow(
+            dependencies.attendance,
+            viewModelScope,
+            eventId = { item?.id ?: itemId },
+            changed = { publish() },
+            failed = { failure -> update { it.copy(notice = failure) } },
+        )
+    } else {
+        null
+    }
 
     init {
         load(silent = false)
+        reloadOnChanges(dependencies.serverChanges) { if (item != null) meeting?.load() }
     }
 
     override fun onAction(action: ItemDetailsAction) {
@@ -55,6 +80,16 @@ class ItemDetailsViewModel internal constructor(
             ItemDetailsAction.DismissNotice -> update { it.copy(notice = null) }
             ItemDetailsAction.LoadChoices -> loadChoices()
             ItemDetailsAction.Delete -> delete()
+            is ItemDetailsAction.AnswerAttendance -> meeting?.answer(action.reply, action.onlyOccurrence)
+            is ItemDetailsAction.Invite -> meeting?.change(
+                add = action.invitees.map { it.toEventInvitee() },
+                remove = emptyList(),
+                onlyOccurrence = action.onlyOccurrence,
+                mailboxId = action.mailboxId,
+            )
+            is ItemDetailsAction.RemoveAttendee ->
+                meeting?.change(emptyList(), listOf(action.address), action.onlyOccurrence, mailboxId = null)
+            is ItemDetailsAction.OpenPerson -> emit(ItemDetailsEffect.ShowPerson(action.personId))
             is ItemDetailsAction.SetTitle, ItemDetailsAction.ToggleDone, ItemDetailsAction.Skip,
             is ItemDetailsAction.SetDescription,
             is ItemDetailsAction.SetPlace, is ItemDetailsAction.SetFlagged, is ItemDetailsAction.SetDate,
@@ -95,6 +130,7 @@ class ItemDetailsViewModel internal constructor(
                 is RepositoryResult.Content -> {
                     item = result.value
                     publish()
+                    meeting?.load()
                 }
             }
         }
@@ -214,6 +250,8 @@ class ItemDetailsViewModel internal constructor(
                 },
                 projectChoices = picked?.projects.orEmpty(),
                 personChoices = picked?.people.orEmpty(),
+                attendance = meeting?.shown,
+                sentAnswer = meeting?.sentReply,
             )
         }
     }

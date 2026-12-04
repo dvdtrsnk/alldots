@@ -324,6 +324,18 @@ class QueuedWriteProjectionTest {
             pending(QueuedRoute.CLEAR_TASK_RECURRENCE, HttpMethod.Delete, "/api/tasks/i1/recurrence"),
             pending(QueuedRoute.HOST_EVENT, HttpMethod.Put, "/api/tasks/i1/host-events/e1"),
             pending(QueuedRoute.PERIOD_PAGE, HttpMethod.Put, "/api/journal/periods/day/2026-11-23/doc", newId = "n2"),
+            pending(
+                QueuedRoute.EVENT_ATTENDANCE_ANSWER,
+                HttpMethod.Post,
+                "/api/calendar/events/i1/attendance/respond",
+                """{"response":"accepted"}""",
+            ),
+            pending(
+                QueuedRoute.EVENT_INVITEES,
+                HttpMethod.Post,
+                "/api/calendar/events/i1/attendance/invitees",
+                """{"remove":["eva@example.test"]}""",
+            ),
         ).forEach { write -> assertSame(keptItem, project(itemRead, keptItem, write)) }
     }
 

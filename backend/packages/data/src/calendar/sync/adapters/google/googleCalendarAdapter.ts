@@ -12,6 +12,7 @@ import {
   CalendarSyncEventConflictError,
   CalendarSyncProviderError,
   CalendarSyncWriteUnsupportedError,
+  type AttendeeChange,
   type CalendarChanges,
   type CalendarSyncAccount,
   type CalendarSyncAdapter,
@@ -22,6 +23,7 @@ import {
   type RemoteCalendar,
   type RemoteEvent,
   type RemoteEventRef,
+  type SeriesOccurrence,
 } from "../../adapter.js";
 import { GoogleCalendarHttp, parseGoogleBody, type GoogleAccessTokenSource } from "./googleCalendarHttp.js";
 import {
@@ -39,6 +41,14 @@ import {
   type GoogleEvent,
   type GoogleSeries,
 } from "./googleCalendarMapping.js";
+
+/** An event's attendees as Google gives them, every field kept, since a written list replaces Google's. */
+const attendeeListSchema = z.object({
+  etag: z.string().optional(),
+  status: z.string().optional(),
+  guestsCanInviteOthers: z.boolean().optional(),
+  attendees: z.array(z.looseObject({ email: z.string().optional() })).optional(),
+});
 
 /** The `credential_access_log` purpose of the token refreshes of a calendar sync pass. */
 const GOOGLE_CALENDAR_SYNC_PURPOSE = "google_calendar_sync";
@@ -427,15 +437,19 @@ export class GoogleCalendarAdapter implements CalendarSyncAdapter {
   /**
    * Patches only the account's attendee (`attendeesOmitted`, so the other attendees stay as they are) with
    * `sendUpdates=all`, so Google sends the organizer the answer. The attendee is the one Google marks `self`, else
-   * the one with an account address.
+   * the one with an account address. An `occurrence` is answered on the series' instance at its original start.
    */
   async respondToInvitation(
     calendar: RemoteCalendar,
     ref: RemoteEventRef,
-    answer: { response: InvitationResponse; attendeeEmails: readonly string[] },
+    answer: { response: InvitationResponse; attendeeEmails: readonly string[]; occurrence?: SeriesOccurrence },
     signal: AbortSignal,
   ): Promise<"answered" | "gone"> {
-    const event = await this.readEvent(calendar, ref.remoteId, signal);
+    const eventId =
+      answer.occurrence === undefined
+        ? ref.remoteId
+        : (await this.instanceAt(calendar, ref.remoteId, answer.occurrence, signal)).remoteId;
+    const event = await this.readEvent(calendar, eventId, signal);
     if (event === null || isCancelled(event)) return "gone";
     const emails = new Set(answer.attendeeEmails.map((email) => email.toLowerCase()));
     const attendees = event.attendees ?? [];
@@ -448,7 +462,7 @@ export class GoogleCalendarAdapter implements CalendarSyncAdapter {
     const { status } = await this.http.request(
       {
         method: "PATCH",
-        path: `${calendarPath(calendar)}/events/${encodeURIComponent(ref.remoteId)}`,
+        path: `${calendarPath(calendar)}/events/${encodeURIComponent(eventId)}`,
         query: new URLSearchParams({ sendUpdates: "all" }),
         body: { attendees: [{ email: own.email, responseStatus: answer.response }], attendeesOmitted: true },
       },
@@ -456,6 +470,58 @@ export class GoogleCalendarAdapter implements CalendarSyncAdapter {
       [404, 410],
     );
     return status === 200 ? "answered" : "gone";
+  }
+
+  /**
+   * Writes the merged `attendees` with `sendUpdates=all` and `If-Match`, so Google invites the added and cancels the
+   * removed. The whole list is sent, each attendee as Google gave it, because Google replaces the list. A guest only
+   * adds, and only when the event's `guestsCanInviteOthers` is not `false`. An `occurrence` changes the series'
+   * instance at its original start.
+   */
+  async changeAttendees(
+    calendar: RemoteCalendar,
+    ref: RemoteEventRef,
+    change: AttendeeChange,
+    signal: AbortSignal,
+  ): Promise<"changed" | "gone"> {
+    if (change.asGuest && change.remove.length > 0) {
+      throw new CalendarSyncWriteUnsupportedError("A guest cannot remove attendees of a Google event");
+    }
+    const eventId =
+      change.occurrence === undefined
+        ? ref.remoteId
+        : (await this.instanceAt(calendar, ref.remoteId, change.occurrence, signal)).remoteId;
+    const read = await this.readEventBody(calendar, eventId, signal);
+    if (!read.found) return "gone";
+    const event = parseGoogleBody(attendeeListSchema, read.body);
+    if (event.status === "cancelled") return "gone";
+    if (change.asGuest && event.guestsCanInviteOthers === false) {
+      throw new CalendarSyncWriteUnsupportedError("The organizer does not let guests invite others");
+    }
+    const removed = new Set(change.remove.map((email) => email.toLowerCase()));
+    const kept = (event.attendees ?? []).filter(
+      (attendee) => attendee.email === undefined || !removed.has(attendee.email.toLowerCase()),
+    );
+    const present = new Set(
+      kept.flatMap((attendee) => (attendee.email === undefined ? [] : [attendee.email.toLowerCase()])),
+    );
+    const added = change.add
+      .filter((invited) => !present.has(invited.email.toLowerCase()))
+      .map((invited) => ({ email: invited.email, ...(invited.name === null ? {} : { displayName: invited.name }) }));
+    if (added.length === 0 && kept.length === (event.attendees ?? []).length) return "changed";
+    const { status } = await this.http.request(
+      {
+        method: "PATCH",
+        path: `${calendarPath(calendar)}/events/${encodeURIComponent(eventId)}`,
+        query: new URLSearchParams({ sendUpdates: "all" }),
+        body: { attendees: [...kept, ...added] },
+        ifMatch: event.etag ?? null,
+      },
+      signal,
+      [404, 410, 412],
+    );
+    if (status === 412) throw new CalendarSyncEventConflictError();
+    return status === 200 ? "changed" : "gone";
   }
 
   /** Google's own move: the event keeps its id and series in the other calendar. */
@@ -478,18 +544,18 @@ export class GoogleCalendarAdapter implements CalendarSyncAdapter {
   }
 
   /**
-   * The instance of the series whose original start is the override's `recurrenceId`, read around that day; an
-   * occurrence Google does not have (cancelled, or outside the rule) cannot take an override.
+   * The instance of the series whose original start is `recurrenceId` (an override's, or an answered occurrence's),
+   * read around that day; an occurrence Google does not have (cancelled, or outside the rule) is unsupported.
    */
   private async instanceAt(
     calendar: RemoteCalendar,
     seriesId: string,
-    fields: PutRemoteEventInput["fields"],
+    occurrence: { recurrenceId: string | null; timeZone: string | null },
     signal: AbortSignal,
   ): Promise<RemoteEventRef> {
-    const recurrenceId = fields.recurrenceId ?? "";
+    const recurrenceId = occurrence.recurrenceId ?? "";
     const day = recurrenceId.slice(0, 10);
-    const series = { zone: fields.timeZone, allDay: !recurrenceId.includes("T") };
+    const series = { zone: occurrence.timeZone, allDay: !recurrenceId.includes("T") };
     const query = new URLSearchParams({
       maxResults: String(EVENTS_PAGE_SIZE),
       maxAttendees: "1",
@@ -506,7 +572,7 @@ export class GoogleCalendarAdapter implements CalendarSyncAdapter {
         googleLocalStart(item.originalStartTime, series) === recurrenceId,
     );
     if (instance === undefined) {
-      throw new CalendarSyncWriteUnsupportedError("The Google series has no occurrence at the override's start");
+      throw new CalendarSyncWriteUnsupportedError("The Google series has no occurrence at that start");
     }
     return { remoteId: instance.id, href: null, etag: instance.etag ?? null };
   }

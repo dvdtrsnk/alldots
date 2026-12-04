@@ -9,6 +9,8 @@ import { createUser } from "../auth/usersStore.js";
 import { logger as calendarLogger } from "../calendar/logger.js";
 import {
   CalendarSyncEventConflictError,
+  CalendarSyncWriteUnsupportedError,
+  type AttendeeChange,
   type RemoteCalendar,
   type RemoteEventFields,
 } from "../calendar/sync/adapter.js";
@@ -1021,6 +1023,231 @@ describe("Google Calendar adapter", () => {
           adapter.respondToInvitation(calendar, { remoteId: "gone", href: null, etag: null }, answer, signal()),
         ),
       ).toBe("gone");
+    });
+
+    it("answers one occurrence on the series' instance at its original start", async () => {
+      const instance = {
+        id: "standup_20261125T140000Z",
+        etag: '"o1"',
+        status: "confirmed",
+        recurringEventId: "standup",
+        originalStartTime: { dateTime: "2026-11-25T09:00:00-05:00", timeZone: "America/New_York" },
+        start: { dateTime: "2026-11-25T09:00:00-05:00", timeZone: "America/New_York" },
+        end: { dateTime: "2026-11-25T09:30:00-05:00", timeZone: "America/New_York" },
+        organizer: { email: "olga@example.test" },
+        attendees: [{ email: "me.alias@example.test", self: true, responseStatus: "accepted" }],
+      };
+      google.on("GET", `/calendars/${PRIMARY}/events/standup/instances`, () => ({
+        status: 200,
+        body: { items: [instance] },
+      }));
+      google.on("GET", `/calendars/${PRIMARY}/events/standup_20261125T140000Z`, () => ({
+        status: 200,
+        body: instance,
+      }));
+      google.on("PATCH", `/calendars/${PRIMARY}/events/standup_20261125T140000Z`, () => ({
+        status: 200,
+        body: { ...instance, etag: '"o2"' },
+      }));
+      google.on("GET", `/users/me/calendarList/${PRIMARY}`, () => ({
+        status: 200,
+        body: { timeZone: "America/New_York", defaultReminders: [] },
+      }));
+      const run = adapterIn(await createGoogleAccount(GRANT));
+      const answer = {
+        response: "declined",
+        attendeeEmails: [PRIMARY],
+        occurrence: { recurrenceId: "2026-11-25T09:00", timeZone: "America/New_York" },
+      } as const;
+
+      expect(
+        await run((adapter) =>
+          adapter.respondToInvitation(calendar, { remoteId: "standup", href: null, etag: '"e-1"' }, answer, signal()),
+        ),
+      ).toBe("answered");
+      const patch = google.requests.find((request) => request.method === "PATCH");
+      expect(patch?.path).toBe(`/calendars/${PRIMARY}/events/standup_20261125T140000Z`);
+      expect(patch?.body).toEqual({
+        attendees: [{ email: "me.alias@example.test", responseStatus: "declined" }],
+        attendeesOmitted: true,
+      });
+    });
+
+    it("refuses one occurrence the series does not have", async () => {
+      google.on("GET", `/calendars/${PRIMARY}/events/standup/instances`, () => ({ status: 200, body: { items: [] } }));
+      const run = adapterIn(await createGoogleAccount(GRANT));
+      const answer = {
+        response: "accepted",
+        attendeeEmails: [PRIMARY],
+        occurrence: { recurrenceId: "2026-11-26T09:00", timeZone: "America/New_York" },
+      } as const;
+
+      await expect(
+        run((adapter) =>
+          adapter.respondToInvitation(calendar, { remoteId: "standup", href: null, etag: '"e-1"' }, answer, signal()),
+        ),
+      ).rejects.toBeInstanceOf(CalendarSyncWriteUnsupportedError);
+      expect(google.requests.some((request) => request.method === "PATCH")).toBe(false);
+    });
+
+    describe("changing the attendees", () => {
+      const event = {
+        id: "review",
+        etag: '"e-review-1"',
+        status: "confirmed",
+        organizer: { email: PRIMARY },
+        attendees: [
+          { email: "petr@example.test", displayName: "Petr", responseStatus: "accepted" },
+          { email: "jana@example.test", responseStatus: "needsAction" },
+        ],
+      };
+      const ref = { remoteId: "review", href: null, etag: '"e-review-1"' };
+      const change = (overrides: Partial<AttendeeChange> = {}): AttendeeChange => ({
+        add: [],
+        remove: [],
+        ownAddresses: [PRIMARY],
+        asGuest: false,
+        ...overrides,
+      });
+
+      it("patches the whole list with notifications to everyone, keeping the attendees that stay as they are", async () => {
+        google.on("GET", `/calendars/${PRIMARY}/events/review`, () => ({ status: 200, body: event }));
+        google.on("PATCH", `/calendars/${PRIMARY}/events/review`, () => ({ status: 200, body: event }));
+        const run = adapterIn(await createGoogleAccount(GRANT));
+
+        const outcome = await run((adapter) =>
+          adapter.changeAttendees(
+            calendar,
+            ref,
+            change({ add: [{ email: "anna@example.test", name: "Anna" }], remove: ["JANA@example.test"] }),
+            signal(),
+          ),
+        );
+
+        expect(outcome).toBe("changed");
+        const patch = google.requests.find((request) => request.method === "PATCH");
+        expect(patch?.query.get("sendUpdates")).toBe("all");
+        expect(patch?.headers.get("if-match")).toBe('"e-review-1"');
+        expect(patch?.body).toEqual({
+          attendees: [
+            { email: "petr@example.test", displayName: "Petr", responseStatus: "accepted" },
+            { email: "anna@example.test", displayName: "Anna" },
+          ],
+        });
+      });
+
+      it("sends nothing for an address already listed, and lets a guest add where the organizer allows it", async () => {
+        const guestEvent = { ...event, organizer: { email: "olga@example.test" } };
+        google.on("GET", `/calendars/${PRIMARY}/events/review`, () => ({ status: 200, body: guestEvent }));
+        google.on("PATCH", `/calendars/${PRIMARY}/events/review`, () => ({ status: 200, body: guestEvent }));
+        const run = adapterIn(await createGoogleAccount(GRANT));
+
+        expect(
+          await run((adapter) =>
+            adapter.changeAttendees(
+              calendar,
+              ref,
+              change({ add: [{ email: "petr@example.test", name: null }] }),
+              signal(),
+            ),
+          ),
+        ).toBe("changed");
+        expect(google.requests.some((request) => request.method === "PATCH")).toBe(false);
+
+        expect(
+          await run((adapter) =>
+            adapter.changeAttendees(
+              calendar,
+              ref,
+              change({ add: [{ email: "anna@example.test", name: null }], asGuest: true }),
+              signal(),
+            ),
+          ),
+        ).toBe("changed");
+        expect(google.requests.filter((request) => request.method === "PATCH")).toHaveLength(1);
+      });
+
+      it("refuses a guest's removal, and a guest's invitation the organizer turned off, without a write", async () => {
+        google.on("GET", `/calendars/${PRIMARY}/events/review`, () => ({
+          status: 200,
+          body: { ...event, organizer: { email: "olga@example.test" }, guestsCanInviteOthers: false },
+        }));
+        const run = adapterIn(await createGoogleAccount(GRANT));
+
+        await expect(
+          run((adapter) =>
+            adapter.changeAttendees(calendar, ref, change({ remove: ["petr@example.test"], asGuest: true }), signal()),
+          ),
+        ).rejects.toBeInstanceOf(CalendarSyncWriteUnsupportedError);
+        await expect(
+          run((adapter) =>
+            adapter.changeAttendees(
+              calendar,
+              ref,
+              change({ add: [{ email: "anna@example.test", name: null }], asGuest: true }),
+              signal(),
+            ),
+          ),
+        ).rejects.toBeInstanceOf(CalendarSyncWriteUnsupportedError);
+        expect(google.requests.some((request) => request.method === "PATCH")).toBe(false);
+      });
+
+      it("reports an Event the provider no longer has as gone, and a changed one as a conflict", async () => {
+        google.on("GET", `/calendars/${PRIMARY}/events/gone`, () => ({ status: 404 }));
+        google.on("GET", `/calendars/${PRIMARY}/events/review`, () => ({ status: 200, body: event }));
+        google.on("PATCH", `/calendars/${PRIMARY}/events/review`, () => ({ status: 412 }));
+        const run = adapterIn(await createGoogleAccount(GRANT));
+        const add = change({ add: [{ email: "anna@example.test", name: null }] });
+
+        expect(
+          await run((adapter) =>
+            adapter.changeAttendees(calendar, { remoteId: "gone", href: null, etag: null }, add, signal()),
+          ),
+        ).toBe("gone");
+        await expect(run((adapter) => adapter.changeAttendees(calendar, ref, add, signal()))).rejects.toBeInstanceOf(
+          CalendarSyncEventConflictError,
+        );
+      });
+
+      it("changes one occurrence on the series' instance", async () => {
+        const instance = {
+          ...event,
+          id: "standup_20261125T140000Z",
+          recurringEventId: "standup",
+          originalStartTime: { dateTime: "2026-11-25T09:00:00-05:00", timeZone: "America/New_York" },
+          start: { dateTime: "2026-11-25T09:00:00-05:00", timeZone: "America/New_York" },
+          end: { dateTime: "2026-11-25T09:30:00-05:00", timeZone: "America/New_York" },
+        };
+        google.on("GET", `/calendars/${PRIMARY}/events/standup/instances`, () => ({
+          status: 200,
+          body: { items: [instance] },
+        }));
+        google.on("GET", `/calendars/${PRIMARY}/events/standup_20261125T140000Z`, () => ({
+          status: 200,
+          body: instance,
+        }));
+        google.on("PATCH", `/calendars/${PRIMARY}/events/standup_20261125T140000Z`, () => ({
+          status: 200,
+          body: instance,
+        }));
+        const run = adapterIn(await createGoogleAccount(GRANT));
+
+        expect(
+          await run((adapter) =>
+            adapter.changeAttendees(
+              calendar,
+              { remoteId: "standup", href: null, etag: '"e-1"' },
+              change({
+                add: [{ email: "anna@example.test", name: null }],
+                occurrence: { recurrenceId: "2026-11-25T09:00", timeZone: "America/New_York" },
+              }),
+              signal(),
+            ),
+          ),
+        ).toBe("changed");
+        const patch = google.requests.find((request) => request.method === "PATCH");
+        expect(patch?.path).toBe(`/calendars/${PRIMARY}/events/standup_20261125T140000Z`);
+      });
     });
 
     it("an adapter running in another tenant cannot use the account's credential", async () => {

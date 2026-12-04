@@ -122,7 +122,11 @@ const remoteEventSchema = z.strictObject({
   icalUid: nullableShortText.optional(),
   sequence: z.number().int().nonnegative().nullable().optional(),
   selfStatus: nullableShortText.optional(),
+  guestsCanInviteOthers: z.boolean().nullable().optional(),
 });
+
+/** What `snapshotOf` stores in `base_snapshot`: a `RemoteEvent` without its address. */
+export const baseSnapshotSchema = remoteEventSchema.omit({ remoteId: true, href: true, etag: true });
 
 const changesSchema = z.strictObject({
   full: z.boolean(),
@@ -239,7 +243,14 @@ export const REMOTE_EVENT_FIELD_KEYS = [
 export function snapshotOf(
   event: Pick<
     RemoteEvent,
-    "fields" | "seriesRemoteId" | "organizer" | "attendees" | "icalUid" | "sequence" | "selfStatus"
+    | "fields"
+    | "seriesRemoteId"
+    | "organizer"
+    | "attendees"
+    | "icalUid"
+    | "sequence"
+    | "selfStatus"
+    | "guestsCanInviteOthers"
   >,
 ) {
   return {
@@ -250,6 +261,7 @@ export function snapshotOf(
     ...(event.icalUid === undefined ? {} : { icalUid: event.icalUid }),
     ...(event.sequence === undefined ? {} : { sequence: event.sequence }),
     ...(event.selfStatus === undefined ? {} : { selfStatus: event.selfStatus }),
+    ...(event.guestsCanInviteOthers === undefined ? {} : { guestsCanInviteOthers: event.guestsCanInviteOthers }),
   };
 }
 

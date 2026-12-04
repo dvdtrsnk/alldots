@@ -53,13 +53,18 @@ async function relatedIds(client: PoolClient, databaseId: string, itemId: string
   return edges.map((edge) => relationsStore.otherSide(edge, itemId));
 }
 
-interface RespondInput {
+export interface RespondInput {
   invitationId: string;
   response: InvitationResponse;
   calendarId: string | undefined;
   userId: string;
   /** The user for the route, the run's agent for the calendar tool. */
   writer: WriterIdentity;
+  /**
+   * Sends an answer the invitation already holds again, for an answer that the provider no longer shows (changed
+   * elsewhere since); without it such an answer changes nothing.
+   */
+  resend?: boolean;
 }
 
 /**
@@ -86,7 +91,7 @@ async function answerChannel(client: PoolClient, linkedId: string | undefined): 
  * changes the account's attendance there, and the Event follows it with the next sync (a provider that removes a
  * declined meeting removes it here too).
  */
-async function respondToInvitation(client: PoolClient, input: RespondInput, now: Date): Promise<ItemRow> {
+export async function respondToInvitation(client: PoolClient, input: RespondInput, now: Date): Promise<ItemRow> {
   const invitations = await databasesStore.getDatabaseByModuleId(client, INVITATIONS_MODULE_ID);
   const invitation = invitations ? await itemsStore.lockItemById(client, invitations.id, input.invitationId) : null;
   if (!invitations || !invitation || invitation.deletedAt !== null) throw new NotFoundError("Invitation not found");
@@ -101,7 +106,7 @@ async function respondToInvitation(client: PoolClient, input: RespondInput, now:
   if (state.data.status === "cancelled") {
     throw new ConflictError("The invitation was cancelled by the organizer", { field: "status" }, "conflict");
   }
-  if (state.data.status === input.response) return invitation;
+  if (state.data.status === input.response && input.resend !== true) return invitation;
 
   const [linkedId] =
     input.response === "acknowledged" ? [] : await relatedIds(client, invitations.id, invitation.id, "event");

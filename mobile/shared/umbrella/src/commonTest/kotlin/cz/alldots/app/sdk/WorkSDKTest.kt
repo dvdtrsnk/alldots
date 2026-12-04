@@ -45,6 +45,15 @@ class WorkSDKTest {
         sheets[1].close()
     }
 
+    @Test fun `every call returns a new invitee picker that its caller owns`() = runTest(dispatcher) {
+        val sdk = HomeSDK()
+        val pickers = listOf(sdk.invitees.pickerViewModel(invitesByMail = false), sdk.invitees.pickerViewModel(true))
+        assertNotSame(pickers[0], pickers[1])
+        pickers[0].close()
+        assertFalse(pickers[1].isClosed)
+        pickers[1].close()
+    }
+
     @Test fun `without a session the screens fail as unauthorized`() = runTest(dispatcher) {
         val sdk = HomeSDK()
         val list = sdk.tasksViewModel({ "2026-10-16" }, TasksStart())

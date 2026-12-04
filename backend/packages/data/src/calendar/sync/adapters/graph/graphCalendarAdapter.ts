@@ -17,16 +17,19 @@ import { parseRecurrenceRule, recurrenceDatesInZone, shiftDays } from "../../../
 import {
   CalendarSyncEventConflictError,
   CalendarSyncProviderError,
+  type AttendeeChange,
   type CalendarChanges,
   type CalendarSyncAdapter,
   type CalendarSyncAdapterFactory,
   type CalendarSyncCursor,
   type CalendarSyncWindow,
   type InvitationResponse,
+  type InvitedAttendee,
   type PutRemoteEventInput,
   type RemoteCalendar,
   type RemoteEvent,
   type RemoteEventRef,
+  type SeriesOccurrence,
 } from "../../adapter.js";
 import { GRAPH_API_ROOT, GraphCalendarHttp, type GraphRequest } from "./graphCalendarHttp.js";
 import {
@@ -44,6 +47,18 @@ import {
   type GraphEvent,
 } from "./graphEventMapping.js";
 import { GraphCalendarWriteUnsupportedError } from "./graphRecurrence.js";
+
+/** An event's attendees as Microsoft gives them, every field kept, since a written list replaces Microsoft's. */
+const graphAttendeeListSchema = z.object({
+  "@odata.etag": z.string().nullish(),
+  attendees: z
+    .array(z.looseObject({ emailAddress: z.looseObject({ address: z.string().nullish() }).nullish() }))
+    .default([]),
+});
+
+function graphRecipient(invited: InvitedAttendee) {
+  return { emailAddress: { address: invited.email, ...(invited.name === null ? {} : { name: invited.name }) } };
+}
 
 /** Pages and items of one paged listing; more is refused as `invalidResponse`. */
 const MAX_PAGES = 2_000;
@@ -283,23 +298,91 @@ export class GraphCalendarAdapter implements CalendarSyncAdapter {
     });
   }
 
-  /** Microsoft's own answer actions, with `sendResponse` so the organizer gets the answer. */
+  /**
+   * Microsoft's own answer actions, with `sendResponse` so the organizer gets the answer; an `occurrence` is answered
+   * on the series' occurrence at its original start.
+   */
   async respondToInvitation(
     _calendar: RemoteCalendar,
     ref: RemoteEventRef,
-    answer: { response: InvitationResponse; attendeeEmails: readonly string[] },
+    answer: { response: InvitationResponse; attendeeEmails: readonly string[]; occurrence?: SeriesOccurrence },
     signal: AbortSignal,
   ): Promise<"answered" | "gone"> {
+    const eventId =
+      answer.occurrence === undefined
+        ? ref.remoteId
+        : (await this.occurrenceAt(ref.remoteId, answer.occurrence.recurrenceId, signal)).id;
     const response = await this.http.send(
       {
         method: "POST",
-        url: `${eventPath(ref.remoteId)}/${GRAPH_ANSWER_ACTIONS[answer.response]}`,
+        url: `${eventPath(eventId)}/${GRAPH_ANSWER_ACTIONS[answer.response]}`,
         body: { sendResponse: true },
         tolerate: [404],
       },
       signal,
     );
     return response.status === 404 ? "gone" : "answered";
+  }
+
+  /**
+   * The organizer patches the merged `attendees` (every attendee as Microsoft gave it, since a written list replaces
+   * Microsoft's) and Exchange invites the added and cancels the removed. A guest only adds, through `forward`, which
+   * sends the meeting to the added addresses and tells the organizer. An `occurrence` changes the series' occurrence
+   * at its original start.
+   */
+  async changeAttendees(
+    _calendar: RemoteCalendar,
+    ref: RemoteEventRef,
+    change: AttendeeChange,
+    signal: AbortSignal,
+  ): Promise<"changed" | "gone"> {
+    const eventId =
+      change.occurrence === undefined
+        ? ref.remoteId
+        : (await this.occurrenceAt(ref.remoteId, change.occurrence.recurrenceId, signal)).id;
+    if (change.asGuest) {
+      if (change.remove.length > 0) {
+        throw new GraphCalendarWriteUnsupportedError("A guest cannot remove attendees of a Microsoft event");
+      }
+      if (change.add.length === 0) return "changed";
+      const forwarded = await this.http.send(
+        {
+          method: "POST",
+          url: `${eventPath(eventId)}/forward`,
+          body: { toRecipients: change.add.map(graphRecipient) },
+          tolerate: [404],
+        },
+        signal,
+      );
+      return forwarded.status === 404 ? "gone" : "changed";
+    }
+    const read = await this.http.send(
+      { method: "GET", url: `${eventPath(eventId)}?$select=attendees`, tolerate: [404] },
+      signal,
+    );
+    if (read.status === 404) return "gone";
+    const event = parseOrInvalid(graphAttendeeListSchema, read.json);
+    const removed = new Set(change.remove.map((email) => email.toLowerCase()));
+    const kept = event.attendees.filter((attendee) => {
+      const email = attendee.emailAddress?.address;
+      return email == null || !removed.has(email.toLowerCase());
+    });
+    const present = new Set(kept.flatMap((attendee) => attendee.emailAddress?.address?.toLowerCase() ?? []));
+    const added = change.add
+      .filter((invited) => !present.has(invited.email.toLowerCase()))
+      .map((invited) => ({ ...graphRecipient(invited), type: "required" }));
+    if (added.length === 0 && kept.length === event.attendees.length) return "changed";
+    const written = await this.http.send(
+      {
+        method: "PATCH",
+        url: eventPath(eventId),
+        body: { attendees: [...kept, ...added] },
+        ...(event["@odata.etag"] ? { headers: { "If-Match": event["@odata.etag"] } } : {}),
+        tolerate: [404],
+      },
+      signal,
+    );
+    return written.status === 404 ? "gone" : "changed";
   }
 
   async deleteEvent(_calendar: RemoteCalendar, event: RemoteEventRef, signal: AbortSignal): Promise<void> {
@@ -576,7 +659,7 @@ export class GraphCalendarAdapter implements CalendarSyncAdapter {
     );
     const [occurrence] = found;
     if (occurrence === undefined) {
-      throw new GraphCalendarWriteUnsupportedError("The Microsoft series has no occurrence at the override's start");
+      throw new GraphCalendarWriteUnsupportedError("The Microsoft series has no occurrence at that start");
     }
     return occurrence;
   }

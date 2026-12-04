@@ -4,11 +4,13 @@ import NoteEditor
 import SwiftUI
 
 /// Podrobnosti: the sheet that edits a task or an event. A task has done, day, times, repeat and a flag; an event
-/// has a place, an all-day switch, start and end and a company derived from its project. Both have a description, a
-/// project, people (attendees), attachments and delete. The pickers push inside the sheet. Text typed into a field
-/// stays in this view until the field is left; the shared ViewModel gets it then. The description is a note in the
-/// light note editor, kept as Markdown, which hands each change to the shared ViewModel. A sheet that also shows
-/// another page of the item puts its switch (`principal`) in the middle of the bar, in place of the title.
+/// has a place, an all-day switch, start and end and a company derived from its project, and a meeting shows who it
+/// invites, lets the person add and remove invitees where the event allows it, opens an attendee's person and has a
+/// bar to answer it. Both have a description, a project, people, attachments and delete. The
+/// pickers push inside the sheet. Text typed into a field stays in this view until the field is left; the shared
+/// ViewModel gets it then. The description is a note in the light note editor, kept as Markdown, which hands each
+/// change to the shared ViewModel. A sheet that also shows another page of the item puts its switch (`principal`) in
+/// the middle of the bar, in place of the title.
 struct ItemDetailsScreen<Principal: View>: View {
 
     // MARK: - Dependencies
@@ -17,6 +19,8 @@ struct ItemDetailsScreen<Principal: View>: View {
     let principal: Principal?
     /// Makes the model of the description's note editor.
     let makeNote: @MainActor (NoteEditorSource) -> any NoteEditorScreenModel
+    /// Makes the model of the invitee picker of an event; the argument is its `ItemAttendance.invitesByMail`.
+    let makeInvitees: @MainActor (Bool) -> any InviteePickerScreenModel
 
     // MARK: - State
     @Environment(\.dismiss)
@@ -26,6 +30,11 @@ struct ItemDetailsScreen<Principal: View>: View {
     @State private var placeDraft: String?
     @State private var confirmingDelete = false
     @State private var showingHistory = false
+    @State var showingInvitees = false
+    /// The invitees the picker confirmed, asked for once it closed.
+    @State var confirmedInvite: InviteeChange?
+    /// The change of the invitees waiting for the choice between this event and all events.
+    @State var pendingChange: InviteeChange?
     /// Set while the description is edited or its blocks are selected; the check then ends that instead of closing.
     @StateObject private var descriptionFocus = NoteEditorFocus()
     @FocusState private var focus: Field?
@@ -44,10 +53,12 @@ struct ItemDetailsScreen<Principal: View>: View {
     init(
         viewModel: @autoclosure @escaping () -> ItemDetailsViewModel,
         makeNote: @escaping @MainActor (NoteEditorSource) -> any NoteEditorScreenModel,
+        makeInvitees: @escaping @MainActor (Bool) -> any InviteePickerScreenModel,
         principal: Principal
     ) {
         _viewModel = StateObject(wrappedValue: viewModel())
         self.makeNote = makeNote
+        self.makeInvitees = makeInvitees
         self.principal = principal
     }
 
@@ -115,6 +126,7 @@ private extension ItemDetailsScreen {
         List {
             titleSection
             scheduleSection
+            if let attendance = state.attendance { invitedSection(attendance) }
             relationsSection
             if !state.hostEvents.isEmpty { hostSection }
             if !state.files.isEmpty { filesSection }
@@ -123,7 +135,12 @@ private extension ItemDetailsScreen {
         }
         .groupedListStyle()
         .clearsFloatingControls()
+        .safeAreaInset(edge: .bottom) { attendanceBar }
         .sheet(isPresented: $showingHistory) { ItemHistorySheet(entries: state.history) }
+        .sheet(isPresented: $showingInvitees, onDismiss: inviteePickerClosed) {
+            inviteePicker(invitesByMail: state.attendance?.invitesByMail ?? false)
+        }
+        .inviteeChangeScope($pendingChange, send: viewModel.send)
         .confirmationDialog(
             Text(isEvent ? "details.delete.askEvent" : "details.delete.askTask", bundle: .module),
             isPresented: $confirmingDelete,
@@ -251,10 +268,12 @@ extension ItemDetailsScreen where Principal == EmptyView {
     /// The sheet with its title in the bar.
     init(
         viewModel: @autoclosure @escaping () -> ItemDetailsViewModel,
-        makeNote: @escaping @MainActor (NoteEditorSource) -> any NoteEditorScreenModel
+        makeNote: @escaping @MainActor (NoteEditorSource) -> any NoteEditorScreenModel,
+        makeInvitees: @escaping @MainActor (Bool) -> any InviteePickerScreenModel
     ) {
         _viewModel = StateObject(wrappedValue: viewModel())
         self.makeNote = makeNote
+        self.makeInvitees = makeInvitees
         principal = nil
     }
 }
@@ -324,6 +343,8 @@ private extension ItemDetailsScreen {
         case .project: ProjectPickerPage(state: state, send: viewModel.send, pick: { path.removeLast() })
         case .people: PeoplePickerPage(state: state, send: viewModel.send)
         case .repeats: RepeatPickerPage(state: state, send: viewModel.send, pick: { path.removeLast() })
+        case .invited:
+            InvitedPage(attendance: state.attendance, opensPeople: viewModel.opensPeople, send: viewModel.send)
         }
     }
 }
@@ -332,62 +353,15 @@ private extension ItemDetailsScreen {
 #Preview("Task") {
     ItemDetailsScreen(
         viewModel: ItemDetailsViewModel(model: ScriptedItemDetailsScreenModel(state: .previewTask)),
-        makeNote: ItemDetailsState.previewNote
+        makeNote: ItemDetailsState.previewNote,
+        makeInvitees: ItemDetailsState.previewInvitees
     )
 }
 
 #Preview("Event") {
     ItemDetailsScreen(
         viewModel: ItemDetailsViewModel(model: ScriptedItemDetailsScreenModel(state: .previewEvent)),
-        makeNote: ItemDetailsState.previewNote
+        makeNote: ItemDetailsState.previewNote,
+        makeInvitees: ItemDetailsState.previewInvitees
     )
-}
-
-// MARK: - Preview content
-extension ItemDetailsState {
-
-    /// The note editor of a preview's description: its text as one block.
-    @MainActor
-    static func previewNote(_ source: NoteEditorSource) -> any NoteEditorScreenModel {
-        let text = if case .text(let markdown) = source { markdown } else { "" }
-        return ScriptedNoteEditorScreenModel(state: NoteEditorState(
-            phase: .content,
-            blocks: [NoteEditorBlock(id: "b1", type: .text, runs: text.isEmpty ? [] : [NoteEditorRun(text)])]
-        ))
-    }
-
-    /// The canonical task of the boards, for previews.
-    static var previewTask: ItemDetailsState {
-        ItemDetailsState(
-            phase: .content,
-            kind: .task,
-            title: "Odeslat fakturu",
-            description: "Fakturu za září poslat Karlovi.",
-            flagged: true,
-            date: IsoDay.today(),
-            timeFrom: "14:00",
-            timeTo: "15:30",
-            lengthMinutes: 90,
-            project: ProjectRef(id: "p1", title: "Účetnictví a faktury"),
-            people: [EntityRef(id: "u1", title: "Karel Zlatý")],
-            files: [EntityRef(id: "f1", title: "Faktura_2026-10.pdf")],
-            projectLink: ValueLink(state: .inherited, sourceTitle: "Schůzka s účetní")
-        )
-    }
-
-    static var previewEvent: ItemDetailsState {
-        ItemDetailsState(
-            phase: .content,
-            kind: .event,
-            title: "Schůzka s klientem",
-            place: "Kancelář, Karlín",
-            date: IsoDay.today(),
-            timeFrom: "10:00",
-            timeTo: "11:30",
-            lengthMinutes: 90,
-            project: ProjectRef(id: "p2", title: "Web pro klienta"),
-            people: [EntityRef(id: "u2", title: "Petr Novák")],
-            company: EntityRef(id: "c1", title: "Novák Web s.r.o.")
-        )
-    }
 }

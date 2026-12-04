@@ -5,7 +5,12 @@
 import ICAL from "ical.js";
 import { DateTime, IANAZone } from "luxon";
 import { ruleText } from "../../../icalRecurrenceRuleText.js";
-import type { RemoteEvent, RemoteEventFields, RemoteParticipant } from "../../adapter.js";
+import {
+  CalendarSyncWriteUnsupportedError,
+  type RemoteEvent,
+  type RemoteEventFields,
+  type RemoteParticipant,
+} from "../../adapter.js";
 
 const BYTE_ORDER_MARK = String.fromCharCode(0xfeff);
 const PRODUCT_ID = "-//Alldots//Calendar sync//EN";
@@ -200,11 +205,21 @@ function parameterText(property: ICAL.Property, name: string): string | null {
   return hasText(value) ? value : null;
 }
 
+const MAILTO = /^mailto:/i;
+
+/**
+ * The participant's address: a `mailto:` value without its scheme; for any other value (iCloud writes a principal
+ * path such as `/aMTUz…/principal/`) the `EMAIL` parameter (RFC 7986), else `null`.
+ */
+function participantAddress(property: ICAL.Property): string | null {
+  const value: unknown = property.getFirstValue();
+  if (hasText(value) && MAILTO.test(value)) return value.replace(MAILTO, "");
+  return parameterText(property, "email");
+}
+
 function participant(property: ICAL.Property, withRole: boolean): RemoteParticipant {
-  const address: unknown = property.getFirstValue();
-  const email = hasText(address) ? address.replace(/^mailto:/i, "") : null;
   return {
-    email,
+    email: participantAddress(property),
     name: parameterText(property, "cn"),
     role: withRole ? parameterText(property, "role") : null,
     status: withRole ? parameterText(property, "partstat") : null,
@@ -722,21 +737,70 @@ export function updateResource(text: string, fields: RemoteEventFields): { text:
 }
 
 /**
- * The resource with the `PARTSTAT` of every `ATTENDEE` with one of `addresses` (lower-case) set to `partstat`, in the
- * series and each override, and their `RSVP` request dropped; everything else stays as it was. `null` when no
- * attendee has one of the addresses.
+ * The override of the occurrence `recurrenceId`, added when the resource has none: a copy of the master without its
+ * rule, extra dates and exclusions, starting at the occurrence and keeping the master's duration. An occurrence the
+ * master excludes (cancelled) throws `CalendarSyncWriteUnsupportedError`.
+ */
+function occurrenceComponent(parts: ResourceParts, recurrenceId: string): ICAL.Component {
+  const existing = overrideFor(parts, recurrenceId);
+  if (existing !== undefined) return existing;
+  const { master } = parts;
+  const series = master === null ? null : readFields(master, parts.zone);
+  if (master === null || series === null) throw new CalendarResourceUnreadableError();
+  if ((series.exceptionDates ?? []).includes(recurrenceId)) {
+    throw new CalendarSyncWriteUnsupportedError("The CalDAV series excludes the occurrence");
+  }
+  const date = recurrenceId.slice(0, 10);
+  const days = DateTime.fromISO(date, { zone: "UTC" }).diff(
+    DateTime.fromISO(series.date, { zone: "UTC" }),
+    "days",
+  ).days;
+  const endDate =
+    series.endDate === null
+      ? null
+      : (DateTime.fromISO(series.endDate, { zone: "UTC" }).plus({ days }).toISODate() ?? series.endDate);
+  const jcal: unknown = master.toJSON();
+  if (!Array.isArray(jcal)) throw new CalendarResourceUnreadableError();
+  const override = new ICAL.Component(structuredClone(jcal));
+  override.removeAllProperties("rdate");
+  const fields: RemoteEventFields = {
+    ...series,
+    date,
+    endDate,
+    timeFrom: series.timeFrom === null ? null : recurrenceId.slice(11),
+    recurrenceRule: null,
+    exceptionDates: null,
+    recurrenceId,
+  };
+  writeTimes(override, fields);
+  writeRecurrence(override, fields);
+  parts.root.addSubcomponent(override);
+  return override;
+}
+
+/**
+ * The resource with the `PARTSTAT` of every `ATTENDEE` with one of `addresses` (lower-case) set to `partstat` and
+ * their `RSVP` request dropped: in the series and each override, or with `recurrenceId` only in that occurrence's
+ * override (added from the master when missing, see `occurrenceComponent`); everything else stays as it was. `null`
+ * when no attendee there has one of the addresses.
  */
 export function setAttendeeParticipation(
   text: string,
   addresses: ReadonlySet<string>,
   partstat: "ACCEPTED" | "TENTATIVE" | "DECLINED",
+  recurrenceId: string | null = null,
 ): string | null {
   const parts = editableParts(text);
-  const components = parts.master === null ? parts.overrides : [parts.master, ...parts.overrides];
+  const components =
+    recurrenceId !== null
+      ? [occurrenceComponent(parts, recurrenceId)]
+      : parts.master === null
+        ? parts.overrides
+        : [parts.master, ...parts.overrides];
   let found = false;
   for (const component of components) {
     for (const attendee of component.getAllProperties("attendee")) {
-      const { email } = participant(attendee, false);
+      const email = participantAddress(attendee);
       if (email === null || !addresses.has(email.toLowerCase())) continue;
       attendee.setParameter("partstat", partstat);
       attendee.removeParameter("rsvp");
@@ -744,6 +808,61 @@ export function setAttendeeParticipation(
     }
   }
   return found ? parts.root.toString() : null;
+}
+
+/**
+ * The resource with `add` invited and `remove` removed, in the occurrence `recurrenceId`'s override (added when
+ * missing) or else in the master and every override. An address already invited is not added again; a component
+ * without `ORGANIZER` gets `organizer` before its first attendee. `null` when nothing changed.
+ */
+export function changeAttendeeList(
+  text: string,
+  change: {
+    add: readonly { email: string; name: string | null }[];
+    remove: readonly string[];
+    organizer: string;
+    recurrenceId: string | null;
+  },
+): string | null {
+  const parts = editableParts(text);
+  const components =
+    change.recurrenceId !== null
+      ? [occurrenceComponent(parts, change.recurrenceId)]
+      : parts.master === null
+        ? parts.overrides
+        : [parts.master, ...parts.overrides];
+  const removed = new Set(change.remove.map((email) => email.toLowerCase()));
+  let changed = false;
+  for (const component of components) {
+    for (const attendee of component.getAllProperties("attendee")) {
+      const email = participantAddress(attendee);
+      if (email === null || !removed.has(email.toLowerCase())) continue;
+      component.removeProperty(attendee);
+      changed = true;
+    }
+    const present = new Set(
+      component
+        .getAllProperties("attendee")
+        .map((attendee) => participantAddress(attendee)?.toLowerCase())
+        .filter((email) => email !== undefined),
+    );
+    for (const invited of change.add) {
+      if (present.has(invited.email.toLowerCase())) continue;
+      if (!component.hasProperty("organizer")) {
+        component.addPropertyWithValue("organizer", `mailto:${change.organizer}`);
+      }
+      const attendee = new ICAL.Property("attendee");
+      if (invited.name !== null) attendee.setParameter("cn", invited.name);
+      attendee.setParameter("role", "REQ-PARTICIPANT");
+      attendee.setParameter("partstat", "NEEDS-ACTION");
+      attendee.setParameter("rsvp", "TRUE");
+      attendee.setValue(`mailto:${invited.email}`);
+      component.addProperty(attendee);
+      present.add(invited.email.toLowerCase());
+      changed = true;
+    }
+  }
+  return changed ? parts.root.toString() : null;
 }
 
 /** The resource without the occurrence `recurrenceId`: its override is removed and the series excludes it. */
