@@ -164,6 +164,7 @@ internal class OfflineWrites(
         if (response.waitsInQueue()) return enqueue(account, route, request, made, wait = false)
         // A stale version means the server holds what the device has not read: the next read waits for it.
         if (response is ApiResponse.Success || response.isStaleVersion()) state.locked { state.freshness.wrote() }
+        if (response is ApiResponse.Success) state.signal()
         return response
     }
 
@@ -179,6 +180,7 @@ internal class OfflineWrites(
         val appended = store.queue.append(account, write)
         if (appended != null) {
             mutableStatus.value = appended.status()
+            state.signal()
             replaySoon()
         }
         val answered = if (appended != null && waiter != null) {

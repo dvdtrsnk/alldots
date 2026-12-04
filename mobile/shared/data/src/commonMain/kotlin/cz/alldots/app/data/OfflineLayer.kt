@@ -137,7 +137,8 @@ class OfflineLayer internal constructor(
 
     /**
      * Emits whenever what the device keeps may differ from what the server holds: with every emission of [changes],
-     * after a write of a window reached the server, when the sync socket connects and with every frame it receives.
+     * after a write of a window reached the server or was queued, when the sync socket connects and with every frame
+     * it receives.
      * For an owner without a window, such as the reminders the device schedules, which must read again then.
      */
     val keptMayHaveChanged: Flow<Unit> = state.signals

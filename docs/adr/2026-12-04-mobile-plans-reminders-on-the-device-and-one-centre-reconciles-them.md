@@ -48,13 +48,15 @@ owner limited the alarms of the centre to the sleep alarms and the wake missions
   read that fails fails the plan, and the device keeps the reminders it holds.
 - **Over the windows' offline layer.** `DevicePushSDK(dataDirectory:)` reads through `OfflineLayer.shared` of the
   windows' directory, which the Apple app passes (`OfflineDirectory`). `OfflineLayer.keptMayHaveChanged` emits on a
-  write, a sync frame, a connect and every change it tells the windows, and `DeviceNotifications.changes` hands it to
-  the app.
+  write that reached the server or was queued, a sync frame, a connect and every change it tells the windows, and
+  `DeviceNotifications.changes` hands it to the app.
 - **One centre reconciles.** `AppNotifications` is the process's notification centre. `reconcile()` registers the
   device for pushes once per sign-in, schedules the planned reminders, sets the icon's number and keeps the sleep
   alarms in step; runs never overlap, and a request during a run makes it run once more. Scheduling is a difference:
   a held reminder that is still planned with the same content stays, others are removed or added. A trigger names
-  its moment in UTC, so a time-zone change does not move it.
+  its moment in UTC, so a time-zone change does not move it. A signed-in scene that becomes active asks for the
+  permission to notify while the person has never been asked, because the preferences that turn reminders on are on
+  by default and turning a switch on is otherwise the only moment the app asks.
 - **Triggers.** A signed-in scene that shows or becomes active; two seconds after the last of a burst of kept-data
   changes; a change of the device's clock or time zone; a silent `remindersResync` push; the iOS app refresh task
   `cz.alldots.app.notifications.refresh`, which asks to run every four hours (and is listed in

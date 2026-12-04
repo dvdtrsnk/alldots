@@ -46,6 +46,27 @@ final class AppNotificationsTests: XCTestCase {
     }
 
     @MainActor
+    func testAPersonNeverAskedIsAskedOnceAndTheirRemindersAreScheduledOnceAllowed() async {
+        let (notifications, service, center) = Self.make(authorized: false, grants: true, undecided: true)
+        service.reminders = [Self.reminder("e1", .event, in: 600)]
+
+        await notifications.askForPermissionIfUndecided()
+        await notifications.askForPermissionIfUndecided()
+
+        XCTAssertEqual(center.authorizationRequests, 1)
+        XCTAssertEqual(center.scheduled.map(\.identifier), ["reminder.e1"])
+    }
+
+    @MainActor
+    func testAPersonWhoAlreadyAnsweredIsNotAskedAgain() async {
+        let (notifications, _, center) = Self.make(authorized: false, grants: true)
+
+        await notifications.askForPermissionIfUndecided()
+
+        XCTAssertEqual(center.authorizationRequests, 0)
+    }
+
+    @MainActor
     func testGrantingThePermissionRegistersTheDeviceAndSchedulesItsReminders() async {
         let (notifications, service, center) = Self.make(authorized: false, grants: true)
         var registrations = 0
@@ -269,12 +290,13 @@ extension AppNotificationsTests {
     static func make(
         authorized: Bool,
         grants: Bool = false,
+        undecided: Bool = false,
         environment: PushEnvironment = .sandbox,
         changeDelay: Duration = .seconds(2),
         keepRunning: @escaping @MainActor (Task<Bool, Never>) -> Void = { _ in }
     ) -> (AppNotifications, ServiceSpy, CenterSpy) {
         let service = ServiceSpy()
-        let center = CenterSpy(authorized: authorized, grants: grants)
+        let center = CenterSpy(authorized: authorized, grants: grants, undecided: undecided)
         let notifications = AppNotifications(
             service: service,
             alarms: service,

@@ -9,6 +9,9 @@ protocol LocalNotificationCenter: Sendable {
     /// Whether the person allowed notifications, without asking.
     func isAuthorized() async -> Bool
 
+    /// Whether the person has not been asked for the permission yet.
+    func isUndecided() async -> Bool
+
     /// Asks the person for alerts, sounds and the badge the first time; afterwards answers what they chose.
     func requestAuthorization() async -> Bool
 
@@ -41,6 +44,10 @@ struct SystemNotificationCenter: LocalNotificationCenter {
     func isAuthorized() async -> Bool {
         let status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
         return status == .authorized || status == .provisional
+    }
+
+    func isUndecided() async -> Bool {
+        await UNUserNotificationCenter.current().notificationSettings().authorizationStatus == .notDetermined
     }
 
     func requestAuthorization() async -> Bool {

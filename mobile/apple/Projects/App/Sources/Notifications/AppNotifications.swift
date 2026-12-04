@@ -128,6 +128,13 @@ final class AppNotifications {
         _ = await reconcile().value
     }
 
+    /// Asks for the permission to notify when the person has not been asked yet, so the reminders their settings turn
+    /// on by default reach them without a switch being turned on first.
+    func askForPermissionIfUndecided() async {
+        guard await center.isUndecided() else { return }
+        await requestPermission()
+    }
+
     /// Brings the device in step with what the shared layer plans: when notifications are allowed, registers this
     /// device once per sign-in, schedules the reminders and sets the icon's number; in any case keeps the sleep alarms
     /// in step, which depend on the permission for alarms instead. While a run is in progress, it runs once more after

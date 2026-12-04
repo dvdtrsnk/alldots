@@ -98,6 +98,7 @@ final class CenterSpy: LocalNotificationCenter, @unchecked Sendable {
     // Unchecked: each test awaits every call before the next one and before it reads, so no two calls overlap.
     private var authorized: Bool
     private let grants: Bool
+    private var undecided: Bool
     var pending: [LocalNotification] = []
     private(set) var authorizationRequests = 0
     private(set) var removed: [[String]] = []
@@ -105,16 +106,20 @@ final class CenterSpy: LocalNotificationCenter, @unchecked Sendable {
     private(set) var badges: [Int] = []
 
     // MARK: - Init
-    init(authorized: Bool, grants: Bool) {
+    init(authorized: Bool, grants: Bool, undecided: Bool = false) {
         self.authorized = authorized
         self.grants = grants
+        self.undecided = undecided
     }
 
     // MARK: - Protocol conformance
     func isAuthorized() async -> Bool { authorized }
 
+    func isUndecided() async -> Bool { undecided }
+
     func requestAuthorization() async -> Bool {
         authorizationRequests += 1
+        undecided = false
         authorized = authorized || grants
         return authorized
     }
