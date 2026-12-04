@@ -221,6 +221,18 @@ final class AppNotificationsTests: XCTestCase {
     }
 
     @MainActor
+    func testAReconcileFromTheBackgroundAsksToKeepTheProcessRunningUntilItEnds() async {
+        var keptRunning: [Task<Bool, Never>] = []
+        let (notifications, _, _) = Self.make(authorized: true, keepRunning: { keptRunning.append($0) })
+
+        let run = notifications.reconcileInBackground()
+        _ = await run.value
+        _ = await notifications.reconcile().value
+
+        XCTAssertEqual(keptRunning, [run], "only the reconcile started from the background")
+    }
+
+    @MainActor
     func testAWaitForTheReconcileEndsAtItsLimitAndTheReconcileGoesOn() async throws {
         let (notifications, service, _) = Self.make(authorized: true)
         service.holdsReminders = true
@@ -258,7 +270,8 @@ extension AppNotificationsTests {
         authorized: Bool,
         grants: Bool = false,
         environment: PushEnvironment = .sandbox,
-        changeDelay: Duration = .seconds(2)
+        changeDelay: Duration = .seconds(2),
+        keepRunning: @escaping @MainActor (Task<Bool, Never>) -> Void = { _ in }
     ) -> (AppNotifications, ServiceSpy, CenterSpy) {
         let service = ServiceSpy()
         let center = CenterSpy(authorized: authorized, grants: grants)
@@ -269,6 +282,7 @@ extension AppNotificationsTests {
             environment: environment,
             deviceServices: SharedDeviceNotifications(sessionStore: .memory).deviceServices,
             changeDelay: changeDelay,
+            keepRunning: keepRunning,
             now: { Self.now }
         )
         return (notifications, service, center)

@@ -30,7 +30,7 @@ struct RefreshAlldotsIntent: AppIntent {
     /// reconcile at most `reconcileWait`.
     @MainActor
     static func refresh(captures: any WaitingCaptures, notifications: AppNotifications) async {
-        notifications.reconcile()
+        notifications.reconcileInBackground()
         await AddToInboxIntent.sendBriefly(captures)
         await notifications.reconcile(within: reconcileWait)
     }

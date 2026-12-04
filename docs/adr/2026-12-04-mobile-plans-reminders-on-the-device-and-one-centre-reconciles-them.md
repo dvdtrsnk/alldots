@@ -59,8 +59,12 @@ owner limited the alarms of the centre to the sleep alarms and the wake missions
   changes; a change of the device's clock or time zone; a silent `remindersResync` push; the iOS app refresh task
   `cz.alldots.app.notifications.refresh`, which asks to run every four hours (and is listed in
   `BGTaskSchedulerPermittedIdentifiers`); the App Shortcut "Refresh Alldots" (`RefreshAlldotsIntent`), which sends
-  the waiting captures and reconciles; and a capture kept by `AddToInboxIntent`. The server's silent pushes remain an
-  extra trigger, not the source of the plan.
+  the waiting captures and reconciles; and a text or a scan kept through `AddToInboxIntent` or
+  `ScanIntoInboxIntent`. The server's silent pushes remain an extra trigger, not the source of the plan.
+- **Shortcuts do not wait longer.** A capture's reconcile runs alongside its sending, and the action answers after
+  both or after the same three seconds the sending alone was given, whichever comes first. A reconcile a Shortcuts
+  action starts asks the system to keep the process running until it ends
+  (`ProcessInfo.performExpiringActivity`), so it finishes in the background after the answer.
 
 ## Consequences
 

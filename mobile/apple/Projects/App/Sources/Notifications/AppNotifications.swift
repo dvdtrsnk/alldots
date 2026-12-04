@@ -35,6 +35,8 @@ final class AppNotifications {
     /// How long a change of the kept data waits for the next before the reminders follow, so a burst of writes or
     /// frames plans once.
     private let changeDelay: Duration
+    /// Keeps the process running until a reconcile started from the background ends (`BackgroundActivity`).
+    private let keepRunning: @MainActor (Task<Bool, Never>) -> Void
     /// Asks APNs for this device's token, which arrives through `didRegister(deviceToken:)`. Nil where the app
     /// registers for no remote notifications (macOS).
     var registerForRemoteNotifications: (@MainActor () -> Void)?
@@ -73,6 +75,9 @@ final class AppNotifications {
         environment: PushEnvironment,
         deviceServices: DeviceServices,
         changeDelay: Duration = .seconds(2),
+        keepRunning: @escaping @MainActor (Task<Bool, Never>) -> Void = {
+            BackgroundActivity.keepRunning(until: $0, reason: "Reconcile notifications")
+        },
         now: @escaping @MainActor () -> Date = { Date() }
     ) {
         self.deviceServices = deviceServices
@@ -81,6 +86,7 @@ final class AppNotifications {
         self.center = center
         self.environment = environment
         self.changeDelay = changeDelay
+        self.keepRunning = keepRunning
         self.now = now
     }
 
@@ -146,10 +152,23 @@ final class AppNotifications {
         return run
     }
 
-    /// Reconciles and waits for it at most `limit`, as a Shortcuts action or a background task that must answer does;
+    /// Reconciles for a caller the system may suspend right after it (a Shortcuts action): the process asks to keep
+    /// running until the reconcile ends, so it finishes in the background instead of at the app's next run.
+    @discardableResult
+    func reconcileInBackground() -> Task<Bool, Never> {
+        let run = reconcile()
+        keepRunning(run)
+        return run
+    }
+
+    /// Reconciles in the background and waits for it at most `limit`, as a Shortcuts action that must answer does;
     /// the run goes on after the wait ends.
     func reconcile(within limit: Duration) async {
-        let run = reconcile()
+        await Self.wait(for: reconcileInBackground(), atMost: limit)
+    }
+
+    /// Waits for `run` at most `limit`; `run` goes on after the wait ends.
+    static func wait(for run: Task<Bool, Never>, atMost limit: Duration) async {
         let (ended, end) = AsyncStream<Void>.makeStream()
         let waiter = Task {
             _ = await run.value

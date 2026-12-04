@@ -6,7 +6,8 @@ import Foundation
 /// Scans a document into the Inbox: the system runs it with the app open when `AddToInboxIntent` answers with it for
 /// "Scan". It shows the system document scanner through `ScanPresenter`, which keeps the scanned pages as one PDF
 /// without a type and without a text, on `day` or the day the scan is finished, and schedules its background sending;
-/// it answers whether the scan was saved. It is not offered on its own in Shortcuts.
+/// a saved scan is delivered as a text capture is (`AddToInboxIntent.deliverBriefly`), with the notification centre
+/// reconciled alongside. It answers whether the scan was saved. It is not offered on its own in Shortcuts.
 struct ScanIntoInboxIntent: AppIntent {
 
     // MARK: - Shared
@@ -28,7 +29,7 @@ struct ScanIntoInboxIntent: AppIntent {
         guard ScanDocument.isScannerSupported else { return .result(dialog: "intent.addToInbox.scan.unavailable") }
         switch await ScanPresenter.shared.scan(ScanPresenter.Request(day: day)) {
         case .saved:
-            await AddToInboxIntent.sendBriefly(InboxShortcutCapture.shared)
+            await AddToInboxIntent.deliverBriefly(InboxShortcutCapture.shared, notifications: .shared)
             return .result(dialog: "intent.addToInbox.scan.saved")
         case .cancelled:
             return .result(dialog: "intent.addToInbox.scan.cancelled")
