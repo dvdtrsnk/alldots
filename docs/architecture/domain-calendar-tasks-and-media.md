@@ -414,8 +414,11 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   server's scheduling to reply; no iTIP e-mail is sent. Success queues a pass. An Event the provider no longer has,
   one without the account as an attendee, or the last failed attempt makes the invitation pending again, while it
   still holds that answer; a refused credential or grant also records the account's status and Semp problem.
-- **Attendance** (`eventAttendanceRouteHandlers.ts`,
-  [ADR](../adr/2026-12-03-a-synced-event-attendance-is-read-from-its-provider-snapshot.md)).
+- **Attendance** (`eventAttendanceRouteHandlers.ts`). The provider is the only writer of a synced meeting's
+  attendance: it is read from `base_snapshot` at request time, never written as `people` edges (every attendee would
+  need a People item, and the sync and the user would both write the user's edges) nor copied into a table of its own
+  (a second copy of the snapshot to keep current on every pass), and an occurrence's answer is held only by the
+  provider. The apps show the answer they sent until a read returns it.
   `GET /api/calendar/events/:id/attendance` (`:id` an Event id or a virtual occurrence `<seriesId>@<date>`, which reads
   the provider override of that day when the series has one as an Event, else the series) answers the organizer and the
   attendees of the Event's `base_snapshot` (without the organizer's own attendee entry), each attendee's `status`
@@ -433,8 +436,10 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   original start) and, when given up, withdraws nothing. 202 when an answer was queued, 200 when the meeting already
   held it. A CalDAV participant's address is its `mailto:` value, else its `EMAIL` parameter (iCloud sends a principal
   path as the value).
-- **Invitees** (`eventAttendanceRouteHandlers.ts`, `sync/attendeesChangeJob.ts`, `sync/attendeeRights.ts`,
-  [ADR](../adr/2026-12-03-attendees-of-a-synced-event-are-changed-through-its-provider.md)). The attendance also answers
+- **Invitees** (`eventAttendanceRouteHandlers.ts`, `sync/attendeesChangeJob.ts`, `sync/attendeeRights.ts`). Attendees
+  of an Event in an account calendar are changed only at its provider, which sends the invitations, and nothing is
+  stored until the next pass brings the list back; an iMIP message from a mailbox would be a second organizer message
+  of the same `UID`, so the invitee would get two invitations and the provider would never list them. The attendance also answers
   `canInvite`, `canRemove` and each attendee's `personId` (the live People item of that address in
   `person_email_index`). The organizer (one of the account's addresses, or none) may invite and remove; a guest may
   invite on Google unless `guestsCanInviteOthers` is false and on Microsoft (a forward), never on CalDAV, and never
@@ -450,7 +455,8 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   Event not at the provider yet and provider failures are retried; nothing is stored. An Event outside an account
   calendar has the invitations of its `people` edges as its attendance (organizer the tenant's own person, `canInvite`
   and `canRemove` true) and the same route invites a People item at one of its addresses from a mailbox
-  (`changeEventInvitees`, 400 `personRequired` without one, 400 `mailboxRequired` when several mailboxes could send) or
+  (`changeEventInvitees`, 400 `personRequired` without one, 400 `oneAddressPerPerson` for a person named at two
+  addresses, 400 `mailboxRequired` when several mailboxes could send) or
   withdraws an invitation with a CANCEL; it answers 200. The mailbox invitation routes of `people` refuse an Event in an
   account calendar with 409 `syncedEvent`.
 - **Status.** `calendar_account_sync_state` (`status` `ok` | `error` | `never` | `needsReauthorization` |

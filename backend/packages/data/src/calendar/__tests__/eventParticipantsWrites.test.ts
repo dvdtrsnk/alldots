@@ -960,6 +960,38 @@ describe("PUT /api/events/:id/people and POST /api/events/:id/people/:personId/i
       });
     });
 
+    it("counts a person named twice at one address once, and refuses one named at two addresses, writing nothing", async () => {
+      await withMeeting(async (f, { meeting, mailbox }) => {
+        const petr = await f.person({ name: "Petr", emails: "petr@example.com, petr.work@example.com" });
+
+        expect(
+          await failure(
+            invitees(meeting, {
+              add: [
+                { email: "petr@example.com", personId: petr },
+                { email: "petr.work@example.com", personId: petr },
+              ],
+            }),
+          ),
+        ).toMatchObject({ status: 400, details: { field: "add", reason: "oneAddressPerPerson" } });
+        expect(await f.edges(meeting)).toEqual(new Map());
+        expect(await queuedKeys()).toEqual([]);
+
+        const answer = await invitees(meeting, {
+          add: [
+            { email: "petr@example.com", personId: petr },
+            { email: "PETR@example.com", personId: petr },
+          ],
+        });
+
+        expect(answer).toEqual({ status: 200, body: { queued: false } });
+        expect((await f.edges(meeting)).get(petr)).toEqual({
+          invitation: { status: "pending", email: "petr@example.com", mailboxId: mailbox },
+        });
+        expect(await queuedKeys()).toEqual([`event-invitation:${meeting}:${petr}:REQUEST:0`]);
+      });
+    });
+
     it("needs the mailbox named when the tenant has several, and sends from the one named", async () => {
       await withMeeting(async (f, { meeting }) => {
         const second = await f.mailbox();

@@ -11,7 +11,7 @@ superseded-by: null
 ## Context
 
 The Apple event sheet invites People to an Event. Invitations go to e-mail addresses, through the Event's provider
-or from one of the person's mailboxes ([[2026-12-03-attendees-of-a-synced-event-are-changed-through-its-provider]]).
+or from one of the person's mailboxes (`docs/architecture/domain-calendar-tasks-and-media.md`, Invitees).
 A person in People without an e-mail address, or a typed phone number that no person has, cannot be invited that
 way; the invitee picker offers to send them the Event in Messages instead, as the iOS Calendar sends an iCloud
 invitation by phone number.

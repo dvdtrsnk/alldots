@@ -1,6 +1,7 @@
 package cz.alldots.app.presentation
 
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.domain.MailAccount
 import cz.alldots.app.domain.PersonContact
 import cz.alldots.app.domain.RepositoryResult
 import kotlinx.coroutines.CompletableDeferred
@@ -319,6 +320,30 @@ class InviteePickerViewModelTest : MainDispatcherTest() {
         picker(invitesByMail = false, mailboxes = counted).close()
         advanceUntilIdle()
         assertEquals(0, counted.list.count)
+    }
+
+    @Test fun `an invitation by mail cannot be confirmed without a mailbox to send it from`() = runTest(dispatcher) {
+        val withoutSender = listOf<Pair<String, MailCall<Unit, List<MailAccount>>>>(
+            "the mailboxes cannot be read" to MailCall(mailFailure(FailureKind.UNAVAILABLE)),
+            "no mailbox has an address" to MailCall(mailContent(listOf(mailAccount("m1").copy(primaryAddress = null)))),
+        )
+        for ((case, list) in withoutSender) {
+            serving(EVA)
+            val vm = picker(invitesByMail = true, mailboxes = ScriptedMailboxRepository(list = list))
+            val received = mutableListOf<InviteePickerEffect>()
+            val collector = launch { vm.effects.collect { received += it } }
+            advanceUntilIdle()
+            vm.onAction(InviteePickerAction.Search("eva"))
+            advanceUntilIdle()
+            vm.onAction(InviteePickerAction.Toggle("eva@work.test"))
+            assertNull(vm.state.value.mailboxId, case)
+            assertFalse(vm.state.value.canConfirm, case)
+            vm.onAction(InviteePickerAction.Confirm)
+            advanceUntilIdle()
+            assertTrue(received.isEmpty(), case)
+            collector.cancel()
+            vm.close()
+        }
     }
 
     @Test fun `closing ends a search on its way and a closed picker ignores actions`() = runTest(dispatcher) {

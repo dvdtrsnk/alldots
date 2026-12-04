@@ -175,7 +175,7 @@ class InviteePickerViewModel internal constructor(
                 rows = candidates.map { it.toRow(picked) },
                 picked = picked,
                 canConfirm = picked.isNotEmpty() && !previous.saving &&
-                    (previous.mailboxes.isEmpty() || previous.mailboxId != null),
+                    (!invitesByMail || previous.mailboxId != null),
             )
         }
     }

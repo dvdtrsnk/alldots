@@ -384,8 +384,9 @@ async function onlyMailboxWithAddress(client: PoolClient, mailboxesDatabaseId: s
 /**
  * Invites people of the People database to an Event outside an account calendar and withdraws invitations, as
  * `inviteEventPerson` and `replaceEventPeople` do: a person not linked yet is linked with the invitation, a linked one
- * gets it on the edge, an address already invited is left as it is; a withdrawn invitation unlinks its person and
- * queues a `CANCEL`. All refusals happen before the first write.
+ * gets it on the edge, an address already invited is left as it is, a person named twice at the same address counts
+ * once and at two addresses is refused; a withdrawn invitation unlinks its person and queues a `CANCEL`. All
+ * refusals happen before the first write.
  */
 export async function changeEventInvitees(client: PoolClient, input: ChangeEventInviteesInput): Promise<void> {
   const locked = await lockLiveEvent(client, input.eventId);
@@ -395,9 +396,16 @@ export async function changeEventInvitees(client: PoolClient, input: ChangeEvent
   const byPerson = new Map(stored.map((participant) => [participant.personId, participant]));
 
   const additions: { personId: string; email: string; linked: StoredParticipant | undefined }[] = [];
+  const named = new Map<string, string>();
   for (const { personId, email } of [...input.add].sort((a, b) => a.personId.localeCompare(b.personId))) {
-    const person = await lockItemById(client, locked.peopleDatabaseId, personId);
     const address = normalizeEmailAddress(email);
+    const earlier = named.get(personId);
+    if (earlier === address) continue;
+    if (earlier !== undefined) {
+      throw new ValidationError("A person is invited at one address", { field: "add", reason: "oneAddressPerPerson" });
+    }
+    named.set(personId, address);
+    const person = await lockItemById(client, locked.peopleDatabaseId, personId);
     const own = person === null ? [] : parseAddressListProperty(person.properties.emails).map(normalizeEmailAddress);
     if (person === null || person.deletedAt !== null || !own.includes(address)) {
       throw new ValidationError("Each invited address must belong to the person named with it", {
