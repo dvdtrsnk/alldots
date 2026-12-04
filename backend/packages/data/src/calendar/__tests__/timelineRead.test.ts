@@ -55,6 +55,9 @@ const fullItemSchema = z
     calendarId: z.string().nullable(),
     status: z.string().nullable(),
     place: z.string().nullable(),
+    alertMinutes: z.number().nullable(),
+    travelMinutes: z.number().nullable(),
+    notifications: z.boolean(),
     project: z.object({ id: z.string(), name: z.string(), color: z.string().nullable() }).strict().nullable(),
     people: z.array(z.object({ id: z.string(), name: z.string() }).strict()),
     transcript: z.object({ id: z.string(), status: z.string().nullable() }).strict().nullable(),
@@ -342,6 +345,9 @@ describe("calendar timeline read (issue #1717)", () => {
       calendarId: tasksId,
       status: "notDone",
       place: null,
+      alertMinutes: null,
+      travelMinutes: null,
+      notifications: false,
       project: null,
       people: [],
       transcript: null,
@@ -370,6 +376,9 @@ describe("calendar timeline read (issue #1717)", () => {
       calendarId: defaultId,
       status: null,
       place: null,
+      alertMinutes: null,
+      travelMinutes: null,
+      notifications: false,
       project: null,
       people: [],
       transcript: null,
@@ -399,6 +408,9 @@ describe("calendar timeline read (issue #1717)", () => {
       calendarId: defaultId,
       status: null,
       place: "Office",
+      alertMinutes: null,
+      travelMinutes: null,
+      notifications: false,
       project: { id: project, name: "Website", color: "#FF9500" },
       people: [
         { id: jana, name: "Jana Kovářová" },
@@ -431,6 +443,9 @@ describe("calendar timeline read (issue #1717)", () => {
       calendarId: tasksId,
       status: "done",
       place: null,
+      alertMinutes: null,
+      travelMinutes: null,
+      notifications: false,
       project: { id: project, name: "Website", color: "#FF9500" },
       people: [{ id: jana, name: "Jana Kovářová" }],
       transcript: null,
@@ -808,6 +823,29 @@ describe("calendar timeline read (issue #1717)", () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
+  it("gives an Event its alert and travel minutes and a Task its notifications switch, null and false otherwise", async () => {
+    const w = world(await newTenant());
+    const alerted = await w.create("events", {
+      name: "Alerted",
+      date: DAY,
+      timeFrom: "10:00",
+      alertMinutes: 15,
+      travelMinutes: 30,
+    });
+    const silent = await w.create("events", { name: "Silent", date: DAY, timeFrom: "11:00" });
+    const notifying = await w.create("tasks", { name: "Notifying", date: DAY, notifications: true });
+    const quiet = await w.create("tasks", { name: "Quiet", date: DAY, notifications: false });
+
+    const fields = new Map(
+      (await w.items(DAY)).map((item) => [item.id, [item.alertMinutes, item.travelMinutes, item.notifications]]),
+    );
+
+    expect(fields.get(alerted)).toEqual([15, 30, false]);
+    expect(fields.get(silent)).toEqual([null, null, false]);
+    expect(fields.get(notifying)).toEqual([null, null, true]);
+    expect(fields.get(quiet)).toEqual([null, null, false]);
+  });
+
   it("derives effectiveTo and hasEnd from the stored end and the time module's defaults", async () => {
     const w = world(await newTenant());
     const untilMidnight = await w.create("events", {
@@ -1084,6 +1122,9 @@ describe("calendar timeline read (issue #1717)", () => {
       calendarId: null,
       status: null,
       place: null,
+      alertMinutes: null,
+      travelMinutes: null,
+      notifications: false,
       project: null,
       people: [],
       transcript: null,

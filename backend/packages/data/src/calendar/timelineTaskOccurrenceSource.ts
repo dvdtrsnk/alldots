@@ -8,6 +8,7 @@ import {
   effectiveTo,
   readOrphanedSeriesTaskRows,
   readSchedule,
+  reminderInputs,
   toShownTaskItems,
   type StoredRow,
 } from "./timelineRead.js";
@@ -82,6 +83,7 @@ function virtualEntry(
     calendarId: tasksCalendarId,
     status,
     place: null,
+    ...reminderInputs("task", occurrence.properties),
     project: null,
     people: [],
     transcript: null,

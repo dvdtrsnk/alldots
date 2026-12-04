@@ -43,6 +43,12 @@ export interface CalendarTimelineItem {
   /** An Event without a `calendar` edge falls back to the default calendar; a Task uses the `tasks` calendar. */
   calendarId: string | null;
   status: string | null;
+  /** The minutes before its start an Event alerts; `null` for no alert, and always for a Task. */
+  alertMinutes: number | null;
+  /** The travel time an Event's alert comes earlier by; `null` for none, and always for a Task. */
+  travelMinutes: number | null;
+  /** Whether a Task notifies at its time; always `false` for an Event. */
+  notifications: boolean;
   place: string | null;
   project: { id: string; name: string; color: string | null } | null;
   people: { id: string; name: string }[];

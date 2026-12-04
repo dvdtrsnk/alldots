@@ -171,6 +171,24 @@ function text(value: unknown): string | null {
   return typeof value === "string" ? value : null;
 }
 
+function minutes(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+/** What a client needs to remind of an Event or a Task itself, read from the item's (or its template's) properties. */
+export function reminderInputs(
+  kind: CalendarTimelineItem["kind"],
+  properties: Record<string, unknown>,
+): Pick<CalendarTimelineItem, "alertMinutes" | "travelMinutes" | "notifications"> {
+  return kind === "event"
+    ? {
+        alertMinutes: minutes(properties.alertMinutes),
+        travelMinutes: minutes(properties.travelMinutes),
+        notifications: false,
+      }
+    : { alertMinutes: null, travelMinutes: null, notifications: properties.notifications === true };
+}
+
 /**
  * The first live transcript per Event, in `readEdges` order. `Events.transcript` is property A of its definition
  * (the Events seed declares it), so the Event is `item_a` and the transcript `item_b`.
@@ -299,6 +317,7 @@ export async function toTimelineItems(
       calendarId,
       status: isEvent ? null : text(row.properties.status),
       place: isEvent ? text(row.properties.place) : null,
+      ...reminderInputs(kind, row.properties),
       project:
         project === undefined
           ? null
