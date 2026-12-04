@@ -187,7 +187,7 @@ class InviteePickerViewModelTest : MainDispatcherTest() {
             vm.onAction(InviteePickerAction.Search("new@example.test"))
             advanceUntilIdle()
             vm.onAction(InviteePickerAction.Toggle("new@example.test"))
-            vm.onAction(InviteePickerAction.SetSaveToPeople("new@example.test", save = true))
+            vm.onAction(InviteePickerAction.SetSaveToPeople("NEW@example.test", save = true))
             assertTrue(vm.state.value.picked.single().savesToPeople)
 
             people.failCreates(FailureKind.REJECTED)

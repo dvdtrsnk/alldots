@@ -42,7 +42,8 @@ class InviteePickerViewModel internal constructor(
             is InviteePickerAction.Toggle -> toggle(action.address)
             is InviteePickerAction.SetSaveToPeople -> publish { picked ->
                 picked.map {
-                    if (it.address == action.address && it.canChooseSave) it.copy(savesToPeople = action.save) else it
+                    val chosen = it.address.equals(action.address, ignoreCase = true) && it.canChooseSave
+                    if (chosen) it.copy(savesToPeople = action.save) else it
                 }
             }
             is InviteePickerAction.SelectMailbox -> {
