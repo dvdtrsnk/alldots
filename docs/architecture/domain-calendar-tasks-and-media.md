@@ -185,6 +185,10 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   - sleep nights: id `sleep:<night>`, `readOnly: false` (edited through the sleep module, never `/api/items`);
   - subscribed events: stored rows of `subscribedEvents`, `readOnly: true`, told apart by `databaseId`.
 - A stored Event of a read-only account calendar is `readOnly: true`; one of a writable account calendar is not.
+- Every Event and Task entry carries the inputs of its reminder (`reminderInputs`, `calendar/timelineRead.ts`): an
+  Event its `alertMinutes` and `travelMinutes` and `notifications: false`, a Task `notifications` and `null` minutes; a
+  virtual occurrence takes its series' values, and a subscribed event has none. The mobile apps plan their local
+  reminders from them.
 - A companion Event (one with `subscribedEventKey`, see *Event pages*) is never a timeline entry: the subscribed
   event it is the page of is.
 - `attachTaskInEventState` (`calendar/timelineTaskInEvent.ts`) runs once after the sources, batched, at the context's
@@ -518,7 +522,9 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   time +30 s) on the write's own client, from hooks registered last (`calendar/remindersResyncHooks.ts`,
   `sleep/sleepWriteHooks.ts`).
 - The reminders feed (`GET /api/calendar/reminders`, `calendar/remindersFeedRouteHandler.ts`) lists stored rows and
-  the occurrences of raw-rule series; the virtual occurrences of a `recurrence` series are not listed.
+  the occurrences of raw-rule series; the virtual occurrences of a `recurrence` series are not listed. Its candidate
+  read reaches past the requested window by the longest alert plus travel time the Events write rules allow, so an
+  Event that far after the window still reminds within it.
 - Reminders hooks fire on a value change of `date`, `endDate`, `timeFrom`, `alertMinutes`, `travelMinutes`,
   `notifications`, `status`, `timeZone`, `recurrenceRule`, `exceptionDates` on Events/Tasks (judged against the hook context's `previous`), on calendar `notify`, on
   tenant `timezone`, and on trash/restore. Defaults and transform-set `null`s on create are not changes.

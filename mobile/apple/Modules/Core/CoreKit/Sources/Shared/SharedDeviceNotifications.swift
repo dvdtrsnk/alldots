@@ -2,7 +2,8 @@ import Foundation
 @preconcurrency internal import SharedSDK
 
 /// The Kotlin `DeviceNotifications` and `SleepAlarmSync` of the process as a `DeviceNotificationService` and a
-/// `SleepAlarmService`. Their calls go out with the session the windows sign in to, and it shares the stored push
+/// `SleepAlarmService`. Their calls go out with the session the windows sign in to and read through the offline data
+/// the windows keep (`OfflineDirectory`), so reminders are planned without a connection too; it shares the stored push
 /// subscription with their screen model factories, whose sign-out revokes it.
 @MainActor
 public final class SharedDeviceNotifications {
@@ -24,7 +25,8 @@ public final class SharedDeviceNotifications {
                 subscriptions: DefaultsPushSubscriptionStorage(),
                 alarms: DeviceAlarmScheduler(),
                 sleepAlarmLedger: DefaultsSleepAlarmLedger(),
-                wakeStorage: DefaultsWakeStorage()
+                wakeStorage: DefaultsWakeStorage(),
+                dataDirectory: OfflineDirectory.path()
             )
         case .memory:
             SharedSDK.DevicePushSDK(
@@ -32,7 +34,8 @@ public final class SharedDeviceNotifications {
                 subscriptions: SharedSDK.InMemoryPushSubscriptionStorage(),
                 alarms: SharedSDK.UnavailableDeviceAlarms(),
                 sleepAlarmLedger: SharedSDK.InMemorySleepAlarmLedger(),
-                wakeStorage: SharedSDK.InMemoryWakeStorage()
+                wakeStorage: SharedSDK.InMemoryWakeStorage(),
+                dataDirectory: nil
             )
         }
         notifications = sdk.notifications
@@ -57,6 +60,10 @@ extension SharedDeviceNotifications: DeviceNotificationService {
     public func reminders(from date: Date) async -> [DeviceReminder]? {
         guard let read = try? await notifications.reminders(from: Self.instant(date)) else { return nil }
         return read.compactMap(Self.reminder)
+    }
+
+    public func dataChanges() -> AsyncStream<Void> {
+        relay(notifications.changes, buffering: .bufferingNewest(1)) { _ in () }
     }
 
     public func badge() async -> Int? {
@@ -169,6 +176,7 @@ extension SharedDeviceNotifications {
         switch kind {
         case .event: .event
         case .task: .task
+        case .bedtime: .bedtime
         }
     }
 
@@ -176,6 +184,7 @@ extension SharedDeviceNotifications {
         switch kind {
         case .event: .event
         case .task: .task
+        case .bedtime: .bedtime
         }
     }
 

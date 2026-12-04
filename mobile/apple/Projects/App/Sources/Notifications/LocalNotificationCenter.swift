@@ -1,3 +1,4 @@
+import CoreKit
 import Foundation
 import UserNotifications
 
@@ -11,8 +12,8 @@ protocol LocalNotificationCenter: Sendable {
     /// Asks the person for alerts, sounds and the badge the first time; afterwards answers what they chose.
     func requestAuthorization() async -> Bool
 
-    /// The identifiers of the local notifications waiting to be shown.
-    func pendingIdentifiers() async -> [String]
+    /// The local notifications waiting to be shown, as they were scheduled.
+    func pending() async -> [LocalNotification]
 
     func removePending(_ identifiers: [String])
 
@@ -22,7 +23,7 @@ protocol LocalNotificationCenter: Sendable {
 }
 
 /// One local notification, shown at `date`.
-struct LocalNotification: Equatable, Sendable {
+struct LocalNotification: Hashable, Sendable {
 
     let identifier: String
     let title: String
@@ -32,7 +33,8 @@ struct LocalNotification: Equatable, Sendable {
 }
 
 /// The `LocalNotificationCenter` of the system. A refused request (no permission, an invalid date) changes nothing; the
-/// next read of the reminders schedules them again.
+/// next plan of the reminders schedules them again. A notification fires at its moment whatever the device's time zone
+/// is then: its trigger names the moment in UTC.
 struct SystemNotificationCenter: LocalNotificationCenter {
 
     // MARK: - Protocol conformance
@@ -47,8 +49,16 @@ struct SystemNotificationCenter: LocalNotificationCenter {
         return granted ?? false
     }
 
-    func pendingIdentifiers() async -> [String] {
-        await UNUserNotificationCenter.current().pendingNotificationRequests().map(\.identifier)
+    func pending() async -> [LocalNotification] {
+        await UNUserNotificationCenter.current().pendingNotificationRequests().map { request in
+            LocalNotification(
+                identifier: request.identifier,
+                title: request.content.title,
+                body: request.content.body,
+                userInfo: NotificationPayload.strings(of: request.content.userInfo),
+                date: (request.trigger as? UNCalendarNotificationTrigger)?.nextTriggerDate() ?? .distantPast
+            )
+        }
     }
 
     func removePending(_ identifiers: [String]) {
@@ -61,10 +71,12 @@ struct SystemNotificationCenter: LocalNotificationCenter {
         content.body = notification.body
         content.sound = .default
         content.userInfo = notification.userInfo
-        let components = Calendar.current.dateComponents(
-            [.year, .month, .day, .hour, .minute, .second],
-            from: notification.date
-        )
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        let units: Set<Calendar.Component> = [.year, .month, .day, .hour, .minute, .second]
+        var components = calendar.dateComponents(units, from: notification.date)
+        components.calendar = calendar
+        components.timeZone = .gmt
         let trigger = UNCalendarNotificationTrigger(dateMatching: components, repeats: false)
         let request = UNNotificationRequest(identifier: notification.identifier, content: content, trigger: trigger)
         try? await UNUserNotificationCenter.current().add(request)

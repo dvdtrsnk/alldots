@@ -35,7 +35,7 @@ final class CaptureSending {
     /// Over the bridge of the intents and the system's scheduler by default; tests pass their own.
     init(
         captures: any WaitingCaptures = InboxShortcutCapture.shared,
-        scheduler: any CaptureTaskScheduler = CaptureBackgroundTasks.systemScheduler
+        scheduler: any SystemTaskScheduler = CaptureBackgroundTasks.systemScheduler
     ) {
         self.captures = captures
         backgroundTasks = CaptureBackgroundTasks(scheduler: scheduler, captures: captures)

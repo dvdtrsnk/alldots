@@ -20,8 +20,10 @@ final class DeviceNotificationsTests: XCTestCase {
         XCTAssertEqual(SharedDeviceNotifications.environment(.production), .production)
         XCTAssertEqual(SharedDeviceNotifications.kind(.event), .event)
         XCTAssertEqual(SharedDeviceNotifications.kind(.task), .task)
+        XCTAssertEqual(SharedDeviceNotifications.kind(.bedtime), .bedtime)
         XCTAssertEqual(SharedDeviceNotifications.sharedKind(.event), .event)
         XCTAssertEqual(SharedDeviceNotifications.sharedKind(.task), .task)
+        XCTAssertEqual(SharedDeviceNotifications.sharedKind(.bedtime), .bedtime)
     }
 
     @MainActor
@@ -105,6 +107,15 @@ final class DeviceNotificationsTests: XCTestCase {
         XCTAssertEqual(notifications.resync(of: ["kind": "remindersResync"]), .reminders)
         XCTAssertEqual(notifications.resync(of: ["kind": "sleepResync"]), .sleepAlarms)
         XCTAssertNil(notifications.resync(of: ["event_id": "e1"]))
+        let bedtime = DeviceReminder(
+            identifier: "bedtime:2025-11-21:x",
+            kind: .bedtime,
+            itemId: "",
+            title: "",
+            fireAt: Date(timeIntervalSince1970: 1_763_714_700),
+            startsAt: Date(timeIntervalSince1970: 1_763_716_500)
+        )
+        XCTAssertEqual(notifications.userInfo(of: bedtime), [:])
     }
 
     @MainActor

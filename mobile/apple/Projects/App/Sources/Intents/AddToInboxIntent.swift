@@ -7,7 +7,8 @@ import Foundation
 /// can scan. A type or "No type" asks for the text and keeps it without opening the app, on the device with the day
 /// and the current time of this device; it gets a few seconds to reach the server, waits in the device's outbox until
 /// it does, also without a connection, and while it waits the background tasks that send it are scheduled
-/// (`CaptureSending`). "Scan" answers with `ScanIntoInboxIntent`, which the system then runs with the app open.
+/// (`CaptureSending`); it also reconciles the notification centre (`AppNotifications`). "Scan" answers with
+/// `ScanIntoInboxIntent`, which the system then runs with the app open.
 struct AddToInboxIntent: AppIntent {
 
     // MARK: - Shared
@@ -61,11 +62,17 @@ struct AddToInboxIntent: AppIntent {
     }
 
     /// A capture was kept: first schedules the background tasks that send it (`sending.captureAdded()`), so they are
-    /// submitted even when the system suspends the app during the wait, then gives it `sendingWait` to reach the
-    /// server. A capture that gets there leaves the tasks a run that finds nothing to send.
+    /// submitted even when the system suspends the app during the wait, starts a reconcile of `notifications`, then
+    /// gives the capture `sendingWait` to reach the server. A capture that gets there leaves the tasks a run that finds
+    /// nothing to send.
     @MainActor
-    static func captureKept(_ capture: any WaitingCaptures, sending: CaptureSending) async {
+    static func captureKept(
+        _ capture: any WaitingCaptures,
+        sending: CaptureSending,
+        notifications: AppNotifications
+    ) async {
         await sending.captureAdded()
+        notifications.reconcile()
         await sendBriefly(capture)
     }
 
@@ -101,7 +108,7 @@ struct AddToInboxIntent: AppIntent {
             file: nil
         )
         guard let failure else {
-            await Self.captureKept(capture, sending: .shared)
+            await Self.captureKept(capture, sending: .shared, notifications: .shared)
             return "intent.addToInbox.saved"
         }
         switch failure.kind {

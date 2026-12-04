@@ -48,7 +48,7 @@ struct AppScene: View {
                 showsSempTab: showsSempTab
             )
                 .modifier(LiveUpdates(models: composition.models))
-                .modifier(SleepAlarmUpkeep(notifications: composition.notifications))
+                .modifier(NotificationUpkeep(notifications: composition.notifications))
         } signedOut: {
             AuthScreenFactory.login(makeModel: { composition.models.makeLogin() })
                 .task { await composition.notifications?.signedOut() }
@@ -119,13 +119,12 @@ private extension AppScene {
         .onAppear { composition.currentTab = selectedTab.wrappedValue }
         .onChange(of: selectedTab.wrappedValue) { _, tab in composition.currentTab = tab }
         .onReceive(composition.navigation.tabRequests) { tab in selectedTab.wrappedValue = tab }
-        // Signed in: this device registers for pushes and schedules its reminders, and a tapped notification opens.
-        .task { await composition.notifications?.refresh() }
         // Once the first tab is on screen, the other tabs read their content ahead of being opened.
         .task {
             try? await Task.sleep(for: .milliseconds(300))
             composition.preparedTabs.prepare(today: AppScene.deviceToday())
         }
+        // Signed in: a tapped notification opens.
         .onReceive(composition.notificationArrivals) { composition.openTappedNotification() }
     }
 

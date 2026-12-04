@@ -1353,6 +1353,70 @@
         }
       }
     },
+    "intent.refresh.description" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Odešle zápisy, které čekají na připojení, a zaktualizuje připomínky, odznak a budíky spánku."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sends the captures that wait for a connection and brings the reminders, the badge and the sleep alarms up to date."
+          }
+        }
+      }
+    },
+    "intent.refresh.done" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alldots je aktuální."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alldots is up to date."
+          }
+        }
+      }
+    },
+    "intent.refresh.signIn" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nejdřív se přihlaste do Alldotsu v aplikaci."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sign in to Alldots in the app first."
+          }
+        }
+      }
+    },
+    "intent.refresh.title" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Obnovit Alldots"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Refresh Alldots"
+          }
+        }
+      }
+    },
     "intent.scanIntoInbox.title" : {
       "localizations" : {
         "cs" : {
@@ -1413,6 +1477,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Search result"
+          }
+        }
+      }
+    },
+    "reminder.bedtime.body" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spát jdete v %@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your bedtime is at %@"
+          }
+        }
+      }
+    },
+    "reminder.bedtime.title" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Blíží se čas spánku"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bedtime is coming"
           }
         }
       }

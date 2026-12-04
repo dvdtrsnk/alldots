@@ -3,8 +3,8 @@ import XCTest
 
 @testable import Alldots
 
-/// What the app carries between the shared layer and the system: the permission, the registration, the reminders it
-/// schedules, the icon's number and where a tapped notification leads, over a scripted service and notification center.
+/// The notification centre of the process: the permission, the registration, the reminders it schedules, the icon's
+/// number, when it reconciles and where a tapped notification leads, over a scripted service and notification center.
 /// The sleep alarms are in `SleepAlarmNotificationsTests`.
 final class AppNotificationsTests: XCTestCase {
 
@@ -17,8 +17,9 @@ final class AppNotificationsTests: XCTestCase {
         service.reminders = [Self.reminder("e1", .event, in: 600), Self.reminder("t1", .task, in: 1_200)]
         service.badge = 4
 
-        await notifications.refresh()
+        let planned = await notifications.reconcile().value
 
+        XCTAssertTrue(planned)
         XCTAssertEqual(registrations, 1)
         XCTAssertEqual(center.scheduled.map(\.identifier), ["reminder.e1", "reminder.t1"])
         XCTAssertEqual(center.scheduled.map(\.userInfo), [["event_id": "e1"], ["task_id": "t1"]])
@@ -33,25 +34,44 @@ final class AppNotificationsTests: XCTestCase {
         notifications.registerForRemoteNotifications = { registrations += 1 }
         service.reminders = [Self.reminder("e1", .event, in: 600)]
 
-        await notifications.refresh()
+        let planned = await notifications.reconcile().value
         await notifications.requestPermission()
 
+        XCTAssertFalse(planned)
         XCTAssertEqual(registrations, 0)
+        XCTAssertEqual(service.reminderReads, 0)
         XCTAssertEqual(center.authorizationRequests, 1)
         XCTAssertTrue(center.scheduled.isEmpty)
         XCTAssertTrue(center.badges.isEmpty)
     }
 
     @MainActor
-    func testGrantingThePermissionRegistersTheDevice() async {
-        let (notifications, _, center) = Self.make(authorized: false, grants: true)
+    func testGrantingThePermissionRegistersTheDeviceAndSchedulesItsReminders() async {
+        let (notifications, service, center) = Self.make(authorized: false, grants: true)
         var registrations = 0
         notifications.registerForRemoteNotifications = { registrations += 1 }
+        service.reminders = [Self.reminder("e1", .event, in: 600)]
 
         await notifications.requestPermission()
 
         XCTAssertEqual(center.authorizationRequests, 1)
         XCTAssertEqual(registrations, 1)
+        XCTAssertEqual(center.scheduled.map(\.identifier), ["reminder.e1"])
+    }
+
+    @MainActor
+    func testTheDeviceAsksForItsTokenOncePerSignIn() async {
+        let (notifications, _, _) = Self.make(authorized: true)
+        var registrations = 0
+        notifications.registerForRemoteNotifications = { registrations += 1 }
+
+        _ = await notifications.reconcile().value
+        _ = await notifications.reconcile().value
+        XCTAssertEqual(registrations, 1)
+        await notifications.signedOut()
+        _ = await notifications.reconcile().value
+
+        XCTAssertEqual(registrations, 2)
     }
 
     @MainActor
@@ -79,22 +99,27 @@ final class AppNotificationsTests: XCTestCase {
 
     // MARK: - Reminders
     @MainActor
-    func testANewReadReplacesOnlyTheRemindersAndSkipsOnesAlreadyDue() async {
+    func testAPlanKeepsTheRemindersItStillHasReplacesChangedOnesAndSkipsOnesAlreadyDue() async {
         let (notifications, service, center) = Self.make(authorized: true)
-        center.pending = ["reminder.old", "other.kept"]
-        service.reminders = [Self.reminder("past", .event, in: -60), Self.reminder("e1", .event, in: 60)]
+        let kept = Self.reminder("kept", .event, in: 60)
+        service.reminders = [kept, Self.reminder("moved", .task, in: 120)]
+        _ = await notifications.reconcile().value
+        center.pending += [Self.held("reminder.old"), Self.held("other.kept")]
+        let scheduledBefore = center.scheduled.count
+        service.reminders = [Self.reminder("past", .event, in: -60), kept, Self.reminder("moved", .task, in: 180)]
 
         let refreshed = await notifications.didReceiveRemoteNotification(["kind": "remindersResync"])
 
         XCTAssertTrue(refreshed)
-        XCTAssertEqual(center.removed, [["reminder.old"]])
-        XCTAssertEqual(center.scheduled.map(\.identifier), ["reminder.e1"])
+        XCTAssertEqual(center.removed, [["reminder.moved", "reminder.old"]])
+        XCTAssertEqual(center.scheduled.dropFirst(scheduledBefore).map(\.identifier), ["reminder.moved"])
+        XCTAssertEqual(center.pending.map(\.identifier).sorted(), ["other.kept", "reminder.kept", "reminder.moved"])
     }
 
     @MainActor
-    func testAFailedReadKeepsTheScheduledRemindersAndOtherPushesReadNothing() async {
+    func testAFailedPlanKeepsTheScheduledRemindersAndOtherPushesReadNothing() async {
         let (notifications, service, center) = Self.make(authorized: true)
-        center.pending = ["reminder.old"]
+        center.pending = [Self.held("reminder.old")]
         service.reminders = nil
 
         let failed = await notifications.didReceiveRemoteNotification(["kind": "remindersResync"])
@@ -112,7 +137,7 @@ final class AppNotificationsTests: XCTestCase {
         let reminder = Self.reminder("e1", .event, in: 600)
         service.reminders = [reminder]
 
-        await notifications.refresh()
+        _ = await notifications.reconcile().value
 
         let time = reminder.startsAt.formatted(date: .omitted, time: .shortened)
         let scheduled = try XCTUnwrap(center.scheduled.first)
@@ -121,15 +146,91 @@ final class AppNotificationsTests: XCTestCase {
     }
 
     @MainActor
+    func testABedtimeReminderNamesTheBedtimeAndLeadsNowhere() async throws {
+        let (notifications, service, center) = Self.make(authorized: true)
+        let bedtime = DeviceReminder(
+            identifier: "bedtime:2025-11-21:x",
+            kind: .bedtime,
+            itemId: "",
+            title: "",
+            fireAt: Self.now.addingTimeInterval(600),
+            startsAt: Self.now.addingTimeInterval(2_400)
+        )
+        service.reminders = [bedtime]
+
+        _ = await notifications.reconcile().value
+
+        let scheduled = try XCTUnwrap(center.scheduled.first)
+        XCTAssertEqual(scheduled.title, String(localized: "reminder.bedtime.title"))
+        XCTAssertFalse(scheduled.title.isEmpty)
+        XCTAssertTrue(scheduled.body.contains(bedtime.startsAt.formatted(date: .omitted, time: .shortened)))
+        XCTAssertEqual(scheduled.userInfo, [:])
+    }
+
+    @MainActor
     func testSigningOutRemovesTheRemindersTheBadgeAndTheSleepAlarms() async {
         let (notifications, service, center) = Self.make(authorized: true)
-        center.pending = ["reminder.e1", "other.kept"]
+        center.pending = [Self.held("reminder.e1"), Self.held("other.kept")]
 
         await notifications.signedOut()
 
         XCTAssertEqual(center.removed, [["reminder.e1"]])
         XCTAssertEqual(center.badges, [0])
         XCTAssertEqual(service.alarmRuns, [.removal])
+    }
+
+    // MARK: - Reconciling
+    @MainActor
+    func testRequestsWhileAReconcileRunsMakeItRunOnceMore() async {
+        let (notifications, service, _) = Self.make(authorized: true)
+
+        let first = notifications.reconcile()
+        let second = notifications.reconcile()
+        let third = notifications.reconcile()
+        _ = await first.value
+
+        XCTAssertEqual([first, second], [second, third])
+        XCTAssertEqual(service.reminderReads, 2)
+        XCTAssertEqual(service.alarmRuns, [.sync, .sync])
+        _ = await notifications.reconcile().value
+        XCTAssertEqual(service.reminderReads, 3, "a request after the run ended starts a new one")
+    }
+
+    @MainActor
+    func testABurstOfDataChangesReconcilesOnceAfterTheLastOne() async throws {
+        let (notifications, service, _) = Self.make(authorized: true, changeDelay: .milliseconds(100))
+        notifications.watchForChanges()
+
+        for _ in 0..<3 { service.announceChange() }
+        try await eventually { service.reminderReads == 1 }
+        try await Task.sleep(for: .milliseconds(300))
+
+        XCTAssertEqual(service.reminderReads, 1)
+        XCTAssertEqual(service.alarmRuns, [.sync])
+    }
+
+    @MainActor
+    func testAChangeOfTheDevicesTimeZoneReconcilesAtOnce() async throws {
+        let (notifications, service, _) = Self.make(authorized: true, changeDelay: .seconds(60))
+        notifications.watchForChanges()
+
+        NotificationCenter.default.post(name: .NSSystemTimeZoneDidChange, object: nil)
+
+        try await eventually { service.reminderReads == 1 }
+        XCTAssertEqual(service.reminderReads, 1)
+    }
+
+    @MainActor
+    func testAWaitForTheReconcileEndsAtItsLimitAndTheReconcileGoesOn() async throws {
+        let (notifications, service, _) = Self.make(authorized: true)
+        service.holdsReminders = true
+
+        await notifications.reconcile(within: .milliseconds(50))
+
+        XCTAssertTrue(service.alarmRuns.isEmpty, "the reconcile has not finished")
+        service.releaseReminders()
+        try await eventually { service.alarmRuns == [.sync] }
+        XCTAssertEqual(service.alarmRuns, [.sync])
     }
 
     // MARK: - Taps
@@ -156,7 +257,8 @@ extension AppNotificationsTests {
     static func make(
         authorized: Bool,
         grants: Bool = false,
-        environment: PushEnvironment = .sandbox
+        environment: PushEnvironment = .sandbox,
+        changeDelay: Duration = .seconds(2)
     ) -> (AppNotifications, ServiceSpy, CenterSpy) {
         let service = ServiceSpy()
         let center = CenterSpy(authorized: authorized, grants: grants)
@@ -166,12 +268,18 @@ extension AppNotificationsTests {
             center: center,
             environment: environment,
             deviceServices: SharedDeviceNotifications(sessionStore: .memory).deviceServices,
+            changeDelay: changeDelay,
             now: { Self.now }
         )
         return (notifications, service, center)
     }
 
     static let now = Date(timeIntervalSince1970: 1_763_714_700)
+
+    /// A notification the device holds that no plan of these tests matches.
+    static func held(_ identifier: String) -> LocalNotification {
+        LocalNotification(identifier: identifier, title: "held", body: "held", userInfo: [:], date: now)
+    }
 
     static func reminder(_ id: String, _ kind: DeviceReminderKind, in seconds: TimeInterval) -> DeviceReminder {
         DeviceReminder(
@@ -182,115 +290,5 @@ extension AppNotificationsTests {
             fireAt: now.addingTimeInterval(seconds),
             startsAt: now.addingTimeInterval(seconds + 900)
         )
-    }
-}
-
-struct Registration: Equatable {
-
-    let token: Data
-    let environment: PushEnvironment
-}
-
-@MainActor
-final class ServiceSpy: DeviceNotificationService, SleepAlarmService {
-
-    // MARK: - Properties
-    var reminders: [DeviceReminder]? = []
-    var badge: Int?
-    var alarmResult: SleepAlarmSyncResult? = .synced
-    private(set) var alarmRuns: [AlarmRun] = []
-    private(set) var registrations: [Registration] = []
-    private(set) var reminderReads = 0
-
-    // MARK: - Protocol conformance
-    func register(deviceToken: Data, environment: PushEnvironment) async -> Bool {
-        registrations.append(Registration(token: deviceToken, environment: environment))
-        return true
-    }
-
-    func reminders(from date: Date) async -> [DeviceReminder]? {
-        reminderReads += 1
-        return reminders
-    }
-
-    func badge() async -> Int? { badge }
-
-    func target(of payload: [String: String]) -> NotificationTarget? {
-        if let event = payload["event_id"] { return .event(id: event) }
-        if let task = payload["task_id"] { return .task(id: task) }
-        return nil
-    }
-
-    func userInfo(of reminder: DeviceReminder) -> [String: String] {
-        switch reminder.kind {
-        case .event: ["event_id": reminder.itemId]
-        case .task: ["task_id": reminder.itemId]
-        }
-    }
-
-    func resync(of payload: [String: String]) -> DeviceResync? {
-        switch payload["kind"] {
-        case "remindersResync": .reminders
-        case "sleepResync": .sleepAlarms
-        default: nil
-        }
-    }
-
-    func syncSleepAlarms() async -> SleepAlarmSyncResult? {
-        alarmRuns.append(.sync)
-        return alarmResult
-    }
-
-    func removeSleepAlarms() async -> SleepAlarmSyncResult? {
-        alarmRuns.append(.removal)
-        return alarmResult
-    }
-}
-
-enum AlarmRun: Equatable {
-
-    case sync
-    case removal
-}
-
-final class CenterSpy: LocalNotificationCenter, @unchecked Sendable {
-
-    // MARK: - Properties
-    // Unchecked: each test awaits every call before the next one and before it reads, so no two calls overlap.
-    private var authorized: Bool
-    private let grants: Bool
-    var pending: [String] = []
-    private(set) var authorizationRequests = 0
-    private(set) var removed: [[String]] = []
-    private(set) var scheduled: [LocalNotification] = []
-    private(set) var badges: [Int] = []
-
-    // MARK: - Init
-    init(authorized: Bool, grants: Bool) {
-        self.authorized = authorized
-        self.grants = grants
-    }
-
-    // MARK: - Protocol conformance
-    func isAuthorized() async -> Bool { authorized }
-
-    func requestAuthorization() async -> Bool {
-        authorizationRequests += 1
-        authorized = authorized || grants
-        return authorized
-    }
-
-    func pendingIdentifiers() async -> [String] { pending }
-
-    func removePending(_ identifiers: [String]) {
-        removed.append(identifiers)
-    }
-
-    func schedule(_ notification: LocalNotification) async {
-        scheduled.append(notification)
-    }
-
-    func setBadge(_ count: Int) async {
-        badges.append(count)
     }
 }
