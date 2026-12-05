@@ -32,6 +32,14 @@ describe("computeNextOccurrenceDateFromRule, the days of a series that is not st
     expect(computeNextOccurrenceDateFromRule(STANDUP, instant, "America/New_York")).toBe("2026-10-16");
   });
 
+  it("gives a Standup ending on Wednesday 21 Oct no day after it: the next day before the end, else the last one", () => {
+    const ended = { ...STANDUP, recurrenceEnd: "2026-10-21" };
+
+    expect(computeNextOccurrenceDateFromRule(ended, noon("2026-10-20"), PRAGUE)).toBe("2026-10-20");
+    expect(computeNextOccurrenceDateFromRule(ended, noon("2026-10-22"), PRAGUE)).toBe("2026-10-21");
+    expect(computeNextOccurrenceDateFromRule(ended, noon("2026-11-30"), PRAGUE)).toBe("2026-10-21");
+  });
+
   it("gives a series that has not started yet its first occurrence", () => {
     expect(computeNextOccurrenceDateFromRule(STANDUP, noon("2026-10-01"), PRAGUE)).toBe("2026-10-12");
   });

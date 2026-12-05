@@ -2,10 +2,10 @@
 // linked date, nothing for a cancelled one.
 import { DateTime } from "luxon";
 import type { PoolClient } from "pg";
-import { occurrenceDatesInRange } from "../tasks/nextDueDate.js";
 import { copiedEndDate } from "./duplicateCalendarItem.js";
 import { formatOccurrenceId } from "./eventOccurrenceId.js";
 import {
+  eventSeriesDatesInRange,
   readEventSeries,
   readSyncedEventSeries,
   type EventSeriesDefinition,
@@ -175,9 +175,8 @@ function fixedOccurrences(
   range: EventOccurrenceRange,
 ): PlannedOccurrence[] {
   const margin = zone !== null && zone !== range.timezone ? 1 : 0;
-  const dates = occurrenceDatesInRange(
-    definition.rule,
-    definition.startDate,
+  const dates = eventSeriesDatesInRange(
+    definition,
     shiftDays(range.from, -(lengthInDays(local) + margin)),
     shiftDays(range.to, margin),
   );

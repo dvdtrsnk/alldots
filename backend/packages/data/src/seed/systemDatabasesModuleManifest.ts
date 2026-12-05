@@ -76,6 +76,10 @@ export {
 } from "../calendar/eventParticipantsRouteHandlers.js";
 export { createDuplicateCalendarItemRouteHandler } from "../calendar/duplicateCalendarItemRouteHandler.js";
 export { createMaterializeEventOccurrenceRouteHandler } from "../calendar/eventOccurrenceRouteHandlers.js";
+export {
+  createEndEventSeriesRouteHandler,
+  createSplitEventSeriesRouteHandler,
+} from "../calendar/eventSeriesRouteHandlers.js";
 export { createEnsureEventPageRouteHandler } from "../calendar/eventPageRouteHandler.js";
 export { createRemindersFeedRouteHandler } from "../calendar/remindersFeedRouteHandler.js";
 
@@ -621,6 +625,23 @@ export const manifest: ModuleManifest = {
       handlerExport: "createMaterializeEventOccurrenceRouteHandler",
       // The existence check, the copy of the series Event and its edges commit together under the occurrence's
       // advisory lock.
+      justification: "transactional-semantics",
+    },
+    {
+      name: "endEventSeries",
+      method: "POST",
+      path: "/api/events/series/:seriesId/end",
+      handlerExport: "createEndEventSeriesRouteHandler",
+      // The series' end and the trash of its later occurrence items commit together under the series' row lock.
+      justification: "transactional-semantics",
+    },
+    {
+      name: "splitEventSeries",
+      method: "POST",
+      path: "/api/events/series/:seriesId/split",
+      handlerExport: "createSplitEventSeriesRouteHandler",
+      // The new series with its edges, its re-pointed occurrence items and the old series' end commit together
+      // under the old series' row lock; the occurrence identity is system-owned.
       justification: "transactional-semantics",
     },
     {

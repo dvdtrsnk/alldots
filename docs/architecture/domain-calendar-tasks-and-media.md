@@ -127,11 +127,20 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
 - The rule is the user-owned `json` property `recurrence` of Events, validated by `calendar/eventRecurrenceHook.ts`
   against `fixedRecurrenceRuleSchema` (`weekdays`, `monthDates`, `nthWeekday`; `yearDates`, floating rules and
   `null` are refused). The Event's `date` is the series start. Day matching is shared with
-  `tasks/nextDueDate.ts` (`eventRecurrenceOccursOn`).
+  `tasks/nextDueDate.ts` (`eventSeriesOccursOn`).
 - An Event series has no row of its own: `seriesId` is the id of the Event carrying the rule. An occurrence item is
   never a series.
+- A series with `recurrence` may carry `recurrenceEnd`, a user-owned `date` property: the inclusive last day of the
+  series. The recurrence hook refuses it unless it is a calendar day on a row with `recurrence`, no `seriesId` and no
+  raw `recurrenceRule`, not before the series' `date`; it judges the written row on writes naming `recurrenceEnd`,
+  `recurrence` or `date`, except the calendar sync's. `null` removes the end. Every reader of a fixed rule stops at it
+  (`eventSeriesDatesInRange` and `eventSeriesOccursOn`, `calendar/eventSeries.ts`): the timeline expansion,
+  materialization and proposal targets (a later day is `400` like a day the rule skips) and `nextOccurrenceDate`. It is
+  user-owned like the rule it ends, so a user may also set it through the generic item routes. It is not sent to an
+  account calendar's provider.
 - `seriesId` and `occurrenceDate` are system-owned (owner process `calendar`); only
-  `calendar/materializeEventOccurrence.ts` writes them. Materialization copies the series' fields (not invitations)
+  `calendar/materializeEventOccurrence.ts` and the series split (`calendar/eventSeriesFuture.ts`) write them.
+  Materialization copies the series' fields (not invitations)
   under `pg_advisory_xact_lock('eventOccurrence:<tenant>:<seriesId>:<date>')` and the series row `FOR UPDATE`, and
   creates at most one item per occurrence. `POST /api/events/series/:seriesId/occurrences/:date` is idempotent (201
   then 200).
@@ -141,7 +150,24 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   or the series' length, every such live occurrence item whose value was the series' old one takes the new one, in
   the series write's transaction and as its writer; a field the occurrence changed itself keeps its value, and its day
   never moves. An update or trash of an occurrence item locks its series' row first (an update and a delete pre-lock
-  hook), the order the follow takes.
+  hook), the order the follow takes; the hook reads the item again once it holds that lock and also locks the series
+  it then names, since a split may have moved it.
+- "This and all future events" of a local series with `recurrence` (not an occurrence item, not a raw-rule series, not
+  in an account calendar: `409 conflict`; an unknown or foreign id `404`) is two routes, each one transaction through
+  the choke point that locks the series row before any of its occurrence items. The series' first day is its first
+  rule day on or after its `date`.
+  - `POST /api/events/series/:seriesId/end` `{ from }` (`200 { ended: true }`): a `from` on or before the first day
+    trashes the series row as a delete of it does; otherwise the series' `recurrenceEnd` becomes the day before `from`
+    (an earlier end stays) and its live occurrence items with `occurrenceDate >= from` are trashed. A repeated call,
+    also for a series already trashed, changes nothing and answers the same.
+  - `POST /api/events/series/:seriesId/split` `{ from, to? }`: a `from` on or before the first day with `to` absent or
+    equal answers `200` with the series row, which the client then edits. Otherwise it answers `201` with a new series
+    starting on `to` (`from` when absent): the series' user fields (as materialization copies them, `endDate` keeping
+    the length) and edges without invitations, the rule moved by `to - from` days (each weekday by that many days
+    modulo 7, month dates clamped to 1..31) and `recurrenceEnd` moved alike. The live occurrence items with
+    `occurrenceDate >= from` move to it, their `occurrenceDate`, `date` and `endDate` by as many days, and the old
+    series ends the day before `from`, or is trashed when the new one replaces all of it. The `nextOccurrenceDate` of the
+    new series and of a kept old one is recomputed. A `from` after the series' `recurrenceEnd` is `400` on `from`.
 - A synced series may carry a raw `recurrenceRule` (RRULE text) and its `exceptionDates` instead of `recurrence`.
   It is expanded by `expandRecurringSeries` (`calendar/recurrenceExpansion.ts`, shared with subscribed events) in
   the series' zone, without the starts `exceptionDates` names; a rule outside the supported subset, or a zone that
@@ -162,8 +188,9 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
 - `nextOccurrenceDate` is a locked system property of Events, computed by `computeNextOccurrenceDate`
   (`calendar/nextOccurrenceDate.ts`, 366-day lookahead through the timeline expansion).
 - Three writers, all through the choke point: the pre-write transform `calendar/nextOccurrenceDateTransform.ts` (create
-  and updates naming `date`, `endDate`, `recurrence`); `calendar/nextOccurrenceSeriesHooks.ts` (an occurrence moved,
-  trashed or restored recomputes its series, series row locked first); the daily heartbeat
+  and updates naming `date`, `endDate`, `recurrence`, `recurrenceEnd`); `refreshSeriesNextOccurrenceDate`
+  (`calendar/nextOccurrenceSeriesHooks.ts`: an occurrence moved, trashed or restored recomputes its series, and so does
+  a series split for the new series and a kept old one, series row locked first); the daily heartbeat
   `calendar.refreshNextOccurrence` (`calendar/nextOccurrenceRefreshAction.ts`, batches of 200, stale values only).
 
 ### Calendar timeline

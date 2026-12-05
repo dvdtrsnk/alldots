@@ -90,11 +90,19 @@ export const seriesOccurrenceFollowItemUpdateHook: ItemUpdateHook = async ({
   }
 };
 
-/** The series of an occurrence item, read without a lock: an occurrence's series never changes. */
+/**
+ * The series of an occurrence item, read without a lock. Only a series split changes it, holding the old series' row
+ * until it commits, so the item is read again once that row is locked and a new series it names is locked too.
+ */
 async function lockSeriesOf(client: PoolClient, databaseId: string, itemId: string): Promise<void> {
-  const item = await itemsStore.getItemById(client, databaseId, itemId);
-  const seriesId = item?.properties[EVENT_SERIES_ID_PROPERTY_KEY];
-  if (typeof seriesId === "string") await itemsStore.lockItemById(client, databaseId, seriesId);
+  let locked: string | null = null;
+  for (;;) {
+    const item = await itemsStore.getItemById(client, databaseId, itemId);
+    const seriesId = item?.properties[EVENT_SERIES_ID_PROPERTY_KEY];
+    if (typeof seriesId !== "string" || seriesId === locked) return;
+    await itemsStore.lockItemById(client, databaseId, seriesId);
+    locked = seriesId;
+  }
 }
 
 /** Lock order: a series' row before its occurrence item's, as a series change that its occurrences follow takes them. */

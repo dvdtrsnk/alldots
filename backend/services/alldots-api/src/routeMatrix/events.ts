@@ -51,6 +51,22 @@ export const EVENTS_ROUTES: RouteMatrixEntry[] = [
     tenancy: "tenant",
   },
   {
+    name: "event series end",
+    method: "POST",
+    path: `/api/events/series/${EXAMPLE_ID}/end`,
+    surface: "api",
+    public: false,
+    tenancy: "tenant",
+  },
+  {
+    name: "event series split",
+    method: "POST",
+    path: `/api/events/series/${EXAMPLE_ID}/split`,
+    surface: "api",
+    public: false,
+    tenancy: "tenant",
+  },
+  {
     name: "event page ensure",
     method: "POST",
     path: `/api/events/pages/${EXAMPLE_ID}@2026-10-14`,

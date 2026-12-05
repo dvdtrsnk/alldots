@@ -5,8 +5,7 @@ import * as itemsStore from "../chokePoint/itemsStore.js";
 import { ValidationError } from "../errors.js";
 import { EVENTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { parseOccurrenceId } from "./eventOccurrenceId.js";
-import { eventRecurrenceOccursOn } from "./eventRecurrenceRule.js";
-import { readEventSeries } from "./eventSeries.js";
+import { eventSeriesOccursOn, readEventSeries } from "./eventSeries.js";
 
 /**
  * `null` when `target` is no occurrence id, so the caller treats it as any other target; otherwise a
@@ -25,7 +24,7 @@ export async function assertValidOccurrenceTarget(
   if (!definition) {
     throw new ValidationError(`Proposal envelope target '${target}' names no recurring Event`, { field: "target" });
   }
-  if (!eventRecurrenceOccursOn(definition.rule, definition.startDate, occurrence.occurrenceDate)) {
+  if (!eventSeriesOccursOn(definition, occurrence.occurrenceDate)) {
     throw new ValidationError(`Proposal envelope target '${target}' is not an occurrence of its series`, {
       field: "target",
     });
