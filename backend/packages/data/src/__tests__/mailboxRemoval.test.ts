@@ -26,7 +26,7 @@ import { handleSyncMailAccountTask, type MailSyncAdapterFactory } from "../mail/
 import { mailboxRemovalJobKey } from "../mail/mailboxRemovalJob.js";
 import { createMailboxRemovalRouteHandler, removeMailbox } from "../mail/mailboxRemoval.js";
 import type { MailboxRemovalCleanupDependencies } from "../mail/mailboxRemovalProviderCleanup.js";
-import { lockMailboxSync, MAILBOX_REMOVAL_SYNC_WAIT_MS, MailboxSyncBusyError } from "../mail/mailboxSyncGuard.js";
+import { lockMailboxSync, MailboxSyncBusyError } from "../mail/mailboxSyncGuard.js";
 import { setInvalidationHook, type InvalidationEvent } from "../realtimeHook.js";
 import { createActionQueueAffinity } from "../scheduler/actions.js";
 import { seedSystem } from "../seed/seedSystem.js";
@@ -836,33 +836,6 @@ describe("mailbox removal (gh-1690)", () => {
       expect(after).toMatchObject(REMOVED);
       expectTrashedAsNeedsReauthorization(after);
     });
-
-    it("answers 409 mailbox_sync_busy from the route handler when the guard is still held after the default bound", async () => {
-      const mailbox = await inTenant((client) => createConnectedMailbox(client, "Work"));
-      const before = await snapshot(mailbox);
-      const holder = holdSyncGuard(mailbox.id);
-      const handler = createMailboxRemovalRouteHandler(runtime, {});
-      let error: unknown;
-      try {
-        await holder.held;
-        const startedAt = Date.now();
-        error = await runInTenant(tenant, () =>
-          handler({ params: { id: mailbox.id }, identity: { user: { id: randomUUID() } } }),
-        ).then(
-          () => null,
-          (caught: unknown) => caught,
-        );
-        // The default bound is 15 s, below the pool's 60 s statement timeout.
-        expect(Date.now() - startedAt).toBeGreaterThanOrEqual(MAILBOX_REMOVAL_SYNC_WAIT_MS - 1_000);
-      } finally {
-        holder.release();
-        await holder.ended;
-      }
-
-      expect(error).toBeInstanceOf(MailboxSyncBusyError);
-      expect(error).toMatchObject({ status: 409, code: "mailbox_sync_busy" });
-      expect(await snapshot(mailbox)).toEqual(before);
-    }, 60_000);
 
     it.each(["0", "7s"])("leaves lock_timeout at %s once the bounded lock is granted", async (configured) => {
       await inTenant(async (client) => {

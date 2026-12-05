@@ -385,6 +385,11 @@ describe("refreshAndPersistAccessToken", () => {
   });
 
   it("releases the actual credential lock to a waiter after the refresh deadline", async () => {
+    // The production 15-second refresh deadline, run as 1.5 s: long enough to observe the waiter blocked behind it.
+    const realSetTimeout = globalThis.setTimeout;
+    const timeouts = vi
+      .spyOn(globalThis, "setTimeout")
+      .mockImplementation((callback: () => void, ms?: number) => realSetTimeout(callback, ms === 15_000 ? 1_500 : ms));
     const itemId = await seed("before-timeout");
     const operationPool = new Pool({
       connectionString: process.env.TEST_DATABASE_URL,
@@ -462,6 +467,7 @@ describe("refreshAndPersistAccessToken", () => {
         await new Promise((resolve) => setTimeout(resolve, 20));
       }
       expect(blocked).toBe(true);
+      expect(timeouts).toHaveBeenCalledWith(expect.any(Function), 15_000);
       const firstResult = await first;
       expect(firstResult.ok).toBe(false);
       expect(aborted).toBe(true);
