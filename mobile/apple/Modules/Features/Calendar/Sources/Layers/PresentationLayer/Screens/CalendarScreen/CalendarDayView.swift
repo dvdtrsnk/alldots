@@ -255,6 +255,7 @@ extension CalendarDayView {
             CalendarAllDayRow(
                 items: allDayItems(shownDay),
                 selectedItemId: state.selectedItemId,
+                highlightedItemId: highlightedItemId,
                 drag: state.drag,
                 handlers: handlers(day: shownDay)
             )
