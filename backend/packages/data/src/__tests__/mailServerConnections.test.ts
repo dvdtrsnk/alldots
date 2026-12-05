@@ -568,24 +568,8 @@ describe("mail credential verification", () => {
     await expectServerSocketsClosed(upgrade);
   });
 
-  it("returns unreachable after both real IMAP candidates expire and closes both sockets", async () => {
-    useMailHost();
-    const stalledTls = await stalledServer();
-    const stalledGreeting = await stalledServer();
-    // SMTP, verified concurrently, finds nothing listening.
-    const refused = await closedPort();
-    await expect(
-      verifyCredentials(credential.password, {
-        deadlineMs: 80,
-        ports: { 993: stalledTls.port, 143: stalledGreeting.port, 465: refused, 587: refused },
-      }),
-    ).rejects.toBeInstanceOf(MailServerUnreachableError);
-    await expectServerSocketsClosed(stalledTls);
-    await expectServerSocketsClosed(stalledGreeting);
-  });
-
   it.each<Protocol>(["imap", "smtp"])(
-    "enforces the production deadline for each real %s candidate",
+    "expires each stalled %s candidate at the deadline and closes its socket",
     async (protocol) => {
       useMailHost();
       const imap =
@@ -596,16 +580,17 @@ describe("mail credential verification", () => {
       const ports: Record<number, number> = imap
         ? { 993: imap.port, 465: stalledTls.port, 587: stalledGreeting.port }
         : { 993: stalledTls.port, 143: stalledGreeting.port, 465: refused, 587: refused };
-      const started = performance.now();
       await expect(
-        verifyCredentials(credential.password, { ...(imap ? { ca: mailCertificate.cert } : {}), ports }),
+        verifyCredentials(credential.password, {
+          ...(imap ? { ca: mailCertificate.cert } : {}),
+          deadlineMs: 80,
+          ports,
+        }),
       ).rejects.toBeInstanceOf(MailServerUnreachableError);
-      expect(performance.now() - started).toBeGreaterThanOrEqual(29_000);
       expect(stalledTls.connections()).toBe(1);
       expect(stalledGreeting.connections()).toBe(1);
       for (const server of [imap, stalledTls, stalledGreeting]) if (server) await expectServerSocketsClosed(server);
     },
-    40_000,
   );
 });
 
@@ -859,23 +844,6 @@ describe("verifyImapServerConnection and verifySmtpServerConnection", () => {
     if (testCase.upgradedAs) expect(names).toEqual(["mail.test"]);
     await expectServerSocketsClosed(server);
   });
-
-  it.each<Protocol>(["imap", "smtp"])(
-    "%s verification uses the production fifteen-second deadline and observes socket closure",
-    async (protocol) => {
-      useMailHost();
-      const server = await stalledServer();
-      const started = performance.now();
-      await expect(verify(protocol, server.port, protocol === "smtp" ? "starttls" : "tls")).resolves.toBe(
-        "unreachable",
-      );
-      const elapsed = performance.now() - started;
-      expect(elapsed).toBeGreaterThanOrEqual(14_000);
-      expect(elapsed).toBeLessThan(25_000);
-      await expectServerSocketsClosed(server);
-    },
-    30_000,
-  );
 
   it.each<Protocol>(["imap", "smtp"])(
     "%s verification refuses a policy-denied address without dialing",

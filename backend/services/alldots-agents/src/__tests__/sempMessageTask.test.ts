@@ -1167,7 +1167,15 @@ describe("queued Semp messages", () => {
     ).toMatchObject({
       status: "error",
     });
-    expect((await jobRows(`sempMessage:${first.assistantMessageId}`)).rows).toEqual([]);
+    // The worker removes the job only after the task has committed the error.
+    expect(
+      (
+        await poll(
+          () => jobRows(`sempMessage:${first.assistantMessageId}`),
+          (job) => !job.rowCount,
+        )
+      ).rows,
+    ).toEqual([]);
     const second = await send("continue", { threadId: first.threadId });
     expect(
       await poll(

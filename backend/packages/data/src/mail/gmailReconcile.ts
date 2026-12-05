@@ -169,6 +169,8 @@ export interface ReconcileGmailAccountParams {
   /** This mailbox's registered addresses, used as deliveredToAddress's alias fallback. Defaults to `[]`. */
   mailboxAliases?: string[];
   pass: MailSyncPass;
+  /** Messages one pass ingests; defaults to `GMAIL_FULL_MESSAGES_PER_PASS` and `GMAIL_INDEX_MESSAGES_PER_PASS`. */
+  passBudget?: GmailPassBudget;
 }
 
 /** A message ready to be written: its arrival decided, its content fetched and its attachments spooled. */
@@ -203,7 +205,7 @@ type GmailStep =
     };
 
 /** What is left of a pass's budget: full messages, and index or known ones. */
-interface GmailPassBudget {
+export interface GmailPassBudget {
   full: number;
   index: number;
 }
@@ -636,7 +638,10 @@ export async function reconcileGmailAccount(
       spool,
     };
     // Shared by the live step and the listing, so history the pass applies leaves less of the listing to it.
-    const budget: GmailPassBudget = { full: GMAIL_FULL_MESSAGES_PER_PASS, index: GMAIL_INDEX_MESSAGES_PER_PASS };
+    const budget: GmailPassBudget = {
+      full: params.passBudget?.full ?? GMAIL_FULL_MESSAGES_PER_PASS,
+      index: params.passBudget?.index ?? GMAIL_INDEX_MESSAGES_PER_PASS,
+    };
     let step: GmailStep;
     const { historyId } = cursor;
     if (historyId !== null) {

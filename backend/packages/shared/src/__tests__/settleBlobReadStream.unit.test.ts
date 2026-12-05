@@ -104,7 +104,7 @@ describe("settleBlobReadStream", () => {
     try {
       let caught: unknown;
       try {
-        const settlement = settleBlobReadStream(stream, {}, { error: primary });
+        const settlement = settleBlobReadStream(stream, { deadline: performance.now() + 50 }, { error: primary });
         stream.emit("error", cleanup);
         await settlement;
       } catch (error) {
@@ -124,5 +124,5 @@ describe("settleBlobReadStream", () => {
       }
     }
     expect(stream.listenerCount("error")).toBe(0);
-  }, 15_000);
+  });
 });

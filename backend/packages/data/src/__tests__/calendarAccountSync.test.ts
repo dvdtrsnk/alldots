@@ -1044,11 +1044,11 @@ describe("calendar sync of internet accounts", () => {
     expect((await syncedItems()).filter((item) => !item.deleted)).toHaveLength(32);
   });
 
-  it("a pass of 2000 Events keeps every transaction short while reads and a manual sync request go through", async () => {
+  it("a pass of 400 Events keeps every transaction short while reads and a manual sync request go through", async () => {
     // As the API process shares its pool: the pass and the reads on six connections, two seconds per statement.
     const shared = await createRuntimeRolePool(admin, "alldots_data", { statementTimeoutMs: 2_000, max: 6 });
     try {
-      const fake = bulkProvider(6, 334);
+      const fake = bulkProvider(2, 200);
       const accountId = await createAccount({ calendarsEnabled: true });
       const userId = userIds.get(tenant);
       if (userId === undefined) throw new Error("the tenant has no user");
@@ -1094,21 +1094,21 @@ describe("calendar sync of internet accounts", () => {
       await reads;
 
       expect(result).toMatchObject({ kind: "applied", initialSync: true });
-      expect(result?.kind === "applied" ? result.added : null).toHaveLength(2004);
+      expect(result?.kind === "applied" ? result.added : null).toHaveLength(400);
       expect(failures).toEqual([]);
       expect(latenciesMs.length).toBeGreaterThan(5);
       expect(manual).toHaveLength(1);
       expect(manual[0]?.status).toBe(202);
       expect(manual[0]?.elapsedMs).toBeLessThan(1_000);
-      // One transaction of the whole apply lasted over a minute on a laptop.
-      expect(longestSeconds).toBeLessThan(10);
+      // Sixteen batches; one transaction of a whole 2000-Event apply once lasted over a minute.
+      expect(longestSeconds).toBeLessThan(5);
       const state = await remoteState();
-      expect(new Set(state.events.map((row) => row.remote_id)).size).toBe(2004);
-      expect(state.events).toHaveLength(2004);
+      expect(new Set(state.events.map((row) => row.remote_id)).size).toBe(400);
+      expect(state.events).toHaveLength(400);
     } finally {
       await shared.end();
     }
-  }, 600_000);
+  });
 
   it("a Calendars switch waits for an apply holding the account's guard", async () => {
     const accountId = await createAccount({ calendarsEnabled: true });

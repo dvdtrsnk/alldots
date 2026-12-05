@@ -1,6 +1,9 @@
+import { readFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
+import { relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { configDefaults, defineConfig } from "vitest/config";
+import { BaseSequencer, type TestSpecification } from "vitest/node";
 
 /**
  * Integration tier: runs against one real ephemeral Postgres provisioned by `globalSetup`
@@ -21,6 +24,65 @@ function integrationWorkers(): number {
   }
   return Math.max(1, Math.min(6, Math.floor(availableParallelism() / 2)));
 }
+/**
+ * Measured milliseconds per integration file, keyed by its path under `backend/`. Rewrite it from a JSON report with
+ * `node scripts/update-integration-durations.mjs <report.json>` when files are added or their run time shifts.
+ */
+const durationsFile = fileURLToPath(
+  new URL("./packages/data/src/testSupport/integrationFileDurations.json", import.meta.url),
+);
+
+function readDurations(): Map<string, number> {
+  const parsed: unknown = JSON.parse(readFileSync(durationsFile, "utf8"));
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    throw new Error(`${durationsFile} is not an object of file durations`);
+  }
+  const durations = new Map<string, number>();
+  for (const [file, value] of Object.entries(parsed)) {
+    if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+      throw new Error(`${durationsFile}: ${file} has no duration in milliseconds`);
+    }
+    durations.set(file, value);
+  }
+  return durations;
+}
+
+/**
+ * Splits the files across `--shard` runners by measured duration instead of by count, and runs the longest files
+ * first, so no shard or worker is left with a tail of slow files. A file missing from the list counts as a median one.
+ */
+class DurationShardSequencer extends BaseSequencer {
+  private durationOf(): (spec: TestSpecification) => number {
+    const durations = readDurations();
+    const sorted = [...durations.values()].sort((a, b) => a - b);
+    const fallback = sorted[Math.floor(sorted.length / 2)] ?? 1;
+    const root = this.ctx.config.root;
+    return (spec) => durations.get(relative(root, spec.moduleId)) ?? fallback;
+  }
+
+  override async shard(files: TestSpecification[]): Promise<TestSpecification[]> {
+    const { index, count } = this.ctx.config.shard ?? { index: 1, count: 1 };
+    const durationOf = this.durationOf();
+    const root = this.ctx.config.root;
+    const ordered = [...files].sort(
+      (a, b) => durationOf(b) - durationOf(a) || relative(root, a.moduleId).localeCompare(relative(root, b.moduleId)),
+    );
+    const loads: number[] = Array.from({ length: count }, () => 0);
+    const shards: TestSpecification[][] = Array.from({ length: count }, () => []);
+    for (const spec of ordered) {
+      const lightest = loads.indexOf(Math.min(...loads));
+      loads[lightest] += durationOf(spec);
+      shards[lightest].push(spec);
+    }
+    return shards[index - 1] ?? [];
+  }
+
+  override async sort(files: TestSpecification[]): Promise<TestSpecification[]> {
+    const durationOf = this.durationOf();
+    return [...files].sort((a, b) => durationOf(b) - durationOf(a));
+  }
+}
+
 export default defineConfig({
   resolve: {
     alias: [
@@ -100,5 +162,6 @@ export default defineConfig({
     hookTimeout: 60_000,
     fileParallelism: true,
     maxWorkers: integrationWorkers(),
+    sequence: { sequencer: DurationShardSequencer },
   },
 });
