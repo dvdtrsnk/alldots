@@ -27,6 +27,7 @@ export {
 export {
   createTaskRecurrenceClearRouteHandler,
   createTaskRecurrenceSetRouteHandler,
+  createTaskRecurrenceSkipRouteHandler,
 } from "../tasks/taskRecurrenceRoutes.js";
 export { createTaskSeriesPatchRouteHandler } from "../tasks/taskSeriesRoutes.js";
 export { createTaskOccurrenceMaterializeRouteHandler } from "../tasks/taskOccurrenceRoutes.js";
@@ -423,6 +424,14 @@ export const manifest: ModuleManifest = {
       path: "/api/tasks/:id/recurrence",
       handlerExport: "createTaskRecurrenceClearRouteHandler",
       // Deactivating the series and clearing the task's series properties commit together.
+      justification: "transactional-semantics",
+    },
+    {
+      name: "skipTaskRecurrence",
+      method: "POST",
+      path: "/api/tasks/:id/recurrence/skip",
+      handlerExport: "createTaskRecurrenceSkipRouteHandler",
+      // The next date is computed from the series row read under the task and series locks the move commits with.
       justification: "transactional-semantics",
     },
     {

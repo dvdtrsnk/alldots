@@ -109,6 +109,7 @@ extension SharedTasksScreenModel {
             movedFrom: row.movedFrom,
             projectTitle: row.projectTitle,
             repeats: TaskRepeat(row.repeat),
+            repeatRule: row.repeatRule.map(RepeatRule.init),
             overdue: row.overdue,
             missed: row.missed,
             skipped: row.skipped

@@ -8,10 +8,12 @@ import { ConflictError, NotFoundError, ValidationError } from "../errors.js";
 import { TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import type { ItemRow } from "../types.js";
 import { occurrenceDatesInRange } from "./nextDueDate.js";
+import { projectTaskOccurrences } from "./projectTaskOccurrences.js";
 import { isCalendarDate } from "./taskRecurrenceOwner.js";
 import {
   getTaskRecurrenceBySeriesId,
   hasSeriesOccurrence,
+  updateTaskRecurrenceTemplate,
   type TaskRecurrenceTemplate,
 } from "./taskRecurrenceStore.js";
 import type { RouteParams, RouteBody, RouteUser } from "../customRoute.js";
@@ -23,7 +25,7 @@ const OCCURRENCE_FIELDS: ReadonlySet<string> = new Set(["status", "completedOn",
 const OCCURRENCE_STATUSES: readonly unknown[] = ["notDone", "done", "wontDo"];
 
 /** The `owner: 'system'` properties a materialized occurrence is created with. */
-const SERIES_PROPERTY_KEYS = ["seriesId", "occurrenceDate"] as const;
+const SERIES_PROPERTY_KEYS = ["seriesId", "occurrenceDate", "recurrence"] as const;
 
 /** Lower-cased: occurrences store `seriesId` as PostgreSQL prints it, and the queries compare it as text. */
 function seriesIdOf(ctx: RouteParams & RouteBody & RouteUser): string {
@@ -85,11 +87,14 @@ function templateProperties(template: TaskRecurrenceTemplate): Record<string, un
  * already standing for it. Never writes the template or another occurrence.
  *
  * Locks the existing item, then `task_recurrence` `FOR UPDATE` (items before `task_recurrence`). Unknown,
- * turned-off and foreign series are not found alike; a date the rule does not give is 400 on `occurrenceDate`.
+ * turned-off and foreign series are not found alike; a date the projection does not show for the series (off the
+ * rule, skipped, passed by a moved occurrence) is 400 on `occurrenceDate`.
  *
  * A missing item is created as the Tasks module from the template with `notDone`. The body is then applied as
  * the caller's Tasks write, so `done`/`wontDo` on the current occurrence advances the series via the update hook.
- * Body schedule fields change this item only; `occurrenceDate` stays.
+ * Body schedule fields change this item only; `occurrenceDate` stays. A time written on the series' current occurrence
+ * would otherwise reach the template through the update hook, so the template read under the series lock is written
+ * back after the write.
  *
  * 201 when created here, 200 when already stored, 409 when another request stored it concurrently.
  */
@@ -108,18 +113,42 @@ export function createTaskOccurrenceMaterializeRouteHandler(pool: Pool) {
       if (series.anchorDate === null || series.template === null) {
         throw new Error(`Series ${seriesId} has no anchor date or template`);
       }
-      if (occurrenceDatesInRange(series.rule, series.anchorDate, occurrenceDate, occurrenceDate).length === 0) {
-        throw new ValidationError("The series has no occurrence on that date", { field: "occurrenceDate" });
+      // A stored occurrence of a fixed series stands on a date of the rule; a floating one is dated from completions,
+      // off the anchor's steps, so it stands as stored. A missing one must be a date the projection shows: a
+      // skipped date, one a moved occurrence passed, or a floating date off the current occurrence's steps is not
+      // one, so it cannot be stored either. One stored while this request waited for the series row is a conflict.
+      // The advance, the nightly close and this route all store occurrences under the series row lock, so none can
+      // store one in between; a series edit re-reads open occurrences under the same lock.
+      if (stored) {
+        if (
+          series.mode === "fixed" &&
+          occurrenceDatesInRange(series.rule, series.anchorDate, occurrenceDate, occurrenceDate).length === 0
+        ) {
+          throw new ValidationError("The series has no occurrence on that date", { field: "occurrenceDate" });
+        }
+      } else {
+        if (await hasSeriesOccurrence(client, tasks.id, seriesId, occurrenceDate)) {
+          throw new ConflictError("The occurrence was stored while this request waited", { seriesId, occurrenceDate });
+        }
+        const projected = await projectTaskOccurrences(client, {
+          from: occurrenceDate,
+          to: occurrenceDate,
+          today: occurrenceDate,
+        });
+        if (!projected.some((entry) => entry.seriesId === seriesId && entry.virtual)) {
+          throw new ValidationError("The series has no occurrence on that date", { field: "occurrenceDate" });
+        }
       }
 
       let occurrence = stored;
       if (!occurrence) {
-        // The advance, the nightly close and this route all store occurrences under the series row lock, so none can
-        // store this one in between. A series edit re-reads open occurrences under the same lock, so one that waited is
-        // refused with 409 instead of leaving this item out.
-        if (await hasSeriesOccurrence(client, tasks.id, seriesId, occurrenceDate)) {
-          throw new ConflictError("The occurrence was stored while this request waited", { seriesId, occurrenceDate });
-        }
+        // Like an advanced occurrence, it carries the series' rule as its current occurrence shows it, so a client
+        // reads it as repeating (and does not offer to start a new series on it).
+        const current = await client.query<{ recurrence: unknown }>(
+          "SELECT properties->'recurrence' AS recurrence FROM items WHERE database_id = $1 AND id = $2",
+          [tasks.id, series.itemId],
+        );
+        const recurrence = current.rows[0]?.recurrence ?? { preset: null, mode: series.mode, rule: series.rule };
         occurrence = await createItemWithClient(
           client,
           {
@@ -130,6 +159,7 @@ export function createTaskOccurrenceMaterializeRouteHandler(pool: Pool) {
               date: occurrenceDate,
               seriesId,
               occurrenceDate,
+              recurrence,
             },
           },
           { allowedSystemKeys: SERIES_PROPERTY_KEYS, systemOwnerProcess: TASKS_MODULE_ID, actingUserId: userId },
@@ -142,6 +172,9 @@ export function createTaskOccurrenceMaterializeRouteHandler(pool: Pool) {
         { databaseId: tasks.id, itemId: occurrence.id, propertiesPatch },
         { writer: { writerKind: "user" }, actingUserId: userId, humanWriterUserId: userId },
       );
+      if (Object.hasOwn(propertiesPatch, "timeFrom") || Object.hasOwn(propertiesPatch, "timeTo")) {
+        await updateTaskRecurrenceTemplate(client, seriesId, series.template);
+      }
       return { status, item };
     });
   };

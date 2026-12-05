@@ -4,6 +4,7 @@ import cz.alldots.app.core.EntityRef
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.ItemKind
 import cz.alldots.app.core.ProjectRef
+import cz.alldots.app.core.RepeatRule
 import cz.alldots.app.core.TaskRepeat
 import cz.alldots.app.core.ValueLink
 
@@ -42,6 +43,10 @@ data class ItemDetailsState(
     val allDay: Boolean = false,
     val lengthMinutes: Int? = null,
     val repeat: TaskRepeat = TaskRepeat.NONE,
+    /** The rule of a repeating task, for its label and the custom editor; `null` when it does not repeat. */
+    val repeatRule: RepeatRule? = null,
+    /** An open occurrence of a repeating task, which can move to its next day. */
+    val canSkipOccurrence: Boolean = false,
     val project: ProjectRef? = null,
     val people: List<EntityRef> = emptyList(),
     val files: List<EntityRef> = emptyList(),

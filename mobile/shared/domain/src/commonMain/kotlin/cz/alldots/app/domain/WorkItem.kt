@@ -4,6 +4,7 @@ import cz.alldots.app.core.EntityRef
 import cz.alldots.app.core.ItemKind
 import cz.alldots.app.core.LinkedValue
 import cz.alldots.app.core.ProjectRef
+import cz.alldots.app.core.RepeatRule
 import cz.alldots.app.core.TaskRepeat
 import cz.alldots.app.core.TaskStatus
 import cz.alldots.app.core.ValueLink
@@ -32,6 +33,8 @@ data class WorkItem(
     val effectiveDate: String? = null,
     val flagged: Boolean = false,
     val repeat: TaskRepeat = TaskRepeat.NONE,
+    /** The rule of a repeating task, `null` when it does not repeat or the server sent a rule the app cannot read. */
+    val repeatRule: RepeatRule? = null,
     val place: String = "",
     val project: ProjectRef? = null,
     val people: List<EntityRef> = emptyList(),
@@ -41,7 +44,17 @@ data class WorkItem(
     val projectLink: ValueLink? = null,
     val peopleLink: ValueLink? = null,
     val trail: TaskTrail? = null,
-)
+) {
+    /** An occurrence the calendar projects but the server has not stored, named `series@YYYY-MM-DD`. */
+    val isUnstoredOccurrence: Boolean get() = '@' in id
+
+    /**
+     * Whether this task can skip to its series' next day: an open, stored occurrence of a repeating task. The server
+     * skips only a stored occurrence, and one the calendar projects is not stored until it is changed.
+     */
+    val canSkipOccurrence: Boolean
+        get() = kind == ItemKind.TASK && repeatRule != null && status == TaskStatus.NOT_DONE && !isUnstoredOccurrence
+}
 
 /** One thing that happened to a task, as the server notes it in the trail (`kind` as stored). */
 data class TrailLogEntry(
@@ -76,7 +89,11 @@ sealed interface ItemChange {
     data class Place(val text: String) : ItemChange
     data class Flagged(val flagged: Boolean) : ItemChange
     data class Reschedule(val schedule: Schedule) : ItemChange
-    data class Repeat(val repeat: TaskRepeat) : ItemChange
+    /** A preset, or [TaskRepeat.CUSTOM] with the [rule] the person composed. */
+    data class Repeat(val repeat: TaskRepeat, val rule: RepeatRule? = null) : ItemChange
+
+    /** Moves a repeating task to its next day and keeps no record of this one, unlike [WontDo]. */
+    data object SkipOccurrence : ItemChange
 
     /** `null` is no project. */
     data class Project(val projectId: String?) : ItemChange

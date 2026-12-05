@@ -64,6 +64,8 @@ extension SharedItemDetailsScreenModel {
             allDay: state.allDay,
             lengthMinutes: state.lengthMinutes.map { Int(truncating: $0) },
             repeats: TaskRepeat(state.repeat),
+            repeatRule: state.repeatRule.map(RepeatRule.init),
+            canSkipOccurrence: state.canSkipOccurrence,
             project: state.project.map(ProjectRef.init),
             people: state.people.map(EntityRef.init),
             files: state.files.map(EntityRef.init),
@@ -87,6 +89,8 @@ extension SharedItemDetailsScreenModel {
         case .loadChoices: SharedSDK.ItemDetailsActionLoadChoices.shared
         case .toggleDone: SharedSDK.ItemDetailsActionToggleDone.shared
         case .skip: SharedSDK.ItemDetailsActionSkip.shared
+        case .skipOccurrence: SharedSDK.ItemDetailsActionSkipOccurrence.shared
+        case .setRepeatRule(let rule): SharedSDK.ItemDetailsActionSetRepeatRule(rule: rule.shared)
         case .delete: SharedSDK.ItemDetailsActionDelete.shared
         case .answerAttendance(let reply, let onlyOccurrence):
             SharedSDK.ItemDetailsActionAnswerAttendance(reply: reply.shared, onlyOccurrence: onlyOccurrence)

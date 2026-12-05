@@ -4,6 +4,7 @@ import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.ItemKind
 import cz.alldots.app.core.LinkedValue
 import cz.alldots.app.core.TaskRepeat
+import cz.alldots.app.core.TaskStatus
 import cz.alldots.app.domain.CalendarDay
 import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.ItemRepository
@@ -26,16 +27,48 @@ internal class HttpItemRepository(
 ) : ItemRepository {
     /**
      * An occurrence of a series not stored yet (`series@YYYY-MM-DD`, as the calendar names it) reads as its series
-     * moved to the occurrence's day, under the occurrence's id: it has no row of its own until it is changed.
+     * moved to the occurrence's day, under the occurrence's id: it has no row of its own until it is changed. An
+     * event series is an item itself; a task series is not, so it reads as one of its stored occurrences, the open
+     * one when there is one, reopened.
      */
     override suspend fun load(kind: ItemKind, id: String): RepositoryResult<WorkItem> {
         val derived = kind == ItemKind.EVENT
         val occurrence = SeriesOccurrence.parse(id)
-            ?: return items.get(id, WorkKeys.detailRelations(kind), links = true, derived = derived)
-                .map { it.toWorkItem(kind) }
-        return items.get(occurrence.seriesId, WorkKeys.detailRelations(kind), links = true, derived = derived)
-            .map { occurrence.of(it.toWorkItem(kind)) }
+        return when {
+            occurrence == null ->
+                items.get(id, WorkKeys.detailRelations(kind), links = true, derived = derived)
+                    .map { it.toWorkItem(kind) }
+            kind == ItemKind.TASK ->
+                taskSeriesRow(occurrence.seriesId)
+                    .then { row -> items.get(row, WorkKeys.detailRelations(kind), links = true) }
+                    .map { occurrence.of(it.toWorkItem(kind)).copy(status = TaskStatus.NOT_DONE) }
+            else ->
+                items.get(occurrence.seriesId, WorkKeys.detailRelations(kind), links = true, derived = derived)
+                    .map { occurrence.of(it.toWorkItem(kind)) }
+        }
     }
+
+    /**
+     * A stored occurrence of the task series [seriesId] to read its unstored ones from: one that carries the series'
+     * rule before one that does not, then its earliest open one (the series' current occurrence comes before any later
+     * one stored in the calendar), else its latest; not found without one. Read from its latest-dated rows, where a
+     * long series keeps its open occurrences.
+     */
+    private suspend fun taskSeriesRow(seriesId: String): RepositoryResult<String> =
+        items.databaseId(WorkKeys.TASKS).then { database ->
+            val query = ItemQuery(
+                filter = Filter.equals(WorkKeys.SERIES_ID, seriesId),
+                sort = listOf(WorkKeys.DATE to "desc"),
+                limit = SERIES_ROWS,
+            )
+            items.query(database, query)
+        }.then { page ->
+            val ruled = page.items.filter { it.properties[WorkKeys.RECURRENCE] is JsonObject }.ifEmpty { page.items }
+            val open = ruled.filter { it.properties.text(WorkKeys.STATUS) == "notDone" }
+                .minByOrNull { it.properties.text(WorkKeys.DATE).orEmpty() }
+            val row = open ?: ruled.maxByOrNull { it.properties.text(WorkKeys.DATE).orEmpty() }
+            row?.let { RepositoryResult.Content(it.id) } ?: RepositoryResult.Failure(FailureKind.NOT_FOUND)
+        }
 
     /** A change to an occurrence not stored yet stores it first, and is made to the stored row. */
     override suspend fun update(item: WorkItem, change: ItemChange): RepositoryResult<WorkItem> =
@@ -63,7 +96,9 @@ internal class HttpItemRepository(
         is ItemChange.Flagged,
         is ItemChange.Reschedule,
         -> writes.patch(item.id, change.properties(item.kind), item.version).map { }
-        is ItemChange.Repeat -> setRepeat(item, change.repeat)
+        is ItemChange.Repeat -> setRepeat(item, change)
+        ItemChange.SkipOccurrence ->
+            items.send(HttpMethod.Post, "/api/tasks/${item.id}/recurrence/skip").ignoreBody()
         is ItemChange.Project,
         is ItemChange.AddPerson,
         is ItemChange.RemovePerson,
@@ -83,11 +118,14 @@ internal class HttpItemRepository(
         else -> RepositoryResult.Failure(FailureKind.REJECTED)
     }
 
-    private suspend fun setRepeat(item: WorkItem, repeat: TaskRepeat): RepositoryResult<Unit> {
+    private suspend fun setRepeat(item: WorkItem, change: ItemChange.Repeat): RepositoryResult<Unit> {
         val path = "/api/tasks/${item.id}/recurrence"
-        val preset = repeat.presetName()
+        val preset = change.repeat.presetName()
+        val rule = change.rule
         return when {
-            repeat == TaskRepeat.NONE -> items.send(HttpMethod.Delete, path).ignoreBody()
+            change.repeat == TaskRepeat.NONE -> items.send(HttpMethod.Delete, path).ignoreBody()
+            change.repeat == TaskRepeat.CUSTOM && rule != null ->
+                items.send(HttpMethod.Put, path, body = rule.toRecurrenceBody()).ignoreBody()
             preset == null -> RepositoryResult.Failure(FailureKind.REJECTED)
             else -> items.send(HttpMethod.Put, path, body = buildJsonObject { put("preset", preset) }).ignoreBody()
         }
@@ -116,6 +154,9 @@ private fun Schedule.properties(kind: ItemKind): Map<String, JsonElement> = buil
     put(WorkKeys.TIME_TO, timeTo.toJson())
     if (kind == ItemKind.EVENT) put(WorkKeys.END_DATE, endDate.toJson())
 }
+
+/** How many stored occurrences of a task series are looked at to find the one an unstored occurrence reads as. */
+private const val SERIES_ROWS = 50
 
 /** An occurrence of a series that is not a stored row yet, named `series@YYYY-MM-DD` as the calendar names it. */
 private data class SeriesOccurrence(val seriesId: String, val day: CalendarDay) {

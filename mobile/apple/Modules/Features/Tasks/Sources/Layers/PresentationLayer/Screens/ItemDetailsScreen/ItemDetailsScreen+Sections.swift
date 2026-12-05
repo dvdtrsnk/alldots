@@ -27,6 +27,8 @@ extension ItemDetailsScreen {
                     Text("details.date", bundle: .module)
                 }
                 .labelsHidden()
+                // A repeating task keeps its day; its repeat is turned off first, under Repeat.
+                .disabled(state.repeats != .never)
             }
         } label: {
             rowLabel("details.date", symbol: "calendar", tint: .red)
@@ -61,10 +63,24 @@ extension ItemDetailsScreen {
         if state.date != nil {
             NavigationLink(value: ItemDetailsPage.repeats) {
                 LabeledContent {
-                    Text(WorkFormatting.repeatTitle(state.repeats))
+                    Text(RepeatRuleFormatting.title(state.repeats, rule: state.repeatRule))
+                        .multilineTextAlignment(.trailing)
                 } label: {
                     rowLabel("details.repeat", symbol: "repeat", tint: .gray)
                 }
+            }
+            .accessibilityIdentifier(TasksIdentifiers.detailsRepeat)
+            // A done or skipped occurrence is history: its series is changed from the open one.
+            .disabled((state.done || state.skipped) && state.repeats != .never)
+            if state.canSkipOccurrence {
+                Button {
+                    skipping = true
+                    viewModel.send(.skipOccurrence)
+                } label: {
+                    rowLabel("details.skipOccurrence", symbol: "forward.end", tint: .orange)
+                }
+                .listRowButton()
+                .accessibilityIdentifier(TasksIdentifiers.detailsSkipOccurrence)
             }
         }
     }

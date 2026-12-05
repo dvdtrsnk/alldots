@@ -6,8 +6,40 @@ enum class ItemKind { TASK, EVENT }
 /** The state of a task. [MISSED] is set by the server when a repeating task was not done on its day. */
 enum class TaskStatus { NOT_DONE, DONE, WONT_DO, MISSED }
 
-/** How a task repeats; [CUSTOM] is a rule the app shows but does not edit. */
-enum class TaskRepeat { NONE, DAILY, WEEKDAYS, WEEKLY, MONTHLY, CUSTOM }
+/** How a task repeats: one of the server's presets, or [CUSTOM], a rule the person composed (see [RepeatRule]). */
+enum class TaskRepeat { NONE, DAILY, WEEKDAYS, WEEKLY, MONTHLY, YEARLY, CUSTOM }
+
+/** The period a [RepeatRule] counts in; [DATES] is a list of specific days instead. */
+enum class RepeatFrequency { DAILY, WEEKLY, MONTHLY, YEARLY, DATES }
+
+/** Which days of the month a monthly [RepeatRule] falls on. */
+enum class MonthPattern { DAYS, WEEKDAY, WORKDAY }
+
+/**
+ * A repeating task's rule as the person composes it. [afterCompletion] counts the next day from the day the task
+ * was done instead of from its own day. Every [interval]-th period repeats. Weekdays are ISO numbers, 1 (Monday) to
+ * 7 (Sunday); a month day of -1 and an [ordinal] of -1 are the last one. [monthDays] are the days of a monthly rule
+ * with [MonthPattern.DAYS]; [ordinal] and [weekday] the "second Tuesday" of a monthly [MonthPattern.WEEKDAY] or a
+ * yearly rule (with [month]); [ordinal] 1 or -1 the first or last workday of a [MonthPattern.WORKDAY] rule. A yearly
+ * rule without an [ordinal] falls on [month] and [day]. [dates] are `yyyy-MM-dd`. A series ends on [until] or after
+ * [count] occurrences, or never when both are `null`.
+ */
+data class RepeatRule(
+    val frequency: RepeatFrequency,
+    val interval: Int = 1,
+    val afterCompletion: Boolean = false,
+    val weekdays: List<Int> = emptyList(),
+    val monthPattern: MonthPattern = MonthPattern.DAYS,
+    val monthDays: List<Int> = emptyList(),
+    val ordinal: Int? = null,
+    val weekday: Int? = null,
+    val month: Int? = null,
+    val day: Int? = null,
+    val dates: List<String> = emptyList(),
+    val skipWeekends: Boolean = false,
+    val until: String? = null,
+    val count: Int? = null,
+)
 
 /** How a value of an item is tied to its source: followed, followed once and since changed, or always computed. */
 enum class LinkState { INHERITED, BROKEN, DERIVED }

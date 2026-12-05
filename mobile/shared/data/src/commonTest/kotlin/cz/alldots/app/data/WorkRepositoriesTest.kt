@@ -7,6 +7,8 @@ import cz.alldots.app.core.ItemKind
 import cz.alldots.app.core.LinkState
 import cz.alldots.app.core.LinkedValue
 import cz.alldots.app.core.ProjectRef
+import cz.alldots.app.core.RepeatFrequency
+import cz.alldots.app.core.RepeatRule
 import cz.alldots.app.core.StoredSession
 import cz.alldots.app.core.TaskRepeat
 import cz.alldots.app.core.TaskStatus
@@ -307,6 +309,38 @@ class WorkRepositoriesTest {
         val props = Json.parseToJsonElement(bodies.first()).jsonObject.getValue("properties").jsonObject
         assertEquals("2026-10-18", props.getValue("endDate").jsonPrimitive.content)
         assertEquals(FailureKind.REJECTED, assertIs<RepositoryResult.Failure>(refused).kind)
+    }
+
+    @Test
+    fun aComposedRuleIsSentAsModeAndRuleAndASkipMovesTheOccurrence() = runTest {
+        val data = work { standard(it) }
+        val task = loaded(data)
+        requests.clear()
+        bodies.clear()
+
+        val rule = RepeatRule(RepeatFrequency.DAILY, interval = 4)
+        data.details.update(task, ItemChange.Repeat(TaskRepeat.CUSTOM, rule))
+        data.details.update(task, ItemChange.SkipOccurrence)
+
+        val writes = requests.filter { it.method.value != "GET" }.map { "${it.method.value} ${it.url.encodedPath}" }
+        assertEquals(
+            listOf("PUT /api/tasks/$TASK_ID/recurrence", "POST /api/tasks/$TASK_ID/recurrence/skip"),
+            writes,
+        )
+        val put = requests.indexOfFirst { it.method.value == "PUT" }
+        assertEquals(rule.toRecurrenceBody(), Json.parseToJsonElement(bodies[put]).jsonObject)
+    }
+
+    @Test
+    fun aStoredRuleIsReadWithItsPresetAndAYearlyPresetIsKnown() = runTest {
+        val yearly = """{"id":"t","databaseId":"d","properties":{"name":"A","recurrence":
+            {"preset":"yearly","mode":"fixed","rule":{"kind":"yearDates","month":12,"day":5}}}}"""
+        val data = work { json(yearly) }
+
+        val item = loaded(data)
+
+        assertEquals(TaskRepeat.YEARLY, item.repeat)
+        assertEquals(RepeatRule(RepeatFrequency.YEARLY, month = 12, day = 5), item.repeatRule)
     }
 
     @Test

@@ -29,6 +29,8 @@ struct ItemDetailsScreen<Principal: View>: View {
     @State private var titleDraft: String?
     @State private var placeDraft: String?
     @State private var confirmingDelete = false
+    /// Set by the skip button until the occurrence moves or a notice is dismissed, so a refused skip is explained.
+    @State var skipping = false
     @State private var showingHistory = false
     @State var showingInvitees = false
     /// The invitees the picker confirmed, asked for once it closed.
@@ -96,12 +98,16 @@ struct ItemDetailsScreen<Principal: View>: View {
             Text("tasks.notice.title", bundle: .module),
             isPresented: noticeShown,
             actions: {
-                Button(role: .cancel) { viewModel.send(.dismissNotice) } label: {
+                Button(role: .cancel) {
+                    skipping = false
+                    viewModel.send(.dismissNotice)
+                } label: {
                     Text("tasks.notice.ok", bundle: .module)
                 }
             },
-            message: { Text(FailureKind.message(for: viewModel.state.notice)) }
+            message: { Text(noticeMessage) }
         )
+        .onChange(of: viewModel.state.date) { skipping = false }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(TasksIdentifiers.detailsScreen)
         .task { await viewModel.observe() }
@@ -288,13 +294,25 @@ extension ItemDetailsScreen {
 // MARK: - Private
 private extension ItemDetailsScreen {
 
+    /// The server refuses a skip on a series' last date, which this screen cannot always tell from the rule alone.
+    var noticeMessage: String {
+        if skipping, viewModel.state.notice == .rejected {
+            return String(localized: "details.skipOccurrence.refused", bundle: .module)
+        }
+        return FailureKind.message(for: viewModel.state.notice)
+    }
+
     var noticeShown: Binding<Bool> {
         Binding(get: { viewModel.state.notice != nil }, set: { if !$0 { viewModel.send(.dismissNotice) } })
     }
 
     var deleteImpact: String {
         if isEvent { return String(localized: "details.delete.impactEvent", bundle: .module) }
-        let base = String(localized: "details.delete.impactTask", bundle: .module)
+        var base = String(localized: "details.delete.impactTask", bundle: .module)
+        // Deleting any occurrence of a repeating task trashes the whole series, done occurrences included.
+        if state.repeats != .never {
+            base = String(localized: "details.delete.impactSeries", bundle: .module) + " " + base
+        }
         switch state.files.count {
         case 0:
             return base
@@ -343,6 +361,8 @@ private extension ItemDetailsScreen {
         case .project: ProjectPickerPage(state: state, send: viewModel.send, pick: { path.removeLast() })
         case .people: PeoplePickerPage(state: state, send: viewModel.send)
         case .repeats: RepeatPickerPage(state: state, send: viewModel.send, pick: { path.removeLast() })
+        case .customRepeat:
+            RepeatRuleEditorPage(state: state, send: viewModel.send, done: { path.removeLast(min(2, path.count)) })
         case .invited:
             InvitedPage(attendance: state.attendance, opensPeople: viewModel.opensPeople, send: viewModel.send)
         }

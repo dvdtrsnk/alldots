@@ -42,7 +42,10 @@ enum WorkFormatting {
         locale: Locale = .current
     ) -> String {
         guard let date = date(day, calendar: calendar) else { return day }
-        let long = date.formatted(.dateTime.weekday(.wide).day().month(.defaultDigits).locale(locale))
+        // A day in another year than today names its year, so a preview reaching into next year reads unambiguously.
+        let otherYear = day.prefix(4) != today.prefix(4)
+        let style = Date.FormatStyle.dateTime.weekday(.wide).day().month(.defaultDigits).locale(locale)
+        let long = date.formatted(otherYear ? style.year() : style)
         if let word = relativeWord(day, today: today, calendar: calendar) {
             return String(format: String(localized: "day.relativeLong", bundle: .module), locale: locale, word, long)
         }
@@ -91,7 +94,13 @@ enum WorkFormatting {
             parts.append(contentsOf: whenParts(of: row, in: group, today: today, calendar: calendar, locale: locale))
         }
         if let project = row.projectTitle { parts.append(project) }
-        if row.repeats != .never { parts.append("↻ " + repeatTitle(row.repeats).lowercased(with: locale)) }
+        if row.repeats != .never {
+            let title = RepeatRuleFormatting.title(
+                row.repeats, rule: row.repeatRule, calendar: calendar, locale: locale
+            )
+            // Only the first letter: the rest may hold weekday or month names, which English capitalizes.
+            parts.append("↻ " + title.prefix(1).lowercased(with: locale) + title.dropFirst())
+        }
         return parts.joined(separator: " · ")
     }
 
@@ -128,6 +137,7 @@ enum WorkFormatting {
         case .weekdays: String(localized: "repeat.weekdays", bundle: .module)
         case .weekly: String(localized: "repeat.weekly", bundle: .module)
         case .monthly: String(localized: "repeat.monthly", bundle: .module)
+        case .yearly: String(localized: "repeat.yearly", bundle: .module)
         case .custom: String(localized: "repeat.custom", bundle: .module)
         }
     }

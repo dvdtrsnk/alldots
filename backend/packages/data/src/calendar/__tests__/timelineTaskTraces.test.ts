@@ -435,7 +435,7 @@ describe("calendar timeline: carry-over and traces (issue gh-1884)", () => {
     const w = world(await seededTenant());
     const taskId = await w.carriedTask("Stretch");
     // No write path gives a one-off carried task a series; the stored values are those of a recurring occurrence.
-    await w.storeRaw(taskId, { seriesId: randomUUID(), occurrenceDate: "2026-10-15" });
+    await w.storeRaw(taskId, { seriesId: randomUUID(), occurrenceDate: "2026-10-15", date: "2026-10-15" });
 
     const days = (await w.entries("2026-10-13", "2026-10-16")).filter(isTrace).map((entry) => entry.day);
 

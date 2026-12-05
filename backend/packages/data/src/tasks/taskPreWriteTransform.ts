@@ -213,8 +213,14 @@ async function applyTaskRules(context: ItemPreWriteTransformContext): Promise<Re
     const series = await getTaskRecurrenceBySeriesId(client, old.seriesId, true);
     if (series) {
       const occurrenceDate = old.occurrenceDate;
-      const next = firstOccurrenceAfter(series.rule, occurrenceDate, occurrenceDate, occurrenceDate);
-      if (next <= today) output = { ...output, status: "missed" };
+      const next = firstOccurrenceAfter(
+        series.rule,
+        occurrenceDate,
+        occurrenceDate,
+        occurrenceDate,
+        series.anchorDate ?? occurrenceDate,
+      );
+      if (next !== null && next <= today) output = { ...output, status: "missed" };
     }
   }
   return withTrail(context, output, { leavingClosed, today });
