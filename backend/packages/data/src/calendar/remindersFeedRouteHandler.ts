@@ -68,10 +68,6 @@ function text(value: unknown): string | null {
   return typeof value === "string" ? value : null;
 }
 
-function minutes(value: unknown): number | null {
-  return typeof value === "number" && Number.isFinite(value) ? value : null;
-}
-
 function utcIso(instant: DateTime): string {
   const iso = instant.toUTC().toISO();
   if (iso === null) throw new ValidationError("Invalid reminder instant", { field: "instant" });
@@ -228,15 +224,15 @@ function toReminder(
           kind: "event",
           date: item.date,
           timeFrom: item.timeFrom,
-          alertMinutes: minutes(properties.alertMinutes),
-          travelMinutes: minutes(properties.travelMinutes),
+          alertMinutes: item.alertMinutes,
+          travelMinutes: item.travelMinutes,
         }
       : {
           ...state,
           kind: "task",
           date: item.date,
           timeFrom: item.timeFrom,
-          notifications: properties.notifications === true,
+          notifications: item.notifications,
           status: text(properties.status),
         };
   const fireAt = computeReminderFireAt(input, clock.zone);

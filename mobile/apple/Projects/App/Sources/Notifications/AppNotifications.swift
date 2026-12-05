@@ -299,6 +299,8 @@ private extension AppNotifications {
         await center.pending().filter { $0.identifier.hasPrefix(Self.reminderPrefix) }
     }
 
+    /// Its date is whole seconds, as the system's calendar trigger holds it, so a reminder the device already holds
+    /// compares equal to the one planned and is not scheduled again.
     func notification(for reminder: DeviceReminder) -> LocalNotification {
         let sameDay = Calendar.current.isDate(reminder.startsAt, inSameDayAs: reminder.fireAt)
         let time = reminder.startsAt.formatted(date: sameDay ? .omitted : .abbreviated, time: .shortened)
@@ -312,7 +314,7 @@ private extension AppNotifications {
             title: title,
             body: String(format: String(localized: key), locale: .current, time),
             userInfo: service.userInfo(of: reminder),
-            date: reminder.fireAt
+            date: Date(timeIntervalSince1970: reminder.fireAt.timeIntervalSince1970.rounded(.down))
         )
     }
 }

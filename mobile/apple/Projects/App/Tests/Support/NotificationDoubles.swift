@@ -134,7 +134,16 @@ final class CenterSpy: LocalNotificationCenter, @unchecked Sendable {
     func schedule(_ notification: LocalNotification) async {
         scheduled.append(notification)
         pending.removeAll { $0.identifier == notification.identifier }
-        pending.append(notification)
+        let triggerDate = Date(timeIntervalSince1970: notification.date.timeIntervalSince1970.rounded(.down))
+        pending.append(
+            LocalNotification(
+                identifier: notification.identifier,
+                title: notification.title,
+                body: notification.body,
+                userInfo: notification.userInfo,
+                date: triggerDate
+            )
+        )
     }
 
     func setBadge(_ count: Int) async {

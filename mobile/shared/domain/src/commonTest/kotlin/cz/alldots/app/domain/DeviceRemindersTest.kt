@@ -295,6 +295,8 @@ class LoadDeviceRemindersTest {
             off to emptyList(),
             sampleSettings().copy(muteSemp = false, prepReminder = false) to emptyList(),
             sampleSettings() to listOf("nights:2026-10-15..2026-10-23"),
+            sampleSettings().copy(prepReminder = false) to listOf("nights:2026-10-15..2026-10-23"),
+            sampleSettings().copy(muteSemp = false) to listOf("nights:2026-10-15..2026-10-23"),
         )
         for ((settings, nights) in cases) {
             val sleep = sleepWith(settings)

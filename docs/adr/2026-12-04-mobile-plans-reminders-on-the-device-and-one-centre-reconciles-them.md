@@ -44,8 +44,10 @@ owner limited the alarms of the centre to the sleep alarms and the wake missions
   screen loads (from the day before today through the days whose events can still remind within the horizon), the
   calendars, the notification preferences and the sleep settings and nights. The timeline carries each item's
   `alertMinutes`, `travelMinutes` and `notifications`, and queued writes project them, so an edit made offline moves
-  its reminder at once. The offline set drops `/api/calendar/reminders` and keeps `/api/notification-preferences`. A
-  read that fails fails the plan, and the device keeps the reminders it holds.
+  its reminder at once. This changes the offline set listed in
+  [[2026-11-23-mobile-answers-from-the-device-at-once-and-reads-again-behind]]: `/api/calendar/reminders` leaves it,
+  since nothing on the device reads that feed any more, and `/api/notification-preferences` joins it. The rest of that
+  record's decision stands as it is. A read that fails fails the plan, and the device keeps the reminders it holds.
 - **Over the windows' offline layer.** `DevicePushSDK(dataDirectory:)` reads through `OfflineLayer.shared` of the
   windows' directory, which the Apple app passes (`OfflineDirectory`). `OfflineLayer.keptMayHaveChanged` emits on a
   write that reached the server or was queued, a sync frame, a connect and every change it tells the windows, and

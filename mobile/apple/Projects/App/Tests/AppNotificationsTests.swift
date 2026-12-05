@@ -138,6 +138,18 @@ final class AppNotificationsTests: XCTestCase {
     }
 
     @MainActor
+    func testAReminderWhoseTimeHasAFractionOfASecondIsNotScheduledAgain() async {
+        let (notifications, service, center) = Self.make(authorized: true)
+        service.reminders = [Self.reminder("fraction", .event, in: 60.25)]
+        _ = await notifications.reconcile().value
+
+        _ = await notifications.reconcile().value
+
+        XCTAssertEqual(center.scheduled.map(\.identifier), ["reminder.fraction"])
+        XCTAssertEqual(center.removed, [])
+    }
+
+    @MainActor
     func testAFailedPlanKeepsTheScheduledRemindersAndOtherPushesReadNothing() async {
         let (notifications, service, center) = Self.make(authorized: true)
         center.pending = [Self.held("reminder.old")]
