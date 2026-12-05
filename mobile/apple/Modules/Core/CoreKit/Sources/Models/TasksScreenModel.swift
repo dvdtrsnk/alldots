@@ -47,6 +47,8 @@ public struct TaskRow: Equatable, Sendable, Identifiable {
     public let movedFrom: String?
     public let projectTitle: String?
     public let repeats: TaskRepeat
+    /// The rule of a repeating task, for its label; `nil` when it does not repeat.
+    public let repeatRule: RepeatRule?
     public let overdue: Bool
     public let missed: Bool
     /// The person decided not to do the task: a cross where a done task has a check.
@@ -63,6 +65,7 @@ public struct TaskRow: Equatable, Sendable, Identifiable {
         movedFrom: String? = nil,
         projectTitle: String? = nil,
         repeats: TaskRepeat = .never,
+        repeatRule: RepeatRule? = nil,
         overdue: Bool = false,
         missed: Bool = false,
         skipped: Bool = false
@@ -77,6 +80,7 @@ public struct TaskRow: Equatable, Sendable, Identifiable {
         self.movedFrom = movedFrom
         self.projectTitle = projectTitle
         self.repeats = repeats
+        self.repeatRule = repeatRule
         self.overdue = overdue
         self.missed = missed
         self.skipped = skipped

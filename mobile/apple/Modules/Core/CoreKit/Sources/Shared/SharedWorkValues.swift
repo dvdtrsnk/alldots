@@ -28,6 +28,7 @@ extension TaskRepeat {
         case .weekdays: self = .weekdays
         case .weekly: self = .weekly
         case .monthly: self = .monthly
+        case .yearly: self = .yearly
         case .custom: self = .custom
         }
     }
@@ -39,7 +40,94 @@ extension TaskRepeat {
         case .weekdays: .weekdays
         case .weekly: .weekly
         case .monthly: .monthly
+        case .yearly: .yearly
         case .custom: .custom
+        }
+    }
+}
+
+// MARK: - Repeat rule
+extension RepeatRule {
+
+    init(_ rule: SharedSDK.RepeatRule) {
+        self.init(
+            frequency: Frequency(rule.frequency),
+            interval: Int(rule.interval),
+            afterCompletion: rule.afterCompletion,
+            weekdays: rule.weekdays.map { Int(truncating: $0) },
+            monthPattern: MonthPattern(rule.monthPattern),
+            monthDays: rule.monthDays.map { Int(truncating: $0) },
+            ordinal: rule.ordinal.map { Int(truncating: $0) },
+            weekday: rule.weekday.map { Int(truncating: $0) },
+            month: rule.month.map { Int(truncating: $0) },
+            day: rule.day.map { Int(truncating: $0) },
+            dates: rule.dates,
+            skipWeekends: rule.skipWeekends,
+            until: rule.until,
+            count: rule.count.map { Int(truncating: $0) }
+        )
+    }
+
+    var shared: SharedSDK.RepeatRule {
+        SharedSDK.RepeatRule(
+            frequency: frequency.shared,
+            interval: Int32(interval),
+            afterCompletion: afterCompletion,
+            weekdays: weekdays.map { KotlinInt(int: Int32($0)) },
+            monthPattern: monthPattern.shared,
+            monthDays: monthDays.map { KotlinInt(int: Int32($0)) },
+            ordinal: ordinal.map { KotlinInt(int: Int32($0)) },
+            weekday: weekday.map { KotlinInt(int: Int32($0)) },
+            month: month.map { KotlinInt(int: Int32($0)) },
+            day: day.map { KotlinInt(int: Int32($0)) },
+            dates: dates,
+            skipWeekends: skipWeekends,
+            until: until,
+            count: count.map { KotlinInt(int: Int32($0)) }
+        )
+    }
+}
+
+// MARK: - Repeat frequency
+extension RepeatRule.Frequency {
+
+    init(_ frequency: SharedSDK.RepeatFrequency) {
+        switch frequency {
+        case .daily: self = .daily
+        case .weekly: self = .weekly
+        case .monthly: self = .monthly
+        case .yearly: self = .yearly
+        case .dates: self = .dates
+        }
+    }
+
+    var shared: SharedSDK.RepeatFrequency {
+        switch self {
+        case .daily: .daily
+        case .weekly: .weekly
+        case .monthly: .monthly
+        case .yearly: .yearly
+        case .dates: .dates
+        }
+    }
+}
+
+// MARK: - Month pattern
+extension RepeatRule.MonthPattern {
+
+    init(_ pattern: SharedSDK.MonthPattern) {
+        switch pattern {
+        case .days: self = .days
+        case .weekday: self = .weekday
+        case .workday: self = .workday
+        }
+    }
+
+    var shared: SharedSDK.MonthPattern {
+        switch self {
+        case .days: .days
+        case .weekday: .weekday
+        case .workday: .workday
         }
     }
 }

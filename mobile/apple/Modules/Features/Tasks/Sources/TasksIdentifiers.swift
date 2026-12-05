@@ -24,6 +24,29 @@ enum TasksIdentifiers {
     static let detailsDate = "taskDetails.date"
     static let detailsProject = "taskDetails.project"
     static let detailsPeople = "taskDetails.people"
+    static let detailsRepeat = "taskDetails.repeat"
+    static let detailsSkipOccurrence = "taskDetails.skipOccurrence"
+
+    static let repeatCustom = "taskDetails.repeat.custom"
+    /// Followed by the preset's case name.
+    static let repeatPresetPrefix = "taskDetails.repeat.preset."
+    static let repeatBasis = "taskDetails.repeat.basis"
+    static let repeatFrequency = "taskDetails.repeat.frequency"
+    static let repeatInterval = "taskDetails.repeat.interval"
+    static let repeatSkipWeekends = "taskDetails.repeat.skipWeekends"
+    static let repeatMonthPattern = "taskDetails.repeat.monthPattern"
+    static let repeatOrdinal = "taskDetails.repeat.ordinal"
+    static let repeatWeekday = "taskDetails.repeat.weekday"
+    static let repeatDates = "taskDetails.repeat.dates"
+    static let repeatEnd = "taskDetails.repeat.end"
+    static let repeatUntil = "taskDetails.repeat.until"
+    static let repeatCount = "taskDetails.repeat.count"
+    static let repeatSummary = "taskDetails.repeat.summary"
+    static let repeatSave = "taskDetails.repeat.save"
+    /// Followed by the ISO weekday, 1 (Monday) to 7.
+    static let repeatWeekdayPrefix = "taskDetails.repeat.weekday."
+    /// Followed by the day of the month, or -1 for its last day.
+    static let repeatMonthDayPrefix = "taskDetails.repeat.monthDay."
 
     static let invitedSection = "taskDetails.invited"
     static let invitedOrganizer = "taskDetails.invited.organizer"

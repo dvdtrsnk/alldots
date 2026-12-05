@@ -9,7 +9,7 @@ public enum ItemKind: Equatable, Hashable, Sendable {
     case event
 }
 
-/// How a task repeats; `custom` is a rule the app shows but does not edit.
+/// How a task repeats: one of the server's presets, or `custom`, a rule the person composed (see `RepeatRule`).
 public enum TaskRepeat: Equatable, Hashable, Sendable, CaseIterable {
 
     case never
@@ -17,6 +17,7 @@ public enum TaskRepeat: Equatable, Hashable, Sendable, CaseIterable {
     case weekdays
     case weekly
     case monthly
+    case yearly
     case custom
 }
 

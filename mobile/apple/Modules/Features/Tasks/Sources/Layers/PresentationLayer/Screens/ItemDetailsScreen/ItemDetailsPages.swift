@@ -8,6 +8,8 @@ enum ItemDetailsPage: Hashable {
     case project
     case people
     case repeats
+    /// The editor of a task's own repeat rule.
+    case customRepeat
     /// Everyone an event's meeting invites.
     case invited
 }
@@ -118,7 +120,7 @@ private extension PeoplePickerPage {
     }
 }
 
-/// How often a task repeats.
+/// How often a task repeats: a preset, or a rule of its own composed in the custom editor.
 struct RepeatPickerPage: View {
 
     // MARK: - Dependencies
@@ -130,25 +132,44 @@ struct RepeatPickerPage: View {
     var body: some View {
         Form {
             Section {
-                Picker(selection: selection) {
-                    ForEach(options, id: \.self) { option in
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(WorkFormatting.repeatTitle(option))
-                            if option == .never {
-                                Text("details.repeat.neverHint", bundle: .module)
-                                    .font(.footnote)
-                                    .foregroundStyle(Theme.Colors.secondaryText)
+                ForEach(presets, id: \.self) { option in
+                    Button {
+                        send(.setRepeat(option))
+                        pick()
+                    } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(presetTitle(option))
+                                    .foregroundStyle(Color.primary)
+                                if option == .never {
+                                    Text("details.repeat.neverHint", bundle: .module)
+                                        .font(.footnote)
+                                        .foregroundStyle(Theme.Colors.secondaryText)
+                                }
+                            }
+                            Spacer()
+                            if state.repeats == option {
+                                Image(systemName: "checkmark").foregroundStyle(Theme.Colors.accent)
                             }
                         }
-                        .tag(option)
                     }
-                } label: {
-                    Text("details.repeat", bundle: .module)
+                    .accessibilityAddTraits(state.repeats == option ? .isSelected : [])
+                    .accessibilityIdentifier(TasksIdentifiers.repeatPresetPrefix + "\(option)")
                 }
-                .pickerStyle(.inline)
-                .labelsHidden()
             } footer: {
                 Text("details.repeat.hint", bundle: .module)
+            }
+            Section {
+                NavigationLink(value: ItemDetailsPage.customRepeat) {
+                    LabeledContent {
+                        if state.repeats == .custom, let rule = state.repeatRule {
+                            Text(RepeatRuleFormatting.title(rule))
+                        }
+                    } label: {
+                        Text("repeat.custom", bundle: .module)
+                    }
+                }
+                .accessibilityIdentifier(TasksIdentifiers.repeatCustom)
             }
         }
         .navigationTitle(Text("details.repeat", bundle: .module))
@@ -159,21 +180,29 @@ struct RepeatPickerPage: View {
 // MARK: - Private
 private extension RepeatPickerPage {
 
-    /// Picking a repeat writes it and returns to the sheet.
-    var selection: Binding<TaskRepeat> {
-        Binding(
-            get: { state.repeats },
-            set: { option in
-                send(.setRepeat(option))
-                pick()
-            }
-        )
-    }
+    var presets: [TaskRepeat] { [.never, .daily, .weekdays, .weekly, .monthly, .yearly] }
 
-    /// A repeat the app does not set (a custom rule) is shown while it is the current one, and is kept until another
-    /// is picked.
-    var options: [TaskRepeat] {
-        [.never, .daily, .weekdays, .weekly, .monthly] + (state.repeats == .custom ? [.custom] : [])
+    /// A preset as it would repeat from the task's day: `Every week (Saturday)`, `Every month (on the 5th)`.
+    func presetTitle(_ option: TaskRepeat) -> String {
+        let title = WorkFormatting.repeatTitle(option)
+        guard let day = state.date, let date = IsoDay.date(from: day) else { return title }
+        let calendar = Calendar.current
+        let detail: String? = switch option {
+        case .weekly:
+            RepeatRuleFormatting.weekdayName(
+                (calendar.component(.weekday, from: date) + 5) % 7 + 1,
+                short: false,
+                calendar: calendar,
+                locale: .current
+            )
+        case .monthly:
+            RepeatRuleFormatting.monthDayName(calendar.component(.day, from: date), locale: .current)
+        case .yearly:
+            date.formatted(.dateTime.day().month(.wide))
+        default:
+            nil
+        }
+        return detail.map { "\(title) (\($0))" } ?? title
     }
 }
 

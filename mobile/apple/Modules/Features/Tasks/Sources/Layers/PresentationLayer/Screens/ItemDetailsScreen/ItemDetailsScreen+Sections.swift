@@ -61,10 +61,20 @@ extension ItemDetailsScreen {
         if state.date != nil {
             NavigationLink(value: ItemDetailsPage.repeats) {
                 LabeledContent {
-                    Text(WorkFormatting.repeatTitle(state.repeats))
+                    Text(RepeatRuleFormatting.title(state.repeats, rule: state.repeatRule))
+                        .multilineTextAlignment(.trailing)
                 } label: {
                     rowLabel("details.repeat", symbol: "repeat", tint: .gray)
                 }
+            }
+            .accessibilityIdentifier(TasksIdentifiers.detailsRepeat)
+            if state.canSkipOccurrence {
+                Button {
+                    viewModel.send(.skipOccurrence)
+                } label: {
+                    rowLabel("details.skipOccurrence", symbol: "forward.end", tint: .orange)
+                }
+                .accessibilityIdentifier(TasksIdentifiers.detailsSkipOccurrence)
             }
         }
     }

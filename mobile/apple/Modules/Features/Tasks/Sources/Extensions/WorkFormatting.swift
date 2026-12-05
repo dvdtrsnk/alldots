@@ -91,7 +91,12 @@ enum WorkFormatting {
             parts.append(contentsOf: whenParts(of: row, in: group, today: today, calendar: calendar, locale: locale))
         }
         if let project = row.projectTitle { parts.append(project) }
-        if row.repeats != .never { parts.append("↻ " + repeatTitle(row.repeats).lowercased(with: locale)) }
+        if row.repeats != .never {
+            let title = RepeatRuleFormatting.title(
+                row.repeats, rule: row.repeatRule, calendar: calendar, locale: locale
+            )
+            parts.append("↻ " + title.lowercased(with: locale))
+        }
         return parts.joined(separator: " · ")
     }
 
@@ -128,6 +133,7 @@ enum WorkFormatting {
         case .weekdays: String(localized: "repeat.weekdays", bundle: .module)
         case .weekly: String(localized: "repeat.weekly", bundle: .module)
         case .monthly: String(localized: "repeat.monthly", bundle: .module)
+        case .yearly: String(localized: "repeat.yearly", bundle: .module)
         case .custom: String(localized: "repeat.custom", bundle: .module)
         }
     }

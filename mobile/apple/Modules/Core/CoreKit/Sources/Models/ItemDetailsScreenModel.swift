@@ -40,6 +40,10 @@ public struct ItemDetailsState: Equatable, Sendable {
     public var allDay: Bool
     public var lengthMinutes: Int?
     public var repeats: TaskRepeat
+    /// The rule of a repeating task, for its label and the custom editor; `nil` when it does not repeat.
+    public var repeatRule: RepeatRule?
+    /// An open occurrence of a repeating task, which can move to its next day.
+    public var canSkipOccurrence: Bool
     public var project: ProjectRef?
     public var people: [EntityRef]
     public var files: [EntityRef]
@@ -75,6 +79,8 @@ public struct ItemDetailsState: Equatable, Sendable {
         allDay: Bool = false,
         lengthMinutes: Int? = nil,
         repeats: TaskRepeat = .never,
+        repeatRule: RepeatRule? = nil,
+        canSkipOccurrence: Bool = false,
         project: ProjectRef? = nil,
         people: [EntityRef] = [],
         files: [EntityRef] = [],
@@ -105,6 +111,8 @@ public struct ItemDetailsState: Equatable, Sendable {
         self.allDay = allDay
         self.lengthMinutes = lengthMinutes
         self.repeats = repeats
+        self.repeatRule = repeatRule
+        self.canSkipOccurrence = canSkipOccurrence
         self.project = project
         self.people = people
         self.files = files
@@ -183,7 +191,12 @@ public enum ItemDetailsAction: Equatable, Sendable {
     case setTimeTo(String)
     /// The all-day switch of an event.
     case setAllDay(Bool)
+    /// A preset; `custom` is set with `setRepeatRule`.
     case setRepeat(TaskRepeat)
+    /// A rule the person composed in the custom repeat editor.
+    case setRepeatRule(RepeatRule)
+    /// Moves a repeating task to its next day without keeping this one, unlike `skip` (won't do).
+    case skipOccurrence
     /// `nil` is no project.
     case selectProject(String?)
     case togglePerson(String)

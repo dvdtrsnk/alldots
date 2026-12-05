@@ -343,6 +343,8 @@ private extension ItemDetailsScreen {
         case .project: ProjectPickerPage(state: state, send: viewModel.send, pick: { path.removeLast() })
         case .people: PeoplePickerPage(state: state, send: viewModel.send)
         case .repeats: RepeatPickerPage(state: state, send: viewModel.send, pick: { path.removeLast() })
+        case .customRepeat:
+            RepeatRuleEditorPage(state: state, send: viewModel.send, done: { path.removeLast(min(2, path.count)) })
         case .invited:
             InvitedPage(attendance: state.attendance, opensPeople: viewModel.opensPeople, send: viewModel.send)
         }
