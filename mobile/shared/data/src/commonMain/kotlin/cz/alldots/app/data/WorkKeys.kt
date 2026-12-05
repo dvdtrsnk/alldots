@@ -13,6 +13,7 @@ internal object WorkKeys {
     const val SERIES_ID = "seriesId"
     const val SYSTEM_ACTIVE = "systemActive"
     const val DATE = "date"
+    const val OCCURRENCE_DATE = "occurrenceDate"
     const val END_DATE = "endDate"
     const val TIME_FROM = "timeFrom"
     const val TIME_TO = "timeTo"

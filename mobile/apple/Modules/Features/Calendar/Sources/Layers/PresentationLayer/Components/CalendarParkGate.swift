@@ -9,6 +9,8 @@ struct CalendarParkGate<Content: View>: View, Equatable {
     let isParked: Bool
     let state: CalendarState
     let todayRequests: Int
+    /// The new event a long press holds, which lives beside the shared state.
+    let newEvent: CalendarNewEvent?
     let content: () -> Content
 
     // MARK: - Body
@@ -19,6 +21,7 @@ struct CalendarParkGate<Content: View>: View, Equatable {
     // MARK: - Equatable
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         guard lhs.isParked == rhs.isParked else { return false }
-        return lhs.isParked || (lhs.state == rhs.state && lhs.todayRequests == rhs.todayRequests)
+        return lhs.isParked || (lhs.state == rhs.state && lhs.todayRequests == rhs.todayRequests
+            && lhs.newEvent == rhs.newEvent)
     }
 }

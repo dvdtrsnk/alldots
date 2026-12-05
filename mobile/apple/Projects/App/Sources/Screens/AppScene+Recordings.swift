@@ -1,3 +1,4 @@
+import DesignSystem
 import RecordingsFeature
 import SwiftUI
 import TasksFeature
@@ -32,8 +33,15 @@ extension AppScene {
     /// The Podrobnosti sheet of a task, or the sheet of an event, which switches between its Podrobnosti and its page.
     /// An event whose sheet knows no stack has no page to open, so it shows only its Podrobnosti.
     @MainActor
-    @ViewBuilder
     static func detailsView(_ target: ItemDetailsTarget, composition: AppComposition) -> some View {
+        // Opened from the calendar, the sheet grows out of the item's block there and shrinks back into it.
+        detailsContent(target, composition: composition)
+            .itemZoomDestination(target.tab == .calendar ? target.id : nil)
+    }
+
+    @MainActor
+    @ViewBuilder
+    private static func detailsContent(_ target: ItemDetailsTarget, composition: AppComposition) -> some View {
         if target.kind == .event, let tab = target.tab {
             EventSheet(target: target, tab: tab, composition: composition)
         } else {

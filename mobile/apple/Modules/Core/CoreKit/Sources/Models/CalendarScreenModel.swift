@@ -54,6 +54,13 @@ public enum CalendarEdge: Equatable, Sendable {
     case end
 }
 
+/// Which occurrences of a repeating event a change is for: the one changed, or it and every later one.
+public enum CalendarChangeScope: Equatable, Sendable {
+
+    case thisEvent
+    case futureEvents
+}
+
 public enum CalendarClipboardMode: Equatable, Sendable {
 
     case cut
@@ -114,6 +121,8 @@ public struct CalendarItem: Equatable, Sendable {
     public let traceNote: String?
     public let timeFrom: Int?
     public let timeTo: Int?
+    /// One occurrence of a repeating event: a change or a removal asks whether it is for the later ones too.
+    public let repeating: Bool
 
     public init(
         id: String,
@@ -141,7 +150,8 @@ public struct CalendarItem: Equatable, Sendable {
         trace: CalendarTraceOutcome? = nil,
         traceNote: String? = nil,
         timeFrom: Int? = nil,
-        timeTo: Int? = nil
+        timeTo: Int? = nil,
+        repeating: Bool = false
     ) {
         self.id = id
         self.kind = kind
@@ -169,6 +179,7 @@ public struct CalendarItem: Equatable, Sendable {
         self.traceNote = traceNote
         self.timeFrom = timeFrom
         self.timeTo = timeTo
+        self.repeating = repeating
     }
 }
 
@@ -278,6 +289,9 @@ public struct CalendarState: Equatable, Sendable {
     public var busy: Bool
     public var problem: Bool
     public var problemFailure: FailureKind?
+    /// The repeating event whose dropped move waits for the person to say which occurrences it is for; its `drag`
+    /// stays shown meanwhile.
+    public var askingScope: String?
 
     public init(
         phase: CalendarPhase,
@@ -296,7 +310,8 @@ public struct CalendarState: Equatable, Sendable {
         clipboard: CalendarClipboard? = nil,
         busy: Bool = false,
         problem: Bool = false,
-        problemFailure: FailureKind? = nil
+        problemFailure: FailureKind? = nil,
+        askingScope: String? = nil
     ) {
         self.phase = phase
         self.zoom = zoom
@@ -315,76 +330,6 @@ public struct CalendarState: Equatable, Sendable {
         self.busy = busy
         self.problem = problem
         self.problemFailure = problemFailure
+        self.askingScope = askingScope
     }
 }
-
-/// Moving around the calendar and loading it.
-public enum CalendarNavigation: Equatable, Sendable {
-
-    case retry
-    /// Reloads the window, for example when the app comes back to the front.
-    case refresh
-    case show(zoom: CalendarZoom, day: String)
-    /// One step of the shown zoom: a day, a month or a year, forward for a positive count.
-    case page(steps: Int)
-    case goToday
-}
-
-/// Taps, selection, dragging and finishing a task: what is done with an item in place. Positions are raw minutes
-/// of the day.
-public enum CalendarGesture: Equatable, Sendable {
-
-    case tap(itemId: String)
-    case tapBackground
-    case select(itemId: String)
-    /// The checkbox of a task: on its own row, or in the event `inEventId` it sits in.
-    case toggleDone(itemId: String, inEventId: String?)
-    /// The quick second tap on the checkbox of a task, on its own row or in the event `inEventId`: it will not be done.
-    case skipTask(itemId: String, inEventId: String?)
-    /// A task dragged out of the events it sits in and dropped on `day`; `rawStart` is where its top is, in minutes.
-    case pullFromEvent(itemId: String, day: String, rawStart: Int, overAllDayRow: Bool)
-    /// A task's row dragged from its events onto the event `eventId`: it sits in that one only.
-    case moveToEvent(itemId: String, eventId: String)
-    case dragMove(itemId: String, day: String, rawStart: Int, overAllDayRow: Bool, overEventId: String?)
-    case dragResize(itemId: String, edge: CalendarEdge, rawMinutes: Int)
-    case endDrag(commit: Bool)
-    /// The night of the evening `night` moved (no `edge`) or stretched at one end, by `deltaMinutes`.
-    case sleepDrag(night: String, edge: CalendarEdge?, deltaMinutes: Int)
-    case endSleepDrag(commit: Bool)
-    case moveToDay(itemId: String, day: String)
-}
-
-/// The clipboard, copies and deletes.
-public enum CalendarEdit: Equatable, Sendable {
-
-    case cut(itemId: String)
-    case copy(itemId: String)
-    case duplicate(itemId: String)
-    case paste(day: String, rawStart: Int, allDay: Bool)
-    /// Deletes the item at once, as the system Calendar does.
-    case delete(itemId: String)
-    case dismissProblem
-}
-
-public enum CalendarAction: Equatable, Sendable {
-
-    case navigation(CalendarNavigation)
-    case gesture(CalendarGesture)
-    case edit(CalendarEdit)
-    case open(CalendarOpen)
-}
-
-public enum CalendarEffect: Equatable, Sendable {
-
-    case openDetails(itemId: String, kind: CalendarItemKind, day: String)
-    case openCalendars
-    case openInvitations
-    case openNewItem(day: String)
-    case openSleep(night: String)
-    case openAgenda(day: String)
-}
-
-public typealias CalendarScreenModel = ScreenModel<CalendarState, CalendarAction, CalendarEffect>
-
-/// Calendar screen model for previews and tests; it never starts the Kotlin runtime.
-public typealias ScriptedCalendarScreenModel = ScriptedScreenModel<CalendarState, CalendarAction, CalendarEffect>

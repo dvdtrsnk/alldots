@@ -80,7 +80,8 @@ class ItemDetailsViewModel internal constructor(
             ItemDetailsAction.Retry -> load(silent = false)
             ItemDetailsAction.DismissNotice -> update { it.copy(notice = null) }
             ItemDetailsAction.LoadChoices -> loadChoices()
-            ItemDetailsAction.Delete -> delete()
+            ItemDetailsAction.Delete -> delete { dependencies.items.delete(it.kind, it.id) }
+            ItemDetailsAction.DeleteFollowing -> delete { dependencies.items.deleteFollowing(it) }
             is ItemDetailsAction.AnswerAttendance -> meeting?.answer(action.reply, action.onlyOccurrence)
             is ItemDetailsAction.Invite -> meeting?.change(
                 add = action.invitees.map { it.toEventInvitee() },
@@ -193,11 +194,11 @@ class ItemDetailsViewModel internal constructor(
         dependencies.changes.announce()
     }
 
-    private fun delete() {
+    private fun delete(operation: suspend (WorkItem) -> RepositoryResult<Unit>) {
         val current = item ?: return
         viewModelScope.launch {
             val result = try {
-                dependencies.items.delete(current.kind, current.id)
+                operation(current)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -281,6 +282,7 @@ private fun WorkItem.toState(previous: ItemDetailsState): ItemDetailsState {
         phase = ItemDetailsPhase.CONTENT,
         failure = null,
         kind = kind,
+        repeating = kind == ItemKind.EVENT && series != null,
         title = title,
         done = status == TaskStatus.DONE,
         skipped = status == TaskStatus.WONT_DO,

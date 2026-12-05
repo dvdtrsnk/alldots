@@ -48,7 +48,7 @@ extension CalendarItem {
             startMinutes: startMinutes, endMinutes: endMinutes, hasEnd: hasEnd, done: done, missed: missed,
             place: place, tentative: tentative, editable: editable, column: 0, columns: 1, depth: 0, tasks: tasks,
             hostEventTitle: hostEventTitle, carriedFrom: carriedFrom, trace: trace, traceNote: traceNote,
-            timeFrom: timeFrom, timeTo: timeTo
+            timeFrom: timeFrom, timeTo: timeTo, repeating: repeating
         )
     }
 }

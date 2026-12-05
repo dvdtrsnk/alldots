@@ -37,16 +37,22 @@ struct InvitationsSheet: View {
     }
 }
 
-/// The new item sheet, opened for the day `day` (`YYYY-MM-DD`).
+/// The new item sheet, opened for the day `day`, starting at `startMinutes` when it is given.
 struct NewItemSheet: View {
 
     let day: String
+    let startMinutes: Int?
     let composition: AppComposition
 
     var body: some View {
         NavigationStack {
-            CalendarScreenFactory.newItem(day: day, makeModel: { composition.models.makeNewItem(day: $0) })
+            CalendarScreenFactory.newItem(
+                day: day,
+                startMinutes: startMinutes,
+                makeModel: { composition.models.makeNewItem(day: $0) }
+            )
         }
+        .onDisappear { composition.calendarRouter.newItemSheetClosed() }
     }
 }
 

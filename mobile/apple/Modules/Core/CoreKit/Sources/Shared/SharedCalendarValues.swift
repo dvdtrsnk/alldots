@@ -86,6 +86,17 @@ extension CalendarEdge {
     }
 }
 
+// MARK: - CalendarChangeScope
+extension CalendarChangeScope {
+
+    var shared: SharedSDK.CalendarChangeScope {
+        switch self {
+        case .thisEvent: .thisEvent
+        case .futureEvents: .futureEvents
+        }
+    }
+}
+
 // MARK: - CalendarClipboardMode
 extension CalendarClipboardMode {
 
@@ -160,7 +171,8 @@ extension CalendarItem {
             trace: item.trace.map(CalendarTraceOutcome.init),
             traceNote: item.traceNote,
             timeFrom: item.timeFrom.map { Int(truncating: $0) },
-            timeTo: item.timeTo.map { Int(truncating: $0) }
+            timeTo: item.timeTo.map { Int(truncating: $0) },
+            repeating: item.repeating
         )
     }
 }

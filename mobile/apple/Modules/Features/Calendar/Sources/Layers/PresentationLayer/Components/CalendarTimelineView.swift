@@ -12,6 +12,12 @@ struct CalendarTimelineView: View {
     let isToday: Bool
     let nowMinutes: Int
     let selectedItemId: String?
+    /// The item a tap is opening, drawn in its full colour for a moment, as the system Calendar does.
+    let highlightedItemId: String?
+    /// Whether the details sheet of an item grows out of its block here: only on the day that is shown.
+    let zoomable: Bool
+    /// The new event a long press holds on this day.
+    let newEvent: CalendarNewEvent?
     let drag: CalendarDrag?
     /// Where the finger would put the held block, in minutes of the day and not snapped: the block follows it smoothly.
     let dragFollower: CalendarDragFollower
@@ -26,6 +32,8 @@ struct CalendarTimelineView: View {
     let sleepDrag: CalendarSleepDrag?
     let sleepHandlers: CalendarSleepHandlers
     let onPaste: ((CGPoint) -> Void)?
+    /// A long press on an empty place where SwiftUI reads it (macOS): a new event there.
+    let onHoldEmpty: ((CGPoint) -> Void)?
     /// A tap on the day where there is no item.
     let onTapBackground: () -> Void
 
@@ -43,6 +51,7 @@ struct CalendarTimelineView: View {
                     block(item, width: width)
                 }
                 ghost(width: width)
+                newEventBlock(width: width)
                 snapLabel
                 if let carried = carriedItem {
                     block(carried, width: width, interactive: false)
@@ -104,6 +113,7 @@ private extension CalendarTimelineView {
         let dragging = drag?.itemId == item.id
         let target = drag?.intoEventId == item.id
         let raised = dragging || selected
+        let highlighted = highlightedItemId == item.id
         // Held over the all-day row the block gives way to the chip there, held over an event it is on its way into
         // it; either way it stays in place so that the finger's gesture goes on.
         let away = interactive && dragging
@@ -114,7 +124,7 @@ private extension CalendarTimelineView {
         let follows = dragging && !away
         CalendarTimedItemView(
             item: item,
-            selected: selected,
+            selected: selected || highlighted,
             dropTarget: target,
             dragging: dragging,
             range: range,
@@ -124,6 +134,7 @@ private extension CalendarTimelineView {
             onOpenTask: handlers.openTask
         )
         .frame(width: max(blockWidth - 2, 0), height: height)
+        .itemZoomSource(zoomSource(item, interactive: interactive), cornerRadius: 6)
         .calendarItemGestures(item, enabled: item.editable, selected: selected, handlers: handlers)
         .overlay { if interactive { handles(item, height: height, selected: selected) } }
         // The picture of an item carried in from another day takes no touches.
@@ -142,6 +153,7 @@ private extension CalendarTimelineView {
         .animation(.snappy(duration: 0.2), value: dragging)
         .opacity(away ? (drag?.allDay == true ? 0 : 0.3) : 1)
         .animation(.snappy(duration: 0.24), value: selected)
+        .animation(.easeOut(duration: 0.12), value: highlighted)
         .animation(.snappy(duration: 0.18), value: away)
         // A block that appears or goes away does so as the system Calendar's does, and the ones around it make room.
         .transition(.opacity.combined(with: .scale(scale: 0.92)))
@@ -211,7 +223,8 @@ private extension CalendarTimelineView {
         LongPressGesture(minimumDuration: 0.5)
             .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .calendarDay))
             .onEnded { value in
-                if case .second(true, let drag?) = value { onPaste?(drag.location) }
+                guard case .second(true, let drag?) = value else { return }
+                if let onPaste { onPaste(drag.location) } else { onHoldEmpty?(drag.location) }
             }
     }
 }

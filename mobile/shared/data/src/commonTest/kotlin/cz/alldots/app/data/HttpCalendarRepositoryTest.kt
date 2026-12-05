@@ -372,6 +372,68 @@ class HttpCalendarRepositoryTest {
         assertEquals("/api/items/ev1", requests.single().path())
     }
 
+    @Test fun `deleting the later occurrences ends the series from the occurrence's rule day`() = runTest {
+        val occurrence = entryOf(id = "series1@2026-10-16", seriesId = "series1", readOnly = true)
+            .copy(occurrenceDate = DAY.plusDays(-1))
+        val result = repository { reads(it) }.deleteFollowing(occurrence)
+        assertEquals(RepositoryResult.Content(Unit), result)
+        assertEquals(HttpMethod.Post, requests.single().method)
+        assertEquals("/api/events/series/series1/end", requests.single().path())
+        assertEquals(Json.parseToJsonElement("""{"from":"2026-10-15"}"""), sent(0))
+        assertEquals(1, changes.revision.value)
+    }
+
+    @Test fun `moving the later occurrences splits the series and gives the new one the schedule`() = runTest {
+        val occurrence = entryOf(id = "series1@2026-10-16", seriesId = "series1", readOnly = true)
+        val schedule = CalendarSchedule(DAY.plusDays(2), null, ClockTime(8 * 60), ClockTime(9 * 60))
+        val repo = repository { request ->
+            if (request.path() == "/api/events/series/series1/split") {
+                json("""{"id":"split1","updatedAt":"2026-10-16T08:00:00.000Z","version":"7","properties":{}}""")
+            } else {
+                reads(request)
+            }
+        }
+
+        assertEquals(RepositoryResult.Content(Unit), repo.rescheduleFollowing(occurrence, schedule))
+
+        assertEquals(
+            listOf(HttpMethod.Post to "/api/events/series/series1/split", HttpMethod.Patch to "/api/items/split1"),
+            requests.map { it.method to it.path() },
+        )
+        assertEquals(Json.parseToJsonElement("""{"from":"2026-10-16","to":"2026-10-18"}"""), sent(0))
+        assertEquals("7", sent(1)["ifVersion"]?.jsonPrimitive?.content)
+        val properties = sent(1)["properties"]!!.jsonObject
+        assertEquals("2026-10-18", properties["date"]?.jsonPrimitive?.content)
+        assertEquals("08:00", properties["timeFrom"]?.jsonPrimitive?.content)
+        assertEquals("09:00", properties["timeTo"]?.jsonPrimitive?.content)
+        assertEquals(1, changes.revision.value)
+    }
+
+    @Test fun `a refused split moves nothing and changes nothing`() = runTest {
+        val occurrence = entryOf(id = "series1@2026-10-16", seriesId = "series1", readOnly = true)
+        val repo = repository { json("{}", HttpStatusCode.Conflict) }
+        val result = repo.rescheduleFollowing(occurrence, occurrence.schedule.copy(date = DAY.plusDays(1)))
+        assertEquals(FailureKind.REJECTED, assertIs<RepositoryResult.Failure>(result).kind)
+        assertEquals(listOf("/api/events/series/series1/split"), requests.map { it.path() })
+        assertEquals(0, changes.revision.value)
+    }
+
+    @Test fun `the later occurrences of an entry that does not repeat are refused without a request`() = runTest {
+        val repo = repository { reads(it) }
+        val entries = listOf(
+            entryOf(),
+            entryOf(id = "s@2026-10-16", kind = CalendarEntryKind.TASK, seriesId = "s", readOnly = true),
+            entryOf(id = "series1@2026-10-16", seriesId = "series1").copy(occurrenceDate = null),
+        )
+        val refused = RepositoryResult.Failure(FailureKind.REJECTED)
+        for (entry in entries) {
+            val moved = entry.schedule.copy(date = DAY.plusDays(1))
+            assertEquals(refused, repo.deleteFollowing(entry), entry.id)
+            assertEquals(refused, repo.rescheduleFollowing(entry, moved), entry.id)
+        }
+        assertTrue(requests.isEmpty())
+    }
+
     @Test fun `a new event in a chosen calendar is one create naming the calendar and its key`() = runTest {
         val draft = NewCalendarItem(
             CalendarEntryKind.EVENT,

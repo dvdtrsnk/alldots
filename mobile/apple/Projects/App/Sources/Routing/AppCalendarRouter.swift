@@ -8,9 +8,24 @@ final class AppCalendarRouter {
     // MARK: - Dependencies
     private let context: NavigationContext
 
+    // MARK: - Properties
+    /// What the calendar asked to happen once the new item sheet it opened has closed.
+    private var newItemClosed: (@MainActor () -> Void)?
+
     // MARK: - Init
     init(context: NavigationContext) {
         self.context = context
+    }
+}
+
+// MARK: - Methods
+extension AppCalendarRouter {
+
+    /// The new item sheet closed, cancelled or saved: what the calendar asked for then happens, once.
+    func newItemSheetClosed() {
+        let closed = newItemClosed
+        newItemClosed = nil
+        closed?()
     }
 }
 
@@ -35,8 +50,10 @@ extension AppCalendarRouter: CalendarRouting {
         context.presentSheet(.invitations, from: .calendar)
     }
 
-    func showNewItem(day: String) {
-        context.presentSheet(.newItem(day: day), from: .calendar)
+    func showNewItem(day: String, startMinutes: Int?, onClose: @escaping @MainActor () -> Void) {
+        newItemClosed?()
+        newItemClosed = onClose
+        context.presentSheet(.newItem(day: day, startMinutes: startMinutes), from: .calendar)
     }
 
     func showSleepNight(night: String) {
@@ -47,7 +64,7 @@ extension AppCalendarRouter: CalendarRouting {
         context.presentSheet(.sleepPlan(night: nil), from: .calendar)
     }
 
-    func showAgenda(from day: String) {
-        context.push(.calendarAgenda(day: day), in: .calendar)
+    func showAgenda(from day: String, searching: Bool) {
+        context.push(.calendarAgenda(day: day, searching: searching), in: .calendar)
     }
 }

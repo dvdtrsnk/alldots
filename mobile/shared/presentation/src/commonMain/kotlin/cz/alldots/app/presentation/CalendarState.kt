@@ -22,6 +22,9 @@ enum class CalendarEdge { START, END }
 /** What the clipboard of the calendar does when it is pasted: moves the item (cut) or copies it. */
 enum class CalendarClipboardMode { CUT, COPIED }
 
+/** Which occurrences of a repeating event a change is for: the one changed, or it and every later one. */
+enum class CalendarChangeScope { THIS_EVENT, FUTURE_EVENTS }
+
 /** A task that sits in an event; [note] is the day or the event a state refers to (`YYYY-MM-DD` or a name). */
 data class CalendarEventTask(
     val id: String,
@@ -108,6 +111,8 @@ data class CalendarItem(
     val traceNote: String?,
     val timeFrom: Int?,
     val timeTo: Int?,
+    /** One occurrence of a repeating event: a change or a removal asks whether it is for the later ones too. */
+    val repeating: Boolean = false,
 )
 
 /** A day of the window: its items, and the sleep that ends on it (the morning band) and starts on it (evening). */
@@ -165,4 +170,9 @@ data class CalendarState(
     val busy: Boolean,
     val problem: Boolean,
     val problemFailure: FailureKind?,
+    /**
+     * The repeating event whose dropped move waits for the person to say which occurrences it is for; its [drag]
+     * stays shown meanwhile. `null` while nothing asks.
+     */
+    val askingScope: String? = null,
 )

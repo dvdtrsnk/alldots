@@ -44,6 +44,8 @@ data class WorkItem(
     val projectLink: ValueLink? = null,
     val peopleLink: ValueLink? = null,
     val trail: TaskTrail? = null,
+    /** Where the item stands in a series: the series and the day it is the occurrence of; `null` for no series. */
+    val series: SeriesPlace? = null,
 ) {
     /** An occurrence the calendar projects but the server has not stored, named `series@YYYY-MM-DD`. */
     val isUnstoredOccurrence: Boolean get() = '@' in id
@@ -55,6 +57,9 @@ data class WorkItem(
     val canSkipOccurrence: Boolean
         get() = kind == ItemKind.TASK && repeatRule != null && status == TaskStatus.NOT_DONE && !isUnstoredOccurrence
 }
+
+/** An occurrence's place in its series: the series' id and the rule day (`YYYY-MM-DD`) it stands for. */
+data class SeriesPlace(val seriesId: String, val occurrenceDate: String)
 
 /** One thing that happened to a task, as the server notes it in the trail (`kind` as stored). */
 data class TrailLogEntry(

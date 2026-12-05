@@ -61,6 +61,8 @@ public struct ItemDetailsState: Equatable, Sendable {
     public var attendance: ItemAttendance?
     /// The person's answer that was sent and that no read has returned yet.
     public var sentAnswer: AttendanceReply?
+    /// An occurrence of a repeating event: deleting it asks whether the later occurrences go too.
+    public var repeating: Bool
 
     public init(
         phase: ItemDetailsPhase = .loading,
@@ -93,7 +95,8 @@ public struct ItemDetailsState: Equatable, Sendable {
         personChoices: [EntityRef] = [],
         notice: FailureKind? = nil,
         attendance: ItemAttendance? = nil,
-        sentAnswer: AttendanceReply? = nil
+        sentAnswer: AttendanceReply? = nil,
+        repeating: Bool = false
     ) {
         self.phase = phase
         self.kind = kind
@@ -126,6 +129,7 @@ public struct ItemDetailsState: Equatable, Sendable {
         self.notice = notice
         self.attendance = attendance
         self.sentAnswer = sentAnswer
+        self.repeating = repeating
     }
 }
 
@@ -207,6 +211,8 @@ public enum ItemDetailsAction: Equatable, Sendable {
     case relink(LinkedValue)
     /// Moves the item to the trash.
     case delete
+    /// Deletes an occurrence of a repeating event and every later one.
+    case deleteFollowing
     /// Answers an event's meeting: with `onlyOccurrence` this occurrence of a recurring event alone, else the whole
     /// meeting. An event that is not recurring is always answered whole.
     case answerAttendance(AttendanceReply, onlyOccurrence: Bool)

@@ -69,6 +69,9 @@ class FakeWork {
     val created = mutableListOf<NewTask>()
     val updates = mutableListOf<Pair<WorkItem, ItemChange>>()
     val deleted = mutableListOf<String>()
+    /** The items whose later occurrences were asked to go with them. */
+    val deletedFollowing = mutableListOf<WorkItem>()
+    var onDeleteFollowing: suspend (WorkItem) -> RepositoryResult<Unit> = { RepositoryResult.Content(Unit) }
     var catalogCalls = 0
     val changes = ItemChanges()
 
@@ -138,6 +141,11 @@ class FakeWork {
         override suspend fun delete(kind: ItemKind, id: String): RepositoryResult<Unit> {
             deleted += id
             return onDelete(kind, id)
+        }
+
+        override suspend fun deleteFollowing(item: WorkItem): RepositoryResult<Unit> {
+            deletedFollowing += item
+            return onDeleteFollowing(item)
         }
     }
 

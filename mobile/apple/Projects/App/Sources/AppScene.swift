@@ -18,6 +18,8 @@ struct AppScene: View {
     @StateObject private var composition: AppComposition
     @State private var rootNavigator = Navigator(configuration: .init())
     @State private var selectedTab: AppTab
+    /// Where an item on a screen and the sheet of its details find each other, for the sheet to grow out of it.
+    @Namespace private var itemZoom
     @Environment(\.horizontalSizeClass)
     private var horizontalSizeClass
 
@@ -40,6 +42,7 @@ struct AppScene: View {
         let composition = composition
         let rootNavigator = rootNavigator
         let selectedTab = $selectedTab
+        let itemZoom = itemZoom
         SessionGate(viewModel: SessionViewModel(model: composition.models.makeSession())) {
             Self.tabs(
                 composition,
@@ -47,6 +50,7 @@ struct AppScene: View {
                 selectedTab: selectedTab,
                 showsSempTab: showsSempTab
             )
+                .environment(\.itemZoomNamespace, itemZoom)
                 .modifier(LiveUpdates(models: composition.models))
                 .modifier(NotificationUpkeep(notifications: composition.notifications))
         } signedOut: {
@@ -204,11 +208,12 @@ private extension AppScene {
             CalendarsSheet(composition: composition)
         case .invitations:
             InvitationsSheet(composition: composition)
-        case .newItem(let day):
-            NewItemSheet(day: day, composition: composition)
-        case .calendarAgenda(let day):
+        case .newItem(let day, let startMinutes):
+            NewItemSheet(day: day, startMinutes: startMinutes, composition: composition)
+        case .calendarAgenda(let day, let searching):
             CalendarScreenFactory.agenda(
                 day: day,
+                searching: searching,
                 makeModel: { composition.models.makeCalendarAgenda(from: $0) },
                 router: composition.calendarRouter
             )

@@ -109,7 +109,7 @@ extension SheetsRouterSpy: CalendarRouting {
         calls.append("invitations")
     }
 
-    func showNewItem(day: String) {
+    func showNewItem(day: String, startMinutes: Int?, onClose: @escaping @MainActor () -> Void) {
         calls.append("newItem \(day)")
     }
 
@@ -121,7 +121,7 @@ extension SheetsRouterSpy: CalendarRouting {
         calls.append("sleepPlan")
     }
 
-    func showAgenda(from day: String) {
+    func showAgenda(from day: String, searching: Bool) {
         calls.append("agenda \(day)")
     }
 }

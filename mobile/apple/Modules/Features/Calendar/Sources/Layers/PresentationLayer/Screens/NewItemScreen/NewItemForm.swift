@@ -35,13 +35,15 @@ struct NewItemForm: Equatable {
     var flagged = false
 
     // MARK: - Init
-    /// A form for `day` that starts at the next full hour after `now` and lasts an hour.
-    init(day: String, now: Date = Date(), calendar: Calendar = .current) {
+    /// A form for `day` that starts at `startMinutes`, or at the next full hour after `now` when it is not given, and
+    /// lasts an hour.
+    init(day: String, startMinutes: Int? = nil, now: Date = Date(), calendar: Calendar = .current) {
         self.day = day
         endDay = day
         let parts = calendar.dateComponents([.hour], from: now)
-        startMinutes = min(((parts.hour ?? 0) + 1) * Self.hour, Self.latestDefaultStart)
-        endMinutes = startMinutes + Self.hour
+        let start = startMinutes ?? ((parts.hour ?? 0) + 1) * Self.hour
+        self.startMinutes = min(max(start, 0), Self.latestDefaultStart)
+        endMinutes = self.startMinutes + Self.hour
     }
 
     // MARK: - Methods

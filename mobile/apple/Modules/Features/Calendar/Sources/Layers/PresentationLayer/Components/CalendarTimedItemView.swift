@@ -27,7 +27,7 @@ struct CalendarTimedItemView: View {
                 CalendarTaskCheckbox(
                     done: item.done,
                     skipped: item.skipped,
-                    tint: item.tint,
+                    tint: selected ? .white : item.tint,
                     size: 18,
                     enabled: item.canToggle,
                     label: item.toggleLabel,
@@ -112,7 +112,6 @@ private extension CalendarTimedItemView {
         HStack(spacing: 4) {
             Text(item.displayTitle)
                 .font(.caption.weight(.semibold))
-                .strikethrough(item.isClosed)
                 .foregroundStyle(titleStyle)
                 .lineLimit(Layout.titleLines(height))
             if let note = item.traceDescription {
@@ -143,7 +142,6 @@ private extension CalendarTimedItemView {
             )
             Text(task.title)
                 .font(.caption2)
-                .strikethrough(task.isDone)
                 .foregroundStyle(task.isDone ? secondaryStyle : titleStyle)
                 .lineLimit(1)
             if let note = task.stateNote {
@@ -163,7 +161,7 @@ private extension CalendarTimedItemView {
     /// A held block is the colour of its calendar all through, with white words, as in the system Calendar.
     var titleStyle: AnyShapeStyle {
         if selected { return AnyShapeStyle(Color.white) }
-        return item.done ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary)
+        return item.isClosed ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary)
     }
 
     var secondaryStyle: AnyShapeStyle {

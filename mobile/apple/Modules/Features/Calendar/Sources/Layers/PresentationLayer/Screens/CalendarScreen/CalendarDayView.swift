@@ -10,6 +10,8 @@ struct CalendarDayView: View {
     // MARK: - Dependencies
     let state: CalendarState
     let viewModel: CalendarViewModel
+    /// The new event a long press holds, which the view model publishes beside the shared state.
+    let newEvent: CalendarNewEvent?
     /// Changes with each tap on Today, which overrides a day this view chose ahead of the shared state.
     let todayRequests: Int
     /// The paper behind the calendar, whose haze goes up and down with the shown day's timeline.
@@ -82,6 +84,12 @@ struct CalendarDayView: View {
     var visibility
     @Environment(\.calendarZoomStripShift)
     var zoomStripShift
+    /// The item a tap is opening, drawn in its full colour for a moment before its sheet comes.
+    @State var highlightedItemId: String?
+    /// Where the day view is on the screen, which turns the global places of the new event's finger into its own.
+    @State var dayOrigin: CGPoint = .zero
+    /// How many minutes below the new event's start the finger holds it.
+    @State var newEventGrab: Int?
 
     // MARK: - Body
     var body: some View {
@@ -138,7 +146,12 @@ struct CalendarDayView: View {
         }
         .onGeometryChange(for: CGFloat.self, of: { $0.size.height }, action: { dayHeight = $0 })
         .onGeometryChange(for: CGFloat.self, of: { $0.size.width }, action: { dayWidth = $0 })
+        .onGeometryChange(for: CGPoint.self, of: { $0.frame(in: .global).origin }, action: { dayOrigin = $0 })
         .coordinateSpace(.calendarDay)
+        // The new event lifts under the finger with the tap of a held item, and each quarter hour it moves to ticks.
+        .sensoryFeedback(.impact(weight: .medium), trigger: holdsNewEvent) { _, held in held }
+        .sensoryFeedback(.selection, trigger: newEvent?.startMinutes) { old, new in old != nil && new != nil }
+        .modifier(CalendarScopeQuestion(state: state, viewModel: viewModel))
         .onPreferenceChange(CalendarEventFramesKey.self) { eventFrames = $0 }
         .onPreferenceChange(CalendarItemFramesKey.self) { itemFrames = $0 }
         .onPreferenceChange(CalendarTaskRowFramesKey.self) { taskRowFrames = $0 }
@@ -147,6 +160,12 @@ struct CalendarDayView: View {
         #if os(iOS)
         // The drag of the day's items, as the system Calendar's: the card of the drag shows only away from the day.
         .background(CalendarDragSource(model: dragSourceModel))
+        // A long press on an empty place holds a new event there.
+        .background(CalendarNewEventSource(
+            canBegin: { canHoldNewEvent(at: local($0)) },
+            onHold: { holdNewEvent(at: local($0)) },
+            onRelease: { releaseNewEvent(open: $0) }
+        ))
         #endif
         // The whole calendar is where a drag of an item is taken, the all-day row in the header included.
         .onDrop(of: [.init(exportedAs: CalendarItemTransfer.typeIdentifier)], delegate: dropTarget)
@@ -165,31 +184,6 @@ struct CalendarDayView: View {
 
 // MARK: - Subviews
 extension CalendarDayView {
-
-    /// The menu of the selected item, a capsule beside it that comes out of it; it is there while the item is held and
-    /// not being dragged.
-    @ViewBuilder var editMenu: some View {
-        ZStack(alignment: .topLeading) {
-            // A trace of a past day can be moved in time, but is not cut, copied, duplicated or deleted.
-            if let item = selectedItem, item.kind != .trace, let anchor = selectedFrame, state.drag == nil {
-                let origin = CalendarMenuPlacement.origin(
-                    menu: menuSize,
-                    anchor: anchor,
-                    container: CGSize(width: dayWidth, height: dayHeight),
-                    top: headerHeight + Self.menuInset,
-                    bottom: dayHeight - Self.menuInset
-                )
-                CalendarEditMenu { menu($0, item) }
-                    .onGeometryChange(for: CGSize.self, of: { $0.size }, action: { menuSize = $0 })
-                    .offset(x: origin.x, y: origin.y)
-                    .transition(.scale(scale: 0.86, anchor: .top).combined(with: .opacity))
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .animation(.spring(duration: 0.3, bounce: 0.2), value: state.selectedItemId)
-        .animation(.spring(duration: 0.3, bounce: 0.2), value: state.drag == nil)
-        .zIndex(10)
-    }
 
     /// The item that is selected on the shown day.
     var selectedItem: CalendarItem? {
@@ -354,16 +348,14 @@ extension CalendarDayView {
                 isToday: key == state.today,
                 nowMinutes: state.nowMinutes,
                 selectedItemId: state.selectedItemId,
+                highlightedItemId: highlightedItemId,
+                zoomable: key == shownDay,
+                newEvent: newEvent,
                 drag: state.drag,
                 dragFollower: dragFollower,
                 heldItem: heldItem,
                 handlers: handlers(day: key),
-                onResize: { item, edge, travel in
-                    // The edge follows the finger from where it was grabbed, rather than jumping to the finger.
-                    let from = (edge == .start ? item.startMinutes : item.endMinutes) ?? 0
-                    let moved = Int((travel / CGFloat(hourHeight) * 60).rounded())
-                    viewModel.gesture(.dragResize(itemId: item.id, edge: edge, rawMinutes: from + moved))
-                },
+                onResize: resize,
                 onResizeEnd: { viewModel.gesture(.endDrag(commit: true)) },
                 selectedNight: selectedNight,
                 sleepDrag: state.sleepDrag,
@@ -371,6 +363,7 @@ extension CalendarDayView {
                 onPaste: state.clipboard == nil ? nil : { location in
                     viewModel.edit(.paste(day: key, rawStart: minutes(at: location.y), allDay: false))
                 },
+                onHoldEmpty: holdEmptyOnMac(day: key),
                 onTapBackground: {
                     selectedNight = nil
                     viewModel.gesture(.tapBackground)

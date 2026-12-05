@@ -1,4 +1,5 @@
 import CoreKit
+import DesignSystem
 import SwiftUI
 
 /// The area above the timeline for what has no time: holidays, birthdays, events of the whole day and tasks without a
@@ -94,7 +95,7 @@ private extension CalendarAllDayRow {
                 CalendarTaskCheckbox(
                     done: item.done,
                     skipped: item.skipped,
-                    tint: item.tint,
+                    tint: held ? .white : item.tint,
                     size: 16,
                     enabled: item.canToggle,
                     label: item.toggleLabel,
@@ -106,7 +107,6 @@ private extension CalendarAllDayRow {
             }
             Text(item.displayTitle)
                 .font(.caption.weight(.semibold))
-                .strikethrough(item.isClosed)
                 .foregroundStyle(titleStyle(item, held: held))
                 .lineLimit(1)
             if item.isTask {
@@ -147,6 +147,7 @@ private extension CalendarAllDayRow {
         // to its chip.
         .opacity(dragged ? (drag?.allDay == false ? 0 : 0.4) : 1)
         .animation(.snappy(duration: 0.18), value: drag?.allDay)
+        .itemZoomSource(item.id, cornerRadius: 6)
         .calendarItemGestures(item, enabled: item.editable, selected: selectedItemId == item.id, handlers: handlers)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier(CalendarIdentifiers.item(item.id))

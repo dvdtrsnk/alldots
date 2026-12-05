@@ -172,6 +172,46 @@ class HttpCalendarRepository(
                 api.send(HttpMethod.Delete, "/api/items/${item.value.id}").ignoreBody().alsoChanged()
         }
 
+    /** `POST /api/events/series/:seriesId/end` from the occurrence's rule day on. */
+    override suspend fun deleteFollowing(entry: CalendarEntry): RepositoryResult<Unit> {
+        val series = entry.seriesId
+        val occurrence = entry.occurrenceDate
+        if (!entry.isRepeatingEvent || series == null || occurrence == null) {
+            return RepositoryResult.Failure(FailureKind.REJECTED)
+        }
+        val body = buildJsonObject { put("from", JsonPrimitive(occurrence.toString())) }
+        return api.send(HttpMethod.Post, "/api/events/series/$series/end", body = body.toString())
+            .ignoreBody().alsoChanged()
+    }
+
+    /**
+     * Splits the series at the occurrence's rule day (`POST /api/events/series/:seriesId/split`), the part from it on
+     * starting on [schedule]'s day, and then gives that series [schedule]'s times, against the version the split
+     * answered. A split of the first occurrence answers the series itself, which then moves as a whole.
+     */
+    override suspend fun rescheduleFollowing(entry: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<Unit> {
+        val series = entry.seriesId
+        val occurrence = entry.occurrenceDate
+        if (!entry.isRepeatingEvent || series == null || occurrence == null) {
+            return RepositoryResult.Failure(FailureKind.REJECTED)
+        }
+        val body = buildJsonObject {
+            put("from", JsonPrimitive(occurrence.toString()))
+            put("to", JsonPrimitive(schedule.date.toString()))
+        }
+        val split = api.send(HttpMethod.Post, "/api/events/series/$series/split", body = body.toString())
+            .decode<CalendarStoredItem>()
+        return when (split) {
+            is RepositoryResult.Failure -> split
+            is RepositoryResult.Content -> {
+                val patch = ApiJson.encodeToString(
+                    CalendarPatchRequest(schedule.toProperties(CalendarEntryKind.EVENT), split.value.version),
+                )
+                api.send(HttpMethod.Patch, "/api/items/${split.value.id}", body = patch).ignoreBody().alsoChanged()
+            }
+        }
+    }
+
     override suspend fun create(draft: NewCalendarItem): RepositoryResult<String> {
         val key = if (draft.kind == CalendarEntryKind.EVENT) CalendarDatabaseKeys.EVENTS else CalendarDatabaseKeys.TASKS
         return when (val database = databases.id(key)) {

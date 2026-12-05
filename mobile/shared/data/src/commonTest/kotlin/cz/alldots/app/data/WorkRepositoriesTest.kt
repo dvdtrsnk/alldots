@@ -16,6 +16,7 @@ import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.NewTask
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.Schedule
+import cz.alldots.app.domain.SeriesPlace
 import cz.alldots.app.domain.TaskScope
 import cz.alldots.app.domain.WorkItem
 import io.ktor.client.engine.mock.MockEngine
@@ -428,6 +429,60 @@ class WorkRepositoriesTest {
 
         assertIs<RepositoryResult.Failure>(data.details.update(occurrence, ItemChange.Title("Oslava")))
         assertEquals(listOf("POST /api/events/series/s1/occurrences/2026-11-24"), requests.map(::routes))
+    }
+
+    @Test
+    fun aStoredOccurrenceKnowsItsSeriesAndItsRuleDay() = runTest {
+        val cases = listOf(
+            """"seriesId":"s1","occurrenceDate":"2026-11-24",""" to SeriesPlace("s1", "2026-11-24"),
+            """"seriesId":"s1",""" to null,
+            """"occurrenceDate":"2026-11-24",""" to null,
+            "" to null,
+        )
+        for ((properties, place) in cases) {
+            val stored = """{"id":"o1","databaseId":"d","version":"1","properties":{$properties"name":"Svatek",""" +
+                """"date":"2026-11-25"}}"""
+            val data = work { json(stored) }
+            val item = assertIs<RepositoryResult.Content<WorkItem>>(data.details.load(ItemKind.EVENT, "o1")).value
+            assertEquals(place, item.series, properties)
+        }
+    }
+
+    @Test
+    fun anOccurrenceNotStoredYetKnowsItsSeriesAndItsDay() = runTest {
+        val series = """{"id":"s1","databaseId":"d","version":"4","properties":{"name":"Svatek","date":"2026-01-10"}}"""
+        val data = work { json(series) }
+
+        val item = assertIs<RepositoryResult.Content<WorkItem>>(data.details.load(ItemKind.EVENT, "s1@2026-11-24"))
+
+        assertEquals(SeriesPlace("s1", "2026-11-24"), item.value.series)
+    }
+
+    @Test
+    fun deletingTheLaterOccurrencesEndsTheSeriesFromTheOccurrencesRuleDay() = runTest {
+        val data = work { json("{}") }
+        val occurrence = WorkItem(ItemKind.EVENT, "o1", "1", "Svatek", Schedule("2026-11-25", null, null))
+            .copy(series = SeriesPlace("s1", "2026-11-24"))
+
+        assertIs<RepositoryResult.Content<Unit>>(data.details.deleteFollowing(occurrence))
+
+        assertEquals("POST /api/events/series/s1/end", routes(requests.single()))
+        assertEquals(Json.parseToJsonElement("""{"from":"2026-11-24"}"""), Json.parseToJsonElement(bodies.single()))
+    }
+
+    @Test
+    fun theLaterOccurrencesOfAnItemThatDoesNotRepeatAreRefusedWithoutARequest() = runTest {
+        val data = work { json("{}") }
+        val place = SeriesPlace("s1", "2026-11-24")
+        val items = listOf(
+            WorkItem(ItemKind.EVENT, "e1", "1", "Svatek", Schedule("2026-11-24", null, null)),
+            WorkItem(ItemKind.TASK, "t1", "1", "Svatek", Schedule("2026-11-24", null, null)).copy(series = place),
+        )
+        for (item in items) {
+            val result = assertIs<RepositoryResult.Failure>(data.details.deleteFollowing(item))
+            assertEquals(FailureKind.REJECTED, result.kind, item.id)
+        }
+        assertTrue(requests.isEmpty())
     }
 
     @Test

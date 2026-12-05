@@ -8,6 +8,7 @@ import cz.alldots.app.core.TaskRepeat
 import cz.alldots.app.core.TaskStatus
 import cz.alldots.app.core.ValueLink
 import cz.alldots.app.domain.Schedule
+import cz.alldots.app.domain.SeriesPlace
 import cz.alldots.app.domain.TaskTrail
 import cz.alldots.app.domain.TrailLogEntry
 import cz.alldots.app.domain.WorkItem
@@ -65,7 +66,15 @@ internal fun ItemDto.toWorkItem(kind: ItemKind): WorkItem {
         projectLink = links[WorkKeys.PROJECT]?.toValueLink(),
         peopleLink = links["people"]?.toValueLink(),
         trail = if (kind == ItemKind.TASK) properties.trail() else null,
+        series = properties.seriesPlace(),
     )
+}
+
+/** The series a stored occurrence belongs to and the rule day it stands for, when it is one. */
+private fun JsonObject.seriesPlace(): SeriesPlace? {
+    val seriesId = text(WorkKeys.SERIES_ID)
+    val day = text(WorkKeys.OCCURRENCE_DATE)
+    return if (seriesId != null && day != null) SeriesPlace(seriesId, day) else null
 }
 
 private fun List<RelationTargetDto>?.visible(): List<RelationTargetDto> = orEmpty().filterNot { it.hidden }

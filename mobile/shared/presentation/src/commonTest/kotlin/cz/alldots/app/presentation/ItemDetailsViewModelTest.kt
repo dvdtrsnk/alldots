@@ -14,6 +14,7 @@ import cz.alldots.app.core.ValueLink
 import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.Schedule
+import cz.alldots.app.domain.SeriesPlace
 import cz.alldots.app.domain.WorkItem
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -560,6 +561,63 @@ class ItemDetailsViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `only an occurrence of a repeating event is repeating`() = runTest(dispatcher) {
+        val place = SeriesPlace("s1", WORK_TODAY)
+        val cases = listOf(
+            Triple("event in a series", meeting.copy(series = place), true),
+            Triple("event without a series", meeting, false),
+            Triple("task in a series", invoice.copy(series = place), false),
+        )
+        for ((name, item, repeating) in cases) {
+            task(item)
+            val vm = sheet(item.kind, item.id)
+            runCurrent()
+            assertEquals(ItemDetailsPhase.CONTENT, vm.state.value.phase, name)
+            assertEquals(repeating, vm.state.value.repeating, name)
+            vm.close()
+        }
+    }
+
+    @Test fun `deleting the later occurrences ends the series and closes the sheet`() = runTest(dispatcher) {
+        val occurrence = meeting.copy(series = SeriesPlace("s1", WORK_TODAY))
+        task(occurrence)
+        val vm = sheet(ItemKind.EVENT, "e1")
+        runCurrent()
+        val received = mutableListOf<ItemDetailsEffect>()
+        val collector = launch { vm.effects.collect { received += it } }
+        val announced = mutableListOf<Unit>()
+        val listener = launch { fake.changes.events.collect { announced += it } }
+        runCurrent()
+
+        vm.onAction(ItemDetailsAction.DeleteFollowing)
+        runCurrent()
+
+        assertEquals(listOf(occurrence), fake.deletedFollowing)
+        assertTrue(fake.deleted.isEmpty())
+        assertEquals(listOf<ItemDetailsEffect>(ItemDetailsEffect.Deleted), received)
+        assertEquals(1, announced.size)
+        collector.cancel()
+        listener.cancel()
+        vm.close()
+    }
+
+    @Test fun `a refused delete of the later occurrences is a notice and the sheet stays`() = runTest(dispatcher) {
+        task(meeting.copy(series = SeriesPlace("s1", WORK_TODAY)))
+        val vm = sheet(ItemKind.EVENT, "e1")
+        runCurrent()
+        val received = mutableListOf<ItemDetailsEffect>()
+        val collector = launch { vm.effects.collect { received += it } }
+        fake.onDeleteFollowing = { RepositoryResult.Failure(FailureKind.REJECTED) }
+
+        vm.onAction(ItemDetailsAction.DeleteFollowing)
+        runCurrent()
+
+        assertEquals(FailureKind.REJECTED, vm.state.value.notice)
+        assertTrue(received.isEmpty())
+        collector.cancel()
+        vm.close()
+    }
+
     @Test fun `a refused delete is a notice and an exception too`() = runTest(dispatcher) {
         task()
         val vm = sheet()
@@ -583,10 +641,12 @@ class ItemDetailsViewModelTest : MainDispatcherTest() {
 
         vm.onAction(ItemDetailsAction.SetTitle("X"))
         vm.onAction(ItemDetailsAction.Delete)
+        vm.onAction(ItemDetailsAction.DeleteFollowing)
         runCurrent()
 
         assertTrue(fake.updates.isEmpty())
         assertTrue(fake.deleted.isEmpty())
+        assertTrue(fake.deletedFollowing.isEmpty())
         vm.close()
     }
 

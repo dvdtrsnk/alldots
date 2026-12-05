@@ -310,13 +310,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Smazat událost?"
+            "value" : "Opravdu chcete tuto událost smazat?"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Delete event?"
+            "value" : "Are you sure you want to delete this event?"
           }
         }
       }
@@ -326,13 +326,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Smazat úkol?"
+            "value" : "Opravdu chcete tento úkol smazat?"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Delete task?"
+            "value" : "Are you sure you want to delete this task?"
           }
         }
       }
@@ -349,6 +349,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Delete event"
+          }
+        }
+      }
+    },
+    "details.delete.futureEvents" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Smazat všechny budoucí události"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Delete All Future Events"
           }
         }
       }
@@ -433,6 +449,22 @@
         }
       }
     },
+    "details.delete.repeating" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tato událost se opakuje."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This is a repeating event."
+          }
+        }
+      }
+    },
     "details.delete.task" : {
       "localizations" : {
         "cs" : {
@@ -445,6 +477,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Delete task"
+          }
+        }
+      }
+    },
+    "details.delete.thisEvent" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Smazat jen tuto událost"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Delete This Event Only"
           }
         }
       }

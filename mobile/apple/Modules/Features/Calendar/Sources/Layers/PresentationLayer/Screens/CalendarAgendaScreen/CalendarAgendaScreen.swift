@@ -11,9 +11,11 @@ struct CalendarAgendaScreen: View {
 
     // MARK: - State
     @State private var query = ""
+    @State private var searching: Bool
 
     // MARK: - Init
-    init(viewModel: @autoclosure @escaping () -> CalendarAgendaViewModel) {
+    init(searching: Bool = false, viewModel: @autoclosure @escaping () -> CalendarAgendaViewModel) {
+        _searching = State(initialValue: searching)
         _viewModel = StateObject(wrappedValue: viewModel())
     }
 
@@ -22,7 +24,7 @@ struct CalendarAgendaScreen: View {
         content
             .navigationTitle(Text("calendar.agenda", bundle: .module))
             .inlineNavigationTitle()
-            .searchable(text: $query, prompt: Text("calendar.agenda.search", bundle: .module))
+            .searchable(text: $query, isPresented: $searching, prompt: Text("calendar.agenda.search", bundle: .module))
             .accessibilityIdentifier(CalendarIdentifiers.agendaList)
             .task { await viewModel.observe() }
     }
@@ -116,10 +118,12 @@ private struct CalendarAgendaRow: View {
             Text(when)
         } label: {
             Label {
-                Text(entry.title).strikethrough(entry.done)
+                // A finished task is quieter, as a completed reminder in the system Calendar is, and not struck out.
+                Text(entry.title).foregroundStyle(entry.done ? .secondary : .primary)
                 if let place = entry.place { Text(place) }
             } icon: {
-                Image(systemName: icon).foregroundStyle(entry.kind == .event ? Color.accentColor : Color.secondary)
+                Image(systemName: icon)
+                    .foregroundStyle(iconTint)
             }
         }
     }
@@ -127,8 +131,14 @@ private struct CalendarAgendaRow: View {
     private var icon: String {
         switch entry.kind {
         case .event: "calendar"
-        case .task: entry.done ? "checkmark.circle.fill" : "circle"
+        case .task: entry.done ? "smallcircle.filled.circle" : "circle"
         }
+    }
+
+    /// An event's symbol and a finished task's are in colour; an open task's ring is quiet.
+    private var iconTint: Color {
+        let coloured = entry.kind == .event || entry.done
+        return coloured ? Color.accentColor : Color.secondary
     }
 
     private var when: String {

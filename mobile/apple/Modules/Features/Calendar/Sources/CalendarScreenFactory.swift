@@ -16,12 +16,16 @@ public enum CalendarScreenFactory {
         CalendarScreen(viewModel: CalendarViewModel(model: makeModel(CalendarDates.deviceToday()), router: router))
     }
 
-    /// The calendar as a list from `day` (`YYYY-MM-DD`) on.
+    /// The calendar as a list from `day` (`YYYY-MM-DD`) on; `searching` starts with the cursor in its search.
     public static func agenda(
         day: String,
+        searching: Bool = false,
         makeModel: @escaping @MainActor (_ day: String) -> any CalendarAgendaScreenModel,
         router: any CalendarRouting
     ) -> some View {
-        CalendarAgendaScreen(viewModel: CalendarAgendaViewModel(model: makeModel(day), router: router))
+        CalendarAgendaScreen(
+            searching: searching,
+            viewModel: CalendarAgendaViewModel(model: makeModel(day), router: router)
+        )
     }
 }

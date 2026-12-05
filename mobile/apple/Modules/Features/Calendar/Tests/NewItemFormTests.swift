@@ -22,6 +22,17 @@ final class NewItemFormTests: XCTestCase {
         XCTAssertEqual(form.endMinutes, NewItemForm.latestDefaultStart + 60)
     }
 
+    func testAGivenStartIsKeptWithinTheTimesWhoseHourFitsTheDay() {
+        let cases: [(given: Int, start: Int)] = [
+            (19 * 60, 19 * 60), (23 * 60, NewItemForm.latestDefaultStart), (-30, 0)
+        ]
+        for (given, start) in cases {
+            let form = NewItemForm(day: "2026-10-16", startMinutes: given, now: at(hour: 9, minute: 30), calendar: utc)
+            XCTAssertEqual(form.startMinutes, start, "given \(given)")
+            XCTAssertEqual(form.endMinutes, start + 60, "given \(given)")
+        }
+    }
+
     func testOnlyATitleWithTextCanBeSubmitted() {
         var form = makeForm()
         XCTAssertFalse(form.canSubmit)
