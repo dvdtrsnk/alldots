@@ -162,6 +162,8 @@ private extension CalendarTimedItemView {
         .scaleEffect(rowHeld(task) ? 1.04 : 1, anchor: .leading)
         .opacity(rowCarried(task) ? 0.3 : 1)
         .animation(.snappy(duration: 0.2), value: carriedTaskRow)
+        // The whole width of the event is the row's, for a tap and for the long press that lifts the task.
+        .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
         .onTapGesture { onOpenTask(task.id) }
         .background {

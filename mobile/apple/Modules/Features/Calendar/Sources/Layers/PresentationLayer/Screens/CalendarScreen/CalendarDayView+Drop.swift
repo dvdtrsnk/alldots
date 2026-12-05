@@ -89,10 +89,16 @@ extension CalendarDayView {
     /// How long after an item reports its lift the drag can still be taken as the one that lifted it, in seconds.
     static var liftWindow: TimeInterval { 2 }
 
-    /// The task row of an event under a finger at `location`, if any.
+    /// The task row of an event under a finger at `location`, if any: a row reaches a little above and below its
+    /// words, so it is easy to hold, and where two reach over each other the nearer one is taken.
     func taskRow(at location: CGPoint) -> CalendarTaskRowFrame? {
-        taskRowFrames.values.first { $0.frame.contains(location) }
+        taskRowFrames.values
+            .filter { $0.frame.insetBy(dx: 0, dy: -Self.taskRowSlack).contains(location) }
+            .min { abs($0.frame.midY - location.y) < abs($1.frame.midY - location.y) }
     }
+
+    /// How far above and below its words a task row of an event can be held.
+    static var taskRowSlack: CGFloat { 6 }
 
     func rowFrame(of taskId: String) -> CGRect? {
         taskRowFrames.values.first { $0.taskId == taskId }?.frame
