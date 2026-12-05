@@ -1086,9 +1086,11 @@ describe("calendar sync of internet accounts", () => {
         }
       });
 
+      const passStarted = performance.now();
       const result = await runInTenant(tenant, () =>
         handleCalendarAccountSyncTask(shared, { accountItemId: accountId }, { adapters: fake.registry() }),
       );
+      const passSeconds = (performance.now() - passStarted) / 1_000;
       done = true;
       const longestSeconds = await longestTransaction;
       await reads;
@@ -1100,8 +1102,9 @@ describe("calendar sync of internet accounts", () => {
       expect(manual).toHaveLength(1);
       expect(manual[0]?.status).toBe(202);
       expect(manual[0]?.elapsedMs).toBeLessThan(1_000);
-      // Sixteen batches; one transaction of a whole 2000-Event apply once lasted over a minute.
-      expect(longestSeconds).toBeLessThan(5);
+      // The apply runs in batches, so no transaction spans a large share of the pass; one transaction of a whole
+      // 2000-Event apply once lasted over a minute. Relative to the pass, so a slow runner does not fail it.
+      expect(longestSeconds).toBeLessThan(passSeconds / 3);
       const state = await remoteState();
       expect(new Set(state.events.map((row) => row.remote_id)).size).toBe(400);
       expect(state.events).toHaveLength(400);
