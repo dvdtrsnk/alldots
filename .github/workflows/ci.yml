@@ -266,8 +266,7 @@ jobs:
   # The accumulated backend suite exceeded the old nine-minute test budget in
   # two observed runners on PR2054; six shards then divided the suite, ten did after
   # shards 1, 3 and 4 reached the thirty-minute budget on PR2062, and fourteen divide it
-  # now that shard 6 reached it on PR2067 with ten. Files are split by measured duration
-  # (docs/architecture/testing.md), not by count. Each keeps
+  # now that shard 6 reached it on PR2067 with ten. Each keeps
   # a finite thirty-minute test budget, independent of the ffmpeg/build budgets.
   # The job allows 13 minutes for ffmpeg, 5 for build, 30 for tests and 2 for setup.
   integration-shard:
