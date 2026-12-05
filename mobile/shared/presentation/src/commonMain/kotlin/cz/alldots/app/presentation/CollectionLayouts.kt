@@ -73,14 +73,14 @@ internal fun CollectionDatabase.axisOf(spec: SortSpec): SortAxis? = when {
 }
 
 /**
- * The properties the filter sheet offers: status-like selects, multi-selects and the context relations. The property
- * of the facet bar is offered even while the schema read with the screen knew none of its choices, so that a chip
- * chosen in the bar is always in the sheet too.
+ * The properties the filter sheet offers: status-like selects, multi-selects and the context relations. The section
+ * property is offered even while the schema read with the screen knew none of its choices, so that the values the
+ * sections show can always be filtered by.
  */
 internal fun CollectionDatabase.filterProperties(): List<CollectionProperty> = properties.filter { property ->
     when (property.kind) {
         PropertyKind.SELECT, PropertyKind.MULTI_SELECT ->
-            property.filterable && (property.options.isNotEmpty() || property.key == facetBarProperty)
+            property.filterable && (property.options.isNotEmpty() || property == sectionProperty())
         PropertyKind.RELATION -> property.filterable && property.key in CONTEXT_RELATIONS
         PropertyKind.DATE -> property.filterable && property == dateProperty()
         else -> false

@@ -40,15 +40,15 @@ private fun CollectionItem.ratingOf(database: CollectionDatabase): Int? {
 }
 
 /**
- * Time, context relations, the values of the facet bar property (a project's tags) and one plain text or link, in
+ * Time, context relations, the values of the section property (a project's tags) and one plain text or link, in
  * this order, the empty ones left out.
  */
 private fun CollectionItem.subtitleOf(database: CollectionDatabase): List<FieldContent> {
     val times = database.properties.filter { it.kind == PropertyKind.TIME && !it.system }
     val relations = database.contextRelations().take(2)
-    val bar = listOfNotNull(database.facetBarProperty?.let(database::property))
+    val sectioned = listOfNotNull(database.sectionProperty())
     val texts = database.properties.filter { it.kind in SUBTITLE_TEXT_KINDS && it.key !in HIDDEN_TEXT_KEYS }
-    return (times + relations + bar + texts)
+    return (times + relations + sectioned + texts)
         .map { contentOf(it, values[it.key]) }
         .filter { it != FieldContent.Empty }
         .take(MAX_SUBTITLE)

@@ -14,9 +14,8 @@ enum CollectionsIdentifiers {
     static let newItemSheet = "collection.newItemSheet"
     static let newItemSave = "collection.newItemSave"
     static let loadMore = "collection.loadMore"
-    static let facetBar = "collection.facetBar"
-    /// Followed by the value the chip stands for, e.g. `collection.facetBar.chip.client`.
-    static let facetBarChipPrefix = "collection.facetBar.chip."
+    /// Followed by the section's id (its kind and key), e.g. `collection.section.option-client`.
+    static let sectionPrefix = "collection.section."
 
     // MARK: - Item
     static let itemScreen = "item.screen"

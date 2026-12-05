@@ -2163,8 +2163,8 @@ describe("item routes", () => {
             all: 2,
             open: 1,
             values: [
-              { value: "inProgress", label: "Probíhá", color: "#007AFF", count: 1 },
               { value: "longTerm", label: "Dlouhodobé", color: "#AF52DE", count: 0 },
+              { value: "inProgress", label: "Probíhá", color: "#007AFF", count: 1 },
               { value: "done", label: "Hotovo", color: "#34C759", count: 1 },
               { value: "archived", label: "Archivováno", color: "#8E8E93", count: 0 },
               { value: null, count: 0 },
@@ -2232,8 +2232,8 @@ describe("item routes", () => {
       expect(res.status).toBe(200);
       const [status] = facetsBody.parse(await res.json()).facets;
       expect(status?.values.map((choice) => choice.label)).toEqual([
-        "In progress",
         "Long-term",
+        "In progress",
         "Done",
         "Archived",
         undefined,

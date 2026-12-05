@@ -907,7 +907,10 @@
         "project.tasks.all",
         "relation.add",
         "relation.remove",
-        "section.noValue"
+        "section.collapsed",
+        "section.expanded",
+        "section.noValue",
+        "section.unsorted"
       ]
     },
     {

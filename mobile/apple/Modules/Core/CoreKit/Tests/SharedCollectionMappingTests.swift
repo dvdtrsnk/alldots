@@ -34,7 +34,7 @@ final class SharedCollectionMappingTests: XCTestCase {
     func testCollectionMapsEverySectionKind() {
         let kinds: [(SharedSDK.SectionKind, CoreKit.SectionKind)] = [
             (.none, CoreKit.SectionKind.none), (.option, .option), (.day, .day), (.month, .month),
-            (.letter, .letter), (.past, .past), (.noValue, .noValue)
+            (.letter, .letter), (.past, .past), (.noValue, .noValue), (.unsorted, .unsorted)
         ]
         for (kotlin, native) in kinds {
             let section = SharedSDK.CollectionSection(kind: kotlin, key: "k", label: "l", color: nil, rows: [])
@@ -92,18 +92,8 @@ final class SharedCollectionMappingTests: XCTestCase {
     }
 
     @MainActor
-    func testCollectionMapsTheFacetBarWithEveryChip() {
-        let bar = SharedCollectionScreenModel.state(fullState()).facetBar
-        XCTAssertEqual(
-            bar,
-            FacetBar(
-                propertyKey: "tags",
-                chips: [
-                    FilterOption(value: "client", label: "Client", color: "#FF9500", count: 3, selected: true),
-                    FilterOption(value: "home", label: "Home", color: nil, count: 1, selected: false)
-                ]
-            )
-        )
+    func testCollectionMapsWhetherSectionsAreMovable() {
+        XCTAssertTrue(SharedCollectionScreenModel.state(fullState()).sectionsMovable)
     }
 
     @MainActor
@@ -122,7 +112,7 @@ final class SharedCollectionMappingTests: XCTestCase {
             layout: .list,
             sections: [],
             filterSheet: nil,
-            facetBar: nil,
+            sectionsMovable: false,
             activeFilterCount: 0,
             hasMore: false,
             loadingMore: false,
@@ -176,7 +166,7 @@ private extension SharedCollectionMappingTests {
                 )
             ],
             filterSheet: sheet(),
-            facetBar: bar(),
+            sectionsMovable: true,
             activeFilterCount: 2,
             hasMore: true,
             loadingMore: true,
@@ -186,16 +176,6 @@ private extension SharedCollectionMappingTests {
             creating: true,
             writeFailure: SharedSDK.Failed(kind: nil)
         )
-    }
-
-    func bar() -> SharedSDK.FacetBar {
-        let client = SharedSDK.FilterOption(
-            value: "client", label: "Client", color: "#FF9500", count: KotlinInt(int: 3), selected: true
-        )
-        let home = SharedSDK.FilterOption(
-            value: "home", label: "Home", color: nil, count: KotlinInt(int: 1), selected: false
-        )
-        return SharedSDK.FacetBar(propertyKey: "tags", chips: [client, home])
     }
 
     func sheet() -> SharedSDK.FilterSheet {

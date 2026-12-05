@@ -318,7 +318,8 @@ empties the write registries.
   (`quickFilters`, `defaultSort`, `dateLabels`, `collectionFilter`, `pickerFilter`,
   `facetBarProperty`; `packages/module-registry/src/manifest.ts`). The registry validates their
   shape when the module loads; `GET /api/schema` publishes them per database. `facetBarProperty`
-  names the property whose values a collection shows as a chip bar and is absent for a database
+  names the property whose values section a collection's list (the name is kept from when they
+  were a chip bar) and is absent for a database
   that declares none; the schema handler publishes it only when it is a `select` or
   `multi_select` property of that database in the response, and any other declaration fails the
   request with 500 instead of being published or dropped.

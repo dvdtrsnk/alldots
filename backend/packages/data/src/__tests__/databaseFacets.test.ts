@@ -61,8 +61,8 @@ async function notFoundAnswer(databaseId: string, input: DatabaseFacetsInput): P
 }
 
 const PROJECT_STATUS_ZERO = [
-  { value: "inProgress", label: "In progress", color: "#007AFF", count: 0 },
   { value: "longTerm", label: "Long-term", color: "#AF52DE", count: 0 },
+  { value: "inProgress", label: "In progress", color: "#007AFF", count: 0 },
   { value: "done", label: "Done", color: "#34C759", count: 0 },
   { value: "archived", label: "Archived", color: "#8E8E93", count: 0 },
 ];
@@ -117,7 +117,7 @@ describe("choke-point getDatabaseFacets (issue #1759)", () => {
       const { projects, work } = await seedProjects();
       const inWork = { type: "relation_contains", property: "company", value: work.id };
       const expected = [
-        { property: "status", all: 4, values: [...projectStatuses([2, 1, 1, 0]), { value: null, count: 0 }] },
+        { property: "status", all: 4, values: [...projectStatuses([1, 2, 1, 0]), { value: null, count: 0 }] },
       ];
 
       for (const status of [
@@ -152,7 +152,7 @@ describe("choke-point getDatabaseFacets (issue #1759)", () => {
 
       expect(answer).toEqual([
         // Inside Work, whatever the status: the company condition stays and the status condition goes.
-        { property: "status", all: 4, values: [...projectStatuses([2, 1, 1, 0]), { value: null, count: 0 }] },
+        { property: "status", all: 4, values: [...projectStatuses([1, 2, 1, 0]), { value: null, count: 0 }] },
         // In progress, whatever the company: the status condition stays and the company condition goes.
         {
           property: "company",
@@ -172,7 +172,7 @@ describe("choke-point getDatabaseFacets (issue #1759)", () => {
       const inProgress = { type: "equals", property: "status", value: "inProgress" };
       const inWork = { type: "relation_contains", property: "company", value: work.id };
       const insideWork = [
-        { property: "status", all: 4, values: [...projectStatuses([2, 1, 1, 0]), { value: null, count: 0 }] },
+        { property: "status", all: 4, values: [...projectStatuses([1, 2, 1, 0]), { value: null, count: 0 }] },
       ];
 
       expect(
@@ -194,7 +194,7 @@ describe("choke-point getDatabaseFacets (issue #1759)", () => {
       const user = { type: "is_empty", property: "systemActive" };
       const unfiltered = await facets({ databaseId: projects.id, filter: user, facets: ["status"] });
       expect(unfiltered).toEqual([
-        { property: "status", all: 6, values: [...projectStatuses([4, 1, 1, 0]), { value: null, count: 0 }] },
+        { property: "status", all: 6, values: [...projectStatuses([1, 4, 1, 0]), { value: null, count: 0 }] },
       ]);
       // The root itself is a condition on the facet: nothing remains, so every project of the database counts.
       const [withoutFilter] = await facets({ databaseId: projects.id, facets: ["status"] });
@@ -1071,8 +1071,8 @@ describe("choke-point getDatabaseFacets (issue #1759)", () => {
       const added = await cp.addPropertyOption(status.id, { label: "Paused", color: "#FF9500" });
       const user = { type: "is_empty", property: "systemActive" };
       const czech = [
-        { value: "inProgress", label: "Probíhá", color: "#007AFF", count: 0 },
         { value: "longTerm", label: "Dlouhodobé", color: "#AF52DE", count: 0 },
+        { value: "inProgress", label: "Probíhá", color: "#007AFF", count: 0 },
         { value: "done", label: "Hotovo", color: "#34C759", count: 0 },
         { value: "archived", label: "Archivováno", color: "#8E8E93", count: 0 },
       ];

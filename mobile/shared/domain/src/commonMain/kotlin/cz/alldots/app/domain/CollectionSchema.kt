@@ -61,7 +61,8 @@ data class DateLabels(val past: String, val noDate: String)
 /**
  * One database as `/api/schema` describes it. [collectionFilter] selects the items that belong in the collection,
  * [pickerFilter] the items a picker of this database offers by default. [facetBarProperty] is the key of the select or
- * multi-select property whose values the collection shows as a bar of chips above its list (`null` for no bar).
+ * multi-select property whose values section the collection's list (`null` for none); the schema keeps the name it
+ * had when those values were a bar of chips.
  */
 data class CollectionDatabase(
     val id: String,

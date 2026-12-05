@@ -430,8 +430,8 @@ describe("q on database.query, view.query and item.count (issue #1857)", () => {
 
         expect(grouped?.count).toBe(3);
         expect(grouped?.groups).toEqual([
-          { key: "inProgress", count: 1 },
           { key: "longTerm", count: 1 },
+          { key: "inProgress", count: 1 },
           { key: "done", count: 1 },
         ]);
       }));

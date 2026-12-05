@@ -59,12 +59,18 @@ let project = Project(
                 // The APNs environment the device token is registered for, by build configuration.
                 "AlldotsApnsEnvironment": "$(ALLDOTS_APNS_ENVIRONMENT)",
                 "UILaunchScreen": [:],
-                // The type a drag of a calendar item carries within the app and between its windows; other apps take
-                // the iCalendar and plain-text forms the same drag also offers.
+                // The types a drag carries within the app and between its windows: a calendar item (other apps take
+                // the iCalendar and plain-text forms the same drag also offers) and a row of a sectioned collection
+                // moved to another section (other apps take its title as plain text).
                 "UTExportedTypeDeclarations": [
                     [
                         "UTTypeIdentifier": "cz.alldots.calendar-item",
                         "UTTypeDescription": "Alldots calendar item",
+                        "UTTypeConformsTo": ["public.data"],
+                    ],
+                    [
+                        "UTTypeIdentifier": "cz.alldots.collection-item",
+                        "UTTypeDescription": "Alldots collection item",
                         "UTTypeConformsTo": ["public.data"],
                     ],
                 ],
@@ -155,6 +161,7 @@ let project = Project(
             sources: [
                 "UITests/**",
                 "Sources/AppIdentifiers.swift",
+                "../../Modules/Features/Collections/Sources/CollectionsIdentifiers.swift",
                 "../../Modules/Features/Journal/Sources/JournalIdentifiers.swift",
                 "../../Modules/Features/Overview/Sources/OverviewIdentifiers.swift",
                 "../../Modules/Features/Semp/Sources/SempIdentifiers.swift",

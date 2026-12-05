@@ -33,6 +33,8 @@ public enum SortAxis: Equatable, Sendable, Hashable {
 public enum SectionKind: Equatable, Sendable {
 
     case none, option, day, month, letter, past, noValue
+    /// The items holding none of the values the list is sectioned by (a project without a tag); its key is empty.
+    case unsorted
 }
 
 public struct CollectionHeader: Equatable, Sendable {
@@ -175,19 +177,6 @@ public struct FilterGroup: Equatable, Sendable, Identifiable {
     }
 }
 
-/// The chips above the list, one per value of the database's facet bar property that items hold. A chip toggles its
-/// value in the same selection the filter sheet edits (`.filter(.toggle(propertyKey:value:))` with `propertyKey`).
-public struct FacetBar: Equatable, Sendable {
-
-    public let propertyKey: String
-    public let chips: [FilterOption]
-
-    public init(propertyKey: String, chips: [FilterOption]) {
-        self.propertyKey = propertyKey
-        self.chips = chips
-    }
-}
-
 /// The filter sheet once it was opened: its groups, or why they are missing.
 public struct FilterSheet: Equatable, Sendable {
 
@@ -219,8 +208,9 @@ public struct CollectionState: Equatable, Sendable {
     public var layout: CollectionLayout
     public var sections: [CollectionSection]
     public var filterSheet: FilterSheet?
-    /// Nil when the database declares no bar or no item holds a value of it.
-    public var facetBar: FacetBar?
+    /// True while the list is sectioned by the values of its database's section property (a project's tags) and a
+    /// row can be moved between those sections with `.moveToSection`.
+    public var sectionsMovable: Bool
     public var activeFilterCount: Int
     public var hasMore: Bool
     public var loadingMore: Bool
@@ -244,7 +234,7 @@ public struct CollectionState: Equatable, Sendable {
         layout: CollectionLayout = .list,
         sections: [CollectionSection] = [],
         filterSheet: FilterSheet? = nil,
-        facetBar: FacetBar? = nil,
+        sectionsMovable: Bool = false,
         activeFilterCount: Int = 0,
         hasMore: Bool = false,
         loadingMore: Bool = false,
@@ -267,7 +257,7 @@ public struct CollectionState: Equatable, Sendable {
         self.layout = layout
         self.sections = sections
         self.filterSheet = filterSheet
-        self.facetBar = facetBar
+        self.sectionsMovable = sectionsMovable
         self.activeFilterCount = activeFilterCount
         self.hasMore = hasMore
         self.loadingMore = loadingMore
@@ -292,6 +282,9 @@ public enum CollectionAction: Equatable, Sendable {
     case loadMore
     case openItem(id: String)
     case dismissWriteFailure
+    /// Moves the item from the section keyed `fromSection` to the section keyed `toSection` of the property the list
+    /// is sectioned by; the unsorted section's key is empty, and moving there clears the property.
+    case moveToSection(itemId: String, fromSection: String, toSection: String)
     case filter(Filter)
     case write(Write)
 

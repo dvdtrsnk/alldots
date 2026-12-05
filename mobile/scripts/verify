@@ -387,13 +387,59 @@ node_tests() {
     node --test "${tests[@]}"
 }
 
+# bundled_xctestrun <scheme>: writes a copy of the scheme's macOS xctestrun whose DYLD_*_PATH variables no longer list
+# the build products directory and prints its path. The sandboxed test host then loads its frameworks from its own
+# bundle. Loaded from the products directory they are files outside the app, which macOS opens on an external volume
+# only after the user allows the app to access it, so the test host waits for that prompt and never connects. The copy
+# also sets the XCTDisableAggressiveSymbolication default: symbolicating a failed assertion in the test host reads the
+# object files in the build directory, the same wait, so a failing test would hang the run instead of reporting it.
+bundled_xctestrun() {
+    local products=$derived_data/Build/Products
+    local sources=("$products/$1"_macosx[0-9]*-arm64.xctestrun)
+    if ((${#sources[@]} != 1)) || [[ ! -f ${sources[0]} ]]; then
+        echo "expected one $1 macOS xctestrun in $products, found: ${sources[*]}" >&2
+        return 1
+    fi
+    local copy=$products/$1_macosx-bundled.xctestrun
+    cp "${sources[0]}" "$copy" || return
+    local targets target key value kept
+    targets=$(plutil -p "$copy" | sed -nE 's/^  "([A-Za-z0-9_]+)" => \{$/\1/p') || return
+    for target in $targets; do
+        [[ $target == __xctestrun_metadata__ ]] && continue
+        plutil -extract "$target.CommandLineArguments" raw -o - "$copy" >/dev/null 2>&1 ||
+            plutil -insert "$target.CommandLineArguments" -array "$copy" || return
+        plutil -insert "$target.CommandLineArguments" -string -XCTDisableAggressiveSymbolication -append "$copy" || return
+        plutil -insert "$target.CommandLineArguments" -string YES -append "$copy" || return
+        for key in DYLD_LIBRARY_PATH DYLD_FRAMEWORK_PATH __XPC_DYLD_LIBRARY_PATH __XPC_DYLD_FRAMEWORK_PATH; do
+            value=$(plutil -extract "$target.TestingEnvironmentVariables.$key" raw -o - "$copy" 2>/dev/null) || continue
+            kept=$(tr ':' '\n' <<<"$value" | { grep -v '^__TESTROOT__/' || true; } | paste -sd: -)
+            if [[ -n $kept ]]; then
+                plutil -replace "$target.TestingEnvironmentVariables.$key" -string "$kept" "$copy" || return
+            else
+                plutil -remove "$target.TestingEnvironmentVariables.$key" "$copy" || return
+            fi
+        done
+    done
+    printf '%s' "$copy"
+}
+
 # xcodebuild_test <scheme> <destination>: runs the scheme's tests into a result bundle next to the log, then fails
-# unless the bundle reports at least one passed test and no failed one.
+# unless the bundle reports at least one passed test and no failed one. On macOS the tests run from bundled_xctestrun.
 xcodebuild_test() {
     local bundle=${run_log%.log}.xcresult
-    echo "\$ xcodebuild test -workspace $workspace -scheme $1 -destination $2 -derivedDataPath $derived_data -resultBundlePath $bundle"
-    xcodebuild test -workspace "$workspace" -scheme "$1" -destination "$2" \
-        -derivedDataPath "$derived_data" -resultBundlePath "$bundle" || return
+    if [[ $2 == platform=macOS* ]]; then
+        echo "\$ xcodebuild build-for-testing -workspace $workspace -scheme $1 -destination $2 -derivedDataPath $derived_data"
+        xcodebuild build-for-testing -workspace "$workspace" -scheme "$1" -destination "$2" \
+            -derivedDataPath "$derived_data" || return
+        local xctestrun
+        xctestrun=$(bundled_xctestrun "$1") || return
+        echo "\$ xcodebuild test-without-building -xctestrun $xctestrun -destination $2 -resultBundlePath $bundle"
+        xcodebuild test-without-building -xctestrun "$xctestrun" -destination "$2" -resultBundlePath "$bundle" || return
+    else
+        echo "\$ xcodebuild test -workspace $workspace -scheme $1 -destination $2 -derivedDataPath $derived_data -resultBundlePath $bundle"
+        xcodebuild test -workspace "$workspace" -scheme "$1" -destination "$2" \
+            -derivedDataPath "$derived_data" -resultBundlePath "$bundle" || return
+    fi
     local summary=$bundle.summary.json passed failed_tests
     xcrun xcresulttool get test-results summary --path "$bundle" --compact >"$summary" || return
     passed=$(plutil -extract passedTests raw -o - "$summary") || return

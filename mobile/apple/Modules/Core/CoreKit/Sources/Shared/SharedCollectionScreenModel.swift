@@ -60,7 +60,7 @@ extension SharedCollectionScreenModel {
             layout: layout(state.layout),
             sections: state.sections.map(section),
             filterSheet: state.filterSheet.map(sheet),
-            facetBar: state.facetBar.map(bar),
+            sectionsMovable: state.sectionsMovable,
             activeFilterCount: Int(state.activeFilterCount),
             hasMore: state.hasMore,
             loadingMore: state.loadingMore,
@@ -83,6 +83,8 @@ extension SharedCollectionScreenModel {
         case .loadMore: SharedSDK.CollectionActionLoadMore.shared
         case .openItem(let id): SharedSDK.CollectionActionOpenItem(id: id)
         case .dismissWriteFailure: SharedSDK.CollectionActionDismissWriteFailure.shared
+        case .moveToSection(let itemId, let fromSection, let toSection):
+            SharedSDK.CollectionActionMoveToSection(itemId: itemId, from: fromSection, to: toSection)
         case .filter(let filter): filterAction(filter)
         case .write(let write): writeAction(write)
         }
@@ -193,6 +195,7 @@ extension SharedCollectionScreenModel {
         case .letter: kind = .letter
         case .past: kind = .past
         case .noValue: kind = .noValue
+        case .unsorted: kind = .unsorted
         }
         return CollectionSection(
             kind: kind,
@@ -228,10 +231,6 @@ extension SharedCollectionScreenModel {
                 )
             }
         )
-    }
-
-    static func bar(_ bar: SharedSDK.FacetBar) -> FacetBar {
-        FacetBar(propertyKey: bar.propertyKey, chips: bar.chips.map(option))
     }
 
     static func option(_ option: SharedSDK.FilterOption) -> FilterOption {

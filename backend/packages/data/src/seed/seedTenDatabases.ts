@@ -104,7 +104,7 @@ export async function seedTenDatabasesInTransaction(
       type: "select",
       owner: "user",
       config: {
-        ...selectConfig(["inProgress", "longTerm", "done", "archived"], {
+        ...selectConfig(["longTerm", "inProgress", "done", "archived"], {
           inProgress: "#007AFF",
           longTerm: "#AF52DE",
           done: "#34C759",

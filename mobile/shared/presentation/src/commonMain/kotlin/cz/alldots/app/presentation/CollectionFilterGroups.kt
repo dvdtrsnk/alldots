@@ -59,17 +59,6 @@ internal fun filterGroups(
     if (options.isEmpty()) null else FilterGroup(property.key, property.name, kind, options)
 }
 
-/**
- * The chips above the list: the values of the database's facet bar property that items hold, from the bar's own
- * facet, each selected when the filter sheet's selection holds it. `null` when the database declares no bar, or when
- * no item holds any of its values.
- */
-internal fun facetBar(database: CollectionDatabase, facet: FacetResult?, selections: Selections): FacetBar? {
-    val property = database.facetBarProperty?.let(database::property) ?: return null
-    val chips = facetOptions(property, facet, selections)
-    return if (chips.isEmpty()) null else FacetBar(property.key, chips)
-}
-
 /** The choices of [facet] that items hold, labelled by the server or else by the property's own options. */
 private fun facetOptions(
     property: CollectionProperty,
