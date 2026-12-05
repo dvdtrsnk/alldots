@@ -3,9 +3,10 @@ import SwiftUI
 
 /// How the calendar moves between a year, a month and a day, as the system Calendar does. Between a year and a
 /// month the view zooms on the place of the month in the year's grid: the month shrinks into its small month while
-/// the year opens out of it, or the other way round. Between a month and a day both views move by
-/// the distance between the selected day in the month's grid and in the day's week strip, so the week's row slides
-/// between the two places; the month's other rows and the whole day fade, while the week's row stays.
+/// the year opens out of it, or the other way round. Between a month and a day the month moves by the distance
+/// between the selected day in the month's grid and in the day's week strip, so the week's row slides onto the strip
+/// and turns into it, and the day's header moves with it; the month's rows below the week slide down out of the
+/// screen, its parts above fade, and the day's timeline comes in where it rests, in the room they leave.
 struct CalendarZoomTransition: Equatable {
 
     // MARK: - Properties
@@ -36,10 +37,9 @@ struct CalendarZoomTransition: Equatable {
     /// `CalendarZoomEffect.shown` of that look shows.
     func effect(for zoom: CalendarZoom) -> CalendarZoomEffect {
         if let shift = weekShift {
-            return CalendarZoomEffect(
-                offset: zoom == .month ? -shift : shift,
-                keepsRow: zoom == .month
-            )
+            return zoom == .month
+                ? CalendarZoomEffect(offset: -shift, keepsRow: true, drop: space.height + shift)
+                : CalendarZoomEffect(stripShift: shift)
         }
         guard isBetweenYearAndMonth else { return CalendarZoomEffect() }
         let monthScale = self.monthScale

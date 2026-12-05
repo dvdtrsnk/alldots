@@ -16,6 +16,9 @@ struct CalendarWeekStrip: View {
     /// Where a change of zoom finds the places it moves between.
     @Environment(\.calendarZoomMeasures)
     private var zoomMeasures
+    /// How far a change of zoom has moved the strip from where it rests, which the measure of its day leaves out.
+    @Environment(\.calendarZoomStripShift)
+    private var zoomStripShift
 
     // MARK: - Body
     var body: some View {
@@ -48,7 +51,9 @@ private extension CalendarWeekStrip {
                             .padding(.horizontal, Self.capsulePadding)
                             .frame(minWidth: Self.capsuleHeight, minHeight: Self.capsuleHeight)
                             .background(capsule(day))
-                            .measuresZoomFrame(if: day == selectedDay) { zoomMeasures?.stripDay = $0 }
+                            .measuresZoomFrame(if: day == selectedDay) {
+                                zoomMeasures?.stripDay = $0.offsetBy(dx: 0, dy: -zoomStripShift)
+                            }
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(CalendarDates.dayTitle(day))
@@ -57,8 +62,21 @@ private extension CalendarWeekStrip {
                 .frame(maxWidth: .infinity)
             }
         }
-        .padding(.horizontal, 8)
+        .padding(.horizontal, Self.inset)
         .animation(.easeInOut(duration: Self.duration), value: selectedDay)
+    }
+}
+
+// MARK: - Layout
+extension CalendarWeekStrip {
+
+    /// The room the strip leaves at each side.
+    static let inset: CGFloat = 8
+
+    /// How much wider a row of days filling `width` is than the strip's days inside its side insets.
+    static func widening(in width: CGFloat) -> CGFloat {
+        let strip = width - inset * 2
+        return strip > 0 ? width / strip : 1
     }
 }
 
