@@ -68,8 +68,8 @@ export interface ModuleDatabaseDescriptor {
   /** The items a picker for this database offers by default; an opaque filter tree. */
   pickerFilter?: ModuleOpaqueFilter;
   /**
-   * Key of the property whose values the collection screen shows as a bar of chips above its list;
-   * absent means no bar. The schema endpoint refuses to publish a key that is not a `select` or
+   * Key of the property whose values section the collection screen's list (the name is kept from when
+   * they were a bar of chips); absent means none. The schema endpoint refuses to publish a key that is not a `select` or
    * `multi_select` property of the database.
    */
   facetBarProperty?: string;

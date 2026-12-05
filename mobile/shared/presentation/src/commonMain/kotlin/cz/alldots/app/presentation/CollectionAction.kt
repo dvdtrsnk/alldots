@@ -17,6 +17,13 @@ sealed interface CollectionAction {
     data class OpenItem(val id: String) : CollectionAction
     data object DismissWriteFailure : CollectionAction
 
+    /**
+     * Moves the item from the section keyed [from] to the section keyed [to], both sections of the property the list
+     * is sectioned by ([CollectionState.sectionsMovable]): the item loses the value [from] and gains the value [to],
+     * keeping its other values. Moving it to the [SectionKind.UNSORTED] section (key `""`) clears the property.
+     */
+    data class MoveToSection(val itemId: String, val from: String, val to: String) : CollectionAction
+
     /** The filter sheet. */
     sealed interface Filter : CollectionAction {
         /** Opens the sheet: loads the choices of every filterable property under the current filter. */

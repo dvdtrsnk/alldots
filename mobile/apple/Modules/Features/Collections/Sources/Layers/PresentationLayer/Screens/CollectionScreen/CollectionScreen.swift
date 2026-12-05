@@ -3,9 +3,10 @@ import DesignSystem
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// One collection of any database: a list, gallery or board of its items with search, quick filters, order, a
-/// filter sheet and, where the database declares one, a bar of chips above the items. Projects, People, Companies,
-/// Events and Files are this screen over different targets.
+/// One collection of any database: a list, gallery or board of its items with search, quick filters, order and a
+/// filter sheet. A heading of the list collapses its rows when tapped, and where the list is sectioned by its
+/// database's section property (a project's tags) a row is moved to another section by dragging it there. Projects,
+/// People, Companies, Events and Files are this screen over different targets.
 struct CollectionScreen: View {
 
     // MARK: - Dependencies
@@ -16,6 +17,8 @@ struct CollectionScreen: View {
     @State private var isNaming = false
     @State private var isImporting = false
     @State private var hasAppeared = false
+    /// The ids of the list's sections whose rows are hidden.
+    @State private var collapsed: Set<String> = []
 
     // MARK: - Init
     init(viewModel: @autoclosure @escaping () -> CollectionViewModel) {
@@ -99,35 +102,23 @@ private extension CollectionScreen {
             switch state.layout {
             case .list: list(state, appearance)
             case .gallery:
-                CollectionGalleryView(sections: state.sections, appearance: appearance, open: open) {
-                    filters(state)
-                }
+                CollectionGalleryView(sections: state.sections, appearance: appearance, open: open)
             case .board:
-                CollectionBoardView(sections: state.sections, appearance: appearance, open: open) {
-                    filters(state)
-                }
+                CollectionBoardView(sections: state.sections, appearance: appearance, open: open)
             }
         }
     }
 
     func list(_ state: CollectionState, _ appearance: CollectionAppearance) -> some View {
         List {
-            if state.facetBar != nil {
-                Section { filters(state) }
-                    .listRowInsets(EdgeInsets())
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-            }
             ForEach(state.sections) { section in
-                Section {
-                    ForEach(section.rows) { row in
-                        CollectionRowView(row: row, appearance: appearance, showsStatus: state.selectedSort != .group) {
-                            open(row)
-                        }
-                    }
-                } header: {
-                    if section.kind != .none {
-                        CollectionSectionHeader(section: section, format: appearance.format)
+                if section.kind == .none {
+                    Section { rows(of: section, state, appearance) }
+                } else {
+                    Section(isExpanded: expansion(of: section)) {
+                        rows(of: section, state, appearance)
+                    } header: {
+                        header(of: section, state, appearance)
                     }
                 }
             }
@@ -143,14 +134,34 @@ private extension CollectionScreen {
         }
     }
 
-    /// The custom filters every layout shows under the search field, in the scrolling content so that they move with
-    /// the title and the search field (a pull to refresh included) and fade under the top bar with the items. Only
-    /// a database that declares a bar has any.
-    @ViewBuilder
-    func filters(_ state: CollectionState) -> some View {
-        if let bar = state.facetBar {
-            CollectionFacetBarView(bar: bar, send: viewModel.send)
+    /// The rows of `section`; a row shows its status unless the sections are the statuses themselves.
+    func rows(
+        of section: CollectionSection,
+        _ state: CollectionState,
+        _ appearance: CollectionAppearance
+    ) -> some View {
+        ForEach(section.rows) { row in
+            CollectionRowView(row: row, appearance: appearance, showsStatus: showsStatus(state)) { open(row) }
+                .sectionMove(section, row: row, isEnabled: state.sectionsMovable, send: viewModel.send)
         }
+    }
+
+    /// The heading of `section`, which shows or hides its rows when tapped and takes rows dropped on it.
+    func header(
+        of section: CollectionSection,
+        _ state: CollectionState,
+        _ appearance: CollectionAppearance
+    ) -> some View {
+        let isExpanded = !collapsed.contains(section.id)
+        return Button { toggle(section) } label: {
+            CollectionSectionHeader(section: section, format: appearance.format, isExpanded: isExpanded)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(.isHeader)
+        .accessibilityValue(Text(isExpanded ? "section.expanded" : "section.collapsed", bundle: .module))
+        .accessibilityIdentifier(CollectionsIdentifiers.sectionPrefix + section.id)
+        .sectionMove(section, isEnabled: state.sectionsMovable, send: viewModel.send)
     }
 
     @ToolbarContentBuilder
@@ -216,6 +227,26 @@ private extension CollectionScreen {
         #else
         .automatic
         #endif
+    }
+
+    /// A row shows its status unless the list is sectioned by the statuses; tag sections leave the status to the row.
+    func showsStatus(_ state: CollectionState) -> Bool {
+        state.sectionsMovable || state.selectedSort != .group
+    }
+
+    func expansion(of section: CollectionSection) -> Binding<Bool> {
+        Binding(
+            get: { !collapsed.contains(section.id) },
+            set: { isExpanded in
+                if isExpanded { collapsed.remove(section.id) } else { collapsed.insert(section.id) }
+            }
+        )
+    }
+
+    func toggle(_ section: CollectionSection) {
+        withAnimation {
+            if collapsed.contains(section.id) { collapsed.remove(section.id) } else { collapsed.insert(section.id) }
+        }
     }
 
     func appearance(_ state: CollectionState) -> CollectionAppearance {

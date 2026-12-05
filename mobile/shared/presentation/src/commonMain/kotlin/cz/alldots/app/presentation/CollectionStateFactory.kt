@@ -12,14 +12,14 @@ internal fun CollectionDatabase.header() = CollectionHeader(id, key, name, icon,
 internal class CollectionLoaded(val opened: OpenedCollection, val items: List<CollectionItem>, val nextCursor: String?)
 
 /**
- * What the screen shows for [loaded] under [inputs], with the sheet's [facets] and the [bar]'s facet; the filter sheet,
- * creation and write failure carry over.
+ * What the screen shows for [loaded] under [inputs], with the sheet's [facets]; the filter sheet, creation and write
+ * failure carry over. A list or gallery of a database that declares a section property is sectioned by its values
+ * whatever it is ordered by; a board always keeps its status columns.
  */
 internal fun collectionState(
     loaded: CollectionLoaded,
     inputs: Inputs,
     facets: List<FacetResult>,
-    bar: FacetResult?,
     previous: CollectionState,
 ): CollectionState {
     val opened = loaded.opened
@@ -29,6 +29,7 @@ internal fun collectionState(
     val layout = inputs.layout?.takeIf { it in layouts } ?: database.defaultLayout(layouts)
     val first = inputs.sortOf(database).firstOrNull()
     val axis = inputs.axis ?: first?.let(database::axisOf)
+    val sectioned = database.sectionProperty()?.takeIf { layout != CollectionLayout.BOARD }
     return CollectionState(
         phase = if (rows.isEmpty()) CollectionPhase.EMPTY else CollectionPhase.CONTENT,
         header = database.header(),
@@ -40,9 +41,10 @@ internal fun collectionState(
         descending = if (inputs.axis != null) inputs.descending else first?.descending ?: false,
         layouts = layouts,
         layout = layout,
-        sections = sectionsOf(rows, database, layout, axis, opened.today),
+        sections = sectioned?.let { sectionsByValue(loaded.items, rows, it) }
+            ?: sectionsOf(rows, database, layout, axis, opened.today),
         filterSheet = previous.filterSheet?.copy(groups = filterGroups(database, facets, inputs.selections)),
-        facetBar = facetBar(database, bar, inputs.selections),
+        sectionsMovable = sectioned != null && !sectioned.system,
         activeFilterCount = inputs.selections.count,
         hasMore = loaded.nextCursor != null,
         canCreate = database.title != null && database.uploadProperty() == null,
