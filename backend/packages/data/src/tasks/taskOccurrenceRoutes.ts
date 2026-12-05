@@ -113,13 +113,17 @@ export function createTaskOccurrenceMaterializeRouteHandler(pool: Pool) {
       if (series.anchorDate === null || series.template === null) {
         throw new Error(`Series ${seriesId} has no anchor date or template`);
       }
-      // A stored occurrence stands on a date of the rule. A missing one must be a date the projection shows: a
+      // A stored occurrence of a fixed series stands on a date of the rule; a floating one is dated from completions,
+      // off the anchor's steps, so it stands as stored. A missing one must be a date the projection shows: a
       // skipped date, one a moved occurrence passed, or a floating date off the current occurrence's steps is not
       // one, so it cannot be stored either. One stored while this request waited for the series row is a conflict.
       // The advance, the nightly close and this route all store occurrences under the series row lock, so none can
       // store one in between; a series edit re-reads open occurrences under the same lock.
       if (stored) {
-        if (occurrenceDatesInRange(series.rule, series.anchorDate, occurrenceDate, occurrenceDate).length === 0) {
+        if (
+          series.mode === "fixed" &&
+          occurrenceDatesInRange(series.rule, series.anchorDate, occurrenceDate, occurrenceDate).length === 0
+        ) {
           throw new ValidationError("The series has no occurrence on that date", { field: "occurrenceDate" });
         }
       } else {

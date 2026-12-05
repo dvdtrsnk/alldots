@@ -498,6 +498,23 @@ describe("POST /api/tasks/series/:seriesId/occurrences/:date (issue #1720)", () 
     expect([await occurrences(seriesId), await stored(currentId)]).toEqual(before);
   });
 
+  it("completes a stored occurrence of a floating series that is off the anchor's steps", async () => {
+    const { seriesId } = await series({ mode: "floating", rule: { unit: "days", n: 3 } });
+    // Done a day late, a floating series continues three days from the completion: the 18th is off the anchor's steps.
+    const late = await runInTenant(tenant, () =>
+      createSeriesOccurrence(pool, {
+        databaseId: tasksId,
+        seriesId,
+        occurrenceDate: "2026-10-18",
+        status: "notDone",
+      }),
+    );
+    const response = await post(seriesId, "2026-10-18", { status: "done" });
+    expect(response.status).toBe(200);
+    expect(response.item.id).toBe(late);
+    expect((await stored(late)).properties).toMatchObject({ status: "done", occurrenceDate: "2026-10-18" });
+  });
+
   it("refuses a stored occurrence whose date the rule does not give, and leaves it unchanged", async () => {
     const { seriesId } = await series({ preset: "weekly" });
     // An occurrence on a Saturday of a Friday series: stored occurrences can be off-rule after a rule change, an
