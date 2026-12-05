@@ -1,9 +1,9 @@
 ---
-status: accepted
+status: superseded
 date: 2026-11-27
 area: [mobile, backend]
 supersedes: []
-superseded-by: null
+superseded-by: 2026-12-05-a-collections-declared-property-sections-its-list-instead-of-a-chip-bar
 ---
 
 # Collections have no area target, and a facet bar is declared by the schema

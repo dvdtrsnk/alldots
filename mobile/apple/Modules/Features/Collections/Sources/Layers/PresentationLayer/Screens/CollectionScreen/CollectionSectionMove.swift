@@ -25,6 +25,7 @@ private struct CollectionSectionDrop: ViewModifier {
 
     // MARK: - State
     @State private var isTargeted = false
+    @State private var drop: CollectionSectionDropProviders?
     @Environment(\.scenePhase)
     private var scenePhase
 
@@ -38,8 +39,19 @@ private struct CollectionSectionDrop: ViewModifier {
             }
             .onDrop(
                 of: [CollectionItemTransfer.contentType],
-                delegate: CollectionSectionDropDelegate(section: section, isTargeted: $isTargeted, send: send)
+                delegate: CollectionSectionDropDelegate(isTargeted: $isTargeted, drop: $drop)
             )
+            // Reading the dropped rows runs as the section's task, so it is cancelled when the section goes away and
+            // a row read after that moves nothing.
+            .task(id: drop) {
+                guard let drop else { return }
+                for provider in drop.providers {
+                    let item = await CollectionItemTransfer.item(of: provider)
+                    guard !Task.isCancelled else { return }
+                    guard let item else { continue }
+                    CollectionItemTransfer.moves([item], to: section).forEach(send)
+                }
+            }
             .background {
                 if isTargeted {
                     RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
@@ -50,14 +62,21 @@ private struct CollectionSectionDrop: ViewModifier {
     }
 }
 
+/// The providers of one drop on a section; each drop is new even when it carries the same rows.
+private struct CollectionSectionDropProviders: Equatable {
+
+    let id = UUID()
+    let providers: [NSItemProvider]
+}
+
 /// Proposes a move, not a copy, so the system draws no plus badge on the dragged row: the row leaves its section. What
-/// a drag carries can be read only at its drop.
+/// a drag carries can be read only after the drop is accepted, so a drop of rows from this same section is accepted
+/// too and moves nothing.
 private struct CollectionSectionDropDelegate: DropDelegate {
 
     // MARK: - Dependencies
-    let section: CollectionSection
     @Binding var isTargeted: Bool
-    let send: (CollectionAction) -> Void
+    @Binding var drop: CollectionSectionDropProviders?
 
     // MARK: - DropDelegate
     func validateDrop(info: DropInfo) -> Bool {
@@ -79,17 +98,18 @@ private struct CollectionSectionDropDelegate: DropDelegate {
     func performDrop(info: DropInfo) -> Bool {
         isTargeted = false
         let providers = info.itemProviders(for: [CollectionItemTransfer.contentType])
-        Task { @MainActor in
-            for provider in providers {
-                guard let item = await Self.item(of: provider) else { continue }
-                CollectionItemTransfer.moves([item], to: section).forEach(send)
-            }
-        }
-        return !providers.isEmpty
+        guard !providers.isEmpty else { return false }
+        drop = CollectionSectionDropProviders(providers: providers)
+        return true
     }
+}
+
+// MARK: - Loading
+private extension CollectionItemTransfer {
 
     /// The row a provider carries; nil when it carries none, which leaves the row where it is.
-    private static func item(of provider: NSItemProvider) async -> CollectionItemTransfer? {
+    @MainActor
+    static func item(of provider: NSItemProvider) async -> CollectionItemTransfer? {
         await withCheckedContinuation { continuation in
             _ = provider.loadTransferable(type: CollectionItemTransfer.self) { result in
                 continuation.resume(returning: try? result.get())

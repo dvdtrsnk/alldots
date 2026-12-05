@@ -2,7 +2,7 @@
 status: accepted
 date: 2026-12-05
 area: [mobile]
-supersedes: []
+supersedes: [2026-11-27-collections-have-no-area-target-and-a-schema-declared-facet-bar]
 superseded-by: null
 ---
 
