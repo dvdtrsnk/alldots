@@ -25,10 +25,17 @@ private struct CollectionSectionDrop: ViewModifier {
 
     // MARK: - State
     @State private var isTargeted = false
+    @Environment(\.scenePhase)
+    private var scenePhase
 
     // MARK: - Body
     func body(content: Content) -> some View {
         content
+            // A drag that ends while the app is not in front (sent home mid-drag) never exits the section, so the
+            // tint is dropped whenever the app leaves the foreground.
+            .onChange(of: scenePhase) { _, phase in
+                if phase != .active { isTargeted = false }
+            }
             .onDrop(
                 of: [CollectionItemTransfer.contentType],
                 delegate: CollectionSectionDropDelegate(section: section, isTargeted: $isTargeted, send: send)
