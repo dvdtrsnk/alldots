@@ -2,14 +2,17 @@ package cz.alldots.app.presentation
 
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.DeleteImpact
+import cz.alldots.app.domain.PageContent
 import cz.alldots.app.domain.RepositoryResult
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -77,4 +80,74 @@ class ItemViewModelChangesTest : MainDispatcherTest() {
             assertNull(vm.state.value.deletion)
             vm.close()
         }
+
+    @Test fun `a change elsewhere reads the page again in place and a new version replaces the one shown`() =
+        runTest(dispatcher) {
+            val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+            fake.itemAnswer = { RepositoryResult.Content(projectItem("p1", "Alldots iOS")) }
+            fake.pageAnswer = { RepositoryResult.Content(PageContent("First", "e1")) }
+            val vm = CollectionViewModelFactory(fake, fake, changes).itemViewModel("p1", "projects")
+            runCurrent()
+            assertEquals(PageView(PageStatus.READY, "First", null), vm.state.value.page)
+            fake.pageAnswer = { RepositoryResult.Content(PageContent("Edited elsewhere", "e2")) }
+            changes.emit(Unit)
+            runCurrent()
+            assertEquals(PageView(PageStatus.READY, "Edited elsewhere", null), vm.state.value.page)
+            vm.close()
+        }
+
+    @Test fun `a page reread that fails keeps the page shown`() = runTest(dispatcher) {
+        val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+        fake.itemAnswer = { RepositoryResult.Content(projectItem("p1", "Alldots iOS")) }
+        fake.pageAnswer = { RepositoryResult.Content(PageContent("First", "e1")) }
+        val vm = CollectionViewModelFactory(fake, fake, changes).itemViewModel("p1", "projects")
+        runCurrent()
+        fake.pageAnswer = { failure(FailureKind.UNAVAILABLE) }
+        changes.emit(Unit)
+        runCurrent()
+        assertEquals(PageView(PageStatus.READY, "First", null), vm.state.value.page)
+        vm.close()
+    }
+
+    @Test fun `a page that failed to load is not reread on a change`() = runTest(dispatcher) {
+        val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+        fake.itemAnswer = { RepositoryResult.Content(projectItem("p1", "Alldots iOS")) }
+        fake.pageAnswer = { failure(FailureKind.UNAVAILABLE) }
+        val vm = CollectionViewModelFactory(fake, fake, changes).itemViewModel("p1", "projects")
+        runCurrent()
+        assertEquals(PageStatus.ERROR, vm.state.value.page.status)
+        fake.pageAnswer = { RepositoryResult.Content(PageContent("Later", "e2")) }
+        changes.emit(Unit)
+        runCurrent()
+        assertEquals(PageStatus.ERROR, vm.state.value.page.status)
+        vm.close()
+    }
+
+    @Test fun `an item deleted elsewhere closes its screen`() = runTest(dispatcher) {
+        val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+        fake.itemAnswer = { RepositoryResult.Content(projectItem("p1", "Alldots iOS")) }
+        val vm = CollectionViewModelFactory(fake, fake, changes).itemViewModel("p1", "projects")
+        val seen = mutableListOf<ItemEffect>()
+        backgroundScope.launch { vm.effects.collect { seen += it } }
+        runCurrent()
+        fake.itemAnswer = { failure(FailureKind.NOT_FOUND) }
+        changes.emit(Unit)
+        runCurrent()
+        assertTrue(vm.state.value.deleted)
+        assertEquals(listOf<ItemEffect>(ItemEffect.Close), seen)
+        vm.close()
+    }
+
+    @Test fun `a quiet read that fails otherwise keeps the item shown`() = runTest(dispatcher) {
+        val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+        fake.itemAnswer = { RepositoryResult.Content(projectItem("p1", "Alldots iOS")) }
+        val vm = CollectionViewModelFactory(fake, fake, changes).itemViewModel("p1", "projects")
+        runCurrent()
+        fake.itemAnswer = { failure(FailureKind.UNAVAILABLE) }
+        changes.emit(Unit)
+        runCurrent()
+        assertFalse(vm.state.value.deleted)
+        assertEquals("Alldots iOS", vm.state.value.header?.title)
+        vm.close()
+    }
 }

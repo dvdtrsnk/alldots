@@ -10,11 +10,11 @@ import cz.alldots.app.presentation.NoteEditorViewModelFactory
 
 /**
  * The note editor of [HomeSDK]. Every call creates a new ViewModel that the caller owns; it reads its page again when
- * [pages] names it.
+ * [pages] names it, and again on every change of the window's items.
  */
 class NoteEditorSDK internal constructor(api: AuthenticatedApi, pages: PageChanges) {
     private val viewModels = HttpJournalRepository(api).let { journal ->
-        NoteEditorViewModelFactory(HttpNotePageRepository(api, journal), journal, pages.events)
+        NoteEditorViewModelFactory(HttpNotePageRepository(api, journal), journal, pages.events, api.changes.events)
     }
 
     fun noteEditorViewModel(source: NoteEditorSource): NoteEditorViewModel = viewModels.noteEditorViewModel(source)

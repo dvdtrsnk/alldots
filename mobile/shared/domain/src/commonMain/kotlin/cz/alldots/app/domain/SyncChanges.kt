@@ -8,9 +8,11 @@ import kotlinx.coroutines.flow.update
 
 /**
  * Data a screen shows that the server reports as changed when it changes outside this window. [MAIL_THREADS] is a
- * change of a mail thread's row in the thread lists.
+ * change of a mail thread's row in the thread lists. [ITEMS] is a change of any item, link or page outside the mail
+ * databases, of an Inbox card or of the overview's counts: the screens that follow the writes of their window
+ * ([ItemChanges]) follow it too.
  */
-enum class SyncTopic { CALENDAR, INVITATIONS, MAIL_ACCOUNTS, MAIL_THREADS }
+enum class SyncTopic { CALENDAR, INVITATIONS, MAIL_ACCOUNTS, MAIL_THREADS, ITEMS }
 
 /**
  * The change bus of the sync socket: one revision per [SyncTopic], raised when the server reports a change of that

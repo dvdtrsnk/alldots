@@ -35,6 +35,19 @@ class NoteMergeTest {
         )
     }
 
+    @Test fun `two texts typed into one empty block become two blocks with the local one first`() {
+        val empty = "<!-- alldots:block id=e1 type=text indent=0 -->"
+        assertEquals(
+            note("A", "From here", "From there"),
+            NoteMerge.merge(note("A", empty), note("A", "From here"), note("A", "From there")),
+        )
+    }
+
+    @Test fun `the same text typed into one empty block on both sides is taken once`() {
+        val empty = "<!-- alldots:block id=e1 type=text indent=0 -->"
+        assertEquals(note("A", "Same"), NoteMerge.merge(note("A", empty), note("A", "Same"), note("A", "Same")))
+    }
+
     @Test fun `both sides rewriting the same words keep the local words and then the remote ones`() {
         assertEquals("Call JimKay", NoteMerge.merge("Call Bob", "Call Jim", "Call Kay"))
     }
@@ -113,10 +126,27 @@ class NoteMergeTest {
     @Test fun `adopting keeps the ids of the blocks held unchanged and the lines they are written with`() {
         val previous = NoteDocument.parse(note(TEAL, "B", "C"), TestIds().newId).blocks
         var next = 0
-        val read = NoteDocument.parse(note(TEAL, "B changed", "C", "D")) { "m${++next}" }
+        val read = NoteDocument.parse(note(TEAL, "C", "D")) { "m${++next}" }
         val adopted = NoteMerge.adopt(previous, read)
-        assertEquals(listOf("n1", "m2", "n3", "m4"), adopted.blocks.map { it.id })
-        assertEquals(note(TEAL, "B changed", "C", "D"), NoteDocument.markdown(adopted.blocks, adopted.source))
+        assertEquals(listOf("n1", "n3", "m3"), adopted.blocks.map { it.id })
+        assertEquals(note(TEAL, "C", "D"), NoteDocument.markdown(adopted.blocks, adopted.source))
+    }
+
+    @Test fun `a block changed in place keeps its id between unchanged blocks and after the last one`() {
+        val previous = NoteDocument.parse(note(TEAL, "B", "C", "D"), TestIds().newId).blocks
+        var next = 0
+        val read = NoteDocument.parse(note(TEAL, "B changed", "C", "D changed")) { "m${++next}" }
+        val adopted = NoteMerge.adopt(previous, read)
+        assertEquals(listOf("n1", "n2", "n3", "n4"), adopted.blocks.map { it.id })
+        assertEquals(note(TEAL, "B changed", "C", "D changed"), NoteDocument.markdown(adopted.blocks, adopted.source))
+    }
+
+    @Test fun `changed blocks of unequal stretches are not paired`() {
+        val previous = NoteDocument.parse(note(TEAL, "B", "C"), TestIds().newId).blocks
+        var next = 0
+        val read = NoteDocument.parse(note(TEAL, "X", "Y", "C", "D")) { "m${++next}" }
+        val adopted = NoteMerge.adopt(previous, read)
+        assertEquals(listOf("n1", "m2", "m3", "n3", "m5"), adopted.blocks.map { it.id })
     }
 
     @Test fun `a note too long to compare is adopted with its own ids`() {

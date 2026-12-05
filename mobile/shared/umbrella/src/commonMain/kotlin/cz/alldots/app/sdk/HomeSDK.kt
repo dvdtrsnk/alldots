@@ -99,8 +99,9 @@ import kotlinx.coroutines.flow.merge
  * screens of every window share; [debugAlarms] are the alarms of the debug tool, which ring through the same device
  * alarms.
  *
- * The sync socket of the window ([sync]) tells the calendar, invitation and mailbox screens of this SDK, and the
- * attendance of an open event's Podrobnosti sheet, when the server changed what they show.
+ * The sync socket of the window ([sync]) tells the calendar, invitation and mailbox screens of this SDK, and an
+ * open event's or task's Podrobnosti sheet, when the server changed what they show; a change of any other item
+ * reaches every screen that follows the writes of the window.
  */
 class HomeSDK(
     sessionStorage: SessionStorage = InMemorySessionStorage(),
@@ -117,6 +118,7 @@ class HomeSDK(
 ) {
     private val repository = InMemoryPlaceholderRepository()
     private val offline: OfflineLayer? = dataDirectory?.let(OfflineLayer::shared)
+    private val syncChanges = SyncChanges()
     private val auth = HttpAuthRepository(
         ApiClient(),
         sessionStorage,
@@ -127,7 +129,8 @@ class HomeSDK(
             offline?.clear()
         },
         endingSession = { ending -> RevokePushSubscription(HttpPushRepository(ending), pushSubscriptions)() },
-        changes = ItemChanges(offline?.changes ?: emptyFlow()),
+        // The screens that reload after a write of this window also reload after a change the server reports.
+        changes = ItemChanges(merge(offline?.changes ?: emptyFlow(), syncChanges.changes(SyncTopic.ITEMS))),
         offline = offline,
     )
 
@@ -140,7 +143,6 @@ class HomeSDK(
     private val viewModels =
         HomeViewModelFactory(LoadPlaceholderItems(repository), LoadPlaceholderItem(repository), auth)
     private val collectionReads = HttpCollectionReads(auth.api)
-    private val syncChanges = SyncChanges()
     private val pageChanges = PageChanges(offline?.pages?.changed ?: emptyFlow())
 
     /** The sync socket of this window and the status of its changes. */

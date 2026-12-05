@@ -75,12 +75,19 @@ class ItemViewModel internal constructor(
             val answered = answer { loadDetail(itemId, databaseKeyHint) }
             ensureActive()
             when (answered) {
-                is Answer.Rejected ->
-                    if (quiet) update { it.copy(saving = false) } else update { itemFailure(answered.kind) }
+                // An item another window or device deleted closes its screen, as a delete made here does.
+                is Answer.Rejected -> when {
+                    quiet && answered.kind == FailureKind.NOT_FOUND -> {
+                        update { it.copy(saving = false, deleted = true) }
+                        emit(ItemEffect.Close)
+                    }
+                    quiet -> update { it.copy(saving = false) }
+                    else -> update { itemFailure(answered.kind) }
+                }
                 is Answer.Done -> {
                     detail = answered.value
                     update { itemState(answered.value, it) }
-                    if (!quiet) page.load()
+                    if (quiet) page.reread() else page.load()
                 }
             }
         }

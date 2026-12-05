@@ -210,7 +210,7 @@ class SyncSocketTest {
         assertEquals(count, server.schemaReads.get())
     }
 
-    @Test fun `a frame that a page changed raises its item and no topic`() = runBlocking<Unit> {
+    @Test fun `a frame that a page changed raises its item and the items topic`() = runBlocking<Unit> {
         val pages = PageChanges()
         val named = Channel<String>(Channel.UNLIMITED)
         scope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
@@ -226,8 +226,10 @@ class SyncSocketTest {
 
         session.send(Frame.Text(docFrame("p1")))
         assertEquals("p1", withTimeout(WAIT_MILLIS) { named.receive() })
+        raised(SyncTopic.ITEMS)
         session.send(Frame.Text(itemFrame("db-events")))
         raised(SyncTopic.CALENDAR)
+        raised(SyncTopic.ITEMS)
         SyncTopic.entries.forEach { topic -> assertEquals(0, pendingRaises(topic), topic.name) }
         assertTrue(named.isEmpty)
         pageSocket.stop()

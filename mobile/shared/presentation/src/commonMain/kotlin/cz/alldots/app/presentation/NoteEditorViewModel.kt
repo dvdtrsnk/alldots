@@ -12,7 +12,9 @@ import kotlinx.coroutines.launch
  * One note: a page of an item, the page of a Journal period, or Markdown its owner keeps. Every edit is applied by
  * the document rules of the domain, shown at once and written after a pause in typing (see [NotePageStore]). When
  * [pageChanges] names the item of the page shown, the page is read again quietly, unless a change waits to be
- * written.
+ * written. It is also read again on every [itemChanges]: the sync socket raises them after it reconnects, when it
+ * missed the frames of the time the window was in the background, and a Journal period without a page yet learns
+ * so of the page another device created for it.
  */
 class NoteEditorViewModel internal constructor(
     source: NoteEditorSource,
@@ -20,6 +22,7 @@ class NoteEditorViewModel internal constructor(
     journal: JournalRepository,
     settings: NoteEditorSettings,
     pageChanges: Flow<String> = emptyFlow(),
+    itemChanges: Flow<Unit> = emptyFlow(),
 ) : ScreenViewModel<NoteEditorState, NoteEditorAction, NoteEditorEffect>(NoteEditorState()) {
     private var lastId = 0
     private val newId: () -> String = { "note-${++lastId}" }
@@ -38,6 +41,8 @@ class NoteEditorViewModel internal constructor(
         store.load()
         // A page the server holds a newer version of is read again in place, unless a change waits to be written.
         viewModelScope.launch { pageChanges.collect { itemId -> if (itemId == store.itemId) store.reread() } }
+        // Also after a reconnect (which raises every topic) and for a Journal period whose page another device made.
+        viewModelScope.launch { itemChanges.collect { store.reread() } }
     }
 
     override fun onAction(action: NoteEditorAction) {

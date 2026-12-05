@@ -388,7 +388,12 @@ jittered) and raises every topic once after each successful connect. `item` and
 `relation` frames raise the `SyncTopic` of their database's canonical key (from
 `GET /api/schema`, read on each connect): `calendars`, `events` and `tasks` raise
 `CALENDAR`, `invitations` raises `INVITATIONS`, `mailboxes`, `folders` and `emails`
-raise `MAIL_ACCOUNTS`; `mailThread` invalidation frames raise `MAIL_THREADS`. `notification` frames raise by kind: `calendar_invitation`
+raise `MAIL_ACCOUNTS`; `mailThread` invalidation frames raise `MAIL_THREADS`. An `item` or `relation` frame of any
+database but `mailboxes`, `folders`, `emails` and `threads`, and the invalidation frames of scope `doc`, `inboxCards`,
+`overview` and `badgeCounts`, raise `ITEMS`, which `HomeSDK` merges into the window's `ItemChanges` as its `elsewhere`
+flow: every screen that reloads after a write of its window reloads after such a change too, an open item reads its
+page again in place, and an open note reads its page again in place, keeping the ids of the blocks the new version
+leaves unchanged or changes in place (`docs/adr/2026-12-05-mobile-screens-that-follow-their-window-follow-item-changes-elsewhere.md`). `notification` frames raise by kind: `calendar_invitation`
 raises `INVITATIONS`, `mail_sync_error` and `mail_sync_stalled` raise `MAIL_ACCOUNTS`.
 Frames within 300 ms of each other raise once. The topics are revisions of
 `SyncChanges` (`shared/domain`), which `HomeSDK` shares with `CalendarSDK` and

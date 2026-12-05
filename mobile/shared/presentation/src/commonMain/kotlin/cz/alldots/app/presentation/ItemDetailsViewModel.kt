@@ -19,6 +19,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -39,6 +40,11 @@ internal class ItemDetailsDependencies(
  * The Podrobnosti sheet of one task or event. Every edit shows at once and is written in turn, each naming the version
  * the one before it produced; a write that fails shows a notice and loads the item again, so that the sheet shows what
  * the server holds. Text typed into a field arrives only when it is committed.
+ *
+ * The item is read again whenever the server reports a change of the calendar or the invitations, or the window
+ * learns of a change made outside it ([ItemChanges.elsewhere]; the window's own writes, this sheet's included, are not
+ * read back), unless a write of the sheet is under way: an item the server no longer has closes the sheet
+ * as a delete does, and any other failed read keeps what the sheet shows.
  *
  * An event also shows its meeting's attendance, read after the item, again with every load of the item and whenever
  * the server reports a change of the calendar or the invitations; a failed read keeps what the sheet shows. An answer
@@ -71,7 +77,9 @@ class ItemDetailsViewModel internal constructor(
 
     init {
         load(silent = false)
-        reloadOnChanges(dependencies.serverChanges) { if (item != null) meeting?.load() }
+        reloadOnChanges(merge(dependencies.serverChanges, dependencies.changes.elsewhere)) {
+            if (item != null) reread()
+        }
     }
 
     override fun onAction(action: ItemDetailsAction) {
@@ -135,6 +143,27 @@ class ItemDetailsViewModel internal constructor(
                     publish()
                     meeting?.load()
                 }
+            }
+        }
+    }
+
+    /** Reads the item again after a change elsewhere; an answer that comes back while the sheet writes is dropped. */
+    private fun reread() {
+        if (pendingWrites > 0) return
+        loadJob?.cancel()
+        loadJob = viewModelScope.launch {
+            val result = guardedLoad()
+            ensureActive()
+            if (pendingWrites > 0) return@launch
+            when {
+                result is RepositoryResult.Content -> {
+                    item = result.value
+                    publish()
+                    meeting?.load()
+                }
+                result is RepositoryResult.Failure && result.kind == FailureKind.NOT_FOUND ->
+                    emit(ItemDetailsEffect.Deleted)
+                else -> meeting?.load()
             }
         }
     }
