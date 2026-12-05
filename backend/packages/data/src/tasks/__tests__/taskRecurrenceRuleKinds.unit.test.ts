@@ -153,11 +153,11 @@ describe("the end of a series", () => {
     expect(latestOccurrenceOnOrBefore(rule, START, "2026-12-31")).toBe("2026-12-09");
   });
 
-  it.each([
+  it.each<[string, TaskRecurrenceRule, string]>([
     ["every 40 days, 999 times", { kind: "days", interval: 40, count: 999 }, "2136-03-23"],
     ["yearly on 5 December, 150 times", { kind: "yearDates", month: 12, day: 5, count: 150 }, "2175-12-05"],
     ["every 2 months on the 5th, 999 times", { kind: "monthDates", dates: [5], interval: 2, count: 999 }, "2193-04-05"],
-  ] as const)("a count ends a series %s whose last occurrence is a century or more away", (_label, rule, last) => {
+  ])("a count ends a series %s whose last occurrence is a century or more away", (_label, rule, last) => {
     expect(latestOccurrenceOnOrBefore(rule, START, "2299-12-31")).toBe(last);
     expect(firstOccurrenceAfter(rule, last, last, last, START)).toBeNull();
   });
