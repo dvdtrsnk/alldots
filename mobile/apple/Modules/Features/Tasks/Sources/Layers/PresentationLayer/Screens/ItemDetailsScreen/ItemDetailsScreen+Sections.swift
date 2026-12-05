@@ -72,7 +72,7 @@ extension ItemDetailsScreen {
             .accessibilityIdentifier(TasksIdentifiers.detailsRepeat)
             // A done or skipped occurrence is history: its series is changed from the open one.
             .disabled((state.done || state.skipped) && state.repeats != .never)
-            if state.canSkipOccurrence, hasNextOccurrence {
+            if state.canSkipOccurrence {
                 Button {
                     skipping = true
                     viewModel.send(.skipOccurrence)
@@ -83,13 +83,6 @@ extension ItemDetailsScreen {
                 .accessibilityIdentifier(TasksIdentifiers.detailsSkipOccurrence)
             }
         }
-    }
-
-    /// Whether the rule gives a day after this occurrence's, so there is somewhere to skip to. A series' count is
-    /// counted on the server; this sees only its listed dates and its end date.
-    private var hasNextOccurrence: Bool {
-        guard let rule = state.repeatRule, let date = state.date else { return true }
-        return RepeatRulePreview.days(rule, from: date, limit: 2).contains { $0 > date }
     }
 
     @ViewBuilder private var eventRows: some View {

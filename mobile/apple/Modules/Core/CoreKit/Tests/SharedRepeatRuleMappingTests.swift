@@ -27,4 +27,23 @@ final class SharedRepeatRuleMappingTests: XCTestCase {
         XCTAssertTrue(counted.rule.afterCompletion)
         XCTAssertEqual(counted.rule.count?.intValue, 3)
     }
+
+    @MainActor
+    func testDetailsMapsTheMonthYearAndDateFieldsOfARepeatRule() throws {
+        let rules = [
+            RepeatRule(frequency: .daily, interval: 4, skipWeekends: true),
+            RepeatRule(frequency: .monthly, monthDays: [15, -1]),
+            RepeatRule(frequency: .monthly, monthPattern: .weekday, ordinal: -1, weekday: 5),
+            RepeatRule(frequency: .monthly, monthPattern: .workday, ordinal: 1),
+            RepeatRule(frequency: .yearly, ordinal: 4, weekday: 4, month: 11),
+            RepeatRule(frequency: .yearly, month: 12, day: 24),
+            RepeatRule(frequency: .dates, dates: ["2026-12-10", "2026-12-24"])
+        ]
+        for rule in rules {
+            let action = try XCTUnwrap(
+                Details.action(.setRepeatRule(rule)) as? SharedSDK.ItemDetailsActionSetRepeatRule
+            )
+            XCTAssertEqual(RepeatRule(action.rule), rule)
+        }
+    }
 }

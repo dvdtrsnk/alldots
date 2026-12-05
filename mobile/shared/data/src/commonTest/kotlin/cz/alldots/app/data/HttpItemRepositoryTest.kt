@@ -3,9 +3,14 @@ package cz.alldots.app.data
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.InMemorySessionStorage
 import cz.alldots.app.core.ItemKind
+import cz.alldots.app.core.RepeatFrequency
+import cz.alldots.app.core.RepeatRule
 import cz.alldots.app.core.StoredSession
+import cz.alldots.app.core.TaskRepeat
 import cz.alldots.app.core.TaskStatus
+import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.WorkItem
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.MockRequestHandleScope
 import io.ktor.client.engine.mock.respond
@@ -13,6 +18,7 @@ import io.ktor.client.engine.mock.toByteArray
 import io.ktor.client.request.HttpRequestData
 import io.ktor.client.request.HttpResponseData
 import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.test.runTest
@@ -119,5 +125,37 @@ class HttpItemRepositoryTest {
         repo.load(ItemKind.EVENT, "ev1@2026-12-26")
 
         assertEquals("/api/items/ev1", requests.single().url.encodedPath)
+    }
+
+    private suspend fun changed(change: ItemChange): Pair<HttpRequestData, String> {
+        val repo = repository { request ->
+            if (request.url.encodedPath.startsWith("/api/tasks/")) json("{}") else json(ruled("cur1", "notDone", "2026-12-13"))
+        }
+        val item = assertIs<RepositoryResult.Content<WorkItem>>(repo.load(ItemKind.TASK, "cur1")).value
+        assertIs<RepositoryResult.Content<WorkItem>>(repo.update(item, change))
+        val index = requests.indexOfFirst { it.url.encodedPath.startsWith("/api/tasks/") }
+        return requests[index] to bodies[index]
+    }
+
+    @Test fun `skipping an occurrence posts the skip of its task with no body`() = runTest {
+        val (request, body) = changed(ItemChange.SkipOccurrence)
+
+        assertEquals(HttpMethod.Post, request.method)
+        assertEquals("/api/tasks/cur1/recurrence/skip", request.url.encodedPath)
+        assertEquals("", body)
+    }
+
+    @Test fun `a custom repeat puts the rule of its own as the task's recurrence`() = runTest {
+        val rule = RepeatRule(RepeatFrequency.WEEKLY, interval = 2, weekdays = listOf(5, 1), count = 6)
+        val (request, body) = changed(ItemChange.Repeat(TaskRepeat.CUSTOM, rule))
+
+        assertEquals(HttpMethod.Put, request.method)
+        assertEquals("/api/tasks/cur1/recurrence", request.url.encodedPath)
+        assertEquals(
+            Json.parseToJsonElement(
+                """{"mode":"fixed","rule":{"kind":"weekdays","days":["mon","fri"],"interval":2,"count":6}}""",
+            ),
+            Json.parseToJsonElement(body),
+        )
     }
 }
