@@ -808,7 +808,8 @@
         "repeat.rule.years %lld",
         "repeat.yearly",
         "repeat.editor.dates.add",
-        "details.delete.impactSeries"
+        "details.delete.impactSeries",
+        "details.skipOccurrence.refused"
       ]
     },
     {

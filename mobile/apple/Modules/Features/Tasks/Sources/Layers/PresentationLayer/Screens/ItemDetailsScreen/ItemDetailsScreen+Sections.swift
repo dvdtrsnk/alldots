@@ -74,6 +74,7 @@ extension ItemDetailsScreen {
             .disabled((state.done || state.skipped) && state.repeats != .never)
             if state.canSkipOccurrence, hasNextOccurrence {
                 Button {
+                    skipping = true
                     viewModel.send(.skipOccurrence)
                 } label: {
                     rowLabel("details.skipOccurrence", symbol: "forward.end", tint: .orange)

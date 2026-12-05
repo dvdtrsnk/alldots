@@ -993,6 +993,22 @@
         }
       }
     },
+    "details.skipOccurrence.refused" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Není kam přeskočit: tohle je poslední termín opakování, nebo je další termín už uložený."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "There is nothing to skip to: this is the last date of the repeat, or the next date is already stored."
+          }
+        }
+      }
+    },
     "details.start" : {
       "localizations" : {
         "cs" : {
