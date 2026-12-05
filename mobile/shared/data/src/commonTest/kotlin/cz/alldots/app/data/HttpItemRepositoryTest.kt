@@ -51,12 +51,19 @@ class HttpItemRepositoryTest {
         """{"id":"$id","databaseId":"db-task","version":"3","properties":{"name":"Water","status":"$status",""" +
             """"date":"$date","seriesId":"s1","occurrenceDate":"$date"}}"""
 
+    private fun ruled(id: String, status: String, date: String) =
+        task(id, status, date).replace(
+            """"occurrenceDate":"$date"}""",
+            """"occurrenceDate":"$date","recurrence":{"preset":"daily","mode":"fixed","rule":{"kind":"days"}}}""",
+        )
+
     private fun reads(rows: String): suspend MockRequestHandleScope.(HttpRequestData) -> HttpResponseData = { request ->
         when (request.url.encodedPath) {
             "/api/databases" -> json(DATABASES)
             "/api/databases/db-task/query" -> json("""{"items":[$rows],"nextCursor":null}""")
             "/api/items/open1" -> json(task("open1", "notDone", "2026-12-12"))
             "/api/items/late1" -> json(task("late1", "done", "2026-12-19"))
+            "/api/items/cur1" -> json(ruled("cur1", "notDone", "2026-12-13"))
             else -> respond("", HttpStatusCode.NotFound)
         }
     }
@@ -73,6 +80,19 @@ class HttpItemRepositoryTest {
         val filter = Json.parseToJsonElement(bodies[1]).jsonObject["filter"]!!.jsonObject
         assertEquals("seriesId", filter["property"]?.jsonPrimitive?.content)
         assertEquals("s1", filter["value"]?.jsonPrimitive?.content)
+    }
+
+    @Test fun `it reads as the earliest open occurrence that carries the series rule`() = runTest {
+        // A later open occurrence stored in the calendar, and one stored without the rule, are not the current one.
+        val rows = listOf(
+            ruled("later1", "notDone", "2026-12-21"),
+            task("bare1", "notDone", "2026-12-09"),
+            ruled("cur1", "notDone", "2026-12-13"),
+        ).joinToString(",")
+        val result = repository(reads(rows)).load(ItemKind.TASK, "s1@2026-12-26")
+
+        assertIs<RepositoryResult.Content<*>>(result)
+        assertEquals("/api/items/cur1", requests.last().url.encodedPath)
     }
 
     @Test fun `without an open occurrence it reads as the latest one reopened`() = runTest {
