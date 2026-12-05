@@ -67,6 +67,7 @@ private fun WorkItem.toRow(today: IsoDate): TaskRow {
         movedFrom = planned.takeIf { movedForward },
         projectTitle = project?.title,
         repeat = repeat,
+        repeatRule = repeatRule,
         overdue = !done && !skipped && dayDate != null && dayDate < today,
         missed = status == TaskStatus.MISSED,
         skipped = skipped,

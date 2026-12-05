@@ -1,6 +1,7 @@
 package cz.alldots.app.presentation
 
 import cz.alldots.app.core.ItemKind
+import cz.alldots.app.core.TaskRepeat
 import cz.alldots.app.core.TaskStatus
 import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.Schedule
@@ -22,7 +23,10 @@ internal object ItemDetailsChanges {
         is ItemDetailsAction.SetDescription -> ItemChange.Description(action.text)
         is ItemDetailsAction.SetPlace -> ItemChange.Place(action.text)
         is ItemDetailsAction.SetFlagged -> ItemChange.Flagged(action.flagged)
-        is ItemDetailsAction.SetRepeat -> ItemChange.Repeat(action.repeat)
+        is ItemDetailsAction.SetRepeat -> ItemChange.Repeat(action.repeat).takeIf { action.repeat != TaskRepeat.CUSTOM }
+        is ItemDetailsAction.SetRepeatRule -> ItemChange.Repeat(TaskRepeat.CUSTOM, action.rule)
+        ItemDetailsAction.SkipOccurrence ->
+            ItemChange.SkipOccurrence.takeIf { item.repeatRule != null && item.status == TaskStatus.NOT_DONE }
         else -> null
     }
 

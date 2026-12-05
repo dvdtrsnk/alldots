@@ -6,6 +6,8 @@ import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.ItemKind
 import cz.alldots.app.core.LinkState
 import cz.alldots.app.core.LinkedValue
+import cz.alldots.app.core.RepeatFrequency
+import cz.alldots.app.core.RepeatRule
 import cz.alldots.app.core.TaskRepeat
 import cz.alldots.app.core.TaskStatus
 import cz.alldots.app.core.ValueLink
@@ -223,6 +225,42 @@ class ItemDetailsViewModelTest : MainDispatcherTest() {
             fake.updates.map { it.second },
         )
         vm.close()
+    }
+
+    @Test fun `a composed rule is written as custom and is shown at once`() = runTest(dispatcher) {
+        task()
+        val vm = sheet()
+        runCurrent()
+        val rule = RepeatRule(RepeatFrequency.WEEKLY, interval = 2, weekdays = listOf(1, 5))
+
+        vm.onAction(ItemDetailsAction.SetRepeatRule(rule))
+        // Custom is only ever set with its rule.
+        vm.onAction(ItemDetailsAction.SetRepeat(TaskRepeat.CUSTOM))
+        runCurrent()
+
+        assertEquals(listOf<ItemChange>(ItemChange.Repeat(TaskRepeat.CUSTOM, rule)), fake.updates.map { it.second })
+        vm.close()
+    }
+
+    @Test fun `only an open occurrence of a repeating task skips to its next day`() = runTest(dispatcher) {
+        val rule = RepeatRule(RepeatFrequency.DAILY)
+        for ((item, skips) in listOf(
+            invoice.copy(repeatRule = rule) to true,
+            invoice.copy(repeatRule = rule, status = TaskStatus.DONE) to false,
+            invoice.copy(repeat = TaskRepeat.NONE, repeatRule = null) to false,
+        )) {
+            fake.updates.clear()
+            task(item)
+            val vm = sheet()
+            runCurrent()
+            assertEquals(skips, vm.state.value.canSkipOccurrence, "$item")
+
+            vm.onAction(ItemDetailsAction.SkipOccurrence)
+            runCurrent()
+
+            assertEquals(if (skips) listOf<ItemChange>(ItemChange.SkipOccurrence) else emptyList(), fake.updates.map { it.second })
+            vm.close()
+        }
     }
 
     @Test fun `the schedule rules of a task`() = runTest(dispatcher) {

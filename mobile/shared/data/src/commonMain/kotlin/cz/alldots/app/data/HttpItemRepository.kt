@@ -63,7 +63,9 @@ internal class HttpItemRepository(
         is ItemChange.Flagged,
         is ItemChange.Reschedule,
         -> writes.patch(item.id, change.properties(item.kind), item.version).map { }
-        is ItemChange.Repeat -> setRepeat(item, change.repeat)
+        is ItemChange.Repeat -> setRepeat(item, change)
+        ItemChange.SkipOccurrence ->
+            items.send(HttpMethod.Post, "/api/tasks/${item.id}/recurrence/skip").ignoreBody()
         is ItemChange.Project,
         is ItemChange.AddPerson,
         is ItemChange.RemovePerson,
@@ -83,11 +85,14 @@ internal class HttpItemRepository(
         else -> RepositoryResult.Failure(FailureKind.REJECTED)
     }
 
-    private suspend fun setRepeat(item: WorkItem, repeat: TaskRepeat): RepositoryResult<Unit> {
+    private suspend fun setRepeat(item: WorkItem, change: ItemChange.Repeat): RepositoryResult<Unit> {
         val path = "/api/tasks/${item.id}/recurrence"
-        val preset = repeat.presetName()
+        val preset = change.repeat.presetName()
+        val rule = change.rule
         return when {
-            repeat == TaskRepeat.NONE -> items.send(HttpMethod.Delete, path).ignoreBody()
+            change.repeat == TaskRepeat.NONE -> items.send(HttpMethod.Delete, path).ignoreBody()
+            change.repeat == TaskRepeat.CUSTOM && rule != null ->
+                items.send(HttpMethod.Put, path, body = rule.toRecurrenceBody()).ignoreBody()
             preset == null -> RepositoryResult.Failure(FailureKind.REJECTED)
             else -> items.send(HttpMethod.Put, path, body = buildJsonObject { put("preset", preset) }).ignoreBody()
         }

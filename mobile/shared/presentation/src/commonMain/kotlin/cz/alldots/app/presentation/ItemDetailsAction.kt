@@ -1,6 +1,7 @@
 package cz.alldots.app.presentation
 
 import cz.alldots.app.core.LinkedValue
+import cz.alldots.app.core.RepeatRule
 import cz.alldots.app.core.TaskRepeat
 
 sealed interface ItemDetailsAction {
@@ -32,7 +33,14 @@ sealed interface ItemDetailsAction {
 
     /** The all-day switch of an event. */
     data class SetAllDay(val allDay: Boolean) : ItemDetailsAction
+    /** A preset; [TaskRepeat.CUSTOM] is set with [SetRepeatRule]. */
     data class SetRepeat(val repeat: TaskRepeat) : ItemDetailsAction
+
+    /** A rule the person composed in the custom repeat editor. */
+    data class SetRepeatRule(val rule: RepeatRule) : ItemDetailsAction
+
+    /** Moves a repeating task to its next day without keeping this one, unlike [Skip] (won't do). */
+    data object SkipOccurrence : ItemDetailsAction
 
     /** `null` is no project. */
     data class SelectProject(val projectId: String?) : ItemDetailsAction

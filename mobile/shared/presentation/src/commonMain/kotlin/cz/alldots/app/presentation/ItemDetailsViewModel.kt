@@ -95,6 +95,7 @@ class ItemDetailsViewModel internal constructor(
             is ItemDetailsAction.SetPlace, is ItemDetailsAction.SetFlagged, is ItemDetailsAction.SetDate,
             is ItemDetailsAction.SetTimed, is ItemDetailsAction.SetEnded, is ItemDetailsAction.SetTimeFrom,
             is ItemDetailsAction.SetTimeTo, is ItemDetailsAction.SetAllDay, is ItemDetailsAction.SetRepeat,
+            is ItemDetailsAction.SetRepeatRule, ItemDetailsAction.SkipOccurrence,
             is ItemDetailsAction.SelectProject, is ItemDetailsAction.TogglePerson, is ItemDetailsAction.RemoveFile,
             is ItemDetailsAction.Unlink, is ItemDetailsAction.Relink,
             -> edit(action)
@@ -266,7 +267,7 @@ private fun WorkItem.applied(change: ItemChange): WorkItem = when (change) {
     is ItemChange.Place -> copy(place = change.text)
     is ItemChange.Flagged -> copy(flagged = change.flagged)
     is ItemChange.Reschedule -> copy(schedule = change.schedule)
-    is ItemChange.Repeat -> copy(repeat = change.repeat)
+    is ItemChange.Repeat -> copy(repeat = change.repeat, repeatRule = change.rule ?: repeatRule)
     else -> this
 }
 
@@ -290,6 +291,8 @@ private fun WorkItem.toState(previous: ItemDetailsState): ItemDetailsState {
         allDay = kind == ItemKind.EVENT && schedule.timeFrom == null,
         lengthMinutes = ScheduleRules.lengthMinutes(schedule),
         repeat = repeat,
+        repeatRule = repeatRule,
+        canSkipOccurrence = kind == ItemKind.TASK && repeatRule != null && status == TaskStatus.NOT_DONE,
         project = project,
         people = people,
         files = files,

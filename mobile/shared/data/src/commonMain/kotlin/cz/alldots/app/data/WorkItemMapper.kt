@@ -26,6 +26,7 @@ private val PRESETS = mapOf(
     "weekdays" to TaskRepeat.WEEKDAYS,
     "weekly" to TaskRepeat.WEEKLY,
     "monthly" to TaskRepeat.MONTHLY,
+    "yearly" to TaskRepeat.YEARLY,
 )
 
 /** The stored key of [status]. */
@@ -53,6 +54,7 @@ internal fun ItemDto.toWorkItem(kind: ItemKind): WorkItem {
         effectiveDate = properties.text(WorkKeys.EFFECTIVE_DATE),
         flagged = properties.flag(WorkKeys.FLAGGED),
         repeat = properties.repeat(),
+        repeatRule = (properties[WorkKeys.RECURRENCE] as? JsonObject)?.toRepeatRule(),
         place = properties.text(WorkKeys.PLACE).orEmpty(),
         project = relations[WorkKeys.PROJECT].visible().firstOrNull()?.toProject(),
         people = people,

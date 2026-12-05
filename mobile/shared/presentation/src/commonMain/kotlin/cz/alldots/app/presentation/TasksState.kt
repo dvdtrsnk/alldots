@@ -1,6 +1,7 @@
 package cz.alldots.app.presentation
 
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.RepeatRule
 import cz.alldots.app.core.TaskRepeat
 import cz.alldots.app.core.TaskSectionKind
 import cz.alldots.app.core.TasksTab
@@ -23,6 +24,8 @@ data class TaskRow(
     val movedFrom: String?,
     val projectTitle: String?,
     val repeat: TaskRepeat,
+    /** The rule of a repeating task, for its label; `null` when it does not repeat. */
+    val repeatRule: RepeatRule? = null,
     val overdue: Boolean,
     val missed: Boolean,
     /** The person decided not to do the task: a cross where a done one has a check. */
