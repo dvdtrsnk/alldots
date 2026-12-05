@@ -140,7 +140,8 @@ private extension CalendarMonthView {
                 }
             }
             .frame(height: Self.labelHeight, alignment: .bottom)
-            .modifier(CalendarZoomFade())
+            // A later month's name lies below the selected day's row.
+            .modifier(CalendarZoomFade(part: month > selectedMonth ? .below : .above))
             .accessibilityHidden(true)
             ForEach(weeks.indices, id: \.self) { index in
                 week(weeks[index], index: index, rowHeight: rowHeight, items: items)
@@ -150,6 +151,9 @@ private extension CalendarMonthView {
 
     func week(_ dates: [String?], index: Int, rowHeight: CGFloat, items: [String: [CalendarItem]]) -> some View {
         let isKept = dates.contains(state.selectedDay)
+        let part: CalendarZoomFade.Part = isKept
+            ? .kept
+            : (dates.compactMap(\.self).first ?? "") > state.selectedDay ? .below : .above
         return HStack(spacing: 0) {
             ForEach(dates.indices, id: \.self) { column in
                 if let date = dates[column] {
@@ -160,8 +164,8 @@ private extension CalendarMonthView {
             }
         }
         .frame(height: rowHeight)
-        // The row of the selected day stays whole while the month changes to or from that day.
-        .modifier(CalendarZoomFade(isKept: isKept))
+        // The row of the selected day turns into the day's week strip while the month changes to or from that day.
+        .modifier(CalendarZoomFade(part: part))
         .measuresZoomFrame(if: isKept) { frame in
             zoomMeasures?.monthRow = frame
             zoomMeasures?.monthRowIndex = index

@@ -206,7 +206,7 @@ final class CalendarZoomStageTests: XCTestCase {
         XCTAssertEqual(change.effect(for: .month).scale, 0.3, accuracy: 0.0001)
     }
 
-    func testADayAndAMonthMoveByTheDistanceBetweenTheSelectedDayInTheTwoAndOnlyTheMonthKeepsItsRow() {
+    func testAMonthMovesItsRowOntoTheStripAndDropsTheRowsBelowWhileTheDayMovesOnlyItsStrip() {
         let change = CalendarZoomTransition(
             source: .month,
             target: .day,
@@ -218,9 +218,28 @@ final class CalendarZoomStageTests: XCTestCase {
         )
 
         XCTAssertEqual(change.effect(for: .month).offset, -200)
-        XCTAssertEqual(change.effect(for: .day).offset, 200)
+        XCTAssertEqual(change.effect(for: .month).drop, 1000, "The rows below go a space down from their place")
+        XCTAssertEqual(change.effect(for: .month).stripShift, 0)
+        XCTAssertEqual(change.effect(for: .day).offset, 0, "The day's timeline comes in where it rests")
+        XCTAssertEqual(change.effect(for: .day).stripShift, 200)
+        XCTAssertEqual(change.effect(for: .day).drop, 0)
         XCTAssertTrue(change.effect(for: .month).keepsRow)
         XCTAssertFalse(change.effect(for: .day).keepsRow)
+    }
+
+    func testADayAndAMonthChangeWithoutMeasuresOnlyFade() {
+        let change = CalendarZoomTransition(
+            source: .day,
+            target: .month,
+            month: 5,
+            monthFrame: nil,
+            space: CGSize(width: 400, height: 800),
+            stripDay: nil,
+            monthDay: CGRect(x: 0, y: 300, width: 40, height: 40)
+        )
+
+        XCTAssertEqual(change.effect(for: .month), CalendarZoomEffect())
+        XCTAssertEqual(change.effect(for: .day), CalendarZoomEffect())
     }
 
     func testAMonthKeepingItsRowFadesItsPartsOnceAndNotWholeAndShownItFadesNothing() {
@@ -231,6 +250,14 @@ final class CalendarZoomStageTests: XCTestCase {
         XCTAssertTrue(hidden.keepsRow)
         XCTAssertTrue(hidden.shown.keepsRow, "A shown month is still the one that keeps its row, only not faded")
         XCTAssertEqual(hidden.shown.offset, 0)
+    }
+
+    func testAShownLookDropsNothingAndMovesNoStrip() {
+        let month = CalendarZoomEffect(offset: -200, keepsRow: true, drop: 1000)
+        let day = CalendarZoomEffect(stripShift: 200)
+
+        XCTAssertEqual(month.shown.drop, 0)
+        XCTAssertEqual(day.shown.stripShift, 0)
     }
 }
 

@@ -80,6 +80,8 @@ struct CalendarDayView: View {
     @State var dayWidth: CGFloat = 0
     @Environment(\.calendarLayerVisibility)
     var visibility
+    @Environment(\.calendarZoomStripShift)
+    var zoomStripShift
 
     // MARK: - Body
     var body: some View {
@@ -240,6 +242,7 @@ extension CalendarDayView {
                     viewModel.navigate(.page(steps: steps))
                 }
             )
+            .scaleEffect(x: zoomStripShift == 0 ? 1 : CalendarWeekStrip.widening(in: dayWidth), y: 1)
             .padding(.top, 4)
             .padding(.bottom, 6)
             headerDivider
@@ -266,6 +269,8 @@ extension CalendarDayView {
         }
         // The header keeps its shape at the largest text sizes, as the system Calendar's: a week still fits a line.
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        // In a change to or from a month, the header rides on the month's row of the selected day, the strip as wide.
+        .offset(y: zoomStripShift)
     }
 
     /// The colours of the shown day's timeline that lie under the header and the bars above it, blurred until only the

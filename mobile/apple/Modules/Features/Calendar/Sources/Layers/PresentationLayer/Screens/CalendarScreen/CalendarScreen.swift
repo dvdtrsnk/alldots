@@ -108,7 +108,7 @@ private extension CalendarScreen {
                         // in or out reports where it rests, not where the change has carried it.
                         .coordinateSpace(.named(CalendarZoomTransition.space))
                         .modifier(layer.phase == .shown ? layer.hidden.shown : layer.hidden)
-                        .zIndex(Double(layer.order))
+                        .zIndex(zIndex(of: layer))
                         .allowsHitTesting(layer.phase == .shown)
                         .accessibilityHidden(layer.phase != .shown)
                         .onGeometryChange(for: CGSize.self, of: { $0.size }, action: { _ in
@@ -215,6 +215,16 @@ private extension CalendarScreen {
     /// The views to mount: those of the stage, or the one of the zoom on screen before the stage has started.
     var zoomLayers: [CalendarZoomStage.Layer] {
         stage.isEmpty ? [.resting(viewModel.state.zoom)] : stage.layers
+    }
+
+    /// Later views lie above earlier ones, except that a month lies above a day it changes to or from, so its rows
+    /// sliding down out of the screen uncover the day's timeline, and its row of the selected day covers the strip it
+    /// turns into, as the system Calendar's do.
+    func zIndex(of layer: CalendarZoomStage.Layer) -> Double {
+        let layers = zoomLayers
+        let top = layers.map(\.order).max() ?? 0
+        let isOverDay = layer.zoom == .month && layers.contains { $0.zoom == .day && $0.phase != .parked }
+        return Double(isOverDay ? top + 1 : layer.order)
     }
 
     /// The view of a layer, which is not evaluated for a new state while the layer is parked.
