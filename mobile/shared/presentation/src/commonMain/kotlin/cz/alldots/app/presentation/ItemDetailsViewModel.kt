@@ -292,7 +292,7 @@ private fun WorkItem.toState(previous: ItemDetailsState): ItemDetailsState {
         lengthMinutes = ScheduleRules.lengthMinutes(schedule),
         repeat = repeat,
         repeatRule = repeatRule,
-        canSkipOccurrence = kind == ItemKind.TASK && repeatRule != null && status == TaskStatus.NOT_DONE,
+        canSkipOccurrence = canSkipOccurrence,
         project = project,
         people = people,
         files = files,

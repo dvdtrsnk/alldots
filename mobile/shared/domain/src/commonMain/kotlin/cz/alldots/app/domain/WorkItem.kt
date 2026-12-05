@@ -44,7 +44,17 @@ data class WorkItem(
     val projectLink: ValueLink? = null,
     val peopleLink: ValueLink? = null,
     val trail: TaskTrail? = null,
-)
+) {
+    /** An occurrence the calendar projects but the server has not stored, named `series@YYYY-MM-DD`. */
+    val isUnstoredOccurrence: Boolean get() = '@' in id
+
+    /**
+     * Whether this task can skip to its series' next day: an open, stored occurrence of a repeating task. The server
+     * skips only the series' current occurrence, and a later one opened from the calendar is not stored yet.
+     */
+    val canSkipOccurrence: Boolean
+        get() = kind == ItemKind.TASK && repeatRule != null && status == TaskStatus.NOT_DONE && !isUnstoredOccurrence
+}
 
 /** One thing that happened to a task, as the server notes it in the trail (`kind` as stored). */
 data class TrailLogEntry(

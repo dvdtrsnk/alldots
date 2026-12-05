@@ -294,7 +294,11 @@ private extension ItemDetailsScreen {
 
     var deleteImpact: String {
         if isEvent { return String(localized: "details.delete.impactEvent", bundle: .module) }
-        let base = String(localized: "details.delete.impactTask", bundle: .module)
+        var base = String(localized: "details.delete.impactTask", bundle: .module)
+        // Deleting any occurrence of a repeating task trashes the whole series, done occurrences included.
+        if state.repeats != .never {
+            base = String(localized: "details.delete.impactSeries", bundle: .module) + " " + base
+        }
         switch state.files.count {
         case 0:
             return base

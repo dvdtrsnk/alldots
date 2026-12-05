@@ -401,6 +401,22 @@
         }
       }
     },
+    "details.delete.impactSeries" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Smaže se celé opakování: tento výskyt i všechny dřívější a budoucí."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The whole repeating series is deleted: this occurrence and every earlier and later one."
+          }
+        }
+      }
+    },
     "details.delete.impactTask" : {
       "localizations" : {
         "cs" : {

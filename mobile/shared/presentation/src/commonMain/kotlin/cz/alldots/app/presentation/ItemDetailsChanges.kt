@@ -26,7 +26,7 @@ internal object ItemDetailsChanges {
         is ItemDetailsAction.SetRepeat -> ItemChange.Repeat(action.repeat).takeIf { action.repeat != TaskRepeat.CUSTOM }
         is ItemDetailsAction.SetRepeatRule -> ItemChange.Repeat(TaskRepeat.CUSTOM, action.rule)
         ItemDetailsAction.SkipOccurrence ->
-            ItemChange.SkipOccurrence.takeIf { item.repeatRule != null && item.status == TaskStatus.NOT_DONE }
+            ItemChange.SkipOccurrence.takeIf { item.canSkipOccurrence }
         else -> null
     }
 

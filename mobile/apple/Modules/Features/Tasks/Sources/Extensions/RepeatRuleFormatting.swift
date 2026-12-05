@@ -53,6 +53,8 @@ enum RepeatRuleFormatting {
         case .weekly: String(localized: "repeat.rule.weeks \(rule.interval)", bundle: .module)
         case .monthly: String(localized: "repeat.rule.months \(rule.interval)", bundle: .module)
         case .yearly: String(localized: "repeat.rule.years \(rule.interval)", bundle: .module)
+        // Before a date is picked the editor names the kind of rule, not "0 specific dates".
+        case .dates where rule.dates.isEmpty: String(localized: "repeat.editor.frequency.dates", bundle: .module)
         case .dates: String(localized: "repeat.rule.dates \(rule.dates.count)", bundle: .module)
         }
     }

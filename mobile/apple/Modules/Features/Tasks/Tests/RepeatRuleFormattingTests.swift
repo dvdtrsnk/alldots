@@ -21,6 +21,8 @@ final class RepeatRuleFormattingTests: XCTestCase {
         XCTAssertEqual(title(RepeatRule(frequency: .weekly)), "Weekly")
         XCTAssertEqual(title(RepeatRule(frequency: .monthly, monthPattern: .days)), "Monthly")
         XCTAssertEqual(title(RepeatRule(frequency: .weekly, weekdays: [1, 5])), "Weekly (Mon, Fri)")
+        XCTAssertEqual(title(RepeatRule(frequency: .dates)), "Specific dates")
+        XCTAssertEqual(title(RepeatRule(frequency: .dates, dates: ["2026-12-10"])), "On 1 specific date")
     }
 
     func testAPresetNamesTheDayItKeeps() {

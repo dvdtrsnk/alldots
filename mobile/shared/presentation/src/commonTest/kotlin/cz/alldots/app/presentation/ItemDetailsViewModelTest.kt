@@ -242,10 +242,12 @@ class ItemDetailsViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
-    @Test fun `only an open occurrence of a repeating task skips to its next day`() = runTest(dispatcher) {
+    @Test fun `only an open stored occurrence of a repeating task skips to its next day`() = runTest(dispatcher) {
         val rule = RepeatRule(RepeatFrequency.DAILY)
         for ((item, skips) in listOf(
             invoice.copy(repeatRule = rule) to true,
+            // A later occurrence opened from the calendar is not the series' current one yet.
+            invoice.copy(id = "s1@2026-12-17", repeatRule = rule) to false,
             invoice.copy(repeatRule = rule, status = TaskStatus.DONE) to false,
             invoice.copy(repeat = TaskRepeat.NONE, repeatRule = null) to false,
         )) {

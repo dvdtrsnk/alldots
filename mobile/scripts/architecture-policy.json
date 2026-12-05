@@ -807,7 +807,8 @@
         "repeat.rule.yearWeekday %@ %@",
         "repeat.rule.years %lld",
         "repeat.yearly",
-        "repeat.editor.dates.add"
+        "repeat.editor.dates.add",
+        "details.delete.impactSeries"
       ]
     },
     {
