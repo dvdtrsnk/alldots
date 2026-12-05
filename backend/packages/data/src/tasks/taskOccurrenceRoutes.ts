@@ -7,7 +7,7 @@ import { withTransaction } from "../db/pool.js";
 import { ConflictError, NotFoundError, ValidationError } from "../errors.js";
 import { TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import type { ItemRow } from "../types.js";
-import { occurrenceDatesInRange } from "./nextDueDate.js";
+import { projectTaskOccurrences } from "./projectTaskOccurrences.js";
 import { isCalendarDate } from "./taskRecurrenceOwner.js";
 import {
   getTaskRecurrenceBySeriesId,
@@ -85,7 +85,8 @@ function templateProperties(template: TaskRecurrenceTemplate): Record<string, un
  * already standing for it. Never writes the template or another occurrence.
  *
  * Locks the existing item, then `task_recurrence` `FOR UPDATE` (items before `task_recurrence`). Unknown,
- * turned-off and foreign series are not found alike; a date the rule does not give is 400 on `occurrenceDate`.
+ * turned-off and foreign series are not found alike; a date the projection does not show for the series (off the
+ * rule, skipped, passed by a moved occurrence) is 400 on `occurrenceDate`.
  *
  * A missing item is created as the Tasks module from the template with `notDone`. The body is then applied as
  * the caller's Tasks write, so `done`/`wontDo` on the current occurrence advances the series via the update hook.
@@ -108,7 +109,14 @@ export function createTaskOccurrenceMaterializeRouteHandler(pool: Pool) {
       if (series.anchorDate === null || series.template === null) {
         throw new Error(`Series ${seriesId} has no anchor date or template`);
       }
-      if (occurrenceDatesInRange(series.rule, series.anchorDate, occurrenceDate, occurrenceDate).length === 0) {
+      // The projection decides which dates a series shows: a skipped date, one a moved occurrence passed, or a
+      // floating date off the current occurrence's steps is not one, so it cannot be stored either.
+      const projected = await projectTaskOccurrences(client, {
+        from: occurrenceDate,
+        to: occurrenceDate,
+        today: occurrenceDate,
+      });
+      if (!stored && !projected.some((entry) => entry.seriesId === seriesId && entry.virtual)) {
         throw new ValidationError("The series has no occurrence on that date", { field: "occurrenceDate" });
       }
 

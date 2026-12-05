@@ -170,7 +170,7 @@ export async function applyRecurrenceCommand(
   const requestedDate = request.date ?? (isCalendarDate(properties.date) ? properties.date : null);
   if (!requestedDate) throw new ValidationError("A recurring task needs a date", { field: "date" });
   const rule = resolveRule(request, requestedDate);
-  // A rule that skips weekends, repeats on a workday or lists its dates moves the task to its first own day.
+  // A fixed rule moves the task to its first own day on or after the requested one.
   const date = firstStartOnOrAfter(rule, requestedDate);
   if (date === null) throw new ValidationError("The rule has no date on or after the task's date", { field: "rule" });
   const movesDate = request.date !== undefined || date !== requestedDate;

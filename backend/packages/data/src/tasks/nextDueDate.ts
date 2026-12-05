@@ -308,13 +308,13 @@ export function occurrenceDatesInRange(
 }
 
 /**
- * Whether `date` may start a series of `rule`: always for a rule that keeps any start day, but a rule that skips
- * weekends, repeats on a month's workday or lists its dates starts only on one of its own days.
+ * Whether `date` may start a series of `rule`. A fixed series starts only on one of its own days, so a Saturday
+ * task given a Monday-to-Friday rule starts on the Monday after; a floating series starts any day except a weekend
+ * one when it skips weekends.
  */
 export function startsOnRule(rule: TaskRecurrenceRule, date: string): boolean {
   if (!isFixedRule(rule)) return !(skipsWeekends(rule) && isWeekend(parseDay(date, "date")));
   if (rule.kind === "dates") return rule.dates.includes(date);
-  if (!skipsWeekends(rule) && rule.kind !== "monthWorkday") return true;
   const day = parseDay(date, "date");
   return isCandidate(rule, day, day);
 }

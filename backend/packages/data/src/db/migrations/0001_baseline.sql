@@ -3020,6 +3020,7 @@ CREATE TABLE public.task_recurrence (
     anchor_date date,
     template jsonb,
     trashed_active_item_id uuid,
+    skipped_dates date[] DEFAULT '{}'::date[] NOT NULL,
     CONSTRAINT task_recurrence_mode_check CHECK ((mode = ANY (ARRAY['fixed'::text, 'floating'::text])))
 );
 

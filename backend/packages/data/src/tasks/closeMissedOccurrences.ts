@@ -3,9 +3,14 @@ import { isDeepStrictEqual } from "node:util";
 import { createItemWithClient, rolloverTaskWithClient } from "../chokePoint/itemWrites.js";
 import { lockItemByIdNowait } from "../chokePoint/itemsStore.js";
 import { TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
-import { firstOccurrenceAfter, latestOccurrenceOnOrBefore } from "./nextDueDate.js";
+import { firstOccurrenceAfter, firstStartOnOrAfter, latestOccurrenceOnOrBefore } from "./nextDueDate.js";
 import { getTaskRecurrenceBySeriesId, moveTaskRecurrenceToItem } from "./taskRecurrenceStore.js";
 
+/**
+ * Closes an open occurrence of an active series whose next date has arrived as `missed` and stores the series' latest
+ * due occurrence: a fixed series' last rule date on or before `today`, a floating series' `today`. The dates between
+ * stay virtual. A series that has ended leaves its last occurrence open.
+ */
 export async function closeMissedOccurrence(
   client: PoolClient,
   databaseId: string,
@@ -36,7 +41,12 @@ export async function closeMissedOccurrence(
   );
   // A series that has ended leaves its last occurrence open, as a one-off task would be.
   if (next === null || next > today) return;
-  const latest = latestOccurrenceOnOrBefore(series.rule, series.anchorDate, today);
+  // A floating series counts from completion, so its missed occurrence is followed by one due today (or the Monday
+  // after, when it skips weekends), not by a date its anchor would already have passed.
+  const latest =
+    series.mode === "floating"
+      ? firstStartOnOrAfter(series.rule, today)
+      : latestOccurrenceOnOrBefore(series.rule, series.anchorDate, today);
   if (!latest) return;
   const found = await client.query<{ id: string }>(
     `SELECT id FROM items WHERE database_id = $1 AND deleted_at IS NULL

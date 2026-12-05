@@ -257,6 +257,42 @@ export async function setTaskRecurrenceActive(client: Queryable, itemId: string,
   await client.query(`UPDATE task_recurrence SET active = $2 WHERE item_id = $1`, [itemId, active]);
 }
 
+/** Records that the series skipped `dates`, so the projection shows no occurrence there. Call holding the series row lock. */
+export async function addTaskRecurrenceSkippedDates(
+  client: PoolClient,
+  seriesId: string,
+  dates: readonly string[],
+): Promise<void> {
+  if (dates.length === 0) return;
+  const result = await client.query(
+    `UPDATE task_recurrence
+     SET skipped_dates = ARRAY(SELECT DISTINCT d FROM unnest(skipped_dates || $2::date[]) AS d ORDER BY d)
+     WHERE series_id = $1::uuid`,
+    [seriesId, dates],
+  );
+  requireAffectedRows(result, "task_recurrence series row");
+}
+
+/**
+ * The status of the series' non-deleted stored occurrence on `occurrenceDate`, or null without one. Run holding the
+ * series row lock, so a concurrent advance cannot create the occurrence before the caller's write.
+ */
+export async function findSeriesOccurrence(
+  client: PoolClient,
+  databaseId: string,
+  seriesId: string,
+  occurrenceDate: string,
+): Promise<{ id: string; status: string | null } | null> {
+  const { rows } = await client.query<{ id: string; status: string | null }>(
+    `SELECT id, properties->>'status' AS status FROM items
+     WHERE database_id = $1 AND deleted_at IS NULL
+       AND properties->>'seriesId' = $2 AND properties->>'occurrenceDate' = $3
+     ORDER BY id LIMIT 1`,
+    [databaseId, seriesId, occurrenceDate],
+  );
+  return rows[0] ?? null;
+}
+
 /** The series' occurrences that are stored and not deleted, whatever their status. */
 export async function countSeriesOccurrences(
   client: PoolClient,

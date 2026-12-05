@@ -30,13 +30,26 @@ kinds, and their behaviour must not change.
 - An interval and a count are counted from the series' `anchor_date`, not from the moved or completed occurrence.
   A fixed rule's end is computed from the calendar alone. A floating rule's `count` limits the occurrences stored
   for the series, because its dates depend on completion days.
-- `skipWeekends` drops a weekend occurrence of a fixed rule and moves a floating one to the following Monday. A
-  series whose rule skips weekends, repeats on a workday or lists its dates starts on its first own day: setting
-  such a rule moves the task's date and the anchor there.
+- `skipWeekends` drops a weekend occurrence of a fixed rule and moves a floating one to the following Monday. A fixed
+  series starts on its first own day on or after the task's date: setting a Monday-to-Friday rule on a Saturday task
+  moves the task's date and the anchor to the Monday after. A floating series starts on the task's date, or on the
+  Monday after when it skips weekends.
 - When a series has ended, `firstOccurrenceAfter` returns null: the completed or won't-do occurrence is the last one,
   the nightly close leaves the last occurrence open, and a reopened last occurrence is not marked missed.
 - `POST /api/tasks/:id/recurrence/skip` moves the open current occurrence to the rule's next date. Unlike `wontDo`,
-  no record of the skipped date is kept. The skip is refused on the last date of a series.
+  no occurrence is stored for the skipped date; the series row records it in `task_recurrence.skipped_dates`, and
+  the projection shows no occurrence on a skipped date. The skip is refused on the last date of a series.
+- An occurrence moved later (its `date` after its `occurrenceDate`) takes the place of the rule dates it passed: the
+  projection shows none of them while it is current, and its completion or skip counts the next date from the day
+  it was moved to and records the passed dates as skipped. An occurrence moved earlier counts from its own
+  `occurrenceDate`. Lists and the calendar show an occurrence on its `date`.
+- The advance and the skip pass over a date a closed occurrence already holds (one completed ahead in the calendar).
+  When the advance meets an open stored occurrence, that one becomes the current occurrence and nothing is created.
+- A floating series' future depends on completion, so the projection steps its virtual dates from the current
+  occurrence's day (with what a `count` leaves), and a missed floating occurrence is followed by one due today.
+- A user's or agent's change of `name`, times, `notifications`, `flagged` or `description` on the current occurrence
+  of an active series is copied into the series template, so the next and projected occurrences show it, as editing
+  a repeating task does in other task managers. A change to any other occurrence stays on that occurrence.
 - The SQL prefilter `task_recurrence_due_for_rollover` matches only the original fields. For a rule carrying any new
   kind or field, it keeps every started series as a candidate, and `closeMissedOccurrence` decides from the rule.
   The prefilter is a superset of the due series, never a subset.

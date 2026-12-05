@@ -14,6 +14,14 @@ describe("taskDisplayDay", () => {
       }),
     ).toBe("2026-10-20");
   });
+  it("shows a moved occurrence on the day it was moved to, and one without a date on its occurrence day", () => {
+    expect(
+      taskDisplayDay({ properties: { occurrenceDate: "2026-12-05", date: "2026-12-14", status: "notDone" } }),
+    ).toBe("2026-12-14");
+    expect(taskDisplayDay({ properties: { occurrenceDate: "2026-12-05", date: "", status: "notDone" } })).toBe(
+      "2026-12-05",
+    );
+  });
   it.each(["2026-10-12", "2026-10-16", "2026-10-22"])(
     "uses completion day %s regardless of planned day",
     (completedOn) => {

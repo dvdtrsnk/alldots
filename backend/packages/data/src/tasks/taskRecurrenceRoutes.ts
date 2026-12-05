@@ -1,6 +1,11 @@
 import { applyRecurrenceCommand, isCalendarDate, parseRequest } from "./taskRecurrenceOwner.js";
-import { firstOccurrenceAfter } from "./nextDueDate.js";
-import { getTaskRecurrenceBySeriesId, hasSeriesOccurrence } from "./taskRecurrenceStore.js";
+import { firstOccurrenceAfter, occurrenceDatesInRange } from "./nextDueDate.js";
+import { MAX_CLOSED_AHEAD } from "./advanceTaskRecurrenceWithClient.js";
+import {
+  addTaskRecurrenceSkippedDates,
+  findSeriesOccurrence,
+  getTaskRecurrenceBySeriesId,
+} from "./taskRecurrenceStore.js";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
@@ -89,10 +94,13 @@ export function createTaskRecurrenceClearRouteHandler(pool: Pool) {
 }
 
 /**
- * `POST /api/tasks/:id/recurrence/skip`: moves the series' current occurrence to the rule's next date after it, and
- * leaves no record of the skipped one (unlike `wontDo`, which keeps it and stores the next). Locks the task, then the
- * series row. Only an open current occurrence of an active series is skipped; on its last date the series has nothing
- * to skip to and the skip is refused on `occurrenceDate`, as is a next date another stored occurrence already holds.
+ * `POST /api/tasks/:id/recurrence/skip`: moves the series' current occurrence to the rule's next date after it (after
+ * the day it was moved to, when later), passing over dates a closed occurrence already holds. No occurrence is
+ * stored for the skipped date (unlike `wontDo`, which keeps it and stores the next); the series records it, and the
+ * rule dates up to the day the occurrence was moved to, as skipped so the projection leaves them out. Locks the task,
+ * then the series row. Only an open current occurrence of an active series is skipped; on its last date the series
+ * has nothing to skip to and the skip is refused on `occurrenceDate`, as is a next date another open stored
+ * occurrence already holds.
  */
 export function createTaskRecurrenceSkipRouteHandler(pool: Pool) {
   return async (ctx: RouteParams & RouteBody & RouteUser): Promise<{ status: number; item: ItemRow }> => {
@@ -108,19 +116,28 @@ export function createTaskRecurrenceSkipRouteHandler(pool: Pool) {
       if (task.properties.status !== "notDone") {
         throw new ValidationError("Only an open occurrence can be skipped", { field: "status" });
       }
-      const next = firstOccurrenceAfter(
-        series.rule,
-        occurrenceDate,
-        occurrenceDate,
-        occurrenceDate,
-        series.anchorDate ?? occurrenceDate,
-      );
-      if (next === null) {
-        throw new ValidationError("The series has no occurrence after this one", { field: "occurrenceDate" });
+      const anchorDate = series.anchorDate ?? occurrenceDate;
+      const movedTo = task.properties.date;
+      let after = isCalendarDate(movedTo) && movedTo > occurrenceDate ? movedTo : occurrenceDate;
+      const skipped = [occurrenceDate];
+      if (series.mode === "fixed" && after > occurrenceDate) {
+        const passed = occurrenceDatesInRange(series.rule, anchorDate, occurrenceDate, after);
+        skipped.push(...passed.filter((date) => date > occurrenceDate));
       }
-      if (await hasSeriesOccurrence(client, databaseId, seriesId, next)) {
-        throw new ConflictError("The next occurrence is already stored", { seriesId, occurrenceDate: next });
+      let next: string | null = null;
+      for (let step = 0; step <= MAX_CLOSED_AHEAD && next === null; step++) {
+        const candidate = firstOccurrenceAfter(series.rule, after, after, after, anchorDate);
+        if (candidate === null) {
+          throw new ValidationError("The series has no occurrence after this one", { field: "occurrenceDate" });
+        }
+        const stored = await findSeriesOccurrence(client, databaseId, seriesId, candidate);
+        if (stored === null) next = candidate;
+        else if (stored.status === "notDone") {
+          throw new ConflictError("The next occurrence is already stored", { seriesId, occurrenceDate: candidate });
+        } else after = candidate;
       }
+      if (next === null) throw new Error(`Series ${seriesId} has over ${MAX_CLOSED_AHEAD} occurrences closed ahead`);
+      await addTaskRecurrenceSkippedDates(client, seriesId, skipped);
       const item = await writeSeriesProperties(client, ctx, databaseId, task.id, { date: next, occurrenceDate: next });
       return { status: 200, item };
     });
