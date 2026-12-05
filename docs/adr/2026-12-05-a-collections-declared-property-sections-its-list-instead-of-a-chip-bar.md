@@ -27,8 +27,10 @@ That record's other decision, that collections have no area target, is not affec
   facet for it.
 - In the list and gallery layouts, the shared `CollectionViewModel` sections the rows by that property's values,
   whatever the rows are ordered by: one section per value an item holds, in the order of the property's options and
-  then of first appearance, each keeping the server's order of its rows, and last an `UNSORTED` section of the items
-  holding none. The unsorted section is shown even while empty, so that an item can be moved into it. An item that
+  then of first appearance, and last an `UNSORTED` section of the items holding none. Within a section the rows
+  follow the order of the options of the database's status property (for projects: long-term, in progress, done,
+  archived, the order the seed declares), a status the quick filter hides is simply absent, the rows without a
+  status come last, and otherwise the server's order is kept. The unsorted section is shown even while empty, so that an item can be moved into it. An item that
   holds several values is in each of their sections. The board keeps its status columns.
 - `CollectionAction.MoveToSection(itemId, from, to)` moves an item between those sections: the item loses the value
   `from` and gains `to`, keeping its other values; moving it to the unsorted section (key `""`) clears the property,

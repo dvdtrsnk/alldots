@@ -41,7 +41,7 @@ internal fun collectionState(
         descending = if (inputs.axis != null) inputs.descending else first?.descending ?: false,
         layouts = layouts,
         layout = layout,
-        sections = sectioned?.let { sectionsByValue(loaded.items, rows, it) }
+        sections = sectioned?.let { sectionsByValue(loaded.items, rows, it, database.groupProperty()) }
             ?: sectionsOf(rows, database, layout, axis, opened.today),
         filterSheet = previous.filterSheet?.copy(groups = filterGroups(database, facets, inputs.selections)),
         sectionsMovable = sectioned != null && !sectioned.system,

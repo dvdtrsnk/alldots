@@ -23,15 +23,20 @@ private val SECTION_KINDS = setOf(PropertyKind.SELECT, PropertyKind.MULTI_SELECT
 
 /**
  * Groups the ordered [rows] of [items] (the same order, one row per item) by their values of [property]: a section
- * per value items hold, in the order of the property's options and then of first appearance, each keeping the
- * server's order of its rows, and last the [SectionKind.UNSORTED] section of the items holding none, present even
- * while empty so that an item can be moved there. An item holding several values is in each of their sections.
+ * per value items hold, in the order of the property's options and then of first appearance, and last the
+ * [SectionKind.UNSORTED] section of the items holding none, present even while empty so that an item can be moved
+ * there. An item holding several values is in each of their sections. Within a section the rows follow the order of
+ * the options of [status] (a project's long-term, in-progress, done, archived), the rows without a known status last,
+ * and otherwise keep the server's order.
  */
 internal fun sectionsByValue(
     items: List<CollectionItem>,
     rows: List<CollectionRow>,
     property: CollectionProperty,
+    status: CollectionProperty?,
 ): List<CollectionSection> {
+    val statusRank = status?.options.orEmpty().withIndex().associate { (index, option) -> option.key to index }
+    fun List<CollectionRow>.byStatus() = sortedBy { row -> row.group?.key?.let(statusRank::get) ?: statusRank.size }
     val byKey = linkedMapOf<String, Pair<OptionView, MutableList<CollectionRow>>>()
     property.optionViews().forEach { byKey[it.key] = it to mutableListOf() }
     val unsorted = mutableListOf<CollectionRow>()
@@ -41,9 +46,9 @@ internal fun sectionsByValue(
         held.forEach { option -> byKey.getOrPut(option.key) { option to mutableListOf() }.second += row }
     }
     val held = byKey.values.filter { it.second.isNotEmpty() }.map { (option, sectionRows) ->
-        CollectionSection(SectionKind.OPTION, option.key, option.label, option.color, sectionRows)
+        CollectionSection(SectionKind.OPTION, option.key, option.label, option.color, sectionRows.byStatus())
     }
-    return held + CollectionSection(SectionKind.UNSORTED, "", "", null, unsorted)
+    return held + CollectionSection(SectionKind.UNSORTED, "", "", null, unsorted.byStatus())
 }
 
 /**

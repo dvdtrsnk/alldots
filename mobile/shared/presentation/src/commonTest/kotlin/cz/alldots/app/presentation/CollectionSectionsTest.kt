@@ -72,6 +72,30 @@ class CollectionSectionsTest : MainDispatcherTest() {
             vm.close()
         }
 
+    @Test fun `the rows of every section follow the order of the status options with the rows without one last`() =
+        runTest(dispatcher) {
+            fun item(id: String, status: String?, vararg tags: String) = projectItem(
+                id,
+                id,
+                status = status,
+                extra = if (tags.isEmpty()) emptyMap() else mapOf("tags" to FieldValue.Choices(tags.toList())),
+            )
+            val vm = open(
+                item("p1", "done", "a"),
+                item("p2", "longTerm", "a"),
+                item("p3", null, "a"),
+                item("p4", "inProgress", "a"),
+                item("p5", "longTerm", "a"),
+                item("p6", "done"),
+                item("p7", "longTerm"),
+            )
+            assertEquals(
+                listOf("OPTION:a" to listOf("p4", "p2", "p5", "p1", "p3"), "UNSORTED:" to listOf("p7", "p6")),
+                vm.layout(),
+            )
+            vm.close()
+        }
+
     @Test fun `the unsorted section stays while empty and a tag nobody holds has no section`() = runTest(dispatcher) {
         val vm = open(tagged("p1", "Alpha", "a"))
         assertEquals(listOf("OPTION:a" to listOf("p1"), "UNSORTED:" to emptyList()), vm.layout())
