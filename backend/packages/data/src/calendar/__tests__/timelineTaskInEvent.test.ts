@@ -369,18 +369,19 @@ describe("calendar timeline: tasks in events (issue gh-1880)", () => {
     expect(taskIds(await w.items("2026-10-22"))).toEqual([]);
   });
 
-  it("places a task on its occurrenceDate before its completedOn, effectiveDate and date, and on no other of those days", async () => {
+  it("places an occurrence on its date, moved from its occurrenceDate, before its completedOn and effectiveDate, and on no other of those days", async () => {
     const w = world(await seededTenant());
     const taskId = await w.task("Recurring instance", { date: "2026-10-12" });
     await w.storeRaw(w.tenant.tasksId, taskId, {
       occurrenceDate: "2026-10-18",
+      date: "2026-10-19",
       effectiveDate: "2026-10-14",
       status: "done",
       completedOn: "2026-10-16",
     });
 
-    expect(await w.items("2026-10-18")).toEqual([expect.objectContaining({ id: taskId, date: "2026-10-18" })]);
-    for (const day of ["2026-10-12", "2026-10-14", "2026-10-16"]) {
+    expect(await w.items("2026-10-19")).toEqual([expect.objectContaining({ id: taskId, date: "2026-10-19" })]);
+    for (const day of ["2026-10-12", "2026-10-14", "2026-10-16", "2026-10-18"]) {
       expect(taskIds(await w.items(day))).toEqual([]);
     }
   });

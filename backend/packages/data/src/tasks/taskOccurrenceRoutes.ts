@@ -7,11 +7,13 @@ import { withTransaction } from "../db/pool.js";
 import { ConflictError, NotFoundError, ValidationError } from "../errors.js";
 import { TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import type { ItemRow } from "../types.js";
+import { occurrenceDatesInRange } from "./nextDueDate.js";
 import { projectTaskOccurrences } from "./projectTaskOccurrences.js";
 import { isCalendarDate } from "./taskRecurrenceOwner.js";
 import {
   getTaskRecurrenceBySeriesId,
   hasSeriesOccurrence,
+  updateTaskRecurrenceTemplate,
   type TaskRecurrenceTemplate,
 } from "./taskRecurrenceStore.js";
 import type { RouteParams, RouteBody, RouteUser } from "../customRoute.js";
@@ -90,7 +92,9 @@ function templateProperties(template: TaskRecurrenceTemplate): Record<string, un
  *
  * A missing item is created as the Tasks module from the template with `notDone`. The body is then applied as
  * the caller's Tasks write, so `done`/`wontDo` on the current occurrence advances the series via the update hook.
- * Body schedule fields change this item only; `occurrenceDate` stays.
+ * Body schedule fields change this item only; `occurrenceDate` stays. A time written on the series' current occurrence
+ * would otherwise reach the template through the update hook, so the template read under the series lock is written
+ * back after the write.
  *
  * 201 when created here, 200 when already stored, 409 when another request stored it concurrently.
  */
@@ -109,25 +113,31 @@ export function createTaskOccurrenceMaterializeRouteHandler(pool: Pool) {
       if (series.anchorDate === null || series.template === null) {
         throw new Error(`Series ${seriesId} has no anchor date or template`);
       }
-      // The projection decides which dates a series shows: a skipped date, one a moved occurrence passed, or a
-      // floating date off the current occurrence's steps is not one, so it cannot be stored either.
-      const projected = await projectTaskOccurrences(client, {
-        from: occurrenceDate,
-        to: occurrenceDate,
-        today: occurrenceDate,
-      });
-      if (!stored && !projected.some((entry) => entry.seriesId === seriesId && entry.virtual)) {
-        throw new ValidationError("The series has no occurrence on that date", { field: "occurrenceDate" });
+      // A stored occurrence stands on a date of the rule. A missing one must be a date the projection shows: a
+      // skipped date, one a moved occurrence passed, or a floating date off the current occurrence's steps is not
+      // one, so it cannot be stored either. One stored while this request waited for the series row is a conflict.
+      // The advance, the nightly close and this route all store occurrences under the series row lock, so none can
+      // store one in between; a series edit re-reads open occurrences under the same lock.
+      if (stored) {
+        if (occurrenceDatesInRange(series.rule, series.anchorDate, occurrenceDate, occurrenceDate).length === 0) {
+          throw new ValidationError("The series has no occurrence on that date", { field: "occurrenceDate" });
+        }
+      } else {
+        if (await hasSeriesOccurrence(client, tasks.id, seriesId, occurrenceDate)) {
+          throw new ConflictError("The occurrence was stored while this request waited", { seriesId, occurrenceDate });
+        }
+        const projected = await projectTaskOccurrences(client, {
+          from: occurrenceDate,
+          to: occurrenceDate,
+          today: occurrenceDate,
+        });
+        if (!projected.some((entry) => entry.seriesId === seriesId && entry.virtual)) {
+          throw new ValidationError("The series has no occurrence on that date", { field: "occurrenceDate" });
+        }
       }
 
       let occurrence = stored;
       if (!occurrence) {
-        // The advance, the nightly close and this route all store occurrences under the series row lock, so none can
-        // store this one in between. A series edit re-reads open occurrences under the same lock, so one that waited is
-        // refused with 409 instead of leaving this item out.
-        if (await hasSeriesOccurrence(client, tasks.id, seriesId, occurrenceDate)) {
-          throw new ConflictError("The occurrence was stored while this request waited", { seriesId, occurrenceDate });
-        }
         // Like an advanced occurrence, it carries the series' rule as its current occurrence shows it, so a client
         // reads it as repeating (and does not offer to start a new series on it).
         const current = await client.query<{ recurrence: unknown }>(
@@ -158,6 +168,9 @@ export function createTaskOccurrenceMaterializeRouteHandler(pool: Pool) {
         { databaseId: tasks.id, itemId: occurrence.id, propertiesPatch },
         { writer: { writerKind: "user" }, actingUserId: userId, humanWriterUserId: userId },
       );
+      if (Object.hasOwn(propertiesPatch, "timeFrom") || Object.hasOwn(propertiesPatch, "timeTo")) {
+        await updateTaskRecurrenceTemplate(client, seriesId, series.template);
+      }
       return { status, item };
     });
   };
