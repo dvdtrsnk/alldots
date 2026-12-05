@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Pool, PoolClient } from "pg";
 import { currentTenantScope, runInTenant } from "@alldots/shared";
-import { CORE_TASK_NAMES, enqueueJob, runOnce, type TaskList } from "@alldots/queue";
+import { CORE_TASK_NAMES, enqueueJob, registerTask, runOnce, type TaskList } from "@alldots/queue";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
 import { createDatabase, getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { createItemWithClient } from "../chokePoint/itemWrites.js";
@@ -47,6 +47,15 @@ function fanOutTaskListOver(handlerPool: Pool): TaskList {
   const handler = createCoreTaskList(handlerPool, createActionRegistry())[CORE_TASK_NAMES.DERIVED_VALUES_INVALIDATE];
   if (!handler) throw new Error("createCoreTaskList has no derivedValuesInvalidate handler");
   return { [CORE_TASK_NAMES.DERIVED_VALUES_INVALIDATE]: handler };
+}
+
+/** The handler with a small batch, so a handful of items spans several batches. */
+const SMALL_BATCH = 10;
+function smallBatchFanOutTaskListOver(handlerPool: Pool): TaskList {
+  const name = CORE_TASK_NAMES.DERIVED_VALUES_INVALIDATE;
+  return {
+    [name]: registerTask(name, (payload) => handleDerivedValuesInvalidateTask(handlerPool, payload, SMALL_BATCH)),
+  };
 }
 
 interface Catalog {
@@ -429,8 +438,8 @@ describe("derived value invalidation of a project's items (issue #1710)", () => 
     const c = await catalog(tenantA);
     const company = await createItem(tenantA, c.companiesId);
     const project = await createItem(tenantA, c.projectsId);
-    // 230 events against a batch of 100.
-    const ids = await createLinkedItems(tenantA, c.eventsId, c.eventProject, project, 230);
+    // 23 events against a batch of 10.
+    const ids = await createLinkedItems(tenantA, c.eventsId, c.eventProject, project, 23);
     await discardQueuedJobs();
     await link(tenantA, c.projectCompany, project, company);
 
@@ -442,7 +451,7 @@ describe("derived value invalidation of a project's items (issue #1710)", () => 
     let announced: Announcement[];
     let steps: Array<{ order: number; step: string }>;
     try {
-      announced = await runFanOuts(fanOutTaskListOver(tracedPool), onAnnouncement);
+      announced = await runFanOuts(smallBatchFanOutTaskListOver(tracedPool), onAnnouncement);
       steps = [
         ...querySpies.flatMap((spy) =>
           spy.mock.calls.flatMap(([text], index) =>
@@ -458,7 +467,7 @@ describe("derived value invalidation of a project's items (issue #1710)", () => 
       await tracedPool.end();
     }
 
-    expect(new Set(ids).size).toBe(230);
+    expect(new Set(ids).size).toBe(23);
     expect(announcedItemIds(announced).sort()).toEqual([...ids].sort());
     expect(announced.every((announcement) => announcement.tenantId === tenantA)).toBe(true);
     expect(await queuedFanOuts()).toEqual([]);
@@ -468,13 +477,13 @@ describe("derived value invalidation of a project's items (issue #1710)", () => 
     expect(collapseAnnouncements(steps.map((step) => step.step))).toEqual([
       "BEGIN",
       "COMMIT",
-      "announce x100",
+      "announce x10",
       "BEGIN",
       "COMMIT",
-      "announce x100",
+      "announce x10",
       "BEGIN",
       "COMMIT",
-      "announce x30",
+      "announce x3",
     ]);
   });
 
@@ -482,8 +491,8 @@ describe("derived value invalidation of a project's items (issue #1710)", () => 
     const c = await catalog(tenantA);
     const company = await createItem(tenantA, c.companiesId);
     const project = await createItem(tenantA, c.projectsId);
-    // 150 events against a batch of 100: the first batch holds the 100 lowest ids, the second the other 50.
-    const ids = (await createLinkedItems(tenantA, c.eventsId, c.eventProject, project, 150)).sort();
+    // 15 events against a batch of 10: the first batch holds the 10 lowest ids, the second the other 5.
+    const ids = (await createLinkedItems(tenantA, c.eventsId, c.eventProject, project, 15)).sort();
     await discardQueuedJobs();
     await link(tenantA, c.projectCompany, project, company);
 
@@ -492,14 +501,14 @@ describe("derived value invalidation of a project's items (issue #1710)", () => 
     let ending: Promise<void> | undefined;
     let firstAttempt: Announcement[];
     try {
-      firstAttempt = await runFanOuts(fanOutTaskListOver(failingPool), () => {
+      firstAttempt = await runFanOuts(smallBatchFanOutTaskListOver(failingPool), () => {
         ending ??= failingPool.end();
       });
     } finally {
       await (ending ?? failingPool.end());
     }
 
-    expect(announcedItemIds(firstAttempt)).toEqual(ids.slice(0, 100));
+    expect(announcedItemIds(firstAttempt)).toEqual(ids.slice(0, SMALL_BATCH));
     const failed = await admin.query<{ id: string; attempts: number; last_error: string | null }>(
       "SELECT id::text AS id, attempts, last_error FROM graphile_worker.jobs WHERE task_identifier = $1",
       [CORE_TASK_NAMES.DERIVED_VALUES_INVALIDATE],
@@ -521,7 +530,7 @@ describe("derived value invalidation of a project's items (issue #1710)", () => 
 
     expect(announcedItemIds(retry)).toEqual(ids);
     // The first batch's items are announced a second time, with the same event as the first time.
-    expect(retry.slice(0, 100)).toEqual(firstAttempt);
+    expect(retry.slice(0, SMALL_BATCH)).toEqual(firstAttempt);
     expect(await queuedFanOuts()).toEqual([]);
   });
 
