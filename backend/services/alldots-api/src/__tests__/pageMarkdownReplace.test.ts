@@ -178,7 +178,7 @@ describe("PUT /api/items/:id/page.md (issue #1765)", () => {
       expect(after[2]?.id).not.toBe(before[2]?.id);
       const current = await read(host);
       expect(answer.headers.get("etag")).toBe(`"${current.etag}"`);
-      expect(answer.headers.get("cache-control")).toBe("no-store");
+      expect(answer.headers.get("cache-control")).toBe("no-store, no-transform");
       expect(await lastUpdateAuthor(host)).toBe("user");
     });
 
@@ -281,6 +281,7 @@ describe("PUT /api/items/:id/page.md (issue #1765)", () => {
       expect(answer.status).toBe(409);
       expect(parseError(answer).code).toBe("version_conflict");
       expect(answer.headers.get("etag")).toBe(`"${before.page.etag}"`);
+      expect(answer.headers.get("cache-control")).toBe("no-store, no-transform");
       expect({ state: await stateOf(), page: await read(host) }).toEqual(before);
     });
 
