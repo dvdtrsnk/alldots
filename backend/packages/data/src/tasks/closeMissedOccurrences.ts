@@ -32,8 +32,10 @@ export async function closeMissedOccurrence(
     properties.occurrenceDate,
     properties.occurrenceDate,
     series.anchorDate,
+    series.anchorDate,
   );
-  if (next > today) return;
+  // A series that has ended leaves its last occurrence open, as a one-off task would be.
+  if (next === null || next > today) return;
   const latest = latestOccurrenceOnOrBefore(series.rule, series.anchorDate, today);
   if (!latest) return;
   const found = await client.query<{ id: string }>(

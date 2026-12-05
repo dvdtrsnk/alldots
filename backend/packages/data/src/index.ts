@@ -528,6 +528,7 @@ export {
 export {
   createTaskRecurrenceClearRouteHandler,
   createTaskRecurrenceSetRouteHandler,
+  createTaskRecurrenceSkipRouteHandler,
 } from "./tasks/taskRecurrenceRoutes.js";
 export { createTaskSeriesPatchRouteHandler } from "./tasks/taskSeriesRoutes.js";
 export { createTaskOccurrenceMaterializeRouteHandler } from "./tasks/taskOccurrenceRoutes.js";

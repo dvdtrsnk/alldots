@@ -11,6 +11,7 @@ import { assertValidTimezone } from "../timezone.js";
 import type { ItemRow } from "../types.js";
 import { firstOccurrenceAfter } from "./nextDueDate.js";
 import {
+  countSeriesOccurrences,
   getTaskRecurrenceBySeriesId,
   hasSeriesOccurrence,
   moveTaskRecurrenceToItem,
@@ -57,6 +58,8 @@ function isCalendarDate(value: unknown): value is string {
  * - Only the occurrence the locked row points at advances; any other occurrence is a no-op beyond its own write.
  * - The next date is `firstOccurrenceAfter(rule, occurrenceDate, today)` in `input.timezone`; a floating rule
  *   counts from `completedOn`, or today without one (`wontDo`).
+ * - A series past its end (`until`, a fixed `count`, its last listed date, or a floating `count` its stored
+ *   occurrences have reached) gets no next instance: the completed occurrence is its last.
  * - An existing non-deleted occurrence on that date means nothing is created, so at most one per date.
  * - Otherwise the next instance gets the date, `seriesId` and `recurrence`, template `name`/times/`notifications`
  *   and the completed occurrence's `flagged`/`description`. The series row, carried edges and value-link sources
@@ -90,7 +93,13 @@ export async function advanceTaskRecurrenceWithClient(
     occurrenceDate,
     today,
     isCalendarDate(completedOn) ? completedOn : today,
+    series.anchorDate ?? occurrenceDate,
   );
+  if (nextDate === null) return null;
+  const count = "count" in series.rule ? series.rule.count : undefined;
+  if (series.mode === "floating" && count !== undefined) {
+    if ((await countSeriesOccurrences(client, input.databaseId, seriesId)) >= count) return null;
+  }
   if (await hasSeriesOccurrence(client, input.databaseId, seriesId, nextDate)) return null;
 
   const newItem = await createItemWithClient(

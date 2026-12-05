@@ -256,3 +256,17 @@ export async function reactivateTaskRecurrenceAfterTrash(
 export async function setTaskRecurrenceActive(client: Queryable, itemId: string, active: boolean): Promise<void> {
   await client.query(`UPDATE task_recurrence SET active = $2 WHERE item_id = $1`, [itemId, active]);
 }
+
+/** The series' occurrences that are stored and not deleted, whatever their status. */
+export async function countSeriesOccurrences(
+  client: PoolClient,
+  databaseId: string,
+  seriesId: string,
+): Promise<number> {
+  const { rows } = await client.query<{ count: number }>(
+    `SELECT count(*)::int AS count FROM items
+     WHERE database_id = $1 AND deleted_at IS NULL AND properties->>'seriesId' = $2`,
+    [databaseId, seriesId],
+  );
+  return requireSingleRow(rows, "series occurrence count").count;
+}

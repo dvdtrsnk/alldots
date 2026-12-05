@@ -290,6 +290,15 @@ BEGIN
   IF jsonb_typeof(rule) <> 'object' OR mode NOT IN ('fixed', 'floating') THEN
     RAISE EXCEPTION 'Invalid recurrence rule';
   END IF;
+  -- Intervals, ends, skipped weekends, last month days, workdays, yearly weekdays and listed dates are matched only by
+  -- the TypeScript owner (tasks/nextDueDate.ts). This selector then keeps every started overdue series as a
+  -- candidate, and closeMissedOccurrence decides from the rule whether it is due.
+  IF rule ?| ARRAY['interval', 'until', 'count', 'skipWeekends']
+    OR (mode = 'fixed' AND (rule->>'kind' IN ('days', 'monthWorkday', 'yearNthWeekday', 'dates')
+      OR (rule->>'kind' = 'monthDates' AND jsonb_typeof(rule->'dates') = 'array' AND (rule->'dates') @> '[-1]'::jsonb)))
+  THEN
+    RETURN anchor <= today;
+  END IF;
   IF mode = 'floating' THEN
     unit := rule->>'unit';
     IF unit IS NULL OR unit NOT IN ('days', 'weeks', 'months') OR jsonb_typeof(rule->'n') IS DISTINCT FROM 'number' THEN
