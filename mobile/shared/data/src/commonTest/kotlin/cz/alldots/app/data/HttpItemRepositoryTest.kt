@@ -17,6 +17,7 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
@@ -80,6 +81,9 @@ class HttpItemRepositoryTest {
         val filter = Json.parseToJsonElement(bodies[1]).jsonObject["filter"]!!.jsonObject
         assertEquals("seriesId", filter["property"]?.jsonPrimitive?.content)
         assertEquals("s1", filter["value"]?.jsonPrimitive?.content)
+        val sort = Json.parseToJsonElement(bodies[1]).jsonObject["sort"]!!.jsonArray.single().jsonObject
+        assertEquals("date", sort["property"]?.jsonPrimitive?.content)
+        assertEquals("desc", sort["direction"]?.jsonPrimitive?.content)
     }
 
     @Test fun `it reads as the earliest open occurrence that carries the series rule`() = runTest {

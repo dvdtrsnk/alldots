@@ -51,11 +51,16 @@ internal class HttpItemRepository(
     /**
      * A stored occurrence of the task series [seriesId] to read its unstored ones from: one that carries the series'
      * rule before one that does not, then its earliest open one (the series' current occurrence comes before any later
-     * one stored in the calendar), else its latest; not found without one.
+     * one stored in the calendar), else its latest; not found without one. Read from its latest-dated rows, where a
+     * long series keeps its open occurrences.
      */
     private suspend fun taskSeriesRow(seriesId: String): RepositoryResult<String> =
         items.databaseId(WorkKeys.TASKS).then { database ->
-            val query = ItemQuery(filter = Filter.equals(WorkKeys.SERIES_ID, seriesId), limit = SERIES_ROWS)
+            val query = ItemQuery(
+                filter = Filter.equals(WorkKeys.SERIES_ID, seriesId),
+                sort = listOf(WorkKeys.DATE to "desc"),
+                limit = SERIES_ROWS,
+            )
             items.query(database, query)
         }.then { page ->
             val ruled = page.items.filter { it.properties[WorkKeys.RECURRENCE] is JsonObject }.ifEmpty { page.items }

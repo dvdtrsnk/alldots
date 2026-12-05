@@ -79,6 +79,7 @@ extension ItemDetailsScreen {
                 } label: {
                     rowLabel("details.skipOccurrence", symbol: "forward.end", tint: .orange)
                 }
+                .listRowButton()
                 .accessibilityIdentifier(TasksIdentifiers.detailsSkipOccurrence)
             }
         }

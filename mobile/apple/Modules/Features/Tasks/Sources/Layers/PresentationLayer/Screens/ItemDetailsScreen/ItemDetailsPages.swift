@@ -153,6 +153,7 @@ struct RepeatPickerPage: View {
                             }
                         }
                     }
+                    .listRowButton()
                     .accessibilityAddTraits(state.repeats == option ? .isSelected : [])
                     .accessibilityIdentifier(TasksIdentifiers.repeatPresetPrefix + "\(option)")
                 }

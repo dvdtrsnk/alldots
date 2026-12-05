@@ -168,13 +168,21 @@ function lastAllowedDay(rule: TaskRecurrenceRule, anchor: DateTime): DateTime | 
   if (rule.kind === "dates") return parseDay(rule.dates[rule.dates.length - 1]!, "dates");
   const count = countOf(rule);
   if (count === null) return until;
-  let seen = 0;
-  for (let offset = 0; offset <= MAX_WALK_DAYS; offset++) {
-    const day = anchor.plus({ days: offset });
-    if (until !== null && day > until) return until;
-    if (isCandidate(rule, anchor, day) && ++seen === count) return day;
+  // Steps from one occurrence to the next, each step within the rule's largest gap, so a long interval or a high
+  // count costs `count` steps rather than one long day-by-day walk.
+  const gap = gapHorizonDays(rule);
+  let day = anchor.minus({ days: 1 });
+  for (let seen = 0; seen < count; seen++) {
+    let next: DateTime | null = null;
+    for (let offset = 1; offset <= gap && next === null; offset++) {
+      const candidate = day.plus({ days: offset });
+      if (until !== null && candidate > until) return until;
+      if (isCandidate(rule, anchor, candidate)) next = candidate;
+    }
+    if (next === null) throw new Error("Fixed recurrence matched no date within its horizon");
+    day = next;
   }
-  return until;
+  return until !== null && until < day ? until : day;
 }
 
 /** The first occurrence strictly after `reference`, on or before the series' end, or `null` when there is none. */

@@ -109,7 +109,7 @@ final class SharedDetailsMappingTests: XCTestCase {
     func testDetailsMapsEveryRepeatAndLinkState() {
         let repeats: [(SharedSDK.TaskRepeat, CoreKit.TaskRepeat)] = [
             (.none, .never), (.daily, .daily), (.weekdays, .weekdays), (.weekly, .weekly),
-            (.monthly, .monthly), (.custom, .custom)
+            (.monthly, .monthly), (.yearly, .yearly), (.custom, .custom)
         ]
         for (shared, native) in repeats {
             XCTAssertEqual(Details.state(detailsState(.content, repeat: shared)).repeats, native)
@@ -182,6 +182,7 @@ final class SharedDetailsMappingTests: XCTestCase {
         XCTAssertTrue(Details.action(.loadChoices) is SharedSDK.ItemDetailsActionLoadChoices)
         XCTAssertTrue(Details.action(.toggleDone) is SharedSDK.ItemDetailsActionToggleDone)
         XCTAssertTrue(Details.action(.skip) is SharedSDK.ItemDetailsActionSkip)
+        XCTAssertTrue(Details.action(.skipOccurrence) is SharedSDK.ItemDetailsActionSkipOccurrence)
         XCTAssertTrue(Details.action(.delete) is SharedSDK.ItemDetailsActionDelete)
     }
 

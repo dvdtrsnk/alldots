@@ -266,6 +266,20 @@ class ItemDetailsViewModelTest : MainDispatcherTest() {
         }
     }
 
+    @Test fun `turning repeat off drops the rule at once, so the skip is no longer offered`() = runTest(dispatcher) {
+        task(invoice.copy(repeat = TaskRepeat.DAILY, repeatRule = RepeatRule(RepeatFrequency.DAILY)))
+        val vm = sheet()
+        runCurrent()
+        assertTrue(vm.state.value.canSkipOccurrence)
+
+        vm.onAction(ItemDetailsAction.SetRepeat(TaskRepeat.NONE))
+
+        assertEquals(TaskRepeat.NONE, vm.state.value.repeat)
+        assertNull(vm.state.value.repeatRule)
+        assertFalse(vm.state.value.canSkipOccurrence)
+        vm.close()
+    }
+
     @Test fun `the schedule rules of a task`() = runTest(dispatcher) {
         task()
         val vm = sheet()

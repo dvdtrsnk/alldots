@@ -3,6 +3,7 @@ package cz.alldots.app.presentation
 import androidx.lifecycle.viewModelScope
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.ItemKind
+import cz.alldots.app.core.TaskRepeat
 import cz.alldots.app.core.TaskStatus
 import cz.alldots.app.domain.CatalogRepository
 import cz.alldots.app.domain.Choices
@@ -267,7 +268,10 @@ private fun WorkItem.applied(change: ItemChange): WorkItem = when (change) {
     is ItemChange.Place -> copy(place = change.text)
     is ItemChange.Flagged -> copy(flagged = change.flagged)
     is ItemChange.Reschedule -> copy(schedule = change.schedule)
-    is ItemChange.Repeat -> copy(repeat = change.repeat, repeatRule = change.rule ?: repeatRule)
+    is ItemChange.Repeat -> copy(
+        repeat = change.repeat,
+        repeatRule = if (change.repeat == TaskRepeat.NONE) null else change.rule ?: repeatRule,
+    )
     else -> this
 }
 
