@@ -157,14 +157,20 @@ jobs:
             exit 0
           fi
 
-          if ! status="$(gh api "repos/${GITHUB_REPOSITORY}/check-runs/${CODE_REVIEW_CHECK_RUN_ID}" --jq '.status')"; then
-            echo "::warning::Could not read Check Run ${CODE_REVIEW_CHECK_RUN_ID}; leaving it unchanged."
-            exit 0
-          fi
-          if [ "$status" = "completed" ]; then
-            echo "Check Run ${CODE_REVIEW_CHECK_RUN_ID} was completed by the review bot."
-            exit 0
-          fi
+          # A read right after the bot completed the Check Run can still return
+          # `in_progress`; finalizing on that stale read replaced an approval with
+          # `cancelled`. Only a status that stays unfinished for 30 seconds counts.
+          for attempt in 1 2 3 4 5 6 7; do
+            if ! status="$(gh api "repos/${GITHUB_REPOSITORY}/check-runs/${CODE_REVIEW_CHECK_RUN_ID}" --jq '.status')"; then
+              echo "::warning::Could not read Check Run ${CODE_REVIEW_CHECK_RUN_ID}; leaving it unchanged."
+              exit 0
+            fi
+            if [ "$status" = "completed" ]; then
+              echo "Check Run ${CODE_REVIEW_CHECK_RUN_ID} was completed by the review bot."
+              exit 0
+            fi
+            if [ "$attempt" -lt 7 ]; then sleep 5; fi
+          done
 
           # The trailing marker tells a reviewer-side breakage from real findings.
           # Without it a failing check has no outcome class, and the author is sent
