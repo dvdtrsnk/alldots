@@ -263,6 +263,17 @@ describe("moved, skipped and closed-ahead occurrences of a task series", () => {
     expect((await series()).item_id).toBe(stored.item.id);
   });
 
+  it("stores an occurrence completed in the calendar with the series' rule, so it reads as repeating", async () => {
+    const id = await task({ date: "2026-12-05" });
+    await put(id, { preset: "weekly" });
+    const stored = await materialize(await seriesId(), "2026-12-12", { status: "done" });
+    expect(stored.item.properties.recurrence).toEqual({
+      preset: "weekly",
+      mode: "fixed",
+      rule: { kind: "weekdays", days: ["sat"] },
+    });
+  });
+
   it("projects a floating series from its current occurrence, with what its count leaves", async () => {
     const id = await task({ date: "2026-12-05" });
     await put(id, { mode: "floating", rule: { unit: "days", n: 3, count: 3 } });

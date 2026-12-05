@@ -23,7 +23,7 @@ const OCCURRENCE_FIELDS: ReadonlySet<string> = new Set(["status", "completedOn",
 const OCCURRENCE_STATUSES: readonly unknown[] = ["notDone", "done", "wontDo"];
 
 /** The `owner: 'system'` properties a materialized occurrence is created with. */
-const SERIES_PROPERTY_KEYS = ["seriesId", "occurrenceDate"] as const;
+const SERIES_PROPERTY_KEYS = ["seriesId", "occurrenceDate", "recurrence"] as const;
 
 /** Lower-cased: occurrences store `seriesId` as PostgreSQL prints it, and the queries compare it as text. */
 function seriesIdOf(ctx: RouteParams & RouteBody & RouteUser): string {
@@ -128,6 +128,13 @@ export function createTaskOccurrenceMaterializeRouteHandler(pool: Pool) {
         if (await hasSeriesOccurrence(client, tasks.id, seriesId, occurrenceDate)) {
           throw new ConflictError("The occurrence was stored while this request waited", { seriesId, occurrenceDate });
         }
+        // Like an advanced occurrence, it carries the series' rule as its current occurrence shows it, so a client
+        // reads it as repeating (and does not offer to start a new series on it).
+        const current = await client.query<{ recurrence: unknown }>(
+          "SELECT properties->'recurrence' AS recurrence FROM items WHERE database_id = $1 AND id = $2",
+          [tasks.id, series.itemId],
+        );
+        const recurrence = current.rows[0]?.recurrence ?? { preset: null, mode: series.mode, rule: series.rule };
         occurrence = await createItemWithClient(
           client,
           {
@@ -138,6 +145,7 @@ export function createTaskOccurrenceMaterializeRouteHandler(pool: Pool) {
               date: occurrenceDate,
               seriesId,
               occurrenceDate,
+              recurrence,
             },
           },
           { allowedSystemKeys: SERIES_PROPERTY_KEYS, systemOwnerProcess: TASKS_MODULE_ID, actingUserId: userId },
