@@ -52,3 +52,25 @@ private extension CollectionSectionHeader {
         return isToday ? Theme.Colors.destructive : .primary
     }
 }
+
+/// The heading of a collapsible section: shows or hides the section's rows when tapped.
+struct CollectionSectionHeading: View {
+
+    // MARK: - Dependencies
+    let section: CollectionSection
+    let format: FieldFormat
+    let isExpanded: Bool
+    let toggle: () -> Void
+
+    // MARK: - Body
+    var body: some View {
+        Button(action: toggle) {
+            CollectionSectionHeader(section: section, format: format, isExpanded: isExpanded)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(.isHeader)
+        .accessibilityValue(Text(isExpanded ? "section.expanded" : "section.collapsed", bundle: .module))
+        .accessibilityIdentifier(CollectionsIdentifiers.sectionPrefix + section.id)
+    }
+}

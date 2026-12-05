@@ -2,16 +2,25 @@ import CoreKit
 import DesignSystem
 import SwiftUI
 
-/// Moving rows between the sections of a sectioned collection by drag and drop: a row can be dragged, and a row or a
-/// heading takes the rows dropped on it into its section, tinted while a drag is over it. Does nothing while the
-/// collection's sections are not movable.
-struct CollectionSectionMove: ViewModifier {
+// MARK: - View
+extension View {
+
+    /// Lets `row` of `section` be dragged to another section; the drag shows the row as it is drawn.
+    func sectionDraggable(_ row: CollectionRow, in section: CollectionSection) -> some View {
+        draggable(CollectionItemTransfer(row, in: section)) { self }
+    }
+
+    /// Takes the rows dropped on this section into it, tinted while a drag is over it.
+    func sectionDropDestination(_ section: CollectionSection, send: @escaping (CollectionAction) -> Void) -> some View {
+        modifier(CollectionSectionDrop(section: section, send: send))
+    }
+}
+
+/// A section that takes the rows of other sections dropped on it.
+private struct CollectionSectionDrop: ViewModifier {
 
     // MARK: - Dependencies
     let section: CollectionSection
-    /// The row that can be dragged; nil for a heading, which only takes drops.
-    let row: CollectionRow?
-    let isEnabled: Bool
     let send: (CollectionAction) -> Void
 
     // MARK: - State
@@ -19,48 +28,65 @@ struct CollectionSectionMove: ViewModifier {
 
     // MARK: - Body
     func body(content: Content) -> some View {
-        if isEnabled {
-            dragged(content)
-                .dropDestination(for: CollectionItemTransfer.self) { items, _ in
-                    let moves = CollectionItemTransfer.moves(items, to: section)
-                    moves.forEach(send)
-                    return !moves.isEmpty
-                } isTargeted: { isTargeted = $0 }
-                .background {
-                    if isTargeted {
-                        RoundedRectangle(cornerRadius: Theme.Spacing.small)
-                            .fill(Theme.Colors.accent.opacity(Theme.Opacity.selectedFill))
-                    }
+        content
+            .onDrop(
+                of: [CollectionItemTransfer.contentType],
+                delegate: CollectionSectionDropDelegate(section: section, isTargeted: $isTargeted, send: send)
+            )
+            .background {
+                if isTargeted {
+                    RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
+                        .fill(Theme.Colors.accent.opacity(Theme.Opacity.selectedFill))
+                        .padding(-Theme.Spacing.small)
                 }
-        } else {
-            content
-        }
+            }
     }
 }
 
-// MARK: - Subviews
-private extension CollectionSectionMove {
+/// Proposes a move, not a copy, so the system draws no plus badge on the dragged row: the row leaves its section. What
+/// a drag carries can be read only at its drop.
+private struct CollectionSectionDropDelegate: DropDelegate {
 
-    @ViewBuilder
-    func dragged(_ content: Content) -> some View {
-        if let row {
-            content.draggable(CollectionItemTransfer(row, in: section))
-        } else {
-            content
-        }
+    // MARK: - Dependencies
+    let section: CollectionSection
+    @Binding var isTargeted: Bool
+    let send: (CollectionAction) -> Void
+
+    // MARK: - DropDelegate
+    func validateDrop(info: DropInfo) -> Bool {
+        info.hasItemsConforming(to: [CollectionItemTransfer.contentType])
     }
-}
 
-// MARK: - View
-extension View {
+    func dropEntered(info: DropInfo) {
+        isTargeted = true
+    }
 
-    /// Lets `row` of `section` be dragged to another section, or, with no row, a heading take the rows dropped on it.
-    func sectionMove(
-        _ section: CollectionSection,
-        row: CollectionRow? = nil,
-        isEnabled: Bool,
-        send: @escaping (CollectionAction) -> Void
-    ) -> some View {
-        modifier(CollectionSectionMove(section: section, row: row, isEnabled: isEnabled, send: send))
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: .move)
+    }
+
+    func dropExited(info: DropInfo) {
+        isTargeted = false
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        isTargeted = false
+        let providers = info.itemProviders(for: [CollectionItemTransfer.contentType])
+        Task { @MainActor in
+            for provider in providers {
+                guard let item = await Self.item(of: provider) else { continue }
+                CollectionItemTransfer.moves([item], to: section).forEach(send)
+            }
+        }
+        return !providers.isEmpty
+    }
+
+    /// The row a provider carries; nil when it carries none, which leaves the row where it is.
+    private static func item(of provider: NSItemProvider) async -> CollectionItemTransfer? {
+        await withCheckedContinuation { continuation in
+            _ = provider.loadTransferable(type: CollectionItemTransfer.self) { result in
+                continuation.resume(returning: try? result.get())
+            }
+        }
     }
 }

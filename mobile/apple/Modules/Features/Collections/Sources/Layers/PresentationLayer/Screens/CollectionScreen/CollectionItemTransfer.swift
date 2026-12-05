@@ -1,6 +1,7 @@
 import CoreKit
 import Foundation
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// A row of a sectioned collection as a drag carries it: within Alldots by its id and the key of the section it was
 /// dragged from, so that a drop on another section moves it there; to other apps as its title in plain text.
@@ -9,6 +10,7 @@ struct CollectionItemTransfer: Codable, Equatable, Transferable {
     // MARK: - Constants
     /// The type of the drag's own representation, declared by the app; read only by Alldots.
     static let typeIdentifier = "cz.alldots.collection-item"
+    static let contentType = UTType(exportedAs: typeIdentifier)
 
     // MARK: - Properties
     let id: String
@@ -18,7 +20,7 @@ struct CollectionItemTransfer: Codable, Equatable, Transferable {
 
     // MARK: - Transferable
     static var transferRepresentation: some TransferRepresentation {
-        CodableRepresentation(contentType: .init(exportedAs: typeIdentifier))
+        CodableRepresentation(contentType: contentType)
         ProxyRepresentation(exporting: \.title)
     }
 }

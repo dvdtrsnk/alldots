@@ -109,7 +109,26 @@ private extension CollectionScreen {
         }
     }
 
+    @ViewBuilder
     func list(_ state: CollectionState, _ appearance: CollectionAppearance) -> some View {
+        if state.sectionsMovable {
+            CollectionSectionedListView(
+                sections: state.sections,
+                appearance: appearance,
+                hasMore: state.hasMore,
+                collapsed: $collapsed,
+                open: open,
+                send: viewModel.send
+            )
+            .overlay(alignment: .top) {
+                if state.refreshing { ProgressView().padding(.top, Theme.Spacing.small) }
+            }
+        } else {
+            systemList(state, appearance)
+        }
+    }
+
+    func systemList(_ state: CollectionState, _ appearance: CollectionAppearance) -> some View {
         List {
             ForEach(state.sections) { section in
                 if section.kind == .none {
@@ -118,7 +137,7 @@ private extension CollectionScreen {
                     Section(isExpanded: expansion(of: section)) {
                         rows(of: section, state, appearance)
                     } header: {
-                        header(of: section, state, appearance)
+                        header(of: section, appearance)
                     }
                 }
             }
@@ -141,27 +160,17 @@ private extension CollectionScreen {
         _ appearance: CollectionAppearance
     ) -> some View {
         ForEach(section.rows) { row in
-            CollectionRowView(row: row, appearance: appearance, showsStatus: showsStatus(state)) { open(row) }
-                .sectionMove(section, row: row, isEnabled: state.sectionsMovable, send: viewModel.send)
+            CollectionRowView(row: row, appearance: appearance, showsStatus: state.selectedSort != .group) { open(row) }
         }
     }
 
-    /// The heading of `section`, which shows or hides its rows when tapped and takes rows dropped on it.
-    func header(
-        of section: CollectionSection,
-        _ state: CollectionState,
-        _ appearance: CollectionAppearance
-    ) -> some View {
-        let isExpanded = !collapsed.contains(section.id)
-        return Button { toggle(section) } label: {
-            CollectionSectionHeader(section: section, format: appearance.format, isExpanded: isExpanded)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(.isHeader)
-        .accessibilityValue(Text(isExpanded ? "section.expanded" : "section.collapsed", bundle: .module))
-        .accessibilityIdentifier(CollectionsIdentifiers.sectionPrefix + section.id)
-        .sectionMove(section, isEnabled: state.sectionsMovable, send: viewModel.send)
+    /// The heading of `section`, which shows or hides its rows when tapped.
+    func header(of section: CollectionSection, _ appearance: CollectionAppearance) -> some View {
+        CollectionSectionHeading(
+            section: section,
+            format: appearance.format,
+            isExpanded: !collapsed.contains(section.id)
+        ) { toggle(section) }
     }
 
     @ToolbarContentBuilder
@@ -227,11 +236,6 @@ private extension CollectionScreen {
         #else
         .automatic
         #endif
-    }
-
-    /// A row shows its status unless the list is sectioned by the statuses; tag sections leave the status to the row.
-    func showsStatus(_ state: CollectionState) -> Bool {
-        state.sectionsMovable || state.selectedSort != .group
     }
 
     func expansion(of section: CollectionSection) -> Binding<Bool> {

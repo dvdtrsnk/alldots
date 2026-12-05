@@ -41,9 +41,12 @@ That record's other decision, that collections have no area target, is not affec
   still lists its values in its subtitle.
 - On Apple, a row is dragged as `CollectionItemTransfer`, a `Codable` `Transferable` of the app's exported type
   `cz.alldots.collection-item` (its title as plain text for other apps), declared in the app's Info.plist beside the
-  calendar's item type. A row or a heading of another section takes the drop. Tapping a heading collapses or expands
-  its rows; which sections are collapsed is view-local state of the screen, not of the shared ViewModel, and is not
-  kept when the screen is closed. Android has no collection screen yet, so nothing changes there.
+  calendar's item type. A SwiftUI `List` keeps a drag among its own rows to itself and takes the drop only in the
+  section it started from, so while the sections are movable the list is drawn as grouped cards on a scroll view
+  instead of a `List`. Each section, its heading included, takes the drop and proposes a move, so the system draws
+  no copy badge; a collapsed section takes it on its heading. Tapping a heading collapses or expands its rows; which
+  sections are collapsed is view-local state of the screen, not of the shared ViewModel, and is not kept when the
+  screen is closed. Android has no collection screen yet, so nothing changes there.
 
 ## Consequences
 
