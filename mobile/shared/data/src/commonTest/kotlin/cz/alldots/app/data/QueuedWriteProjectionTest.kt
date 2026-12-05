@@ -127,37 +127,23 @@ class QueuedWriteProjectionTest {
         assertEquals(listOf("New", "2026-11-24", "10:00", "11:00", "Office"), fields)
     }
 
-    @Test fun `a reminder of a renamed item is renamed and one of a moved or completed item is left out`() {
-        val read = ApiRequest(HttpMethod.Get, "/api/calendar/reminders")
-        val reminders = okAnswer(
-            """{"reminders":[{"key":"i1:x","itemId":"i1","kind":"event","title":"Old","fireAt":"x","startsAt":"y"}]}""",
-        )
-        val renamed = project(read, reminders, rename).json().getValue("reminders").jsonArray.single()
-        assertEquals("New", renamed.text("title"))
-        listOf(
-            """{"date":"2026-11-24"}""",
-            """{"timeFrom":"10:00"}""",
-            """{"alertMinutes":5}""",
-            """{"travelMinutes":5}""",
-            """{"status":"done"}""",
-            """{"status":"wontDo"}""",
-        ).forEach { change ->
-            val left = project(read, reminders, patchOf("i1", change)).json().getValue("reminders").jsonArray
-            assertEquals(0, left.size, change)
-        }
+    @Test fun `a change sets the reminder inputs of the item's timeline entry`() {
+        val timeline = okAnswer("""{"items":[{"kind":"event","id":"i1","title":"Meeting","date":"2026-11-23"}]}""")
+        val alerted = patchOf("i1", """{"alertMinutes":15,"travelMinutes":30,"notifications":true}""")
+        val entry = project(timelineRead(), timeline, alerted).json().items().single()
+        val fields = listOf("alertMinutes", "travelMinutes", "notifications").map { entry.getValue(it).toString() }
+        assertEquals(listOf("15", "30", "true"), fields)
     }
 
-    @Test fun `a delete leaves out the item and its entries and occurrences and reminders and the relations to it`() {
+    @Test fun `a delete leaves out the item and its entries and occurrences and the relations to it`() {
         val delete = pending(QueuedRoute.DELETE_ITEM, HttpMethod.Delete, "/api/items/i1")
         val timeline = okAnswer(
             """{"items":[{"kind":"event","id":"i1"},{"kind":"event","id":"i1@2026-11-24","seriesId":"i1"},
                {"kind":"task","id":"i2","title":"Stays"}],
-               "reminders":[{"itemId":"i1","fireAt":"x"}],
                "other":{"id":"i3","properties":{},"relations":{"project":[{"id":"i1","title":"Gone"}]}}}""",
         )
         val projected = project(timelineRead(), timeline, delete).json()
         assertEquals(listOf("i2"), projected.items().map { it.text("id") })
-        assertEquals(0, projected.getValue("reminders").jsonArray.size)
         val relations = projected.getValue("other").jsonObject.getValue("relations").jsonObject
         assertEquals(0, relations.getValue("project").jsonArray.size)
     }

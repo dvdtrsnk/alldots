@@ -57,8 +57,11 @@ internal class RecordingCalendarRepository(
     /** Whether pulling a task out of its events fails, as when the server is unreachable. */
     var pullFails = false
 
+    val ranges = mutableListOf<Pair<CalendarDay, CalendarDay>>()
+
     override suspend fun window(from: CalendarDay, to: CalendarDay): RepositoryResult<CalendarWindow> {
         lastRange = from to to
+        ranges += from to to
         calls += "window"
         return window?.let { RepositoryResult.Content(it) } ?: RepositoryResult.Failure(FailureKind.UNAVAILABLE)
     }

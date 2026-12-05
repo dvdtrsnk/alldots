@@ -102,6 +102,8 @@
         "semp.grabber.label",
         "reminder.event.body",
         "reminder.task.body",
+        "reminder.bedtime.title",
+        "reminder.bedtime.body",
         "sync.offline.saved",
         "sync.offline.waiting",
         "sync.failed",
@@ -201,7 +203,13 @@
         "intent.addToInbox.scan.failed",
         "Add to ${applicationName} Inbox",
         "Add to Inbox in ${applicationName}",
-        "Capture in ${applicationName}"
+        "Capture in ${applicationName}",
+        "intent.refresh.title",
+        "intent.refresh.description",
+        "intent.refresh.done",
+        "intent.refresh.signIn",
+        "Refresh ${applicationName}",
+        "Update ${applicationName}"
       ],
       "androidUntranslatable": ["app_name"]
     },

@@ -193,7 +193,8 @@ private extension SharedDebugAlarmTests {
             subscriptions: SharedSDK.InMemoryPushSubscriptionStorage(),
             alarms: device,
             sleepAlarmLedger: SharedSDK.InMemorySleepAlarmLedger(),
-            wakeStorage: DefaultsWakeStorage(defaults: defaults)
+            wakeStorage: DefaultsWakeStorage(defaults: defaults),
+            dataDirectory: nil
         )
         let home = SharedSDK.HomeSDK(
             sessionStorage: SharedSDK.InMemorySessionStorage(),

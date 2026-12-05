@@ -63,4 +63,36 @@ final class AddToInboxIntentTests: XCTestCase {
             XCTAssertNil(AddToInboxIntent.scanIntent(for: type, day: nil), "\(type.id) captures a text")
         }
     }
+
+    // MARK: - Delivery
+    func testACaptureIsSentWhileTheNotificationsAreReconciledAndTheAnswerWaitsForBoth() async {
+        let captures = CapturesDouble()
+        let (notifications, service, _) = AppNotificationsTests.make(authorized: true)
+
+        await AddToInboxIntent.deliverBriefly(captures, notifications: notifications)
+
+        XCTAssertEqual(captures.sends, 1)
+        XCTAssertEqual(service.reminderReads, 1)
+        XCTAssertEqual(service.alarmRuns, [.sync], "the reconcile ended before the answer")
+    }
+
+    func testASlowReconcileDoesNotHoldTheAnswerPastTheSendingWaitAndGoesOnInTheBackground() async throws {
+        let captures = CapturesDouble()
+        var keptRunning = 0
+        let (notifications, service, _) = AppNotificationsTests.make(
+            authorized: true,
+            keepRunning: { _ in keptRunning += 1 }
+        )
+        service.holdsReminders = true
+        let clock = ContinuousClock()
+        let start = clock.now
+
+        await AddToInboxIntent.deliverBriefly(captures, notifications: notifications)
+
+        XCTAssertLessThan(clock.now - start, .seconds(5))
+        XCTAssertEqual(keptRunning, 1)
+        XCTAssertTrue(service.alarmRuns.isEmpty, "the reconcile has not ended")
+        service.releaseReminders()
+        try await eventually { service.alarmRuns == [.sync] }
+    }
 }

@@ -5,9 +5,7 @@ import cz.alldots.app.core.AppPlatform
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.BadgeCounts
 import cz.alldots.app.domain.PushRepository
-import cz.alldots.app.domain.ReminderKind
 import cz.alldots.app.domain.RepositoryResult
-import cz.alldots.app.domain.UpcomingReminder
 import cz.alldots.app.domain.map
 import cz.alldots.app.domain.then
 import io.ktor.http.HttpMethod
@@ -16,8 +14,8 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 
 /**
- * `POST /api/push-subscriptions` and `POST /api/push-subscriptions/:id/revoke` for this device's APNs token,
- * `GET /api/calendar/reminders` and `GET /api/badge-counts`.
+ * `POST /api/push-subscriptions` and `POST /api/push-subscriptions/:id/revoke` for this device's APNs token, and
+ * `GET /api/badge-counts`.
  */
 class HttpPushRepository(private val api: AuthenticatedApi) : PushRepository {
 
@@ -44,18 +42,12 @@ class HttpPushRepository(private val api: AuthenticatedApi) : PushRepository {
     override suspend fun revoke(subscriptionId: String): RepositoryResult<Unit> =
         api.send(HttpMethod.Post, "$SUBSCRIPTIONS_PATH/${subscriptionId.encodeURLPathPart()}/revoke").ignoreBody()
 
-    override suspend fun upcomingReminders(from: String, hours: Int): RepositoryResult<List<UpcomingReminder>> =
-        api.send(HttpMethod.Get, REMINDERS_PATH, query = listOf("from" to from, "hours" to hours.toString()))
-            .decode<List<UpcomingReminderDto>>()
-            .map { reminders -> reminders.mapNotNull { it.toReminder() } }
-
     override suspend fun badgeCounts(): RepositoryResult<BadgeCounts> =
         api.send(HttpMethod.Get, BADGE_COUNTS_PATH).decode<BadgeCountsDto>()
             .map { BadgeCounts(it.pendingApprovals, it.pendingInvites, it.openInboxItems) }
 
     private companion object {
         const val SUBSCRIPTIONS_PATH = "/api/push-subscriptions"
-        const val REMINDERS_PATH = "/api/calendar/reminders"
         const val BADGE_COUNTS_PATH = "/api/badge-counts"
     }
 }
@@ -75,28 +67,8 @@ private data class PushSubscriptionResponse(val subscription: PushSubscriptionDt
 private data class PushSubscriptionDto(val id: String)
 
 @Serializable
-private data class UpcomingReminderDto(
-    val key: String,
-    val itemId: String,
-    val kind: String,
-    val title: String = "",
-    val fireAt: String,
-    val startsAt: String,
-)
-
-@Serializable
 private data class BadgeCountsDto(
     val pendingApprovals: Int = 0,
     val pendingInvites: Int = 0,
     val openInboxItems: Int = 0,
 )
-
-/** A kind this app does not know is left out rather than shown as the wrong thing. */
-private fun UpcomingReminderDto.toReminder(): UpcomingReminder? {
-    val kind = when (kind) {
-        "event" -> ReminderKind.EVENT
-        "task" -> ReminderKind.TASK
-        else -> return null
-    }
-    return UpcomingReminder(key, itemId, kind, title, fireAt, startsAt)
-}

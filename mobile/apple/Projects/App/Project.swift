@@ -51,6 +51,7 @@ let project = Project(
                 "BGTaskSchedulerPermittedIdentifiers": [
                     "cz.alldots.app.inboxCaptures.send",
                     "cz.alldots.app.inboxCaptures.refresh",
+                    "cz.alldots.app.notifications.refresh",
                 ],
                 // `remote-notification` lets a silent push wake the app to read its reminders again; `fetch` and
                 // `processing` let the system run the app refresh and processing tasks above.

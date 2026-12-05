@@ -4,47 +4,38 @@ import XCTest
 
 @testable import Alldots
 
-/// The sleep alarms of the device, which the app keeps in step with the sleep plan when a scene shows or becomes
-/// active and when a silent push asks, and removes when nobody is signed in. Which alarms ring is decided in the shared
+/// The sleep alarms of the device, which every reconcile of the notification centre keeps in step with the sleep plan
+/// (a scene that shows or becomes active starts one) and a silent push too, and which are removed when nobody is signed
+/// in. Which alarms ring is decided in the shared
 /// layer, so these tests run over a scripted service.
 final class SleepAlarmNotificationsTests: XCTestCase {
 
     // MARK: - Tests
     @MainActor
-    func testTheSleepAlarmsAreKeptInStepWhetherOrNotNotificationsAreAllowed() async {
+    func testEveryReconcileKeepsTheSleepAlarmsInStepWhetherOrNotNotificationsAreAllowed() async {
         for authorized in [true, false] {
             let (notifications, service, _) = AppNotificationsTests.make(authorized: authorized)
 
-            let result = await notifications.syncSleepAlarms()
+            _ = await notifications.reconcile().value
 
-            XCTAssertEqual(result, .synced)
             XCTAssertEqual(service.alarmRuns, [.sync], "notifications allowed: \(authorized)")
         }
     }
 
     @MainActor
-    func testARunThatDidNotFinishAnswersNothing() async {
-        let (notifications, service, _) = AppNotificationsTests.make(authorized: true)
-        service.alarmResult = nil
-
-        let result = await notifications.syncSleepAlarms()
-
-        XCTAssertNil(result)
-    }
-
-    @MainActor
-    func testRefreshingTheRemindersLeavesTheSleepAlarmsToTheScene() async {
+    func testARemindersPushKeepsTheSleepAlarmsInStepToo() async {
         let (notifications, service, _) = AppNotificationsTests.make(authorized: true)
 
-        await notifications.refresh()
+        _ = await notifications.didReceiveRemoteNotification(["kind": "remindersResync"])
 
-        XCTAssertTrue(service.alarmRuns.isEmpty)
+        XCTAssertEqual(service.alarmRuns, [.sync])
+        XCTAssertEqual(service.reminderReads, 1)
     }
 
     @MainActor
     func testASleepPushKeepsTheAlarmsInStepAndReadsNoReminders() async {
         let (notifications, service, center) = AppNotificationsTests.make(authorized: true)
-        center.pending = ["reminder.old"]
+        center.pending = [AppNotificationsTests.held("reminder.old")]
 
         let refreshed = await notifications.didReceiveRemoteNotification(["kind": "sleepResync"])
 
@@ -81,20 +72,23 @@ final class SleepAlarmNotificationsTests: XCTestCase {
     }
 
     @MainActor
-    func testASceneKeepsTheAlarmsInStepWhenItShowsAndEachTimeItBecomesActive() async throws {
+    func testASceneReconcilesWhenItShowsAndEachTimeItBecomesActive() async throws {
         let (notifications, service, _) = AppNotificationsTests.make(authorized: true)
         let phase = UpkeepPhase()
         let window = try SceneWindow()
 
         try await window.show(UpkeepScene(phase: phase, notifications: notifications))
-        XCTAssertEqual(service.alarmRuns, [.sync], "the scene that appears keeps the alarms in step once")
+        try await eventually { service.alarmRuns.count == 1 }
+        XCTAssertEqual(service.alarmRuns, [.sync], "the scene that appears reconciles once")
+        XCTAssertEqual(service.reminderReads, 1)
 
         phase.value = .background
         try await Task.sleep(for: .milliseconds(200))
         XCTAssertEqual(service.alarmRuns, [.sync], "a scene in the background does nothing")
         phase.value = .active
         try await eventually { service.alarmRuns.count == 2 }
-        XCTAssertEqual(service.alarmRuns, [.sync, .sync], "a scene back from the background does it again")
+        XCTAssertEqual(service.alarmRuns, [.sync, .sync], "a scene back from the background reconciles again")
+        XCTAssertEqual(service.reminderReads, 2)
         window.close()
     }
 }
@@ -114,7 +108,7 @@ private struct UpkeepScene: View {
 
     var body: some View {
         Color.clear
-            .modifier(SleepAlarmUpkeep(notifications: notifications))
+            .modifier(NotificationUpkeep(notifications: notifications))
             .environment(\.scenePhase, phase.value)
     }
 }

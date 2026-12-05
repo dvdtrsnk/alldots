@@ -12,10 +12,13 @@ public enum DeviceReminderKind: Equatable, Sendable {
 
     case event
     case task
+    /// A reminder of the coming bedtime of the sleep plan; it names no item and leads nowhere.
+    case bedtime
 }
 
 /// A reminder the device shows itself. `identifier` names its local notification and is the same for the same reminder
-/// on every read.
+/// at the same moment on every read; `itemId` and `title` are empty for a bedtime reminder, whose `startsAt` is the
+/// bedtime.
 public struct DeviceReminder: Equatable, Sendable {
 
     public let identifier: String

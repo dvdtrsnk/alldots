@@ -43,7 +43,8 @@ final class DeviceAlarmsTests: XCTestCase {
             subscriptions: SharedSDK.InMemoryPushSubscriptionStorage(),
             alarms: device,
             sleepAlarmLedger: ledger,
-            wakeStorage: SharedSDK.InMemoryWakeStorage()
+            wakeStorage: SharedSDK.InMemoryWakeStorage(),
+            dataDirectory: nil
         )
 
         let result = try await sdk.sleepAlarms.signedOut()
@@ -62,7 +63,8 @@ final class DeviceAlarmsTests: XCTestCase {
             subscriptions: SharedSDK.InMemoryPushSubscriptionStorage(),
             alarms: device,
             sleepAlarmLedger: SharedSDK.InMemorySleepAlarmLedger(),
-            wakeStorage: SharedSDK.InMemoryWakeStorage()
+            wakeStorage: SharedSDK.InMemoryWakeStorage(),
+            dataDirectory: nil
         )
 
         let result = try await sdk.sleepAlarms.sync()

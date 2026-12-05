@@ -32,7 +32,11 @@ struct AlldotsApp: App {
         .onChange(of: scenePhase) { _, phase in
             switch phase {
             case .active: CaptureSending.shared.appBecameActive()
-            case .background: CaptureSending.shared.appMovedToBackground()
+            case .background:
+                CaptureSending.shared.appMovedToBackground()
+                #if os(iOS)
+                AppNotifications.shared.refreshTask.schedule()
+                #endif
             case .inactive: break
             @unknown default: break
             }

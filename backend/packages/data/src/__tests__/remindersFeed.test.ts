@@ -329,6 +329,21 @@ describe("upcoming reminders feed (issue gh-1858)", () => {
       expect(ids).not.toContain(beyond);
     });
 
+    it("lists an Event whose alert of four weeks and a day of travel brings its fire time into the window", async () => {
+      const w = await newWorld();
+      // 09:00Z on 14 November (10:00 in Prague) less 40 320 + 1 440 minutes is 09:00Z on 16 October, inside 12 hours.
+      const farAhead = await w.create("events", {
+        name: "Far ahead",
+        date: "2026-11-14",
+        timeFrom: "10:00",
+        alertMinutes: 40_320,
+        travelMinutes: 1_440,
+      });
+      const query = `?from=${encodeURIComponent(FROM)}&hours=12`;
+
+      expect(await w.itemIds(query)).toEqual([farAhead]);
+    });
+
     it("lists the entries in the window [from, from + hours): its first instant in, its end instant out", async () => {
       const w = await newWorld();
       // 09:00 Prague is 07:00Z; the window of 3 hours from 04:00Z ends at 07:00Z.

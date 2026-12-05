@@ -1,8 +1,9 @@
 import Foundation
 
 /// What the app does with notifications apart from showing them, decided in the shared layer: registering this
-/// device's APNs token, reading the reminders the device schedules itself and the number on its icon, and telling
-/// where a tapped notification leads. A read that failed answers nil, so the device keeps what it has.
+/// device's APNs token, planning the reminders the device schedules itself from the data it keeps offline, reading the
+/// number on its icon, telling when that data may have changed and where a tapped notification leads. A read that
+/// failed answers nil, so the device keeps what it has.
 @MainActor
 public protocol DeviceNotificationService: AnyObject {
 
@@ -11,6 +12,10 @@ public protocol DeviceNotificationService: AnyObject {
 
     /// The reminders to schedule from `date` on, soonest first, replacing every one scheduled before.
     func reminders(from date: Date) async -> [DeviceReminder]?
+
+    /// Yields each time the data the reminders are planned from may have changed: a write, a change the server
+    /// announced, a connection that came back. It ends when the iterating task is cancelled.
+    func dataChanges() -> AsyncStream<Void>
 
     /// The number for the app icon, `0` for none.
     func badge() async -> Int?

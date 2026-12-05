@@ -683,6 +683,19 @@ describe("calendar timeline: recurring task occurrences (issue gh-1886)", () => 
     expect(virtual).toMatchObject({ allDay: true, timeFrom: null, timeTo: null, effectiveTo: null, hasEnd: false });
   });
 
+  it.each([true, false])(
+    "gives a virtual occurrence the notifications switch %s of its series",
+    async (notifications) => {
+      const w = world(await seededTenant());
+      await w.startDaily("Stretch", { properties: { notifications } });
+      setClock(at(16));
+
+      const [virtual] = await w.occurrences("2026-10-17", "2026-10-17");
+
+      expect(virtual).toMatchObject({ readOnly: true, notifications, alertMinutes: null, travelMinutes: null });
+    },
+  );
+
   it("leaves out the virtual occurrences of a series whose template time is not valid, logs the series and keeps the others", async () => {
     const w = world(await seededTenant());
     const broken = await w.startDaily("Broken", { template: { timeFrom: "7 in the morning" } });

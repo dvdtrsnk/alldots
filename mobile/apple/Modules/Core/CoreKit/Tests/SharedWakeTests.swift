@@ -195,7 +195,8 @@ final class SharedWakeTests: XCTestCase {
             subscriptions: SharedSDK.InMemoryPushSubscriptionStorage(),
             alarms: SharedSDK.UnavailableDeviceAlarms(),
             sleepAlarmLedger: SharedSDK.InMemorySleepAlarmLedger(),
-            wakeStorage: storage
+            wakeStorage: storage,
+            dataDirectory: nil
         )
         let home = SharedSDK.HomeSDK(
             sessionStorage: SharedSDK.InMemorySessionStorage(),

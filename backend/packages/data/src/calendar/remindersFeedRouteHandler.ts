@@ -11,6 +11,7 @@ import { EVENTS_MODULE_ID, TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { EVENT_OCCURRENCE_DATE_PROPERTY_KEY, EVENT_SERIES_ID_PROPERTY_KEY } from "./eventOccurrenceId.js";
 import { expandEventOccurrences, readLiveEventSeries } from "./eventOccurrences.js";
 import { isEventSeriesRow, readSyncedEventSeries } from "./eventSeries.js";
+import { EVENT_ALERT_MINUTES, EVENT_TRAVEL_MINUTES } from "./eventReminderValuesHook.js";
 import { isCalendarDate } from "./eventValidationHook.js";
 import { logger } from "./logger.js";
 import { ALL_DAY_REMINDER_HOUR, computeReminderFireAt, type ReminderInput } from "./reminderFireTime.js";
@@ -25,10 +26,10 @@ const DEFAULT_HOURS = 48;
 const MAX_HOURS = 168;
 const MAX_ENTRIES = 200;
 /**
- * The longest alert plus travel offset the Events write rules allow (1440 + 60 minutes), so a start up to this long
- * after the window can still fire inside it.
+ * The longest alert plus travel offset the Events write rules allow, so a start up to this long after the window can
+ * still fire inside it.
  */
-const LONGEST_OFFSET_HOURS = 25;
+const LONGEST_OFFSET_HOURS = Math.ceil((EVENT_ALERT_MINUTES.max + EVENT_TRAVEL_MINUTES.max) / 60);
 
 const HOUR_MILLIS = 3_600_000;
 const ALL_DAY_START_TIME = `${String(ALL_DAY_REMINDER_HOUR).padStart(2, "0")}:00`;
@@ -65,10 +66,6 @@ const CANDIDATES_SQL = `
 
 function text(value: unknown): string | null {
   return typeof value === "string" ? value : null;
-}
-
-function minutes(value: unknown): number | null {
-  return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
 function utcIso(instant: DateTime): string {
@@ -227,15 +224,15 @@ function toReminder(
           kind: "event",
           date: item.date,
           timeFrom: item.timeFrom,
-          alertMinutes: minutes(properties.alertMinutes),
-          travelMinutes: minutes(properties.travelMinutes),
+          alertMinutes: item.alertMinutes,
+          travelMinutes: item.travelMinutes,
         }
       : {
           ...state,
           kind: "task",
           date: item.date,
           timeFrom: item.timeFrom,
-          notifications: properties.notifications === true,
+          notifications: item.notifications,
           status: text(properties.status),
         };
   const fireAt = computeReminderFireAt(input, clock.zone);

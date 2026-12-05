@@ -87,6 +87,33 @@ class QueueReplayTest {
     /** Makes [layer] offline, as a request without an answer does. */
     private suspend fun offline(layer: OfflineLayer) = layer.observed(UNANSWERED)
 
+    /** Counts what [OfflineLayer.keptMayHaveChanged] emits while the test runs. */
+    private fun TestScope.signals(layer: OfflineLayer): () -> Int {
+        var count = 0
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler), start = CoroutineStart.UNDISPATCHED) {
+            layer.keptMayHaveChanged.collect { count += 1 }
+        }
+        return { count }
+    }
+
+    @Test fun `a write that reached the server or waits in the queue tells an owner without a window`() = runTest {
+        val layer = layer()
+        val owner = signals(layer)
+        layer.write(patch) { success() }
+        assertEquals(1, owner())
+        offline(layer)
+        val beforeQueued = owner()
+        layer.write(patch)
+        assertEquals(beforeQueued + 1, owner())
+    }
+
+    @Test fun `a refused direct write tells an owner without a window nothing`() = runTest {
+        val layer = layer()
+        val owner = signals(layer)
+        layer.write(patch) { failure(400, FailureKind.REJECTED) }
+        assertEquals(0, owner())
+    }
+
     @Test fun `a write sent directly returns the server's answer and queues nothing`() = runTest {
         val layer = layer()
         val answer = success("""{"id":"i1","databaseId":"d1","version":"v2"}""")

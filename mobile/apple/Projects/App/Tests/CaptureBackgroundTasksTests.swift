@@ -84,16 +84,20 @@ final class CaptureBackgroundTasksTests: XCTestCase {
         XCTAssertEqual(captures.waitChecks, 3, "After the check ended, a report starts a new one")
     }
 
-    func testAnIntentsCaptureIsScheduledBeforeItsBriefSend() async throws {
+    func testAnIntentsCaptureIsScheduledBeforeItsBriefSendAndReconcilesTheNotifications() async throws {
         captures.waits = .waiting
         var scheduledBeforeSend: Int?
         captures.onSend = { scheduledBeforeSend = self.scheduler.requests.count }
 
-        await AddToInboxIntent.captureKept(captures, sending: sending())
+        let (notifications, service, _) = AppNotificationsTests.make(authorized: true)
+
+        await AddToInboxIntent.captureKept(captures, sending: sending(), notifications: notifications)
 
         XCTAssertEqual(scheduledBeforeSend, 2)
         XCTAssertEqual(captures.sends, 1)
         try assertBothScheduled()
+        try await eventually { service.reminderReads == 1 }
+        XCTAssertEqual(service.alarmRuns, [.sync], "a kept capture reconciles the notifications")
     }
 
     func testARefusedRequestStillSubmitsTheOtherOne() async {
@@ -200,33 +204,6 @@ final class CaptureBackgroundTasksTests: XCTestCase {
         XCTAssertTrue(send.requiresNetworkConnectivity, file: file, line: line)
         let refresh = try XCTUnwrap(scheduler.requests.last as? BGAppRefreshTaskRequest, file: file, line: line)
         XCTAssertEqual(refresh.identifier, CaptureBackgroundTasks.refreshIdentifier, file: file, line: line)
-    }
-}
-
-/// The system's scheduler: records every request submitted and refuses those whose identifier is in `refuses`.
-private final class SchedulerDouble: CaptureTaskScheduler {
-
-    // MARK: - Properties
-    private(set) var requests: [BGTaskRequest] = []
-    var refuses: Set<String> = []
-
-    // MARK: - Methods
-    func submit(_ taskRequest: BGTaskRequest) throws {
-        requests.append(taskRequest)
-        if refuses.contains(taskRequest.identifier) { throw BGTaskScheduler.Error(.unavailable) }
-    }
-}
-
-/// A task the system runs: keeps the expiration handler it is given and records each completion.
-private final class TaskDouble: CaptureBackgroundTask {
-
-    // MARK: - Properties
-    var expirationHandler: (() -> Void)?
-    private(set) var completions: [Bool] = []
-
-    // MARK: - Methods
-    func setTaskCompleted(success: Bool) {
-        completions.append(success)
     }
 }
 #endif

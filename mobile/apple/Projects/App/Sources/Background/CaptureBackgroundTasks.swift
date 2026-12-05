@@ -17,15 +17,15 @@ final class CaptureBackgroundTasks {
     static let refreshIdentifier = "cz.alldots.app.inboxCaptures.refresh"
 
     /// The system's scheduler, where the requests go in production.
-    nonisolated static var systemScheduler: any CaptureTaskScheduler { BGTaskScheduler.shared }
+    nonisolated static var systemScheduler: any SystemTaskScheduler { BGTaskScheduler.shared }
 
     // MARK: - Dependencies
-    private let scheduler: any CaptureTaskScheduler
+    private let scheduler: any SystemTaskScheduler
     private let captures: any WaitingCaptures
 
     // MARK: - Init
     /// Over `captures`, the bridge of the process in production.
-    init(scheduler: any CaptureTaskScheduler, captures: any WaitingCaptures) {
+    init(scheduler: any SystemTaskScheduler, captures: any WaitingCaptures) {
         self.scheduler = scheduler
         self.captures = captures
     }
@@ -62,8 +62,8 @@ final class CaptureBackgroundTasks {
     /// because the send did not finish, and the task completes without success. It completes exactly once;
     /// the returned task is the send, which tests await.
     @discardableResult
-    func run(_ task: any CaptureBackgroundTask) -> Task<Void, Never> {
-        let completion = Completion(task)
+    func run(_ task: any SystemBackgroundTask) -> Task<Void, Never> {
+        let completion = TaskCompletion(task)
         let captures = self.captures
         let sending = Task { @MainActor in
             let waits = if await captures.send() { false } else { await captures.capturesWait() != .nothing }
@@ -102,28 +102,6 @@ final class CaptureBackgroundTasks {
         } catch {
             return
         }
-    }
-}
-
-// MARK: - Completion
-/// Completes a background task once: the first of the send and the expiration handler to finish completes it, and
-/// every later call does nothing.
-@MainActor
-private final class Completion {
-
-    // MARK: - Dependencies
-    private var task: (any CaptureBackgroundTask)?
-
-    // MARK: - Init
-    init(_ task: any CaptureBackgroundTask) {
-        self.task = task
-    }
-
-    // MARK: - Methods
-    func complete(success: Bool) {
-        guard let task else { return }
-        self.task = nil
-        task.setTaskCompleted(success: success)
     }
 }
 #endif

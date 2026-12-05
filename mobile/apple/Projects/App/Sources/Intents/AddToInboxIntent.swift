@@ -7,7 +7,9 @@ import Foundation
 /// can scan. A type or "No type" asks for the text and keeps it without opening the app, on the device with the day
 /// and the current time of this device; it gets a few seconds to reach the server, waits in the device's outbox until
 /// it does, also without a connection, and while it waits the background tasks that send it are scheduled
-/// (`CaptureSending`). "Scan" answers with `ScanIntoInboxIntent`, which the system then runs with the app open.
+/// (`CaptureSending`); alongside the sending it reconciles the notification centre (`AppNotifications`) in the same
+/// few seconds, and both go on in the background after the answer. "Scan" answers with `ScanIntoInboxIntent`, which
+/// the system then runs with the app open.
 struct AddToInboxIntent: AppIntent {
 
     // MARK: - Shared
@@ -20,7 +22,8 @@ struct AddToInboxIntent: AppIntent {
     /// unlocked.
     static let authenticationPolicy: IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
 
-    /// How long a run waits for the capture to reach the server before it answers; the sending goes on after it.
+    /// How long a run waits for the capture to reach the server and the notifications to be reconciled before it
+    /// answers; both go on after it.
     private static let sendingWait: Duration = .seconds(3)
 
     // MARK: - Parameters
@@ -61,12 +64,30 @@ struct AddToInboxIntent: AppIntent {
     }
 
     /// A capture was kept: first schedules the background tasks that send it (`sending.captureAdded()`), so they are
-    /// submitted even when the system suspends the app during the wait, then gives it `sendingWait` to reach the
-    /// server. A capture that gets there leaves the tasks a run that finds nothing to send.
+    /// submitted even when the system suspends the app during the wait, then delivers it (`deliverBriefly`). A capture
+    /// that reaches the server leaves the tasks a run that finds nothing to send.
     @MainActor
-    static func captureKept(_ capture: any WaitingCaptures, sending: CaptureSending) async {
+    static func captureKept(
+        _ capture: any WaitingCaptures,
+        sending: CaptureSending,
+        notifications: AppNotifications
+    ) async {
         await sending.captureAdded()
+        await deliverBriefly(capture, notifications: notifications)
+    }
+
+    /// Sends the waiting captures and reconciles `notifications` at the same time, and waits for both at most
+    /// `sendingWait` in all, so the answer comes no later than for the sending alone. The reconcile keeps the process
+    /// running until it ends (`AppNotifications.reconcileInBackground()`); the sending goes on as `sendBriefly` says.
+    @MainActor
+    static func deliverBriefly(_ capture: any WaitingCaptures, notifications: AppNotifications) async {
+        let reconciling = notifications.reconcileInBackground()
+        let clock = ContinuousClock()
+        let start = clock.now
         await sendBriefly(capture)
+        let left = sendingWait - (clock.now - start)
+        guard left > .zero else { return }
+        await AppNotifications.wait(for: reconciling, atMost: left)
     }
 
     /// Waits for `capture.send()` at most `sendingWait`, so a slow connection does not hold the answer back. Cancelling
@@ -101,7 +122,7 @@ struct AddToInboxIntent: AppIntent {
             file: nil
         )
         guard let failure else {
-            await Self.captureKept(capture, sending: .shared)
+            await Self.captureKept(capture, sending: .shared, notifications: .shared)
             return "intent.addToInbox.saved"
         }
         switch failure.kind {

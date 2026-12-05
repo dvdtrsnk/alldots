@@ -16,5 +16,14 @@ struct AlldotsShortcuts: AppShortcutsProvider {
             shortTitle: "intent.addToInbox.title",
             systemImageName: "tray.and.arrow.down"
         )
+        AppShortcut(
+            intent: RefreshAlldotsIntent(),
+            phrases: [
+                "Refresh \(.applicationName)",
+                "Update \(.applicationName)"
+            ],
+            shortTitle: "intent.refresh.title",
+            systemImageName: "arrow.clockwise"
+        )
     }
 }
