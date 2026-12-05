@@ -1889,6 +1889,22 @@
         }
       }
     },
+    "repeat.editor.dates.add" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Přidat datum"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add date"
+          }
+        }
+      }
+    },
     "repeat.editor.datesHint" : {
       "localizations" : {
         "cs" : {
@@ -2858,7 +2874,7 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@, %2$@"
+            "value" : "%1$@ %2$@"
           }
         },
         "en" : {

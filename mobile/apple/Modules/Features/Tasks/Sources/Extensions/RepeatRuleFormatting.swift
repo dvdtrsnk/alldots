@@ -1,25 +1,36 @@
 import CoreKit
 import Foundation
 
-/// How a composed repeat rule reads: `Every 2 weeks (Mon, Fri)`, `Monthly (15th, last day)`, `Yearly (4th Thursday,
-/// November)`, then `skip weekends`, the end (`until 31 Dec 2027`, `5 times`) and `after completion`. The words follow
-/// the locale.
+/// How a composed repeat rule reads: `Every 2 weeks (Mon, Fri)`, `Monthly (15th, last day)`,
+/// `Yearly (fourth Thursday of November)`, then `skip weekends`, the end (`until 31 Dec 2027`, `5 times`) and
+/// `after completion`. The words follow the locale.
 enum RepeatRuleFormatting {
 
-    /// The label of a task's repeat: a preset's own words, or the rule's when it was composed.
+    /// The label of a task's repeat: a preset's own words with the day it keeps (`Every week (Saturday)`), or the
+    /// rule's when it was composed.
     static func title(
         _ repeats: TaskRepeat,
         rule: RepeatRule?,
         calendar: Calendar = .current,
         locale: Locale = .current
     ) -> String {
-        guard repeats == .custom, let rule else { return WorkFormatting.repeatTitle(repeats) }
-        return title(rule, calendar: calendar, locale: locale)
+        let preset = WorkFormatting.repeatTitle(repeats)
+        guard let rule else { return preset }
+        switch repeats {
+        case .custom:
+            return title(rule, calendar: calendar, locale: locale)
+        case .weekly where rule.frequency == .weekly, .monthly where rule.frequency == .monthly,
+             .yearly where rule.frequency == .yearly:
+            guard let day = presetDay(rule, calendar: calendar, locale: locale) else { return preset }
+            return "\(preset) (\(day))"
+        default:
+            return preset
+        }
     }
 
     static func title(_ rule: RepeatRule, calendar: Calendar = .current, locale: Locale = .current) -> String {
         var text = base(rule)
-        if let detail = detail(rule, calendar: calendar, locale: locale) { text += " (\(detail))" }
+        if let detail = detail(rule, calendar: calendar, locale: locale), !detail.isEmpty { text += " (\(detail))" }
         if rule.afterCompletion, rule.frequency != .dates {
             let format = String(localized: "repeat.rule.afterCompletion %@", bundle: .module)
             text = String(format: format, locale: locale, text)
@@ -35,14 +46,30 @@ enum RepeatRuleFormatting {
         return parts.joined(separator: ", ")
     }
 
-    // MARK: - Private
-    private static func base(_ rule: RepeatRule) -> String {
+    /// How often alone, without days or an end: `Weekly`, `Every 2 weeks`.
+    static func base(_ rule: RepeatRule) -> String {
         switch rule.frequency {
         case .daily: String(localized: "repeat.rule.days \(rule.interval)", bundle: .module)
         case .weekly: String(localized: "repeat.rule.weeks \(rule.interval)", bundle: .module)
         case .monthly: String(localized: "repeat.rule.months \(rule.interval)", bundle: .module)
         case .yearly: String(localized: "repeat.rule.years \(rule.interval)", bundle: .module)
         case .dates: String(localized: "repeat.rule.dates \(rule.dates.count)", bundle: .module)
+        }
+    }
+
+    // MARK: - Private
+    /// The day a weekly, monthly or yearly preset keeps, in the words its picker shows; nil for any other rule.
+    private static func presetDay(_ rule: RepeatRule, calendar: Calendar, locale: Locale) -> String? {
+        switch rule.frequency {
+        case .weekly where !rule.weekdays.isEmpty:
+            rule.weekdays.sorted().map { weekdayName($0, short: false, calendar: calendar, locale: locale) }
+                .joined(separator: ", ")
+        case .monthly where rule.monthPattern == .days && !rule.monthDays.isEmpty:
+            rule.monthDays.sorted().map { monthDayName($0, locale: locale) }.joined(separator: ", ")
+        case .yearly where rule.ordinal == nil:
+            yearDetail(rule, calendar: calendar, locale: locale)
+        default:
+            nil
         }
     }
 
@@ -64,6 +91,7 @@ enum RepeatRuleFormatting {
     private static func monthDetail(_ rule: RepeatRule, calendar: Calendar, locale: Locale) -> String {
         switch rule.monthPattern {
         case .days:
+            if rule.monthDays.isEmpty { return "" }
             let days = rule.monthDays.sorted { ($0 == -1 ? Int.max : $0) < ($1 == -1 ? Int.max : $1) }
                 .map { monthDayName($0, locale: locale) }
                 .joined(separator: ", ")
@@ -84,7 +112,7 @@ enum RepeatRuleFormatting {
                 format: String(localized: "repeat.rule.yearWeekday %@ %@", bundle: .module),
                 locale: locale,
                 nthWeekday(rule, calendar: calendar, locale: locale),
-                monthName(month, calendar: calendar, locale: locale)
+                monthNameInPhrase(month, calendar: calendar, locale: locale)
             )
         }
         let date = calendar.date(from: DateComponents(year: 2000, month: month, day: rule.day ?? 1)) ?? Date()
@@ -126,6 +154,15 @@ enum RepeatRuleFormatting {
         var calendar = calendar
         calendar.locale = locale
         let name = calendar.standaloneMonthSymbols[(month - 1 + 12) % 12]
+        return locale.language.languageCode == .english ? name : name.lowercased(with: locale)
+    }
+
+    /// A month's name inside a phrase (`4th Thursday of November`, `4. čtvrtek listopadu`): the format form, which is
+    /// the genitive in Czech.
+    static func monthNameInPhrase(_ month: Int, calendar: Calendar, locale: Locale) -> String {
+        var calendar = calendar
+        calendar.locale = locale
+        let name = calendar.monthSymbols[(month - 1 + 12) % 12]
         return locale.language.languageCode == .english ? name : name.lowercased(with: locale)
     }
 

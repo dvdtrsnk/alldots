@@ -258,7 +258,8 @@ class ItemDetailsViewModelTest : MainDispatcherTest() {
             vm.onAction(ItemDetailsAction.SkipOccurrence)
             runCurrent()
 
-            assertEquals(if (skips) listOf<ItemChange>(ItemChange.SkipOccurrence) else emptyList(), fake.updates.map { it.second })
+            val expected = if (skips) listOf<ItemChange>(ItemChange.SkipOccurrence) else emptyList()
+            assertEquals(expected, fake.updates.map { it.second })
             vm.close()
         }
     }

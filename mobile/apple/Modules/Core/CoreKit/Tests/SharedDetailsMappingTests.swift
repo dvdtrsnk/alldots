@@ -316,6 +316,8 @@ private extension SharedDetailsMappingTests {
             allDay: allDay,
             lengthMinutes: lengthMinutes.map { KotlinInt(int: $0) },
             repeat: repeats,
+            repeatRule: nil,
+            canSkipOccurrence: false,
             project: project,
             people: people,
             files: files,

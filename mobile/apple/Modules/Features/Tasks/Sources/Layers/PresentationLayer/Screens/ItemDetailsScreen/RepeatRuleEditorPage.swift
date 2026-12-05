@@ -50,7 +50,7 @@ struct RepeatRuleEditorPage: View {
                 if draft.frequency != .dates {
                     Stepper(value: $draft.interval, in: 1...maxInterval) {
                         let every = RepeatRule(frequency: draft.frequency, interval: draft.interval)
-                        Text(RepeatRuleFormatting.title(every))
+                        Text(RepeatRuleFormatting.base(every))
                     }
                     .accessibilityIdentifier(TasksIdentifiers.repeatInterval)
                 }
@@ -152,10 +152,7 @@ struct RepeatRuleEditorPage: View {
             }
         case .dates:
             Section {
-                MultiDatePicker(selection: $pickedDates) {
-                    Text("repeat.editor.dates", bundle: .module)
-                }
-                .accessibilityIdentifier(TasksIdentifiers.repeatDates)
+                SpecificDatesPicker(pickedDates: $pickedDates, start: startDate, today: today)
             } footer: {
                 Text("repeat.editor.datesHint", bundle: .module)
             }

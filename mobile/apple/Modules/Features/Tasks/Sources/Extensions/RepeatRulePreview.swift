@@ -19,14 +19,13 @@ enum RepeatRulePreview {
             return rule.dates.sorted().filter { $0 >= start }.prefix(limit).map { $0 }
         }
         if rule.afterCompletion {
-            var day = anchor
+            // Like the server, a series skipping weekends starts on the Monday after a weekend day.
+            var day = rule.skipWeekends && isWeekend(anchor, calendar) ? nextMonday(anchor, calendar) : anchor
             while found.count < min(limit, maxCount) {
                 if let until, day > until { break }
                 found.append(day)
                 day = calendar.date(byAdding: step(rule), value: rule.interval, to: day) ?? day
-                if rule.skipWeekends, isWeekend(day, calendar) {
-                    day = calendar.date(byAdding: .day, value: 9 - isoWeekday(day, calendar), to: day) ?? day
-                }
+                if rule.skipWeekends, isWeekend(day, calendar) { day = nextMonday(day, calendar) }
             }
             return found.map { format($0, calendar) }
         }
@@ -35,13 +34,8 @@ enum RepeatRulePreview {
             defer { offset += 1 }
             guard let day = calendar.date(byAdding: .day, value: offset, to: anchor) else { break }
             if let until, day > until { break }
-            // The task's own day is the first occurrence, unless the rule moves it to one of its own days.
-            let startsAnywhere = !rule.skipWeekends && !(rule.frequency == .monthly && rule.monthPattern == .workday)
-            if offset == 0, startsAnywhere {
-                found.append(day)
-            } else if matches(rule, day: day, anchor: anchor, calendar: calendar) {
-                found.append(day)
-            }
+            // Like the server, a series starts on the rule's first own day on or after the task's day.
+            if matches(rule, day: day, anchor: anchor, calendar: calendar) { found.append(day) }
         }
         return found.map { format($0, calendar) }
     }
@@ -114,6 +108,10 @@ enum RepeatRulePreview {
     }
 
     private static func isWeekend(_ day: Date, _ calendar: Calendar) -> Bool { isoWeekday(day, calendar) >= 6 }
+
+    private static func nextMonday(_ day: Date, _ calendar: Calendar) -> Date {
+        calendar.date(byAdding: .day, value: 8 - isoWeekday(day, calendar), to: day) ?? day
+    }
 
     private static func monday(_ day: Date, _ calendar: Calendar) -> Date {
         calendar.date(byAdding: .day, value: 1 - isoWeekday(day, calendar), to: day) ?? day

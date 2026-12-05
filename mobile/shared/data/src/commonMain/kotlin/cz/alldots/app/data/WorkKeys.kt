@@ -10,6 +10,7 @@ internal object WorkKeys {
     const val PEOPLE = "people"
     const val NAME = "name"
     const val STATUS = "status"
+    const val SERIES_ID = "seriesId"
     const val SYSTEM_ACTIVE = "systemActive"
     const val DATE = "date"
     const val END_DATE = "endDate"
