@@ -130,6 +130,7 @@ async function advanceUntilSettled<T>(work: Promise<T>): Promise<T> {
     await vi.advanceTimersByTimeAsync(1_000);
     for (let turn = 0; turn < 20 && !settled; turn++) await new Promise((resolve) => setImmediate(resolve));
   }
+  if (!settled) throw new Error("the work did not settle within 120 s of faked time");
   return observed;
 }
 

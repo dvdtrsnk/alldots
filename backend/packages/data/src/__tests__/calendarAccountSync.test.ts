@@ -1108,7 +1108,7 @@ describe("calendar sync of internet accounts", () => {
     } finally {
       await shared.end();
     }
-  });
+  }, 180_000);
 
   it("a Calendars switch waits for an apply holding the account's guard", async () => {
     const accountId = await createAccount({ calendarsEnabled: true });

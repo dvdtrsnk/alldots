@@ -306,46 +306,46 @@ describe("relation invalidations across REST, agent and realtime", () => {
           },
         ),
       );
-      const moveMarker = randomUUID();
-      await sentinel(tenantA, userA.id, moveMarker);
+      // Relation frames to a socket that is behind are coalesced and sent on a later drain poll, so a schema sentinel
+      // published afterwards can overtake them: wait for the frames themselves.
+      const moveFrames = () =>
+        ownerFrames.filter((frame) => {
+          const parsed = zRelationFrame.safeParse(frame);
+          return (
+            parsed.success && [fixture.task.id, fixture.project.id, fixture.nextProject.id].includes(parsed.data.itemId)
+          );
+        });
       await vi.waitFor(() =>
-        expect(ownerFrames).toContainEqual({ type: "invalidate", scope: "schema", databaseId: moveMarker }),
+        expect(moveFrames()).toEqual(
+          expect.arrayContaining([
+            {
+              type: "invalidate",
+              scope: "relation",
+              databaseId: fixture.tasks.id,
+              itemId: fixture.task.id,
+              propertyKey: "project",
+              op: "put",
+            },
+            {
+              type: "invalidate",
+              scope: "relation",
+              databaseId: fixture.projects.id,
+              itemId: fixture.project.id,
+              propertyKey: "tasks",
+              op: "delete",
+            },
+            {
+              type: "invalidate",
+              scope: "relation",
+              databaseId: fixture.projects.id,
+              itemId: fixture.nextProject.id,
+              propertyKey: "tasks",
+              op: "put",
+            },
+          ]),
+        ),
       );
-      const moveFrames = ownerFrames.filter((frame) => {
-        const parsed = zRelationFrame.safeParse(frame);
-        return (
-          parsed.success && [fixture.task.id, fixture.project.id, fixture.nextProject.id].includes(parsed.data.itemId)
-        );
-      });
-      expect(moveFrames).toEqual(
-        expect.arrayContaining([
-          {
-            type: "invalidate",
-            scope: "relation",
-            databaseId: fixture.tasks.id,
-            itemId: fixture.task.id,
-            propertyKey: "project",
-            op: "put",
-          },
-          {
-            type: "invalidate",
-            scope: "relation",
-            databaseId: fixture.projects.id,
-            itemId: fixture.project.id,
-            propertyKey: "tasks",
-            op: "delete",
-          },
-          {
-            type: "invalidate",
-            scope: "relation",
-            databaseId: fixture.projects.id,
-            itemId: fixture.nextProject.id,
-            propertyKey: "tasks",
-            op: "put",
-          },
-        ]),
-      );
-      expect(moveFrames).toHaveLength(3);
+      expect(moveFrames()).toHaveLength(3);
       const foreignMoveMarker = randomUUID();
       const otherMoveMarker = randomUUID();
       await sentinel(tenantB, userB.id, foreignMoveMarker);
@@ -376,26 +376,23 @@ describe("relation invalidations across REST, agent and realtime", () => {
           },
         );
         expect(response.status).toBe(200);
-        const marker = randomUUID();
-        await sentinel(tenantA, userA.id, marker);
-        await vi.waitFor(() =>
-          expect(ownerFrames).toContainEqual({ type: "invalidate", scope: "schema", databaseId: marker }),
-        );
-        expect(ownerFrames).toContainEqual({
-          type: "invalidate",
-          scope: "relation",
-          databaseId: fixture.journal.id,
-          itemId: fixture.day.id,
-          propertyKey: "project",
-          op,
-        });
-        expect(ownerFrames).toContainEqual({
-          type: "invalidate",
-          scope: "relation",
-          databaseId: fixture.projects.id,
-          itemId: fixture.nextProject.id,
-          propertyKey: null,
-          op,
+        await vi.waitFor(() => {
+          expect(ownerFrames).toContainEqual({
+            type: "invalidate",
+            scope: "relation",
+            databaseId: fixture.journal.id,
+            itemId: fixture.day.id,
+            propertyKey: "project",
+            op,
+          });
+          expect(ownerFrames).toContainEqual({
+            type: "invalidate",
+            scope: "relation",
+            databaseId: fixture.projects.id,
+            itemId: fixture.nextProject.id,
+            propertyKey: null,
+            op,
+          });
         });
         ownerFrames.length = 0;
       }

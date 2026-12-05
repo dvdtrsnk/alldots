@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 
 const reportPath = process.argv[2];
 if (!reportPath) {
-  console.error("usage: node scripts/update-integration-durations.mjs <vitest-json-report>");
+  console.error("usage: node backend/scripts/update-integration-durations.mjs <vitest-json-report>");
   process.exit(2);
 }
 const backendRoot = fileURLToPath(new URL("..", import.meta.url));

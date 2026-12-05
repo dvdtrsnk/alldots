@@ -117,11 +117,16 @@ function record(client: WebSocket, skipAgentRuns = false): Record<string, unknow
 }
 
 /** The next JSON frame, past any `agentRuns` invalidation that a run written by the test may trigger. */
-function nextFrame(client: WebSocket): Promise<Record<string, unknown>> {
+function nextFrame(client: WebSocket, timeoutMs = 10_000): Promise<Record<string, unknown>> {
   return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      client.off("message", onMessage);
+      reject(new Error(`no frame other than agentRuns invalidations arrived within ${timeoutMs} ms`));
+    }, timeoutMs);
     const onMessage = (data: RawData) => {
       const frame: unknown = JSON.parse(messageBuffer(data).toString("utf8"));
       if (isRecord(frame) && frame.type === "invalidate" && frame.scope === "agentRuns") return;
+      clearTimeout(timer);
       client.off("message", onMessage);
       if (isRecord(frame)) resolve(frame);
       else reject(new Error("expected a JSON object frame"));

@@ -95,7 +95,7 @@ sequencer in `backend/vitest.integration.config.ts` packs files by the milliseco
 `testSupport/integrationFileDurations.json` and runs each shard's longest files first. A file
 missing from that list counts as a median one, so a new file needs no entry; when the shards
 drift apart, rewrite the list from a JSON report with
-`node scripts/update-integration-durations.mjs <report.json>`.
+`node backend/scripts/update-integration-durations.mjs <report.json>`.
 
 ### Tenant scope mode per file
 
