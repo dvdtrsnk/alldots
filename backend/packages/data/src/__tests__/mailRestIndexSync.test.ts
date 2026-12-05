@@ -19,15 +19,13 @@ import {
   recordGraphSyncCursor,
 } from "../mail/mailAccountSyncStateStore.js";
 import {
-  GMAIL_FULL_MESSAGES_PER_PASS,
-  GMAIL_INDEX_MESSAGES_PER_PASS,
+  GMAIL_MESSAGES_PER_BATCH,
   reconcileGmailAccount,
   type GmailHistoryResult,
   type GmailMailClient,
   type GmailMessageFormat,
 } from "../mail/gmailReconcile.js";
 import {
-  GRAPH_FULL_MESSAGES_PER_PASS,
   reconcileGraphAccount,
   type GraphChangedMessage,
   type GraphDeltaPage,
@@ -45,7 +43,13 @@ let tenantId: string;
 const RECENT_DATE = new Date(Date.now() - 60 * 60 * 1000);
 /** Beyond the full-content window, and older than the live-arrival grace. */
 const OLD_DATE = new Date("2001-01-01T00:00:00.000Z");
-const PAGE = 50;
+/** The fake accounts' listing page size. */
+const PAGE = 10;
+/**
+ * A pass budget small enough to exhaust quickly. It is charged a listing page or a history batch
+ * (`GMAIL_MESSAGES_PER_BATCH`) at a time, so it is a multiple of both, and the index budget reaches past one page.
+ */
+const PASS_BUDGET = { full: PAGE, index: GMAIL_MESSAGES_PER_BATCH };
 
 const storage: BlobStorageWriter = {
   async writeStream(_key, source) {
@@ -288,7 +292,7 @@ function ids(prefix: string, count: number): string[] {
 
 describe("Gmail sync stores recent mail in full and older history as an index", () => {
   const reconcile = (params: Setup, gmail: GmailMailClient, pass = recordingPass()) =>
-    runInTenant(tenantId, () => reconcileGmailAccount(pool, gmail, { ...params, pass }));
+    runInTenant(tenantId, () => reconcileGmailAccount(pool, gmail, { ...params, pass, passBudget: PASS_BUDGET }));
 
   it("lists the full-content window in full and older mail as metadata with its snippet, never inside a transaction", async () => {
     const params = await setup("gmail_api");
@@ -398,7 +402,7 @@ describe("Gmail sync stores recent mail in full and older history as an index", 
     const params = await setup("gmail_api");
     await reconcile(params, gmailAccount({ recent: [], old: [] }).client);
     // Another client relabels old mail in bulk: one record per message, ids above the stored 1000.
-    const old = ids("relabelled", GMAIL_INDEX_MESSAGES_PER_PASS + 100);
+    const old = ids("relabelled", PASS_BUDGET.index + 30);
     const records = [...old, "delivered"].map((id, index) => ({
       id: String(1001 + index),
       changedMessageIds: [id],
@@ -415,15 +419,15 @@ describe("Gmail sync stores recent mail in full and older history as an index", 
 
     expect(first.fetches.every((fetch) => fetch.format === "metadata")).toBe(true);
     const applied = await storedMessages(params.mailboxItemId);
-    expect(applied).toHaveLength(GMAIL_INDEX_MESSAGES_PER_PASS);
+    expect(applied).toHaveLength(PASS_BUDGET.index);
     expect(applied.every((m) => m.contentState === "index" && m.arrival === "backfill" && m.body === "")).toBe(true);
     // The id of the last record applied, not the history's end.
-    expect((await syncState(params.mailboxItemId)).gmailHistoryId).toBe(String(1000 + GMAIL_INDEX_MESSAGES_PER_PASS));
+    expect((await syncState(params.mailboxItemId)).gmailHistoryId).toBe(String(1000 + PASS_BUDGET.index));
 
     const second = gmailAccount({ recent: [], old, history });
     await expect(reconcile(params, second.client)).resolves.toEqual({ ran: true, complete: true });
 
-    expect(second.historyStarts).toEqual([String(1000 + GMAIL_INDEX_MESSAGES_PER_PASS)]);
+    expect(second.historyStarts).toEqual([String(1000 + PASS_BUDGET.index)]);
     // New mail the history reports is read as metadata first, then in full.
     expect(second.fetches.filter((fetch) => fetch.id === "delivered")).toEqual([
       { id: "delivered", format: "metadata" },
@@ -474,13 +478,13 @@ describe("Gmail sync stores recent mail in full and older history as an index", 
 
   it("ends a pass at its full-message budget, asks for a rerun and leaves the initial sync open until the listing ends", async () => {
     const params = await setup("gmail_api");
-    const recent = ids("recent", GMAIL_FULL_MESSAGES_PER_PASS + 20);
+    const recent = ids("recent", PASS_BUDGET.full + 5);
     const account = gmailAccount({ recent, old: ["old"] });
 
     const first = recordingPass();
     await expect(reconcile(params, account.client, first)).resolves.toEqual({ ran: true, complete: false });
     expect(first.finished).toEqual([false]);
-    expect((await storedMessages(params.mailboxItemId)).length).toBe(GMAIL_FULL_MESSAGES_PER_PASS);
+    expect((await storedMessages(params.mailboxItemId)).length).toBe(PASS_BUDGET.full);
     const partial = await syncState(params.mailboxItemId);
     expect(partial.gmailListingPhase).toBe("full");
     expect(partial.initialSyncCompletedAt).toBeNull();
@@ -631,7 +635,7 @@ function graphAccount(pages: Map<string | null, GraphDeltaPage>, options: { fail
 
 describe("Graph sync stores recent mail in full and older history as an index", () => {
   const reconcile = (params: Setup, graph: GraphMailClient, pass = recordingPass()) =>
-    runInTenant(tenantId, () => reconcileGraphAccount(pool, graph, { ...params, pass }));
+    runInTenant(tenantId, () => reconcileGraphAccount(pool, graph, { ...params, pass, passBudget: PASS_BUDGET }));
 
   it("fetches the body of a recent message only, keeps the preview of an old one, stores the immutable ids", async () => {
     const params = await setup("graph_api");
@@ -742,12 +746,12 @@ describe("Graph sync stores recent mail in full and older history as an index", 
 
   it("ends a pass at its full-message budget and asks for a rerun", async () => {
     const params = await setup("graph_api");
-    const recent = ids("recent", GRAPH_FULL_MESSAGES_PER_PASS + 5);
+    const recent = ids("recent", PASS_BUDGET.full + 5);
     const pages = new Map<string | null, GraphDeltaPage>([
       [
         null,
         {
-          changes: recent.slice(0, GRAPH_FULL_MESSAGES_PER_PASS).map((id) => graphChange(id, RECENT_DATE)),
+          changes: recent.slice(0, PASS_BUDGET.full).map((id) => graphChange(id, RECENT_DATE)),
           nextLink: "next-2",
           deltaLink: null,
         },
@@ -755,7 +759,7 @@ describe("Graph sync stores recent mail in full and older history as an index", 
       [
         "next-2",
         {
-          changes: recent.slice(GRAPH_FULL_MESSAGES_PER_PASS).map((id) => graphChange(id, RECENT_DATE)),
+          changes: recent.slice(PASS_BUDGET.full).map((id) => graphChange(id, RECENT_DATE)),
           nextLink: null,
           deltaLink: "delta-1",
         },
@@ -765,7 +769,7 @@ describe("Graph sync stores recent mail in full and older history as an index", 
     const first = recordingPass();
     await expect(reconcile(params, graphAccount(pages).client, first)).resolves.toEqual({ ran: true, complete: false });
     expect(first.finished).toEqual([false]);
-    expect((await storedMessages(params.mailboxItemId)).length).toBe(GRAPH_FULL_MESSAGES_PER_PASS);
+    expect((await storedMessages(params.mailboxItemId)).length).toBe(PASS_BUDGET.full);
     expect(await syncState(params.mailboxItemId)).toMatchObject({
       graphDeltaNextLink: "next-2",
       initialSyncCompletedAt: null,

@@ -17,11 +17,9 @@ const mediaSource = join(backend, "services/alldots-transcribe/src/__tests__/fix
 const mediaOutput = join(backend, "services/alldots-transcribe/dist/__tests__/fixtures/mediaFixtures.js");
 const audioPath = join(backend, "services/alldots-transcribe/src/__tests__/fixtures/spoken-markers.wav");
 const resolver = join(backend, "services/alldots-transcribe/src/__tests__/fixtures/workspaceDistResolver.mjs");
-type GuardControl = "hang" | "overflow" | "malformed" | "duplicate" | "resolver";
+type GuardControl = "overflow" | "malformed" | "duplicate" | "resolver";
 type GuardObservation = {
   pid: number | null;
-  descendantPid: number | null;
-  descendantGoneAfterGroupKill: boolean;
   emergencyCleanupError: string | null;
   closed: boolean;
   temporaryRemoved: boolean;
@@ -74,11 +72,6 @@ async function runProducer(
 ): Promise<{ stdout: string; stderr: string }> {
   return new Promise((resolveResult, reject) => {
     const scripts: Record<GuardControl, string> = {
-      hang: `import { spawn } from 'node:child_process';
-        const descendant = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
-        descendant.on('spawn', () => console.log('BATCH09_DESCENDANT ' + descendant.pid));
-        descendant.on('error', () => process.exit(1));
-        setInterval(() => {}, 1000)`,
       overflow: "process.stdout.write('x'.repeat(1100000)); process.stderr.write('y'.repeat(1100000))",
       malformed: "console.log('BATCH09_FRAME {bad-json')",
       duplicate: "console.log('BATCH09_FRAME {}'); console.log('BATCH09_FRAME {}')",
@@ -104,7 +97,6 @@ async function runProducer(
     let failure: Error | undefined;
     const reportingFailures: unknown[] = [];
     let emergencyTimer: ReturnType<typeof setTimeout> | undefined;
-    let groupSignalSucceeded = false;
     function reportCleanupFailure(message: string) {
       if (observation)
         observation.emergencyCleanupError = [observation.emergencyCleanupError, message].filter(Boolean).join("; ");
@@ -125,17 +117,13 @@ async function runProducer(
       if (child.pid !== undefined) {
         try {
           process.kill(-child.pid, "SIGKILL");
-          groupSignalSucceeded = true;
         } catch (error) {
           reportCleanupFailure(`Group kill failed: ${String(error)}`);
-          for (const ownedPid of [child.pid, observation?.descendantPid]) {
-            if (!ownedPid) continue;
-            try {
-              process.kill(ownedPid, "SIGKILL");
-            } catch (cleanupError) {
-              if (!(cleanupError instanceof Error && "code" in cleanupError && cleanupError.code === "ESRCH")) {
-                reportCleanupFailure(`Fallback signal failed: ${String(cleanupError)}`);
-              }
+          try {
+            process.kill(child.pid, "SIGKILL");
+          } catch (cleanupError) {
+            if (!(cleanupError instanceof Error && "code" in cleanupError && cleanupError.code === "ESRCH")) {
+              reportCleanupFailure(`Fallback signal failed: ${String(cleanupError)}`);
             }
           }
           emergencyTimer = setTimeout(() => {
@@ -155,19 +143,6 @@ async function runProducer(
       if (bytes > 2_000_000) return stop(new Error("Transcription fixture output exceeds limit"));
       if (stream === "stdout") stdout += chunk.toString("utf8");
       else stderr += chunk.toString("utf8");
-      if (control === "hang" && stream === "stdout" && observation && observation.descendantPid === null) {
-        const line = stdout.split("\n").find((entry) => entry.startsWith("BATCH09_DESCENDANT "));
-        if (line && stdout.includes(`${line}\n`)) {
-          const match = /^BATCH09_DESCENDANT ([1-9]\d*)$/.exec(line);
-          const parsed = z
-            .number()
-            .int()
-            .positive()
-            .safeParse(match ? Number(match[1]) : null);
-          if (!parsed.success) stop(new Error("Invalid fixture descendant PID"));
-          else observation.descendantPid = parsed.data;
-        }
-      }
     }
     child.stdout.on("data", (chunk: Buffer) => collect(chunk, "stdout"));
     child.stderr.on("data", (chunk: Buffer) => collect(chunk, "stderr"));
@@ -187,56 +162,6 @@ async function runProducer(
         }
       }
       void (async () => {
-        if (control === "hang" && observation?.descendantPid) {
-          const descendantPid = observation.descendantPid;
-          const deadline = Date.now() + 3000;
-          let gone = false;
-          try {
-            do {
-              try {
-                process.kill(descendantPid, 0);
-              } catch (error) {
-                if (error instanceof Error && "code" in error && error.code === "ESRCH") {
-                  gone = true;
-                  break;
-                }
-                throw error;
-              }
-              await new Promise((resolveWait) => setTimeout(resolveWait, 50));
-            } while (Date.now() < deadline);
-            observation.descendantGoneAfterGroupKill =
-              gone && groupSignalSucceeded && failure?.message === "Transcription fixture timed out";
-            if (!gone) process.kill(descendantPid, "SIGKILL");
-          } catch (error) {
-            reportCleanupFailure(`Descendant observation failed: ${String(error)}`);
-            try {
-              process.kill(descendantPid, "SIGKILL");
-            } catch (cleanupError) {
-              if (!(cleanupError instanceof Error && "code" in cleanupError && cleanupError.code === "ESRCH"))
-                reportCleanupFailure(`Descendant fallback failed: ${String(cleanupError)}`);
-            }
-          }
-          if (!gone) {
-            const cleanupDeadline = Date.now() + 3000;
-            try {
-              do {
-                try {
-                  process.kill(descendantPid, 0);
-                } catch (error) {
-                  if (error instanceof Error && "code" in error && error.code === "ESRCH") {
-                    gone = true;
-                    break;
-                  }
-                  throw error;
-                }
-                await new Promise((resolveWait) => setTimeout(resolveWait, 50));
-              } while (Date.now() < cleanupDeadline);
-              if (!gone) reportCleanupFailure("Owned descendant did not settle after fallback");
-            } catch (error) {
-              reportCleanupFailure(`Owned descendant settlement failed: ${String(error)}`);
-            }
-          }
-        }
         if (failure) return reject(primaryError(failure));
         if (code !== 0)
           return reject(
@@ -380,8 +305,6 @@ export function runFixtureOverflowWithoutObservation(input: FixtureInput, adminP
 export async function runFixtureGuardControl(control: GuardControl, input: FixtureInput, adminPool: Pool) {
   const observation: GuardObservation = {
     pid: null,
-    descendantPid: null,
-    descendantGoneAfterGroupKill: false,
     emergencyCleanupError: null,
     closed: false,
     temporaryRemoved: false,

@@ -90,6 +90,13 @@ except tenant zero, which keeps its id for the whole run.
 A file that changes other cluster-wide state (a role, `ALTER SYSTEM`) belongs on the exclusive
 list; scratch databases with unique names and terminating one's own backends do not.
 
+CI splits the tier across `--shard` runners by measured duration, not by file count: the
+sequencer in `backend/vitest.integration.config.ts` packs files by the milliseconds in
+`testSupport/integrationFileDurations.json` and runs each shard's longest files first. A file
+missing from that list counts as a median one, so a new file needs no entry; when the shards
+drift apart, rewrite the list from a JSON report with
+`node backend/scripts/update-integration-durations.mjs <report.json>`.
+
 ### Tenant scope mode per file
 
 Production runs `ALLDOTS_TENANT_SCOPE=strict`: a data call outside a tenant scope throws

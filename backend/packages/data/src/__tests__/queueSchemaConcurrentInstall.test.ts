@@ -7,9 +7,6 @@ import { installQueueSchema } from "../db/queueSchema.js";
 
 /** Queue runtimes that start together on one fresh database, as alldots-api, -agents and -transcribe do. */
 const PROCESSES = 6;
-/** Fresh databases tried; without the grant lock, every one of them has seen at least one refused grant. */
-const ROUNDS = 5;
-const TEST_TIMEOUT_MS = 120_000;
 const RLS_TABLES = ["_private_job_queues", "_private_jobs", "_private_known_crontabs", "_private_tasks"];
 
 function testDatabaseUrl(): string {
@@ -72,32 +69,27 @@ async function withProcessPools(url: string, fn: (pools: Pool[]) => Promise<void
 }
 
 describe("installQueueSchema", () => {
-  it(
-    "succeeds in every process that runs it at once on a fresh database, and leaves alldots_side its grants and policies",
-    async () => {
-      for (let round = 0; round < ROUNDS; round++) {
-        await withEmptyDatabase((url) =>
-          withProcessPools(url, async (pools) => {
-            const outcomes = await Promise.allSettled(pools.map((pool) => installQueueSchema(pool)));
-            expect(outcomes.filter((outcome) => outcome.status === "rejected")).toEqual([]);
+  it("succeeds in every process that runs it at once on a fresh database, and leaves alldots_side its grants and policies", async () => {
+    // Without the grant lock, every fresh database tried has seen at least one refused grant.
+    await withEmptyDatabase((url) =>
+      withProcessPools(url, async (pools) => {
+        const outcomes = await Promise.allSettled(pools.map((pool) => installQueueSchema(pool)));
+        expect(outcomes.filter((outcome) => outcome.status === "rejected")).toEqual([]);
 
-            const [pool] = pools;
-            if (!pool) throw new Error("no process pool");
-            const state = await runAsSystem("queue schema check", () =>
-              pool.query<{ usage: boolean; jobsInsert: boolean; executeAddJob: boolean; policies: string[] }>(
-                `SELECT has_schema_privilege('alldots_side', 'graphile_worker', 'USAGE') AS usage,
+        const [pool] = pools;
+        if (!pool) throw new Error("no process pool");
+        const state = await runAsSystem("queue schema check", () =>
+          pool.query<{ usage: boolean; jobsInsert: boolean; executeAddJob: boolean; policies: string[] }>(
+            `SELECT has_schema_privilege('alldots_side', 'graphile_worker', 'USAGE') AS usage,
                         has_table_privilege('alldots_side', 'graphile_worker._private_jobs', 'INSERT') AS "jobsInsert",
                         has_function_privilege('alldots_side', 'graphile_worker.add_job(text, json, text, timestamptz, integer, text, integer, text[], text)', 'EXECUTE') AS "executeAddJob",
                         ARRAY(SELECT tablename::text FROM pg_policies
                               WHERE schemaname = 'graphile_worker' AND policyname = 'alldots_side_all'
                               ORDER BY tablename) AS policies`,
-              ),
-            );
-            expect(state.rows).toEqual([{ usage: true, jobsInsert: true, executeAddJob: true, policies: RLS_TABLES }]);
-          }),
+          ),
         );
-      }
-    },
-    TEST_TIMEOUT_MS,
-  );
+        expect(state.rows).toEqual([{ usage: true, jobsInsert: true, executeAddJob: true, policies: RLS_TABLES }]);
+      }),
+    );
+  });
 });

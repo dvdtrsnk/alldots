@@ -128,6 +128,8 @@ export interface ReconcileGraphAccountParams {
   /** This mailbox's registered addresses, used as deliveredToAddress's alias fallback. Defaults to `[]`. */
   mailboxAliases?: string[];
   pass: MailSyncPass;
+  /** Messages one pass ingests; defaults to `GRAPH_FULL_MESSAGES_PER_PASS` and `GRAPH_INDEX_MESSAGES_PER_PASS`. */
+  passBudget?: { full: number; index: number };
 }
 
 /** A delta change ready to be written: a removal, or a message with its arrival decided and its content fetched. */
@@ -384,7 +386,10 @@ export async function reconcileGraphAccount(
       folderItemIdByGraphId: prepared.value.folderItemIdByGraphId,
       spool,
     };
-    const budget = { full: GRAPH_FULL_MESSAGES_PER_PASS, index: GRAPH_INDEX_MESSAGES_PER_PASS };
+    const budget = {
+      full: params.passBudget?.full ?? GRAPH_FULL_MESSAGES_PER_PASS,
+      index: params.passBudget?.index ?? GRAPH_INDEX_MESSAGES_PER_PASS,
+    };
     for (;;) {
       const url = cursor.nextLink ?? cursor.deltaLink;
       const page = await graph.fetchDeltaPage(url);

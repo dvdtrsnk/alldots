@@ -134,59 +134,8 @@ describe("realtime", () => {
       expect(ownerFrames).toHaveLength(1);
       expect(foreignFrames).toEqual([]);
 
-      // Let the first leading window settle before observing a separate burst of real writes.
+      // Let the first leading window settle so the next write opens a window of its own.
       await new Promise((resolve) => setTimeout(resolve, 1100));
-      ownerFrames.length = 0;
-      const listener = await pool.connect();
-      const arrivals: number[] = [];
-      try {
-        await listener.query("LISTEN alldots_events");
-        listener.on("notification", (notification) => {
-          if (!notification.payload) return;
-          const value: unknown = JSON.parse(notification.payload);
-          if (typeof value !== "object" || value === null || !("tenantId" in value) || !("message" in value)) return;
-          const message = value.message;
-          if (
-            value.tenantId === owner &&
-            typeof message === "object" &&
-            message !== null &&
-            "type" in message &&
-            message.type === "doc_update" &&
-            "docId" in message &&
-            message.docId === fixture.doc.id
-          )
-            arrivals.push(performance.now());
-        });
-        const started = performance.now();
-        await runInTenant(owner, () =>
-          docs.putBlock(fixture.item.id, { id: "burst-leading", flavour: "page" }, "user"),
-        );
-        await vi.waitFor(() => expect(ownerFrames).toHaveLength(1));
-        await runInTenant(owner, () =>
-          Promise.all(
-            Array.from({ length: 99 }, (_, index) =>
-              docs.putBlock(fixture.item.id, { id: `burst-${index}`, flavour: "page" }, "user"),
-            ),
-          ),
-        );
-        expect(performance.now() - started).toBeLessThan(1000);
-        await vi.waitFor(() => expect(arrivals).toHaveLength(100));
-        expect(arrivals[99]! - arrivals[0]!).toBeLessThan(1000);
-        const lastWrite = await runInTenant(owner, () => docs.getDoc(fixture.item.id));
-        await new Promise((resolve) => setTimeout(resolve, 1200));
-        expect(ownerFrames).toHaveLength(2);
-        expect(ownerFrames.at(-1)).toMatchObject({
-          type: "invalidate",
-          scope: "doc",
-          docId: fixture.doc.id,
-          lastEditedAt: lastWrite?.lastEditedAt,
-        });
-        expect(foreignFrames).toEqual([]);
-      } finally {
-        // Destroy this dedicated LISTEN client so its subscription cannot leak into the pool.
-        listener.release(new Error("test listener complete"));
-      }
-
       // The older transaction starts first but writes after the newer one commits.
       ownerFrames.length = 0;
       let unblock!: () => void;

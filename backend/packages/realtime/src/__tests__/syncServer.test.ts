@@ -116,14 +116,23 @@ function record(client: WebSocket, skipAgentRuns = false): Record<string, unknow
   return frames;
 }
 
-function nextFrame(client: WebSocket): Promise<Record<string, unknown>> {
-  return new Promise((resolve, reject) =>
-    client.once("message", (data) => {
+/** The next JSON frame, past any `agentRuns` invalidation that a run written by the test may trigger. */
+function nextFrame(client: WebSocket, timeoutMs = 10_000): Promise<Record<string, unknown>> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      client.off("message", onMessage);
+      reject(new Error(`no frame other than agentRuns invalidations arrived within ${timeoutMs} ms`));
+    }, timeoutMs);
+    const onMessage = (data: RawData) => {
       const frame: unknown = JSON.parse(messageBuffer(data).toString("utf8"));
+      if (isRecord(frame) && frame.type === "invalidate" && frame.scope === "agentRuns") return;
+      clearTimeout(timer);
+      client.off("message", onMessage);
       if (isRecord(frame)) resolve(frame);
       else reject(new Error("expected a JSON object frame"));
-    }),
-  );
+    };
+    client.on("message", onMessage);
+  });
 }
 
 function watch(client: WebSocket, runId: string, afterEventId = "0"): void {
@@ -948,8 +957,11 @@ describe("createSyncServer doc sync", () => {
     const docId = await createTestDoc();
     const [clientA, clientB] = await openDocClients(h, docId, ["a", "b"]);
     const unsubscribed = await h.connectAs("c");
-    let unsubscribedSawMessage = false;
-    unsubscribed.on("message", () => (unsubscribedSawMessage = true));
+    // Doc updates travel as binary frames; the tenant-wide JSON invalidation of the write reaches every socket.
+    let unsubscribedSawUpdate = false;
+    unsubscribed.on("message", (_data, isBinary) => {
+      if (isBinary) unsubscribedSawUpdate = true;
+    });
 
     clientA!.mutate((doc) => doc.getText("body").insert(0, "hello from A"));
     await waitUntil(() => clientB!.text() === "hello from A");
@@ -961,7 +973,7 @@ describe("createSyncServer doc sync", () => {
     expect(rows).toEqual([{ created_by: "user" }]);
     await sleep(150);
     expect(unsubscribed.readyState).toBe(unsubscribed.OPEN);
-    expect(unsubscribedSawMessage).toBe(false);
+    expect(unsubscribedSawUpdate).toBe(false);
   });
 
   it("opens the page document of a subpage created by page.createSubpage and syncs its content", async () => {
@@ -1956,7 +1968,7 @@ describe("createSyncServer watched agent runs", () => {
     const run = await createAgentRun(pool, { triggeredBy: "user", task: "private run" });
     const ownerClient = await h.connectAs("owner", getTenantZeroId(), owner);
     const otherClient = await h.connectAs("other", getTenantZeroId(), otherUser);
-    const otherFrames = record(otherClient);
+    const otherFrames = record(otherClient, true);
     watch(ownerClient, run.id);
     watch(otherClient, run.id);
     const event = await insertAgentRunEvent(pool, run.id, "message", { kind: "message", text: "complete" });

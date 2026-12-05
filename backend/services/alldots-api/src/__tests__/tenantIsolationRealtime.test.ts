@@ -1301,14 +1301,17 @@ async function foreignBinaryFrameWritesNothing(): Promise<void> {
   await openDoc(a1, tenantA.docId);
   const before = await countDocUpdates(tenantA, tenantA.docId);
 
-  b1.sendBinary(buildBinaryFrame(tenantA.docId, yjsUpdateMessage("foreign")));
-  a1.sendBinary(buildBinaryFrame(tenantA.docId, yjsUpdateMessage("control")));
+  // Fresh markers: earlier scenarios on the same doc already stored a "control" text.
+  const foreign = `foreign-${randomUUID()}`;
+  const control = `control-${randomUUID()}`;
+  b1.sendBinary(buildBinaryFrame(tenantA.docId, yjsUpdateMessage(foreign)));
+  a1.sendBinary(buildBinaryFrame(tenantA.docId, yjsUpdateMessage(control)));
   await waitUntil(
-    async () => (await docBodyText(tenantA, tenantA.docId)).includes("control"),
+    async () => (await docBodyText(tenantA, tenantA.docId)).includes(control),
     "the control update is stored",
   );
 
-  expect(await docBodyText(tenantA, tenantA.docId)).not.toContain("foreign");
+  expect(await docBodyText(tenantA, tenantA.docId)).not.toContain(foreign);
   expect(await countDocUpdates(tenantA, tenantA.docId)).toBe(before + 1);
   await expectSilence([b1], tenantB, isDocFrame(tenantA.docId));
 }

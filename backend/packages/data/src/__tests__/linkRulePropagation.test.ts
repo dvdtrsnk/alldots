@@ -450,10 +450,7 @@ describe("link rule propagation", () => {
     expect(
       (await runInTenant(tenant, () => fixture.cp.getItem(fixture.projects.id, fixture.target.id)))?.properties.name,
     ).toBe("Changed");
-    const successor = await admin.query<{ id: string }>("SELECT id::text FROM graphile_worker.jobs WHERE key = $1", [
-      key,
-    ]);
-    expect(successor.rows).toHaveLength(1);
+    // runOnce drains the queue, so the first worker may already have run the successor; this runs it otherwise.
     const nextHandler = createCoreTaskList(data, createActionRegistry())[CORE_TASK_NAMES.VALUE_LINKS_PROPAGATE];
     if (!nextHandler) throw new Error("Propagation handler missing");
     await runOnce({ pgPool: data, taskList: { [CORE_TASK_NAMES.VALUE_LINKS_PROPAGATE]: nextHandler } });
