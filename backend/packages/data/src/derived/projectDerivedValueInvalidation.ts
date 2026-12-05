@@ -50,7 +50,12 @@ async function listSourceRelations(client: PoolClient): Promise<SourceRelation[]
 
 const RELATED_ITEM_ROW = z.object({ id: z.string(), database_id: z.string(), updated_at: z.date() });
 
-async function announceBatch(pool: Pool, projectItemId: string, afterItemId: string | null): Promise<string[]> {
+async function announceBatch(
+  pool: Pool,
+  projectItemId: string,
+  afterItemId: string | null,
+  batchSize: number,
+): Promise<string[]> {
   return withTransaction(pool, async (client) => {
     const [project] = await getItemsByIds(client, [projectItemId]);
     if (!project) return [];
@@ -72,7 +77,7 @@ async function announceBatch(pool: Pool, projectItemId: string, afterItemId: str
         relations.filter((relation) => relation.itemSide === "b").map((relation) => relation.relationDefinitionId),
         [...new Set(relations.map((relation) => relation.databaseId))],
         afterItemId,
-        BATCH_SIZE,
+        batchSize,
       ],
     );
     const items = rows.map((raw) => RELATED_ITEM_ROW.parse(raw));
@@ -92,13 +97,17 @@ async function announceBatch(pool: Pool, projectItemId: string, afterItemId: str
 }
 
 /** No cursor survives a failure: a retry restarts from the first item, so items may be announced twice. */
-export async function handleDerivedValuesInvalidateTask(pool: Pool, rawPayload: unknown): Promise<void> {
+export async function handleDerivedValuesInvalidateTask(
+  pool: Pool,
+  rawPayload: unknown,
+  batchSize = BATCH_SIZE,
+): Promise<void> {
   const { projectItemId } = payloadSchema.parse(rawPayload);
   let afterItemId: string | null = null;
   for (;;) {
-    const announced: string[] = await announceBatch(pool, projectItemId, afterItemId);
+    const announced: string[] = await announceBatch(pool, projectItemId, afterItemId, batchSize);
     const last = announced.at(-1);
-    if (announced.length < BATCH_SIZE || last === undefined) return;
+    if (announced.length < batchSize || last === undefined) return;
     afterItemId = last;
   }
 }

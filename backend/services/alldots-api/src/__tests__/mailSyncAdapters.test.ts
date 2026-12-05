@@ -748,7 +748,8 @@ describe("mail sync passes through the api composition root", () => {
     setEnv("GMAIL_OAUTH_CLIENT_SECRET", configured.gmail ? GMAIL_CLIENT_SECRET : undefined);
     setEnv("MS_GRAPH_OAUTH_CLIENT_ID", configured.graph ? GRAPH_CLIENT_ID : undefined);
     setEnv("MS_GRAPH_OAUTH_CLIENT_SECRET", configured.graph ? GRAPH_CLIENT_SECRET : undefined);
-    runtime = await createApiQueueRuntime(requireRuntimePool(), await loadFullModuleRegistry());
+    // No crontab: its five-minute mail sweep would add a sync whenever a boundary falls inside a test.
+    runtime = await createApiQueueRuntime(requireRuntimePool(), await loadFullModuleRegistry(), { crontab: "" });
   }
 
   /** Stubs the provider, starts the runtime configured for it, and enqueues one sync of the mailbox. */
@@ -1665,7 +1666,7 @@ describe("IMAP-mode accounts", () => {
   }
 
   async function startRuntime(): Promise<void> {
-    runtime = await createApiQueueRuntime(pool, await loadFullModuleRegistry());
+    runtime = await createApiQueueRuntime(pool, await loadFullModuleRegistry(), { crontab: "" });
   }
 
   async function syncThroughRuntime(mailboxId: string): Promise<void> {
