@@ -50,7 +50,7 @@ data class WorkItem(
 
     /**
      * Whether this task can skip to its series' next day: an open, stored occurrence of a repeating task. The server
-     * skips only the series' current occurrence, and a later one opened from the calendar is not stored yet.
+     * skips only a stored occurrence, and one the calendar projects is not stored until it is changed.
      */
     val canSkipOccurrence: Boolean
         get() = kind == ItemKind.TASK && repeatRule != null && status == TaskStatus.NOT_DONE && !isUnstoredOccurrence

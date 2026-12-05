@@ -94,11 +94,12 @@ export function createTaskRecurrenceClearRouteHandler(pool: Pool) {
 }
 
 /**
- * `POST /api/tasks/:id/recurrence/skip`: moves the series' current occurrence to the rule's next date after it (after
+ * `POST /api/tasks/:id/recurrence/skip`: moves an open occurrence of a series to the rule's next date after it (after
  * the day it was moved to, when later), passing over dates a closed occurrence already holds. No occurrence is
  * stored for the skipped date (unlike `wontDo`, which keeps it and stores the next); the series records it, and the
  * rule dates up to the day the occurrence was moved to, as skipped so the projection leaves them out. Locks the task,
- * then the series row. Only an open current occurrence of an active series is skipped; on its last date the series
+ * then the series row. Only an open stored occurrence of an active series is skipped: its current one, or a later one
+ * stored from the calendar, which stays a later one and does not become current. On its last date the series
  * has nothing to skip to and the skip is refused on `occurrenceDate`, as is a next date another open stored
  * occurrence already holds.
  */
@@ -110,8 +111,8 @@ export function createTaskRecurrenceSkipRouteHandler(pool: Pool) {
       const seriesId = typeof task.properties.seriesId === "string" ? task.properties.seriesId : null;
       const occurrenceDate = task.properties.occurrenceDate;
       const series = seriesId ? await getTaskRecurrenceBySeriesId(client, seriesId, true) : null;
-      if (!seriesId || !series || !series.active || series.itemId !== task.id || !isCalendarDate(occurrenceDate)) {
-        throw new ValidationError("Only the current occurrence of a repeating task can be skipped", { field: "id" });
+      if (!seriesId || !series || !series.active || !isCalendarDate(occurrenceDate)) {
+        throw new ValidationError("Only an occurrence of a repeating task can be skipped", { field: "id" });
       }
       if (task.properties.status !== "notDone") {
         throw new ValidationError("Only an open occurrence can be skipped", { field: "status" });

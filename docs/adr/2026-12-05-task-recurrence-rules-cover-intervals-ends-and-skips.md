@@ -36,7 +36,8 @@ kinds, and their behaviour must not change.
   Monday after when it skips weekends.
 - When a series has ended, `firstOccurrenceAfter` returns null: the completed or won't-do occurrence is the last one,
   the nightly close leaves the last occurrence open, and a reopened last occurrence is not marked missed.
-- `POST /api/tasks/:id/recurrence/skip` moves the open current occurrence to the rule's next date. Unlike `wontDo`,
+- `POST /api/tasks/:id/recurrence/skip` moves an open occurrence to the rule's next date: the current one, or a later
+  one stored from the calendar, which stays a later one. The apps offer it only on a stored occurrence. Unlike `wontDo`,
   no occurrence is stored for the skipped date; the series row records it in `task_recurrence.skipped_dates`, and
   the projection shows no occurrence on a skipped date. The skip is refused on the last date of a series.
 - An occurrence moved later (its `date` after its `occurrenceDate`) takes the place of the rule dates it passed: the

@@ -274,6 +274,16 @@ describe("moved, skipped and closed-ahead occurrences of a task series", () => {
     });
   });
 
+  it("skips a later open occurrence stored in the calendar without making it the current one", async () => {
+    const id = await task({ date: "2026-12-05" });
+    await put(id, { preset: "weekly" });
+    const stored = await materialize(await seriesId(), "2026-12-12", {});
+    const response = await skip(stored.item.id);
+    expect(response.item.properties).toMatchObject({ date: "2026-12-19", occurrenceDate: "2026-12-19" });
+    expect((await series()).item_id).toBe(id);
+    expect(await projected("2026-12-05", "2026-12-26")).toEqual(["2026-12-05*", "2026-12-19*", "2026-12-26"]);
+  });
+
   it("projects a floating series from its current occurrence, with what its count leaves", async () => {
     const id = await task({ date: "2026-12-05" });
     await put(id, { mode: "floating", rule: { unit: "days", n: 3, count: 3 } });

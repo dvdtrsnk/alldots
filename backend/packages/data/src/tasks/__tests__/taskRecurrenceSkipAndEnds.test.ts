@@ -204,7 +204,7 @@ describe("task rules that start on their own days, end, and skip", () => {
     await completeCurrent("2026-12-07");
     const closedError = await failure(skip(id));
     expect(closedError).toBeInstanceOf(ValidationError);
-    expect((closedError as ValidationError).details).toEqual({ field: "id" });
+    expect((closedError as ValidationError).details).toEqual({ field: "status" });
 
     const { item_id } = await series();
     await runInTenant(tenant, () =>

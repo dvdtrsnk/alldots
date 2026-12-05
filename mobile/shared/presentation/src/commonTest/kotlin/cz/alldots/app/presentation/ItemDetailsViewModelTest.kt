@@ -246,7 +246,7 @@ class ItemDetailsViewModelTest : MainDispatcherTest() {
         val rule = RepeatRule(RepeatFrequency.DAILY)
         for ((item, skips) in listOf(
             invoice.copy(repeatRule = rule) to true,
-            // A later occurrence opened from the calendar is not the series' current one yet.
+            // An occurrence the calendar projects is not stored yet.
             invoice.copy(id = "s1@2026-12-17", repeatRule = rule) to false,
             invoice.copy(repeatRule = rule, status = TaskStatus.DONE) to false,
             invoice.copy(repeat = TaskRepeat.NONE, repeatRule = null) to false,
