@@ -135,7 +135,7 @@ private extension CalendarTimedItemView {
             CalendarTaskCheckbox(
                 done: task.isDone,
                 skipped: task.skipped,
-                tint: item.tint,
+                tint: rowHeld(task) ? .white : item.tint,
                 size: 12,
                 enabled: !task.isLocked,
                 label: task.toggleLabel,
@@ -144,23 +144,37 @@ private extension CalendarTimedItemView {
             )
             Text(task.title)
                 .font(.caption2)
-                .foregroundStyle(task.isDone ? secondaryStyle : titleStyle)
+                .foregroundStyle(rowHeld(task) ? AnyShapeStyle(Color.white) : task.isDone ? secondaryStyle : titleStyle)
                 .lineLimit(1)
-            if let note = task.stateNote {
+            if let note = task.stateNote, !rowHeld(task) {
                 Text(note)
                     .font(.caption2)
                     .foregroundStyle(task.isNotDoneHere ? AnyShapeStyle(Color.orange) : secondaryStyle)
                     .lineLimit(1)
             }
         }
-        // A task a drag carries out of the event stays faint here until it lands.
-        .opacity(carriedTaskRow == CalendarRowCarry.key(eventId: item.id, taskId: task.id) ? 0.3 : 1)
-        .animation(.easeOut(duration: 0.15), value: carriedTaskRow)
+        // A task held here stands out in the event's colour, ready to be carried; carried away, it stays faint here
+        // until it lands.
+        .padding(.horizontal, rowHeld(task) ? 4 : 0)
+        .padding(.vertical, rowHeld(task) ? 1 : 0)
+        .background(rowHeld(task) ? item.tint : Color.clear, in: RoundedRectangle(cornerRadius: 4))
+        .shadow(color: .black.opacity(rowHeld(task) ? 0.2 : 0), radius: 4, y: 2)
+        .scaleEffect(rowHeld(task) ? 1.04 : 1, anchor: .leading)
+        .opacity(rowCarried(task) ? 0.3 : 1)
+        .animation(.snappy(duration: 0.2), value: carriedTaskRow)
         .contentShape(Rectangle())
         .onTapGesture { onOpenTask(task.id) }
         .background {
             CalendarTaskRowReporter(taskId: task.id, eventId: item.id, title: task.title, done: task.isDone)
         }
+    }
+
+    func rowHeld(_ task: CalendarEventTask) -> Bool {
+        carriedTaskRow?.key == CalendarRowCarry.key(eventId: item.id, taskId: task.id) && carriedTaskRow?.away == false
+    }
+
+    func rowCarried(_ task: CalendarEventTask) -> Bool {
+        carriedTaskRow?.key == CalendarRowCarry.key(eventId: item.id, taskId: task.id) && carriedTaskRow?.away == true
     }
 
     /// A held block is the colour of its calendar all through, with white words, as in the system Calendar.

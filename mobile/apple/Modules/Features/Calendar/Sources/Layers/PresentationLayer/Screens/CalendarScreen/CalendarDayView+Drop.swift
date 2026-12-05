@@ -103,6 +103,7 @@ extension CalendarDayView {
     func noteLift(of item: CalendarItem, at location: CGPoint?) {
         if let location, let row = taskRow(at: location), row.taskId == item.id {
             rowDrag = row
+            rowCarry.lift(row)
             lifted = nil
             tapsHeldBackUntil = .distantFuture
             return
@@ -314,7 +315,8 @@ extension CalendarDayView {
                     item.kind == .event || item.kind == .task || item.kind == .trace else { return nil }
                 return item
             },
-            frame: { itemFrames[$0] ?? rowFrame(of: $0) },
+            // A task lifted out of its event lifts from its row there, even when the day also shows it on its own.
+            frame: { id in rowDrag?.taskId == id ? rowDrag?.frame : itemFrames[id] ?? rowFrame(of: id) },
             transfer: { CalendarItemTransfer($0, timezone: state.timezone) },
             isOverDay: { location in
                 location.y >= allDayZoneTop && location.y <= frames.viewport.maxY && location.x >= 0

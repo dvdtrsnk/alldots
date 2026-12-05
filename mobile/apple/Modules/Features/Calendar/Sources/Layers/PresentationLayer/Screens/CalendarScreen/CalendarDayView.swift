@@ -111,7 +111,9 @@ struct CalendarDayView: View {
                 },
                 page: { timeline(day: $0) }
             )
-            .environment(\.calendarCarriedTaskRow, rowCarry.rowKey)
+            .environment(\.calendarCarriedTaskRow, rowCarry.row)
+            // A task held in its event lifts with the tap of a held item.
+            .sensoryFeedback(.impact(weight: .medium), trigger: rowCarry.row?.key) { _, new in new != nil }
             .modifier(CalendarVerticalPinch(hourHeight: $hourHeight, pinchY: $pinchY))
             // A night held on a day moves with the finger that holds it. Attached to the pager, a scroll view, rather
             // than to the night inside it, it never takes the touches of the scroll; and as it begins only once the

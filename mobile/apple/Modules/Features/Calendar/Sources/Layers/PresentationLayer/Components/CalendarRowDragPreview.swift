@@ -21,28 +21,48 @@ enum CalendarRowLanding: Equatable {
 final class CalendarRowCarry {
 
     var location: CGPoint?
-    /// The row the task is carried out of, `eventId/taskId`, faint in its event while the task is over the day.
-    var rowKey: String?
+    /// The row a long press lifted, and whether the finger has since carried the task away from it.
+    var row: CalendarCarriedRow?
 
+    /// A long press lifted the task of `row`: the row stands out in its event, showing it can be carried.
+    func lift(_ row: CalendarTaskRowFrame) {
+        location = nil
+        self.row = CalendarCarriedRow(key: Self.key(eventId: row.eventId, taskId: row.taskId), away: false)
+    }
+
+    /// The finger carrying the task of `row` is at `location`; once it leaves the row, the task is on its way.
     func carry(_ row: CalendarTaskRowFrame, at location: CGPoint) {
         self.location = location
         let key = Self.key(eventId: row.eventId, taskId: row.taskId)
-        if rowKey != key { rowKey = key }
+        let away = self.row?.away == true || !row.frame.insetBy(dx: -Self.slack, dy: -Self.slack).contains(location)
+        let carried = CalendarCarriedRow(key: key, away: away)
+        if self.row != carried { self.row = carried }
     }
 
     func stop() {
         location = nil
-        if rowKey != nil { rowKey = nil }
+        if row != nil { row = nil }
     }
 
+    /// How far the finger may stray from the row before the task counts as carried away from it.
+    static let slack: CGFloat = 8
+
     static func key(eventId: String, taskId: String) -> String { "\(eventId)/\(taskId)" }
+}
+
+/// The task row of an event a long press holds, `eventId/taskId`: standing out while the finger is still on it, faint
+/// once the finger has carried the task away.
+struct CalendarCarriedRow: Equatable {
+
+    let key: String
+    let away: Bool
 }
 
 // MARK: - Environment
 extension EnvironmentValues {
 
-    /// The task row a drag carries out of its event, `eventId/taskId`, which the event draws faint meanwhile.
-    @Entry var calendarCarriedTaskRow: String?
+    /// The task row of an event a long press holds, which the event draws standing out or faint.
+    @Entry var calendarCarriedTaskRow: CalendarCarriedRow?
 }
 
 /// The task a drag carries out of its event, drawn where it would land: as a block at the quarter hour it would be
@@ -67,7 +87,9 @@ struct CalendarRowDragPreview: View {
 
     // MARK: - Body
     var body: some View {
-        let place = carry.location.flatMap { location in landing(location).map { (location, $0) } }
+        // Still on its row the task is only held, which the row itself shows.
+        let place = carry.row?.away == true
+            ? carry.location.flatMap { location in landing(location).map { (location, $0) } } : nil
         ZStack(alignment: .topLeading) {
             if let (location, landing) = place {
                 switch landing {
