@@ -3377,6 +3377,21 @@ const ROUTE_CASES: Record<string, RouteCase> = {
     await expectForeign404(b.member, [foreign], ([id]) => DELETE(path(id!)));
     expect(await recurrenceState(a, foreign)).toEqual(before);
   },
+  "task recurrence skip": async () => {
+    // Weekly series anchored on Thursday 22 October 2026; a skip moves the occurrence to 29 October.
+    const [own, foreign] = [await datedTask(b), await datedTask(a)];
+    await sendOk(b.member, PUT(`/api/tasks/${own}/recurrence`, { preset: "weekly" }));
+    await sendOk(a.member, PUT(`/api/tasks/${foreign}/recurrence`, { preset: "weekly" }));
+    const request = (id: string) => POST(`/api/tasks/${id}/recurrence/skip`, {});
+    const skipped = await sendOk(b.member, request(own));
+    expect(JSON.parse(skipped)).toMatchObject({ properties: { date: "2026-10-29", occurrenceDate: "2026-10-29" } });
+    const foreignItem = async () =>
+      readString(await sendOk(a.member, GET(`/api/items/${foreign}`)), "properties", "date");
+    const [beforeDate, beforeState] = [await foreignItem(), await recurrenceState(a, foreign)];
+    await expectForeign404(b.member, [foreign], ([id]) => request(id!));
+    expect(await foreignItem()).toBe(beforeDate);
+    expect(await recurrenceState(a, foreign)).toEqual(beforeState);
+  },
   "task occurrence materialize": async () => {
     // A daily series anchored on the task's date, 22 October 2026.
     const seriesOf = async (tenant: TenantFixture): Promise<string> => {
