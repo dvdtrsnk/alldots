@@ -19,6 +19,8 @@ struct NoteBlockEditor: View {
 
     // MARK: - State
     @State private var text = AttributedString(NoteText.sentinel)
+    /// The text as `read` last took it, so that an edit is read once whichever of its two paths comes first.
+    @State private var lastRead = AttributedString(NoteText.sentinel)
     @State private var selection = AttributedTextSelection()
     /// The runs the text was last laid out from or last sent as.
     @State private var shown: [NoteEditorRun] = []
@@ -31,7 +33,7 @@ struct NoteBlockEditor: View {
 
     // MARK: - Body
     var body: some View {
-        TextEditor(text: $text, selection: $selection)
+        TextEditor(text: edited, selection: $selection)
             .font(NoteBlockStyle.font(block.type))
             .foregroundStyle(NoteBlockStyle.color(block))
             .scrollDisabled(true)
@@ -40,7 +42,7 @@ struct NoteBlockEditor: View {
             .fixedSize(horizontal: false, vertical: true)
             .focused($isFocused)
             .overlay(alignment: .topLeading) { placeholderText }
-            .onChange(of: text) { old, new in read(old: old, new: new) }
+            .onChange(of: text) { old, new in if new != lastRead { read(old: old, new: new) } }
             .onChange(of: selection) { keepAfterSentinel() }
             .onChange(of: isFocused) { _, focused in if !focused { onBlur() } }
             .onChange(of: block.runs) { _, runs in follow(runs) }
@@ -97,7 +99,23 @@ private extension NoteBlockEditor {
         }
     }
 
+    /// The text the editor edits. SwiftUI at times leaves out the `onChange(of: text)` of an edit made while the view
+    /// updates (a write of the note finishing as a key is pressed), and the edit would never be sent: an edit the
+    /// change handler has not read once the update is over is read here.
+    var edited: Binding<AttributedString> {
+        Binding(
+            get: { text },
+            set: { new in
+                text = new
+                DispatchQueue.main.async {
+                    if text != lastRead { read(old: lastRead, new: text) }
+                }
+            }
+        )
+    }
+
     func read(old: AttributedString, new: AttributedString) {
+        lastRead = new
         guard let runs = NoteText.editedRuns(new) else {
             // Only the sentinel gone is Backspace at the start; a selection deleted with it is typing.
             if old.characters.count - new.characters.count == 1 {
