@@ -51,6 +51,8 @@ struct CalendarDayView: View {
     @State var taskRowFrames: [String: CalendarTaskRowFrame] = [:]
     /// The task a drag lifted out of its event, until it is dropped.
     @State var rowDrag: CalendarTaskRowFrame?
+    /// Where the finger carrying that task is, read only by its preview.
+    @State var rowCarry = CalendarRowCarry()
     /// How fast the day scrolls under a sliding finger, in points a second; zero when it does not.
     @State var autoScrollSpeed: CGFloat = 0
     /// Which side edge of the screen a held item is at: -1 the left, 1 the right, 0 neither.
@@ -109,6 +111,7 @@ struct CalendarDayView: View {
                 },
                 page: { timeline(day: $0) }
             )
+            .environment(\.calendarCarriedTaskRow, rowCarry.rowKey)
             .modifier(CalendarVerticalPinch(hourHeight: $hourHeight, pinchY: $pinchY))
             // A night held on a day moves with the finger that holds it. Attached to the pager, a scroll view, rather
             // than to the night inside it, it never takes the touches of the scroll; and as it begins only once the
@@ -121,6 +124,7 @@ struct CalendarDayView: View {
             headerBackdrop
             header
                 .onGeometryChange(for: CGFloat.self, of: { $0.size.height }, action: { headerHeight = $0 })
+            rowDragPreview
             editMenu
         }
         // A new day ticks as moving a selected row to another place does in a note.

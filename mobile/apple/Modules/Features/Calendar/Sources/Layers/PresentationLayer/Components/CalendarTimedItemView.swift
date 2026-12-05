@@ -19,6 +19,8 @@ struct CalendarTimedItemView: View {
     /// The quick second tap on the checkbox of the task on its own block: it will not be done.
     let onSkip: (_ itemId: String, _ inEventId: String?) -> Void
     let onOpenTask: (String) -> Void
+    @Environment(\.calendarCarriedTaskRow)
+    private var carriedTaskRow
 
     // MARK: - Body
     var body: some View {
@@ -151,6 +153,9 @@ private extension CalendarTimedItemView {
                     .lineLimit(1)
             }
         }
+        // A task a drag carries out of the event stays faint here until it lands.
+        .opacity(carriedTaskRow == CalendarRowCarry.key(eventId: item.id, taskId: task.id) ? 0.3 : 1)
+        .animation(.easeOut(duration: 0.15), value: carriedTaskRow)
         .contentShape(Rectangle())
         .onTapGesture { onOpenTask(task.id) }
         .background {
