@@ -1,4 +1,4 @@
-This is the `mobile/android/` platform of the Semprec monorepo (the repository
+This is the `mobile/android/` platform of the Alldots monorepo (the repository
 root, `backend/`, `web/`, `mobile/` and `mobile/apple/` are separate platforms
 with their own review-rules and are reviewed independently). `mobile/android/`
 is the native Android app: Kotlin, Jetpack Compose with Material 3, Koin and
@@ -12,13 +12,13 @@ Android lifecycle. The Apple app in `mobile/apple/` renders the same shared
 ViewModels, so the two apps are expected to behave alike
 (`tasks/parity.md`). The modules:
 
-- `:android:app` (`app/`, package `cz.semprec.app`) — `SemprecApplication`
+- `:android:app` (`app/`, package `cz.alldots.app`) — `AlldotsApplication`
   starts Koin with `appModule` (`single { HomeSDK() }` and one `viewModel { … }`
   per shared screen ViewModel); `MainActivity` shows `AppScene`; `AppScene` and
   `AppSceneState` own the bottom bar (`AppTab`), one `NavHostController` per
   tab (`HomeTabHost`, `SettingsTabHost`) over the type-safe routes of
   `AppRoutes.kt` (`HomeRoute`, `DetailRoute(itemId)`, `SettingsRoute`, which
-  need the kotlinx-serialization plugin the `semprec.android.application`
+  need the kotlinx-serialization plugin the `alldots.android.application`
   convention plugin applies) and the About sheet (`components/AboutSheet.kt`);
   `navigation/SceneNavigation.kt` implements the feature routers. `app/build.gradle.kts` defines the debug and release build
   types (release minified with R8, unsigned in the repository) and runs lint
@@ -92,11 +92,10 @@ of Koin either; the review does (`tasks/architecture.md`). Its
 `android` step builds the debug and release APKs and runs the unit tests and
 lint; detekt with the formatting and Compose rules runs in the `shared` step.
 The instrumented tests run only on a running device the caller passes in
-(`--android-serial`). For changes under `mobile/`, CI reports the non-required `mobile-android`
-(architecture and Android) and `mobile-apple` (shared Kotlin and Apple) jobs.
-Relay also runs `verify-mobile` after `verify-web`. These runs omit device
-steps, which report NOT RUN; simulator and instrumented tests need a local
-run with reserved devices. The tasks here therefore do not re-derive across the tree
+(`--android-serial`). No CI job runs it: the author runs `mobile/scripts/check-changed.mjs` on the Mac mini, which runs
+only what the change touches and all of it when the build changed,
+with reserved devices, before the pull request opens, and the pull request
+states each step. The tasks here therefore do not re-derive across the tree
 what the checks enforce, but a violation the diff itself shows is still
 reported under the task item that covers it, with the check's rule ID.
 

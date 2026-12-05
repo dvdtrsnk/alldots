@@ -1,0 +1,80 @@
+package cz.alldots.app.presentation
+
+import cz.alldots.app.core.LinkedValue
+import cz.alldots.app.core.TaskRepeat
+
+sealed interface ItemDetailsAction {
+    /** Loads the item again behind the failure screen. */
+    data object Retry : ItemDetailsAction
+    data object DismissNotice : ItemDetailsAction
+
+    /** Loads the projects and people a person can pick, once. */
+    data object LoadChoices : ItemDetailsAction
+    data class SetTitle(val title: String) : ItemDetailsAction
+    data object ToggleDone : ItemDetailsAction
+
+    /** The quick second tap on the check mark: the task will not be done. */
+    data object Skip : ItemDetailsAction
+    data class SetDescription(val text: String) : ItemDetailsAction
+    data class SetPlace(val text: String) : ItemDetailsAction
+    data class SetFlagged(val flagged: Boolean) : ItemDetailsAction
+
+    /** A new day; `null` removes the day (and so the times) of a task. An event always has a day. */
+    data class SetDate(val date: String?) : ItemDetailsAction
+
+    /** The start switch of a task: on starts at 9:00, off removes start and end. */
+    data class SetTimed(val timed: Boolean) : ItemDetailsAction
+
+    /** The end switch of a task: on ends half an hour after the start, off removes the end. */
+    data class SetEnded(val ended: Boolean) : ItemDetailsAction
+    data class SetTimeFrom(val time: String) : ItemDetailsAction
+    data class SetTimeTo(val time: String) : ItemDetailsAction
+
+    /** The all-day switch of an event. */
+    data class SetAllDay(val allDay: Boolean) : ItemDetailsAction
+    data class SetRepeat(val repeat: TaskRepeat) : ItemDetailsAction
+
+    /** `null` is no project. */
+    data class SelectProject(val projectId: String?) : ItemDetailsAction
+    data class TogglePerson(val personId: String) : ItemDetailsAction
+    data class RemoveFile(val fileId: String) : ItemDetailsAction
+
+    /** Stops the project or the people following their source. */
+    data class Unlink(val value: LinkedValue) : ItemDetailsAction
+
+    /** Makes the project or the people follow their source again. */
+    data class Relink(val value: LinkedValue) : ItemDetailsAction
+
+    /** Moves the item to the trash. */
+    data object Delete : ItemDetailsAction
+
+    /**
+     * Answers an event's meeting with [reply]: with [onlyOccurrence] this occurrence of a recurring event alone, else
+     * the whole meeting (all its events). An event that is not recurring is always answered whole.
+     */
+    data class AnswerAttendance(val reply: AttendanceReply, val onlyOccurrence: Boolean) : ItemDetailsAction
+
+    /**
+     * Invites [invitees] to an event's meeting: with [onlyOccurrence] this occurrence of a recurring event alone, else
+     * all its events. [mailboxId] is the mailbox an event that invites by mail sends the invitations from.
+     */
+    data class Invite(
+        val invitees: List<Invitee>,
+        val onlyOccurrence: Boolean,
+        val mailboxId: String?,
+    ) : ItemDetailsAction
+
+    /** Removes the attendee with the address [address], with [onlyOccurrence] from this occurrence alone. */
+    data class RemoveAttendee(val address: String, val onlyOccurrence: Boolean) : ItemDetailsAction
+
+    /** Opens the People item [personId] of an attendee. */
+    data class OpenPerson(val personId: String) : ItemDetailsAction
+}
+
+sealed interface ItemDetailsEffect {
+    /** The item is in the trash: the sheet closes. */
+    data object Deleted : ItemDetailsEffect
+
+    /** Shows the People item [personId]. */
+    data class ShowPerson(val personId: String) : ItemDetailsEffect
+}

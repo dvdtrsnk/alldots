@@ -3,17 +3,25 @@ import { promisify } from "node:util";
 import { createHash, randomUUID } from "node:crypto";
 import { link, lstat, mkdir, open, readFile, readdir, rename, rm } from "node:fs/promises";
 import { resolve, dirname, basename } from "node:path";
-import { identifier, parseRecord, readBounded, serializeRecord, specDigest, touchesProtectedPaths, validateSpecification } from "./records.mjs";
+import { identifier, locateIssue, parseRecord, readBounded, serializeRecord, specDigest, validateSpecification } from "./records.mjs";
 
+export const HANDOVER_DIRECTORIES = ["issues/handovers", "issues/archive/handovers"];
+
+/** Ids with a nonempty handover, in the active directory or in the archive. */
 export async function handoverIds(root) {
   const result = new Set();
-  const directory = resolve(root, "issues/handovers");
-  for (const entry of await readdir(directory, { withFileTypes: true })) {
-    if (entry.name === ".gitkeep") continue;
-    if (!entry.isFile() || !entry.name.endsWith(".md")) throw new Error(`Unexpected handover entry: ${entry.name}`);
-    const id = identifier(entry.name.slice(0, -3));
-    if (!(await readBounded(resolve(directory, entry.name))).trim()) throw new Error(`Empty handover ${id}`);
-    result.add(id);
+  for (const relative of HANDOVER_DIRECTORIES) {
+    const directory = resolve(root, relative);
+    let entries;
+    try { entries = await readdir(directory, { withFileTypes: true }); }
+    catch (error) { if (error instanceof Error && "code" in error && error.code === "ENOENT") continue; throw error; }
+    for (const entry of entries) {
+      if (entry.name === ".gitkeep") continue;
+      if (!entry.isFile() || !entry.name.endsWith(".md")) throw new Error(`Unexpected handover entry: ${entry.name}`);
+      const id = identifier(entry.name.slice(0, -3));
+      if (!(await readBounded(resolve(directory, entry.name))).trim()) throw new Error(`Empty handover ${id}`);
+      result.add(id);
+    }
   }
   return result;
 }
@@ -22,8 +30,10 @@ export async function handoverIds(root) {
 export async function mutateIssue(root, id, expectedSha256, change) {
   identifier(id);
   if (!/^[a-f0-9]{64}$/.test(expectedSha256)) throw new Error("Expected file SHA-256 is required");
-  const path = resolve(root, `issues/items/${id}.md`);
-  const lock = resolve(root, `issues/items/.${id}.lock`);
+  const directory = await locateIssue(root, id);
+  if (directory === null) throw new Error(`Issue not found: ${id}`);
+  const path = resolve(root, directory, `${id}.md`);
+  const lock = resolve(root, directory, `.${id}.lock`);
   await mkdir(lock);
   let temporary;
   let primaryError;
@@ -34,7 +44,7 @@ export async function mutateIssue(root, id, expectedSha256, change) {
     const issue = parseRecord(before);
     const changed = await change(issue);
     const content = serializeRecord(changed);
-    temporary = resolve(root, `issues/items/.${id}.${randomUUID()}.tmp`);
+    temporary = resolve(root, directory, `.${id}.${randomUUID()}.tmp`);
     await writeExclusive(temporary, content);
     // Detect editor changes made while the CLI mutation was being prepared.
     if (await readBounded(path) !== before) throw new Error("Issue changed during update");
@@ -101,31 +111,12 @@ export function approveIssue(issue, actor, now = new Date().toISOString()) {
   return issue;
 }
 
-export function queueIssue(issue, now = new Date().toISOString()) {
-  if (issue.metadata.state !== "open" || issue.metadata.kind !== "implementation"
-    || !issue.metadata.labels.includes("spec:approved") || issue.metadata.approval?.specSha256 !== specDigest(issue))
-    throw new Error("Queue requires current approved implementation specification");
-  if (touchesProtectedPaths(issue))
-    throw new Error("Protected-path work is maintainer-implemented and cannot be queued");
-  issue.metadata.labels = [...new Set([...issue.metadata.labels, "agent:ready"])];
-  issue.metadata.updatedAt = now;
-  return issue;
-}
-
-export function blockIssue(issue, now = new Date().toISOString()) {
-  if (issue.metadata.state !== "open") throw new Error("Cannot block a closed issue");
-  issue.metadata.labels = [...new Set([...issue.metadata.labels, "agent:blocked"])];
-  issue.metadata.updatedAt = now;
-  return issue;
-}
-
 export function reopenIssue(issue, now = new Date().toISOString()) {
   if (issue.metadata.state !== "closed") throw new Error("Issue is already open");
   issue.metadata.state = "open";
   issue.metadata.stateReason = null;
   issue.metadata.closedAt = null;
   issue.metadata.resolution = null;
-  issue.metadata.labels = issue.metadata.labels.filter(label => label !== "agent:ready");
   issue.metadata.updatedAt = now;
   return issue;
 }
@@ -144,7 +135,6 @@ export async function completeIssue(root, id, expectedSha256, { handover, commit
       throw new Error("Completion requires the current approved open specification");
     issue.metadata.state = "closed"; issue.metadata.stateReason = "completed";
     issue.metadata.closedAt = at; issue.metadata.updatedAt = at;
-    issue.metadata.labels = issue.metadata.labels.filter(label => !["agent:ready", "agent:blocked", "agent:needs-human-action", "relay:needs-human-action"].includes(label));
     issue.metadata.resolution = { pullRequests, commit, at };
     return issue;
   });

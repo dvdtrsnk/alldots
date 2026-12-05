@@ -2,7 +2,7 @@ import "../../domainWriteHooks.js";
 import type { Pool } from "pg";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { runInTenant } from "@semprec/shared";
+import { runInTenant } from "@alldots/shared";
 import { createChokePoint } from "../../chokePoint/chokePoint.js";
 import * as databasesStore from "../../chokePoint/databasesStore.js";
 import { withTransaction } from "../../db/pool.js";
@@ -18,6 +18,9 @@ import { logger } from "../logger.js";
 import { hideSleepInCalendar } from "./hideSleepInCalendar.js";
 import { createCalendarTimelineRouteHandler } from "../timelineRouteHandler.js";
 
+import { pinServerDay } from "../../testSupport/pinServerDay.js";
+
+pinServerDay("2026-09-01");
 let adminPool: Pool;
 let dataPool: Pool;
 let tenantId: string;
@@ -52,6 +55,9 @@ const fullBodySchema = z
           calendarId: z.string().nullable(),
           status: z.string().nullable(),
           place: z.string().nullable(),
+          alertMinutes: z.number().nullable(),
+          travelMinutes: z.number().nullable(),
+          notifications: z.boolean(),
           project: z.object({ id: z.string(), name: z.string(), color: z.string().nullable() }).strict().nullable(),
           people: z.array(z.object({ id: z.string(), name: z.string() }).strict()),
           transcript: z.object({ id: z.string(), status: z.string().nullable() }).strict().nullable(),
@@ -122,7 +128,7 @@ async function create(moduleId: string, properties: Record<string, unknown>): Pr
 describe("GET /api/calendar/timeline (issue #1717)", () => {
   beforeAll(async () => {
     adminPool = getTestPool();
-    dataPool = await createRuntimeRolePool(adminPool, "semprec_data");
+    dataPool = await createRuntimeRolePool(adminPool, "alldots_data");
   });
 
   beforeEach(async () => {

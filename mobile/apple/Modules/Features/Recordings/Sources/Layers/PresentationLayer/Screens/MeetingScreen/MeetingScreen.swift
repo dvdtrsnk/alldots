@@ -5,7 +5,8 @@ import UniformTypeIdentifiers
 
 /// The page of an event: when and where it is, the tasks it hosts and the ones its transcripts suggest, a way to its
 /// notes, its recordings with the way to record or import one, its people, and its project and company. What the
-/// person records here belongs to the event.
+/// person records here belongs to the event. The app shows it beside the event's Podrobnosti, and the switch between
+/// the two edits the event.
 struct MeetingScreen: View {
 
     // MARK: - Dependencies
@@ -33,13 +34,6 @@ struct MeetingScreen: View {
             .navigationTitle(Text(viewModel.state.title))
             .inlineNavigationTitle()
             .navigationBarBackButtonHidden(recorder.state.busy)
-            .toolbar {
-                ToolbarItem(placement: .primaryAction) {
-                    Button { viewModel.send(.openDetails) } label: { Text("meeting.edit", bundle: .module) }
-                        .disabled(viewModel.state.phase != .content)
-                        .accessibilityIdentifier(RecordingsIdentifiers.edit)
-                }
-            }
             .safeAreaInset(edge: .bottom) {
                 RecorderPanel(
                     recorder: recorder,

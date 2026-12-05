@@ -3,7 +3,7 @@ import pg from "pg";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Pool } from "pg";
 import { z } from "zod";
-import { runInTenant } from "@semprec/shared";
+import { runInTenant } from "@alldots/shared";
 import { createUser } from "../../auth/usersStore.js";
 import { ValidationError } from "../../errors.js";
 import { withTransaction } from "../../db/pool.js";
@@ -318,7 +318,7 @@ async function createRunWithReply(projectItemId: string, toolEvents: EventSpec[]
 beforeAll(async () => {
   admin = getTestPool();
   await resetDatabase(admin);
-  runtime = await createRuntimeRolePool(admin, "semprec_data");
+  runtime = await createRuntimeRolePool(admin, "alldots_data");
   const role = await runtime.query<{ rolsuper: boolean; rolbypassrls: boolean }>(
     "SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user",
   );
@@ -724,13 +724,16 @@ describe("GET /api/agent-runs of a project (issue gh-1909)", () => {
         .map((node) => node["Index Name"])
         .filter((name): name is string => typeof name === "string");
       const nodeTypes = nodes.map((node) => node["Node Type"]);
-      // Nothing groups or ranks the project's history before LIMIT and no table is scanned whole. A Sort over chat
-      // answers is allowed (no index covers their start); a Sort over runs is checked below.
+      // Nothing groups or ranks the project's history before LIMIT and agent_runs is not scanned whole. A Sort over
+      // chat answers is allowed (no index covers their start); a Sort over runs is checked below. The message and
+      // event tables are empty here, so whether the planner scans them whole depends only on their statistics.
       expect(indexNames).toContain("agent_runs_tenant_project_started_idx");
       expect(indexNames).toContain("agent_runs_occurrence_idx");
-      for (const unbounded of ["WindowAgg", "Aggregate", "Unique", "Seq Scan"]) {
+      for (const unbounded of ["WindowAgg", "Aggregate", "Unique"]) {
         expect(nodeTypes).not.toContain(unbounded);
       }
+      const wholeScans = nodes.filter((node) => node["Node Type"] === "Seq Scan").map((node) => node["Relation Name"]);
+      expect(wholeScans).not.toContain("agent_runs");
       const projectScan = ancestorsOf(plan, (node) => node["Index Name"] === "agent_runs_tenant_project_started_idx");
       const nearestLimit = projectScan.map((node) => node["Node Type"]).lastIndexOf("Limit");
       expect(nearestLimit).toBeGreaterThanOrEqual(0);

@@ -1,12 +1,12 @@
 import "../../domainWriteHooks.js";
 import type { Pool } from "pg";
-import { CORE_TASK_NAMES, runOnce } from "@semprec/queue";
+import { CORE_TASK_NAMES, runOnce } from "@alldots/queue";
 import {
   runInTenant,
   type AiGatewayClientPort,
   type AiGatewayCompletionInput,
   AiGatewayFailedError,
-} from "@semprec/shared";
+} from "@alldots/shared";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createChokePoint, type ChokePoint } from "../../chokePoint/chokePoint.js";
 import { createItemWithClient } from "../../chokePoint/itemWrites.js";
@@ -99,6 +99,8 @@ async function newMessage(messageId: string, references: string[] = [], bodyText
   return inTenant(() =>
     withTransaction(runtime, async (client) => {
       const ingested = await ingestEmailMessage(client, {
+        arrival: "live",
+        contentState: "full",
         emailsDatabaseId: databaseId("emails"),
         filesDatabaseId: databaseId("files"),
         folderRelationPropertyId: properties.emailFolder,
@@ -219,7 +221,7 @@ async function runPropagation(): Promise<void> {
 describe("POST /api/mail/threads/:threadId/tasks (issue gh-1900)", () => {
   beforeAll(async () => {
     admin = getTestPool();
-    runtime = await createRuntimeRolePool(admin, "semprec_data");
+    runtime = await createRuntimeRolePool(admin, "alldots_data");
     cp = createChokePoint(runtime);
   });
 
@@ -516,37 +518,37 @@ describe("POST /api/mail/threads/:threadId/tasks (issue gh-1900)", () => {
     const thread = await newThread("<named@example.test>");
     const stub = gatewayAnswering(() => ({ name: "never used" }));
 
-    const answer = await createTask(thread.threadId, { name: "  Pay the invoice ", date: "2026-12-01" }, stub.client);
+    const answer = await createTask(thread.threadId, { name: "  Pay the invoice ", date: "2027-12-01" }, stub.client);
 
     expect(answer).toEqual({
       status: 201,
-      body: { id: expect.any(String), name: "Pay the invoice", date: "2026-12-01" },
+      body: { id: expect.any(String), name: "Pay the invoice", date: "2027-12-01" },
     });
     expect(stub.calls).toEqual([]);
     const [shown] = (await threadDetail(thread)).tasks;
-    expect(shown).toMatchObject({ id: answer.body.id, name: "Pay the invoice", date: "2026-12-01" });
+    expect(shown).toMatchObject({ id: answer.body.id, name: "Pay the invoice", date: "2027-12-01" });
   });
 
   it("asks the AI for the name only and stores the date of the request, or none without one", async () => {
     const thread = await newThread("<aidate@example.test>");
     const stub = gatewayAnswering(() => ({ name: "Send the contract" }));
 
-    const dated = await createTask(thread.threadId, { date: "2026-12-01" }, stub.client);
+    const dated = await createTask(thread.threadId, { date: "2027-12-01" }, stub.client);
 
     expect(dated).toEqual({
       status: 201,
-      body: { id: expect.any(String), name: "Send the contract", date: "2026-12-01" },
+      body: { id: expect.any(String), name: "Send the contract", date: "2027-12-01" },
     });
     expect(stub.calls).toHaveLength(1);
-    expect(stub.calls[0]?.system).not.toContain("2026-12-01");
-    expect(stub.calls[0]?.messages[0]?.content).not.toContain("2026-12-01");
+    expect(stub.calls[0]?.system).not.toContain("2027-12-01");
+    expect(stub.calls[0]?.messages[0]?.content).not.toContain("2027-12-01");
 
     const undated = await createTask(thread.threadId, {}, stub.client);
 
     expect(undated.body).toEqual({ id: expect.any(String), name: "Send the contract", date: null });
     expect(stub.calls).toHaveLength(2);
     const shown = (await threadDetail(thread)).tasks;
-    expect(shown.find((task) => task.id === dated.body.id)).toMatchObject({ date: "2026-12-01" });
+    expect(shown.find((task) => task.id === dated.body.id)).toMatchObject({ date: "2027-12-01" });
     expect(shown.find((task) => task.id === undated.body.id)).toMatchObject({ date: null });
   });
 

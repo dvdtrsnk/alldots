@@ -3,12 +3,13 @@ import DesignSystem
 import SwiftUI
 
 /// The items as a board: one column per status, each with its cards.
-struct CollectionBoardView: View {
+struct CollectionBoardView<Filters: View>: View {
 
     // MARK: - Dependencies
     let sections: [CollectionSection]
     let appearance: CollectionAppearance
     let open: (CollectionRow) -> Void
+    @ViewBuilder let filters: Filters
 
     // MARK: - Body
     var body: some View {
@@ -20,6 +21,9 @@ struct CollectionBoardView: View {
             }
             .padding(Theme.Spacing.medium)
         }
+        // A board scrolls sideways and does not pull to refresh, so its filters stay above it as an inset with no
+        // background of its own.
+        .safeAreaInset(edge: .top, spacing: 0) { filters }
     }
 }
 

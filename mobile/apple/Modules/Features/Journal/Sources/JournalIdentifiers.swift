@@ -3,25 +3,36 @@
 enum JournalIdentifiers {
 
     static let screen = "journal.screen"
-    static let subpageScreen = "journal.subpage.screen"
     static let today = "journal.today"
     /// Followed by the start day of the period, e.g. `journal.axis.day.2026-10-16`.
     static let axisCellPrefix = "journal.axis."
     /// Followed by the ISO week number.
     static let weekTogglePrefix = "journal.week.toggle."
+    /// Followed by the quarter's number, 1 to 4.
+    static let quarterTogglePrefix = "journal.quarter.toggle."
     /// Followed by the event id.
     static let eventPrefix = "journal.event."
-    static let inboxProcess = "journal.inbox.process"
-    static let problem = "journal.problem"
-    static let problemReload = "journal.problem.reload"
-    static let problemDismiss = "journal.problem.dismiss"
-    /// Followed by the block index inside the page that names it, e.g. `journal.block.day.2026-10-16.0`.
-    static let blockPrefix = "journal.block."
-    static let newBlockField = "journal.newBlock.field"
-    static let newBlockAdd = "journal.newBlock.add"
+    static let eventsToggle = "journal.events.toggle"
+    static let inboxToggle = "journal.inbox.toggle"
+    static let notesToggle = "journal.notes.toggle"
+    /// Followed by the attachment id.
+    static let inboxAttachmentPrefix = "journal.inbox.attachment."
+    /// The following are followed by the Inbox item's id.
+    static let inboxItemPrefix = "journal.inbox.item."
+    static let inboxTimePrefix = "journal.inbox.time."
+    static let inboxTypePrefix = "journal.inbox.type."
+    static let inboxTargetPrefix = "journal.inbox.target."
+    static let inboxTimePicker = "journal.inbox.timePicker"
+    static let inboxTimeSave = "journal.inbox.timeSave"
+    static let inboxEditText = "journal.inbox.editText"
+    static let inboxEditSave = "journal.inbox.editSave"
+    static let inboxEditMenu = "journal.inbox.editMenu"
+    static let inboxDeleteMenu = "journal.inbox.deleteMenu"
+    static let inboxDeleteConfirm = "journal.inbox.deleteConfirm"
     static let captureText = "journal.capture.text"
     static let captureSend = "journal.capture.send"
     static let captureType = "journal.capture.type"
     static let captureAttach = "journal.capture.attach"
+    static let captureScan = "journal.capture.scan"
     static let captureRemove = "journal.capture.remove"
 }

@@ -50,14 +50,11 @@ extension SharedTasksScreenModel {
             phase: phase(state),
             tab: TasksTab(state.tab),
             hideDone: state.hideDone,
-            areaId: state.areaId,
             projectId: state.projectId,
             flaggedOnly: state.flaggedOnly,
             groups: state.groups.map(group),
             openCount: Int(state.openCount),
-            areaOptions: state.areaOptions.map(option),
             projectOptions: state.projectOptions.map(option),
-            areaAllCount: Int(state.areaAllCount),
             projectAllCount: Int(state.projectAllCount),
             matchesNothing: state.matchesNothing,
             notice: state.notice.map(FailureKind.init)
@@ -68,13 +65,13 @@ extension SharedTasksScreenModel {
         switch action {
         case .selectTab(let tab): SharedSDK.TasksActionSelectTab(tab: tab.shared)
         case .toggleHideDone: SharedSDK.TasksActionToggleHideDone.shared
-        case .setArea(let id): SharedSDK.TasksActionSetArea(areaId: id)
         case .setProject(let id): SharedSDK.TasksActionSetProject(projectId: id)
         case .setFlaggedOnly(let flagged): SharedSDK.TasksActionSetFlaggedOnly(flaggedOnly: flagged)
         case .clearFilters: SharedSDK.TasksActionClearFilters.shared
         case .retry: SharedSDK.TasksActionRetry.shared
         case .refresh: SharedSDK.TasksActionRefresh.shared
         case .toggleDone(let id): SharedSDK.TasksActionToggleDone(taskId: id)
+        case .skip(let id): SharedSDK.TasksActionSkipTask(taskId: id)
         case .rename(let id, let title): SharedSDK.TasksActionRename(taskId: id, title: title)
         case .add(let title): SharedSDK.TasksActionAdd(title: title)
         case .openDetails(let id): SharedSDK.TasksActionOpenDetails(taskId: id)
@@ -113,17 +110,12 @@ extension SharedTasksScreenModel {
             projectTitle: row.projectTitle,
             repeats: TaskRepeat(row.repeat),
             overdue: row.overdue,
-            missed: row.missed
+            missed: row.missed,
+            skipped: row.skipped
         )
     }
 
     private static func option(_ option: SharedSDK.TaskFilterOption) -> TaskFilterOption {
-        TaskFilterOption(
-            id: option.id,
-            title: option.title,
-            color: option.color,
-            count: Int(option.count),
-            areaId: option.areaId
-        )
+        TaskFilterOption(id: option.id, title: option.title, color: option.color, count: Int(option.count))
     }
 }

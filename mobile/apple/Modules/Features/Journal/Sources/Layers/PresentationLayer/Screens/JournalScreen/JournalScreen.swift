@@ -1,75 +1,252 @@
+import Combine
 import CoreKit
 import DesignSystem
+import NoteEditor
 import SwiftUI
 
-/// The diary: a time axis of years, quarters, months and days, and below it the note of the selected period. A day
-/// also shows its week, events, Inbox and note; a month lists its weeks. Every change to a note goes to the shared
-/// ViewModel, which writes it through the page API.
+/// The diary: a time axis of years, months and days, and below it the note of the selected period. A day also shows
+/// its week, events, Inbox and note; a month lists its weeks; a year shows its note and lists its quarters. Each note
+/// is edited in the light note editor, which writes it itself. The page scrolls over the diary's paper, whose haze
+/// scrolls away with it; the axis stays whole at the top of the screen, on glass that ends in a divider, and the page
+/// shows through it blurred, as under the calendar's day header. Pulled down past its top, the page moves away from
+/// under the axis. While the page scrolls, only the paper and the glass redraw: they read the scroll from
+/// `pageScroll`, which the screen itself never reads. The diary reads its period again each time the app comes
+/// to the front and when the date changes, so a new day selects itself.
 struct JournalScreen: View {
 
     // MARK: - Dependencies
+    @Environment(\.scenePhase)
+    private var scenePhase
     @StateObject private var viewModel: JournalViewModel
     @StateObject private var capture: JournalCaptureViewModel
+    /// Set while a note is edited or its blocks are selected: the diary then shows only the page, and a check ends it.
+    @StateObject private var noteFocus = NoteEditorFocus()
+    /// The focus of the notes on the pages beside the one in view, which nobody edits until they come into view.
+    @StateObject private var asideFocus = NoteEditorFocus()
+    private let notes: JournalNotes
 
     // MARK: - State
-    /// How far the page is scrolled, which folds the rows of the axis away.
-    @State private var scrolled: CGFloat = 0
-    /// The visible height of the page between its margins; the axis does not change it.
-    @State private var viewportHeight: CGFloat = 0
-    /// Weeks whose open state the person flipped from what the screen shows by default.
-    @State private var flippedWeeks: Set<Int> = []
+    /// The weeks and quarters, by their period key, and the day's events and Inbox, by their section key, whose open
+    /// state the person flipped from what the screen shows by default.
+    @State private var flippedSections: Set<String> = []
+    /// Counts the weeks, quarters and sections the person opened or closed, for their haptic.
+    @State private var folds = 0
+    /// How far the page is scrolled, for the paper's haze and the glass that shows it, and how tall the screen is,
+    /// which the haze spans.
+    @State private var pageScroll = PaperScroll()
+    @State private var screenHeight: CGFloat = 0
+    /// The height of the page's scroll view between the axis and the tab bar, which the pager fills at least.
+    @State private var pageViewport: CGFloat = 0
+    /// Where the axis stands, shared by its three rows.
+    @State private var axisMotion = JournalAxisMotion()
+    /// The state the page's cards keep while the axis moves, and whether a turn of the page is under way.
+    @State private var hold = JournalPageHold()
+    /// The turn of the page a period of the selected kind picked on the axis asks for.
+    @State private var turnRequest: JournalPageTurnRequest?
+    /// The way the page moves when the kind of the shown period changes next: set when a period of another kind is
+    /// asked for, before the page shows it.
+    @State private var levelChange = JournalLevelChange.longer
+    /// Counts the changes of the selected period and the presses of Today, for their haptics, as in the calendar: a
+    /// new period ticks, Today taps softly, and the period Today brings does not tick again.
+    @State private var selectionTicks = 0
+    @State private var todayTaps = 0
+    @State private var todayBrings: JournalSelection?
 
     // MARK: - Init
     init(
         viewModel: @autoclosure @escaping () -> JournalViewModel,
-        capture: @autoclosure @escaping () -> JournalCaptureViewModel
+        capture: @autoclosure @escaping () -> JournalCaptureViewModel,
+        notes: JournalNotes
     ) {
         _viewModel = StateObject(wrappedValue: viewModel())
         _capture = StateObject(wrappedValue: capture())
+        self.notes = notes
     }
 
     // MARK: - Body
     var body: some View {
         content
+            .background {
+                PaperBackground(scroll: pageScroll)
+            }
+            .onGeometryChange(
+                for: CGFloat.self,
+                of: { $0.size.height + $0.safeAreaInsets.top + $0.safeAreaInsets.bottom },
+                action: { screenHeight = $0 }
+            )
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(JournalIdentifiers.screen)
             .navigationTitle(Text("journal.title", bundle: .module))
-            .inlineNavigationTitle()
+            // The page draws its own heading; the navigation bar returns only for the check that ends a focused note.
+            .journalNavigationBar(hidden: !noteFocus.isActive)
             .toolbar {
-                ToolbarItem(placement: .primaryAction) {
-                    Button(action: viewModel.goToday) { Text("journal.today", bundle: .module) }
-                        .accessibilityIdentifier(JournalIdentifiers.today)
+                if noteFocus.isActive {
+                    ToolbarItem(placement: .primaryAction) { NoteFocusDoneButton(focus: noteFocus) }
                 }
             }
-            // An overlay, not a safe area inset: the axis folds while the page scrolls, and an inset that changed with
-            // it would move the page and the fold again, without end. The page keeps room for the whole axis instead.
-            .overlay(alignment: .top) {
-                JournalAxisView(
-                    rows: viewModel.state.axis,
-                    selectionStart: viewModel.state.selection.start,
-                    selectionKind: viewModel.state.selection.kind,
-                    scrolled: scrolled,
-                    onSelect: viewModel.select,
-                    onMove: viewModel.showAxis(around:)
-                )
-                .padding(.vertical, Self.axisPadding)
-                .background(.bar)
-            }
+            .animation(.snappy(duration: 0.3), value: noteFocus.isActive)
+            .noteFormatBar(noteFocus)
+            // Today floats at the bottom leading edge, where the calendar has its own, except while today's own day is
+            // selected, where it would lead nowhere.
             .safeAreaInset(edge: .bottom) {
-                if let problem = viewModel.state.editProblem {
-                    JournalProblemBanner(
-                        problem: problem,
-                        onReload: viewModel.retry,
-                        onDismiss: viewModel.dismissProblem
-                    )
+                if case .content = viewModel.state.phase, !noteFocus.isActive, !isTodaySelected {
+                    todayBar.transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .bottomLeading)))
                 }
+            }
+            .animation(.snappy(duration: 0.25), value: isTodaySelected)
+            .sensoryFeedback(.selection, trigger: selectionTicks)
+            .sensoryFeedback(.impact(flexibility: .soft), trigger: todayTaps)
+            // A week, quarter or section opened or closed answers as a toggle of a note does.
+            .foldFeedback(folds)
+            // A turn ends once its period is shown, unless the axis still moves to it (then it ends when the axis
+            // rests): a period picked that the axis already shows moves nothing.
+            .onChange(of: viewModel.state.shown) { _, _ in
+                hold.periodShown(axisMoving: axisMotion.driver != nil)
+            }
+            .onChange(of: viewModel.state.selection) { _, selection in
+                if selection == todayBrings { todayBrings = nil } else { selectionTicks += 1 }
+            }
+            .journalAttachmentPreview(viewModel.state.attachment, close: viewModel.closeAttachment)
+            .alert(
+                Text("journal.capture.failed", bundle: .module),
+                isPresented: captureFailureShown,
+                presenting: capture.state.failure
+            ) { _ in
+                Button(role: .cancel, action: capture.dismissFailure) {
+                    Text("journal.problem.dismiss", bundle: .module)
+                }
+            } message: { failure in
+                Text(FailureKind.message(for: failure.kind))
+            }
+            .alert(
+                Text("journal.inbox.changeFailed", bundle: .module),
+                isPresented: changeFailureShown,
+                presenting: capture.state.changeFailure
+            ) { _ in
+                Button(role: .cancel, action: capture.dismissFailure) {
+                    Text("journal.problem.dismiss", bundle: .module)
+                }
+            } message: { failure in
+                Text(FailureKind.message(for: failure.kind))
             }
             .task { await viewModel.observe() }
+            // The Inbox of every day writes through the capture model: a capture, or a change of an item.
+            .task { await capture.observe() }
+            .onChange(of: capture.changed) { _, _ in viewModel.retry() }
+            // Back at the front, perhaps on a later day: the period is read again, and the server's answer names
+            // today, which the diary then selects if it is a new day.
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active { viewModel.retry() }
+            }
+            .onReceive(Self.dayChanges) { _ in
+                viewModel.retry()
+            }
     }
 }
 
 // MARK: - Subviews
 private extension JournalScreen {
+
+    /// Whether a capture failed, until the person dismisses it.
+    var captureFailureShown: Binding<Bool> {
+        Binding(get: { capture.state.failure != nil }, set: { if !$0 { capture.dismissFailure() } })
+    }
+
+    /// Whether a change of an Inbox item already captured failed, until the person dismisses it.
+    var changeFailureShown: Binding<Bool> {
+        Binding(get: { capture.state.changeFailure != nil }, set: { if !$0 { capture.dismissFailure() } })
+    }
+
+    /// Whether today's own day is selected, where Today is not shown.
+    var isTodaySelected: Bool {
+        viewModel.state.selection == JournalSelection(kind: .day, start: viewModel.state.today)
+    }
+
+    /// Today, as the calendar's, at the bottom leading edge: it selects today, and the axis scrolls there.
+    var todayBar: some View {
+        JournalTodayBar {
+            todayTaps += 1
+            let state = viewModel.state
+            let today = JournalSelection(kind: .day, start: state.today)
+            todayBrings = today
+            changeLevel(to: .day)
+            // From another day the page turns to today from its side, as a swipe or a day picked on the axis turns
+            // it; from a week, a month or a year it comes up from below.
+            if let request = JournalPageTurnRequest(
+                to: today,
+                from: state.selection,
+                after: turnRequest,
+                leaving: pageState
+            ) {
+                hold.turnStarted()
+                turnRequest = request
+            }
+            viewModel.goToday()
+        }
+    }
+
+    /// Selects the period `steps` away from the selected one, as a swipe of the page turns to it. The page that comes
+    /// shows the new period as soon as it comes, the axis moving or not.
+    func turn(_ steps: Int) -> JournalSelection? {
+        guard let target = viewModel.turn(by: steps) else { return nil }
+        hold.turnStarted()
+        return target
+    }
+
+    /// A period picked on the axis. One of the selected kind turns the page to its side, as a swipe does; one of
+    /// another kind moves the page up or down.
+    func pick(_ cell: JournalAxisCell) {
+        changeLevel(to: cell.kind)
+        if let request = JournalPageTurnRequest(
+            picking: cell,
+            from: viewModel.state.selection,
+            after: turnRequest,
+            leaving: pageState
+        ) {
+            hold.turnStarted()
+            turnRequest = request
+        }
+        viewModel.select(cell)
+    }
+
+    /// Readies the move of the page to a period of kind `kind`, when that is another kind than the page shows. The
+    /// pager that comes is a new one, so it must not take up a turn the one before asked for.
+    func changeLevel(to kind: JournalPeriodKind) {
+        guard let change = JournalLevelChange(from: pageKind, to: kind) else { return }
+        levelChange = change
+        turnRequest = nil
+    }
+
+    /// The kind of the period the page shows.
+    var pageKind: JournalPeriodKind { (pageState.shown ?? pageState.selection).kind }
+
+    /// The axis started or stopped moving: the page's cards wait for it to rest, unless the page turns.
+    func axisMoved(_ moving: Bool) {
+        hold.axisMoved(moving, showing: viewModel.state)
+    }
+
+    /// The axis, which stays at the top while the page scrolls.
+    var header: some View {
+        // The years sit right under the status bar, centred where the calendar's toolbar buttons are, on one sheet
+        // of glass under the whole axis that goes on up under the status bar, as the calendar's header has.
+        axis
+            .padding(.top, Self.axisTop)
+            .background {
+                JournalHeaderMaterial(paper: pageScroll, pageHeight: screenHeight).ignoresSafeArea(edges: .top)
+            }
+    }
+
+    var axis: some View {
+        JournalAxisView(
+            rows: viewModel.state.axis,
+            selectionStart: viewModel.state.selection.start,
+            selectionKind: viewModel.state.selection.kind,
+            onSelect: pick,
+            onMove: viewModel.showAxis(around:),
+            onMoving: axisMoved,
+            motion: $axisMotion
+        )
+    }
 
     @ViewBuilder var content: some View {
         switch viewModel.state.phase {
@@ -79,296 +256,75 @@ private extension JournalScreen {
             StatusView(.failure(message: Text(FailureKind.message(for: failure)), retry: viewModel.retry))
         case .content:
             ScrollView {
-                VStack(alignment: .leading, spacing: Theme.Spacing.large) {
-                    header
-                    switch viewModel.state.selection.kind {
-                    case .day: dayContent
-                    case .month: monthContent
-                    case .quarter, .year, .week: periodNote
-                    }
+                // A period of another kind comes on a pager of its own, which moves in from below or above as the
+                // page before moves out.
+                ZStack(alignment: .top) {
+                    JournalPager(
+                        current: pageState,
+                        isEnabled: !noteFocus.isActive,
+                        request: turnRequest,
+                        onTurn: turn,
+                        minHeight: max(0, pageViewport - pageTop - Theme.Spacing.large),
+                        page: { state, inView in page(state, inView: inView) }
+                    )
+                    .id(pageKind)
+                    .transition(levelChange.transition(distance: max(screenHeight, 1)))
                 }
-                .padding(Theme.Spacing.medium)
-                // Taller than the visible page by the rows that fold, so even a short page scrolls far enough to fold
-                // the axis away.
-                .frame(minHeight: viewportHeight + JournalAxisView.foldingHeight(
-                    of: viewModel.state.axis,
-                    selected: viewModel.state.selection.kind
-                ), alignment: .top)
-            }
-            .background(Theme.Colors.groupedBackground)
-            .contentMargins(.bottom, bottomRoom, for: .scrollContent)
-            .contentMargins(
-                .top,
-                JournalAxisView.height(of: viewModel.state.axis) + Self.axisPadding * 2,
-                for: .scrollContent
-            )
-            .onScrollGeometryChange(
-                for: CGFloat.self,
-                of: { min(max($0.contentOffset.y + $0.contentInsets.top, 0), Self.foldDistance) },
-                action: { _, offset in scrolled = offset }
-            )
-            .onScrollGeometryChange(
-                for: CGFloat.self,
-                of: { $0.containerSize.height },
-                action: { _, height in viewportHeight = height }
-            )
-        }
-    }
-
-    var header: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title).font(.largeTitle.bold())
-            Text(subtitle).foregroundStyle(Theme.Colors.secondaryText)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    // MARK: Day
-    @ViewBuilder var dayContent: some View {
-        if let week = viewModel.state.weeks.first {
-            weekCard(week, openByDefault: false)
-        }
-        eventsSection
-        inboxSection
-        if let page = viewModel.state.page {
-            section(Text("journal.notes", bundle: .module)) {
-                editor(page, placeholder: "journal.placeholder.day")
-            }
-        }
-    }
-
-    var eventsSection: some View {
-        let events = viewModel.state.events
-        let birthdays = viewModel.state.birthdays
-        return section(
-            Text("journal.events", bundle: .module),
-            count: events.count
-        ) {
-            if events.isEmpty && birthdays.isEmpty {
-                Text("journal.events.none", bundle: .module).foregroundStyle(Theme.Colors.secondaryText)
-            } else {
-                card {
-                    ForEach(birthdays) { birthday in
-                        JournalBirthdayRow(birthday: birthday)
-                        if birthday.id != birthdays.last?.id || !events.isEmpty { Divider() }
-                    }
-                    ForEach(events) { event in
-                        JournalEventRow(event: event) { viewModel.openEvent(event) }
-                        if event.id != events.last?.id { Divider() }
-                    }
+                .animation(JournalLevelChange.animation, value: pageKind)
+                // As tall as the scroll view shows between the axis and the tab bar, measured without taking room.
+                .background {
+                    Color.clear
+                        .containerRelativeFrame(.vertical)
+                        .onGeometryChange(for: CGFloat.self, of: { $0.size.height }, action: { pageViewport = $0 })
                 }
+                .padding(.top, pageTop)
+                .padding(.bottom, Theme.Spacing.large)
+            }
+            // As in Notes, the page pulled down takes the keyboard with it, which ends writing in the note.
+            .scrollDismissesKeyboard(.interactively)
+            .paperScroll(pageScroll)
+
+            // The axis stays at the top and the page scrolls under it. While a note is focused only the page stays;
+            // it stays the same view, so the note being edited is never made again under the person's cursor.
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if !noteFocus.isActive { header }
             }
         }
     }
 
-    @ViewBuilder var inboxSection: some View {
-        let items = viewModel.state.inbox
-        // Today always has the Inbox, because that is where something new is written down.
-        let isToday = viewModel.state.selection.start == viewModel.state.today
-        if !items.isEmpty || isToday {
-            section(Text("journal.inbox", bundle: .module), count: items.count, trailing: {
-                Button(action: viewModel.openInbox) { Text("journal.inbox.process", bundle: .module) }
-                    .accessibilityIdentifier(JournalIdentifiers.inboxProcess)
-            }, content: {
-                card {
-                    ForEach(items) { item in
-                        JournalInboxRow(item: item)
-                        if item.id != items.last?.id || isToday { Divider() }
-                    }
-                    if isToday {
-                        JournalCaptureRow(viewModel: capture, day: viewModel.state.today)
-                    }
-                }
-            })
-            .onChange(of: capture.captured) { _, _ in viewModel.retry() }
-        }
-    }
-
-    // MARK: Month
-    var monthContent: some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.small) {
-            ForEach(viewModel.state.weeks) { week in
-                weekCard(week, openByDefault: week.contains(day: viewModel.state.today))
-            }
-        }
-    }
-
-    // MARK: Quarter and year
-    @ViewBuilder var periodNote: some View {
-        if let page = viewModel.state.page {
-            card { editor(page, placeholder: placeholderKey) }
-        }
-    }
-
-    // MARK: Pieces
-    func weekCard(_ week: JournalWeek, openByDefault: Bool) -> some View {
-        let isOpen = flippedWeeks.contains(week.number) != openByDefault
-        return VStack(alignment: .leading, spacing: Theme.Spacing.small) {
-            Button { toggle(week) } label: {
-                HStack(spacing: Theme.Spacing.small) {
-                    Image(systemName: "chevron.right").rotationEffect(.degrees(isOpen ? 90 : 0)).font(.footnote)
-                    Text(weekTitle(week)).fontWeight(.semibold)
-                    Text(JournalDates.weekRange(first: week.firstDay, last: week.lastDay))
-                        .foregroundStyle(Theme.Colors.secondaryText)
-                    Spacer(minLength: 0)
-                }
-                .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .accessibilityValue(Text(isOpen ? "journal.week.expanded" : "journal.week.collapsed", bundle: .module))
-            .accessibilityIdentifier(JournalIdentifiers.weekTogglePrefix + String(week.number))
-            if isOpen {
-                editor(week.page, placeholder: "journal.placeholder.week")
-            }
-        }
-        .padding(Theme.Spacing.medium)
-        .background(Theme.Colors.card, in: .rect(cornerRadius: 16))
-    }
-
-    func toggle(_ week: JournalWeek) {
-        if flippedWeeks.contains(week.number) {
-            flippedWeeks.remove(week.number)
-        } else {
-            flippedWeeks.insert(week.number)
-        }
-    }
-
-    func weekTitle(_ week: JournalWeek) -> String {
-        String(format: String(localized: "journal.week", bundle: .module), week.number)
-    }
-
-    func editor(_ page: JournalPage, placeholder: String) -> some View {
-        JournalPageEditor(
-            identifierPrefix: page.ref.period,
-            blocks: page.blocks,
-            placeholder: String(localized: String.LocalizationValue(placeholder), bundle: .module),
-            saving: viewModel.state.saving,
-            hasProblem: viewModel.state.editProblem != nil,
-            onSetText: { viewModel.setText(page: page.ref, index: $0, text: $1) },
-            onToggle: { viewModel.toggleDone(page: page.ref, index: $0) },
-            onAdd: { viewModel.addBlock(page: page.ref, kind: $0, text: $1) },
-            onOpenPage: { viewModel.openPage(pageId: $0, title: $1) }
+    /// The cards of a period, from `state`; only the page in view tells the screen when its note is edited.
+    func page(_ state: JournalState, inView: Bool) -> some View {
+        JournalPageView(
+            state: state,
+            notes: notes,
+            focus: inView ? noteFocus : asideFocus,
+            capture: capture,
+            flippedSections: $flippedSections,
+            onFold: { folds += 1 },
+            onOpenEvent: viewModel.openEvent,
+            openingAttachment: viewModel.state.attachment?.openingId,
+            onOpenAttachment: viewModel.openAttachment,
+            onOpenTarget: viewModel.openTarget(of:),
+            onCaptured: viewModel.retry
         )
     }
 
-    func section<Content: View>(
-        _ title: Text,
-        count: Int? = nil,
-        @ViewBuilder content: () -> Content
-    ) -> some View {
-        section(title, count: count, trailing: { EmptyView() }, content: content)
-    }
+    /// The room above the page, under the axis or, while a note is focused, under the bar.
+    var pageTop: CGFloat { noteFocus.isActive ? Theme.Spacing.small : Theme.Spacing.medium }
 
-    func section<Trailing: View, Content: View>(
-        _ title: Text,
-        count: Int? = nil,
-        @ViewBuilder trailing: () -> Trailing,
-        @ViewBuilder content: () -> Content
-    ) -> some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.small) {
-            HStack {
-                title.font(.title3.weight(.semibold))
-                if let count { Text(String(count)).foregroundStyle(Theme.Colors.secondaryText) }
-                Spacer(minLength: 0)
-                trailing()
-            }
-            content()
-        }
-    }
+    /// What the page's cards show: the diary's state, or while the axis moves the state it had when it started to.
+    var pageState: JournalState { hold.held ?? viewModel.state }
 
-    func card<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.small) { content() }
-            .padding(Theme.Spacing.medium)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.Colors.card, in: .rect(cornerRadius: 16))
-    }
-
-    /// Room under the page, as in the design, so that even a short page scrolls far enough to fold the axis away.
-    var bottomRoom: CGFloat {
-        viewModel.state.selection.kind == .day ? 140 : 520
-    }
-
-    /// The space above and below the rows of the axis.
-    static var axisPadding: CGFloat { 4 }
-
-    /// Scrolling beyond this no longer changes the axis, so the page stops updating it there.
-    static var foldDistance: CGFloat { 200 }
+    /// The room between the status bar and the axis, which centres the years where the calendar's toolbar buttons
+    /// are.
+    static var axisTop: CGFloat { 3 }
 }
 
-// MARK: - Titles
+// MARK: - Day changes
 private extension JournalScreen {
 
-    var selection: JournalSelection { viewModel.state.selection }
-
-    var title: String {
-        switch selection.kind {
-        case .day, .week: JournalDates.dayTitle(selection.start)
-        case .month: JournalDates.monthTitle(selection.start)
-        case .quarter: JournalDates.quarterTitle(start: selection.start)
-        case .year: String(JournalDates.year(selection.start))
-        }
-    }
-
-    var subtitle: String {
-        switch selection.kind {
-        case .day, .week:
-            let year = JournalDates.year(selection.start)
-            let key = selection.start == viewModel.state.today ? "journal.subtitle.dayToday" : "journal.subtitle.day"
-            return String(format: String(localized: String.LocalizationValue(key), bundle: .module), year)
-        case .month: return String(localized: "journal.subtitle.month", bundle: .module)
-        case .quarter: return JournalDates.quarterSpan(start: selection.start)
-        case .year: return String(localized: "journal.subtitle.year", bundle: .module)
-        }
-    }
-
-    var placeholderKey: String {
-        selection.kind == .quarter ? "journal.placeholder.quarter" : "journal.placeholder.year"
-    }
-}
-
-private extension JournalWeek {
-
-    /// Whether `day` (`YYYY-MM-DD`) is one of the week's days; days in this form order as text.
-    func contains(day: String) -> Bool {
-        firstDay <= day && day <= lastDay
-    }
-}
-
-// MARK: - Preview
-#Preview("Day") {
-    NavigationStack {
-        JournalScreen(viewModel: JournalViewModel(
-            model: ScriptedJournalScreenModel(state: .previewDay),
-            router: PreviewJournalRouter()
-        ), capture: .preview)
-    }
-}
-
-#Preview("Loading") {
-    NavigationStack {
-        JournalScreen(viewModel: JournalViewModel(
-            model: ScriptedJournalScreenModel(state: JournalState(
-                phase: .loading, selection: .previewDay, today: "2026-10-16", axis: .previewAxis
-            )),
-            router: PreviewJournalRouter()
-        ), capture: .preview)
-    }
-}
-
-#Preview("Unavailable") {
-    NavigationStack {
-        JournalScreen(viewModel: JournalViewModel(
-            model: ScriptedJournalScreenModel(state: JournalState(
-                phase: .failure(.unavailable), selection: .previewDay, today: "2026-10-16", axis: .previewAxis
-            )),
-            router: PreviewJournalRouter()
-        ), capture: .preview)
-    }
-}
-
-private extension JournalCaptureViewModel {
-
-    static var preview: JournalCaptureViewModel {
-        JournalCaptureViewModel(model: ScriptedInboxCaptureScreenModel(state: InboxCaptureState()))
+    /// The system's notice that the date changed (midnight passed or the clock was set), on the main thread.
+    static var dayChanges: some Publisher<Notification, Never> {
+        NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)
     }
 }

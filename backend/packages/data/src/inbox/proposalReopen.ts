@@ -37,6 +37,27 @@ async function holdsLiveSourceDeletion(client: PoolClient, proposal: ItemRow): P
   return source === undefined || source.deletedAt !== null;
 }
 
+export interface ConfirmationReversal {
+  keptItems: KeptItem[];
+  /** The card's system-owned values that change with the reversal, for the caller's status write. */
+  cardPatch: Record<string, unknown>;
+}
+
+/**
+ * Reverses the writes of a `confirmed` card the caller has locked (`undoConfirmedProposalWithClient`) and adopts the
+ * options its confirmation created. The caller writes the card's new status together with `cardPatch`.
+ */
+export async function reverseConfirmationWithClient(
+  client: PoolClient,
+  proposal: ItemRow,
+  actingUserId: string | undefined,
+): Promise<ConfirmationReversal> {
+  const keptItems = await undoConfirmedProposalWithClient(client, proposal, actingUserId);
+  // The undo leaves the options the confirmation created: the card uses them by key from now on.
+  const adopted = await adoptCreatedNewOptions(client, proposal.properties);
+  return { keptItems, cardPatch: { resultItemId: null, resultLabel: null, results: null, ...adopted } };
+}
+
 /**
  * `POST /api/proposals/:id/reopen`: returns a decided card to the stack under its row lock. `proposed` is returned
  * unchanged. `rejected` keeps its values and is not recomputed: it becomes `proposed` when its stored `proposal`
@@ -64,25 +85,17 @@ export async function reopenProposalWithClient(
   let keptItems: KeptItem[] = [];
   let updated: ItemRow;
   if (status === "confirmed") {
-    keptItems = await undoConfirmedProposalWithClient(client, proposal, actingUserId);
-    // The undo leaves the options the confirmation created: the card uses them by key from now on.
-    const adopted = await adoptCreatedNewOptions(client, proposal.properties);
+    const reversal = await reverseConfirmationWithClient(client, proposal, actingUserId);
+    keptItems = reversal.keptItems;
     updated = await updateItemWithClient(
       client,
       {
         databaseId: config.processingProposalsDatabaseId,
         itemId: proposal.id,
-        propertiesPatch: {
-          status: "proposed",
-          resultItemId: null,
-          resultLabel: null,
-          results: null,
-          history,
-          ...adopted,
-        },
+        propertiesPatch: { status: "proposed", history, ...reversal.cardPatch },
       },
       {
-        allowedSystemKeys: ["status", "resultItemId", "resultLabel", "results", "history", ...Object.keys(adopted)],
+        allowedSystemKeys: ["status", "history", ...Object.keys(reversal.cardPatch)],
         writer: { writerKind: "user" },
         actingUserId,
       },

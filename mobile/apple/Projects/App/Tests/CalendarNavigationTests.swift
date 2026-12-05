@@ -1,6 +1,6 @@
 import XCTest
 
-@testable import Semprec
+@testable import Alldots
 
 /// The Calendar router presents its sheets, and the sleep sheets, over the Calendar tab's stack.
 final class CalendarNavigationTests: XCTestCase {
@@ -51,6 +51,8 @@ final class CalendarNavigationTests: XCTestCase {
             calendar.sheets,
             [.details(ItemDetailsTarget(kind: .event, id: "e1")), .details(ItemDetailsTarget(kind: .task, id: "t1"))]
         )
+        guard case .details(let event) = calendar.sheets.first else { return XCTFail("No sheet") }
+        XCTAssertEqual(event.opening, .details, "The Calendar opens an event on its Podrobnosti")
         XCTAssertTrue(calendar.pushed.isEmpty)
     }
 

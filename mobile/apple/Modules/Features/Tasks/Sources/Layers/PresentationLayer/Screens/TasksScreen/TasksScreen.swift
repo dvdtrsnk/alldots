@@ -2,7 +2,7 @@ import CoreKit
 import DesignSystem
 import SwiftUI
 
-/// The Tasks screen: three lists (today, planned, all), a filter by area, project and flag, grouped rows that tick
+/// The Tasks screen: three lists (today, planned, all), a filter by project and flag, grouped rows that tick
 /// off, rename in place and open Podrobnosti, and a row to add a task. It is the one screen for every start: the
 /// model it is made over carries the tab and the filter.
 struct TasksScreen: View {
@@ -34,7 +34,7 @@ struct TasksScreen: View {
             .navigationTitle(Text("tasks.title", bundle: .module))
             .inlineNavigationTitle()
             .toolbar {
-                ToolbarItem(placement: .primaryAction) { hideDoneButton }
+                PlainToolbarItem(placement: .primaryAction) { hideDoneButton }
             }
             .sheet(isPresented: $filterOpen) {
                 TasksFilterSheet(state: viewModel.state, send: viewModel.send)
@@ -105,7 +105,13 @@ private extension TasksScreen {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: Theme.Spacing.small) {
                 ForEach(chips) { chip in
-                    FilterChip(title: chip.title, color: chip.color, clearLabel: chip.title, clear: chip.clear)
+                    FilterChip(title: chip.title, color: Color(hex: chip.color) ?? Theme.Colors.accent) {
+                        Button(action: chip.clear) {
+                            Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.Colors.secondaryText)
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel(removeLabel(chip.title))
+                    }
                 }
                 Button { filterOpen = true } label: {
                     Label {
@@ -136,9 +142,10 @@ private extension TasksScreen {
                 draft: $editDraft,
                 focus: $focus,
                 toggle: { viewModel.send(.toggleDone(taskId: row.id)) },
+                skip: { viewModel.send(.skip(taskId: row.id)) },
                 beginEdit: { beginEditing(row) },
                 commit: { commitEditing(row) },
-                openDetails: { viewModel.send(.openDetails(taskId: row.id)) }
+                openDetails: { openDetails(row) }
             )
         }
         if group.rows.isEmpty { allDone }
@@ -231,14 +238,6 @@ private extension TasksScreen {
     var chips: [Chip] {
         let state = viewModel.state
         var chips: [Chip] = []
-        if let areaId = state.areaId {
-            let option = state.areaOptions.first { $0.id == areaId }
-            chips.append(
-                Chip(id: "area", title: chipTitle("tasks.chip.area", option?.title ?? areaId), color: option?.color) {
-                    viewModel.send(.setArea(nil))
-                }
-            )
-        }
         if let projectId = state.projectId {
             let option = state.projectOptions.first { $0.id == projectId }
             chips.append(
@@ -261,6 +260,10 @@ private extension TasksScreen {
         return chips
     }
 
+    func removeLabel(_ title: String) -> String {
+        String(format: String(localized: "tasks.chip.remove", bundle: .module), locale: .current, title)
+    }
+
     func chipTitle(_ key: String.LocalizationValue, _ name: String) -> String {
         String(format: String(localized: key, bundle: .module), locale: .current, name)
     }
@@ -269,6 +272,13 @@ private extension TasksScreen {
         editingId = row.id
         editDraft = row.title
         focus = .row(row.id)
+    }
+
+    /// The row's editing ends before the details open, so the list is not left with a field waiting for focus.
+    func openDetails(_ row: TaskRow) {
+        commitEditing(row)
+        focus = nil
+        viewModel.send(.openDetails(taskId: row.id))
     }
 
     func commitEditing(_ row: TaskRow) {

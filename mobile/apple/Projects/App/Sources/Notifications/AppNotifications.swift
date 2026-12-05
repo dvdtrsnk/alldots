@@ -1,0 +1,320 @@
+import Combine
+import CoreKit
+import Foundation
+import UserNotifications
+
+/// The notification centre of the process: the permission, this device's push registration, the reminders it schedules
+/// itself, the number on its icon, the system alarms of the sleep plan and the notification the person tapped, which
+/// the first signed-in scene opens. What each step reads, which reminders and alarms there are and where a tap leads is
+/// decided by the shared `DeviceNotificationService` and `SleepAlarmService`, which plan from the data the device keeps
+/// offline; this class only carries it to the system.
+///
+/// `reconcile()` brings all of it in step at once. It runs when a signed-in scene shows or becomes active, a short
+/// while after the kept data may have changed, when the device's clock or time zone changes, when a silent push asks,
+/// from the background refresh task and from the Shortcuts actions. Runs never overlap: a request while one runs makes
+/// it run once more.
+@MainActor
+final class AppNotifications {
+
+    // MARK: - Shared
+    /// The one instance of the process: the app delegate hands it what the system delivers, and every scene's
+    /// composition reaches it.
+    static let shared = AppNotifications(shared: SharedDeviceNotifications())
+
+    /// The prefix of the identifiers of the reminders this class schedules, so a new plan replaces only them.
+    static let reminderPrefix = "reminder."
+
+    // MARK: - Dependencies
+    private let service: any DeviceNotificationService
+    private let alarms: any SleepAlarmService
+    private let center: any LocalNotificationCenter
+    /// The wake missions and the sleep alarm sync of the device, which this owner gives to every scene.
+    let deviceServices: DeviceServices
+    private let environment: PushEnvironment
+    private let now: @MainActor () -> Date
+    /// How long a change of the kept data waits for the next before the reminders follow, so a burst of writes or
+    /// frames plans once.
+    private let changeDelay: Duration
+    /// Keeps the process running until a reconcile started from the background ends (`BackgroundActivity`).
+    private let keepRunning: @MainActor (Task<Bool, Never>) -> Void
+    /// Asks APNs for this device's token, which arrives through `didRegister(deviceToken:)`. Nil where the app
+    /// registers for no remote notifications (macOS).
+    var registerForRemoteNotifications: (@MainActor () -> Void)?
+    /// The system's notification center holds its delegate weakly.
+    private var centerDelegate: NotificationCenterDelegate?
+    #if os(iOS)
+    /// The background task that reconciles while the app is not running.
+    private(set) lazy var refreshTask = NotificationRefreshTask(
+        scheduler: NotificationRefreshTask.systemScheduler,
+        reconcile: { [weak self] in self?.reconcile() }
+    )
+    #endif
+
+    // MARK: - State
+    /// Where the last tapped notification leads, until a scene takes it.
+    private(set) var pendingTarget: NotificationTarget?
+    /// Sends when a tapped notification's target waits, and once to each new subscriber, which then takes it.
+    let targetArrivals = CurrentValueSubject<Void, Never>(())
+    /// The run of `reconcile()` in progress.
+    private var running: Task<Bool, Never>?
+    /// Whether `reconcile()` was asked for while `running` ran, so it runs once more.
+    private var runsAgain = false
+    /// Whether this process asked APNs for the device's token since someone signed in.
+    private var askedForToken = false
+    /// What listens for changes of the kept data and of the device's clock, once `watchForChanges()` started it.
+    private var watchers: [Task<Void, Never>] = []
+    private var clockChanges: AnyCancellable?
+    /// The wait after the last change of the kept data.
+    private var pendingChange: Task<Void, Never>?
+
+    // MARK: - Init
+    init(
+        service: any DeviceNotificationService,
+        alarms: any SleepAlarmService,
+        center: any LocalNotificationCenter,
+        environment: PushEnvironment,
+        deviceServices: DeviceServices,
+        changeDelay: Duration = .seconds(2),
+        keepRunning: @escaping @MainActor (Task<Bool, Never>) -> Void = {
+            BackgroundActivity.keepRunning(until: $0, reason: "Reconcile notifications")
+        },
+        now: @escaping @MainActor () -> Date = { Date() }
+    ) {
+        self.deviceServices = deviceServices
+        self.service = service
+        self.alarms = alarms
+        self.center = center
+        self.environment = environment
+        self.changeDelay = changeDelay
+        self.keepRunning = keepRunning
+        self.now = now
+    }
+
+    isolated deinit {
+        watchers.forEach { $0.cancel() }
+        pendingChange?.cancel()
+    }
+
+    // MARK: - Methods
+    /// Makes this instance the receiver of the notifications the person taps and starts following the changes that
+    /// move the reminders.
+    func start() {
+        let delegate = NotificationCenterDelegate { [weak self] payload in self?.didOpen(payload) }
+        centerDelegate = delegate
+        UNUserNotificationCenter.current().delegate = delegate
+        watchForChanges()
+    }
+
+    /// Reconciles a short while after each change of the kept data, and at once when the device's clock or time zone
+    /// changes, since the reminders' wall-clock times then fall on other moments.
+    func watchForChanges() {
+        guard watchers.isEmpty else { return }
+        let changes = service.dataChanges()
+        watchers.append(Task { [weak self] in
+            for await _ in changes { self?.dataChanged() }
+        })
+        let center = NotificationCenter.default
+        clockChanges = center.publisher(for: .NSSystemTimeZoneDidChange)
+            .merge(with: center.publisher(for: .NSSystemClockDidChange))
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                MainActor.assumeIsolated { _ = self?.reconcile() }
+            }
+    }
+
+    /// Asks for the permission to notify (the system asks the person only once) and, once allowed, reconciles.
+    func requestPermission() async {
+        guard await center.requestAuthorization() else { return }
+        _ = await reconcile().value
+    }
+
+    /// Asks for the permission to notify when the person has not been asked yet, so the reminders their settings turn
+    /// on by default reach them without a switch being turned on first.
+    func askForPermissionIfUndecided() async {
+        guard await center.isUndecided() else { return }
+        await requestPermission()
+    }
+
+    /// Brings the device in step with what the shared layer plans: when notifications are allowed, registers this
+    /// device once per sign-in, schedules the reminders and sets the icon's number; in any case keeps the sleep alarms
+    /// in step, which depend on the permission for alarms instead. While a run is in progress, it runs once more after
+    /// it and answers that run. The task answers whether the reminders were planned; a plan that could not be read
+    /// keeps the reminders the device holds.
+    @discardableResult
+    func reconcile() -> Task<Bool, Never> {
+        if let running {
+            runsAgain = true
+            return running
+        }
+        let run = Task { @MainActor in
+            var planned: Bool
+            repeat {
+                self.runsAgain = false
+                planned = await self.reconcileOnce()
+            } while self.runsAgain
+            self.running = nil
+            return planned
+        }
+        running = run
+        return run
+    }
+
+    /// Reconciles for a caller the system may suspend right after it (a Shortcuts action): the process asks to keep
+    /// running until the reconcile ends, so it finishes in the background instead of at the app's next run.
+    @discardableResult
+    func reconcileInBackground() -> Task<Bool, Never> {
+        let run = reconcile()
+        keepRunning(run)
+        return run
+    }
+
+    /// Reconciles in the background and waits for it at most `limit`, as a Shortcuts action that must answer does;
+    /// the run goes on after the wait ends.
+    func reconcile(within limit: Duration) async {
+        await Self.wait(for: reconcileInBackground(), atMost: limit)
+    }
+
+    /// Waits for `run` at most `limit`; `run` goes on after the wait ends.
+    static func wait(for run: Task<Bool, Never>, atMost limit: Duration) async {
+        let (ended, end) = AsyncStream<Void>.makeStream()
+        let waiter = Task {
+            _ = await run.value
+            end.finish()
+        }
+        let deadline = Task {
+            try? await Task.sleep(for: limit)
+            end.finish()
+        }
+        for await _ in ended {}
+        waiter.cancel()
+        deadline.cancel()
+    }
+
+    /// Nobody is signed in: the reminders, the number and the sleep alarms of the person who was are removed.
+    func signedOut() async {
+        askedForToken = false
+        center.removePending(await scheduledReminders().map(\.identifier))
+        await center.setBadge(0)
+        await alarms.removeSleepAlarms()
+    }
+
+    /// APNs issued `deviceToken` for this device.
+    func didRegister(deviceToken: Data) async {
+        _ = await service.register(deviceToken: deviceToken, environment: environment)
+    }
+
+    /// A silent push arrived; answers whether it brought new data.
+    func didReceiveRemoteNotification(_ payload: [String: String]) async -> Bool {
+        switch service.resync(of: payload) {
+        case .reminders: return await reconcile().value
+        case .sleepAlarms: return await alarms.syncSleepAlarms() == .synced
+        case nil: return false
+        }
+    }
+
+    /// The person tapped a notification with `payload`.
+    func didOpen(_ payload: [String: String]) {
+        guard let target = service.target(of: payload) else { return }
+        pendingTarget = target
+        targetArrivals.send(())
+    }
+
+    /// Hands the tapped notification's target to one scene; the next scene that asks gets nil.
+    func takeTarget() -> NotificationTarget? {
+        defer { pendingTarget = nil }
+        return pendingTarget
+    }
+}
+
+// MARK: - Build
+extension AppNotifications {
+
+    /// The notifications of the process over the shared layer, which serves both as the notification service and as
+    /// the sleep alarm service, and over the system's notification center.
+    convenience init(shared: SharedDeviceNotifications) {
+        self.init(
+            service: shared,
+            alarms: shared,
+            center: SystemNotificationCenter(),
+            environment: AppNotifications.buildEnvironment(),
+            deviceServices: shared.deviceServices
+        )
+    }
+
+    /// Debug builds get their tokens from the APNs sandbox, Release builds from production, as the build's Info.plist
+    /// says under `AlldotsApnsEnvironment`.
+    nonisolated static func buildEnvironment(bundle: Bundle = .main) -> PushEnvironment {
+        let value = bundle.object(forInfoDictionaryKey: "AlldotsApnsEnvironment") as? String
+        return value.flatMap(PushEnvironment.init(rawValue:)) ?? .production
+    }
+}
+
+// MARK: - Private
+private extension AppNotifications {
+
+    func reconcileOnce() async -> Bool {
+        var planned = false
+        if await center.isAuthorized() {
+            if !askedForToken {
+                askedForToken = true
+                registerForRemoteNotifications?()
+            }
+            planned = await resyncReminders()
+            await updateBadge()
+        }
+        await alarms.syncSleepAlarms()
+        return planned
+    }
+
+    func dataChanged() {
+        pendingChange?.cancel()
+        let delay = changeDelay
+        pendingChange = Task { [weak self] in
+            guard (try? await Task.sleep(for: delay)) != nil else { return }
+            self?.reconcile()
+        }
+    }
+
+    /// Schedules the reminders planned now that the device does not hold yet and removes the ones it holds that are
+    /// no longer planned or have changed; keeps them all when the plan could not be read.
+    func resyncReminders() async -> Bool {
+        let start = now()
+        guard let reminders = await service.reminders(from: start) else { return false }
+        let planned = reminders.filter { $0.fireAt > start }.map(notification(for:))
+        let held = await scheduledReminders()
+        let stale = held.filter { !planned.contains($0) }.map(\.identifier)
+        if !stale.isEmpty { center.removePending(stale) }
+        for notification in planned where !held.contains(notification) {
+            await center.schedule(notification)
+        }
+        return true
+    }
+
+    func updateBadge() async {
+        guard let badge = await service.badge() else { return }
+        await center.setBadge(badge)
+    }
+
+    func scheduledReminders() async -> [LocalNotification] {
+        await center.pending().filter { $0.identifier.hasPrefix(Self.reminderPrefix) }
+    }
+
+    /// Its date is whole seconds, as the system's calendar trigger holds it, so a reminder the device already holds
+    /// compares equal to the one planned and is not scheduled again.
+    func notification(for reminder: DeviceReminder) -> LocalNotification {
+        let sameDay = Calendar.current.isDate(reminder.startsAt, inSameDayAs: reminder.fireAt)
+        let time = reminder.startsAt.formatted(date: sameDay ? .omitted : .abbreviated, time: .shortened)
+        let (title, key): (String, String.LocalizationValue) = switch reminder.kind {
+        case .event: (reminder.title, "reminder.event.body")
+        case .task: (reminder.title, "reminder.task.body")
+        case .bedtime: (String(localized: "reminder.bedtime.title"), "reminder.bedtime.body")
+        }
+        return LocalNotification(
+            identifier: Self.reminderPrefix + reminder.identifier,
+            title: title,
+            body: String(format: String(localized: key), locale: .current, time),
+            userInfo: service.userInfo(of: reminder),
+            date: Date(timeIntervalSince1970: reminder.fireAt.timeIntervalSince1970.rounded(.down))
+        )
+    }
+}

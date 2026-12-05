@@ -1,26 +1,42 @@
 import CoreKit
 import DesignSystem
+import NoteEditor
 import SwiftUI
 
 /// Podrobnosti: the sheet that edits a task or an event. A task has done, day, times, repeat and a flag; an event
-/// has a place, an all-day switch, start and end and a company derived from its project. Both have a description, a
-/// project, people (attendees), attachments and delete. The pickers push inside the sheet. Text typed into a field
-/// stays in this view until the field is left; the shared ViewModel gets it then.
-struct ItemDetailsScreen: View {
+/// has a place, an all-day switch, start and end and a company derived from its project, and a meeting shows who it
+/// invites, lets the person add and remove invitees where the event allows it, opens an attendee's person and has a
+/// bar to answer it. Both have a description, a project, people, attachments and delete. The
+/// pickers push inside the sheet. Text typed into a field stays in this view until the field is left; the shared
+/// ViewModel gets it then. The description is a note in the light note editor, kept as Markdown, which hands each
+/// change to the shared ViewModel. A sheet that also shows another page of the item puts its switch (`principal`) in
+/// the middle of the bar, in place of the title.
+struct ItemDetailsScreen<Principal: View>: View {
 
     // MARK: - Dependencies
     @StateObject var viewModel: ItemDetailsViewModel
-    /// Opens the page of the event this sheet edits; nil where the app has no such page. The sheet closes first.
-    let openEventPage: (@MainActor () -> Void)?
+    /// What the bar shows in place of the title; nil shows the title.
+    let principal: Principal?
+    /// Makes the model of the description's note editor.
+    let makeNote: @MainActor (NoteEditorSource) -> any NoteEditorScreenModel
+    /// Makes the model of the invitee picker of an event; the argument is its `ItemAttendance.invitesByMail`.
+    let makeInvitees: @MainActor (Bool) -> any InviteePickerScreenModel
 
     // MARK: - State
     @Environment(\.dismiss)
     private var dismiss
     @State var path: [ItemDetailsPage] = []
     @State private var titleDraft: String?
-    @State private var descriptionDraft: String?
     @State private var placeDraft: String?
     @State private var confirmingDelete = false
+    @State private var showingHistory = false
+    @State var showingInvitees = false
+    /// The invitees the picker confirmed, asked for once it closed.
+    @State var confirmedInvite: InviteeChange?
+    /// The change of the invitees waiting for the choice between this event and all events.
+    @State var pendingChange: InviteeChange?
+    /// Set while the description is edited or its blocks are selected; the check then ends that instead of closing.
+    @StateObject private var descriptionFocus = NoteEditorFocus()
     @FocusState private var focus: Field?
 
     enum TimeField: Hashable {
@@ -30,14 +46,20 @@ struct ItemDetailsScreen: View {
 
     fileprivate enum Field: Hashable {
         case title
-        case description
         case place
     }
 
     // MARK: - Init
-    init(viewModel: @autoclosure @escaping () -> ItemDetailsViewModel, openEventPage: (@MainActor () -> Void)? = nil) {
+    init(
+        viewModel: @autoclosure @escaping () -> ItemDetailsViewModel,
+        makeNote: @escaping @MainActor (NoteEditorSource) -> any NoteEditorScreenModel,
+        makeInvitees: @escaping @MainActor (Bool) -> any InviteePickerScreenModel,
+        principal: Principal
+    ) {
         _viewModel = StateObject(wrappedValue: viewModel())
-        self.openEventPage = openEventPage
+        self.makeNote = makeNote
+        self.makeInvitees = makeInvitees
+        self.principal = principal
     }
 
     // MARK: - Body
@@ -47,17 +69,25 @@ struct ItemDetailsScreen: View {
                 .navigationTitle(Text("details.title", bundle: .module))
                 .inlineNavigationTitle()
                 .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
+                    PlainToolbarItem(placement: .cancellationAction) {
                         Button { dismiss() } label: { Image(systemName: "xmark") }
                             .accessibilityLabel(Text("details.close", bundle: .module))
                             .accessibilityIdentifier(TasksIdentifiers.detailsClose)
                     }
+                    if let principal {
+                        ToolbarItem(placement: .principal) { principal }
+                    }
                     ToolbarItem(placement: .confirmationAction) {
-                        Button { dismiss() } label: { Image(systemName: "checkmark") }
-                            .accessibilityLabel(Text("details.done", bundle: .module))
+                        if descriptionFocus.isActive {
+                            NoteFocusDoneButton(focus: descriptionFocus)
+                        } else {
+                            Button { dismiss() } label: { Image(systemName: "checkmark") }
+                                .accessibilityLabel(Text("details.done", bundle: .module))
+                        }
                     }
                 }
                 .navigationDestination(for: ItemDetailsPage.self) { page in pageView(page) }
+                .noteFormatBar(descriptionFocus)
         }
         .onChange(of: viewModel.deleted) { _, deleted in
             if deleted { dismiss() }
@@ -95,14 +125,22 @@ private extension ItemDetailsScreen {
     var form: some View {
         List {
             titleSection
-            if isEvent, let openEventPage { eventPageSection(openEventPage) }
             scheduleSection
+            if let attendance = state.attendance { invitedSection(attendance) }
             relationsSection
             if !state.hostEvents.isEmpty { hostSection }
             if !state.files.isEmpty { filesSection }
             deleteSection
+            if !isEvent && !state.history.isEmpty { historySection }
         }
         .groupedListStyle()
+        .clearsFloatingControls()
+        .safeAreaInset(edge: .bottom) { attendanceBar }
+        .sheet(isPresented: $showingHistory) { ItemHistorySheet(entries: state.history) }
+        .sheet(isPresented: $showingInvitees, onDismiss: inviteePickerClosed) {
+            inviteePicker(invitesByMail: state.attendance?.invitesByMail ?? false)
+        }
+        .inviteeChangeScope($pendingChange, send: viewModel.send)
         .confirmationDialog(
             Text(isEvent ? "details.delete.askEvent" : "details.delete.askTask", bundle: .module),
             isPresented: $confirmingDelete,
@@ -124,9 +162,10 @@ private extension ItemDetailsScreen {
                     Text("details.titlePlaceholder", bundle: .module)
                 }
                 .font(.title3.weight(.semibold))
-                .strikethrough(state.done)
-                .foregroundStyle(state.done ? Theme.Colors.secondaryText : Color.primary)
+                .strikethrough(state.done || state.skipped)
+                .foregroundStyle(isClosed ? Theme.Colors.secondaryText : Color.primary)
                 .focused($focus, equals: .title)
+                .singleLineTitle(text(\.title, draft: $titleDraft)) { focus = nil }
                 .accessibilityIdentifier(TasksIdentifiers.detailsTitle)
             }
             if isEvent {
@@ -135,37 +174,48 @@ private extension ItemDetailsScreen {
                 }
                 .focused($focus, equals: .place)
             }
-            TextField(text: text(\.description, draft: $descriptionDraft), axis: .vertical) {
-                Text("details.description", bundle: .module)
-            }
-            .lineLimit(2...8)
-            .focused($focus, equals: .description)
+            NoteEditorFactory.editor(
+                variant: .light,
+                focus: descriptionFocus,
+                makeModel: { makeNote(.text(state.description)) },
+                router: NoSubpagesRouter(),
+                onTextChanged: { viewModel.send(.setDescription($0)) }
+            )
         }
         .onChange(of: focus) { old, _ in commit(old) }
     }
 
-    func eventPageSection(_ open: @escaping @MainActor () -> Void) -> some View {
-        Section {
-            Button {
-                dismiss()
-                open()
-            } label: {
-                Label { Text("details.eventPage", bundle: .module) } icon: { Image(systemName: "doc.text") }
-            }
-            .listRowButton()
-            .accessibilityIdentifier(TasksIdentifiers.detailsEventPage)
-        }
+    var doneButton: some View {
+        TaskMarkButton(onToggle: { viewModel.send(.toggleDone) }, onSkip: { viewModel.send(.skip) }, mark: {
+            Image(systemName: markSymbol)
+                .font(.title2)
+                .foregroundStyle(isClosed ? Theme.Colors.accent : Theme.Colors.secondaryText)
+        })
+        .accessibilityLabel(Text(isClosed ? "details.markOpen" : "details.markDone", bundle: .module))
+        .accessibilityAddTraits(isClosed ? .isSelected : [])
+        .accessibilityAction(named: Text("tasks.row.skip", bundle: .module)) { viewModel.send(.skip) }
+        .accessibilityIdentifier(TasksIdentifiers.detailsDone)
     }
 
-    var doneButton: some View {
-        Button { viewModel.send(.toggleDone) } label: {
-            Image(systemName: state.done ? "checkmark.circle.fill" : "circle")
-                .font(.title2)
-                .foregroundStyle(state.done ? Theme.Colors.accent : Theme.Colors.secondaryText)
+    /// Done, or one the person decided not to do.
+    var isClosed: Bool { state.done || state.skipped }
+
+    /// A check for a done task, a cross for a skipped one.
+    var markSymbol: String {
+        if state.skipped { return "xmark.circle.fill" }
+        return state.done ? "checkmark.circle.fill" : "circle"
+    }
+
+    /// A quiet way to the history of the task: the calendar is where its days are seen.
+    var historySection: some View {
+        Section {
+            Button { showingHistory = true } label: {
+                Label { Text("details.history", bundle: .module) } icon: { Image(systemName: "clock.arrow.circlepath") }
+                    .font(.footnote)
+                    .foregroundStyle(Theme.Colors.secondaryText)
+            }
+            .accessibilityIdentifier(TasksIdentifiers.historyButton)
         }
-        .buttonStyle(.borderless)
-        .accessibilityLabel(Text(state.done ? "details.markOpen" : "details.markDone", bundle: .module))
-        .accessibilityIdentifier(TasksIdentifiers.detailsDone)
     }
 
     var deleteSection: some View {
@@ -209,6 +259,22 @@ private extension ItemDetailsScreen {
         } header: {
             Text("details.files", bundle: .module)
         }
+    }
+}
+
+// MARK: - Without a switch
+extension ItemDetailsScreen where Principal == EmptyView {
+
+    /// The sheet with its title in the bar.
+    init(
+        viewModel: @autoclosure @escaping () -> ItemDetailsViewModel,
+        makeNote: @escaping @MainActor (NoteEditorSource) -> any NoteEditorScreenModel,
+        makeInvitees: @escaping @MainActor (Bool) -> any InviteePickerScreenModel
+    ) {
+        _viewModel = StateObject(wrappedValue: viewModel())
+        self.makeNote = makeNote
+        self.makeInvitees = makeInvitees
+        principal = nil
     }
 }
 
@@ -260,7 +326,6 @@ private extension ItemDetailsScreen {
     func commit(_ field: Field?) {
         switch field {
         case .title: finish(&titleDraft, current: state.title, ItemDetailsAction.setTitle)
-        case .description: finish(&descriptionDraft, current: state.description, ItemDetailsAction.setDescription)
         case .place: finish(&placeDraft, current: state.place, ItemDetailsAction.setPlace)
         case nil: break
         }
@@ -278,54 +343,25 @@ private extension ItemDetailsScreen {
         case .project: ProjectPickerPage(state: state, send: viewModel.send, pick: { path.removeLast() })
         case .people: PeoplePickerPage(state: state, send: viewModel.send)
         case .repeats: RepeatPickerPage(state: state, send: viewModel.send, pick: { path.removeLast() })
+        case .invited:
+            InvitedPage(attendance: state.attendance, opensPeople: viewModel.opensPeople, send: viewModel.send)
         }
     }
 }
 
 // MARK: - Preview
 #Preview("Task") {
-    ItemDetailsScreen(viewModel: ItemDetailsViewModel(model: ScriptedItemDetailsScreenModel(state: .previewTask)))
+    ItemDetailsScreen(
+        viewModel: ItemDetailsViewModel(model: ScriptedItemDetailsScreenModel(state: .previewTask)),
+        makeNote: ItemDetailsState.previewNote,
+        makeInvitees: ItemDetailsState.previewInvitees
+    )
 }
 
 #Preview("Event") {
-    ItemDetailsScreen(viewModel: ItemDetailsViewModel(model: ScriptedItemDetailsScreenModel(state: .previewEvent)))
-}
-
-// MARK: - Preview content
-extension ItemDetailsState {
-
-    /// The canonical task of the boards, for previews.
-    static var previewTask: ItemDetailsState {
-        ItemDetailsState(
-            phase: .content,
-            kind: .task,
-            title: "Odeslat fakturu",
-            description: "Fakturu za září poslat Karlovi.",
-            flagged: true,
-            date: IsoDay.today(),
-            timeFrom: "14:00",
-            timeTo: "15:30",
-            lengthMinutes: 90,
-            project: ProjectRef(id: "p1", title: "Účetnictví a faktury", areaTitle: "Práce"),
-            people: [EntityRef(id: "u1", title: "Karel Zlatý")],
-            files: [EntityRef(id: "f1", title: "Faktura_2026-10.pdf")],
-            projectLink: ValueLink(state: .inherited, sourceTitle: "Schůzka s účetní")
-        )
-    }
-
-    static var previewEvent: ItemDetailsState {
-        ItemDetailsState(
-            phase: .content,
-            kind: .event,
-            title: "Schůzka s klientem",
-            place: "Kancelář, Karlín",
-            date: IsoDay.today(),
-            timeFrom: "10:00",
-            timeTo: "11:30",
-            lengthMinutes: 90,
-            project: ProjectRef(id: "p2", title: "Web pro klienta", areaTitle: "Práce"),
-            people: [EntityRef(id: "u2", title: "Petr Novák")],
-            company: EntityRef(id: "c1", title: "Novák Web s.r.o.")
-        )
-    }
+    ItemDetailsScreen(
+        viewModel: ItemDetailsViewModel(model: ScriptedItemDetailsScreenModel(state: .previewEvent)),
+        makeNote: ItemDetailsState.previewNote,
+        makeInvitees: ItemDetailsState.previewInvitees
+    )
 }

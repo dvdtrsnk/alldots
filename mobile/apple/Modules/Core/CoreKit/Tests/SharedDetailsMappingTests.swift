@@ -35,9 +35,7 @@ final class SharedDetailsMappingTests: XCTestCase {
                 timeTo: "15:30",
                 lengthMinutes: 90,
                 repeat: .weekdays,
-                project: SharedSDK.ProjectRef(
-                    id: "p1", title: "Účetnictví", color: "#8E8E93", areaId: "a1", areaTitle: "Práce"
-                ),
+                project: SharedSDK.ProjectRef(id: "p1", title: "Účetnictví", color: "#8E8E93"),
                 people: [SharedSDK.EntityRef(id: "u1", title: "Karel", color: nil)],
                 files: [SharedSDK.EntityRef(id: "f1", title: "Faktura.pdf", color: nil)],
                 hostEvents: [SharedSDK.EntityRef(id: "e1", title: "Zubař", color: nil)],
@@ -52,10 +50,7 @@ final class SharedDetailsMappingTests: XCTestCase {
         XCTAssertEqual([state.date, state.timeFrom, state.timeTo], ["2026-10-16", "14:00", "15:30"])
         XCTAssertEqual(state.lengthMinutes, 90)
         XCTAssertEqual(state.repeats, .weekdays)
-        XCTAssertEqual(
-            state.project,
-            CoreKit.ProjectRef(id: "p1", title: "Účetnictví", color: "#8E8E93", areaId: "a1", areaTitle: "Práce")
-        )
+        XCTAssertEqual(state.project, CoreKit.ProjectRef(id: "p1", title: "Účetnictví", color: "#8E8E93"))
         XCTAssertEqual(state.people, [CoreKit.EntityRef(id: "u1", title: "Karel")])
         XCTAssertEqual(state.files, [CoreKit.EntityRef(id: "f1", title: "Faktura.pdf")])
         XCTAssertEqual(state.hostEvents, [CoreKit.EntityRef(id: "e1", title: "Zubař")])
@@ -86,6 +81,28 @@ final class SharedDetailsMappingTests: XCTestCase {
         XCTAssertNil(state.project)
         XCTAssertNil(state.peopleLink)
         XCTAssertNil(state.notice)
+    }
+
+    @MainActor
+    func testDetailsMapsTheCrossAndTheHistory() {
+        let entries: [(SharedSDK.ItemHistoryKind, CoreKit.ItemHistoryKind)] = [
+            (.planned, .planned), (.notDone, .notDone), (.dateChanged, .dateChanged), (.timeChanged, .timeChanged),
+            (.reopened, .reopened), (.hosted, .hosted), (.unhosted, .unhosted), (.done, .done), (.wontDo, .wontDo)
+        ]
+        let history = entries.map {
+            SharedSDK.ItemHistoryEntry(
+                kind: $0.0, day: "2026-11-30", otherDay: "2026-11-28", time: "18:00", eventName: "Focus"
+            )
+        }
+        let state = SharedItemDetailsScreenModel.state(detailsState(.content, skipped: true, history: history))
+        XCTAssertTrue(state.skipped)
+        XCTAssertEqual(state.history.map(\.kind), entries.map(\.1))
+        XCTAssertEqual(
+            state.history.first,
+            CoreKit.ItemHistoryEntry(
+                kind: .planned, day: "2026-11-30", otherDay: "2026-11-28", time: "18:00", eventName: "Focus"
+            )
+        )
     }
 
     @MainActor
@@ -121,7 +138,7 @@ final class SharedDetailsMappingTests: XCTestCase {
             detailsState(
                 .content,
                 choices: .ready,
-                projectChoices: [SharedSDK.ProjectRef(id: "p1", title: "iOS", color: nil, areaId: nil, areaTitle: nil)],
+                projectChoices: [SharedSDK.ProjectRef(id: "p1", title: "iOS", color: nil)],
                 personChoices: [SharedSDK.EntityRef(id: "u1", title: "Karel", color: "#FF9500")],
                 notice: .unavailable
             )
@@ -131,6 +148,32 @@ final class SharedDetailsMappingTests: XCTestCase {
         XCTAssertEqual(state.notice, .unavailable)
     }
 
+    @MainActor
+    func testDetailsMapsTheAttendanceAndTheSentAnswer() {
+        let attendance = SharedSDK.ItemAttendance(
+            organizer: nil,
+            attendees: [
+                SharedSDK.AttendanceAttendee(name: "Me", address: nil, status: .accepted, isSelf: true, personId: nil)
+            ],
+            canRespond: true, recurring: false, answer: .accept,
+            canInvite: false, canRemove: false, invitesByMail: false, changeAsksOccurrence: false
+        )
+        let state = Details.state(detailsState(.content, kind: .event, attendance: attendance, sentAnswer: .accept))
+        XCTAssertEqual(
+            state.attendance,
+            CoreKit.ItemAttendance(
+                organizer: nil,
+                attendees: [CoreKit.AttendanceAttendee(name: "Me", address: nil, status: .accepted, isSelf: true)],
+                canRespond: true,
+                answer: .accept
+            )
+        )
+        XCTAssertEqual(state.sentAnswer, .accept)
+        let none = Details.state(detailsState(.content))
+        XCTAssertNil(none.attendance)
+        XCTAssertNil(none.sentAnswer)
+    }
+
     // MARK: - Podrobnosti actions and effects
     @MainActor
     func testDetailsMapsTheActionsWithoutAnArgument() {
@@ -138,6 +181,7 @@ final class SharedDetailsMappingTests: XCTestCase {
         XCTAssertTrue(Details.action(.dismissNotice) is SharedSDK.ItemDetailsActionDismissNotice)
         XCTAssertTrue(Details.action(.loadChoices) is SharedSDK.ItemDetailsActionLoadChoices)
         XCTAssertTrue(Details.action(.toggleDone) is SharedSDK.ItemDetailsActionToggleDone)
+        XCTAssertTrue(Details.action(.skip) is SharedSDK.ItemDetailsActionSkip)
         XCTAssertTrue(Details.action(.delete) is SharedSDK.ItemDetailsActionDelete)
     }
 
@@ -198,6 +242,23 @@ final class SharedDetailsMappingTests: XCTestCase {
     }
 
     @MainActor
+    func testDetailsMapsTheAttendanceAnswer() throws {
+        let replies: [(CoreKit.AttendanceReply, SharedSDK.AttendanceReply)] = [
+            (.accept, .accept), (.tentative, .tentative), (.decline, .decline)
+        ]
+        for (native, shared) in replies {
+            for onlyOccurrence in [true, false] {
+                let action = try XCTUnwrap(
+                    Details.action(.answerAttendance(native, onlyOccurrence: onlyOccurrence))
+                        as? SharedSDK.ItemDetailsActionAnswerAttendance
+                )
+                XCTAssertEqual(action.reply, shared)
+                XCTAssertEqual(action.onlyOccurrence, onlyOccurrence)
+            }
+        }
+    }
+
+    @MainActor
     func testDetailsMapsTheDeletedEffect() {
         XCTAssertEqual(Details.effect(SharedSDK.ItemDetailsEffectDeleted.shared), .deleted)
     }
@@ -228,10 +289,14 @@ private extension SharedDetailsMappingTests {
         company: SharedSDK.EntityRef? = nil,
         projectLink: SharedSDK.ValueLink? = nil,
         peopleLink: SharedSDK.ValueLink? = nil,
+        skipped: Bool = false,
+        history: [SharedSDK.ItemHistoryEntry] = [],
         choices: SharedSDK.ChoicesPhase = .idle,
         projectChoices: [SharedSDK.ProjectRef] = [],
         personChoices: [SharedSDK.EntityRef] = [],
-        notice: SharedSDK.FailureKind? = nil
+        notice: SharedSDK.FailureKind? = nil,
+        attendance: SharedSDK.ItemAttendance? = nil,
+        sentAnswer: SharedSDK.AttendanceReply? = nil
     ) -> SharedSDK.ItemDetailsState {
         SharedSDK.ItemDetailsState(
             phase: phase,
@@ -239,6 +304,8 @@ private extension SharedDetailsMappingTests {
             kind: kind,
             title: title,
             done: false,
+            skipped: skipped,
+            history: history,
             description: description,
             place: place,
             flagged: flagged,
@@ -259,7 +326,9 @@ private extension SharedDetailsMappingTests {
             choices: choices,
             projectChoices: projectChoices,
             personChoices: personChoices,
-            notice: notice
+            notice: notice,
+            attendance: attendance,
+            sentAnswer: sentAnswer
         )
     }
 }

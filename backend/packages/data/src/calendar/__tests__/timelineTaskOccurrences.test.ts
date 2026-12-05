@@ -4,7 +4,7 @@ import type { Pool, PoolClient } from "pg";
 import { DateTime } from "luxon";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { runAsSystem, runInTenant } from "@semprec/shared";
+import { runAsSystem, runInTenant } from "@alldots/shared";
 import { createChokePoint, type ChokePoint } from "../../chokePoint/chokePoint.js";
 import { updateItemWithClient } from "../../chokePoint/itemWrites.js";
 import { getDatabaseByModuleId } from "../../chokePoint/databasesStore.js";
@@ -29,11 +29,15 @@ import {
   withTenantTransaction,
 } from "../../testSupport/testDb.js";
 import { logger } from "../logger.js";
+import { createCalendarTimelineLookups } from "../timelineLookups.js";
 import { readCalendarTimeline, readTaskTimelineItems } from "../timelineRead.js";
 import { createCalendarTimelineRouteHandler } from "../timelineRouteHandler.js";
 import type { CalendarTaskOccurrence, CalendarTimelineContext, CalendarTimelineEntry } from "../timelineSources.js";
 import { readTaskOccurrenceTimelineItems } from "../timelineTaskOccurrenceSource.js";
 
+import { pinServerDay } from "../../testSupport/pinServerDay.js";
+
+pinServerDay("2026-09-01");
 interface SeededTenant {
   id: string;
   tasksId: string;
@@ -260,7 +264,7 @@ async function stretchFixture(w: ReturnType<typeof world>) {
 beforeAll(async () => {
   admin = getTestPool();
   await resetDatabase(admin);
-  pool = await createRuntimeRolePool(admin, "semprec_data");
+  pool = await createRuntimeRolePool(admin, "alldots_data");
   const role = await runAsSystem("test:role", () =>
     pool.query<{ rolsuper: boolean; rolbypassrls: boolean }>(
       "SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user",
@@ -468,6 +472,7 @@ describe("calendar timeline: recurring task occurrences (issue gh-1886)", () => 
           now: { date: "2026-10-16", time: "10:00" },
           at: new Date(at(16)),
           includeSleep: true,
+          lookups: createCalendarTimelineLookups(client),
         };
         return readTaskTimelineItems(client, context);
       }),
@@ -531,7 +536,7 @@ describe("calendar timeline: recurring task occurrences (issue gh-1886)", () => 
     expect(new Set(result.map((entry) => entry.id)).size).toBe(result.length);
   });
 
-  it("leaves out a stored occurrence of a series that is gone when it will not be done, and shows the others only in their range", async () => {
+  it("shows a stored occurrence of a series that is gone when it will not be done, with the others in their range", async () => {
     const w = world(await seededTenant());
     const { seriesId } = await stretchFixture(w);
     const currentId = await w.occurrenceItemId(seriesId, "2026-10-16");
@@ -544,9 +549,9 @@ describe("calendar timeline: recurring task occurrences (issue gh-1886)", () => 
 
     const result = await w.occurrences("2026-10-14", "2026-10-18");
 
-    expect(result.map((entry) => entry.occurrenceDate)).toEqual(["2026-10-14", "2026-10-15"]);
+    expect(result.map((entry) => entry.occurrenceDate)).toEqual(["2026-10-14", "2026-10-15", "2026-10-16"]);
     expect(result.map((entry) => entry.id)).toContain(doneId);
-    expect(result.map((entry) => entry.id)).not.toContain(currentId);
+    expect(result.find((entry) => entry.id === currentId)?.status).toBe("wontDo");
   });
 
   it("keeps showing a Task without a series through the core Tasks source next to the occurrences", async () => {
@@ -643,14 +648,16 @@ describe("calendar timeline: recurring task occurrences (issue gh-1886)", () => 
     expect(virtual).toMatchObject({ overridden: false, project: null, people: [] });
   });
 
-  it("leaves out a stored occurrence that will not be done, and does not show its date as virtual", async () => {
+  it("shows a stored occurrence that will not be done as itself, and does not show its date as virtual", async () => {
     const w = world(await seededTenant());
     const { seriesId } = await stretchFixture(w);
 
     await w.writeOccurrence(seriesId, "2026-10-17", { status: "wontDo" });
     const result = await w.occurrences("2026-10-16", "2026-10-18");
 
-    expect(result.map((entry) => entry.occurrenceDate)).toEqual(["2026-10-16", "2026-10-18"]);
+    expect(result.map((entry) => entry.occurrenceDate)).toEqual(["2026-10-16", "2026-10-17", "2026-10-18"]);
+    expect(result.map((entry) => entry.status)).toEqual(["notDone", "wontDo", "notDone"]);
+    expect(result[1]?.readOnly).toBe(false);
   });
 
   it("hides a stored occurrence while it sits in an Event that has not ended, and shows it afterwards", async () => {
@@ -675,6 +682,19 @@ describe("calendar timeline: recurring task occurrences (issue gh-1886)", () => 
 
     expect(virtual).toMatchObject({ allDay: true, timeFrom: null, timeTo: null, effectiveTo: null, hasEnd: false });
   });
+
+  it.each([true, false])(
+    "gives a virtual occurrence the notifications switch %s of its series",
+    async (notifications) => {
+      const w = world(await seededTenant());
+      await w.startDaily("Stretch", { properties: { notifications } });
+      setClock(at(16));
+
+      const [virtual] = await w.occurrences("2026-10-17", "2026-10-17");
+
+      expect(virtual).toMatchObject({ readOnly: true, notifications, alertMinutes: null, travelMinutes: null });
+    },
+  );
 
   it("leaves out the virtual occurrences of a series whose template time is not valid, logs the series and keeps the others", async () => {
     const w = world(await seededTenant());
@@ -734,6 +754,7 @@ describe("calendar timeline: recurring task occurrences (issue gh-1886)", () => 
           now: { date: "2026-10-16", time: "10:00" },
           at: new Date(at(16)),
           includeSleep: true,
+          lookups: createCalendarTimelineLookups(client),
         }),
       ),
     );

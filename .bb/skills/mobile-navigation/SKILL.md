@@ -1,6 +1,6 @@
 ---
 name: mobile-navigation
-description: "Who navigates in the mobile apps and how - a shared ViewModel only emits an effect, the feature maps it to a router it declares, and the app implements the router and owns every tab, stack and sheet: on Android through type-safe routes and the SceneNavigation queue that runs each command once across recreation and process death, on iOS and macOS through NavigationContext and one NavigatorUI stack per tab. Load this BEFORE adding or changing a route, router, tab, sheet, back behaviour or navigation command. Triggers on: any *Router or *Routing, router::handle, route(_:), SceneNavigation, NavigationCommand, QueuedNavigation, acknowledge(, AppSceneState, AppRoutes, DetailRoute, toRoute, launchSingleTop, NavHost, NavHostController, navigate(, popBackStack, BackHandler, AboutSheet, AppTab, NavigationContext, StackNavigating, AppDestination, ManagedNavigationStack, NavigatorUI, onNavigationProvidedView, navigationRoot, a deep link, onOpenURL. Skip only when no navigation changes."
+description: "Who navigates in the mobile apps and how - a shared ViewModel only emits an effect, the feature maps it to a router it declares, and the app implements the router and owns every tab, stack and sheet: on Android through type-safe routes and the SceneNavigation queue that runs each command once across recreation and process death, on iOS and macOS through NavigationContext and one NavigatorUI stack per tab. Load this BEFORE adding or changing a route, router, tab, sheet, back behaviour or navigation command. Triggers on: any *Router or *Routing, router::handle, route(_:), SceneNavigation, NavigationCommand, QueuedNavigation, acknowledge(, AppSceneState, AppRoutes, DetailRoute, toRoute, launchSingleTop, NavHost, NavHostController, navigate(, popBackStack, BackHandler, AboutSheet, AppTab, NavigationContext, StackNavigating, AppDestination, ManagedNavigationStack, NavigatorUI, onNavigationProvidedView, navigationRoot, a deep link, onOpenURL, onContinueUserActivity, a universal link, associated-domains, PasswordResetLink. Skip only when no navigation changes."
 ---
 
 # The app navigates. Features ask. Shared ViewModels only emit effects.
@@ -13,7 +13,7 @@ destinations could not be composed differently by the app. The `NAV-OWNERSHIP`
 rule of `mobile/scripts/architecture.mjs` fails an `androidx.navigation` import
 or a `NavController`/`NavHostController` in any Gradle module but `:android:app`
 and in any ViewModel file there, and a NavigatorUI import in any Apple target
-but the app and its tests (`SemprecTests`) and in any `*ViewModel.swift`.
+but the app and its tests (`AlldotsTests`) and in any `*ViewModel.swift`.
 
 ## 1. The chain of one navigation
 
@@ -44,7 +44,7 @@ itself natively (`AboutSheet`'s `onDismiss`, `@Environment(\.dismiss)` in
 ## 2. Android: an acknowledged command queue
 
 The app owns `SceneNavigation`
-(`mobile/android/app/src/main/kotlin/cz/semprec/app/navigation/SceneNavigation.kt`),
+(`mobile/android/app/src/main/kotlin/cz/alldots/app/navigation/SceneNavigation.kt`),
 an androidx `ViewModel` of `MainActivity` built with `createSavedStateHandle()`
 from `CreationExtras` that carry only the saved-state registry and
 `ViewModelStore` owners. Never hand it the activity's default extras: their
@@ -197,8 +197,8 @@ and a new adapter would forget what the stack holds.
   which owns the `HomeSDK`.
 
 NavigatorUI is imported only in `Projects/App/Sources` and in the app's tests
-in `Projects/App/Tests` (`ARCH-APPLE` allows it for `Semprec` and
-`SemprecTests` only, and `NAV-OWNERSHIP`, whose owners are the same two
+in `Projects/App/Tests` (`ARCH-APPLE` allows it for `Alldots` and
+`AlldotsTests` only, and `NAV-OWNERSHIP`, whose owners are the same two
 targets, also fails it in any `*ViewModel.swift`). A new destination needs an
 `AppDestination` case, a branch in `destinationView`, and the router method in
 the app's router; a new tab an `AppTab` case and its `Tab(…, value:)`.
@@ -211,18 +211,32 @@ platform; the business outcome (which destination opens, once) must not. Both
 apps push a detail for every `OpenDetail`, except the detail of the same id
 already on top, so a repeated effect opens one detail on each.
 
-## 4. The apps declare no deep link yet
+## 4. One universal link on Apple, no deep link on Android
 
-There is no URL scheme, no `VIEW` intent filter, no `deepLink` in a Navigation
-graph and no `onOpenURL`. Navigation Compose still follows the deep-link
-extras of the intent that starts `MainActivity` (§2); the Android app strips
-them, and any data URI, in `MainActivity` before anything reads its intent.
-The first deep link is an architectural decision: write its ADR first
-(`adr-conventions`), and read it on purpose from the original intent in
-`MainActivity`, which otherwise discards it. It has to define strict parsing
-(unknown host, extra path components or a malformed id never navigate),
-queueing until the scene is ready, delivery exactly once, and which stack it
-resets.
+The Apple app's external entry points are exactly two
+(`docs/adr/2026-11-28-the-apple-app-opens-one-universal-link-for-password-resets.md`):
+the OAuth callback `alldots://oauth`, which the browser sign-in's own session
+catches, and the universal link
+`https://alldots.app/?page=password-reset#token=<token>` (Associated Domains
+`applinks:alldots.app` in the iOS entitlements and in the macOS Release
+entitlements `Alldots-Release.entitlements`; the macOS Debug build, signed ad
+hoc without a profile, claims no domain). `PasswordResetLinks`, a
+modifier of `AppScene`, reads `onOpenURL` and `onContinueUserActivity`
+(`NSUserActivityTypeBrowsingWeb`) through the strict `PasswordResetLink`
+parser and opens the Auth feature's "Set a new password" sheet over the
+window; every other URL is ignored, and so is a link while the wake guard
+blocks navigation. Another scheme, domain or path is a new entry point and
+needs its own ADR, with the same strict parsing.
+
+Android has no URL scheme, no `VIEW` intent filter, no `deepLink` in a
+Navigation graph. Navigation Compose still follows the deep-link extras of the
+intent that starts `MainActivity` (§2); the Android app strips them, and any
+data URI, in `MainActivity` before anything reads its intent. Its first deep
+link is an architectural decision: write its ADR first (`adr-conventions`), and
+read it on purpose from the original intent in `MainActivity`, which otherwise
+discards it. It has to define strict parsing (unknown host, extra path
+components or a malformed id never navigate), queueing until the scene is
+ready, delivery exactly once, and which stack it resets.
 
 ## 5. Tests
 
@@ -232,8 +246,8 @@ resets.
 | Android app | `SceneNavigationTest`, `QueuedNavigationTest` | order, one command at a time, redelivery after a stopped collector, no redelivery after acknowledge, survival across reconstruction; dropped unreadable commands, saved values of another type under either key, non-`String` entries and duplicate sequences; the next sequence above every queued one; every command, and ids such as `"null"`, `""` and `"a/b?c=%20 d&e#f"`, round-tripped |
 | Android device | `SmokeFlowTest`, `HomeStackTest`, `LaunchIntentTest` | list to detail and back, including recreation; a detail over another item's detail and back to the first; no second push of the detail on top; a detail for ids such as `"null"`; the About sheet and Done; a Home command right after recreation on Settings; every item id reaching its detail entry unchanged; a launch with extras named like the saved keys, with Navigation's deep-link extras to the detail (without arguments, with a `String` or `Int` `itemId`, without it, as `deepLinkExtras`, in a `FLAG_ACTIVITY_NEW_TASK` launch) or with a data URI, and a new intent with deep-link extras and a data URI delivered with `FLAG_ACTIVITY_SINGLE_TOP`, each showing the Home list with no detail and no crash, and the activity handing none of it on (ids read from the real Home graph) |
 | Apple feature | `HomeViewModelTests`, `SettingsViewModelTests` | effects reach a router spy; for Home also effects raised before observation and while the screen was away, each routed once |
-| Apple app | `NavigationTests`, `AppSceneNavigationTests`, `SceneLifetimeTests` (`SemprecTests`) | each router changes the right stack through a `StackSpy`, routes before registration are dropped, scenes do not share navigation; the detail on top is not pushed again and another item's detail stacks, also on a real `Navigator` after a back swipe; the adapter's `top` through pushes and pops, and an entry it did not push; registering the same navigator again keeps its adapter; in the real `AppScene`, the Home router pushes the detail onto the Home stack and the Settings router presents About as a sheet over the Settings stack, and on macOS a click on a row right of its label opens the row; a closed scene releases its composition and its screen model factory |
-| Apple UI, iOS simulator | `SmokeFlowTests` (`SemprecUITests`) | list to detail and Back, then another detail with content; Settings, About with the version and Done; each tab keeping its stack across a tab switch |
+| Apple app | `NavigationTests`, `AppSceneNavigationTests`, `SceneLifetimeTests` (`AlldotsTests`) | each router changes the right stack through a `StackSpy`, routes before registration are dropped, scenes do not share navigation; the detail on top is not pushed again and another item's detail stacks, also on a real `Navigator` after a back swipe; the adapter's `top` through pushes and pops, and an entry it did not push; registering the same navigator again keeps its adapter; in the real `AppScene`, the Home router pushes the detail onto the Home stack and the Settings router presents About as a sheet over the Settings stack, and on macOS a click on a row right of its label opens the row; a closed scene releases its composition and its screen model factory |
+| Apple UI, iOS simulator | `SmokeFlowTests` (`AlldotsUITests`) | list to detail and Back, then another detail with content; Settings, About with the version and Done; each tab keeping its stack across a tab switch |
 
 A change to navigation updates the row of each platform it touches, and runs
 the device tests on a reserved emulator and simulator (`mobile-verify`).
@@ -253,7 +267,7 @@ the device tests on a reserved emulator and simulator (`mobile-verify`).
       `AppScene`, routed by an app router method through the scene's
       `NavigationContext`, and no closure handed to NavigatorUI captures
       `self`.
-- [ ] No deep link was added without an ADR, and `MainActivity` still
+- [ ] No deep link, URL scheme or universal link was added without an ADR, and `MainActivity` still
       replaces its launch intent and every new intent with
       `withoutLaunchContent()` before anything reads them.
 - [ ] The navigation tests of each touched platform cover the change.

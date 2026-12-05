@@ -1,0 +1,152 @@
+import CoreKit
+import Foundation
+
+@testable import Alldots
+
+struct Registration: Equatable {
+
+    let token: Data
+    let environment: PushEnvironment
+}
+
+@MainActor
+final class ServiceSpy: DeviceNotificationService, SleepAlarmService {
+
+    // MARK: - Properties
+    var reminders: [DeviceReminder]? = []
+    var badge: Int?
+    /// Whether a read of the reminders waits for `releaseReminders()`.
+    var holdsReminders = false
+    private var heldReads: [CheckedContinuation<Void, Never>] = []
+    private let changes = AsyncStream<Void>.makeStream()
+    var alarmResult: SleepAlarmSyncResult? = .synced
+    private(set) var alarmRuns: [AlarmRun] = []
+    private(set) var registrations: [Registration] = []
+    private(set) var reminderReads = 0
+
+    // MARK: - Protocol conformance
+    func register(deviceToken: Data, environment: PushEnvironment) async -> Bool {
+        registrations.append(Registration(token: deviceToken, environment: environment))
+        return true
+    }
+
+    func reminders(from date: Date) async -> [DeviceReminder]? {
+        reminderReads += 1
+        if holdsReminders {
+            await withCheckedContinuation { heldReads.append($0) }
+        }
+        return reminders
+    }
+
+    func dataChanges() -> AsyncStream<Void> { changes.stream }
+
+    // MARK: - Methods
+    func announceChange() {
+        changes.continuation.yield()
+    }
+
+    func releaseReminders() {
+        holdsReminders = false
+        heldReads.forEach { $0.resume() }
+        heldReads = []
+    }
+
+    func badge() async -> Int? { badge }
+
+    func target(of payload: [String: String]) -> NotificationTarget? {
+        if let event = payload["event_id"] { return .event(id: event) }
+        if let task = payload["task_id"] { return .task(id: task) }
+        return nil
+    }
+
+    func userInfo(of reminder: DeviceReminder) -> [String: String] {
+        switch reminder.kind {
+        case .event: ["event_id": reminder.itemId]
+        case .task: ["task_id": reminder.itemId]
+        case .bedtime: [:]
+        }
+    }
+
+    func resync(of payload: [String: String]) -> DeviceResync? {
+        switch payload["kind"] {
+        case "remindersResync": .reminders
+        case "sleepResync": .sleepAlarms
+        default: nil
+        }
+    }
+
+    func syncSleepAlarms() async -> SleepAlarmSyncResult? {
+        alarmRuns.append(.sync)
+        return alarmResult
+    }
+
+    func removeSleepAlarms() async -> SleepAlarmSyncResult? {
+        alarmRuns.append(.removal)
+        return alarmResult
+    }
+}
+
+enum AlarmRun: Equatable {
+
+    case sync
+    case removal
+}
+
+final class CenterSpy: LocalNotificationCenter, @unchecked Sendable {
+
+    // MARK: - Properties
+    // Unchecked: each test awaits every call before the next one and before it reads, so no two calls overlap.
+    private var authorized: Bool
+    private let grants: Bool
+    private var undecided: Bool
+    var pending: [LocalNotification] = []
+    private(set) var authorizationRequests = 0
+    private(set) var removed: [[String]] = []
+    private(set) var scheduled: [LocalNotification] = []
+    private(set) var badges: [Int] = []
+
+    // MARK: - Init
+    init(authorized: Bool, grants: Bool, undecided: Bool = false) {
+        self.authorized = authorized
+        self.grants = grants
+        self.undecided = undecided
+    }
+
+    // MARK: - Protocol conformance
+    func isAuthorized() async -> Bool { authorized }
+
+    func isUndecided() async -> Bool { undecided }
+
+    func requestAuthorization() async -> Bool {
+        authorizationRequests += 1
+        undecided = false
+        authorized = authorized || grants
+        return authorized
+    }
+
+    func pending() async -> [LocalNotification] { pending }
+
+    func removePending(_ identifiers: [String]) {
+        removed.append(identifiers)
+        pending.removeAll { identifiers.contains($0.identifier) }
+    }
+
+    func schedule(_ notification: LocalNotification) async {
+        scheduled.append(notification)
+        pending.removeAll { $0.identifier == notification.identifier }
+        let triggerDate = Date(timeIntervalSince1970: notification.date.timeIntervalSince1970.rounded(.down))
+        pending.append(
+            LocalNotification(
+                identifier: notification.identifier,
+                title: notification.title,
+                body: notification.body,
+                userInfo: notification.userInfo,
+                date: triggerDate
+            )
+        )
+    }
+
+    func setBadge(_ count: Int) async {
+        badges.append(count)
+    }
+}

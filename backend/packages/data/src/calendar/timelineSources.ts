@@ -1,6 +1,7 @@
 import type { PoolClient } from "pg";
 import type { WallClock } from "../calendarTime.js";
 import type { EventTaskCounts, EventTaskRow, EventTaskState } from "../tasks/taskStateInEvent.js";
+import type { CalendarTimelineLookups } from "./timelineLookups.js";
 import { readBirthdayTimelineItems } from "./timelineBirthdaySource.js";
 import { readHolidayTimelineItems } from "./timelineHolidaySource.js";
 import { readEventTimelineItems, readTaskTimelineItems } from "./timelineRead.js";
@@ -42,6 +43,12 @@ export interface CalendarTimelineItem {
   /** An Event without a `calendar` edge falls back to the default calendar; a Task uses the `tasks` calendar. */
   calendarId: string | null;
   status: string | null;
+  /** The minutes before its start an Event alerts; `null` for no alert, and always for a Task. */
+  alertMinutes: number | null;
+  /** The travel time an Event's alert comes earlier by; `null` for none, and always for a Task. */
+  travelMinutes: number | null;
+  /** Whether a Task notifies at its time; always `false` for an Event. */
+  notifications: boolean;
   place: string | null;
   project: { id: string; name: string; color: string | null } | null;
   people: { id: string; name: string }[];
@@ -61,7 +68,10 @@ export interface CalendarTimelineItem {
   updatedAt: string;
   /** The item's `version`; a write passes it back as `ifVersion`. */
   version: string;
-  /** `true` for an entry that is not a stored row, or whose row no client may edit (a subscribed event). */
+  /**
+   * `true` for an entry that is not a stored row, or whose row no client may edit (a subscribed event, an Event of a
+   * read-only account calendar).
+   */
   readOnly: boolean;
 }
 
@@ -131,6 +141,11 @@ export interface CalendarSleepTimelineItem {
   wakeTime: string;
   alarm: boolean;
   changed: boolean;
+  /** The plan's own times for the night, which `changed` departs from; `null` without a plan. */
+  planBedTime: string | null;
+  planWakeTime: string | null;
+  /** The sleep goal of the settings, in minutes; `null` when it is not a whole number of minutes. */
+  goalMinutes: number | null;
   /** ISO with the tenant zone's offset. */
   bedAt: string;
   wakeAt: string;
@@ -142,12 +157,13 @@ export interface CalendarSleepTimelineItem {
 export type CalendarTaskTraceOutcome =
   | { kind: "carried" }
   | { kind: "doneOn"; date: string }
+  | { kind: "wontDoOn"; date: string }
   | { kind: "movedToEvent"; id: string; title: string }
   | { kind: "missed" };
 
 /**
  * A past day on which a Task was planned and not done, derived from its `since`; its `id` is not an item id.
- * Only the `firstDay` trace carries the time the Task had then; later ones are all-day.
+ * Each trace carries the time that applied on its day (`sinceTime`), from the Task's trail.
  */
 export interface CalendarTaskTraceTimelineItem {
   kind: "trace";
@@ -182,6 +198,7 @@ export interface CalendarTimelineContext {
   at: Date;
   /** `false` for a caller without access to the sensitive sleep databases (an ungranted run, an `/mcp` session). */
   includeSleep: boolean;
+  lookups: CalendarTimelineLookups;
 }
 
 export interface CalendarTimelineSource {

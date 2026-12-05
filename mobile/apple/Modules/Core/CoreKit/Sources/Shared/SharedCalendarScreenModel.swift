@@ -52,14 +52,15 @@ extension SharedCalendarScreenModel {
             selectedDay: state.selectedDay,
             today: state.today,
             nowMinutes: Int(state.nowMinutes),
+            timezone: state.timezone,
             days: state.days.map(CalendarDayState.init),
             monthGrid: state.monthGrid,
             months: state.months.map(CalendarMonthState.init),
             pendingInvitations: Int(state.pendingInvitations),
             selectedItemId: state.selectedItemId,
             drag: state.drag.map(CalendarDrag.init),
+            sleepDrag: state.sleepDrag.map(CalendarSleepDrag.init),
             clipboard: state.clipboard.map(CalendarClipboard.init),
-            pendingDelete: state.pendingDelete.map(CalendarDeleteRequest.init),
             busy: state.busy,
             problem: state.problem,
             problemFailure: state.problemFailure.map(FailureKind.init)
@@ -106,7 +107,14 @@ private extension SharedCalendarScreenModel {
         case .tap(let id): SharedSDK.CalendarActionGestureTap(itemId: id)
         case .tapBackground: SharedSDK.CalendarActionGestureTapBackground.shared
         case .select(let id): SharedSDK.CalendarActionGestureSelect(itemId: id)
-        case .toggleDone(let id): SharedSDK.CalendarActionGestureToggleDone(itemId: id)
+        case .toggleDone(let id, let inEventId):
+            SharedSDK.CalendarActionGestureToggleDone(itemId: id, inEventId: inEventId)
+        case .skipTask(let id, let inEventId): SharedSDK.CalendarActionGestureSkipTask(itemId: id, inEventId: inEventId)
+        case .pullFromEvent(let id, let day, let rawStart, let overAllDayRow):
+            SharedSDK.CalendarActionGesturePullFromEvent(
+                itemId: id, day: day, rawStart: Int32(rawStart), overAllDayRow: overAllDayRow
+            )
+        case .moveToEvent(let id, let eventId): SharedSDK.CalendarActionGestureMoveToEvent(itemId: id, eventId: eventId)
         case .dragMove(let id, let day, let rawStart, let overAllDayRow, let overEventId):
             SharedSDK.CalendarActionGestureDragMove(
                 itemId: id,
@@ -118,6 +126,9 @@ private extension SharedCalendarScreenModel {
         case .dragResize(let id, let edge, let raw):
             SharedSDK.CalendarActionGestureDragResize(itemId: id, edge: edge.shared, rawMinutes: Int32(raw))
         case .endDrag(let commit): SharedSDK.CalendarActionGestureEndDrag(commit: commit)
+        case .sleepDrag(let night, let edge, let delta):
+            SharedSDK.CalendarActionGestureSleepDrag(night: night, edge: edge?.shared, deltaMinutes: Int32(delta))
+        case .endSleepDrag(let commit): SharedSDK.CalendarActionGestureEndSleepDrag(commit: commit)
         case .moveToDay(let id, let day): SharedSDK.CalendarActionGestureMoveToDay(itemId: id, day: day)
         }
     }
@@ -129,9 +140,7 @@ private extension SharedCalendarScreenModel {
         case .duplicate(let id): SharedSDK.CalendarActionEditDuplicate(itemId: id)
         case .paste(let day, let rawStart, let allDay):
             SharedSDK.CalendarActionEditPaste(day: day, rawStart: Int32(rawStart), allDay: allDay)
-        case .requestDelete(let id): SharedSDK.CalendarActionEditRequestDelete(itemId: id)
-        case .confirmDelete: SharedSDK.CalendarActionEditConfirmDelete.shared
-        case .cancelDelete: SharedSDK.CalendarActionEditCancelDelete.shared
+        case .delete(let id): SharedSDK.CalendarActionEditDelete(itemId: id)
         case .dismissProblem: SharedSDK.CalendarActionEditDismissProblem.shared
         }
     }

@@ -233,9 +233,17 @@ describe("refreshAccessToken bounds", () => {
     try {
       const address = server.address();
       if (!address || typeof address === "string") throw new Error("Missing test server port");
+      // The production 15-second deadline, run as 20 ms.
+      const realSetTimeout = globalThis.setTimeout;
+      const deadlines: number[] = [];
+      vi.spyOn(globalThis, "setTimeout").mockImplementation((callback: () => void, ms?: number) => {
+        if (ms === 15_000) deadlines.push(ms);
+        return realSetTimeout(callback, ms === 15_000 ? 20 : ms);
+      });
       await expect(
         refreshAccessToken({ ...refreshInput, tokenUrl: `http://127.0.0.1:${address.port}/token` }),
       ).rejects.toThrow("OAuth token refresh response could not be read");
+      expect(deadlines).toEqual([15_000]);
       await closed;
       await Promise.all(socketClosures);
       expect(sockets.size).toBe(0);
@@ -243,7 +251,7 @@ describe("refreshAccessToken bounds", () => {
       for (const socket of sockets) socket.destroy();
       await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
     }
-  }, 20_000);
+  });
 });
 
 describe("exchangeAuthorizationCode", () => {
@@ -723,12 +731,14 @@ describe("exchangeAuthorizationCode", () => {
     try {
       const address = server.address();
       if (!address || typeof address === "string") throw new Error("Missing test server port");
-      const started = Date.now();
+      // The production 15-second deadline, run as 20 ms.
+      const realTimeout = AbortSignal.timeout.bind(AbortSignal);
+      const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => realTimeout(ms === 15_000 ? 20 : ms));
       const error = await caught(
         exchangeAuthorizationCode({ ...input, tokenUrl: `http://127.0.0.1:${address.port}/token` }),
       );
       expect(error.message).toBe("OAuth code exchange response could not be read");
-      expect(Date.now() - started).toBeGreaterThanOrEqual(14_000);
+      expect(timeout).toHaveBeenCalledWith(15_000);
       expectNoSecrets(error);
       await Promise.all(closed);
       expect(sockets.size).toBe(0);
@@ -744,7 +754,7 @@ describe("exchangeAuthorizationCode", () => {
     }
     if (failures.length === 1) throw failures[0];
     if (failures.length > 1) throw new AggregateError(failures, "Authorization deadline test and cleanup failed");
-  }, 20_000);
+  });
 
   it("redacts network errors, malformed JSON, and secret-shaped provider codes", async () => {
     vi.stubGlobal(

@@ -3,8 +3,9 @@ import DesignSystem
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// One collection of any database: a list, gallery or board of its items with search, quick filters, order and a
-/// filter sheet. Projects, People, Companies, Events and Files are this screen over different targets.
+/// One collection of any database: a list, gallery or board of its items with search, quick filters, order, a
+/// filter sheet and, where the database declares one, a bar of chips above the items. Projects, People, Companies,
+/// Events and Files are this screen over different targets.
 struct CollectionScreen: View {
 
     // MARK: - Dependencies
@@ -98,15 +99,25 @@ private extension CollectionScreen {
             switch state.layout {
             case .list: list(state, appearance)
             case .gallery:
-                CollectionGalleryView(sections: state.sections, appearance: appearance, open: open)
+                CollectionGalleryView(sections: state.sections, appearance: appearance, open: open) {
+                    filters(state)
+                }
             case .board:
-                CollectionBoardView(sections: state.sections, appearance: appearance, open: open)
+                CollectionBoardView(sections: state.sections, appearance: appearance, open: open) {
+                    filters(state)
+                }
             }
         }
     }
 
     func list(_ state: CollectionState, _ appearance: CollectionAppearance) -> some View {
         List {
+            if state.facetBar != nil {
+                Section { filters(state) }
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+            }
             ForEach(state.sections) { section in
                 Section {
                     ForEach(section.rows) { row in
@@ -132,14 +143,24 @@ private extension CollectionScreen {
         }
     }
 
+    /// The custom filters every layout shows under the search field, in the scrolling content so that they move with
+    /// the title and the search field (a pull to refresh included) and fade under the top bar with the items. Only
+    /// a database that declares a bar has any.
+    @ViewBuilder
+    func filters(_ state: CollectionState) -> some View {
+        if let bar = state.facetBar {
+            CollectionFacetBarView(bar: bar, send: viewModel.send)
+        }
+    }
+
     @ToolbarContentBuilder
     func toolbar(_ state: CollectionState) -> some ToolbarContent {
         if state.header != nil || !state.quickFilters.isEmpty {
-            ToolbarItem(placement: .primaryAction) {
+            PlainToolbarItem(placement: .primaryAction) {
                 CollectionFilterMenu(state: state, send: viewModel.send)
             }
         }
-        ToolbarItem(placement: .primaryAction) {
+        PlainToolbarItem(placement: .primaryAction) {
             Menu {
                 if state.layouts.count > 1 {
                     Picker(selection: layoutBinding(state)) {
@@ -166,7 +187,7 @@ private extension CollectionScreen {
             .accessibilityIdentifier(CollectionsIdentifiers.layoutMenu)
         }
         if state.canCreate || state.canUpload {
-            ToolbarItem(placement: .primaryAction) {
+            PlainToolbarItem(placement: .primaryAction) {
                 addButton(state)
             }
         }

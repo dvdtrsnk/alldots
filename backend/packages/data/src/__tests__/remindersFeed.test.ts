@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { Pool } from "pg";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { runAsSystem, runInTenant } from "@semprec/shared";
+import { runAsSystem, runInTenant } from "@alldots/shared";
 import { createUser } from "../auth/usersStore.js";
 import { createChokePoint } from "../chokePoint/chokePoint.js";
 import * as databasesStore from "../chokePoint/databasesStore.js";
@@ -24,6 +24,9 @@ import {
   withTenantTransaction,
 } from "../testSupport/testDb.js";
 
+import { pinServerDay } from "../testSupport/pinServerDay.js";
+
+pinServerDay("2026-09-01");
 let adminPool: Pool;
 let dataPool: Pool;
 
@@ -192,7 +195,7 @@ function world(tenantId: string, userId: string) {
 describe("upcoming reminders feed (issue gh-1858)", () => {
   beforeAll(async () => {
     adminPool = getTestPool();
-    dataPool = await createRuntimeRolePool(adminPool, "semprec_data");
+    dataPool = await createRuntimeRolePool(adminPool, "alldots_data");
     const role = await runAsSystem("verify reminders feed role", () =>
       dataPool.query<{ rolsuper: boolean; rolbypassrls: boolean }>(
         "SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user",
@@ -324,6 +327,21 @@ describe("upcoming reminders feed (issue gh-1858)", () => {
 
       expect(ids).toEqual([dayAfter]);
       expect(ids).not.toContain(beyond);
+    });
+
+    it("lists an Event whose alert of four weeks and a day of travel brings its fire time into the window", async () => {
+      const w = await newWorld();
+      // 09:00Z on 14 November (10:00 in Prague) less 40 320 + 1 440 minutes is 09:00Z on 16 October, inside 12 hours.
+      const farAhead = await w.create("events", {
+        name: "Far ahead",
+        date: "2026-11-14",
+        timeFrom: "10:00",
+        alertMinutes: 40_320,
+        travelMinutes: 1_440,
+      });
+      const query = `?from=${encodeURIComponent(FROM)}&hours=12`;
+
+      expect(await w.itemIds(query)).toEqual([farAhead]);
     });
 
     it("lists the entries in the window [from, from + hours): its first instant in, its end instant out", async () => {
