@@ -73,7 +73,9 @@ class FakeWork {
     val deletedFollowing = mutableListOf<WorkItem>()
     var onDeleteFollowing: suspend (WorkItem) -> RepositoryResult<Unit> = { RepositoryResult.Content(Unit) }
     var catalogCalls = 0
-    val changes = ItemChanges()
+    /** The changes the window learns of from outside itself: the sync socket and the offline layer. */
+    val elsewhere = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val changes = ItemChanges(elsewhere)
 
     /** Read by an event's sheet; a task never reads it. */
     var onAttendance: suspend (String) -> RepositoryResult<EventAttendance> = {

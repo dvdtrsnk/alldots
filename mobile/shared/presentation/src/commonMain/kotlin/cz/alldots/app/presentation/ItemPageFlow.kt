@@ -28,6 +28,24 @@ internal class ItemPageFlow(
 
     fun load() = run(null)
 
+    /**
+     * Reads the page again behind the one shown, after it may have changed elsewhere; nothing happens while the page is
+     * read, saved or failed. A different version replaces the one shown; a failed read keeps it, as a quiet reread of
+     * the item does.
+     */
+    fun reread() {
+        if (host.state.page.status != PageStatus.READY) return
+        job?.cancel()
+        job = host.scope.launch {
+            val answered = answer { reads.page(itemId) }
+            ensureActive()
+            if (answered is Answer.Done && answered.value.etag != etag) {
+                etag = answered.value.etag
+                host.update { it.copy(page = PageView(PageStatus.READY, answered.value.markdown, null)) }
+            }
+        }
+    }
+
     private fun save(markdown: String) {
         if (etag != null) run(markdown)
     }

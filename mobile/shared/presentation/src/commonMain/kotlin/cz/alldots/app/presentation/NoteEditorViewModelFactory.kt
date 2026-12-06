@@ -17,8 +17,9 @@ class NoteEditorViewModelFactory(
     private val pages: NotePageRepository,
     private val journal: JournalRepository,
     private val pageChanges: Flow<String> = emptyFlow(),
+    private val itemChanges: Flow<Unit> = emptyFlow(),
 ) {
     /** One new ViewModel per call; the caller owns it (see [ScreenViewModel]). */
     fun noteEditorViewModel(source: NoteEditorSource): NoteEditorViewModel =
-        NoteEditorViewModel(source, pages, journal, NoteEditorSettings(), pageChanges)
+        NoteEditorViewModel(source, pages, journal, NoteEditorSettings(), pageChanges, itemChanges)
 }

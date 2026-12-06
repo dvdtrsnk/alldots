@@ -19,8 +19,11 @@ internal sealed interface SyncFrame {
     /** An `invalidate` frame of scope `mailThread`: the list row of the thread [threadId] changed. */
     data class MailThreadChanged(val threadId: String) : SyncFrame
 
-    /** An `invalidate` frame of scope `doc`: the page of the item [itemId] changed; it raises no topic. */
+    /** An `invalidate` frame of scope `doc`: the page of the item [itemId] changed. */
     data class PageChanged(val itemId: String) : SyncFrame
+
+    /** An `invalidate` frame of scope `inboxCards`, `overview` or `badgeCounts`: a summary of items changed. */
+    data object SummaryChanged : SyncFrame
 }
 
 /** The databases, by canonical key, whose changes each topic follows. */
@@ -33,6 +36,9 @@ private val TOPICS_BY_DATABASE_KEY: Map<String, Set<SyncTopic>> = mapOf(
     "folders" to setOf(SyncTopic.MAIL_ACCOUNTS),
     "emails" to setOf(SyncTopic.MAIL_ACCOUNTS),
 )
+
+/** The mail databases, whose changes raise only the mail topics: a mailbox syncing changes them all the time. */
+private val MAIL_DATABASE_KEYS = setOf("mailboxes", "folders", "emails", "threads")
 
 /** The notification kinds of the server whose arrival each topic follows. */
 private val TOPICS_BY_NOTIFICATION_KIND: Map<String, Set<SyncTopic>> = mapOf(
@@ -57,11 +63,17 @@ internal fun SyncFrame.topics(databaseKeys: Map<String, String>?): Set<SyncTopic
         if (databaseKeys == null) {
             SyncTopic.entries.toSet()
         } else {
-            databaseKeys[databaseId]?.let { TOPICS_BY_DATABASE_KEY[it] }.orEmpty()
+            databaseTopics(databaseKeys[databaseId])
         }
     is SyncFrame.Notified -> TOPICS_BY_NOTIFICATION_KIND[kind].orEmpty()
     is SyncFrame.MailThreadChanged -> setOf(SyncTopic.MAIL_THREADS)
-    is SyncFrame.PageChanged -> emptySet()
+    is SyncFrame.PageChanged, SyncFrame.SummaryChanged -> setOf(SyncTopic.ITEMS)
+}
+
+/** The topics of a change of the database with canonical [key] (`null` for a database without one). */
+private fun databaseTopics(key: String?): Set<SyncTopic> {
+    val named = key?.let { TOPICS_BY_DATABASE_KEY[it] }.orEmpty()
+    return if (key in MAIL_DATABASE_KEYS) named else named + SyncTopic.ITEMS
 }
 
 /**
@@ -84,6 +96,7 @@ private fun frameOf(root: JsonObject): SyncFrame? =
             "relation" -> relationFrame(root)
             "mailThread" -> root.text("threadId")?.let(SyncFrame::MailThreadChanged)
             "doc" -> docFrame(root)
+            "inboxCards", "overview", "badgeCounts" -> SyncFrame.SummaryChanged
             else -> null
         }
         "notification" -> (root["notification"] as? JsonObject)?.let(::notificationFrame)

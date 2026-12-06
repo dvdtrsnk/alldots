@@ -14,7 +14,8 @@ const val NOTE_MERGE_MAX_CELLS = 4_000_000
  *   taken once; one they changed differently is paired position by position: a block changed on both sides is
  *   merged (its type, indent, done, toggle and page id from the side that changed each, the local side when both
  *   did; its text by character), a block deleted on one side and changed on the other keeps the change, and the
- *   blocks one side added are kept, the local ones first.
+ *   blocks one side added are kept, the local ones first. An empty block both sides wrote different text into
+ *   becomes two blocks, the local one first.
  * - Text is merged by character, each with its inline style: a stretch only one side changed takes that side's
  *   characters; both changing one stretch keep the local characters and then the remote ones.
  * - Past [NOTE_MERGE_MAX_CELLS] cells of a comparison table, the local side is taken for that part.
@@ -42,10 +43,13 @@ object NoteMerge {
     /**
      * [next] with the ids of the blocks of [previous] it holds unchanged, paired by the longest common subsequence of
      * their content, so an editor showing [next] keeps its caret and its state on those blocks; the lines [next] was
-     * read from follow the renamed blocks.
+     * read from follow the renamed blocks. Between two such pairs, or before the first or after the last, as many
+     * changed blocks on both sides are paired in order: a line changed in place keeps its id, so typing that the
+     * editor sends for it while the change is shown still reaches it.
      */
     fun adopt(previous: List<NoteBlock>, next: NoteRead): NoteRead {
-        val pairs = commonPairs(previous.map(::blockKey), next.blocks.map(::blockKey)) ?: return next
+        val unchanged = commonPairs(previous.map(::blockKey), next.blocks.map(::blockKey)) ?: return next
+        val pairs = unchanged + changedInPlace(unchanged, previous.size, next.blocks.size)
         val renames = pairs.associate { (before, after) -> next.blocks[after].id to previous[before].id }
         val blocks = next.blocks.map { block -> renames[block.id]?.let { block.copy(id = it) } ?: block }
         return NoteRead(blocks, next.source.renamed(renames))
@@ -62,6 +66,8 @@ object NoteMerge {
             val mine = local.getOrNull(index)
             val theirs = remote.getOrNull(index)
             when {
+                // Two different texts typed into one empty line are two lines, not one line of both texts.
+                mine != null && theirs != null && filledApart(before, mine, theirs) -> merged += listOf(mine, theirs)
                 mine != null && theirs != null -> merged += mergedBlock(before, mine, theirs)
                 mine != null -> if (blockKey(mine) != blockKey(before)) merged += mine
                 theirs != null -> if (blockKey(theirs) != blockKey(before)) merged += theirs
@@ -72,6 +78,13 @@ object NoteMerge {
         merged += remote.drop(base.size).filter { theirs -> added.none { blockKey(it) == blockKey(theirs) } }
         return merged
     }
+
+    /** Whether both sides wrote text into the empty block [base], each a different text. */
+    private fun filledApart(base: NoteBlock, local: NoteBlock, remote: NoteBlock): Boolean =
+        base.runs.all { it.text.isEmpty() } &&
+            local.runs.any { it.text.isNotEmpty() } &&
+            remote.runs.any { it.text.isNotEmpty() } &&
+            blockKey(local) != blockKey(remote)
 
     private fun mergedBlock(base: NoteBlock, local: NoteBlock, remote: NoteBlock): NoteBlock = when {
         blockKey(local) == blockKey(base) -> remote
@@ -173,6 +186,25 @@ private fun <T, K> threeWay(
     }
     stretch(base.size, local.size, remote.size)
     return merged
+}
+
+/**
+ * The blocks changed in place around the [unchanged] pairs of two lists of [firstSize] and [secondSize] blocks: each
+ * stretch between two pairs (or before the first, or after the last) that holds as many blocks on both sides, paired
+ * in order.
+ */
+private fun changedInPlace(unchanged: List<Pair<Int, Int>>, firstSize: Int, secondSize: Int): List<Pair<Int, Int>> {
+    val pairs = mutableListOf<Pair<Int, Int>>()
+    var first = 0
+    var second = 0
+    (unchanged + (firstSize to secondSize)).forEach { (firstEnd, secondEnd) ->
+        if (firstEnd - first == secondEnd - second) {
+            for (offset in 0 until firstEnd - first) pairs += first + offset to second + offset
+        }
+        first = firstEnd + 1
+        second = secondEnd + 1
+    }
+    return pairs
 }
 
 /**

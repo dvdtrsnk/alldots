@@ -32,11 +32,11 @@ class SyncFrameTest {
         )
     }
 
-    @Test fun `a frame that a page changed is kept with its item and raises no topic`() {
+    @Test fun `a frame that a page changed is kept with its item and raises the items topic`() {
         val doc = """{"type":"invalidate","scope":"doc","docId":"d1","itemId":"$ITEM","databaseId":"$DB",""" +
             """"lastEditedAt":"2026-11-23T10:00:00.000Z"}"""
         assertEquals(SyncFrame.PageChanged(ITEM), parseSyncFrame(doc))
-        assertEquals(emptySet<SyncTopic>(), SyncFrame.PageChanged(ITEM).topics(mapOf(DB to "notes")))
+        assertEquals(setOf(SyncTopic.ITEMS), SyncFrame.PageChanged(ITEM).topics(mapOf(DB to "notes")))
         listOf(
             doc.replace("\"docId\":\"d1\",", ""),
             doc.replace("\"itemId\":\"$ITEM\",", ""),
@@ -49,7 +49,6 @@ class SyncFrameTest {
             "not json",
             "[]",
             """{"type":"invalidate","scope":"schema","databaseId":"$DB"}""",
-            """{"type":"invalidate","scope":"badgeCounts"}""",
             """{"type":"doc:ack","docId":"$DB","clientUpdateId":"x"}""",
             item.replace("\"op\":\"update\"", "\"op\":\"rename\""),
             item.replace("\"databaseId\":\"$DB\"", "\"databaseId\":7"),
@@ -67,20 +66,27 @@ class SyncFrameTest {
     @Test fun `a frame raises the topics of its database or notification kind`() {
         val keys = mapOf(
             "c" to "calendars", "e" to "events", "t" to "tasks", "i" to "invitations",
-            "m" to "mailboxes", "f" to "folders", "x" to "emails", "n" to "notes"
+            "m" to "mailboxes", "f" to "folders", "x" to "emails", "h" to "threads", "n" to "notes",
+            "p" to "projects", "j" to "journal",
         )
         val calendar = setOf(SyncTopic.CALENDAR)
+        val calendarItems = setOf(SyncTopic.CALENDAR, SyncTopic.ITEMS)
         val mail = setOf(SyncTopic.MAIL_ACCOUNTS)
+        val items = setOf(SyncTopic.ITEMS)
         mapOf(
-            SyncFrame.DatabaseChanged("c") to calendar,
-            SyncFrame.DatabaseChanged("e") to calendar,
-            SyncFrame.DatabaseChanged("t") to calendar,
-            SyncFrame.DatabaseChanged("i") to setOf(SyncTopic.INVITATIONS),
+            SyncFrame.DatabaseChanged("c") to calendarItems,
+            SyncFrame.DatabaseChanged("e") to calendarItems,
+            SyncFrame.DatabaseChanged("t") to calendarItems,
+            SyncFrame.DatabaseChanged("i") to setOf(SyncTopic.INVITATIONS, SyncTopic.ITEMS),
             SyncFrame.DatabaseChanged("m") to mail,
             SyncFrame.DatabaseChanged("f") to mail,
             SyncFrame.DatabaseChanged("x") to mail,
-            SyncFrame.DatabaseChanged("n") to emptySet(),
-            SyncFrame.DatabaseChanged("unknown") to emptySet(),
+            SyncFrame.DatabaseChanged("h") to emptySet(),
+            SyncFrame.DatabaseChanged("n") to items,
+            SyncFrame.DatabaseChanged("p") to items,
+            SyncFrame.DatabaseChanged("j") to items,
+            SyncFrame.DatabaseChanged("unknown") to items,
+            SyncFrame.SummaryChanged to items,
             SyncFrame.Notified("calendar_invitation") to setOf(SyncTopic.INVITATIONS),
             SyncFrame.Notified("calendar_event_added") to calendar,
             SyncFrame.Notified("calendar_event_changed") to calendar,
@@ -91,6 +97,13 @@ class SyncFrameTest {
             SyncFrame.Notified("approval_pending") to emptySet(),
             SyncFrame.MailThreadChanged(ITEM) to setOf(SyncTopic.MAIL_THREADS),
         ).forEach { (frame, topics) -> assertEquals(topics, frame.topics(keys), frame.toString()) }
+    }
+
+    @Test fun `the inbox card and overview and badge count frames are kept as a summary change`() {
+        listOf("inboxCards", "overview", "badgeCounts").forEach { scope ->
+            val raw = """{"type":"invalidate","scope":"$scope","op":"created","cardId":"c1"}"""
+            assertEquals(SyncFrame.SummaryChanged, parseSyncFrame(raw), raw)
+        }
     }
 
     @Test fun `without the schema a database change raises every topic`() {

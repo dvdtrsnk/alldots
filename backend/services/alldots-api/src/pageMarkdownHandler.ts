@@ -8,7 +8,7 @@ import { dispatchGenericOperation, restActor } from "./adapter/genericBinding.js
 import { statusForError, toErrorResponseBody } from "./adapter/errorContract.js";
 import {
   extractBearerToken,
-  NO_STORE,
+  NO_STORE_NO_TRANSFORM,
   PayloadTooLargeError,
   readJsonBody,
   readRawBody,
@@ -50,7 +50,7 @@ export function createPageMarkdownRequestListener(pool: Pool, service: GenericAp
       res.writeHead(200, {
         "Content-Type": "text/markdown; charset=utf-8",
         ETag: `"${page.etag}"`,
-        "Cache-Control": NO_STORE,
+        "Cache-Control": NO_STORE_NO_TRANSFORM,
         "X-Content-Type-Options": "nosniff",
       });
       res.end(page.markdown);
@@ -239,14 +239,26 @@ export function createPageReplaceRequestListener(
         }
         return dispatchGenericOperation(service, "page.replace", restActor(userId), input);
       });
-      sendJson(res, 200, { trashedPages: replaced.trashedPages }, { ETag: `"${replaced.etag}"` });
+      sendJson(
+        res,
+        200,
+        { trashedPages: replaced.trashedPages },
+        { ETag: `"${replaced.etag}"` },
+        NO_STORE_NO_TRANSFORM,
+      );
     } catch (err) {
       if (err instanceof PayloadTooLargeError) {
         sendJson(res, 413, { error: { code: "payload_too_large" } });
         return;
       }
       if (err instanceof PageVersionConflictError) {
-        sendJson(res, statusForError(err), toErrorResponseBody(err), { ETag: `"${err.currentEtag}"` });
+        sendJson(
+          res,
+          statusForError(err),
+          toErrorResponseBody(err),
+          { ETag: `"${err.currentEtag}"` },
+          NO_STORE_NO_TRANSFORM,
+        );
         return;
       }
       if (err instanceof ChokePointError) {

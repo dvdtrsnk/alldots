@@ -30,7 +30,7 @@ describe("GET /api/items/:id/page.md (issue #1678)", () => {
     const response = await readMd(harness.headersA, host);
     expect(response.status).toBe(200);
     expect(response.headers.get("content-type")).toBe("text/markdown; charset=utf-8");
-    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(response.headers.get("cache-control")).toBe("no-store, no-transform");
     expect(response.headers.get("etag")).toMatch(/^"[A-Za-z0-9_-]{43}"$/);
     const body = await response.text();
     expect(body).toBe("First point\n\nSecond point");

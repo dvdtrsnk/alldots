@@ -8,11 +8,27 @@ export class PayloadTooLargeError extends Error {}
 export const NO_STORE = "no-store";
 
 /**
+ * `no-store` for a body whose strong `ETag` a client sends back in `If-Match`. `no-transform` keeps
+ * a proxy from compressing the body, which would weaken that `ETag` to `W/"…"` (Cloudflare does).
+ */
+export const NO_STORE_NO_TRANSFORM = "no-store, no-transform";
+
+/**
  * `Cache-Control: no-store` is written last, so a caller's own `Cache-Control` cannot weaken it.
  */
-export function sendJson(res: ServerResponse, status: number, body: unknown, headers?: Record<string, string>): void {
+export function sendJson(
+  res: ServerResponse,
+  status: number,
+  body: unknown,
+  headers?: Record<string, string>,
+  cacheControl: typeof NO_STORE | typeof NO_STORE_NO_TRANSFORM = NO_STORE,
+): void {
   const payload = JSON.stringify(body);
-  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", ...headers, "Cache-Control": NO_STORE });
+  res.writeHead(status, {
+    "Content-Type": "application/json; charset=utf-8",
+    ...headers,
+    "Cache-Control": cacheControl,
+  });
   res.end(payload);
 }
 

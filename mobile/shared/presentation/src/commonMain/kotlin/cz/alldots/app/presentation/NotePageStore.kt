@@ -82,7 +82,8 @@ internal class NotePageStore(
      * Reads the page again in place; nothing happens while a change waits to be written or the page is not shown. An
      * answer is dropped when a change, a write or another read came meanwhile: it may be older than what they left.
      * The blocks the answer holds unchanged keep their ids, so the caret stays: the server tells of every write of the
-     * page, this device's own included, and a reread follows each.
+     * page, this device's own included, and a reread follows each. An answer of the version the device holds already
+     * changes nothing.
      */
     fun reread() {
         if (host.state.phase != NoteEditorPhase.CONTENT || host.state.saving || source is NoteEditorSource.Text) return
@@ -91,9 +92,12 @@ internal class NotePageStore(
         loadJob = host.scope.launch {
             val answered = reads.fetch()
             ensureActive()
-            if (answered is Answer.Done && generation == seen && !host.state.saving) {
-                apply(answered.value, inPlace = true)
-            }
+            // The version this device holds already (most often the echo of its own write) is not applied again:
+            // applying it in place would race with typing the editor has not reported yet.
+            val news = (answered as? Answer.Done)?.value
+                ?.takeIf { it.etag != etag || it.title != host.state.title }
+                ?.takeIf { generation == seen && !host.state.saving }
+            if (news != null) apply(news, inPlace = true)
         }
     }
 
