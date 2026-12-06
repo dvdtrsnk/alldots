@@ -290,6 +290,54 @@ class CalendarGesturesTest : MainDispatcherTest() {
             }
         }
 
+    @Test fun `answering for the later events shows them moved with the dragged one while the write runs`() =
+        runTest(dispatcher) {
+            val later = entry(
+                "series@2026-10-17",
+                schedule = schedule("09:00", "09:30", DAY_ZERO.plusDays(1)),
+                readOnly = true,
+                seriesId = "series",
+            )
+            serve(STANDUP, later)
+            val vm = loaded()
+            val gate = CompletableDeferred<Unit>()
+            repository.writeGate = gate
+            act(vm, CalendarAction.Gesture.DragMove(STANDUP.id, "2026-10-16", 8 * 60, false, null))
+            act(vm, CalendarAction.Gesture.EndDrag(true))
+            vm.onAction(CalendarAction.Gesture.ApplyScope(CalendarChangeScope.FUTURE_EVENTS))
+            runCurrent()
+            assertEquals(8 * 60, vm.item(STANDUP.id).startMinutes, "The dragged occurrence is drawn at the drop")
+            assertEquals(8 * 60, vm.item(later.id).startMinutes, "A later occurrence of the series moves with it")
+
+            gate.complete(Unit)
+            runCurrent()
+            vm.close()
+        }
+
+    @Test fun `answering for this event only leaves the later events where they are while the write runs`() =
+        runTest(dispatcher) {
+            val later = entry(
+                "series@2026-10-17",
+                schedule = schedule("09:00", "09:30", DAY_ZERO.plusDays(1)),
+                readOnly = true,
+                seriesId = "series",
+            )
+            serve(STANDUP, later)
+            val vm = loaded()
+            val gate = CompletableDeferred<Unit>()
+            repository.writeGate = gate
+            act(vm, CalendarAction.Gesture.DragMove(STANDUP.id, "2026-10-16", 8 * 60, false, null))
+            act(vm, CalendarAction.Gesture.EndDrag(true))
+            vm.onAction(CalendarAction.Gesture.ApplyScope(CalendarChangeScope.THIS_EVENT))
+            runCurrent()
+            assertEquals(8 * 60, vm.item(STANDUP.id).startMinutes)
+            assertEquals(9 * 60, vm.item(later.id).startMinutes)
+
+            gate.complete(Unit)
+            runCurrent()
+            vm.close()
+        }
+
     @Test fun `cancelling the question puts the event back and writes nothing`() = runTest(dispatcher) {
         serve(STANDUP)
         val vm = loaded()
