@@ -9,8 +9,9 @@ import SwiftUI
 /// bar to answer it. Both have a description, a project, people, attachments and delete. The pickers push inside the
 /// sheet. Text typed into a field stays in the feature ViewModel until the field is left or the sheet is closed; the
 /// shared ViewModel gets it then. The description is a note in the light note editor, kept as Markdown, which hands
-/// each change to the shared ViewModel. A sheet that also shows another page of the item puts its switch
-/// (`principal`) in the middle of the bar, in place of the title. A change of an occurrence of a repeating event that
+/// each change to the shared ViewModel and shows a description changed elsewhere once the item is read again. A
+/// sheet that also shows another page of the item puts its switch (`principal`) in the middle of the bar, in place of
+/// the title. A change of an occurrence of a repeating event that
 /// the shared ViewModel holds back is asked about in the middle of the screen, as the system Calendar asks: this event
 /// only, or the future ones too; the field keeps the typed text while it asks and after Cancel.
 struct ItemDetailsScreen<Principal: View>: View {
@@ -187,7 +188,8 @@ private extension ItemDetailsScreen {
                 focus: descriptionFocus,
                 makeModel: { makeNote(.text(state.description)) },
                 router: NoSubpagesRouter(),
-                onTextChanged: { viewModel.send(.setDescription($0)) }
+                onTextChanged: { viewModel.send(.setDescription($0)) },
+                text: state.description
             )
         }
         .onChange(of: focus) { old, _ in

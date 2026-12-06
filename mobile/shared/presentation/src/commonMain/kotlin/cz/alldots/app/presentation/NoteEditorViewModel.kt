@@ -14,7 +14,8 @@ import kotlinx.coroutines.launch
  * [pageChanges] names the item of the page shown, the page is read again quietly, unless a change waits to be
  * written. It is also read again on every [itemChanges]: the sync socket raises them after it reconnects, when it
  * missed the frames of the time the window was in the background, and a Journal period without a page yet learns
- * so of the page another device created for it.
+ * so of the page another device created for it. A note kept as text shows the Markdown its owner hands it
+ * ([NoteEditorAction.ShowText]) in place, unless a change of its own has not reached the owner yet.
  */
 class NoteEditorViewModel internal constructor(
     source: NoteEditorSource,
@@ -52,6 +53,7 @@ class NoteEditorViewModel internal constructor(
             NoteEditorAction.Refresh -> store.reread()
             NoteEditorAction.DismissProblem -> update { it.copy(problem = null, problemFailure = null) }
             NoteEditorAction.Flush -> store.flush()
+            is NoteEditorAction.ShowText -> store.reread(action.markdown)
             is NoteEditorAction.MakeSubpage -> subpages.makeSubpage(action.blockId)
             is NoteEditorAction.OpenPage -> subpages.open(action.blockId)
             is NoteEditorAction.SetTitle -> subpages.rename(action.title)
