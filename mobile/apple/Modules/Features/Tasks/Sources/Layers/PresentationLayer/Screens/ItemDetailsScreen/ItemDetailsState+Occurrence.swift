@@ -2,6 +2,7 @@ import CoreKit
 
 /// Why the repeat of an occurrence cannot be changed from its details.
 enum RepeatLock: Equatable, CaseIterable {
+
     case done
     case skipped
     case missed
