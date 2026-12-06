@@ -205,6 +205,8 @@ export async function buildSubtitleParts(
           ...timeParts(properties),
           ...(recurrence === null ? [] : [{ kind: "recurrence" as const, value: recurrence }]),
           ...linkedOf(source, "project"),
+          // Only a missed occurrence names its status: it looks open otherwise, and was not done on its day.
+          ...(properties.status === "missed" ? [{ kind: "status" as const, value: "missed" }] : []),
         );
         break;
       }
