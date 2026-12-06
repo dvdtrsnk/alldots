@@ -139,6 +139,33 @@ final class CalendarViewModelTests: XCTestCase {
     }
 
     @MainActor
+    func testHoldingTheSamePlaceWhileTheSavedEventIsReadReplacesItWithAFreshHold() async throws {
+        let model = ScriptedCalendarScreenModel(state: loading)
+        let router = CalendarRouterSpy()
+        let viewModel = CalendarViewModel(model: model, router: router)
+        let observer = Task { await viewModel.observe() }
+        viewModel.holdNewEvent(day: "2026-10-16", startMinutes: 540)
+        viewModel.openNewEvent()
+        model.emit(.openNewItem(day: "2026-10-16", startMinutes: 540))
+        try await eventually { router.closeNewItem != nil }
+        var awaiting = CalendarState(phase: .content, selectedDay: "2026-10-16", today: "2026-10-16")
+        awaiting.awaitsWrite = true
+        model.publish(awaiting)
+        try await eventually { viewModel.state.awaitsWrite }
+        router.closeNewItem?()
+        XCTAssertEqual(viewModel.newEvent?.opened, true)
+
+        viewModel.holdNewEvent(day: "2026-10-16", startMinutes: 540)
+        XCTAssertEqual(viewModel.newEvent?.opened, false, "The place is held again, not skipped as already held")
+
+        awaiting.awaitsWrite = false
+        model.publish(awaiting)
+        try await eventually { !viewModel.state.awaitsWrite }
+        XCTAssertEqual(viewModel.newEvent?.opened, false, "A later read does not drop the new hold")
+        observer.cancel()
+    }
+
+    @MainActor
     func testANewEventLetGoOfWithoutItsSheetIsDropped() {
         let model = ScriptedCalendarScreenModel(state: loading)
         let viewModel = CalendarViewModel(model: model, router: CalendarRouterSpy())
