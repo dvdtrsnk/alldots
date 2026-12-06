@@ -18,7 +18,7 @@ import { inviteEventPerson, replaceEventPeople } from "./eventParticipantsWrites
 import type { CustomRouteResult, RouteParams, RouteBody, RouteUser, RouteLocale } from "../customRoute.js";
 import { requireUuidParam } from "../customRoute.js";
 
-interface EventParticipant {
+export interface EventParticipant {
   personId: string;
   name: string | null;
   /** The stored option value. */
@@ -64,7 +64,7 @@ function toParticipant(row: z.infer<typeof participantRow>): EventParticipant {
  * Unordered. `null` for no live Event of the tenant (unknown, wrong database, trashed, hidden by RLS, no Events
  * database).
  */
-async function readEventParticipants(client: PoolClient, eventId: string): Promise<EventParticipant[] | null> {
+export async function readEventParticipants(client: PoolClient, eventId: string): Promise<EventParticipant[] | null> {
   const events = await getDatabaseByModuleId(client, EVENTS_MODULE_ID);
   if (events === null) return null;
   const event = await getItemById(client, events.id, eventId);

@@ -5,7 +5,8 @@ public enum CalendarOpen: Equatable, Sendable {
 
     case calendars
     case invitations
-    case newItem(day: String)
+    /// A new item on `day`, starting at `startMinutes` of the day when it is given.
+    case newItem(day: String, startMinutes: Int? = nil)
     case sleep(night: String)
     /// The calendar as a list from `day` (`YYYY-MM-DD`) on.
     case agenda(day: String)

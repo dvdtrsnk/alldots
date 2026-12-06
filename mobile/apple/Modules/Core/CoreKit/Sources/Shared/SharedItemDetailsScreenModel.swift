@@ -52,6 +52,8 @@ extension SharedItemDetailsScreenModel {
             kind: ItemKind(state.kind),
             title: state.title,
             done: state.done,
+            skipped: state.skipped,
+            history: state.history.map(ItemHistoryEntry.init),
             description: state.description_,
             place: state.place,
             flagged: state.flagged,
@@ -62,6 +64,8 @@ extension SharedItemDetailsScreenModel {
             allDay: state.allDay,
             lengthMinutes: state.lengthMinutes.map { Int(truncating: $0) },
             repeats: TaskRepeat(state.repeat),
+            repeatRule: state.repeatRule.map(RepeatRule.init),
+            canSkipOccurrence: state.canSkipOccurrence,
             project: state.project.map(ProjectRef.init),
             people: state.people.map(EntityRef.init),
             files: state.files.map(EntityRef.init),
@@ -72,14 +76,33 @@ extension SharedItemDetailsScreenModel {
             choices: choices(state.choices),
             projectChoices: state.projectChoices.map(ProjectRef.init),
             personChoices: state.personChoices.map(EntityRef.init),
-            notice: state.notice.map(FailureKind.init)
+            notice: state.notice.map(FailureKind.init),
+            attendance: state.attendance.map(ItemAttendance.init),
+            sentAnswer: state.sentAnswer.map(AttendanceReply.init),
+            repeating: state.repeating
         )
     }
 
     static func action(_ action: ItemDetailsAction) -> any SharedSDK.ItemDetailsAction {
         switch action {
-        case .retry, .dismissNotice, .loadChoices, .toggleDone, .delete:
-            plainAction(action)
+        case .retry: SharedSDK.ItemDetailsActionRetry.shared
+        case .dismissNotice: SharedSDK.ItemDetailsActionDismissNotice.shared
+        case .loadChoices: SharedSDK.ItemDetailsActionLoadChoices.shared
+        case .setRepeatRule(let rule): SharedSDK.ItemDetailsActionSetRepeatRule(rule: rule.shared)
+        case .toggleDone, .skip, .skipOccurrence, .delete, .deleteFollowing:
+            lifecycleAction(action)
+        case .answerAttendance(let reply, let onlyOccurrence):
+            SharedSDK.ItemDetailsActionAnswerAttendance(reply: reply.shared, onlyOccurrence: onlyOccurrence)
+        case .invite(let invitees, let onlyOccurrence, let mailboxId):
+            SharedSDK.ItemDetailsActionInvite(
+                invitees: invitees.map(\.shared),
+                onlyOccurrence: onlyOccurrence,
+                mailboxId: mailboxId
+            )
+        case .removeAttendee(let address, let onlyOccurrence):
+            SharedSDK.ItemDetailsActionRemoveAttendee(address: address, onlyOccurrence: onlyOccurrence)
+        case .openPerson(let personId):
+            SharedSDK.ItemDetailsActionOpenPerson(personId: personId)
         case .setTitle, .setDescription, .setPlace, .setFlagged, .setRepeat:
             fieldAction(action)
         case .setDate, .setTimed, .setEnded, .setTimeFrom, .setTimeTo, .setAllDay:
@@ -89,13 +112,13 @@ extension SharedItemDetailsScreenModel {
         }
     }
 
-    private static func plainAction(_ action: ItemDetailsAction) -> any SharedSDK.ItemDetailsAction {
+    private static func lifecycleAction(_ action: ItemDetailsAction) -> any SharedSDK.ItemDetailsAction {
         switch action {
-        case .retry: SharedSDK.ItemDetailsActionRetry.shared
-        case .dismissNotice: SharedSDK.ItemDetailsActionDismissNotice.shared
-        case .loadChoices: SharedSDK.ItemDetailsActionLoadChoices.shared
         case .toggleDone: SharedSDK.ItemDetailsActionToggleDone.shared
-        default: SharedSDK.ItemDetailsActionDelete.shared
+        case .skip: SharedSDK.ItemDetailsActionSkip.shared
+        case .skipOccurrence: SharedSDK.ItemDetailsActionSkipOccurrence.shared
+        case .delete: SharedSDK.ItemDetailsActionDelete.shared
+        default: SharedSDK.ItemDetailsActionDeleteFollowing.shared
         }
     }
 
@@ -144,6 +167,7 @@ extension SharedItemDetailsScreenModel {
     static func effect(_ effect: any SharedSDK.ItemDetailsEffect) -> ItemDetailsEffect {
         switch onEnum(of: effect) {
         case .deleted: .deleted
+        case .showPerson(let effect): .showPerson(personId: effect.personId)
         }
     }
 

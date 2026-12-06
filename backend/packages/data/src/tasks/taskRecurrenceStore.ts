@@ -10,36 +10,19 @@ import {
   type TaskRecurrenceRule,
 } from "./taskRecurrenceRule.js";
 
-/**
- * The properties a series' occurrences are created from. `persistent` is legacy: stored templates keep the
- * boolean, new series store `false`, and no reader outside this module sees it (`publicTaskRecurrenceTemplate`).
- */
+/** The properties a series' occurrences are created from. */
 const templateSchema = z
   .object({
     name: z.string().nullable(),
     timeFrom: z.string().nullable(),
     timeTo: z.string().nullable(),
     notifications: z.boolean(),
-    persistent: z.boolean(),
     flagged: z.boolean(),
     description: z.string().nullable(),
   })
   .strict();
 
 export type TaskRecurrenceTemplate = z.infer<typeof templateSchema>;
-
-export type PublicTaskRecurrenceTemplate = Omit<TaskRecurrenceTemplate, "persistent">;
-
-export function publicTaskRecurrenceTemplate(template: TaskRecurrenceTemplate): PublicTaskRecurrenceTemplate {
-  return {
-    name: template.name,
-    timeFrom: template.timeFrom,
-    timeTo: template.timeTo,
-    notifications: template.notifications,
-    flagged: template.flagged,
-    description: template.description,
-  };
-}
 
 /**
  * Unlike `types.ts`'s loosely typed `TaskRecurrenceRow`, carries the validated, discriminated `TaskRecurrenceRule`.
@@ -272,4 +255,54 @@ export async function reactivateTaskRecurrenceAfterTrash(
 
 export async function setTaskRecurrenceActive(client: Queryable, itemId: string, active: boolean): Promise<void> {
   await client.query(`UPDATE task_recurrence SET active = $2 WHERE item_id = $1`, [itemId, active]);
+}
+
+/** Records that the series skipped `dates`, so the projection shows no occurrence there. Call holding the series row lock. */
+export async function addTaskRecurrenceSkippedDates(
+  client: PoolClient,
+  seriesId: string,
+  dates: readonly string[],
+): Promise<void> {
+  if (dates.length === 0) return;
+  const result = await client.query(
+    `UPDATE task_recurrence
+     SET skipped_dates = ARRAY(SELECT DISTINCT d FROM unnest(skipped_dates || $2::date[]) AS d ORDER BY d)
+     WHERE series_id = $1::uuid`,
+    [seriesId, dates],
+  );
+  requireAffectedRows(result, "task_recurrence series row");
+}
+
+/**
+ * The status of the series' non-deleted stored occurrence on `occurrenceDate`, or null without one. Run holding the
+ * series row lock, so a concurrent advance cannot create the occurrence before the caller's write.
+ */
+export async function findSeriesOccurrence(
+  client: PoolClient,
+  databaseId: string,
+  seriesId: string,
+  occurrenceDate: string,
+): Promise<{ id: string; status: string | null } | null> {
+  const { rows } = await client.query<{ id: string; status: string | null }>(
+    `SELECT id, properties->>'status' AS status FROM items
+     WHERE database_id = $1 AND deleted_at IS NULL
+       AND properties->>'seriesId' = $2 AND properties->>'occurrenceDate' = $3
+     ORDER BY id LIMIT 1`,
+    [databaseId, seriesId, occurrenceDate],
+  );
+  return rows[0] ?? null;
+}
+
+/** The series' occurrences that are stored and not deleted, whatever their status. */
+export async function countSeriesOccurrences(
+  client: PoolClient,
+  databaseId: string,
+  seriesId: string,
+): Promise<number> {
+  const { rows } = await client.query<{ count: number }>(
+    `SELECT count(*)::int AS count FROM items
+     WHERE database_id = $1 AND deleted_at IS NULL AND properties->>'seriesId' = $2`,
+    [databaseId, seriesId],
+  );
+  return requireSingleRow(rows, "series occurrence count").count;
 }

@@ -6,8 +6,13 @@ import { ValidationError } from "../errors.js";
 import { TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import type { ItemRow } from "../types.js";
 import { occurrenceDatesInRange } from "./nextDueDate.js";
-import { parseTaskRecurrenceRule, TASK_RECURRENCE_MODES } from "./taskRecurrenceRule.js";
-import { parseTaskRecurrenceTemplate, publicTaskRecurrenceTemplate } from "./taskRecurrenceStore.js";
+import {
+  parseTaskRecurrenceRule,
+  TASK_RECURRENCE_MODES,
+  type TaskRecurrenceMode,
+  type TaskRecurrenceRule,
+} from "./taskRecurrenceRule.js";
+import { parseTaskRecurrenceTemplate } from "./taskRecurrenceStore.js";
 
 /** Longest range, in days with both ends counted. */
 const MAX_RANGE_DAYS = 400;
@@ -35,6 +40,10 @@ const seriesRowSchema = z.object({
   template: z.unknown(),
   active: z.boolean(),
   last_occurrence: z.string().nullable(),
+  skipped_dates: z.array(z.string()),
+  current_occurrence: z.string().nullable(),
+  current_date: z.string().nullable(),
+  stored_count: z.number(),
 });
 
 const itemRowSchema = z.object({
@@ -49,6 +58,36 @@ const itemRowSchema = z.object({
   occurrence_date: z.string(),
 });
 
+function calendarDateOrNull(value: string | null): string | null {
+  return value !== null && CALENDAR_DATE.test(value) && DateTime.fromISO(value, { zone: "utc" }).isValid ? value : null;
+}
+
+/**
+ * A fixed series' rule dates from its anchor. A floating series steps from its current occurrence's day, after
+ * that day, and with a `count` only as many as its stored occurrences leave; without a current occurrence it has
+ * no virtual dates.
+ */
+function virtualDates(
+  entry: {
+    mode: TaskRecurrenceMode;
+    rule: TaskRecurrenceRule;
+    anchorDate: string;
+    currentDay: string | null;
+    storedCount: number;
+  },
+  from: string,
+  to: string,
+): string[] {
+  if (entry.mode === "fixed") return occurrenceDatesInRange(entry.rule, entry.anchorDate, from, to);
+  if (entry.currentDay === null) return [];
+  const count = "count" in entry.rule ? entry.rule.count : undefined;
+  if (count !== undefined && entry.storedCount >= count) return [];
+  // The current occurrence is step 0 of the remaining count.
+  const rule = count === undefined ? entry.rule : { ...entry.rule, count: count - entry.storedCount + 1 };
+  const currentDay = entry.currentDay;
+  return occurrenceDatesInRange(rule, currentDay, from, to).filter((date) => date > currentDay);
+}
+
 function requireCalendarDate(value: string, field: keyof ProjectTaskOccurrencesInput): DateTime {
   const day = CALENDAR_DATE.test(value) ? DateTime.fromISO(value, { zone: "utc" }) : null;
   if (!day?.isValid) throw new ValidationError(`'${field}' must be a calendar date YYYY-MM-DD`, { field });
@@ -57,10 +96,14 @@ function requireCalendarDate(value: string, field: keyof ProjectTaskOccurrencesI
 
 /**
  * Projects every recurring series over `[from, to]`. For each rule date in range and not before `anchor_date`,
- * returns the non-deleted materialized item, else a virtual occurrence from the template (without legacy
- * `persistent`) plus `date` and `status` (`missed` before `today`, else `notDone`). The anchor bounds virtual dates
- * only: materialized occurrences in range are always returned. An inactive series projects nothing after its last
- * materialized occurrence.
+ * returns the non-deleted materialized item, else a virtual occurrence from the template plus `date` and `status`
+ * (`missed` before `today`, else `notDone`). The anchor bounds virtual dates only: materialized occurrences in range
+ * are always returned. An inactive series projects nothing after its last materialized occurrence.
+ *
+ * No virtual occurrence is projected on a date the series skipped (`skipped_dates`), nor on a rule date after the
+ * current occurrence's `occurrenceDate` up to the day it was moved to: moving it later takes those dates' place.
+ * A floating series' virtual dates step from the current occurrence's day, since its next dates depend on when
+ * that one is completed; its `count` is what the stored occurrences have left.
  *
  * At most two queries whatever the range. Ranges over 400 days, inverted ranges and non-dates are a
  * `ValidationError`. Writes nothing.
@@ -83,8 +126,18 @@ export async function projectTaskOccurrences(
          SELECT max(i.properties->>'occurrenceDate') FROM items i
          WHERE i.database_id = (SELECT id FROM databases WHERE owner_module_id = $1)
            AND i.deleted_at IS NULL AND i.properties->>'seriesId' = r.series_id::text
-       ) END AS last_occurrence
+       ) END AS last_occurrence,
+       r.skipped_dates::text[] AS skipped_dates,
+       cur.properties->>'occurrenceDate' AS current_occurrence,
+       cur.properties->>'date' AS current_date,
+       CASE WHEN r.mode = 'floating' THEN (
+         SELECT count(*)::int FROM items i
+         WHERE i.database_id = (SELECT id FROM databases WHERE owner_module_id = $1)
+           AND i.deleted_at IS NULL AND i.properties->>'seriesId' = r.series_id::text
+       ) ELSE 0 END AS stored_count
      FROM task_recurrence r
+     LEFT JOIN items cur ON cur.id = r.item_id AND cur.deleted_at IS NULL
+       AND cur.properties->>'seriesId' = r.series_id::text
      WHERE r.series_id IS NOT NULL AND r.anchor_date IS NOT NULL
      ORDER BY r.series_id`,
     [TASKS_MODULE_ID],
@@ -92,12 +145,19 @@ export async function projectTaskOccurrences(
   const series = seriesResult.rows.map((raw) => {
     const row = seriesRowSchema.parse(raw);
     const mode = assertKnownValue(TASK_RECURRENCE_MODES, row.mode, "task recurrence mode");
+    const currentOccurrence = calendarDateOrNull(row.current_occurrence);
+    const currentDay = calendarDateOrNull(row.current_date) ?? currentOccurrence;
     return {
       seriesId: row.series_id,
+      mode,
       rule: parseTaskRecurrenceRule(mode, row.rule),
       anchorDate: row.anchor_date,
       template: parseTaskRecurrenceTemplate(row.template),
       lastVirtualDate: row.active ? input.to : row.last_occurrence,
+      skipped: new Set(row.skipped_dates),
+      currentOccurrence,
+      currentDay,
+      storedCount: row.stored_count,
     };
   });
   if (series.length === 0) return [];
@@ -138,17 +198,18 @@ export async function projectTaskOccurrences(
   for (const entry of series) {
     if (entry.lastVirtualDate === null) continue;
     const end = entry.lastVirtualDate < input.to ? entry.lastVirtualDate : input.to;
-    for (const date of occurrenceDatesInRange(entry.rule, entry.anchorDate, input.from, end)) {
+    for (const date of virtualDates(entry, input.from, end)) {
       const id = `${entry.seriesId}@${date}`;
-      if (materialized.has(id)) continue;
+      if (materialized.has(id) || entry.skipped.has(date)) continue;
+      const { currentOccurrence, currentDay } = entry;
+      if (currentOccurrence !== null && currentDay !== null && date > currentOccurrence && date <= currentDay) continue;
       occurrences.push({
         virtual: true,
         id,
         seriesId: entry.seriesId,
         occurrenceDate: date,
-        // The legacy `persistent` template field is no Tasks property.
         properties: {
-          ...publicTaskRecurrenceTemplate(entry.template),
+          ...entry.template,
           date,
           status: date < input.today ? "missed" : "notDone",
         },

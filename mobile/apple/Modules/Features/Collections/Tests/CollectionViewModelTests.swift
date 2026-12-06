@@ -48,6 +48,45 @@ final class CollectionViewModelTests: XCTestCase {
     }
 
     @MainActor
+    func testADropOnAnotherSectionMovesEachItemThatCameFromElsewhere() {
+        let client = CollectionSection(kind: .option, key: "client", label: "Client", color: nil, rows: [])
+        let unsorted = CollectionSection(kind: .unsorted, key: "", label: "", color: nil, rows: [])
+        var state = loaded
+        state.sections = [client, unsorted]
+        state.sectionsMovable = true
+        let model = ScriptedCollectionScreenModel(state: state)
+        let viewModel = CollectionViewModel(model: model, router: RouterSpy())
+        let dropped = [
+            CollectionItemTransfer(id: "p1", title: "Alpha", section: ""),
+            CollectionItemTransfer(id: "p2", title: "Beta", section: "client"),
+            CollectionItemTransfer(id: "p3", title: "Gamma", section: "home")
+        ]
+        CollectionItemTransfer.moves(dropped, to: client).forEach(viewModel.send)
+        CollectionItemTransfer.moves(dropped, to: unsorted).forEach(viewModel.send)
+        XCTAssertEqual(
+            model.actions,
+            [
+                .moveToSection(itemId: "p1", fromSection: "", toSection: "client"),
+                .moveToSection(itemId: "p3", fromSection: "home", toSection: "client"),
+                .moveToSection(itemId: "p2", fromSection: "client", toSection: ""),
+                .moveToSection(itemId: "p3", fromSection: "home", toSection: "")
+            ]
+        )
+    }
+
+    @MainActor
+    func testADraggedRowCarriesItsIdTitleAndTheSectionItLeaves() {
+        let row = CollectionRow(
+            id: "p1", title: "Alpha", group: nil, date: nil, subtitle: [], fileType: nil, rating: nil
+        )
+        let section = CollectionSection(kind: .option, key: "client", label: "Client", color: nil, rows: [row])
+        XCTAssertEqual(
+            CollectionItemTransfer(row, in: section),
+            CollectionItemTransfer(id: "p1", title: "Alpha", section: "client")
+        )
+    }
+
+    @MainActor
     func testOpenItemEffectsBecomeRouterCallsIncludingOnesRaisedBeforeObservation() async throws {
         let model = ScriptedCollectionScreenModel(
             state: loaded,

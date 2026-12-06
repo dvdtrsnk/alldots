@@ -45,7 +45,8 @@ public enum InboxCapturePhase: Equatable, Sendable {
 }
 
 /// The capture row of the diary's Inbox: the item types (loaded when the picker first opens), the picked type, the
-/// attached file, whether a capture is being sent and why the last one was not.
+/// attached file, whether a capture is being sent and why the last one was not. `changing` holds the ids of the items
+/// already captured whose change or deletion is being written; `changeFailure` says why the last change was not.
 public struct InboxCaptureState: Equatable, Sendable {
 
     public var types: [InboxCaptureType]
@@ -54,6 +55,8 @@ public struct InboxCaptureState: Equatable, Sendable {
     public var attachment: InboxCaptureAttachment?
     public var sending: Bool
     public var failure: Failed?
+    public var changing: Set<String>
+    public var changeFailure: Failed?
 
     public init(
         types: [InboxCaptureType] = [],
@@ -61,7 +64,9 @@ public struct InboxCaptureState: Equatable, Sendable {
         typeId: String? = nil,
         attachment: InboxCaptureAttachment? = nil,
         sending: Bool = false,
-        failure: Failed? = nil
+        failure: Failed? = nil,
+        changing: Set<String> = [],
+        changeFailure: Failed? = nil
     ) {
         self.types = types
         self.typesPhase = typesPhase
@@ -69,6 +74,8 @@ public struct InboxCaptureState: Equatable, Sendable {
         self.attachment = attachment
         self.sending = sending
         self.failure = failure
+        self.changing = changing
+        self.changeFailure = changeFailure
     }
 }
 
@@ -83,12 +90,26 @@ public enum InboxCaptureAction: Equatable, Sendable {
     /// Sends `text`, captured on `day` (`YYYY-MM-DD`) at `time` (`HH:mm`).
     case submit(text: String, day: String, time: String)
     case dismissFailure
+    /// Replaces the text of the item `itemId` already captured.
+    case editText(itemId: String, text: String)
+    /// Gives the item `itemId` the type `typeId`, one of the loaded types.
+    case changeType(itemId: String, typeId: String)
+    /// Moves the item `itemId` to `time` (`HH:mm`) of its day.
+    case changeTime(itemId: String, time: String)
+    /// Attaches a file, given as Base64 text of its bytes, to the item `itemId`.
+    case attachToItem(itemId: String, filename: String, mimeType: String, base64: String, source: InboxCaptureSource)
+    /// Takes the attachment `attachmentId` away from the item `itemId`.
+    case removeItemAttachment(itemId: String, attachmentId: String)
+    /// Deletes the item `itemId` and what its processing made.
+    case deleteItem(itemId: String)
 }
 
 public enum InboxCaptureEffect: Equatable, Sendable {
 
     /// The capture is in the Inbox.
     case captured
+    /// An item already captured was changed or deleted.
+    case changed
 }
 
 public typealias InboxCaptureScreenModel = ScreenModel<InboxCaptureState, InboxCaptureAction, InboxCaptureEffect>

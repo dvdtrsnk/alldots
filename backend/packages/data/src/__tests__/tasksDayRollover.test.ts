@@ -4,8 +4,9 @@ import { DateTime } from "luxon";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
-import { runAsSystem, runInTenant } from "@semprec/shared";
+import { runAsSystem, runInTenant } from "@alldots/shared";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
+import { SYSTEM_WRITER } from "../chokePoint/writerKind.js";
 import { createItemWithClient, updateItemWithClient } from "../chokePoint/itemWrites.js";
 import { createRelationWithClient } from "../chokePoint/relationOps.js";
 import { createViewTypeRegistry } from "../chokePoint/viewTypeRegistry.js";
@@ -247,8 +248,10 @@ function inTenant<T>(fn: () => Promise<T>): Promise<T> {
   return runInTenant(tenant, fn);
 }
 
+/** Created as the system, which keeps a day before today: a user's write would land on today at once. */
 async function task(properties: Record<string, unknown>): Promise<string> {
-  return (await inTenant(() => cp.createItem({ databaseId: tasksId, properties: { name: "Task", ...properties } }))).id;
+  const input = { databaseId: tasksId, properties: { name: "Task", ...properties } };
+  return (await inTenant(() => cp.createItem(input, undefined, undefined, SYSTEM_WRITER))).id;
 }
 
 async function row(id: string): Promise<z.infer<typeof itemRow>> {
@@ -371,7 +374,7 @@ async function reopenedSeries(preset: string): Promise<{ old: string; next: stri
 describe("the midnight Tasks rollover", () => {
   beforeAll(async () => {
     admin = getTestPool();
-    pool = await createRuntimeRolePool(admin, "semprec_data");
+    pool = await createRuntimeRolePool(admin, "alldots_data");
     const role = await runAsSystem("test:role", () =>
       pool.query<{ rolsuper: boolean; rolbypassrls: boolean }>(
         "SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user",
@@ -410,14 +413,14 @@ describe("the midnight Tasks rollover", () => {
     await admin?.end();
   });
 
-  it("moves a notDone task of yesterday 10:00-11:00 to today without times, with since yesterday", async () => {
+  it("moves a notDone task of yesterday 10:00-11:00 to today with its times, with since yesterday", async () => {
     const id = await task({ date: day(-1), timeFrom: "10:00", timeTo: "11:00" });
     await run();
     expect((await row(id)).properties).toMatchObject({
       date: day(0),
-      timeFrom: null,
-      timeTo: null,
-      time: null,
+      timeFrom: "10:00",
+      timeTo: "11:00",
+      time: "10:00–11:00",
       since: day(-1),
       sinceTime: { from: "10:00", to: "11:00" },
     });
@@ -746,7 +749,7 @@ describe("the midnight Tasks rollover", () => {
   it("observes a concurrent completion before attempting a missed transition", async () => {
     const old = await task({ date: day(-1) });
     const seriesId = await setRecurrence(old, "daily");
-    const actionPool = await createRuntimeRolePool(admin, "semprec_data");
+    const actionPool = await createRuntimeRolePool(admin, "alldots_data");
     const held = holdTransaction((client) =>
       updateItemWithClient(
         client,
@@ -888,23 +891,20 @@ describe("the midnight Tasks rollover", () => {
       const first = await invalidationsDuring(() => run());
       const moved = await row(id);
       // The Tasks transform stores the effective day with the new date, so the task is not selected again.
-      expect(moved.properties).toMatchObject({ date: day(0), timeFrom: null, timeTo: null, effectiveDate: day(0) });
+      expect(moved.properties).toMatchObject({ date: day(0), effectiveDate: day(0) });
       expect(first.get(id)).toBe(1);
       const second = await invalidationsDuring(() => run());
       expect(second.get(id)).toBeUndefined();
       expect(await row(id)).toEqual(moved);
     });
 
-    it("clears the times of a task dated today once, then leaves it alone", async () => {
+    it("leaves a task dated today alone, whatever its times", async () => {
       const id = await task({ date: day(0), timeFrom: "10:00", timeTo: "11:00" });
       await setSystemProperties([id], { effectiveDate: day(-1) });
-      const first = await invalidationsDuring(() => run());
-      const moved = await row(id);
-      expect(moved.properties).toMatchObject({ date: day(0), timeFrom: null, timeTo: null, time: null });
-      expect(first.get(id)).toBe(1);
-      const second = await invalidationsDuring(() => run());
-      expect(second.size).toBe(0);
-      expect(await row(id)).toEqual(moved);
+      const before = await row(id);
+      const events = await invalidationsDuring(() => run());
+      expect(events.get(id)).toBeUndefined();
+      expect(await row(id)).toEqual(before);
     });
 
     it("moves 101 of them and a row held during the first pass, each exactly once, in one run", async () => {

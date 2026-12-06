@@ -7,8 +7,6 @@ public enum CollectionTarget: Equatable, Sendable, Hashable {
 
     /// Every item of the database.
     case whole(databaseKey: String?, databaseId: String?)
-    /// The items of one area.
-    case ofArea(databaseKey: String, areaId: String)
     /// The items whose relation `relationKey` holds the item `itemId` (the files of a project).
     case ofItem(databaseKey: String, relationKey: String, itemId: String)
     /// The items a filter selects, such as the filter of an item's related collection.
@@ -35,6 +33,8 @@ public enum SortAxis: Equatable, Sendable, Hashable {
 public enum SectionKind: Equatable, Sendable {
 
     case none, option, day, month, letter, past, noValue
+    /// The items holding none of the values the list is sectioned by (a project without a tag); its key is empty.
+    case unsorted
 }
 
 public struct CollectionHeader: Equatable, Sendable {
@@ -208,6 +208,9 @@ public struct CollectionState: Equatable, Sendable {
     public var layout: CollectionLayout
     public var sections: [CollectionSection]
     public var filterSheet: FilterSheet?
+    /// True while the list is sectioned by the values of its database's section property (a project's tags) and a
+    /// row can be moved between those sections with `.moveToSection`.
+    public var sectionsMovable: Bool
     public var activeFilterCount: Int
     public var hasMore: Bool
     public var loadingMore: Bool
@@ -231,6 +234,7 @@ public struct CollectionState: Equatable, Sendable {
         layout: CollectionLayout = .list,
         sections: [CollectionSection] = [],
         filterSheet: FilterSheet? = nil,
+        sectionsMovable: Bool = false,
         activeFilterCount: Int = 0,
         hasMore: Bool = false,
         loadingMore: Bool = false,
@@ -253,6 +257,7 @@ public struct CollectionState: Equatable, Sendable {
         self.layout = layout
         self.sections = sections
         self.filterSheet = filterSheet
+        self.sectionsMovable = sectionsMovable
         self.activeFilterCount = activeFilterCount
         self.hasMore = hasMore
         self.loadingMore = loadingMore
@@ -277,6 +282,9 @@ public enum CollectionAction: Equatable, Sendable {
     case loadMore
     case openItem(id: String)
     case dismissWriteFailure
+    /// Moves the item from the section keyed `fromSection` to the section keyed `toSection` of the property the list
+    /// is sectioned by; the unsorted section's key is empty, and moving there clears the property.
+    case moveToSection(itemId: String, fromSection: String, toSection: String)
     case filter(Filter)
     case write(Write)
 

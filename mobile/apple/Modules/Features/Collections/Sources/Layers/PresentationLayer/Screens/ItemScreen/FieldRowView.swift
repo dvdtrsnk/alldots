@@ -17,7 +17,8 @@ struct FieldRowView: View {
 
     // MARK: - Body
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: Theme.Spacing.medium) {
+        // A switch has no text baseline: it is centred on its row, as Settings draws one.
+        HStack(alignment: field.kind == .checkbox ? .center : .firstTextBaseline, spacing: Theme.Spacing.medium) {
             Text(field.name).foregroundStyle(Theme.Colors.secondaryText).frame(minWidth: 84, alignment: .leading)
             Spacer(minLength: 0)
             value.frame(maxWidth: .infinity, alignment: .trailing)
@@ -190,6 +191,7 @@ private extension FieldRowView {
             set: { send(.edit(.setFlag(propertyKey: field.propertyKey, isOn: $0))) }
         )) { EmptyView() }
         .labelsHidden()
+        .accessibilityLabel(Text(field.name))
     }
 
     /// The text a field starts editing from.

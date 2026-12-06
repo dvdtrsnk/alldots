@@ -34,7 +34,7 @@ final class SharedCollectionMappingTests: XCTestCase {
     func testCollectionMapsEverySectionKind() {
         let kinds: [(SharedSDK.SectionKind, CoreKit.SectionKind)] = [
             (.none, CoreKit.SectionKind.none), (.option, .option), (.day, .day), (.month, .month),
-            (.letter, .letter), (.past, .past), (.noValue, .noValue)
+            (.letter, .letter), (.past, .past), (.noValue, .noValue), (.unsorted, .unsorted)
         ]
         for (kotlin, native) in kinds {
             let section = SharedSDK.CollectionSection(kind: kotlin, key: "k", label: "l", color: nil, rows: [])
@@ -64,7 +64,7 @@ final class SharedCollectionMappingTests: XCTestCase {
         let mapped = SharedCollectionScreenModel.state(fullState())
         let row = CollectionRow(
             id: "p1",
-            title: "Semprec",
+            title: "Alldots",
             group: FieldOption(key: "inProgress", label: "In progress", color: "#007AFF"),
             date: "2027-01-31",
             subtitle: [.text("t")],
@@ -92,6 +92,11 @@ final class SharedCollectionMappingTests: XCTestCase {
     }
 
     @MainActor
+    func testCollectionMapsWhetherSectionsAreMovable() {
+        XCTAssertTrue(SharedCollectionScreenModel.state(fullState()).sectionsMovable)
+    }
+
+    @MainActor
     func testCollectionMapsAFailureAndTheInitialState() {
         let failed = SharedSDK.CollectionState(
             phase: .error,
@@ -107,6 +112,7 @@ final class SharedCollectionMappingTests: XCTestCase {
             layout: .list,
             sections: [],
             filterSheet: nil,
+            sectionsMovable: false,
             activeFilterCount: 0,
             hasMore: false,
             loadingMore: false,
@@ -128,7 +134,7 @@ private extension SharedCollectionMappingTests {
         let option = SharedSDK.OptionView(key: "inProgress", label: "In progress", color: "#007AFF")
         let row = SharedSDK.CollectionRow(
             id: "p1",
-            title: "Semprec",
+            title: "Alldots",
             group: option,
             date: "2027-01-31",
             subtitle: [SharedSDK.FieldContentText(text: "t")],
@@ -160,6 +166,7 @@ private extension SharedCollectionMappingTests {
                 )
             ],
             filterSheet: sheet(),
+            sectionsMovable: true,
             activeFilterCount: 2,
             hasMore: true,
             loadingMore: true,

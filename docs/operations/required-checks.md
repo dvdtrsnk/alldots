@@ -21,79 +21,68 @@ the `ci` triggers on both branches, the `promotion-source` check, and this docum
 
 ## Contexts required today
 
-| Context             | Produced by                                                                                                                                                                                                                 | Required on       |
-| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- |
-| `ci`                | `.github/workflows/ci.yml`, job `ci` — repository scans, lint, format, build, the web workspace                                                                                                                             | `develop`, `main` |
-| `unit`              | `.github/workflows/ci.yml`, job `unit` — the backend unit tier                                                                                                                                                              | `develop`, `main` |
-| `integration`       | `.github/workflows/ci.yml`, job `integration` — a fan-in over the `integration-shard` matrix: the backend integration tier as three vitest shards, each against its own ephemeral PostgreSQL created and removed by the run | `develop`, `main` |
-| `dependency-check`  | `.github/workflows/ci.yml`, job `dependency-check` — the #173 module-boundary rules                                                                                                                                         | `develop`, `main` |
-| `e2e`               | `.github/workflows/ci.yml`, job `e2e` — the backend e2e scenarios against an ephemeral PostgreSQL                                                                                                                           | `develop`, `main` |
-| `pi-agent-contract` | `.github/workflows/ci.yml`, job `pi-agent-contract` — the pinned pi runtime contract suite (#134) and the pi import-path check                                                                                              | `develop`, `main` |
-| `review`            | `.github/workflows/code-review.yml`, job `review` — runs the code-review bot                                                                                                                                                | `develop`, `main` |
-| `code-review`       | the code-review bot's own Check Run (`GH_CHECK_NAME` in `code-review.yml`) — the review verdict                                                                                                                             | `develop`, `main` |
-| `promotion-source`  | `.github/workflows/ci.yml`, job `promotion-source` — fails a pull request into `main` whose head is not this repository's `develop`                                                                                         | `main`            |
+<!-- required-checks:start -->
+| Context | Produced by | Required on |
+| --- | --- | --- |
+| `promotion-source` | `ci.yml` — fails a pull request into `main` whose head is not this repository's `develop` | `main` |
+| `ci` | `ci.yml` — repository scans, lint, format, build and the web workspace | `develop`, `main` |
+| `unit` | `ci.yml` — the backend unit tier | `develop`, `main` |
+| `integration` | `ci.yml` — fan-in over the `integration-shard` matrix: the backend integration tier as three vitest shards, each against its own ephemeral PostgreSQL | `develop`, `main` |
+| `dependency-check` | `ci.yml` — the module-boundary rules | `develop`, `main` |
+| `e2e` | `ci.yml` — the backend e2e scenarios against an ephemeral PostgreSQL | `develop`, `main` |
+| `pi-agent-contract` | `ci.yml` — the pinned pi runtime contract suite and the pi import-path check | `develop`, `main` |
+| `review` | `code-review.yml` — code-review-bot job: reviews the pull request | `develop`, `main` |
+| `code-review` | `code-review.yml` — the code-review bot's own Check Run, the review verdict | `develop`, `main` |
+<!-- required-checks:end -->
 
-`protected-paths` (`.github/workflows/protected-paths.yml`) reports on every pull request
-but is not a required context.
+This table is generated: the source is the `# required-check <context> <branches> - <description>` marker
+comment above each job in `ci.yml` and `code-review.yml`. Edit the markers, then run
+`node .github/scripts/required-checks.mjs --write`; `ci` fails when the table or
+`backend/packages/release/src/requiredChecks.generated.ts` (the jobs the release command demands) is stale.
+Branch protection is a GitHub setting the script cannot read, so a new context must also be added to it
+by hand.
 
-Relay's `merge-pull-request` workflow waits for these same contexts before it merges
-(`names:` of its `wait-checks` step in `.relay/workflows/merge-pull-request.md`). Adding a
-required context without adding it there makes Relay attempt the merge while that check is
-still running, and GitHub refuses it.
-
-The required jobs in `ci.yml` run on every pull-request update and on every push to
-`develop` and `main`, so every commit on either branch carries its required results.
+Every required job in `ci.yml` reports on every pull-request update and runs on every push to
+`main`, so every commit on `main` carries its required results. A merge into `develop` runs no
+CI: `develop` merges only an up-to-date branch, so its merge commit holds the tree its pull
+request's checks passed. On a pull
+request the `changes` job (`.github/scripts/changed-areas.mjs`) decides which areas the change
+touches: `unit`, the `integration-shard` matrix, `dependency-check`, `e2e`, `pi-agent-contract`
+and the backend steps of `ci` run when it touches `backend`, and the web steps of `ci` when it
+touches `web`. A job skipped this way reports success, and `integration` passes when its shards
+were skipped for a pull request without a backend change. `ci` always runs its repository scans
+and fails first when `changes` did not succeed or reported a value other than `true` or
+`false`, so a failed detection cannot turn into green skipped jobs; a comparison git cannot make
+counts as a change to every area.
 
 The release command checks those per-commit results before it tags a `main` commit
-([releases](releases.md)); renaming a `ci.yml` job also updates its list of required jobs in
-`backend/packages/release/src/releaseTag.ts`.
+([releases](releases.md)); its list of jobs is the generated
+`backend/packages/release/src/requiredChecks.generated.ts`.
 
-## Mobile checks (reported, not required)
+## Mobile pipelines (not in CI)
 
-| Context          | Runs when `mobile/` changes                                           | Required on    |
-| ---------------- | --------------------------------------------------------------------- | -------------- |
-| `mobile-android` | `mobile/scripts/verify architecture android` on Ubuntu                | neither branch |
-| `mobile-apple`   | `mobile/scripts/verify shared apple` on an Apple-silicon macOS runner | neither branch |
-
-Both jobs omit device flags: the shared iOS simulator tests, Android instrumented tests,
-Swift simulator tests and XCUITest execution report NOT RUN. Apple UI tests still compile.
-A failure uploads `mobile/build/verify/`. A `mobile-changes` job compares the pull request
-with its merge base, or a push with its `before` commit; an initial push compares with
-an empty tree. Without a mobile change the two build jobs are skipped. These jobs are
-not added to branch protection, Relay's `wait-checks` or the release command's required
-checks.
+No CI job runs the mobile pipeline. A branch that changes `mobile/` runs
+`mobile/scripts/check-changed.mjs` once on the Mac mini with a reserved iOS simulator and Android
+emulator before its pull request opens, and the pull request states each command as PASS, FAIL or
+NOT RUN (`.claude/skills/finish/SKILL.md`, §3).
 
 ## Why there is no separate "is this head up to date" check
 
-With `implement-issue` and `merge-pull-request` both running with more than one
-worker at a time (docs/architecture/delivery-and-operations.md), two pull
-requests can legitimately race to merge into the same base branch. That race needs no
-extra CI job: branch protection's `strict` mode already refuses to merge a head that
-is not up to date with the base, and `merge-pull-request`'s own steps
-(`rebase` → `resolve-conflicts` → `verify`/`verify-web` → `rebased-check`'s
-`git merge-base --is-ancestor origin/{{baseBranch}} HEAD` → `push` with
-`force-with-lease`) already rebase onto the latest base, re-verify, and confirm the
-result is an ancestor-clean fast-forward before ever attempting the merge. A losing
-pull request in the race simply gets rebased and re-reviewed on its next
-`merge-pull-request` run; adding a redundant "is this branch current" job would only
-duplicate a guarantee GitHub and this workflow already enforce.
+Branch protection's `strict` mode already refuses to merge a head that is not up to date with
+the base, so two pull requests racing to merge need no extra CI job: the loser updates its branch
+(the `finish` skill) and its checks run again.
 
 ## Owner-controlled review pause
 
-The owner has temporarily paused automated code review in
-[`.relay/review-policy.json`](../../.relay/review-policy.json) because provider quota
-is exhausted. `review` and `code-review` stay required. Actions completes `review`
+The owner can pause automated code review in
+[`.github/review-policy.json`](../../.github/review-policy.json) (for example when provider quota
+is exhausted). `review` and `code-review` stay required. Actions completes `review`
 and publishes an explicitly labelled **neutral** `code-review` result; this is a
 waiver, not a successful bot verdict. Builds, tests and conversation resolution are
-still enforced. Manual merges require a local review.
+still enforced. While the pause is on, the author's own review of the diff is the review.
 
-Relay reads the same policy: implementation skips pre-review and continues to
-verification; the review workflow reads base policy and publishes a neutral check
-before its existing `review:passed` routing label. That label denotes the waiver
-while paused. Captured runs keep their existing workflow graph.
-
-To restore: set `enabled` to `true` and update `reason` in the policy, then commit,
-verify and merge. New runs invoke the original bot path. Update open PR branches onto the restored base (including its enabled policy), then
+To restore: set `enabled` to `true` and update `reason` in the policy, then commit
+and merge. Update open PR branches onto the restored base (including its enabled policy), then
 refresh review checks with a push or a Code Review dispatch. Actions reads the PR
 head policy, so dispatching an old branch that still has enabled=false keeps the
 pause. A previous neutral result is not a new review. Missing or malformed policy fails closed. No branch-protection edits or

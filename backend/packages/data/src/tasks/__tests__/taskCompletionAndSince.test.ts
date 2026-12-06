@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Pool } from "pg";
-import { runAsSystem, runInTenant } from "@semprec/shared";
+import { runAsSystem, runInTenant } from "@alldots/shared";
 import { createChokePoint } from "../../chokePoint/chokePoint.js";
 import { clearHooksForTests, registerItemPreWriteTransform } from "../../chokePoint/hooks.js";
 import { seedSystem } from "../../seed/seedSystem.js";
@@ -10,6 +10,7 @@ import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } f
 import { taskPreWriteTransform, prepareTaskProposal } from "../taskPreWriteTransform.js";
 import { taskDisplayDay } from "../taskDisplayDay.js";
 
+const USER = { writerKind: "user" } as const;
 let admin: Pool;
 let pool: Pool;
 let tenant: string;
@@ -17,7 +18,7 @@ let tasks: string;
 describe("Tasks completion and first planned day", () => {
   beforeAll(async () => {
     admin = getTestPool();
-    pool = await createRuntimeRolePool(admin, "semprec_data");
+    pool = await createRuntimeRolePool(admin, "alldots_data");
     const role = await runAsSystem("test:role", () =>
       pool.query<{ rolsuper: boolean; rolbypassrls: boolean }>(
         "SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user",
@@ -124,7 +125,7 @@ describe("Tasks completion and first planned day", () => {
       });
       expect(replay).toEqual(first);
     }));
-  it("accepts an explicit earlier completion day and clears both fields on wontDo", async () =>
+  it("accepts an explicit earlier completion day, keeps it on wontDo and clears it on reopening", async () =>
     runInTenant(tenant, async () => {
       const cp = createChokePoint(pool);
       const item = await cp.createItem({ databaseId: tasks, properties: { name: "Task", date: "2026-10-16" } });
@@ -143,7 +144,15 @@ describe("Tasks completion and first planned day", () => {
         ifVersion: done.version,
         propertiesPatch: { status: "wontDo" },
       });
-      expect(stopped.properties).toMatchObject({ completedOn: null, completedAt: null, date: "2026-10-16" });
+      expect(stopped.properties).toMatchObject({ completedOn: "2026-10-12", date: "2026-10-16" });
+      expect(taskDisplayDay(stopped)).toBe("2026-10-12");
+      const reopened = await cp.updateItem({
+        databaseId: tasks,
+        itemId: item.id,
+        ifVersion: stopped.version,
+        propertiesPatch: { status: "notDone" },
+      });
+      expect(reopened.properties).toMatchObject({ completedOn: null, completedAt: null });
     }));
   it("displays a moved task on its explicitly supplied first planned day when completed", async () =>
     runInTenant(tenant, async () => {
@@ -182,6 +191,45 @@ describe("Tasks completion and first planned day", () => {
         });
         expect(moved.properties.since ?? null).toBeNull();
         expect(moved.properties.sinceTime ?? null).toBeNull();
+      }
+    }));
+  it("lands a not done task planned before today on today at once, keeping the planned day as since", async () =>
+    runInTenant(tenant, async () => {
+      const cp = createChokePoint(pool);
+      const created = await cp.createItem(
+        {
+          databaseId: tasks,
+          properties: { name: "Two days ago", date: "2026-10-13", timeFrom: "10:00", timeTo: "11:00" },
+        },
+        undefined,
+        undefined,
+        USER,
+      );
+      expect(created.properties).toMatchObject({
+        date: "2026-10-15",
+        timeFrom: "10:00",
+        timeTo: "11:00",
+        since: "2026-10-13",
+        sinceTime: { from: "10:00", to: "11:00" },
+      });
+      // Planned again for an even earlier day, it keeps the day it was first planned for.
+      const replanned = await cp.updateItem(
+        { databaseId: tasks, itemId: created.id, ifVersion: created.version, propertiesPatch: { date: "2026-10-01" } },
+        undefined,
+        undefined,
+        USER,
+      );
+      expect(replanned.properties).toMatchObject({ date: "2026-10-15", since: "2026-10-13" });
+      // A day that is not past, a closed task and a task without a day stay as they are.
+      for (const properties of [
+        { name: "Today", date: "2026-10-15" },
+        { name: "Done", date: "2026-10-13", status: "done" },
+        { name: "Skipped", date: "2026-10-13", status: "wontDo" },
+        { name: "Undated" },
+      ]) {
+        const item = await cp.createItem({ databaseId: tasks, properties }, undefined, undefined, USER);
+        expect(item.properties.date ?? null).toBe(properties.date ?? null);
+        expect(item.properties.since ?? null).toBeNull();
       }
     }));
   it("captures the old overdue day and time once", async () =>

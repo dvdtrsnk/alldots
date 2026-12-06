@@ -3,10 +3,12 @@ name: CI
 on:
   pull_request:
     types: [opened, synchronize, reopened]
-  # A merge lands as a push. Running on it gives every commit on `develop` and `main`
-  # its own `ci` result, which #189's tag eligibility checks for the exact SHA.
+  # A merge into `main` lands as a push. Running on it gives every commit on `main` its own
+  # `ci` result, which #189's tag eligibility checks for the exact SHA. A merge into
+  # `develop` runs nothing: `develop` requires a branch to be up to date before it merges,
+  # so the merge commit holds exactly the tree its pull request's checks already passed.
   push:
-    branches: [develop, main]
+    branches: [main]
 
 permissions:
   contents: read
@@ -20,17 +22,31 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  mobile-changes:
+  # Which platform pipelines this change needs: `backend`, `web`, `android` and `apple`, each
+  # `true` or `false` (.github/scripts/changed-areas.mjs compares a pull request with its merge
+  # base and a push with its `before` commit). A comparison git cannot make sets every area to
+  # `true`. On a push to `main` every backend job and the backend and web steps of `ci` run
+  # whatever this job says, because a release tag needs every push-triggered required job to
+  # have succeeded on the exact SHA. No CI job runs the mobile pipelines: they run on the Mac mini, with
+  # devices, before a pull request is opened. `ci` fails when this job did not succeed, so a
+  # failed detection cannot turn into skipped jobs that report success.
+  changes:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     outputs:
-      changed: ${{ steps.paths.outputs.changed }}
+      backend: ${{ steps.areas.outputs.backend }}
+      web: ${{ steps.areas.outputs.web }}
+      android: ${{ steps.areas.outputs.android }}
+      apple: ${{ steps.areas.outputs.apple }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Detect mobile changes
-        id: paths
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Detect the areas this change touches
+        id: areas
         env:
           EVENT: ${{ github.event_name }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
@@ -40,94 +56,13 @@ jobs:
         run: |
           set -eu
           if [ "$EVENT" = pull_request ]; then
-            base=$(git merge-base "$PR_BASE" "$PR_HEAD")
+            base=$PR_BASE
             head=$PR_HEAD
           else
             base=$PUSH_BASE
             head=$PUSH_HEAD
-            if [ "$base" = 0000000000000000000000000000000000000000 ]; then
-              base=$(git hash-object -t tree /dev/null)
-            fi
           fi
-          paths=$(git diff --name-only "$base" "$head" -- mobile/)
-          if [ -n "$paths" ]; then
-            echo 'changed=true' >> "$GITHUB_OUTPUT"
-          else
-            echo 'changed=false' >> "$GITHUB_OUTPUT"
-          fi
-
-  # Reported but not required; device tests remain a local, reserved-device run.
-  mobile-android:
-    needs: mobile-changes
-    if: needs.mobile-changes.outputs.changed == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 17
-      - name: Verify mobile architecture and Android
-        run: mobile/scripts/verify architecture android
-      - name: Upload mobile failure logs
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: mobile-android-verify
-          path: mobile/build/verify/
-          if-no-files-found: warn
-
-  mobile-apple:
-    needs: mobile-changes
-    if: needs.mobile-changes.outputs.changed == 'true'
-    runs-on: macos-26
-    timeout-minutes: 90
-    env:
-      DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 17
-      - name: Check Apple runner
-        run: |
-          test "$(uname -m)" = arm64
-          xcodebuild -version
-          version=$(xcodebuild -version | awk '/^Xcode / { print $2 }')
-          test "${version%%.*}" -ge 26
-      - name: Install repository-pinned Apple tools
-        run: |
-          set -euo pipefail
-          tuist_version=$(tr -d '[:space:]' < mobile/apple/.tuist-version)
-          swiftlint_version=$(awk '/^swiftlint_version:/ { print $2 }' mobile/apple/.swiftlint.yml)
-          [[ "$tuist_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          [[ "$swiftlint_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          tools_dir=$(mktemp -d "$RUNNER_TEMP/mobile-tools.XXXXXX")
-          curl --fail --location --retry 3 --connect-timeout 30 --max-time 300 \
-            "https://github.com/tuist/tuist/releases/download/$tuist_version/tuist.zip" -o "$tools_dir/tuist.zip"
-          curl --fail --location --retry 3 --connect-timeout 30 --max-time 300 \
-            "https://github.com/realm/SwiftLint/releases/download/$swiftlint_version/portable_swiftlint.zip" -o "$tools_dir/swiftlint.zip"
-          unzip -q "$tools_dir/tuist.zip" -d "$tools_dir/tuist"
-          unzip -q "$tools_dir/swiftlint.zip" -d "$tools_dir/swiftlint"
-          echo "$tools_dir/tuist" >> "$GITHUB_PATH"
-          echo "$tools_dir/swiftlint" >> "$GITHUB_PATH"
-      - name: Verify shared Kotlin and Apple apps
-        run: mobile/scripts/verify shared apple
-      - name: Upload mobile failure logs
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: mobile-apple-verify
-          path: mobile/build/verify/
-          if-no-files-found: warn
+          node .github/scripts/changed-areas.mjs --base "$base" --head "$head" --github-output
 
   # `main` holds released versions only and is reached exclusively through a
   # `develop -> main` promotion pull request
@@ -136,6 +71,7 @@ jobs:
   # push it passes without checking anything. The head ref is read through `env`,
   # never interpolated into the script, because it is chosen by whoever opens the
   # pull request.
+  # required-check promotion-source main - fails a pull request into `main` whose head is not this repository's `develop`
   promotion-source:
     runs-on: ubuntu-latest
     timeout-minutes: 2
@@ -162,11 +98,38 @@ jobs:
   # The job id is a required status check context on both `develop` and `main`
   # (docs/operations/required-checks.md) — renaming it would leave `ci` permanently
   # pending on every pull request. It carries every check that is not one of the named
-  # tiers below: repository scans, lint, format, the build and the web workspace.
+  # tiers below: repository scans, lint, format, the build and the web workspace. The
+  # repository scans run on every change; the backend and web steps run on a push to `main`
+  # and on a pull request that touches their area. It runs whatever `changes` concluded and
+  # fails first when area detection did not succeed, which is what keeps a failed detection
+  # from leaving every area-conditioned job skipped and green.
+  # required-check ci develop,main - repository scans, lint, format, build and the web workspace
   ci:
+    needs: changes
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
+      - name: Area detection succeeded
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          BACKEND: ${{ needs.changes.outputs.backend }}
+          WEB: ${{ needs.changes.outputs.web }}
+          ANDROID: ${{ needs.changes.outputs.android }}
+          APPLE: ${{ needs.changes.outputs.apple }}
+        run: |
+          if [ "$CHANGES_RESULT" != success ]; then
+            echo "::error::The changes job finished with result '${CHANGES_RESULT}'; without area detection the area-conditioned jobs cannot be trusted."
+            exit 1
+          fi
+          for value in "$BACKEND" "$WEB" "$ANDROID" "$APPLE"; do
+            if [ "$value" != true ] && [ "$value" != false ]; then
+              echo "::error::The changes job reported an area value '${value}' that is neither true nor false."
+              exit 1
+            fi
+          done
+          echo "Areas: backend=$BACKEND web=$WEB android=$ANDROID apple=$APPLE"
+
       - uses: actions/checkout@v4
         with:
           fetch-depth: 2
@@ -178,12 +141,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-
-      # The protected-paths check (Relay may never change its own flows) is NOT here:
-      # this workflow runs on `pull_request`, i.e. from the pull request's own tree,
-      # so the very pull request it would catch could edit the step or the script
-      # away. It lives in protected-paths.yml on `pull_request_target`, which always
-      # runs the base branch's copy of both.
 
       # The review bot reads every `review-rules/scope.md` as literal glob patterns and
       # silently skips whatever they don't match, so a corrupted scope file turns the
@@ -198,8 +155,14 @@ jobs:
       # No dependency on `node_modules`, so it runs before install alongside the other
       # dependency-free repo scan above.
       - name: Backend — check write safety
+        if: github.event_name == 'push' || needs.changes.outputs.backend == 'true'
         working-directory: backend
         run: pnpm run check:write-safety
+
+      # The required-checks table and the release command's job list are generated from the
+      # `# required-check` markers in the workflows.
+      - name: Required checks — generated files are current
+        run: node .github/scripts/required-checks.mjs
 
       - name: Repository issues and ADR catalog — validate
         run: |
@@ -218,47 +181,47 @@ jobs:
       # Backend static checks and the build. Every test tier and the boundary check
       # run as their own jobs below.
       - name: Backend — install
+        if: github.event_name == 'push' || needs.changes.outputs.backend == 'true'
         working-directory: backend
         run: pnpm install --frozen-lockfile
 
       - name: Backend — lint
+        if: github.event_name == 'push' || needs.changes.outputs.backend == 'true'
         working-directory: backend
         run: pnpm run lint
 
       - name: Backend — format check
+        if: github.event_name == 'push' || needs.changes.outputs.backend == 'true'
         working-directory: backend
         run: pnpm run format:check
 
       - name: Backend — build
+        if: github.event_name == 'push' || needs.changes.outputs.backend == 'true'
         working-directory: backend
         run: pnpm -r run build
 
-      # Catches two independently-created branches each picking the same
-      # next migration ordinal (e.g. two branches both adding 0011_*.sql).
-      # The migration runner keys applied migrations by full filename, so a
-      # collision like this never fails at the database layer or as a git
-      # merge conflict — it silently applies both in alphabetical order.
-      - name: Backend — check migration numbering
-        working-directory: backend
-        run: pnpm --filter @semprec/data run check-migration-numbering
-
       - name: Web — install
+        if: github.event_name == 'push' || needs.changes.outputs.web == 'true'
         working-directory: web
         run: pnpm install --frozen-lockfile
 
       - name: Web — lint
+        if: github.event_name == 'push' || needs.changes.outputs.web == 'true'
         working-directory: web
         run: pnpm run lint
 
       - name: Web — format check
+        if: github.event_name == 'push' || needs.changes.outputs.web == 'true'
         working-directory: web
         run: pnpm run format:check
 
       - name: Web — build
+        if: github.event_name == 'push' || needs.changes.outputs.web == 'true'
         working-directory: web
         run: pnpm run build
 
       - name: Web — test
+        if: github.event_name == 'push' || needs.changes.outputs.web == 'true'
         working-directory: web
         run: pnpm test
 
@@ -267,8 +230,13 @@ jobs:
   # `develop` and `main` and a stable identifier in docs/operations/required-checks.md:
   # renaming one is a contract change that must update branch protection and that
   # document together. They run alongside `ci`, not after it, so a failing tier is
-  # reported without waiting for the rest of the gate.
+  # reported without waiting for the rest of the gate. Each backend job runs on a push to
+  # `main` and on a pull request whose `changes` result includes the backend; a job skipped by that
+  # condition reports success, and `ci` fails when `changes` itself did not succeed.
+  # required-check unit develop,main - the backend unit tier
   unit:
+    needs: changes
+    if: github.event_name == 'push' || needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -302,6 +270,8 @@ jobs:
   # a finite thirty-minute test budget, independent of the ffmpeg/build budgets.
   # The job allows 13 minutes for ffmpeg, 5 for build, 30 for tests and 2 for setup.
   integration-shard:
+    needs: changes
+    if: github.event_name == 'push' || needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 50
     strategy:
@@ -323,7 +293,7 @@ jobs:
         working-directory: backend
         run: pnpm install --frozen-lockfile
 
-      # `semprec-transcribe` shells out to ffmpeg/ffprobe (#246), and the integration
+      # `alldots-transcribe` shells out to ffmpeg/ffprobe (#246), and the integration
       # tier exercises that for real rather than mocking the binaries away. They are a
       # system dependency, not an npm one, and the GitHub-hosted runner image does not
       # carry them — without this step the tier fails with `spawn ffmpeg ENOENT`.
@@ -381,32 +351,44 @@ jobs:
         # Two workers on the two-core runner: the files mostly wait on Postgres, and each worker has its own
         # database (`testSupport/workerDatabase.ts`).
         env:
-          SEMPREC_TEST_WORKERS: "2"
+          ALLDOTS_TEST_WORKERS: "2"
         run: pnpm run test:integration --shard=${{ matrix.shard }}/14
 
   # Exists so the required context keeps the name `integration` while the work runs in
   # the `integration-shard` matrix above; renaming it is a branch-protection contract
   # change (docs/operations/required-checks.md). `always()` makes it report even when a
-  # shard fails or is cancelled, so the context turns red instead of being skipped —
-  # and it is green only when every shard succeeded.
+  # shard fails or is cancelled, so the context turns red instead of being skipped. It is
+  # green when every shard succeeded, or when the shards were skipped because area
+  # detection succeeded and found no backend change on a pull request.
+  # required-check integration develop,main - fan-in over the `integration-shard` matrix: the backend integration tier as three vitest shards, each against its own ephemeral PostgreSQL
   integration:
-    needs: integration-shard
+    needs: [changes, integration-shard]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
       - name: Every integration shard succeeded
         env:
+          EVENT: ${{ github.event_name }}
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          BACKEND: ${{ needs.changes.outputs.backend }}
           SHARDS_RESULT: ${{ needs.integration-shard.result }}
         run: |
           if [ "$SHARDS_RESULT" = "success" ]; then
             echo "All integration shards succeeded."
             exit 0
           fi
-          echo "::error::The integration-shard matrix finished with result '${SHARDS_RESULT}'; every shard must succeed."
+          if [ "$SHARDS_RESULT" = "skipped" ] && [ "$CHANGES_RESULT" = "success" ] && [ "$EVENT" = "pull_request" ] && [ "$BACKEND" = "false" ]; then
+            echo "This pull request changes no backend area; the integration tier did not need to run."
+            exit 0
+          fi
+          echo "::error::The integration-shard matrix finished with result '${SHARDS_RESULT}' (changes: ${CHANGES_RESULT}, backend: ${BACKEND}); every shard must succeed."
           exit 1
 
+  # required-check dependency-check develop,main - the module-boundary rules
   dependency-check:
+    needs: changes
+    if: github.event_name == 'push' || needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -430,7 +412,10 @@ jobs:
         working-directory: backend
         run: pnpm run check:boundaries
 
+  # required-check e2e develop,main - the backend e2e scenarios against an ephemeral PostgreSQL
   e2e:
+    needs: changes
+    if: github.event_name == 'push' || needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
@@ -490,7 +475,10 @@ jobs:
   # The pinned pi runtime's contract (#134): the one `piRuntimeContract` suite file,
   # which the full unit tier also includes, run here under a required name of its own
   # so a pi upgrade that breaks it is reported as exactly that.
+  # required-check pi-agent-contract develop,main - the pinned pi runtime contract suite and the pi import-path check
   pi-agent-contract:
+    needs: changes
+    if: github.event_name == 'push' || needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

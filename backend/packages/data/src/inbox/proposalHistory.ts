@@ -23,6 +23,7 @@ const PROPOSAL_HISTORY_KINDS = [
   "userEdit",
   "reset",
   "typeChosen",
+  "sourceEdited",
   "threadRevision",
   "recompute",
   "confirmed",

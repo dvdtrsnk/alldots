@@ -12,11 +12,11 @@ set -euo pipefail
 
 mobile_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 apple_root=$mobile_root/apple
-workspace=Semprec.xcworkspace
-scheme=Semprec
-# The XCUITest bundle of the app has its own scheme and runs on iOS only, so the Semprec scheme's tests on macOS never
+workspace=Alldots.xcworkspace
+scheme=Alldots
+# The XCUITest bundle of the app has its own scheme and runs on iOS only, so the Alldots scheme's tests on macOS never
 # need the automation permission XCUITest asks for there.
-ui_test_scheme=SemprecUITests
+ui_test_scheme=AlldotsUITests
 derived_data=$apple_root/build/DerivedData
 # The JDKs that can run the Gradle build: 17 or newer for the Android Gradle plugin, and at most the newest Java the
 # Gradle version in gradle/wrapper/gradle-wrapper.properties runs on (Gradle 8.13 runs on Java 23 at most, Java 24
@@ -36,6 +36,7 @@ usage: mobile/scripts/verify [all|architecture|shared|android|apple]... [--ios-s
   architecture    node scripts/architecture.mjs; node --test scripts/*.test.mjs
   shared          ./gradlew sharedJvmTest sharedAppleTest detektAll -PdetektAutoFix=false
   android         ./gradlew :android:app:assembleDebug :android:app:assembleRelease androidUnitTest :android:app:lintDebug
+                  detektAll -PdetektAutoFix=false
   apple           tuist and swiftlint version checks, swiftlint lint, tuist install/generate, Debug and Release
                   builds for the iOS Simulator, an iOS device and macOS, a build of the UI tests for the iOS
                   Simulator, tests on macOS
@@ -386,13 +387,59 @@ node_tests() {
     node --test "${tests[@]}"
 }
 
+# bundled_xctestrun <scheme>: writes a copy of the scheme's macOS xctestrun whose DYLD_*_PATH variables no longer list
+# the build products directory and prints its path. The sandboxed test host then loads its frameworks from its own
+# bundle. Loaded from the products directory they are files outside the app, which macOS opens on an external volume
+# only after the user allows the app to access it, so the test host waits for that prompt and never connects. The copy
+# also sets the XCTDisableAggressiveSymbolication default: symbolicating a failed assertion in the test host reads the
+# object files in the build directory, the same wait, so a failing test would hang the run instead of reporting it.
+bundled_xctestrun() {
+    local products=$derived_data/Build/Products
+    local sources=("$products/$1"_macosx[0-9]*-arm64.xctestrun)
+    if ((${#sources[@]} != 1)) || [[ ! -f ${sources[0]} ]]; then
+        echo "expected one $1 macOS xctestrun in $products, found: ${sources[*]}" >&2
+        return 1
+    fi
+    local copy=$products/$1_macosx-bundled.xctestrun
+    cp "${sources[0]}" "$copy" || return
+    local targets target key value kept
+    targets=$(plutil -p "$copy" | sed -nE 's/^  "([A-Za-z0-9_]+)" => \{$/\1/p') || return
+    for target in $targets; do
+        [[ $target == __xctestrun_metadata__ ]] && continue
+        plutil -extract "$target.CommandLineArguments" raw -o - "$copy" >/dev/null 2>&1 ||
+            plutil -insert "$target.CommandLineArguments" -array "$copy" || return
+        plutil -insert "$target.CommandLineArguments" -string -XCTDisableAggressiveSymbolication -append "$copy" || return
+        plutil -insert "$target.CommandLineArguments" -string YES -append "$copy" || return
+        for key in DYLD_LIBRARY_PATH DYLD_FRAMEWORK_PATH __XPC_DYLD_LIBRARY_PATH __XPC_DYLD_FRAMEWORK_PATH; do
+            value=$(plutil -extract "$target.TestingEnvironmentVariables.$key" raw -o - "$copy" 2>/dev/null) || continue
+            kept=$(tr ':' '\n' <<<"$value" | { grep -v '^__TESTROOT__/' || true; } | paste -sd: -)
+            if [[ -n $kept ]]; then
+                plutil -replace "$target.TestingEnvironmentVariables.$key" -string "$kept" "$copy" || return
+            else
+                plutil -remove "$target.TestingEnvironmentVariables.$key" "$copy" || return
+            fi
+        done
+    done
+    printf '%s' "$copy"
+}
+
 # xcodebuild_test <scheme> <destination>: runs the scheme's tests into a result bundle next to the log, then fails
-# unless the bundle reports at least one passed test and no failed one.
+# unless the bundle reports at least one passed test and no failed one. On macOS the tests run from bundled_xctestrun.
 xcodebuild_test() {
     local bundle=${run_log%.log}.xcresult
-    echo "\$ xcodebuild test -workspace $workspace -scheme $1 -destination $2 -derivedDataPath $derived_data -resultBundlePath $bundle"
-    xcodebuild test -workspace "$workspace" -scheme "$1" -destination "$2" \
-        -derivedDataPath "$derived_data" -resultBundlePath "$bundle" || return
+    if [[ $2 == platform=macOS* ]]; then
+        echo "\$ xcodebuild build-for-testing -workspace $workspace -scheme $1 -destination $2 -derivedDataPath $derived_data"
+        xcodebuild build-for-testing -workspace "$workspace" -scheme "$1" -destination "$2" \
+            -derivedDataPath "$derived_data" || return
+        local xctestrun
+        xctestrun=$(bundled_xctestrun "$1") || return
+        echo "\$ xcodebuild test-without-building -xctestrun $xctestrun -destination $2 -resultBundlePath $bundle"
+        xcodebuild test-without-building -xctestrun "$xctestrun" -destination "$2" -resultBundlePath "$bundle" || return
+    else
+        echo "\$ xcodebuild test -workspace $workspace -scheme $1 -destination $2 -derivedDataPath $derived_data -resultBundlePath $bundle"
+        xcodebuild test -workspace "$workspace" -scheme "$1" -destination "$2" \
+            -derivedDataPath "$derived_data" -resultBundlePath "$bundle" || return
+    fi
     local summary=$bundle.summary.json passed failed_tests
     xcrun xcresulttool get test-results summary --path "$bundle" --compact >"$summary" || return
     passed=$(plutil -extract passedTests raw -o - "$summary") || return
@@ -436,8 +483,9 @@ step_android() {
     else
         prerequisites require_java require_android_sdk
     fi
-    run "gradle assemble + unit tests + lint" "$mobile_root" \
-        ./gradlew :android:app:assembleDebug :android:app:assembleRelease androidUnitTest :android:app:lintDebug
+    run "gradle assemble + unit tests + lint + detekt" "$mobile_root" \
+        ./gradlew :android:app:assembleDebug :android:app:assembleRelease androidUnitTest :android:app:lintDebug \
+        detektAll -PdetektAutoFix=false
     if [[ -n $android_serial ]]; then
         run "connectedDebugAndroidTest on $android_serial" "$mobile_root" \
             env "ANDROID_SERIAL=$android_serial" ./gradlew connectedDebugAndroidTest
@@ -469,7 +517,7 @@ step_apple() {
                 -destination "generic/platform=$platform" -derivedDataPath "$derived_data" CODE_SIGNING_ALLOWED=NO
         done
     done
-    # The Semprec scheme never builds the iOS-only UI test target, so it is built here for the simulator without a
+    # The Alldots scheme never builds the iOS-only UI test target, so it is built here for the simulator without a
     # device: a UI test that no longer compiles fails every run, not only one with --ios-simulator.
     run "build the UI tests, iOS Simulator" "$apple_root" \
         xcodebuild build-for-testing -workspace "$workspace" -scheme "$ui_test_scheme" \

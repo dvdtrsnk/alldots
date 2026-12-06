@@ -1,0 +1,59 @@
+package cz.alldots.app.presentation
+
+import cz.alldots.app.core.FailureKind
+import cz.alldots.app.domain.CollectionDatabase
+import cz.alldots.app.domain.CollectionItem
+import cz.alldots.app.domain.FacetResult
+import cz.alldots.app.domain.OpenedCollection
+
+internal fun CollectionDatabase.header() = CollectionHeader(id, key, name, icon, color, searchPlaceholder)
+
+/** What the last answers hold: the database, the loaded items and where the next page starts. */
+internal class CollectionLoaded(val opened: OpenedCollection, val items: List<CollectionItem>, val nextCursor: String?)
+
+/**
+ * What the screen shows for [loaded] under [inputs], with the sheet's [facets]; the filter sheet, creation and write
+ * failure carry over. A list or gallery of a database that declares a section property is sectioned by its values
+ * whatever it is ordered by; a board always keeps its status columns.
+ */
+internal fun collectionState(
+    loaded: CollectionLoaded,
+    inputs: Inputs,
+    facets: List<FacetResult>,
+    previous: CollectionState,
+): CollectionState {
+    val opened = loaded.opened
+    val database = opened.database
+    val rows = loaded.items.map { it.toRow(database) }
+    val layouts = database.layouts()
+    val layout = inputs.layout?.takeIf { it in layouts } ?: database.defaultLayout(layouts)
+    val first = inputs.sortOf(database).firstOrNull()
+    val axis = inputs.axis ?: first?.let(database::axisOf)
+    val sectioned = database.sectionProperty()?.takeIf { layout != CollectionLayout.BOARD }
+    return CollectionState(
+        phase = if (rows.isEmpty()) CollectionPhase.EMPTY else CollectionPhase.CONTENT,
+        header = database.header(),
+        search = inputs.search,
+        quickFilters = database.quickFilters.map { QuickFilterChip(it.key, it.label) },
+        selectedQuickFilter = inputs.quickKey,
+        sorts = database.sorts(),
+        selectedSort = axis,
+        descending = if (inputs.axis != null) inputs.descending else first?.descending ?: false,
+        layouts = layouts,
+        layout = layout,
+        sections = sectioned?.let { sectionsByValue(loaded.items, rows, it, database.groupProperty()) }
+            ?: sectionsOf(rows, database, layout, axis, opened.today),
+        filterSheet = previous.filterSheet?.copy(groups = filterGroups(database, facets, inputs.selections)),
+        sectionsMovable = sectioned != null && !sectioned.system,
+        activeFilterCount = inputs.selections.count,
+        hasMore = loaded.nextCursor != null,
+        canCreate = database.title != null && database.uploadProperty() == null,
+        canUpload = database.uploadProperty() != null,
+        creating = previous.creating,
+        writeFailure = previous.writeFailure,
+    )
+}
+
+/** A collection that could not be shown: [kind] is `null` for an unexpected failure. */
+internal fun collectionFailure(kind: FailureKind?, database: CollectionDatabase? = null) =
+    CollectionState(phase = CollectionPhase.ERROR, failure = kind, header = database?.header())

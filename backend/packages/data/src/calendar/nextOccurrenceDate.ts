@@ -3,9 +3,10 @@
 // occurrence items and uses the same rule matching directly.
 import { DateTime } from "luxon";
 import type { PoolClient } from "pg";
-import { latestOccurrenceOnOrBefore, occurrenceDatesInRange } from "../tasks/nextDueDate.js";
+import { latestOccurrenceOnOrBefore } from "../tasks/nextDueDate.js";
 import { expandEventOccurrences } from "./eventOccurrences.js";
-import { readEventSeries } from "./eventSeries.js";
+import { eventSeriesDatesInRange, readEventSeries, type EventSeriesDefinition } from "./eventSeries.js";
+import { createCalendarTimelineLookups } from "./timelineLookups.js";
 import type { StoredRow } from "./timelineRead.js";
 
 export const NEXT_OCCURRENCE_DATE_PROPERTY_KEY = "nextOccurrenceDate";
@@ -31,10 +32,16 @@ function ownDateOf(event: Record<string, unknown>): string | null {
   return typeof event.date === "string" && event.date !== "" ? event.date : null;
 }
 
+/** The last occurrence on or before `day`, and not after the series' `recurrenceEnd`. */
+function latestSeriesDate(series: EventSeriesDefinition, day: string): string | null {
+  const last = series.recurrenceEnd !== null && series.recurrenceEnd < day ? series.recurrenceEnd : day;
+  return latestOccurrenceOnOrBefore(series.rule, series.startDate, last);
+}
+
 /** Without an upcoming occurrence: the last one on or before `day`, else the Event's own day. */
 function withoutUpcoming(event: Record<string, unknown>, day: string): string | null {
   const series = readEventSeries(event);
-  return (series === null ? null : latestOccurrenceOnOrBefore(series.rule, series.startDate, day)) ?? ownDateOf(event);
+  return (series === null ? null : latestSeriesDate(series, day)) ?? ownDateOf(event);
 }
 
 /**
@@ -50,7 +57,7 @@ export function computeNextOccurrenceDateFromRule(
   const series = readEventSeries(event);
   if (series === null) return ownDateOf(event);
   const day = calendarDayIn(today, timeZone);
-  const upcoming = occurrenceDatesInRange(series.rule, series.startDate, day, lookaheadEnd(day, lookaheadDays))[0];
+  const upcoming = eventSeriesDatesInRange(series, day, lookaheadEnd(day, lookaheadDays))[0];
   return upcoming ?? withoutUpcoming(event, day);
 }
 
@@ -79,6 +86,7 @@ export async function computeNextOccurrenceDates(
           from: day,
           to: lookaheadEnd(day, lookaheadDays),
           timezone: timeZone,
+          lookups: createCalendarTimelineLookups(stored.client),
         });
   // An entry that began before today and spans it is not an occurrence on or after today.
   const upcoming = new Map<string, string>();

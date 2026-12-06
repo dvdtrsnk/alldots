@@ -76,5 +76,5 @@
   unchecked cast (detekt `UnsafeCallOnNullableType`, `UnsafeCast`), a string
   without its Czech translation (lint `MissingTranslation`) or an unused import
   or resource (`NoUnusedImports`, `UnusedResources`) is still reported under
-  its task item, naming the tool's rule. CI runs these tools on changes under `mobile/`; a tool also
+  its task item, naming the tool's rule. The author's `mobile/scripts/check-changed.mjs` run on the Mac mini runs these tools on what a change under `mobile/` touches; a tool also
   reporting a rated defect does not make it a non-finding.

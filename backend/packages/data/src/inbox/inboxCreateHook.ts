@@ -2,6 +2,7 @@
 // clock) and is linked to that Journal day. Runs in the create's transaction after the insert, so a refusal rolls the
 // row back; not run on an idempotency replay, so a replay keeps its one edge.
 import { DateTime } from "luxon";
+import type { PoolClient } from "pg";
 import type { ItemCreateHook } from "../chokePoint/hooks.js";
 import * as databasesStore from "../chokePoint/databasesStore.js";
 import * as propertiesStore from "../chokePoint/propertiesStore.js";
@@ -21,14 +22,14 @@ const INBOX_RELATION_CONTEXT: SystemRelationWriteContext = { ownerProcess: INBOX
 const CALENDAR_DATE_FORMAT = /^\d{4}-\d{2}-\d{2}$/;
 const WALL_CLOCK_TIME_FORMAT = /^([01]\d|2[0-3]):[0-5]\d$/;
 
-function isCalendarDate(value: unknown): value is string {
+export function isCalendarDate(value: unknown): value is string {
   // Whether `2026-02-30` exists does not depend on the zone.
   return (
     typeof value === "string" && CALENDAR_DATE_FORMAT.test(value) && DateTime.fromISO(value, { zone: "utc" }).isValid
   );
 }
 
-function isWallClockTime(value: unknown): value is string {
+export function isWallClockTime(value: unknown): value is string {
   return typeof value === "string" && WALL_CLOCK_TIME_FORMAT.test(value);
 }
 
@@ -43,21 +44,35 @@ export const inboxItemCreateHook: ItemCreateHook = async ({ client, database, it
     throw new ValidationError("Inbox items require a valid time 'HH:mm' for 'time'", { field: "time" });
   }
 
+  const journalDayId = await linkInboxItemToJournalDay(client, database.id, item.id, date);
+  // A capture invalidates the day's cached Inbox-item list.
+  await enqueueJournalInboxRecompute(client, journalDayId);
+};
+
+/**
+ * Links an Inbox item to the Journal day of `date` (a valid calendar date), creating the day when it is missing, and
+ * returns the day's id. The caller has removed any other `journalDay` edge and enqueues the recompute.
+ */
+export async function linkInboxItemToJournalDay(
+  client: PoolClient,
+  inboxDatabaseId: string,
+  inboxItemId: string,
+  date: string,
+): Promise<string> {
   const timezone = await getSystemTimezone(client);
   assertValidTimezone(timezone);
   const journal = await databasesStore.getDatabaseByModuleId(client, JOURNAL_MODULE_ID);
   if (!journal) throw new NotFoundError(`No system database is owned by module '${JOURNAL_MODULE_ID}'`);
-  const journalDayProperty = await propertiesStore.getPropertyByKey(client, database.id, "journalDay");
+  const journalDayProperty = await propertiesStore.getPropertyByKey(client, inboxDatabaseId, "journalDay");
   if (!journalDayProperty)
-    throw new NotFoundError(`Inbox database ${database.id} has no 'journalDay' relation property`);
+    throw new NotFoundError(`Inbox database ${inboxDatabaseId} has no 'journalDay' relation property`);
 
   const referenceDate = DateTime.fromISO(date, { zone: timezone }).toJSDate();
   const journalDay = await getOrCreateJournalItem(client, journal.id, "day", referenceDate, timezone);
   await createRelationWithClient(
     client,
-    { relationPropertyId: journalDayProperty.id, callerItemId: item.id, targetItemId: journalDay.id },
+    { relationPropertyId: journalDayProperty.id, callerItemId: inboxItemId, targetItemId: journalDay.id },
     INBOX_RELATION_CONTEXT,
   );
-  // A capture invalidates the day's cached Inbox-item list.
-  await enqueueJournalInboxRecompute(client, journalDay.id);
-};
+  return journalDay.id;
+}

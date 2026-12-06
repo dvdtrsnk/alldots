@@ -10,9 +10,9 @@ import {
   getTenantZeroId,
   getTestPool,
   resetDatabase,
-} from "@semprec/data/testSupport";
-import { AgentRunError, createAgentRun, finishAgentRun, seedSystem, TASKS_MODULE_ID } from "@semprec/data";
-import { runInTenant } from "@semprec/shared";
+} from "@alldots/data/testSupport";
+import { AgentRunError, createAgentRun, finishAgentRun, seedSystem, TASKS_MODULE_ID } from "@alldots/data";
+import { runInTenant } from "@alldots/shared";
 import {
   BUSY_ERROR_MESSAGE,
   DelegationRegistry,
@@ -531,10 +531,15 @@ describe("DelegationRegistry", () => {
     // delegate() in this window would reuse a session for a closed run.
     const ttlMs = 60;
     // Fails only the `done` event insert, not the `running` insert delegate() issues with the same SQL.
+    let doneStatusWriteFailed = false;
     const failingPool = poolWithFailingQuery(
       "INSERT INTO agent_run_events",
       new Error("simulated outage"),
-      (params) => typeof params[2] === "string" && params[2].includes('"status":"done"'),
+      (params) => {
+        const matches = typeof params[2] === "string" && params[2].includes('"status":"done"');
+        if (matches) doneStatusWriteFailed = true;
+        return matches;
+      },
     );
     const registry = new DelegationRegistry(failingPool, ttlMs);
     const supervisorRunId = await newSupervisorRunId();
@@ -554,6 +559,8 @@ describe("DelegationRegistry", () => {
       );
       return rows[0]?.status === "done";
     }, "the TTL never closed the run as done");
+    // The run's row commits before expire() drops the entry; the failing status write follows the drop.
+    await waitFor(async () => doneStatusWriteFailed, "the expiry never wrote the run's final status");
 
     const { rows: afterTtl } = await pool.query<{ status: string }>(
       `SELECT status FROM agent_runs WHERE project_item_id = $1`,
@@ -1182,7 +1189,7 @@ describe("DelegationRegistry", () => {
     let runtimePool: Pool;
 
     beforeAll(async () => {
-      runtimePool = await createRuntimeRolePool(pool, "semprec_data");
+      runtimePool = await createRuntimeRolePool(pool, "alldots_data");
     });
 
     afterAll(async () => {

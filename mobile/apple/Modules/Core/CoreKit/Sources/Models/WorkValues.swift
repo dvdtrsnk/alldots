@@ -9,7 +9,7 @@ public enum ItemKind: Equatable, Hashable, Sendable {
     case event
 }
 
-/// How a task repeats; `custom` is a rule the app shows but does not edit.
+/// How a task repeats: one of the server's presets, or `custom`, a rule the person composed (see `RepeatRule`).
 public enum TaskRepeat: Equatable, Hashable, Sendable, CaseIterable {
 
     case never
@@ -17,6 +17,7 @@ public enum TaskRepeat: Equatable, Hashable, Sendable, CaseIterable {
     case weekdays
     case weekly
     case monthly
+    case yearly
     case custom
 }
 
@@ -49,21 +50,17 @@ public struct EntityRef: Equatable, Hashable, Sendable, Identifiable {
     }
 }
 
-/// A project with the area it belongs to.
+/// A project a task or an event can be tied to.
 public struct ProjectRef: Equatable, Hashable, Sendable, Identifiable {
 
     public let id: String
     public let title: String
     public let color: String?
-    public let areaId: String?
-    public let areaTitle: String?
 
-    public init(id: String, title: String, color: String? = nil, areaId: String? = nil, areaTitle: String? = nil) {
+    public init(id: String, title: String, color: String? = nil) {
         self.id = id
         self.title = title
         self.color = color
-        self.areaId = areaId
-        self.areaTitle = areaTitle
     }
 }
 

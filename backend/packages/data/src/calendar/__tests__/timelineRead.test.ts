@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { runAsSystem, runInTenant } from "@semprec/shared";
+import { runAsSystem, runInTenant } from "@alldots/shared";
 import { createUser } from "../../auth/usersStore.js";
 import { wallClockToInstant } from "../../calendarTime.js";
 import { createChokePoint } from "../../chokePoint/chokePoint.js";
@@ -55,6 +55,9 @@ const fullItemSchema = z
     calendarId: z.string().nullable(),
     status: z.string().nullable(),
     place: z.string().nullable(),
+    alertMinutes: z.number().nullable(),
+    travelMinutes: z.number().nullable(),
+    notifications: z.boolean(),
     project: z.object({ id: z.string(), name: z.string(), color: z.string().nullable() }).strict().nullable(),
     people: z.array(z.object({ id: z.string(), name: z.string() }).strict()),
     transcript: z.object({ id: z.string(), status: z.string().nullable() }).strict().nullable(),
@@ -256,7 +259,7 @@ function byId(a: { id: string }, b: { id: string }): number {
 describe("calendar timeline read (issue #1717)", () => {
   beforeAll(async () => {
     adminPool = getTestPool();
-    dataPool = await createRuntimeRolePool(adminPool, "semprec_data");
+    dataPool = await createRuntimeRolePool(adminPool, "alldots_data");
     const role = await runAsSystem("verify calendar timeline role", () =>
       dataPool.query<{ rolsuper: boolean; rolbypassrls: boolean }>(
         "SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user",
@@ -267,6 +270,8 @@ describe("calendar timeline read (issue #1717)", () => {
 
   beforeEach(async () => {
     await resetDatabase(adminPool);
+    // The tests plan Tasks for `DAY`; a Task planned before the server's today lands on today at once.
+    completedOn(DAY);
   });
 
   afterEach(() => {
@@ -279,7 +284,7 @@ describe("calendar timeline read (issue #1717)", () => {
     await adminPool?.end();
   });
 
-  it("returns the Events and Tasks of 16 Oct 2026 in group order with calendar, project and people, without the wontDo Task", async () => {
+  it("returns the Events and Tasks of 16 Oct 2026 in group order with calendar, project and people, the wontDo Task included", async () => {
     const w = world(await newTenant());
     const { defaultId, tasksId } = await w.calendars();
     const project = await w.create("projects", { name: "Website", color: "#FF9500" });
@@ -322,9 +327,9 @@ describe("calendar timeline read (issue #1717)", () => {
       to: DAY,
     });
     // Tasks without a time, then timed Events by start, then timed Tasks, although the Task starts first.
-    expect(items.map((item) => item.id)).toEqual([rent, standup, meeting, invoice]);
-    expect(items.map((item) => item.id)).not.toContain(skipped);
-    expect(items[0]).toEqual({
+    expect(items.map((item) => item.id)).toEqual([skipped, rent, standup, meeting, invoice]);
+    expect(items[0]?.status).toBe("wontDo");
+    expect(items[1]).toEqual({
       kind: "task",
       id: rent,
       databaseId: tasksDatabaseId,
@@ -340,6 +345,9 @@ describe("calendar timeline read (issue #1717)", () => {
       calendarId: tasksId,
       status: "notDone",
       place: null,
+      alertMinutes: null,
+      travelMinutes: null,
+      notifications: false,
       project: null,
       people: [],
       transcript: null,
@@ -352,7 +360,7 @@ describe("calendar timeline read (issue #1717)", () => {
       version: await w.version("tasks", rent),
       readOnly: false,
     });
-    expect(items[1]).toEqual({
+    expect(items[2]).toEqual({
       kind: "event",
       id: standup,
       databaseId: eventsId,
@@ -368,6 +376,9 @@ describe("calendar timeline read (issue #1717)", () => {
       calendarId: defaultId,
       status: null,
       place: null,
+      alertMinutes: null,
+      travelMinutes: null,
+      notifications: false,
       project: null,
       people: [],
       transcript: null,
@@ -380,7 +391,7 @@ describe("calendar timeline read (issue #1717)", () => {
       version: await w.version("events", standup),
       readOnly: false,
     });
-    const meetingItem = items[2];
+    const meetingItem = items[3];
     expect({ ...meetingItem, people: [...(meetingItem?.people ?? [])].sort(byId) }).toEqual({
       kind: "event",
       id: meeting,
@@ -397,6 +408,9 @@ describe("calendar timeline read (issue #1717)", () => {
       calendarId: defaultId,
       status: null,
       place: "Office",
+      alertMinutes: null,
+      travelMinutes: null,
+      notifications: false,
       project: { id: project, name: "Website", color: "#FF9500" },
       people: [
         { id: jana, name: "Jana Kovářová" },
@@ -412,7 +426,7 @@ describe("calendar timeline read (issue #1717)", () => {
       version: await w.version("events", meeting),
       readOnly: false,
     });
-    expect(items[3]).toEqual({
+    expect(items[4]).toEqual({
       kind: "task",
       id: invoice,
       databaseId: tasksDatabaseId,
@@ -429,6 +443,9 @@ describe("calendar timeline read (issue #1717)", () => {
       calendarId: tasksId,
       status: "done",
       place: null,
+      alertMinutes: null,
+      travelMinutes: null,
+      notifications: false,
       project: { id: project, name: "Website", color: "#FF9500" },
       people: [{ id: jana, name: "Jana Kovářová" }],
       transcript: null,
@@ -510,23 +527,24 @@ describe("calendar timeline read (issue #1717)", () => {
     expect(await w.items("2026-10-26")).toEqual([]);
   });
 
-  it("returns a Task on its own day only, whatever its status except wontDo", async () => {
+  it("returns a Task on its own day only, whatever its status, wontDo included", async () => {
     const w = world(await newTenant());
     const open = await w.create("tasks", { name: "Open", date: DAY });
     const done = await w.create("tasks", { name: "Done", date: DAY });
     completedOn(DAY);
     await w.update("tasks", done, { status: "done" });
-    await w.create("tasks", { name: "Dropped", date: DAY, status: "wontDo" });
+    const dropped = await w.create("tasks", { name: "Dropped", date: DAY, status: "wontDo" });
     await w.create("tasks", { name: "Unscheduled" });
 
     const day = await w.items(DAY);
     expect(day.map((item) => [item.id, item.status])).toEqual([
       [done, "done"],
+      [dropped, "wontDo"],
       [open, "notDone"],
     ]);
     expect(await w.items("2026-10-15")).toEqual([]);
     expect(await w.items("2026-10-17")).toEqual([]);
-    expect((await w.items("2026-10-01", "2026-10-31")).map((item) => item.id)).toEqual([done, open]);
+    expect((await w.items("2026-10-01", "2026-10-31")).map((item) => item.id)).toEqual([done, dropped, open]);
   });
 
   it("leaves out a trashed Event and a trashed Task", async () => {
@@ -805,6 +823,29 @@ describe("calendar timeline read (issue #1717)", () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
+  it("gives an Event its alert and travel minutes and a Task its notifications switch, null and false otherwise", async () => {
+    const w = world(await newTenant());
+    const alerted = await w.create("events", {
+      name: "Alerted",
+      date: DAY,
+      timeFrom: "10:00",
+      alertMinutes: 15,
+      travelMinutes: 30,
+    });
+    const silent = await w.create("events", { name: "Silent", date: DAY, timeFrom: "11:00" });
+    const notifying = await w.create("tasks", { name: "Notifying", date: DAY, notifications: true });
+    const quiet = await w.create("tasks", { name: "Quiet", date: DAY, notifications: false });
+
+    const fields = new Map(
+      (await w.items(DAY)).map((item) => [item.id, [item.alertMinutes, item.travelMinutes, item.notifications]]),
+    );
+
+    expect(fields.get(alerted)).toEqual([15, 30, false]);
+    expect(fields.get(silent)).toEqual([null, null, false]);
+    expect(fields.get(notifying)).toEqual([null, null, true]);
+    expect(fields.get(quiet)).toEqual([null, null, false]);
+  });
+
   it("derives effectiveTo and hasEnd from the stored end and the time module's defaults", async () => {
     const w = world(await newTenant());
     const untilMidnight = await w.create("events", {
@@ -842,6 +883,7 @@ describe("calendar timeline read (issue #1717)", () => {
     // Europe/Prague has no 02:00-02:59 on 29 Mar 2026, so the instant of a stored time in that hour reads an
     // hour later; the timeline must not report that shifted time.
     const gapDay = "2026-03-29";
+    completedOn(gapDay);
     expect(wallClockToInstant(gapDay, "02:30", "Europe/Prague").toFormat("HH:mm")).toBe("03:30");
     const task = await w.create("tasks", { name: "Starts in the gap", date: gapDay, timeFrom: "02:30" });
     const boundedTask = await w.create("tasks", {
@@ -1080,6 +1122,9 @@ describe("calendar timeline read (issue #1717)", () => {
       calendarId: null,
       status: null,
       place: null,
+      alertMinutes: null,
+      travelMinutes: null,
+      notifications: false,
       project: null,
       people: [],
       transcript: null,
@@ -1113,6 +1158,13 @@ describe("calendar timeline read (issue #1717)", () => {
         now: { date: DAY, time: "12:15" },
         at: new Date("2026-10-16T10:15:00Z"),
         includeSleep: true,
+        lookups: {
+          database: expect.any(Function),
+          calendarIds: expect.any(Function),
+          locale: expect.any(Function),
+          hostEventsRelation: expect.any(Function),
+          itemsByIds: expect.any(Function),
+        },
       },
     ]);
   });

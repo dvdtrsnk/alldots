@@ -4,14 +4,14 @@ import CoreKit
 extension NavigationContext {
 
     /// Presents the Podrobnosti sheet of the task or event `id` over the stack of `tab`: the one call every screen that
-    /// lists tasks or events uses to open one for editing. The Calendar opens it for an event and a task alike; the
-    /// Tasks screen opens it for a task. The sheet edits the item in place and tells the open lists to load again.
-    func showDetails(kind: ItemKind, id: String, from tab: AppTab) {
-        presentSheet(.details(ItemDetailsTarget(kind: kind, id: id, tab: tab)), from: tab)
+    /// lists tasks or events uses to open one. The Calendar opens it for an event and a task alike; the Tasks screen
+    /// opens it for a task. An event's sheet opens on `opening`, its Podrobnosti or its page, and switches between
+    /// the two. The sheet edits the item in place and tells the open lists to load again.
+    func showDetails(kind: ItemKind, id: String, from tab: AppTab, opening: EventSheetPage = .details) {
+        presentSheet(.details(ItemDetailsTarget(kind: kind, id: id, tab: tab, opening: opening)), from: tab)
     }
 
-    /// Pushes the Tasks screen, started as `start` says (today, the tasks of an area or of a project, the open tasks
-    /// of an area), onto the stack of `tab`.
+    /// Pushes the Tasks screen, started as `start` says (today or the tasks of a project), onto the stack of `tab`.
     func showTasks(_ start: TasksStart, in tab: AppTab) {
         push(.tasks(start, tab: tab), in: tab)
     }

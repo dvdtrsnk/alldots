@@ -209,22 +209,6 @@
         }
       }
     },
-    "meeting.edit" : {
-      "localizations" : {
-        "cs" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Upravit"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Edit"
-          }
-        }
-      }
-    },
     "meeting.failed" : {
       "localizations" : {
         "cs" : {
