@@ -188,6 +188,15 @@ async function stateCount(): Promise<number> {
   return rows[0]?.count ?? -1;
 }
 
+/** Which client each identity's kept refresh token was issued to; `null` when none is kept. */
+async function refreshTokenClients(): Promise<Array<{ provider: string; client_id: string | null; sealed: boolean }>> {
+  const { rows } = await pool.query<{ provider: string; client_id: string | null; sealed: boolean }>(
+    `SELECT provider, refresh_token_client_id AS client_id, refresh_token_ciphertext IS NOT NULL AS sealed
+       FROM user_external_identities ORDER BY created_at, id`,
+  );
+  return rows;
+}
+
 function createApi(base: () => string) {
   const login = async (email: string, platform: "web" | "ios" = "web") => {
     const res = await fetch(`${base()}/api/auth/login`, {
@@ -2385,6 +2394,16 @@ describe("external sign-in: Sign in with Apple in the browser", () => {
         expect(answer.result).toBe("invitationAccepted");
         expect(await inviteeName()).toBe("Jane Appleseed");
         expect((await identities()).map((row) => row.provider)).toEqual(["apple"]);
+        // Kept once the new tenant is provisioned, under its own data key.
+        expect(await refreshTokenClients()).toEqual([
+          { provider: "apple", client_id: APPLE_SERVICES_ID, sealed: true },
+        ]);
+        const { rows } = await pool.query<{ status: string; keys: number }>(
+          `SELECT t.status, (SELECT count(*)::int FROM tenant_keys k WHERE k.tenant_id = t.id) AS keys
+             FROM tenants t JOIN users u ON u.tenant_id = t.id WHERE u.email = $1`,
+          [INVITEE],
+        );
+        expect(rows).toEqual([{ status: "active", keys: 1 }]);
       });
 
       it("keeps the name the invitee chose over Apple's", async () => {
@@ -2881,6 +2900,8 @@ describe("external sign-in: Sign in with Apple in an app", () => {
           email_at_provider: "relay@privaterelay.appleid.example",
         },
       ]);
+      // The sheet's code was redeemed by the bundle id, so its refresh token is revoked as the bundle id.
+      expect(await refreshTokenClients()).toEqual([{ provider: "apple", client_id: APPLE_BUNDLE_ID, sealed: true }]);
       await vi.waitFor(() => expect(recorder.notices).toHaveLength(1));
       expect(recorder.notices).toEqual([
         { to: "person@example.com", kind: "externalIdentityLinked", provider: "apple", locale: "cs" },
@@ -2938,6 +2959,7 @@ describe("external sign-in: Sign in with Apple in an app", () => {
         expect(await identities()).toEqual([
           expect.objectContaining({ user_id: rows[0]?.id, provider: "apple", subject: "apple-invitee" }),
         ]);
+        expect(await refreshTokenClients()).toEqual([{ provider: "apple", client_id: APPLE_BUNDLE_ID, sealed: true }]);
       });
 
       it("keeps the name the invitee chose over the sheet's", async () => {

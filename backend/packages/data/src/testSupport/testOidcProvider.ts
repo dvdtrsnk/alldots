@@ -8,7 +8,8 @@ import * as oidc from "openid-client";
  * with a code, and a token endpoint (`client_secret_post`, PKCE S256) answering an RS256 ID token. A test sets the
  * next ID token's claims, including a wrong `iss`, `aud` or `nonce` or a foreign signing key, or makes the next token
  * request fail. `issueNativeAnswer` plays the app's own Sign in with Apple sheet: an identity token and a code that the
- * token endpoint redeems for `nativeClientId` without PKCE or `redirect_uri`.
+ * token endpoint redeems for `nativeClientId` without PKCE or `redirect_uri`. Every token response carries a new
+ * refresh token, which the revocation endpoint (`client_secret_post`, as Apple's `/auth/revoke`) records when revoked.
  */
 
 export interface TestOidcProviderOptions {
@@ -68,6 +69,15 @@ export interface TestOidcProvider {
     identityToken?: TestIdTokenOverrides;
     codeIdToken?: TestIdTokenOverrides;
   }): Promise<{ identityToken: string; authorizationCode: string }>;
+  /** Every refresh token issued so far, oldest first. */
+  issuedRefreshTokens(): string[];
+  /** Every revocation request the provider accepted, oldest first. */
+  revocations(): TestRevocation[];
+  /**
+   * The next revocation request is answered with `status` and, when given, the OAuth `error`, or its connection is
+   * dropped without an answer (`"drop"`); it is not recorded.
+   */
+  failNextRevocation(answer: { status: number; error?: string } | "drop"): void;
   /** Token requests received so far. */
   tokenRequestCount(): number;
   /** The `client_secret` of every token request so far, oldest first. */
@@ -75,6 +85,12 @@ export interface TestOidcProvider {
   /** Every ID token issued so far, oldest first. */
   issuedIdTokens(): string[];
   stop(): Promise<void>;
+}
+
+export interface TestRevocation {
+  clientId: string;
+  token: string;
+  tokenTypeHint: string | null;
 }
 
 interface PendingCode {
@@ -124,6 +140,9 @@ export async function startTestOidcProvider(options: TestOidcProviderOptions): P
         ? Promise.resolve(secret === clientSecret)
         : clientSecret(secret);
   const idTokens: string[] = [];
+  const refreshTokens: string[] = [];
+  const revocations: TestRevocation[] = [];
+  let nextRevocationFailure: { status: number; error?: string } | "drop" | null = null;
   let issuer: URL | null = null;
 
   const requireIssuer = (): URL => {
@@ -197,12 +216,43 @@ export async function startTestOidcProvider(options: TestOidcProviderOptions): P
       overrides = nextIdToken;
       nextIdToken = {};
     }
+    const refreshToken = randomBytes(24).toString("base64url");
+    refreshTokens.push(refreshToken);
     sendJson(res, 200, {
       access_token: randomBytes(16).toString("base64url"),
       token_type: "Bearer",
       expires_in: 300,
+      refresh_token: refreshToken,
       ...(overrides.omit ? {} : { id_token: await signIdToken(overrides, pending.clientId, pending.nonce) }),
     });
+  }
+
+  async function handleRevoke(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const form = await readForm(req);
+    const failure = nextRevocationFailure;
+    nextRevocationFailure = null;
+    if (failure === "drop") {
+      res.destroy();
+      return;
+    }
+    if (failure !== null) {
+      sendJson(res, failure.status, failure.error === undefined ? {} : { error: failure.error });
+      return;
+    }
+    const clientId = form.get("client_id");
+    const knownClient = clientId === options.clientId || (clientId !== null && clientId === options.nativeClientId);
+    const token = form.get("token");
+    if (!knownClient || !(await clientSecretMatches(form.get("client_secret")))) {
+      sendJson(res, 401, { error: "invalid_client" });
+      return;
+    }
+    if (token === null) {
+      sendJson(res, 400, { error: "invalid_request" });
+      return;
+    }
+    revocations.push({ clientId, token, tokenTypeHint: form.get("token_type_hint") });
+    res.writeHead(200);
+    res.end();
   }
 
   function handleAuthorize(url: URL, res: ServerResponse): void {
@@ -250,6 +300,7 @@ export async function startTestOidcProvider(options: TestOidcProviderOptions): P
         authorization_endpoint: `${base.href}/authorize`,
         token_endpoint: `${base.href}/token`,
         jwks_uri: `${base.href}/jwks`,
+        revocation_endpoint: `${base.href}/revoke`,
         response_types_supported: ["code"],
         subject_types_supported: ["public"],
         id_token_signing_alg_values_supported: ["RS256"],
@@ -265,6 +316,12 @@ export async function startTestOidcProvider(options: TestOidcProviderOptions): P
     }
     if (req.method === "GET" && route === "/authorize") {
       handleAuthorize(url, res);
+      return;
+    }
+    if (req.method === "POST" && route === "/revoke") {
+      handleRevoke(req, res).catch((err: unknown) => {
+        res.destroy(err instanceof Error ? err : new Error(String(err)));
+      });
       return;
     }
     if (req.method === "POST" && route === "/token") {
@@ -314,6 +371,11 @@ export async function startTestOidcProvider(options: TestOidcProviderOptions): P
         idToken: input.codeIdToken ?? { sub: identityOverrides.sub },
       });
       return { identityToken: await signIdToken(identityOverrides, clientId, input.nonce), authorizationCode };
+    },
+    issuedRefreshTokens: () => [...refreshTokens],
+    revocations: () => revocations.map((revocation) => ({ ...revocation })),
+    failNextRevocation(answer) {
+      nextRevocationFailure = answer;
     },
     tokenRequestCount: () => tokenRequests,
     clientSecrets: () => [...clientSecrets],

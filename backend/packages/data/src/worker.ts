@@ -80,6 +80,7 @@ import { handleAgentRunEventsRetentionTask } from "./agentRuns/agentRunEventsRet
 import { handleQueueFailedJobsPruneTask } from "./observability/queueFailedJobsPrune.js";
 import { handleTenantExportExpirySweepTask, handleTenantExportTask } from "./tenancy/tenantExportJob.js";
 import { handleTenantPurgeTask, type TenantPurgeDirs } from "./tenancy/tenantPurgeJob.js";
+import type { AppleTokenRevoker } from "./auth/appleTokenRevocation.js";
 import { handlePeopleLastContactRecomputeTask, handlePeopleLastContactSweep } from "./people/lastContact.js";
 import { handleDerivedValuesInvalidateTask } from "./derived/projectDerivedValueInvalidation.js";
 
@@ -140,6 +141,7 @@ export const CORE_CRONTAB = `* * * * * ${CORE_TASK_NAMES.HEARTBEAT_SWEEP}
  *   captured when the list is built.
  * - Without `mailSendTransports`, an approved agent mail send ends without sending.
  * - Without `aiGateway`, Semp thread titles and MCP tool labels are skipped.
+ * - Without `appleTokenRevoker`, the purge of a tenant holding Apple refresh tokens fails until one is supplied.
  */
 export function createCoreTaskList(
   pool: Pool,
@@ -157,6 +159,7 @@ export function createCoreTaskList(
   },
   aiGateway?: AiGatewayClientPort,
   mailSendTransports?: MailTransportFactory,
+  appleTokenRevoker?: AppleTokenRevoker,
 ): TaskList {
   const handlers: TaskList = {
     [CORE_TASK_NAMES.VALUE_LINKS_PROPAGATE]: async (payload) => handleLinkPropagation(pool, payload),
@@ -393,7 +396,7 @@ export function createCoreTaskList(
     },
     // Enumerates `deleting` tenants itself, so it is a system task.
     [CORE_TASK_NAMES.TENANT_PURGE]: async (_payload, helpers) => {
-      await handleTenantPurgeTask(pool, tenantBlobStorageDirs, helpers);
+      await handleTenantPurgeTask(pool, tenantBlobStorageDirs, helpers, appleTokenRevoker);
     },
     // Nothing enqueues this yet; the no-op keeps the `api` runtime's handlers matching its affinity set exactly,
     // which startup validates.

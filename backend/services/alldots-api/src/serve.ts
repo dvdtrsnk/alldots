@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import {
   assertRuntimeRole,
   bindMailboxServiceLiveSyncStop,
+  createAppleTokenRevoker,
   createExternalIdentityProviderRegistry,
   createMailLiveSyncRoot,
   createPool,
@@ -220,7 +221,10 @@ const voiceServer = createVoiceChannel(pool, {
 });
 
 // The queue root that installs `CORE_CRONTAB` and hosts every `queueAffinity: 'api'` handler.
-const queueRuntime = await createApiQueueRuntime(pool, moduleRegistry);
+// The tenant purge revokes Apple refresh tokens through the same Apple clients the sign-in uses.
+const queueRuntime = await createApiQueueRuntime(pool, moduleRegistry, {
+  appleTokenRevoker: createAppleTokenRevoker(externalIdentityProviders),
+});
 
 // This process hosts the one mail live-sync root, which discovers each active tenant's Mailboxes
 // database itself. IMAP accounts get the IDLE lifecycle, Gmail the watch lifecycle and Graph the

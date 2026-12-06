@@ -17,6 +17,7 @@ import {
   setThreadProjectTriageRuntime,
   setThreadTaskPeopleDelivery,
   installQueueSchema,
+  type AppleTokenRevoker,
 } from "@alldots/data";
 import type { ModuleRegistry } from "@alldots/module-registry";
 import { createApiActionRegistry } from "./actionRegistryComposition.js";
@@ -27,6 +28,8 @@ import { createAiGatewayClientForApi } from "./projectAgentGuidanceComposition.j
 export interface ApiQueueRuntimeOptions {
   /** Tests use a faster cadence to observe a sweep. */
   crontab?: string;
+  /** Revokes Apple refresh tokens during the tenant purge; without it a tenant holding one is not purged. */
+  appleTokenRevoker?: AppleTokenRevoker;
 }
 
 export interface ApiQueueRuntime {
@@ -83,6 +86,7 @@ export async function createApiQueueRuntime(
     undefined, // tenantBlobStorageDirs
     aiGateway,
     mailTransports, // mailSendTransports: where an approved agent mail send leaves
+    options.appleTokenRevoker,
   );
   const taskList = await mergeModuleTaskListForAffinity(coreTaskList, moduleRegistry, "api");
 

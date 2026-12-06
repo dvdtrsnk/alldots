@@ -41,10 +41,14 @@ describe("verifyAppleNativeAnswer", () => {
       identityToken: { sub: "apple-subject", email: "relay@privaterelay.appleid.example" },
     });
 
-    await expect(verifyAppleNativeAnswer(configuration(), { ...answer, nonce: "the-nonce" })).resolves.toEqual({
+    const identity = await verifyAppleNativeAnswer(configuration(), { ...answer, nonce: "the-nonce" });
+
+    expect(identity).toEqual({
       issuer: apple.issuer.href,
       subject: "apple-subject",
       email: "relay@privaterelay.appleid.example",
+      // The redemption's refresh token, issued to the bundle id, kept to revoke at account deletion.
+      refreshToken: { clientId: BUNDLE_ID, token: apple.issuedRefreshTokens().at(-1) },
     });
   });
 

@@ -2,6 +2,7 @@ import { createRemoteJWKSet, customFetch, errors, jwtVerify, type JWTVerifyGetKe
 import * as oidc from "openid-client";
 import { ValidationError } from "../errors.js";
 import { normalizeDisplayName } from "./displayName.js";
+import type { AppleRefreshToken } from "./externalIdentitiesStore.js";
 import { fetchFromIdentityProvider } from "./externalIdentityProviders.js";
 import { logger } from "./logger.js";
 
@@ -16,6 +17,8 @@ export interface AppleNativeIdentity {
   issuer: string;
   subject: string;
   email: string | null;
+  /** The refresh token the redemption answered, issued to the bundle id; `null` when Apple sent none. */
+  refreshToken: AppleRefreshToken | null;
 }
 
 /** Apple signs its identity tokens with one of these; anything else (`HS256`, `none`) is refused. */
@@ -102,11 +105,13 @@ export async function verifyAppleNativeAnswer(
   }
 
   let codeSubject: string | undefined;
+  let refreshToken: string | undefined;
   try {
     const tokens = await oidc.genericGrantRequest(configuration, "authorization_code", {
       code: input.authorizationCode,
     });
     codeSubject = tokens.claims()?.sub;
+    refreshToken = tokens.refresh_token;
   } catch (err) {
     if (err instanceof oidc.ResponseBodyError) return refused(err.code);
     // `openid-client` also reports a timeout and an abort as a `ClientError`: those are faults, not refusals.
@@ -127,5 +132,7 @@ export async function verifyAppleNativeAnswer(
     issuer: configuration.serverMetadata().issuer,
     subject,
     email: typeof payload.email === "string" ? payload.email : null,
+    refreshToken:
+      refreshToken === undefined ? null : { clientId: configuration.clientMetadata().client_id, token: refreshToken },
   };
 }

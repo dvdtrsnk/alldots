@@ -3287,7 +3287,11 @@ CREATE TABLE public.user_external_identities (
     email_at_provider text,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     last_used_at timestamp with time zone,
-    CONSTRAINT user_external_identities_provider_check CHECK ((provider = ANY (ARRAY['google'::text, 'microsoft'::text, 'apple'::text])))
+    refresh_token_ciphertext bytea,
+    refresh_token_nonce bytea,
+    refresh_token_client_id text,
+    CONSTRAINT user_external_identities_provider_check CHECK ((provider = ANY (ARRAY['google'::text, 'microsoft'::text, 'apple'::text]))),
+    CONSTRAINT user_external_identities_refresh_token_check CHECK ((((refresh_token_ciphertext IS NULL) = (refresh_token_nonce IS NULL)) AND ((refresh_token_ciphertext IS NULL) = (refresh_token_client_id IS NULL)) AND ((refresh_token_ciphertext IS NULL) OR (provider = 'apple'::text))))
 );
 
 COMMENT ON TABLE public.user_external_identities IS 'alldots:tenancy=global';

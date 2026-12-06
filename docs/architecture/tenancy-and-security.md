@@ -215,6 +215,8 @@ tenant by earliest, first or `LIMIT 1`.
   (`backend/packages/credentials/src/index.ts`) under a per-tenant 32-byte data key. The associated
   data is `"${tenantId}:${itemId}"`, so a ciphertext copied to another row or tenant does not open.
   Only the `tenant` scheme exists.
+- The one exception is an Apple identity's refresh token, sealed under the same key on its
+  `user_external_identities` row (see [External identities](#external-identities)).
 - The tenant data key lives in `tenant_keys`, wrapped under `CREDENTIALS_MASTER_KEY` with the
   associated data `alldots:tenant-key:v1:<tenantId>`. `master_key_version` records which master key
   wrapped it. The key store is `backend/packages/data/src/credentials/tenantKeysStore.ts`.
@@ -392,6 +394,16 @@ tenant by earliest, first or `LIMIT 1`.
   - Apple sends the person's name only on the first authorization and never in the ID token. An
     account created by an invitation takes the state's display name, else that `provider_name`, else
     the token's `name` claim.
+  - The refresh token of Apple's code exchange (browser or app) is kept on the identity, to revoke at
+    account deletion (see [Account deletion and purge](#account-deletion-and-purge)):
+    `refresh_token_ciphertext` and `refresh_token_nonce`, sealed under the tenant data key with the
+    associated data `alldots:external-identity-refresh-token:v1:<tenantId>:<identityId>`, and
+    `refresh_token_client_id`, the client it was issued to (the services id, or the bundle id for the
+    app's sheet). A check keeps the three set together and only on an Apple identity. A link seals it
+    in its own transaction, which runs in the user's tenant scope; an invitation's account stores it
+    in a second transaction in the new tenant's scope once the tenant is provisioned, under the user
+    and tenant row locks, and stores nothing once the tenant is no longer active. Google and
+    Microsoft keep none.
 - On iOS and macOS the app uses its own Sign in with Apple sheet (`ASAuthorizationController`), which
   answers the app directly with an identity token and an authorization code, no redirect:
   - `POST /api/auth/external/start` with `provider: "apple"`, an `ios` or `macos` platform, the app's
@@ -583,13 +595,24 @@ tenant by earliest, first or `LIMIT 1`.
 ### Account deletion and purge
 
 - `beginTenantDeletion` moves the tenant to `deleting`, revokes its sessions and push subscriptions,
-  deletes its `tenant_keys` row and publishes deactivation.
+  deletes its `tenant_keys` row and publishes deactivation. A tenant whose users' identities hold an
+  Apple refresh token keeps its key until the purge has revoked them
+  ([ADR](../adr/2026-12-06-apple-refresh-tokens-defer-the-tenant-key-shred-until-revoked.md)); the
+  check runs after the status change, which waits for a link holding the tenant row `FOR SHARE`.
 - `tenantPurge` (`tenancy/tenantPurgeJob.ts`, cron every minute) erases `deleting` tenants. It runs in
   system scope and deliberately works outside the choke point, because nobody can observe the tenant
   any more.
   - It takes a per-tenant session try-lock
     (`pg_try_advisory_lock(hashtextextended('alldots_tenant_purge:' || id, 0))`) on a dedicated
     connection, then re-reads the tenant.
+  - Apple tokens are revoked before the data key is erased (`auth/appleTokenRevocation.ts`): in the
+    tenant's scope it opens every Apple refresh token of the tenant's users and, one at a time,
+    `POST`s it to Apple's `revocation_endpoint` (`https://appleid.apple.com/auth/revoke`) with the
+    client id it was issued to, that client's signed client secret, `token` and
+    `token_type_hint=refresh_token` (15-second timeout), then clears it from its identity. Apple's
+    `invalid_grant` counts as revoked. Any other answer, a network failure, a token without its key
+    or no configured Apple client for its client id fails the step, and the next run revokes what is
+    still stored. Only then is `tenant_keys` deleted. No log line carries a token.
   - Bytes are removed before rows: blob keys from both roots, export files, and the `<root>/<tenantId>`
     directories, again just before finalisation. A failed file deletion blocks finalisation.
   - It purges every table commented `alldots:tenancy=tenant`, children before parents in the

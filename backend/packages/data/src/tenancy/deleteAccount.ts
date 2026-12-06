@@ -57,7 +57,10 @@ const USER_ROLES: readonly UserRole[] = ["admin", "member"];
 /**
  * Starts a tenant's deletion in the caller's transaction: `deleting`, sessions and push registrations
  * revoked, `tenant_keys` deleted (crypto-shred of tenant-sealed credentials), deactivation published. Must
- * run inside `runInTenant(tenantId, …)`, the only scope that reaches `tenant_keys`.
+ * run inside `runInTenant(tenantId, …)`, the only scope that reaches `tenant_keys`. A tenant whose users' identities
+ * hold Apple refresh tokens keeps its key until the purge has revoked them
+ * (docs/adr/2026-12-06-apple-refresh-tokens-defer-the-tenant-key-shred-until-revoked.md); the check runs after the
+ * status change, which waited for any link holding the tenant row.
  */
 export async function beginTenantDeletion(client: PoolClient, tenantId: string): Promise<void> {
   const scope = currentTenantScope();
@@ -72,8 +75,17 @@ export async function beginTenantDeletion(client: PoolClient, tenantId: string):
     await revokeAllSessionsForUser(client, user.id);
     await revokeAllPushSubscriptionsForUser(client, user.id);
   }
-  // Zero rows is legitimate: a tenant that never stored a credential has no key.
-  const shredded = await client.query("DELETE FROM tenant_keys WHERE tenant_id = $1", [tenantId]);
+  // Zero rows is legitimate: a tenant that never stored a credential has no key, and one holding Apple refresh tokens
+  // keeps it for the purge.
+  const shredded = await client.query(
+    `DELETE FROM tenant_keys
+      WHERE tenant_id = $1
+        AND NOT EXISTS (
+          SELECT 1 FROM user_external_identities i JOIN users u ON u.id = i.user_id
+           WHERE u.tenant_id = $1 AND i.refresh_token_ciphertext IS NOT NULL
+        )`,
+    [tenantId],
+  );
   logger.info({ tenantId, keyDeleted: (shredded.rowCount ?? 0) > 0 }, "tenant_deletion_begun");
   await publishTenantDeactivated(client, tenantId);
 }

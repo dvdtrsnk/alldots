@@ -91,6 +91,11 @@ export interface ExternalIdentityProviderRegistry {
    * A failed discovery is retried by the next call.
    */
   nativeAppleConfiguration(): Promise<oidc.Configuration>;
+  /**
+   * Apple discovered for the client a token was issued to (the services id or the bundle id), for revoking it; rejects
+   * when neither configured client has that id.
+   */
+  appleConfigurationForClient(clientId: string): Promise<oidc.Configuration>;
 }
 
 /** Aborts the request through `abort` when the body passes the limit, which also ends the body stream. */
@@ -184,5 +189,11 @@ export function createExternalIdentityProviderRegistry(
     configuration: (provider) => configurationOf(provider),
     isNativeAppleAvailable: () => clientOf("appleNative") !== null,
     nativeAppleConfiguration: () => configurationOf("appleNative"),
+    appleConfigurationForClient: (clientId) => {
+      const apple = options.clients.apple;
+      if (apple?.servicesId === clientId) return configurationOf("apple");
+      if (apple?.bundleId === clientId) return configurationOf("appleNative");
+      return Promise.reject(new Error("No configured Apple client has the token's client id"));
+    },
   };
 }

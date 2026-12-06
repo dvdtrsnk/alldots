@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import * as oidc from "openid-client";
 import type { Pool, PoolClient } from "pg";
+import { runInTenant } from "@alldots/shared";
 import { withTransaction } from "../db/pool.js";
 import { ChokePointError, NotFoundError, UnauthorizedError, ValidationError } from "../errors.js";
 import {
@@ -17,6 +18,8 @@ import {
   findExternalIdentity,
   insertExternalIdentity,
   markExternalIdentityUsed,
+  storeAppleRefreshToken,
+  type AppleRefreshToken,
 } from "./externalIdentitiesStore.js";
 import {
   sendExternalIdentityNoticeAfterCommit,
@@ -211,6 +214,8 @@ interface VerifiedIdentity {
   email: string | null;
   /** The token's `name` claim, when it is a usable display name. */
   name: string | null;
+  /** Apple's refresh token of the exchange, kept to revoke at account deletion; `null` for Google and Microsoft. */
+  refreshToken: AppleRefreshToken | null;
 }
 
 function displayNameClaim(value: unknown): string | null {
@@ -270,9 +275,19 @@ async function lockActiveSession(client: PoolClient, userId: string, sessionId: 
   return rows.length === 1;
 }
 
+/** A user's tenant never changes, so it can be read before the transaction that runs in its scope. */
+async function tenantIdOfUser(pool: Pool, userId: string): Promise<string | null> {
+  const { rows } = await withTransaction(pool, (client) =>
+    client.query<{ tenant_id: string }>("SELECT tenant_id FROM users WHERE id = $1", [userId]),
+  );
+  return rows[0]?.tenant_id ?? null;
+}
+
 /**
- * Adds the identity to the state's user while the session is active. After the commit the account's address is told
- * (`sendExternalIdentityNoticeAfterCommit`); a refused or rolled-back link tells nobody.
+ * Adds the identity to the state's user while the session is active, in the user's tenant scope so that an Apple
+ * refresh token is sealed under the tenant data key in the same transaction (`storeAppleRefreshToken`). After the
+ * commit the account's address is told (`sendExternalIdentityNoticeAfterCommit`); a refused or rolled-back link tells
+ * nobody.
  */
 async function linkIdentity(
   pool: Pool,
@@ -280,32 +295,52 @@ async function linkIdentity(
   state: { provider: ExternalSignInProvider; userId: string; sessionId: string },
   identity: VerifiedIdentity,
 ): Promise<ExternalSignInOutcome> {
+  const tenantId = await tenantIdOfUser(pool, state.userId);
+  if (tenantId === null) return failed("session_or_tenant_inactive");
   try {
-    return await withTransaction(pool, async (client) => {
-      if (!(await lockActiveSession(client, state.userId, state.sessionId))) {
-        return failed("session_or_tenant_inactive");
-      }
-      await insertExternalIdentity(client, {
-        userId: state.userId,
-        provider: state.provider,
-        issuer: identity.issuer,
-        subject: identity.subject,
-        emailAtProvider: identity.email,
-      });
-      const user = await getUserById(client, state.userId);
-      if (!user) throw new Error("A user locked for the link is gone");
-      sendExternalIdentityNoticeAfterCommit(client, noticeMailer, {
-        kind: "externalIdentityLinked",
-        provider: state.provider,
-        user,
-      });
-      return { result: "linked" } as const;
-    });
+    return await runInTenant(tenantId, () => linkInTenant(pool, noticeMailer, state, identity));
   } catch (err) {
     if (err instanceof ExternalIdentityInUseError) return { result: "external_identity_in_use" };
     if (err instanceof ExternalProviderAlreadyLinkedError) return { result: "external_provider_already_linked" };
     throw err;
   }
+}
+
+function linkInTenant(
+  pool: Pool,
+  noticeMailer: ExternalIdentityNoticeMailer,
+  state: { provider: ExternalSignInProvider; userId: string; sessionId: string },
+  identity: VerifiedIdentity,
+): Promise<ExternalSignInOutcome> {
+  return withTransaction(pool, async (client) => {
+    if (!(await lockActiveSession(client, state.userId, state.sessionId))) {
+      return failed("session_or_tenant_inactive");
+    }
+    const identityId = await insertExternalIdentity(client, {
+      userId: state.userId,
+      provider: state.provider,
+      issuer: identity.issuer,
+      subject: identity.subject,
+      emailAtProvider: identity.email,
+    });
+    // The tenant is active under the lock `lockActiveSession` took, which a deletion's status change waits for.
+    if (identity.refreshToken !== null) {
+      const stored = await storeAppleRefreshToken(client, {
+        identityId,
+        userId: state.userId,
+        refreshToken: identity.refreshToken,
+      });
+      if (!stored) throw new Error("The identity inserted for the link is gone");
+    }
+    const user = await getUserById(client, state.userId);
+    if (!user) throw new Error("A user locked for the link is gone");
+    sendExternalIdentityNoticeAfterCommit(client, noticeMailer, {
+      kind: "externalIdentityLinked",
+      provider: state.provider,
+      user,
+    });
+    return { result: "linked" } as const;
+  });
 }
 
 /** Rolls the transaction back when its identity was unlinked while the session was being issued or marked. */
@@ -465,6 +500,10 @@ async function completeConsumed(
       subject: claims.sub,
       email: typeof claims.email === "string" ? claims.email : null,
       name: displayNameClaim(claims.name),
+      refreshToken:
+        consumed.provider === "apple" && tokens.refresh_token !== undefined
+          ? { clientId: configuration.clientMetadata().client_id, token: tokens.refresh_token }
+          : null,
     };
   } catch (err) {
     return grantFailed(err);
@@ -476,6 +515,7 @@ async function completeConsumed(
     const accepted = await acceptInvitationWithIdentity(pool, consumed, identity);
     if (!("tenantId" in accepted)) return accepted;
     await provisionInvitedAccount(pool, accepted);
+    await keepInvitedAccountRefreshToken(pool, accepted, identity);
     if (consumed.platform !== "web") return issueHandoff(pool, identity, consumed);
     const session = await signIn(pool, identity, input);
     return session.result === "signedIn" ? { result: "invitationAccepted", token: session.token } : session;
@@ -499,7 +539,7 @@ async function acceptInvitationWithIdentity(
     providerName: string | null;
   },
   identity: VerifiedIdentity,
-): Promise<InvitedAccount | ExternalSignInOutcome> {
+): Promise<(InvitedAccount & { identityId: string }) | ExternalSignInOutcome> {
   try {
     const accepted = await withTransaction(pool, async (client) => {
       const invite = await lockUsableInviteById(client, state.inviteId);
@@ -510,14 +550,14 @@ async function acceptInvitationWithIdentity(
         // The invitee's own choice, then the name Apple posted with its first authorization, then the token's.
         displayName: state.displayName ?? state.providerName ?? identity.name,
       });
-      await insertExternalIdentity(client, {
+      const identityId = await insertExternalIdentity(client, {
         userId: account.user.id,
         provider: state.provider,
         issuer: identity.issuer,
         subject: identity.subject,
         emailAtProvider: identity.email,
       });
-      return account;
+      return { ...account, identityId };
     });
     return accepted ?? failed("invitation_unusable");
   } catch (err) {
@@ -526,6 +566,30 @@ async function acceptInvitationWithIdentity(
     if (err instanceof NotFoundError) return failed("invitation_unusable");
     throw err;
   }
+}
+
+/**
+ * Stores the Apple refresh token of an invited account's identity once the tenant is provisioned (active), in its own
+ * transaction in the new tenant's scope: the acceptance's transaction ran before the tenant had a scope to seal in. The
+ * user and tenant rows are locked first (`lockUserTenantBinding`), so a deletion of the new tenant waits, and nothing is
+ * stored once the tenant is no longer active. A failure here fails the completion after the account was created; the
+ * account stays, without a token to revoke.
+ */
+async function keepInvitedAccountRefreshToken(
+  pool: Pool,
+  account: InvitedAccount & { identityId: string },
+  identity: VerifiedIdentity,
+): Promise<void> {
+  const refreshToken = identity.refreshToken;
+  if (refreshToken === null) return;
+  const stored = await runInTenant(account.tenantId, () =>
+    withTransaction(pool, async (client) => {
+      const binding = await lockUserTenantBinding(client, account.user.id);
+      if (binding?.status !== "active") return false;
+      return storeAppleRefreshToken(client, { identityId: account.identityId, userId: account.user.id, refreshToken });
+    }),
+  );
+  if (!stored) logger.warn({ reason: "tenant_or_identity_gone" }, "apple_refresh_token_not_stored");
 }
 
 /** The app's own Sign in with Apple sheet starts with the state's identity and owner, as an app's redirect does. */
@@ -635,6 +699,7 @@ export async function completeAppleNativeSignIn(
     const accepted = await acceptInvitationWithIdentity(pool, { ...consumed, providerName: input.fullName }, identity);
     if (!("tenantId" in accepted)) return nativeOutcome(accepted);
     await provisionInvitedAccount(pool, accepted);
+    await keepInvitedAccountRefreshToken(pool, accepted, identity);
   }
   return issueAppSession(pool, identity, input);
 }

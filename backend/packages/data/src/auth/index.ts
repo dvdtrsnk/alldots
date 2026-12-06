@@ -39,3 +39,8 @@ export { PasswordAlreadySetError, setPassword, type SetPasswordInput } from "./p
 export * from "./signInMethodsActions.js";
 export * from "./externalSignInActions.js";
 export { appleNativeFullName, type AppleNativeAnswer } from "./appleNativeSignIn.js";
+export {
+  createAppleTokenRevoker,
+  unconfiguredAppleTokenRevoker,
+  type AppleTokenRevoker,
+} from "./appleTokenRevocation.js";

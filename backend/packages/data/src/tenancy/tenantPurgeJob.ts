@@ -2,6 +2,11 @@ import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { escapeIdentifier, type Pool, type PoolClient } from "pg";
 import { runAsSystem, runInTenant } from "@alldots/shared";
+import {
+  revokeTenantAppleRefreshTokens,
+  unconfiguredAppleTokenRevoker,
+  type AppleTokenRevoker,
+} from "../auth/appleTokenRevocation.js";
 import { normalizeEmail } from "../auth/emailNormalization.js";
 import { requireAffectedRows, requireSingleRow, withTransaction } from "../db/pool.js";
 import { LocalFsBlobStorageWriter } from "../mail/blobStorage.js";
@@ -48,6 +53,7 @@ interface PurgeContext {
   tenantId: string;
   roots: string[];
   signal: AbortSignal | undefined;
+  appleTokenRevoker: AppleTokenRevoker;
 }
 
 /** Called only between committed units of work, never inside a transaction. */
@@ -312,10 +318,16 @@ async function finalise(ctx: PurgeContext): Promise<void> {
   });
 }
 
-/** Each step is idempotent and resumable after a crash. */
+/**
+ * Each step is idempotent and resumable after a crash. Apple refresh tokens are revoked first, while the data key that
+ * seals them still exists (docs/adr/2026-12-06-apple-refresh-tokens-defer-the-tenant-key-shred-until-revoked.md).
+ */
 async function purgeTenant(ctx: PurgeContext): Promise<void> {
   const { tenantId } = ctx;
   await runInTenant(tenantId, async () => {
+    const appleTokens = await revokeTenantAppleRefreshTokens(ctx.pool, tenantId, ctx.appleTokenRevoker);
+    logger.info({ tenantId, step: "appleTokens", count: appleTokens }, "tenant_purge_step");
+    checkpoint(ctx);
     const keys = await ctx.pool.query("DELETE FROM tenant_keys WHERE tenant_id = $1", [tenantId]);
     logger.info({ tenantId, step: "keys", count: keys.rowCount ?? 0 }, "tenant_purge_step");
     logger.info({ tenantId, step: "jobs", count: await purgeQueuedJobs(ctx) }, "tenant_purge_step");
@@ -334,6 +346,7 @@ async function purgeUnderLock(
   dirs: TenantPurgeDirs,
   tenantId: string,
   signal: AbortSignal | undefined,
+  appleTokenRevoker: AppleTokenRevoker,
 ): Promise<boolean> {
   // A dedicated connection, not `withTransaction`: the session-level lock must span the many transactions
   // `purgeTenant` commits. The `finally` unlocks and releases on every path.
@@ -353,7 +366,7 @@ async function purgeUnderLock(
     ]);
     if (current.length === 0) return false;
 
-    await purgeTenant({ pool, tenantId, roots: [dirs.files, dirs.mailAttachments], signal });
+    await purgeTenant({ pool, tenantId, roots: [dirs.files, dirs.mailAttachments], signal, appleTokenRevoker });
     return true;
   } finally {
     if (locked) {
@@ -373,12 +386,14 @@ async function purgeUnderLock(
 
 /**
  * Oldest request first; locked tenants are skipped. Failures are logged by class only (messages can carry
- * tenant content) and rethrown as one `AggregateError`. On abort it stops between chunks and returns.
+ * tenant content) and rethrown as one `AggregateError`. On abort it stops between chunks and returns. Without
+ * `appleTokenRevoker`, a tenant that holds Apple refresh tokens fails until one is configured.
  */
 export async function handleTenantPurgeTask(
   pool: Pool,
   dirs: TenantPurgeDirs,
   helpers: TenantPurgeHelpers = {},
+  appleTokenRevoker: AppleTokenRevoker = unconfiguredAppleTokenRevoker,
 ): Promise<void> {
   await runAsSystem("tenant-purge", async () => {
     const { rows } = await pool.query<{ id: string }>(
@@ -388,7 +403,7 @@ export async function handleTenantPurgeTask(
     for (const row of rows) {
       if (helpers.abortSignal?.aborted) break;
       try {
-        await purgeUnderLock(pool, dirs, row.id, helpers.abortSignal);
+        await purgeUnderLock(pool, dirs, row.id, helpers.abortSignal, appleTokenRevoker);
       } catch (err) {
         if (err instanceof TenantPurgeInterruptedError) break;
         logger.error({ errorName: errorName(err), tenantId: row.id }, "tenant_purge_failed");
