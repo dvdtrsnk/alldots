@@ -130,6 +130,17 @@ describe("projectTaskOccurrences (issue #1672)", () => {
     });
   });
 
+  it("a stored occurrence moved into the range from before it is returned once, without a virtual one beside it", async () => {
+    const { tasks, seriesId } = await seriesStartingOn(tenant, "2026-10-12", { kind: "weekdays", days: ["mon"] });
+    const stored = await occurrence(tenant, tasks, seriesId, "2026-10-19", "notDone");
+    await runInTenant(tenant, () =>
+      cp.updateItem({ databaseId: tasks, itemId: stored, propertiesPatch: { date: "2026-10-22" } }),
+    );
+
+    const projected = await project(tenant, "2026-10-21", "2026-10-23", "2026-10-16");
+    expect(projected.map((o) => (o.virtual ? `virtual ${o.occurrenceDate}` : o.item.id))).toEqual([stored]);
+  });
+
   it("a stored missed occurrence is returned as the item", async () => {
     const { tasks, seriesId } = await seriesStartingOn(tenant, "2026-10-14");
     await occurrence(tenant, tasks, seriesId, "2026-10-15", "missed");
