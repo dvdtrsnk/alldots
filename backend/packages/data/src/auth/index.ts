@@ -18,6 +18,11 @@ export * from "./authActions.js";
 export * from "./nativeBridge.js";
 export * from "./passwordResetStore.js";
 export * from "./passwordResetMail.js";
+export type {
+  ExternalIdentityNoticeKind,
+  ExternalIdentityNoticeMailer,
+  SendExternalIdentityNoticeInput,
+} from "./externalIdentityNoticeMail.js";
 // Explicit so `PASSWORD_RESET_REQUEST_MIN_DURATION_MS` stays out of the frozen public surface.
 export {
   PASSWORD_RESET_TOKEN_TTL_SECONDS,

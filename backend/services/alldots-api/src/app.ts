@@ -16,6 +16,7 @@ import type {
   ExternalIdentityProviderRegistry,
   InviteMailer,
   PasswordResetMailer,
+  ExternalIdentityNoticeMailer,
   loadFullModuleRegistry,
 } from "@alldots/data";
 import { createMcpRequestListener } from "./mcp/mcpHandler.js";
@@ -75,6 +76,11 @@ const SAFE_METHODS: ReadonlySet<string> = new Set(["GET", "HEAD", "OPTIONS"]);
 
 export interface AppOptions {
   passwordResetMailer: PasswordResetMailer;
+  /**
+   * The notices of a linked or unlinked external identity; `serve.ts` passes the password reset's mailer. Absent: every
+   * notice fails and is logged (see `AuthRequestListenerOptions`).
+   */
+  externalIdentityNoticeMailer?: ExternalIdentityNoticeMailer;
   /** Absent when SMTP is not configured: invitations are still issued, but no mail is sent. */
   inviteMailer?: InviteMailer;
   appBaseUrl: string;
@@ -229,6 +235,7 @@ export async function createDispatcher(
     appBaseUrl: options.appBaseUrl,
     trustProxy: options.trustProxy,
     externalIdentityProviders: options.externalIdentityProviders,
+    externalIdentityNoticeMailer: options.externalIdentityNoticeMailer,
     clientIpThrottle: authAndInvitationThrottle,
   });
   const notificationsListener = createNotificationsRequestListener(pool);

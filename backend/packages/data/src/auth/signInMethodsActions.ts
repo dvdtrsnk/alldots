@@ -8,8 +8,13 @@ import {
   listExternalIdentitiesForUser,
   type LinkedExternalIdentity,
 } from "./externalIdentitiesStore.js";
+import {
+  sendExternalIdentityNoticeAfterCommit,
+  type ExternalIdentityNoticeMailer,
+} from "./externalIdentityNoticeMail.js";
 import { lockPasswordHash } from "./passwordChangeActions.js";
 import { isRecentlyReauthenticated } from "./sessionsStore.js";
+import { getUserById } from "./usersStore.js";
 
 /** Unlinking would leave an account without a password and without any identity to sign in with. */
 export class LastSignInMethodError extends ChokePointError {
@@ -54,9 +59,14 @@ export interface UnlinkExternalIdentityInput {
  * `UnauthorizedError`), the calling session must be recently re-authenticated (`ReauthenticationRequiredError`), the
  * identity must be one of the user's (`NotFoundError`, the same for another account's id and an unknown one), and an
  * account without a password keeps its last identity (`LastSignInMethodError`). The identity's handoffs are deleted
- * with it.
+ * with it. After the commit the account's address is told through `noticeMailer`
+ * (`sendExternalIdentityNoticeAfterCommit`); a refused unlink tells nobody.
  */
-export async function unlinkExternalIdentity(pool: Pool, input: UnlinkExternalIdentityInput): Promise<void> {
+export async function unlinkExternalIdentity(
+  pool: Pool,
+  noticeMailer: ExternalIdentityNoticeMailer,
+  input: UnlinkExternalIdentityInput,
+): Promise<void> {
   await withTransaction(pool, async (client) => {
     const locked = await lockPasswordHash(client, input.userId);
     if (locked === null) throw new NotFoundError("Account not found", { userId: input.userId });
@@ -66,10 +76,18 @@ export async function unlinkExternalIdentity(pool: Pool, input: UnlinkExternalId
       throw new ReauthenticationRequiredError();
     }
     const identities = await listExternalIdentitiesForUser(client, input.userId);
-    if (!identities.some((identity) => identity.id === input.identityId)) throw new NotFoundError("Not found");
+    const unlinked = identities.find((identity) => identity.id === input.identityId);
+    if (!unlinked) throw new NotFoundError("Not found");
     if (locked.passwordHash === null && identities.length === 1) throw new LastSignInMethodError();
     if (!(await deleteExternalIdentity(client, { id: input.identityId, userId: input.userId }))) {
       throw new Error("An identity listed under its user's row lock is gone");
     }
+    const user = await getUserById(client, input.userId);
+    if (!user) throw new Error("A user locked for the unlink is gone");
+    sendExternalIdentityNoticeAfterCommit(client, noticeMailer, {
+      kind: "externalIdentityUnlinked",
+      provider: unlinked.provider,
+      user,
+    });
   });
 }

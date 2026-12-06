@@ -388,6 +388,13 @@ tenant by earliest, first or `LIMIT 1`.
   every other unlink also take, so two concurrent unlinks of an account's two identities leave one.
 - An exchange of a handoff locks the user row before the handoff row, so it never holds a handoff
   an unlink waits to delete while it waits for that unlink's user row.
+- Every link and unlink tells the account's address (`auth/externalIdentityNoticeMail.ts`): after the
+  write commits, the password reset's mailer sends `externalIdentityLinked` or
+  `externalIdentityUnlinked` in the user's locale, naming the provider and telling the reader to
+  change their password and review their sign-in methods if they did not do this. A refused or
+  rolled-back write sends nothing, and an identity created by accepting an invitation sends nothing.
+  The send is not awaited: a failure is logged with the user id and `describeMailFailure` and does
+  not change the answer.
 
 ### Re-authentication
 

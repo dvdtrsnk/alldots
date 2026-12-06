@@ -4,5 +4,11 @@
   "mail.passwordReset.html": "<p>Heslo si obnovíte pomocí odkazu níže. Odkaz platí 30 minut a lze jej použít jen jednou.</p><p><a href=\"{url}\">{url}</a></p><p>Pokud jste o obnovení nežádali, tento e-mail můžete klidně ignorovat.</p>",
   "mail.invite.subject": "Byli jste pozváni do Alldotsu",
   "mail.invite.text": "Byli jste pozváni do Alldotsu. Účet si vytvoříte pomocí tohoto odkazu:\n\n{url}\n\nOdkaz platí 7 dní a lze jej použít jen jednou.",
-  "mail.invite.html": "<p>Byli jste pozváni do Alldotsu. Účet si vytvoříte pomocí odkazu níže. Odkaz platí 7 dní a lze jej použít jen jednou.</p><p><a href=\"{url}\">{url}</a></p>"
+  "mail.invite.html": "<p>Byli jste pozváni do Alldotsu. Účet si vytvoříte pomocí odkazu níže. Odkaz platí 7 dní a lze jej použít jen jednou.</p><p><a href=\"{url}\">{url}</a></p>",
+  "mail.externalIdentityLinked.subject": "K vašemu účtu bylo přidáno přihlašování přes {provider}",
+  "mail.externalIdentityLinked.text": "K vašemu účtu Alldots bylo právě přidáno přihlašování přes {provider}, takže se jím nyní dá přihlásit.\n\nPokud jste to nebyli vy, ihned si změňte heslo a v nastavení účtu zkontrolujte způsoby přihlášení.",
+  "mail.externalIdentityLinked.html": "<p>K vašemu účtu Alldots bylo právě přidáno přihlašování přes {provider}, takže se jím nyní dá přihlásit.</p><p>Pokud jste to nebyli vy, ihned si změňte heslo a v nastavení účtu zkontrolujte způsoby přihlášení.</p>",
+  "mail.externalIdentityUnlinked.subject": "Z vašeho účtu bylo odebráno přihlašování přes {provider}",
+  "mail.externalIdentityUnlinked.text": "Z vašeho účtu Alldots bylo právě odebráno přihlašování přes {provider} a už se jím nedá přihlásit.\n\nPokud jste to nebyli vy, ihned si změňte heslo a v nastavení účtu zkontrolujte způsoby přihlášení.",
+  "mail.externalIdentityUnlinked.html": "<p>Z vašeho účtu Alldots bylo právě odebráno přihlašování přes {provider} a už se jím nedá přihlásit.</p><p>Pokud jste to nebyli vy, ihned si změňte heslo a v nastavení účtu zkontrolujte způsoby přihlášení.</p>"
 }

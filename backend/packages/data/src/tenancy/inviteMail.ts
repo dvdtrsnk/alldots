@@ -35,7 +35,7 @@ export class NodemailerInviteMailer implements InviteMailer {
   ) {}
 
   async sendInviteEmail(input: SendInviteEmailInput): Promise<void> {
-    const mail = await renderAuthMail("invite", input.locale, input.inviteUrl, escapeHtml);
+    const mail = await renderAuthMail("invite", input.locale, { url: input.inviteUrl }, escapeHtml);
     let timer: NodeJS.Timeout | undefined;
     try {
       await Promise.race([

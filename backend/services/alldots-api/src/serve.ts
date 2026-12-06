@@ -20,6 +20,7 @@ import {
   verifyCalDavServer,
   verifyMailCredentials,
   type InviteMailer,
+  type ExternalIdentityNoticeMailer,
   type PasswordResetMailer,
 } from "@alldots/data";
 import { createTransport, type Transporter } from "nodemailer";
@@ -136,7 +137,8 @@ function buildSmtpTransport(): { transporter: Transporter; from: string } | null
 }
 
 const smtp = buildSmtpTransport();
-const passwordResetMailer: PasswordResetMailer = smtp
+// Also sends the notices of a linked or unlinked external identity.
+const passwordResetMailer: PasswordResetMailer & ExternalIdentityNoticeMailer = smtp
   ? new NodemailerPasswordResetMailer(smtp.transporter, smtp.from)
   : noopPasswordResetMailer;
 // Absent means no invitation mail is sent; the invite and its link still work.
@@ -171,6 +173,7 @@ startProcessHeartbeat(
 const moduleRegistry = await loadFullModuleRegistry();
 const dispatch = await createDispatcher(pool, {
   passwordResetMailer,
+  externalIdentityNoticeMailer: passwordResetMailer,
   inviteMailer,
   appBaseUrl,
   setupToken,

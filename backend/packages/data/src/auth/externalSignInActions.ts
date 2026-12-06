@@ -17,6 +17,10 @@ import {
   insertExternalIdentity,
   markExternalIdentityUsed,
 } from "./externalIdentitiesStore.js";
+import {
+  sendExternalIdentityNoticeAfterCommit,
+  type ExternalIdentityNoticeMailer,
+} from "./externalIdentityNoticeMail.js";
 import type { ExternalIdentityProviderRegistry } from "./externalIdentityProviders.js";
 import {
   consumeExternalSignInHandoff,
@@ -243,8 +247,13 @@ async function lockActiveSession(client: PoolClient, userId: string, sessionId: 
   return rows.length === 1;
 }
 
+/**
+ * Adds the identity to the state's user while the session is active. After the commit the account's address is told
+ * (`sendExternalIdentityNoticeAfterCommit`); a refused or rolled-back link tells nobody.
+ */
 async function linkIdentity(
   pool: Pool,
+  noticeMailer: ExternalIdentityNoticeMailer,
   state: { provider: ExternalSignInProvider; userId: string; sessionId: string },
   identity: VerifiedIdentity,
 ): Promise<ExternalSignInOutcome> {
@@ -259,6 +268,13 @@ async function linkIdentity(
         issuer: identity.issuer,
         subject: identity.subject,
         emailAtProvider: identity.email,
+      });
+      const user = await getUserById(client, state.userId);
+      if (!user) throw new Error("A user locked for the link is gone");
+      sendExternalIdentityNoticeAfterCommit(client, noticeMailer, {
+        kind: "externalIdentityLinked",
+        provider: state.provider,
+        user,
       });
       return { result: "linked" } as const;
     });
@@ -367,13 +383,15 @@ async function issueHandoff(
  * 2. A provider `error` ends the flow as cancelled.
  * 3. Outside any transaction, `openid-client` redeems the code with the stored verifier and validates the ID token
  *    against the stored state and nonce. Any failure of this step ends the flow as failed (see `grantFailed`).
- * 4. The purpose's write runs in its own transaction: a `link` adds the identity to the state's user; a
+ * 4. The purpose's write runs in its own transaction: a `link` adds the identity to the state's user and, after its
+ *    commit, sends the account's address a notice through `noticeMailer`; a
  *    `reauthenticate` marks the state's session; a `signIn` issues a web session for the identity's user, or for an
  *    app a handoff code; an `acceptInvitation` creates the invited account, then signs it in the same way.
  */
 export async function completeExternalSignIn(
   pool: Pool,
   providers: ExternalIdentityProviderRegistry,
+  noticeMailer: ExternalIdentityNoticeMailer,
   input: CompleteExternalSignInInput,
 ): Promise<ExternalSignInCompletion> {
   const state = input.callbackUrl.searchParams.get("state");
@@ -385,12 +403,16 @@ export async function completeExternalSignIn(
     const platform = await withTransaction(pool, (client) => findExternalSignInStatePlatform(client, state));
     return { platform: platform ?? "web", outcome: failed("state_unusable") };
   }
-  return { platform: consumed.platform, outcome: await completeConsumed(pool, providers, input, state, consumed) };
+  return {
+    platform: consumed.platform,
+    outcome: await completeConsumed(pool, providers, noticeMailer, input, state, consumed),
+  };
 }
 
 async function completeConsumed(
   pool: Pool,
   providers: ExternalIdentityProviderRegistry,
+  noticeMailer: ExternalIdentityNoticeMailer,
   input: CompleteExternalSignInInput,
   state: string,
   consumed: ConsumedExternalSignInState,
@@ -421,7 +443,7 @@ async function completeConsumed(
     return grantFailed(err);
   }
 
-  if (consumed.purpose === "link") return linkIdentity(pool, consumed, identity);
+  if (consumed.purpose === "link") return linkIdentity(pool, noticeMailer, consumed, identity);
   if (consumed.purpose === "reauthenticate") return reauthenticate(pool, consumed, identity);
   if (consumed.purpose === "acceptInvitation") {
     const accepted = await acceptInvitationWithIdentity(pool, consumed, identity);

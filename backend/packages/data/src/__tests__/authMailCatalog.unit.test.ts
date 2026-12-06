@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { NodemailerPasswordResetMailer } from "../auth/passwordResetMail.js";
 import { NodemailerInviteMailer } from "../tenancy/inviteMail.js";
 import { renderAuthMail } from "../auth/authMailCatalog.js";
+import type { SendExternalIdentityNoticeInput } from "../auth/externalIdentityNoticeMail.js";
 
 const URL_WITH_SPECIALS = 'https://app.example.test/?page=x&a="b"<c>#token=abc';
 const ESCAPED_URL = "https://app.example.test/?page=x&amp;a=&quot;b&quot;&lt;c&gt;#token=abc";
@@ -58,6 +59,84 @@ async function sentByInvite(locale: string, inviteUrl = PLAIN_URL) {
   return sentMail(sendMail.mock.calls[0]?.[0]);
 }
 
+async function sentByNotice(input: Omit<SendExternalIdentityNoticeInput, "to">) {
+  const { sendMail, transporter } = sender();
+  await new NodemailerPasswordResetMailer(transporter, "from@example.test").sendExternalIdentityNotice({
+    to: "to@example.test",
+    ...input,
+  });
+  expect(sendMail).toHaveBeenCalledTimes(1);
+  const options: unknown = sendMail.mock.calls[0]?.[0];
+  expect(options).toMatchObject({ from: "from@example.test", to: "to@example.test" });
+  return sentMail(options);
+}
+
+describe("external identity notices", () => {
+  it("renders the English link notice naming the provider and telling the reader what to do", async () => {
+    const mail = await sentByNotice({ kind: "externalIdentityLinked", provider: "google", locale: "en" });
+    expect(mail.subject).toBe("Sign-in with Google was added to your account");
+    expect(mail.text).toBe(
+      "Sign-in with Google was just added to your Alldots account, so it can now be used to sign in.\n\nIf you didn't do this, change your password right away and review your sign-in methods in your account settings.",
+    );
+    expect(mail.html).toBe(
+      "<p>Sign-in with Google was just added to your Alldots account, so it can now be used to sign in.</p><p>If you didn't do this, change your password right away and review your sign-in methods in your account settings.</p>",
+    );
+  });
+
+  it("renders the English unlink notice", async () => {
+    const mail = await sentByNotice({ kind: "externalIdentityUnlinked", provider: "microsoft", locale: "en" });
+    expect(mail.subject).toBe("Sign-in with Microsoft was removed from your account");
+    expect(mail.text).toContain("Sign-in with Microsoft was just removed from your Alldots account");
+    expect(mail.text).toContain("change your password right away and review your sign-in methods");
+    expect(mail.html).toContain("<p>Sign-in with Microsoft was just removed from your Alldots account");
+  });
+
+  it("renders both notices in Czech", async () => {
+    const linked = await sentByNotice({ kind: "externalIdentityLinked", provider: "microsoft", locale: "cs" });
+    expect(linked.subject).toBe("K vašemu účtu bylo přidáno přihlašování přes Microsoft");
+    expect(linked.text).toContain("K vašemu účtu Alldots bylo právě přidáno přihlašování přes Microsoft");
+    expect(linked.html).toContain("ihned si změňte heslo a v nastavení účtu zkontrolujte způsoby přihlášení");
+    const unlinked = await sentByNotice({ kind: "externalIdentityUnlinked", provider: "google", locale: "cs" });
+    expect(unlinked.subject).toBe("Z vašeho účtu bylo odebráno přihlašování přes Google");
+    expect(unlinked.text).toContain("ihned si změňte heslo a v nastavení účtu zkontrolujte způsoby přihlášení");
+  });
+
+  it("falls back to English for an unknown locale", async () => {
+    const mail = await sentByNotice({ kind: "externalIdentityUnlinked", provider: "google", locale: "de" });
+    expect(mail.subject).toBe("Sign-in with Google was removed from your account");
+  });
+
+  it("leaves no placeholder unfilled in any notice", async () => {
+    for (const kind of ["externalIdentityLinked", "externalIdentityUnlinked"] as const) {
+      for (const locale of ["en", "cs"]) {
+        const mail = await sentByNotice({ kind, provider: "google", locale });
+        expect(`${mail.subject}${mail.text}${mail.html}`).not.toMatch(/\{\w+\}/);
+      }
+    }
+  });
+});
+
+describe("renderAuthMail placeholders", () => {
+  it("fills every placeholder in one pass, so a value is never searched for further placeholders", async () => {
+    const rendered = await renderAuthMail("invite", "en", { url: "https://x.test/{provider}" }, (v) => v);
+    expect(rendered.text).toContain("https://x.test/{provider}");
+  });
+
+  it("leaves a placeholder without a value as written", async () => {
+    const rendered = await renderAuthMail("externalIdentityLinked", "en", {}, (v) => v);
+    expect(rendered.subject).toBe("Sign-in with {provider} was added to your account");
+  });
+
+  it("escapes a value in the html part only", async () => {
+    const rendered = await renderAuthMail("externalIdentityLinked", "en", { provider: "<b>" }, (v) =>
+      v.replace(/</g, "&lt;").replace(/>/g, "&gt;"),
+    );
+    expect(rendered.subject).toBe("Sign-in with <b> was added to your account");
+    expect(rendered.text).toContain("Sign-in with <b> was just added");
+    expect(rendered.html).toContain("Sign-in with &lt;b&gt; was just added");
+  });
+});
+
 describe("auth mail catalog (issue #1356)", () => {
   it("retries catalog loading after a transient failure", async () => {
     const registry = await vi.importActual<typeof import("@alldots/module-registry")>("@alldots/module-registry");
@@ -66,13 +145,13 @@ describe("auth mail catalog (issue #1356)", () => {
     vi.resetModules();
     try {
       const { renderAuthMail: freshRenderer } = await import("../auth/authMailCatalog.js");
-      await expect(freshRenderer("invite", "en", PLAIN_URL, (value) => value)).rejects.toThrow(
+      await expect(freshRenderer("invite", "en", { url: PLAIN_URL }, (value) => value)).rejects.toThrow(
         "catalog temporarily unavailable",
       );
-      const rendered = await freshRenderer("invite", "en", PLAIN_URL, (value) => value);
+      const rendered = await freshRenderer("invite", "en", { url: PLAIN_URL }, (value) => value);
       expect(rendered.subject).toBe("You have been invited to Alldots");
       expect(rendered.text).toContain(PLAIN_URL);
-      await freshRenderer("passwordReset", "cs", PLAIN_URL, (value) => value);
+      await freshRenderer("passwordReset", "cs", { url: PLAIN_URL }, (value) => value);
       expect(load).toHaveBeenCalledTimes(2);
     } finally {
       vi.doUnmock("@alldots/module-registry");
@@ -141,7 +220,7 @@ describe("auth mail catalog (issue #1356)", () => {
   });
 
   it("keeps $ sequences in the URL literal", async () => {
-    const rendered = await renderAuthMail("invite", "en", "https://x.test/$&$1", (v) => v);
+    const rendered = await renderAuthMail("invite", "en", { url: "https://x.test/$&$1" }, (v) => v);
     expect(rendered.text).toContain("https://x.test/$&$1");
   });
 });

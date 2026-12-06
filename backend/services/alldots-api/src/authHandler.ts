@@ -39,6 +39,8 @@ import {
   type SessionDeliveryChannel,
   type AuthenticatedIdentity,
   type PasswordResetMailer,
+  type ExternalIdentityNoticeMailer,
+  noopPasswordResetMailer,
   type ExternalIdentityProviderRegistry,
   type ExternalSignInCompletion,
   type ExternalSignInOutcome,
@@ -253,6 +255,11 @@ export interface AuthRequestListenerOptions {
   clientIpThrottle?: ClientIpThrottle;
   /** Google and Microsoft sign-in; defaults to a registry with no provider available. */
   externalIdentityProviders?: ExternalIdentityProviderRegistry;
+  /**
+   * Tells the account's address about a linked or unlinked identity; production passes the password reset's mailer.
+   * Defaults to `noopPasswordResetMailer`, whose every notice fails and is logged.
+   */
+  externalIdentityNoticeMailer?: ExternalIdentityNoticeMailer;
 }
 
 /**
@@ -268,6 +275,7 @@ export function createAuthRequestListener(pool: Pool, options: AuthRequestListen
   const clientIpThrottle = options.clientIpThrottle ?? createClientIpThrottle();
   const externalIdentityProviders =
     options.externalIdentityProviders ?? createExternalIdentityProviderRegistry({ clients: {} });
+  const externalIdentityNoticeMailer = options.externalIdentityNoticeMailer ?? noopPasswordResetMailer;
   const externalSignInRedirectUri = new URL(EXTERNAL_SIGN_IN_CALLBACK_PATH, options.appBaseUrl).toString();
 
   /**
@@ -485,7 +493,7 @@ export function createAuthRequestListener(pool: Pool, options: AuthRequestListen
         try {
           const userAgentHeader = req.headers["user-agent"];
           const userAgent = typeof userAgentHeader === "string" ? userAgentHeader : null;
-          completion = await completeExternalSignIn(pool, externalIdentityProviders, {
+          completion = await completeExternalSignIn(pool, externalIdentityProviders, externalIdentityNoticeMailer, {
             callbackUrl,
             browserBinding: readExternalSignInCookie(req),
             userAgent,
@@ -609,7 +617,11 @@ export function createAuthRequestListener(pool: Pool, options: AuthRequestListen
         const identity = await authenticateRequest(pool, req);
         // Group 1 of UNLINK_EXTERNAL_IDENTITY_PATH is not optional.
         const identityId = assertUuid(unlinkMatch[1]!, "id");
-        await unlinkExternalIdentity(pool, { userId: identity.user.id, sessionId: identity.session.id, identityId });
+        await unlinkExternalIdentity(pool, externalIdentityNoticeMailer, {
+          userId: identity.user.id,
+          sessionId: identity.session.id,
+          identityId,
+        });
         sendJson(res, 200, { ok: true });
         return;
       }

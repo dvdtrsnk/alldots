@@ -15,6 +15,7 @@ import {
   deviceFromUserAgent,
   generateOpaqueToken,
   hashPassword,
+  NodemailerPasswordResetMailer,
   NotFoundError,
   revokeInvite,
   revokeUserSession,
@@ -22,8 +23,10 @@ import {
   UnauthorizedError,
   unlinkExternalIdentity,
   withTransaction,
+  type ExternalIdentityNoticeMailer,
   type ExternalIdentityProviderRegistry,
   type PasswordResetMailer,
+  type SendExternalIdentityNoticeInput,
   type UserRow,
 } from "@alldots/data";
 import {
@@ -54,6 +57,37 @@ const noopMailer: PasswordResetMailer = {
   async sendPasswordResetEmail() {},
 };
 
+const silentNoticeMailer: ExternalIdentityNoticeMailer = { async sendExternalIdentityNotice() {} };
+
+const sentMailShape = z.object({ to: z.string(), subject: z.string(), text: z.string(), html: z.string() });
+
+interface NoticeRecorder {
+  mailer: ExternalIdentityNoticeMailer;
+  /** Every notice handed to the mailer, recorded when the send starts (right after the commit). */
+  notices: SendExternalIdentityNoticeInput[];
+  /** What the production mailer gave SMTP; a send lands here after its catalog is rendered. */
+  sent(): Array<z.infer<typeof sentMailShape>>;
+}
+
+/** The production mailer over a fake SMTP transport; `failing` makes every SMTP send reject. */
+function noticeRecorder(options: { failing?: boolean } = {}): NoticeRecorder {
+  const sendMail = vi.fn(async (_mail: unknown) => {
+    if (options.failing) throw Object.assign(new Error("Message rejected"), { code: "EMESSAGE", responseCode: 554 });
+  });
+  const production = new NodemailerPasswordResetMailer({ sendMail }, "from@example.test");
+  const notices: SendExternalIdentityNoticeInput[] = [];
+  return {
+    notices,
+    sent: () => sendMail.mock.calls.map(([mail]) => sentMailShape.parse(mail)),
+    mailer: {
+      sendExternalIdentityNotice(input) {
+        notices.push(input);
+        return production.sendExternalIdentityNotice(input);
+      },
+    },
+  };
+}
+
 let pool: Pool;
 let op: TestOidcProvider;
 let passwordHash: Promise<string> | undefined;
@@ -79,12 +113,13 @@ function googleOnlyRegistry(): ExternalIdentityProviderRegistry {
   });
 }
 
-async function makeUser(email: string, role?: "admin"): Promise<UserRow> {
+async function makeUser(email: string, role?: "admin", locale?: string): Promise<UserRow> {
   return createUser(pool, {
     tenantId: await tenantForNextTestUser(pool),
     email,
     passwordHash: await (passwordHash ??= hashPassword(PASSWORD)),
     ...(role ? { role } : {}),
+    ...(locale ? { locale } : {}),
   });
 }
 
@@ -109,6 +144,7 @@ function listenerWith(listenerPool: Pool, options: Partial<AuthRequestListenerOp
     passwordResetMailer: noopMailer,
     appBaseUrl: APP_BASE_URL,
     externalIdentityProviders: googleOnlyRegistry(),
+    externalIdentityNoticeMailer: silentNoticeMailer,
     ...options,
   });
 }
@@ -216,11 +252,13 @@ const CLEARED_BINDING = `${EXTERNAL_SIGN_IN_COOKIE_NAME}=; Path=/api/auth/extern
 
 describe("external sign-in: linking a Google or Microsoft identity on the web", () => {
   let server: Listening;
+  let notices: NoticeRecorder;
   const api = createApi(() => server.base);
 
   beforeEach(async () => {
     await resetDatabase(pool);
-    server = await listen(listenerWith(pool));
+    notices = noticeRecorder();
+    server = await listen(listenerWith(pool, { externalIdentityNoticeMailer: notices.mailer }));
   });
 
   afterEach(async () => {
@@ -371,6 +409,7 @@ describe("external sign-in: linking a Google or Microsoft identity on the web", 
         expect(answer.setCookie).toBe(CLEARED_BINDING);
         expect(answer.referrerPolicy).toBe("no-referrer");
         expect(await identities()).toEqual([]);
+        expect(notices.notices).toEqual([]);
       }
 
       it("for an unknown state", async () => {
@@ -470,6 +509,8 @@ describe("external sign-in: linking a Google or Microsoft identity on the web", 
       expect(answer.result).toBe("external_identity_in_use");
       expect(answer.setCookie).toBe(CLEARED_BINDING);
       expect((await identities()).map((row) => [row.user_id, row.subject])).toEqual([[first.id, "shared-subject"]]);
+      // Only the first link's notice: the refused one rolled back and tells nobody.
+      expect(notices.notices.map((notice) => notice.to)).toEqual(["first@example.com"]);
     });
 
     it("answers external_provider_already_linked for a second identity of the same provider", async () => {
@@ -483,6 +524,7 @@ describe("external sign-in: linking a Google or Microsoft identity on the web", 
 
       expect(answer.result).toBe("external_provider_already_linked");
       expect((await identities()).map((row) => row.subject)).toEqual(["subject-a"]);
+      expect(notices.notices).toHaveLength(1);
     });
 
     it("redirects with external_sign_in_cancelled when the provider answers an error, without redeeming anything", async () => {
@@ -497,6 +539,53 @@ describe("external sign-in: linking a Google or Microsoft identity on the web", 
       expect(answer.setCookie).toBe(CLEARED_BINDING);
       expect(op.tokenRequestCount()).toBe(tokenRequests);
       expect(await identities()).toEqual([]);
+      expect(notices.notices).toEqual([]);
+    });
+
+    describe("tells the account's address about the link", () => {
+      it("with one externalIdentityLinked notice in Czech for a cs account, after the commit", async () => {
+        await makeUser("person@example.com", undefined, "cs");
+        const { cookie } = await api.webSession("person@example.com");
+        op.setNextIdToken({ sub: "google-subject-1", email: "person@gmail.example" });
+
+        const answer = await api.link(cookie);
+
+        expect(answer.result).toBe("linked");
+        expect(notices.notices).toEqual([
+          { to: "person@example.com", kind: "externalIdentityLinked", provider: "google", locale: "cs" },
+        ]);
+        await vi.waitFor(() => expect(notices.sent()).toHaveLength(1));
+        const [mail] = notices.sent();
+        expect(mail?.to).toBe("person@example.com");
+        expect(mail?.subject).toBe("K vašemu účtu bylo přidáno přihlašování přes Google");
+        expect(mail?.text).toContain("ihned si změňte heslo a v nastavení účtu zkontrolujte způsoby přihlášení");
+      });
+
+      it.each([["en"], ["de"]])("in English for an account with locale %s", async (locale) => {
+        await makeUser("person@example.com", undefined, locale);
+        const { cookie } = await api.webSession("person@example.com");
+
+        expect((await api.link(cookie)).result).toBe("linked");
+
+        await vi.waitFor(() => expect(notices.sent()).toHaveLength(1));
+        const [mail] = notices.sent();
+        expect(mail?.subject).toBe("Sign-in with Google was added to your account");
+        expect(mail?.text).toContain("change your password right away and review your sign-in methods");
+      });
+
+      it("and still answers linked when the mail cannot be sent", async () => {
+        await server.close();
+        notices = noticeRecorder({ failing: true });
+        server = await listen(listenerWith(pool, { externalIdentityNoticeMailer: notices.mailer }));
+        const user = await makeUser("person@example.com");
+        const { cookie } = await api.webSession("person@example.com");
+
+        const answer = await api.link(cookie);
+
+        expect(answer.result).toBe("linked");
+        expect((await identities()).map((row) => row.user_id)).toEqual([user.id]);
+        await vi.waitFor(() => expect(notices.sent()).toHaveLength(1));
+      });
     });
   });
 });
@@ -1155,9 +1244,12 @@ describe("external sign-in: accepting an invitation with an external identity", 
     await dataPool.end();
   });
 
+  let notices: NoticeRecorder;
+
   beforeEach(async () => {
     await resetDatabase(pool);
-    server = await listen(listenerWith(dataPool));
+    notices = noticeRecorder();
+    server = await listen(listenerWith(dataPool, { externalIdentityNoticeMailer: notices.mailer }));
     admin = await makeUser("admin@example.com", "admin");
   });
 
@@ -1281,6 +1373,8 @@ describe("external sign-in: accepting an invitation with an external identity", 
       body: JSON.stringify({ email: INVITEE, password: PASSWORD, platform: "web" }),
     });
     expect(passwordLogin.status).toBe(401);
+    // The identity came with the invitation, not as a new sign-in method of an existing account: nothing is sent.
+    expect(notices.notices).toEqual([]);
   });
 
   it.each([
@@ -1332,6 +1426,7 @@ describe("external sign-in: accepting an invitation with an external identity", 
       platform: "ios",
     });
     expect((await invitee())?.password_hash).toBeNull();
+    expect(notices.notices).toEqual([]);
   });
 
   it("refuses an unusable invitation token at the start with the 404 of the password acceptance, writing no state", async () => {
@@ -1714,9 +1809,17 @@ describe("external sign-in: sign-in methods and unlinking an identity", () => {
     });
   }
 
+  let notices: NoticeRecorder;
+
   beforeEach(async () => {
     await resetDatabase(pool);
-    server = await listen(listenerWith(pool, { externalIdentityProviders: bothProvidersRegistry() }));
+    notices = noticeRecorder();
+    server = await listen(
+      listenerWith(pool, {
+        externalIdentityProviders: bothProvidersRegistry(),
+        externalIdentityNoticeMailer: notices.mailer,
+      }),
+    );
   });
 
   afterEach(async () => {
@@ -1834,6 +1937,40 @@ describe("external sign-in: sign-in methods and unlinking an identity", () => {
       });
     });
 
+    it("tells the account's address with one externalIdentityUnlinked notice naming the provider", async () => {
+      const account = await passwordlessAccount("person@example.com");
+      await reauthenticate(account.cookie, account.googleSubject);
+      expect(notices.notices.map((notice) => [notice.kind, notice.provider])).toEqual([
+        ["externalIdentityLinked", "google"],
+        ["externalIdentityLinked", "microsoft"],
+      ]);
+
+      expect((await unlink(account.cookie, account.microsoft)).status).toBe(200);
+
+      expect(notices.notices.slice(2)).toEqual([
+        { to: "person@example.com", kind: "externalIdentityUnlinked", provider: "microsoft", locale: "cs" },
+      ]);
+      await vi.waitFor(() => expect(notices.sent()).toHaveLength(3));
+      const unlinked = notices.sent().find((mail) => mail.subject.includes("odebráno"));
+      expect(unlinked?.subject).toBe("Z vašeho účtu bylo odebráno přihlašování přes Microsoft");
+      expect(unlinked?.to).toBe("person@example.com");
+    });
+
+    it("sends the unlink notice in English for an account with locale en", async () => {
+      await makeUser("person@example.com", undefined, "en");
+      const session = await api.webSession("person@example.com");
+      const identityId = await linkIdentity(session.cookie, "google", "google-subject-1");
+      await reauthenticate(session.cookie, "google-subject-1");
+
+      expect((await unlink(session.cookie, identityId)).status).toBe(200);
+
+      await vi.waitFor(() => expect(notices.sent()).toHaveLength(2));
+      expect(notices.sent().map((mail) => mail.subject)).toEqual([
+        "Sign-in with Google was added to your account",
+        "Sign-in with Google was removed from your account",
+      ]);
+    });
+
     it("unlinks one of two identities of an account without a password, and refuses its last one with 409", async () => {
       const account = await passwordlessAccount("person@example.com");
       await reauthenticate(account.cookie, account.googleSubject);
@@ -1845,6 +1982,12 @@ describe("external sign-in: sign-in methods and unlinking an identity", () => {
       expect(last.status).toBe(409);
       expect(errorBody.parse(await last.json()).code).toBe("last_sign_in_method");
       expect(await identityIds()).toEqual([account.google]);
+      // Two links and the one unlink; the refused unlink tells nobody.
+      expect(notices.notices.map((notice) => notice.kind)).toEqual([
+        "externalIdentityLinked",
+        "externalIdentityLinked",
+        "externalIdentityUnlinked",
+      ]);
     });
 
     it("leaves one identity when two unlinks of an account without a password race", async () => {
@@ -1877,6 +2020,7 @@ describe("external sign-in: sign-in methods and unlinking an identity", () => {
       expect(res.status).toBe(403);
       expect(errorBody.parse(await res.json()).code).toBe("reauthentication_required");
       expect(await identityIds()).toEqual([account.identityId]);
+      expect(notices.notices.map((notice) => notice.kind)).toEqual(["externalIdentityLinked"]);
     });
 
     it("answers another account's identity exactly like an unknown id, with 404, and unlinks nothing", async () => {
@@ -1986,7 +2130,7 @@ describe("external sign-in: sign-in methods and unlinking an identity", () => {
 
       await expect(
         runAsSystem("test", () =>
-          unlinkExternalIdentity(pool, {
+          unlinkExternalIdentity(pool, silentNoticeMailer, {
             userId: account.user.id,
             sessionId: account.sessionId,
             identityId: account.identityId,
@@ -1999,7 +2143,11 @@ describe("external sign-in: sign-in methods and unlinking an identity", () => {
     it("answers NotFoundError for an unknown user", async () => {
       await expect(
         runAsSystem("test", () =>
-          unlinkExternalIdentity(pool, { userId: randomUUID(), sessionId: randomUUID(), identityId: randomUUID() }),
+          unlinkExternalIdentity(pool, silentNoticeMailer, {
+            userId: randomUUID(),
+            sessionId: randomUUID(),
+            identityId: randomUUID(),
+          }),
         ),
       ).rejects.toBeInstanceOf(NotFoundError);
     });

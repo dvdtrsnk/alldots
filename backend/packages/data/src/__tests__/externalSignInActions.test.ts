@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Pool } from "pg";
 import { runAsSystem } from "@alldots/shared";
+import type { ExternalIdentityNoticeMailer } from "../auth/externalIdentityNoticeMail.js";
 import { createExternalIdentityProviderRegistry } from "../auth/externalIdentityProviders.js";
 import {
   completeExternalSignIn,
@@ -44,6 +45,9 @@ function registryFor(provider: TestOidcProvider) {
   });
 }
 
+/** Notices are covered by externalSignInHttp.test.ts; here a send only has to succeed silently. */
+const noticeMailer: ExternalIdentityNoticeMailer = { async sendExternalIdentityNotice() {} };
+
 async function signedInUser(): Promise<{ userId: string; sessionId: string }> {
   const user = await createUser(pool, {
     tenantId: await tenantForNextTestUser(pool),
@@ -61,6 +65,8 @@ async function signedInUser(): Promise<{ userId: string; sessionId: string }> {
 
 interface Flow {
   outcome: ExternalSignInOutcome;
+  /** The user the link was started for. */
+  userId: string;
   /** Every secret value the flow handled. */
   secrets: string[];
 }
@@ -68,7 +74,12 @@ interface Flow {
 /** Starts a link, lets `provider` answer and completes it, collecting every secret value on the way. */
 async function runFlow(
   provider: TestOidcProvider,
-  options: { error?: string; beforeCallback?: () => Promise<void>; dropBinding?: boolean } = {},
+  options: {
+    error?: string;
+    beforeCallback?: () => Promise<void>;
+    dropBinding?: boolean;
+    noticeMailer?: ExternalIdentityNoticeMailer;
+  } = {},
 ): Promise<Flow> {
   const registry = registryFor(provider);
   const { userId, sessionId } = await signedInUser();
@@ -90,7 +101,7 @@ async function runFlow(
   );
   await options.beforeCallback?.();
   const completion = await runAsSystem("test", () =>
-    completeExternalSignIn(pool, registry, {
+    completeExternalSignIn(pool, registry, options.noticeMailer ?? noticeMailer, {
       callbackUrl,
       browserBinding: options.dropBinding ? null : started.browserBinding,
       userAgent: null,
@@ -108,7 +119,7 @@ async function runFlow(
   ].filter((value): value is string => typeof value === "string" && value.length > 0);
   // Every flow here starts on the web, so every answer goes back to the web, used state or not.
   expect(completion.platform).toBe("web");
-  return { outcome: completion.outcome, secrets };
+  return { outcome: completion.outcome, userId, secrets };
 }
 
 describe("external sign-in actions", () => {
@@ -140,6 +151,33 @@ describe("external sign-in actions", () => {
     expect(flow.outcome).toEqual({ result: "linked" });
     expect(logged()).toBe("[[],[],[],[]]");
     expectNoSecretLogged(flow);
+  });
+
+  it("logs a link notice that cannot be sent with the user id and the failure's description, and still links", async () => {
+    const failure = Object.assign(new Error("550 person@example.com: mailbox unavailable"), {
+      code: "EENVELOPE",
+      responseCode: 550,
+    });
+    const failing: ExternalIdentityNoticeMailer = {
+      async sendExternalIdentityNotice() {
+        throw failure;
+      },
+    };
+
+    const flow = await runFlow(op, { noticeMailer: failing });
+
+    expect(flow.outcome).toEqual({ result: "linked" });
+    await vi.waitFor(() => expect(error).toHaveBeenCalledTimes(1));
+    expect(error.mock.calls[0]).toEqual([
+      {
+        userId: flow.userId,
+        kind: "externalIdentityLinked",
+        err: { errorName: "Error", errorCode: "EENVELOPE", responseCode: 550 },
+      },
+      "external_identity_notice_failed",
+    ]);
+    // The SMTP answer can echo the address, so the error's message is not logged.
+    expect(logged()).not.toContain("person@example.com");
   });
 
   it("warns that the state is unusable, not the state itself, when the binding is missing", async () => {
@@ -287,7 +325,7 @@ describe("handleExternalSignInStatesSweepTask", () => {
       op.setNextIdToken({ sub: "sweep-subject" });
       const callbackUrl = await op.authorize(started.authorizeUrl);
       const completion = await runAsSystem("test", () =>
-        completeExternalSignIn(pool, registry, {
+        completeExternalSignIn(pool, registry, noticeMailer, {
           callbackUrl,
           browserBinding: null,
           userAgent: null,
