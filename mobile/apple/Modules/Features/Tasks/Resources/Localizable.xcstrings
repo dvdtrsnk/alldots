@@ -513,6 +513,22 @@
         }
       }
     },
+    "details.done.repeatHint" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toto opakování je splněné. Úkol pokračuje dalším opakováním, kde lze opakování změnit."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This repeat is done. The task goes on with its next repeat, where the repeat can be changed."
+          }
+        }
+      }
+    },
     "details.end" : {
       "localizations" : {
         "cs" : {
@@ -1204,6 +1220,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "There is nothing to skip to: this is the last date of the repeat, or the next date is already stored."
+          }
+        }
+      }
+    },
+    "details.skipped.repeatHint" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toto opakování bylo přeskočeno. Úkol pokračuje dalším opakováním, kde lze opakování změnit."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This repeat was skipped. The task goes on with its next repeat, where the repeat can be changed."
           }
         }
       }

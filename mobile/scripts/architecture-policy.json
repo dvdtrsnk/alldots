@@ -815,6 +815,8 @@
         "details.delete.futureEvents",
         "details.missed",
         "details.missed.repeatHint",
+        "details.done.repeatHint",
+        "details.skipped.repeatHint",
         "details.repeatEnd",
         "details.repeatEnd.never",
         "details.scope.cancel",

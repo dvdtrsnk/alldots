@@ -160,22 +160,34 @@ class CalendarAgendaViewModelTest : MainDispatcherTest() {
             vm.close()
         }
 
-    @Test fun `a search match of a missed task is marked missed`() = runTest(dispatcher) {
-        search.groups = mapOf(
-            SearchGroupType.TASK to listOf(
-                match("t-missed", "2026-12-04", SearchSubtitlePart(SearchSubtitleKind.STATUS, "missed", null)),
-                match("t-open", "2026-12-06"),
-            ),
-        )
-        val vm = viewModel()
-        runCurrent()
-        vm.onAction(CalendarAgendaAction.Search("daily"))
-        advanceUntilIdle()
+    @Test fun `a search match of a done task is marked done and of a missed task missed, as in the agenda`() =
+        runTest(dispatcher) {
+            val status = { value: String -> SearchSubtitlePart(SearchSubtitleKind.STATUS, value, null) }
+            search.groups = mapOf(
+                SearchGroupType.TASK to listOf(
+                    match("t-missed", "2026-12-04", status("missed")),
+                    match("t-done", "2026-12-05", status("done")),
+                    match("t-wont", "2026-12-05", status("wontDo")),
+                    match("t-open", "2026-12-06"),
+                ),
+            )
+            val vm = viewModel()
+            runCurrent()
+            vm.onAction(CalendarAgendaAction.Search("daily"))
+            advanceUntilIdle()
 
-        val marks = vm.state.value.matches.flatMap { it.entries }.associate { it.id to it.missed }
-        assertEquals(mapOf("t-missed" to true, "t-open" to false), marks)
-        vm.close()
-    }
+            val marks = vm.state.value.matches.flatMap { it.entries }.associate { it.id to (it.done to it.missed) }
+            assertEquals(
+                mapOf(
+                    "t-missed" to (false to true),
+                    "t-done" to (true to false),
+                    "t-wont" to (false to false),
+                    "t-open" to (false to false),
+                ),
+                marks,
+            )
+            vm.close()
+        }
 
     @Test fun `a further page joins the days and the last page ends the agenda`() = runTest(dispatcher) {
         val vm = viewModel()

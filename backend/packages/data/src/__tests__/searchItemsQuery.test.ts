@@ -565,10 +565,11 @@ describe("global search: the structured subtitle", () => {
     expect(byId.get(bare)).toEqual([]);
   });
 
-  it("names the status of a missed task only", async () => {
+  it("names the status of a done, won't-do or missed task, and none of an open one", async () => {
     const missed = await create("tasks", { name: "Protáhnout zameškané", date: "2026-10-14" });
     const open = await create("tasks", { name: "Protáhnout otevřené", date: "2026-10-16" });
     const done = await create("tasks", { name: "Protáhnout hotové", date: "2026-10-15", status: "done" });
+    const wontDo = await create("tasks", { name: "Protáhnout vynechané", date: "2026-10-13", status: "wontDo" });
     const tasksId = await dbId("tasks");
     // Only the system writes `missed`, as the nightly close does.
     await runInTenant(tenant, () =>
@@ -582,8 +583,9 @@ describe("global search: the structured subtitle", () => {
       answer.items.find((item) => item.itemId === id)?.subtitleParts.filter((part) => part.kind === "status");
 
     expect(statusOf(missed)).toEqual([{ kind: "status", value: "missed" }]);
+    expect(statusOf(done)).toEqual([{ kind: "status", value: "done" }]);
+    expect(statusOf(wontDo)).toEqual([{ kind: "status", value: "wontDo" }]);
     expect(statusOf(open)).toEqual([]);
-    expect(statusOf(done)).toEqual([]);
   });
 
   it("shows the recurrence of a task as its preset, as the kind of a fixed rule, or as floating", async () => {

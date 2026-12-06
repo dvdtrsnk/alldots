@@ -13,10 +13,10 @@ extension ItemDetailsScreen {
                 taskRows
             }
         } footer: {
-            if !isEvent, hasNoEnd || explainsMissedRepeat {
+            if !isEvent, hasNoEnd || repeatLock != nil {
                 VStack(alignment: .leading, spacing: Theme.Spacing.small) {
                     if hasNoEnd { Text("details.noEnd", bundle: .module) }
-                    if explainsMissedRepeat { Text("details.missed.repeatHint", bundle: .module) }
+                    if let repeatLock { Text(LocalizedStringKey(repeatLock.hintKey), bundle: .module) }
                 }
             }
         }
@@ -24,8 +24,8 @@ extension ItemDetailsScreen {
 
     private var hasNoEnd: Bool { state.timeFrom != nil && state.timeTo == nil }
 
-    /// A missed occurrence says why its repeat cannot be changed here.
-    private var explainsMissedRepeat: Bool { state.missed && state.repeatIsLocked }
+    /// Shown only while the Repeat row is, so the footer never explains a row that is not there.
+    private var repeatLock: RepeatLock? { state.date != nil ? state.repeatLock : nil }
 
     @ViewBuilder private var taskRows: some View {
         LabeledContent {
@@ -69,16 +69,15 @@ extension ItemDetailsScreen {
             }
         }
         if state.date != nil {
-            NavigationLink(value: ItemDetailsPage.repeats) {
-                LabeledContent {
-                    Text(RepeatRuleFormatting.title(state.repeats, rule: state.repeatRule))
-                        .multilineTextAlignment(.trailing)
-                } label: {
-                    rowLabel("details.repeat", symbol: "repeat", tint: .gray)
+            Group {
+                if state.repeatLock == nil {
+                    NavigationLink(value: ItemDetailsPage.repeats) { repeatRow }
+                } else {
+                    // A locked repeat is read only: no chevron, greyed as a disabled row, explained in the footer.
+                    repeatRow.disabled(true)
                 }
             }
             .accessibilityIdentifier(TasksIdentifiers.detailsRepeat)
-            .disabled(state.repeatIsLocked)
             if state.canSkipOccurrence {
                 Button {
                     skipping = true
@@ -89,6 +88,15 @@ extension ItemDetailsScreen {
                 .listRowButton()
                 .accessibilityIdentifier(TasksIdentifiers.detailsSkipOccurrence)
             }
+        }
+    }
+
+    private var repeatRow: some View {
+        LabeledContent {
+            Text(RepeatRuleFormatting.title(state.repeats, rule: state.repeatRule))
+                .multilineTextAlignment(.trailing)
+        } label: {
+            rowLabel("details.repeat", symbol: "repeat", tint: .gray)
         }
     }
 
