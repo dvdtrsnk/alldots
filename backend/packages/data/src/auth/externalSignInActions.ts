@@ -51,6 +51,7 @@ export {
   EXTERNAL_SIGN_IN_PURPOSES,
   EXTERNAL_SIGN_IN_PLATFORMS,
   NATIVE_EXTERNAL_SIGN_IN_PLATFORMS,
+  recordExternalSignInProviderName,
   type ExternalSignInProvider,
   type ExternalSignInPurpose,
   type ExternalSignInPlatform,
@@ -60,7 +61,9 @@ export {
 } from "./externalSignInStatesStore.js";
 export {
   createExternalIdentityProviderRegistry,
+  type AppleSignInClient,
   type ExternalIdentityProviderClient,
+  type ExternalIdentityProviderClients,
   type ExternalIdentityProviderRegistry,
   type ExternalIdentityProviderRegistryOptions,
 } from "./externalIdentityProviders.js";
@@ -73,6 +76,8 @@ export class ExternalProviderUnavailableError extends ChokePointError {
 }
 
 const SCOPE = "openid email profile";
+/** Apple has no `profile` scope; asking for `name` or `email` makes it answer with a form post. */
+const APPLE_SCOPE = "openid name email";
 
 /**
  * Who a start is for: a `link` and a `reauthenticate` name the signed-in user and session that start them; a `signIn`
@@ -87,8 +92,10 @@ export type ExternalSignInStartOwner =
 export type StartExternalSignInInput = ExternalSignInStartOwner &
   ExternalSignInStateClient & {
     provider: ExternalSignInProvider;
-    /** The callback URL registered with the providers. */
+    /** The callback URL registered with Google and Microsoft, which answer in its query. */
     redirectUri: string;
+    /** The URL registered with Apple, which posts its answer there as a form (`response_mode=form_post`). */
+    formPostRedirectUri: string;
   };
 
 export interface StartedExternalSignIn {
@@ -115,7 +122,9 @@ async function stateOwner(pool: Pool, owner: ExternalSignInStartOwner): Promise<
  * An unusable invitation answers `NotFoundError("Not found")`, as `acceptInvitation` does. The provider is discovered
  * before the state is written, so a provider that cannot be reached leaves no state. A `reauthenticate` asks the
  * provider to authenticate the person again (`prompt=login`) and for an `auth_time` at most
- * `REAUTHENTICATION_WINDOW_SECONDS` old (`max_age`), which the callback checks.
+ * `REAUTHENTICATION_WINDOW_SECONDS` old (`max_age`), which the callback checks; Apple is refused for it
+ * (`ValidationError` on `provider`). Apple is asked for `openid name email` with `response_mode=form_post` to
+ * `formPostRedirectUri` and no `prompt`.
  */
 export async function startExternalSignIn(
   pool: Pool,
@@ -123,6 +132,9 @@ export async function startExternalSignIn(
   input: StartExternalSignInInput,
 ): Promise<StartedExternalSignIn> {
   if (!providers.isAvailable(input.provider)) throw new ExternalProviderUnavailableError();
+  if (input.provider === "apple" && input.purpose === "reauthenticate") {
+    throw new ValidationError("Sign in with Apple cannot re-authenticate", { field: "provider" });
+  }
   const owner = await stateOwner(pool, input);
   const configuration = await providers.configuration(input.provider);
   const client: ExternalSignInStateClient =
@@ -132,16 +144,22 @@ export async function startExternalSignIn(
   const created = await withTransaction(pool, (tx) =>
     createExternalSignInState(tx, { ...owner, ...client, provider: input.provider }),
   );
+  const providerParameters: Record<string, string> =
+    input.provider === "apple"
+      ? { redirect_uri: input.formPostRedirectUri, scope: APPLE_SCOPE, response_mode: "form_post" }
+      : {
+          redirect_uri: input.redirectUri,
+          scope: SCOPE,
+          ...(owner.purpose === "reauthenticate"
+            ? { prompt: "login", max_age: String(REAUTHENTICATION_WINDOW_SECONDS) }
+            : { prompt: "select_account" }),
+        };
   const authorizeUrl = oidc.buildAuthorizationUrl(configuration, {
-    redirect_uri: input.redirectUri,
-    scope: SCOPE,
+    ...providerParameters,
     state: created.state,
     nonce: created.nonce,
     code_challenge: created.codeChallenge,
     code_challenge_method: "S256",
-    ...(owner.purpose === "reauthenticate"
-      ? { prompt: "login", max_age: String(REAUTHENTICATION_WINDOW_SECONDS) }
-      : { prompt: "select_account" }),
   });
   return { authorizeUrl: authorizeUrl.href, browserBinding: created.browserBinding };
 }
@@ -173,8 +191,10 @@ export interface ExternalSignInCompletion {
 }
 
 export interface CompleteExternalSignInInput {
-  /** The registered callback URL with the query the provider sent. */
+  /** The registered callback URL with the query the provider sent (Apple's form post forwarded as a query). */
   callbackUrl: URL;
+  /** Apple's registered form post URL, which its grant must present as `redirect_uri`. */
+  formPostRedirectUri: string;
   /** From the starting browser's cookie; `null` when the cookie is missing (always for an app). */
   browserBinding: string | null;
   /** The calling browser, for the session a web `signIn` creates. */
@@ -422,7 +442,11 @@ async function completeConsumed(
   let identity: VerifiedIdentity;
   try {
     const configuration = await providers.configuration(consumed.provider);
-    const tokens = await oidc.authorizationCodeGrant(configuration, input.callbackUrl, {
+    // `openid-client` sends the URL without its query as the grant's `redirect_uri`, which must be the one the
+    // authorization request named.
+    const grantUrl = consumed.provider === "apple" ? new URL(input.formPostRedirectUri) : new URL(input.callbackUrl);
+    grantUrl.search = input.callbackUrl.search;
+    const tokens = await oidc.authorizationCodeGrant(configuration, grantUrl, {
       pkceCodeVerifier: consumed.codeVerifier,
       expectedState: state,
       expectedNonce: consumed.nonce,
@@ -465,7 +489,12 @@ async function completeConsumed(
  */
 async function acceptInvitationWithIdentity(
   pool: Pool,
-  state: { provider: ExternalSignInProvider; inviteId: string; displayName: string | null },
+  state: {
+    provider: ExternalSignInProvider;
+    inviteId: string;
+    displayName: string | null;
+    providerName: string | null;
+  },
   identity: VerifiedIdentity,
 ): Promise<InvitedAccount | ExternalSignInOutcome> {
   try {
@@ -475,7 +504,8 @@ async function acceptInvitationWithIdentity(
       const account = await createInvitedAccount(client, {
         invite,
         passwordHash: null,
-        displayName: state.displayName ?? identity.name,
+        // The invitee's own choice, then the name Apple posted with its first authorization, then the token's.
+        displayName: state.displayName ?? state.providerName ?? identity.name,
       });
       await insertExternalIdentity(client, {
         userId: account.user.id,

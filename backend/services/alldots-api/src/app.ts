@@ -68,7 +68,7 @@ import { createMailOauthCallbackRequestListener, MAIL_OAUTH_CALLBACK_PATH } from
 import { sendJson } from "./adapter/http.js";
 import { createClientIpThrottle } from "./clientIpThrottle.js";
 import { createMailContentProviders } from "./mailSyncAdapters.js";
-import { isAllowedOrigin } from "./originCheck.js";
+import { isAllowedOrigin, isAppleSignInFormPost } from "./originCheck.js";
 import { logger } from "./logger.js";
 
 /** Methods a browser sends without a same-origin check: they cannot change state. */
@@ -282,8 +282,8 @@ export async function createDispatcher(
   // the matched route starts.
   function dispatch(req: IncomingMessage, res: ServerResponse): void {
     // A page on another origin can send an unsafe request with the session cookie attached, so
-    // every such request is checked before routing.
-    if (!SAFE_METHODS.has(req.method ?? "") && !isAllowedOrigin(req)) {
+    // every such request is checked before routing. Apple's form post is the one exemption.
+    if (!SAFE_METHODS.has(req.method ?? "") && !isAllowedOrigin(req) && !isAppleSignInFormPost(req)) {
       const pathname = new URL(req.url ?? "/", "http://localhost").pathname;
       logger.warn({ method: req.method, path: pathname }, "origin_not_allowed");
       sendJson(res, 403, { error: { code: "origin_not_allowed" } });

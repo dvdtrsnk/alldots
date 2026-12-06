@@ -28,6 +28,7 @@
     "@node-rs/argon2": "^2.2.0",
     "ical.js": "2.2.1",
     "imapflow": "^1.7.6",
+    "jose": "~6.3.0",
     "luxon": "^3.7.2",
     "mailparser": "^3.9.17",
     "mammoth": "^1.12.2",
@@ -54,7 +55,6 @@
     "@types/web-push": "^3.6.4",
     "@types/yazl": "^3.3.1",
     "embedded-postgres": "^18.4.0-beta.17",
-    "jose": "~6.3.0",
     "vitest": "^4.1.11"
   }
 }

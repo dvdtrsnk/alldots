@@ -1,11 +1,13 @@
 import { IncomingMessage } from "node:http";
 import { Socket } from "node:net";
 import { describe, expect, it } from "vitest";
-import { isAllowedOrigin } from "../originCheck.js";
+import { isAllowedOrigin, isAppleSignInFormPost } from "../originCheck.js";
 
-function requestWith(headers: Record<string, string>): IncomingMessage {
+function requestWith(headers: Record<string, string>, method = "POST", url = "/"): IncomingMessage {
   const req = new IncomingMessage(new Socket());
   req.headers = headers;
+  req.method = method;
+  req.url = url;
   return req;
 }
 
@@ -64,5 +66,28 @@ describe("isAllowedOrigin (issue #1044)", () => {
         requestWith({ host: "app.example", origin: "https://evil.example", "x-forwarded-host": "evil.example" }),
       ),
     ).toBe(false);
+  });
+});
+
+describe("isAppleSignInFormPost", () => {
+  const APPLE = "https://appleid.apple.com";
+  const PATH = "/api/auth/external/callback/apple";
+
+  it("exempts a POST to the Apple form post path from Apple's origin or without an origin", () => {
+    expect(isAppleSignInFormPost(requestWith({ origin: APPLE }, "POST", PATH))).toBe(true);
+    expect(isAppleSignInFormPost(requestWith({}, "POST", PATH))).toBe(true);
+    expect(isAppleSignInFormPost(requestWith({ origin: APPLE }, "POST", `${PATH}?x=1`))).toBe(true);
+  });
+
+  it.each([
+    ["another origin", { origin: "https://evil.example" }, "POST", PATH],
+    ["Apple's origin over http", { origin: "http://appleid.apple.com" }, "POST", PATH],
+    ["`Origin: null`", { origin: "null" }, "POST", PATH],
+    ["another method", { origin: APPLE }, "PUT", PATH],
+    ["another path", { origin: APPLE }, "POST", "/api/auth/logout"],
+    ["a longer path", { origin: APPLE }, "POST", `${PATH}/more`],
+    ["the shared callback", { origin: APPLE }, "POST", "/api/auth/external/callback"],
+  ])("does not exempt %s", (_name, headers, method, url) => {
+    expect(isAppleSignInFormPost(requestWith(headers, method, url))).toBe(false);
   });
 });

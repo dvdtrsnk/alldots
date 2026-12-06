@@ -12,7 +12,13 @@ import * as oidc from "openid-client";
 
 export interface TestOidcProviderOptions {
   clientId: string;
-  clientSecret: string;
+  /** The expected `client_secret`, or a check of it (Sign in with Apple's signed secret changes with every grant). */
+  clientSecret: string | ((secret: string) => Promise<boolean>);
+  /**
+   * Whether the provider names itself with `iss` in the authorization response and advertises it (the default, as
+   * Google and Microsoft do). Apple does neither.
+   */
+  authorizationResponseIss?: boolean;
 }
 
 export interface TestIdTokenOverrides {
@@ -47,6 +53,8 @@ export interface TestOidcProvider {
   authorize(authorizeUrl: string, options?: { error?: string }): Promise<URL>;
   /** Token requests received so far. */
   tokenRequestCount(): number;
+  /** The `client_secret` of every token request so far, oldest first. */
+  clientSecrets(): string[];
   /** Every ID token issued so far, oldest first. */
   issuedIdTokens(): string[];
   stop(): Promise<void>;
@@ -83,6 +91,15 @@ export async function startTestOidcProvider(options: TestOidcProviderOptions): P
   let nextIdToken: TestIdTokenOverrides = {};
   let nextTokenError: string | null = null;
   let tokenRequests = 0;
+  const clientSecrets: string[] = [];
+  const announcesIss = options.authorizationResponseIss ?? true;
+  const { clientSecret } = options;
+  const clientSecretMatches = (secret: string | null): Promise<boolean> =>
+    secret === null
+      ? Promise.resolve(false)
+      : typeof clientSecret === "string"
+        ? Promise.resolve(secret === clientSecret)
+        : clientSecret(secret);
   const idTokens: string[] = [];
   let issuer: URL | null = null;
 
@@ -121,7 +138,9 @@ export async function startTestOidcProvider(options: TestOidcProviderOptions): P
       sendJson(res, 400, { error });
       return;
     }
-    if (form.get("client_id") !== options.clientId || form.get("client_secret") !== options.clientSecret) {
+    const secret = form.get("client_secret");
+    if (secret !== null) clientSecrets.push(secret);
+    if (form.get("client_id") !== options.clientId || !(await clientSecretMatches(secret))) {
       sendJson(res, 401, { error: "invalid_client" });
       return;
     }
@@ -172,7 +191,7 @@ export async function startTestOidcProvider(options: TestOidcProviderOptions): P
       target.searchParams.set("code", code);
     }
     if (state !== null) target.searchParams.set("state", state);
-    target.searchParams.set("iss", requireIssuer().href);
+    if (announcesIss) target.searchParams.set("iss", requireIssuer().href);
     res.writeHead(302, { Location: target.href });
     res.end();
   }
@@ -192,7 +211,7 @@ export async function startTestOidcProvider(options: TestOidcProviderOptions): P
         id_token_signing_alg_values_supported: ["RS256"],
         token_endpoint_auth_methods_supported: ["client_secret_post"],
         code_challenge_methods_supported: ["S256"],
-        authorization_response_iss_parameter_supported: true,
+        authorization_response_iss_parameter_supported: announcesIss,
       });
       return;
     }
@@ -239,6 +258,7 @@ export async function startTestOidcProvider(options: TestOidcProviderOptions): P
       return new URL(location);
     },
     tokenRequestCount: () => tokenRequests,
+    clientSecrets: () => [...clientSecrets],
     issuedIdTokens: () => [...idTokens],
     async stop() {
       server.closeAllConnections();

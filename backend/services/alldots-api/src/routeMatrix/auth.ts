@@ -150,6 +150,16 @@ export const AUTH_ROUTES: RouteMatrixEntry[] = [
       "Issue sp-5cd1455c-f99e-4e8f-84a1-83074c815f21: Google or Microsoft redirects the browser here, and a cookie is not a credential this route trusts. The single-use state, presented together with the httpOnly binding cookie set by the authenticated start route, is the credential; the link is written for the state's own user and session, both re-checked as active, and every unusable state ends as external_sign_in_failed.",
   },
   {
+    name: "Apple sign-in form post",
+    method: "POST",
+    path: "/api/auth/external/callback/apple",
+    surface: "api",
+    public: true,
+    tenancy: "anonymous",
+    publicReason:
+      "Issue sp-ce1bbdac-e93d-4b33-8a2d-5929cc5ac7d8: Sign in with Apple posts its answer here as a cross-site form from https://appleid.apple.com, which carries no cookie. The route trusts nothing it receives: it only stores the posted name on the open Apple state the posted state names, then redirects the browser with the same state and code to the shared callback, where the state together with its httpOnly binding cookie is the credential.",
+  },
+  {
     name: "external sign-in handoff",
     method: "POST",
     path: "/api/auth/external/handoff",

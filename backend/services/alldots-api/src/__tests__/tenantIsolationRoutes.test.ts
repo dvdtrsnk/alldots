@@ -3445,6 +3445,36 @@ const ROUTE_CASES: Record<string, RouteCase> = {
     ]);
     expect(await identityCount()).toBe(identitiesBefore);
   },
+  // An anonymous form post naming A's Google state answers exactly like one naming a random state: the same redirect
+  // to the shared callback, no name stored on A's state, which stays unused (only the shared callback with A's
+  // binding cookie can use it).
+  "Apple sign-in form post": async () => {
+    const statesOfA = await externalSignInStatesOf(a.member.userId);
+    const stateOfA = startedState(await startExternalLink(a.webSession));
+    const formPost = (state: string): Request => ({
+      method: "POST",
+      path: "/api/auth/external/callback/apple",
+      headers: { "Content-Type": "application/x-www-form-urlencoded", Origin: "https://appleid.apple.com" },
+      body: new URLSearchParams({ state, code: "isolation-code", user: '{"name":{"firstName":"Mallory"}}' }).toString(),
+    });
+    await leavesAUnchanged(async () => {
+      for (const state of [stateOfA, randomBytes(32).toString("base64url")]) {
+        const answer = await send(null, formPost(state));
+        expect(answer.status).toBe(303);
+        expect(answer.headers.location).toBe(
+          `https://app.example.test/api/auth/external/callback?state=${encodeURIComponent(state)}&code=isolation-code`,
+        );
+      }
+    });
+    expect(await externalSignInStatesOf(a.member.userId)).toEqual([
+      ...statesOfA,
+      { session_id: a.webSession.sessionId, used: false },
+    ]);
+    const { rows } = await adminPool.query<{ n: number }>(
+      "SELECT count(*)::int AS n FROM external_sign_in_states WHERE provider_name IS NOT NULL",
+    );
+    expect(rows).toEqual([{ n: 0 }]);
+  },
   // A's handoff code presented with another app's verifier answers exactly like a random code, issues no session,
   // and stays redeemable by A's app only.
   "external sign-in handoff": async () => {

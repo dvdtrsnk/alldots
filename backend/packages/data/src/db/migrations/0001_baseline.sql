@@ -1353,8 +1353,9 @@ CREATE TABLE public.external_sign_in_states (
     handoff_challenge text,
     invite_id uuid,
     display_name text,
+    provider_name text,
     CONSTRAINT external_sign_in_states_purpose_check CHECK ((purpose = ANY (ARRAY['link'::text, 'signIn'::text, 'acceptInvitation'::text, 'reauthenticate'::text]))),
-    CONSTRAINT external_sign_in_states_provider_check CHECK ((provider = ANY (ARRAY['google'::text, 'microsoft'::text]))),
+    CONSTRAINT external_sign_in_states_provider_check CHECK ((provider = ANY (ARRAY['google'::text, 'microsoft'::text, 'apple'::text]))),
     CONSTRAINT external_sign_in_states_platform_check CHECK ((platform = ANY (ARRAY['web'::text, 'ios'::text, 'macos'::text]))),
     CONSTRAINT external_sign_in_states_binding_check CHECK ((((platform = 'web'::text) AND (browser_binding_hash IS NOT NULL) AND (handoff_challenge IS NULL)) OR ((platform <> 'web'::text) AND (browser_binding_hash IS NULL) AND (handoff_challenge IS NOT NULL))))
 );
@@ -3286,7 +3287,7 @@ CREATE TABLE public.user_external_identities (
     email_at_provider text,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     last_used_at timestamp with time zone,
-    CONSTRAINT user_external_identities_provider_check CHECK ((provider = ANY (ARRAY['google'::text, 'microsoft'::text])))
+    CONSTRAINT user_external_identities_provider_check CHECK ((provider = ANY (ARRAY['google'::text, 'microsoft'::text, 'apple'::text])))
 );
 
 COMMENT ON TABLE public.user_external_identities IS 'alldots:tenancy=global';

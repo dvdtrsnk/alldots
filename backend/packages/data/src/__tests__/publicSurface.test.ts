@@ -886,6 +886,7 @@ const EXPECTED_RUNTIME_EXPORTS = [
   "recordApprovalRequestOutcome",
   "recordAudioGatewayCall",
   "recordDesiredMailMessageMove",
+  "recordExternalSignInProviderName",
   "recordHeartbeatFailure",
   "recordHeartbeatFireSetupFailure",
   "recordHeartbeatSuccess",

@@ -1,4 +1,4 @@
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
 import { createServer, type RequestListener, type Server } from "node:http";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Pool } from "pg";
@@ -314,20 +314,23 @@ describe("external sign-in: linking a Google or Microsoft identity on the web", 
       expect(await stateCount()).toBe(0);
     });
 
-    it("answers 400 external_provider_unavailable for a provider without credentials and writes no state", async () => {
-      await makeUser("person@example.com");
-      const { cookie } = await api.webSession("person@example.com");
+    it.each([["microsoft"], ["apple"]])(
+      "answers 400 external_provider_unavailable for %s without configuration and writes no state",
+      async (provider) => {
+        await makeUser("person@example.com");
+        const { cookie } = await api.webSession("person@example.com");
 
-      const res = await api.start({ Cookie: cookie }, { ...LINK_BODY, provider: "microsoft" });
+        const res = await api.start({ Cookie: cookie }, { ...LINK_BODY, provider });
 
-      expect(res.status).toBe(400);
-      expect(errorBody.parse(await res.json()).code).toBe("external_provider_unavailable");
-      expect(res.headers.get("set-cookie")).toBeNull();
-      expect(await stateCount()).toBe(0);
-    });
+        expect(res.status).toBe(400);
+        expect(errorBody.parse(await res.json()).code).toBe("external_provider_unavailable");
+        expect(res.headers.get("set-cookie")).toBeNull();
+        expect(await stateCount()).toBe(0);
+      },
+    );
 
     it.each([
-      ["an unknown provider", { ...LINK_BODY, provider: "apple" }],
+      ["an unknown provider", { ...LINK_BODY, provider: "github" }],
       ["an unknown purpose", { ...LINK_BODY, purpose: "merge" }],
       ["an unknown platform", { ...LINK_BODY, platform: "android" }],
       ["a missing provider", { purpose: "link", platform: "web" }],
@@ -2154,6 +2157,370 @@ describe("external sign-in: sign-in methods and unlinking an identity", () => {
   });
 });
 
+const APPLE_SERVICES_ID = "com.example.alldots.web";
+const APPLE_FORM_POST_PATH = "/api/auth/external/callback/apple";
+const APPLE_ORIGIN = "https://appleid.apple.com";
+
+describe("external sign-in: Sign in with Apple in the browser", () => {
+  let server: Listening;
+  let apple: TestOidcProvider;
+  // Provisioning an invited account refuses a pool that bypasses row-level security.
+  let dataPool: Pool;
+  let admin: UserRow;
+  const api = createApi(() => server.base);
+
+  beforeAll(async () => {
+    dataPool = await createRuntimeRolePool(pool, "alldots_data");
+    // The signed client secret itself is verified in externalSignInActions.test.ts; here any JWT-shaped secret passes.
+    apple = await startTestOidcProvider({
+      clientId: APPLE_SERVICES_ID,
+      clientSecret: async (secret) => secret.split(".").length === 3,
+      authorizationResponseIss: false,
+    });
+  });
+
+  afterAll(async () => {
+    try {
+      await apple.stop();
+    } finally {
+      await dataPool.end();
+    }
+  });
+
+  function appleRegistry(): ExternalIdentityProviderRegistry {
+    return createExternalIdentityProviderRegistry({
+      clients: {
+        google: { clientId: CLIENT_ID, clientSecret: CLIENT_SECRET },
+        apple: {
+          teamId: "TEAM123456",
+          keyId: "KEY1234567",
+          servicesId: APPLE_SERVICES_ID,
+          privateKey: generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey,
+        },
+      },
+      issuers: { google: op.issuer, apple: apple.issuer },
+      execute: apple.execute,
+    });
+  }
+
+  beforeEach(async () => {
+    await resetDatabase(pool);
+    server = await listen(listenerWith(dataPool, { externalIdentityProviders: appleRegistry() }));
+    admin = await makeUser("admin@example.com", "admin");
+  });
+
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    await server.close();
+  });
+
+  const formPost = (body: string, headers: Record<string, string> = {}) =>
+    fetch(`${server.base}${APPLE_FORM_POST_PATH}`, {
+      method: "POST",
+      redirect: "manual",
+      headers: { "Content-Type": "application/x-www-form-urlencoded", Origin: APPLE_ORIGIN, ...headers },
+      body,
+    });
+
+  interface AppleStart {
+    binding: string;
+    /** The form Apple would post: the provider's answer to the authorization request. */
+    form: URLSearchParams;
+  }
+
+  async function startApple(headers: Record<string, string>, body: Record<string, unknown>): Promise<AppleStart> {
+    const res = await api.start(headers, { provider: "apple", platform: "web", ...body });
+    expect(res.status).toBe(200);
+    const redirected = await apple.authorize(startBody.parse(await res.json()).authorizeUrl);
+    expect(`${redirected.origin}${redirected.pathname}`).toBe(`${APP_BASE_URL}${APPLE_FORM_POST_PATH}`);
+    return { binding: cookieValue(res, EXTERNAL_SIGN_IN_COOKIE_NAME), form: new URLSearchParams(redirected.search) };
+  }
+
+  /** Posts the form like Apple, then follows the 303 like the browser, with the binding cookie. */
+  async function finish(started: AppleStart, user?: unknown): Promise<CallbackAnswer> {
+    const form = new URLSearchParams(started.form);
+    if (user !== undefined) form.set("user", JSON.stringify(user));
+    const posted = await formPost(form.toString());
+    expect(posted.status).toBe(303);
+    const location = new URL(posted.headers.get("location") ?? "");
+    expect(`${location.origin}${location.pathname}`).toBe(`${APP_BASE_URL}${CALLBACK_PATH}`);
+    return api.callback(location.search, started.binding);
+  }
+
+  async function providerNames(): Promise<Array<string | null>> {
+    const { rows } = await pool.query<{ provider_name: string | null }>(
+      "SELECT provider_name FROM external_sign_in_states ORDER BY created_at",
+    );
+    return rows.map((row) => row.provider_name);
+  }
+
+  async function invite(): Promise<string> {
+    const created = await runAsSystem("test", () =>
+      withTransaction(pool, (client) =>
+        createInvite(client, { email: INVITEE, invitedBy: admin.id, appBaseUrl: APP_BASE_URL, mailer: null }),
+      ),
+    );
+    const token = new URLSearchParams(new URL(created.inviteUrl).hash.slice(1)).get("token");
+    if (!token) throw new Error("expected an invitation token");
+    return token;
+  }
+
+  async function inviteeName(): Promise<string | null | undefined> {
+    const { rows } = await pool.query<{ display_name: string | null }>(
+      "SELECT display_name FROM users WHERE email = $1",
+      [INVITEE],
+    );
+    return rows[0]?.display_name;
+  }
+
+  describe(`POST ${START_PATH}`, () => {
+    it("asks Apple for openid name email with a form post to its own callback and no prompt", async () => {
+      await makeUser("person@example.com");
+      const { cookie } = await api.webSession("person@example.com");
+
+      const res = await api.start({ Cookie: cookie }, { ...LINK_BODY, provider: "apple" });
+
+      expect(res.status).toBe(200);
+      const url = new URL(startBody.parse(await res.json()).authorizeUrl);
+      expect(url.searchParams.get("client_id")).toBe(APPLE_SERVICES_ID);
+      expect(url.searchParams.get("scope")).toBe("openid name email");
+      expect(url.searchParams.get("response_mode")).toBe("form_post");
+      expect(url.searchParams.get("redirect_uri")).toBe(`${APP_BASE_URL}${APPLE_FORM_POST_PATH}`);
+      expect(url.searchParams.has("prompt")).toBe(false);
+      expect(url.searchParams.get("code_challenge_method")).toBe("S256");
+    });
+
+    it("refuses a re-authentication with Apple with 400 validation_failed on provider and writes no state", async () => {
+      await makeUser("person@example.com");
+      const { cookie } = await api.webSession("person@example.com");
+
+      const res = await api.start(
+        { Cookie: cookie },
+        { provider: "apple", purpose: "reauthenticate", platform: "web" },
+      );
+
+      expect(res.status).toBe(400);
+      expect(z.object({ code: z.string(), details: z.object({ field: z.string() }) }).parse(await res.json())).toEqual({
+        code: "validation_failed",
+        details: { field: "provider" },
+      });
+      expect(await stateCount()).toBe(0);
+    });
+  });
+
+  describe(`POST ${APPLE_FORM_POST_PATH}`, () => {
+    it("answers a 303 to the shared callback with the same state and code, which links the identity", async () => {
+      const user = await makeUser("person@example.com");
+      const { cookie } = await api.webSession("person@example.com");
+      apple.setNextIdToken({ sub: "apple-subject-1", email: "relay@privaterelay.appleid.example" });
+      const started = await startApple({ Cookie: cookie }, { purpose: "link" });
+
+      const posted = await formPost(started.form.toString());
+
+      expect(posted.status).toBe(303);
+      expect(posted.headers.get("set-cookie")).toBeNull();
+      expect(posted.headers.get("referrer-policy")).toBe("no-referrer");
+      expect(posted.headers.get("cache-control")).toBe("no-store");
+      const location = new URL(posted.headers.get("location") ?? "");
+      expect(`${location.origin}${location.pathname}`).toBe(`${APP_BASE_URL}${CALLBACK_PATH}`);
+      expect([...location.searchParams.keys()].sort()).toEqual(["code", "state"]);
+      expect(location.searchParams.get("state")).toBe(started.form.get("state"));
+      expect(location.searchParams.get("code")).toBe(started.form.get("code"));
+
+      const answer = await api.callback(location.search, started.binding);
+
+      expect(answer.result).toBe("linked");
+      expect(await identities()).toEqual([
+        {
+          user_id: user.id,
+          provider: "apple",
+          issuer: apple.issuer.href,
+          subject: "apple-subject-1",
+          email_at_provider: "relay@privaterelay.appleid.example",
+        },
+      ]);
+    });
+
+    it("signs in to the web with a linked Apple identity", async () => {
+      await makeUser("person@example.com");
+      const { cookie } = await api.webSession("person@example.com");
+      apple.setNextIdToken({ sub: "apple-subject-1" });
+      expect((await finish(await startApple({ Cookie: cookie }, { purpose: "link" }))).result).toBe("linked");
+
+      apple.setNextIdToken({ sub: "apple-subject-1" });
+      const answer = await finish(await startApple({}, { purpose: "signIn" }));
+
+      expect(answer.result).toBe("signedIn");
+      expect(answer.cookies[1]).toMatch(new RegExp(`^${SESSION_COOKIE_NAME}=[^;]+; Path=/; HttpOnly; Secure`));
+    });
+
+    it("forwards Apple's error, which ends the sign-in as cancelled", async () => {
+      await makeUser("person@example.com");
+      const { cookie } = await api.webSession("person@example.com");
+      const started = await startApple({ Cookie: cookie }, { purpose: "link" });
+      const form = new URLSearchParams({ state: started.form.get("state") ?? "", error: "user_cancelled_authorize" });
+
+      const posted = await formPost(form.toString());
+
+      expect(posted.status).toBe(303);
+      const location = new URL(posted.headers.get("location") ?? "");
+      expect(location.searchParams.get("error")).toBe("user_cancelled_authorize");
+      expect(location.searchParams.has("code")).toBe(false);
+      expect((await api.callback(location.search, started.binding)).result).toBe("external_sign_in_cancelled");
+      expect(await identities()).toEqual([]);
+    });
+
+    describe("accepting an invitation", () => {
+      it("names the account with the first authorization's name when the invitee chose none", async () => {
+        apple.setNextIdToken({ sub: "apple-invitee" });
+        const started = await startApple({}, { purpose: "acceptInvitation", invitationToken: await invite() });
+
+        const answer = await finish(started, { name: { firstName: "Jane", lastName: "Appleseed" }, email: INVITEE });
+
+        expect(answer.result).toBe("invitationAccepted");
+        expect(await inviteeName()).toBe("Jane Appleseed");
+        expect((await identities()).map((row) => row.provider)).toEqual(["apple"]);
+      });
+
+      it("keeps the name the invitee chose over Apple's", async () => {
+        const started = await startApple(
+          {},
+          { purpose: "acceptInvitation", invitationToken: await invite(), displayName: "Nova" },
+        );
+
+        const answer = await finish(started, { name: { firstName: "Jane", lastName: "Appleseed" } });
+
+        expect(answer.result).toBe("invitationAccepted");
+        expect(await inviteeName()).toBe("Nova");
+      });
+
+      it("uses a lone first name, and no name without a user field", async () => {
+        const first = await startApple({}, { purpose: "acceptInvitation", invitationToken: await invite() });
+        apple.setNextIdToken({ sub: "apple-invitee" });
+        expect((await finish(first, { name: { firstName: " Jane " } })).result).toBe("invitationAccepted");
+        expect(await inviteeName()).toBe("Jane");
+
+        await resetDatabase(pool);
+        admin = await makeUser("admin@example.com", "admin");
+        const second = await startApple({}, { purpose: "acceptInvitation", invitationToken: await invite() });
+        expect((await finish(second)).result).toBe("invitationAccepted");
+        expect(await inviteeName()).toBeNull();
+      });
+
+      it("drops a name that is no usable display name and still accepts", async () => {
+        const started = await startApple({}, { purpose: "acceptInvitation", invitationToken: await invite() });
+
+        const answer = await finish(started, { name: { firstName: "x".repeat(81) } });
+
+        expect(answer.result).toBe("invitationAccepted");
+        expect(await inviteeName()).toBeNull();
+      });
+    });
+
+    describe("stores the posted name only on an open Apple state", () => {
+      const user = JSON.stringify({ name: { firstName: "Jane", lastName: "Appleseed" } });
+
+      it("stores it on the open state the form names", async () => {
+        const started = await startApple({}, { purpose: "acceptInvitation", invitationToken: await invite() });
+        const form = new URLSearchParams(started.form);
+        form.set("user", user);
+
+        expect((await formPost(form.toString())).status).toBe(303);
+
+        expect(await providerNames()).toEqual(["Jane Appleseed"]);
+      });
+
+      it("stores it nowhere for an unknown state, and still redirects", async () => {
+        await startApple({}, { purpose: "acceptInvitation", invitationToken: await invite() });
+        const form = new URLSearchParams({ state: randomBytes(32).toString("base64url"), code: "some-code", user });
+
+        expect((await formPost(form.toString())).status).toBe(303);
+
+        expect(await providerNames()).toEqual([null]);
+      });
+
+      it("stores it nowhere for a used state", async () => {
+        const started = await startApple({}, { purpose: "acceptInvitation", invitationToken: await invite() });
+        expect((await finish(started)).result).toBe("invitationAccepted");
+        const form = new URLSearchParams(started.form);
+        form.set("user", user);
+
+        expect((await formPost(form.toString())).status).toBe(303);
+
+        expect(await providerNames()).toEqual([null]);
+      });
+
+      it("stores it nowhere for an expired state", async () => {
+        const started = await startApple({}, { purpose: "acceptInvitation", invitationToken: await invite() });
+        // Production writes states valid for ten minutes; ageing the row stands in for waiting them out.
+        await pool.query("UPDATE external_sign_in_states SET expires_at = now() - interval '1 second'");
+        const form = new URLSearchParams(started.form);
+        form.set("user", user);
+
+        expect((await formPost(form.toString())).status).toBe(303);
+
+        expect(await providerNames()).toEqual([null]);
+      });
+
+      it("stores it nowhere for another provider's state", async () => {
+        const res = await api.start({}, { provider: "google", purpose: "signIn", platform: "web" });
+        const redirected = await op.authorize(startBody.parse(await res.json()).authorizeUrl);
+        const form = new URLSearchParams({
+          state: redirected.searchParams.get("state") ?? "",
+          code: redirected.searchParams.get("code") ?? "",
+          user,
+        });
+
+        expect((await formPost(form.toString())).status).toBe(303);
+
+        expect(await providerNames()).toEqual([null]);
+      });
+    });
+
+    it("answers 413 for a form over 16 KiB and stores nothing", async () => {
+      const started = await startApple({}, { purpose: "acceptInvitation", invitationToken: await invite() });
+      const form = new URLSearchParams(started.form);
+      form.set("user", JSON.stringify({ name: { firstName: "Jane" }, padding: "x".repeat(16 * 1024) }));
+
+      const res = await formPost(form.toString());
+
+      expect(res.status).toBe(413);
+      expect(await providerNames()).toEqual([null]);
+    });
+
+    it.each([
+      ["a JSON body", (form: URLSearchParams) => JSON.stringify(Object.fromEntries(form)), "application/json"],
+      ["no state", (form: URLSearchParams) => (form.delete("state"), form.toString()), undefined],
+      ["an empty state", (form: URLSearchParams) => (form.set("state", ""), form.toString()), undefined],
+      ["a repeated state", (form: URLSearchParams) => (form.append("state", "other"), form.toString()), undefined],
+      ["neither code nor error", (form: URLSearchParams) => (form.delete("code"), form.toString()), undefined],
+      ["both code and error", (form: URLSearchParams) => (form.set("error", "x"), form.toString()), undefined],
+      ["a user that is not JSON", (form: URLSearchParams) => (form.set("user", "{"), form.toString()), undefined],
+      ["a user that is no object", (form: URLSearchParams) => (form.set("user", "[]"), form.toString()), undefined],
+      [
+        "a name that is no object",
+        (form: URLSearchParams) => (form.set("user", '{"name":"Jane"}'), form.toString()),
+        undefined,
+      ],
+      [
+        "a first name that is no string",
+        (form: URLSearchParams) => (form.set("user", '{"name":{"firstName":7}}'), form.toString()),
+        undefined,
+      ],
+    ])("answers 400 validation_failed for %s and stores nothing", async (_name, build, contentType) => {
+      const started = await startApple({}, { purpose: "acceptInvitation", invitationToken: await invite() });
+      const form = new URLSearchParams(started.form);
+      form.set("user", JSON.stringify({ name: { firstName: "Jane" } }));
+
+      const res = await formPost(build(form), contentType ? { "Content-Type": contentType } : {});
+
+      expect(res.status).toBe(400);
+      expect(errorBody.parse(await res.json()).code).toBe("validation_failed");
+      expect(await providerNames()).toEqual([null]);
+    });
+  });
+});
+
 describe("external sign-in: the invitation acceptance throttle", () => {
   let server: Listening;
   const api = createApi(() => server.base);
@@ -2310,6 +2677,21 @@ describe("external sign-in callback throttle", () => {
     );
     expect(rows).toEqual([{ used: false }]);
     expect(await identities()).toEqual([]);
+  });
+
+  it("counts Apple's form post against the same budget, before its body is read", async () => {
+    expect((await api.callback("?state=unknown", null)).result).toBe("external_sign_in_failed");
+
+    const res = await fetch(`${server.base}/api/auth/external/callback/apple`, {
+      method: "POST",
+      redirect: "manual",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      // Over the form's 16 KiB: read, it would answer 413.
+      body: `state=s&code=c&user=${"x".repeat(17 * 1024)}`,
+    });
+
+    expect(res.status).toBe(429);
+    expect(errorBody.parse(await res.json()).code).toBe("rate_limited");
   });
 });
 

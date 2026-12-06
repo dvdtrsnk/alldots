@@ -5,7 +5,7 @@ import { assertKnownValue } from "../dbRowValidation.js";
 import { deleteExpiredExternalSignInHandoffs } from "./externalSignInHandoffsStore.js";
 import { hashToken } from "./token.js";
 
-export const EXTERNAL_SIGN_IN_PROVIDERS = ["google", "microsoft"] as const;
+export const EXTERNAL_SIGN_IN_PROVIDERS = ["google", "microsoft", "apple"] as const;
 export type ExternalSignInProvider = (typeof EXTERNAL_SIGN_IN_PROVIDERS)[number];
 
 export const EXTERNAL_SIGN_IN_PURPOSES = ["link", "signIn", "acceptInvitation", "reauthenticate"] as const;
@@ -99,6 +99,8 @@ export type ConsumedExternalSignInState = ExternalSignInStateOwner &
     provider: ExternalSignInProvider;
     nonce: string;
     codeVerifier: string;
+    /** The name Apple's form post carried (see `recordExternalSignInProviderName`); `null` for every other answer. */
+    providerName: string | null;
   };
 
 /**
@@ -122,6 +124,7 @@ export async function consumeExternalSignInState(
     session_id: string | null;
     invite_id: string | null;
     display_name: string | null;
+    provider_name: string | null;
   }>(
     `UPDATE external_sign_in_states
         SET used_at = now()
@@ -130,7 +133,7 @@ export async function consumeExternalSignInState(
         AND used_at IS NULL
         AND expires_at > now()
       RETURNING purpose, provider, platform, nonce, code_verifier, handoff_challenge, user_id, session_id, invite_id,
-                display_name`,
+                display_name, provider_name`,
     [hashToken(input.state), input.browserBinding === null ? null : hashToken(input.browserBinding)],
   );
   // Zero rows is the refusal; the unique state hash allows no more than one.
@@ -141,6 +144,7 @@ export async function consumeExternalSignInState(
     provider: assertKnownValue(EXTERNAL_SIGN_IN_PROVIDERS, row.provider, "external_sign_in_states.provider"),
     nonce: row.nonce,
     codeVerifier: row.code_verifier,
+    providerName: row.provider_name,
   };
   const purpose = assertKnownValue(EXTERNAL_SIGN_IN_PURPOSES, row.purpose, "external_sign_in_states.purpose");
   if (purpose === "signIn") return { purpose, ...common };
@@ -155,6 +159,24 @@ export async function consumeExternalSignInState(
     throw new Error(`An external_sign_in_states row of purpose ${purpose} holds no user or session`);
   }
   return { purpose, userId, sessionId, ...common };
+}
+
+/**
+ * Stores the person's name from Apple's form post on the open Apple state `state` names, in one guarded statement
+ * (Apple, unused, unexpired). An unknown, used or expired state, or another provider's, stores it nowhere; the answer
+ * says whether a state took it.
+ */
+export async function recordExternalSignInProviderName(
+  client: Queryable,
+  input: { state: string; name: string },
+): Promise<boolean> {
+  const { rowCount } = await client.query(
+    `UPDATE external_sign_in_states
+        SET provider_name = $2
+      WHERE state_hash = $1 AND provider = 'apple' AND used_at IS NULL AND expires_at > now()`,
+    [hashToken(input.state), input.name],
+  );
+  return rowCount === 1;
 }
 
 function stateClient(platform: string, handoffChallenge: string | null): ExternalSignInStateClient {

@@ -1,3 +1,4 @@
+import { createPrivateKey } from "node:crypto";
 import { createServer } from "node:http";
 import {
   assertRuntimeRole,
@@ -19,6 +20,7 @@ import {
   startTenantDeactivationListener,
   verifyCalDavServer,
   verifyMailCredentials,
+  type AppleSignInClient,
   type InviteMailer,
   type ExternalIdentityNoticeMailer,
   type PasswordResetMailer,
@@ -83,13 +85,27 @@ function optionalOAuthClient(idKey: string, secretKey: string): CustomRouteOAuth
 }
 
 /**
- * Google and Microsoft sign-in. An unset or empty pair leaves that provider unavailable; its start route answers
- * `external_provider_unavailable`.
+ * Sign in with Apple. Any of the four values unset or empty leaves Apple unavailable. The private key is the `.p8`
+ * PEM; a value written on one line with `\n` escapes is unescaped. A key that does not parse stops the startup.
+ */
+function optionalAppleSignInClient(): AppleSignInClient | undefined {
+  const teamId = process.env.APPLE_SIGN_IN_TEAM_ID;
+  const keyId = process.env.APPLE_SIGN_IN_KEY_ID;
+  const servicesId = process.env.APPLE_SIGN_IN_SERVICES_ID;
+  const pem = process.env.APPLE_SIGN_IN_PRIVATE_KEY;
+  if (!teamId || !keyId || !servicesId || !pem) return undefined;
+  return { teamId, keyId, servicesId, privateKey: createPrivateKey(pem.replaceAll("\\n", "\n")) };
+}
+
+/**
+ * Google, Microsoft and Apple sign-in. An unset or empty client leaves that provider unavailable; its start route
+ * answers `external_provider_unavailable`.
  */
 const externalIdentityProviders = createExternalIdentityProviderRegistry({
   clients: {
     google: optionalOAuthClient("GOOGLE_SIGN_IN_CLIENT_ID", "GOOGLE_SIGN_IN_CLIENT_SECRET"),
     microsoft: optionalOAuthClient("MICROSOFT_SIGN_IN_CLIENT_ID", "MICROSOFT_SIGN_IN_CLIENT_SECRET"),
+    apple: optionalAppleSignInClient(),
   },
 });
 

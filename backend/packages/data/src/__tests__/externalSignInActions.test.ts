@@ -1,4 +1,5 @@
-import { randomUUID } from "node:crypto";
+import { generateKeyPairSync, randomUUID, type KeyObject } from "node:crypto";
+import { decodeProtectedHeader, jwtVerify } from "jose";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Pool } from "pg";
 import { runAsSystem } from "@alldots/shared";
@@ -9,7 +10,13 @@ import {
   startExternalSignIn,
   type ExternalSignInOutcome,
 } from "../auth/externalSignInActions.js";
-import { handleExternalSignInStatesSweepTask } from "../auth/externalSignInStatesStore.js";
+import {
+  createExternalSignInState,
+  handleExternalSignInStatesSweepTask,
+  recordExternalSignInProviderName,
+} from "../auth/externalSignInStatesStore.js";
+import { ValidationError } from "../errors.js";
+import { withTransaction } from "../db/pool.js";
 import { logger } from "../auth/logger.js";
 import { createSession } from "../auth/sessionsStore.js";
 import { createUser } from "../auth/usersStore.js";
@@ -20,6 +27,7 @@ import { tenantForNextTestUser } from "../testSupport/tenantFixtures.js";
 const CLIENT_ID = "google-client";
 const CLIENT_SECRET = "google-secret";
 const REDIRECT_URI = "https://app.example.test/api/auth/external/callback";
+const FORM_POST_REDIRECT_URI = "https://app.example.test/api/auth/external/callback/apple";
 
 let pool: Pool;
 let op: TestOidcProvider;
@@ -91,6 +99,7 @@ async function runFlow(
       userId,
       sessionId,
       redirectUri: REDIRECT_URI,
+      formPostRedirectUri: FORM_POST_REDIRECT_URI,
     }),
   );
   const authorizeUrl = new URL(started.authorizeUrl);
@@ -103,6 +112,7 @@ async function runFlow(
   const completion = await runAsSystem("test", () =>
     completeExternalSignIn(pool, registry, options.noticeMailer ?? noticeMailer, {
       callbackUrl,
+      formPostRedirectUri: FORM_POST_REDIRECT_URI,
       browserBinding: options.dropBinding ? null : started.browserBinding,
       userAgent: null,
       device: { deviceId: null, deviceName: null, deviceKind: "browser", osVersion: null, appVersion: null },
@@ -286,6 +296,7 @@ describe("handleExternalSignInStatesSweepTask", () => {
           userId,
           sessionId,
           redirectUri: REDIRECT_URI,
+          formPostRedirectUri: FORM_POST_REDIRECT_URI,
         }),
       );
     for (let i = 0; i < 4; i++) await start();
@@ -320,6 +331,7 @@ describe("handleExternalSignInStatesSweepTask", () => {
           platform: "ios",
           handoffChallenge: "A".repeat(43),
           redirectUri: REDIRECT_URI,
+          formPostRedirectUri: FORM_POST_REDIRECT_URI,
         }),
       );
       op.setNextIdToken({ sub: "sweep-subject" });
@@ -327,6 +339,7 @@ describe("handleExternalSignInStatesSweepTask", () => {
       const completion = await runAsSystem("test", () =>
         completeExternalSignIn(pool, registry, noticeMailer, {
           callbackUrl,
+          formPostRedirectUri: FORM_POST_REDIRECT_URI,
           browserBinding: null,
           userAgent: null,
           device: { deviceId: null, deviceName: null, deviceKind: "browser", osVersion: null, appVersion: null },
@@ -352,5 +365,177 @@ describe("handleExternalSignInStatesSweepTask", () => {
     expect(result).toEqual({ deleted: 0, deletedHandoffs: 2 });
     const { rows } = await pool.query<{ id: string }>("SELECT id FROM external_sign_in_handoffs ORDER BY id");
     expect(rows.map((row) => row.id)).toEqual([recentlyExpired, live].sort());
+  });
+});
+
+describe("Sign in with Apple", () => {
+  const TEAM_ID = "TEAM123456";
+  const KEY_ID = "KEY1234567";
+  const SERVICES_ID = "com.example.alldots.web";
+  const configured = generateKeyPairSync("ec", { namedCurve: "P-256" });
+  let apple: TestOidcProvider;
+
+  /** Accepts a client secret only when it verifies with the configured key and carries the claims Apple requires. */
+  async function verifiesWithConfiguredKey(secret: string): Promise<boolean> {
+    try {
+      await jwtVerify(secret, configured.publicKey, {
+        algorithms: ["ES256"],
+        issuer: TEAM_ID,
+        subject: SERVICES_ID,
+        audience: "https://appleid.apple.com",
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  beforeAll(async () => {
+    apple = await startTestOidcProvider({
+      clientId: SERVICES_ID,
+      clientSecret: verifiesWithConfiguredKey,
+      authorizationResponseIss: false,
+    });
+  });
+
+  afterAll(async () => {
+    await apple.stop();
+  });
+
+  beforeEach(async () => {
+    await resetDatabase(pool);
+  });
+
+  function appleRegistry(privateKey: KeyObject = configured.privateKey) {
+    return createExternalIdentityProviderRegistry({
+      clients: { apple: { teamId: TEAM_ID, keyId: KEY_ID, servicesId: SERVICES_ID, privateKey } },
+      issuers: { apple: apple.issuer },
+      execute: apple.execute,
+    });
+  }
+
+  /** Links with Apple; Apple's form post is forwarded to the shared callback as its query. */
+  async function linkWithApple(privateKey?: KeyObject): Promise<ExternalSignInOutcome> {
+    const registry = appleRegistry(privateKey);
+    const { userId, sessionId } = await signedInUser();
+    const started = await runAsSystem("test", () =>
+      startExternalSignIn(pool, registry, {
+        provider: "apple",
+        purpose: "link",
+        platform: "web",
+        userId,
+        sessionId,
+        redirectUri: REDIRECT_URI,
+        formPostRedirectUri: FORM_POST_REDIRECT_URI,
+      }),
+    );
+    const posted = await apple.authorize(started.authorizeUrl);
+    expect(`${posted.origin}${posted.pathname}`).toBe(FORM_POST_REDIRECT_URI);
+    const callbackUrl = new URL(REDIRECT_URI);
+    callbackUrl.search = posted.search;
+    const completion = await runAsSystem("test", () =>
+      completeExternalSignIn(pool, registry, noticeMailer, {
+        callbackUrl,
+        formPostRedirectUri: FORM_POST_REDIRECT_URI,
+        browserBinding: started.browserBinding,
+        userAgent: null,
+        device: { deviceId: null, deviceName: null, deviceKind: "browser", osVersion: null, appVersion: null },
+      }),
+    );
+    return completion.outcome;
+  }
+
+  it("presents a client secret signed with the configured key, with the claims Apple requires", async () => {
+    const before = Math.floor(Date.now() / 1000);
+    const secretsBefore = apple.clientSecrets().length;
+
+    expect(await linkWithApple()).toEqual({ result: "linked" });
+
+    const secrets = apple.clientSecrets().slice(secretsBefore);
+    expect(secrets).toHaveLength(1);
+    const secret = secrets[0] ?? "";
+    expect(decodeProtectedHeader(secret)).toEqual({ alg: "ES256", kid: KEY_ID });
+    const { payload } = await jwtVerify(secret, configured.publicKey, { algorithms: ["ES256"] });
+    expect(payload).toEqual({
+      iss: TEAM_ID,
+      sub: SERVICES_ID,
+      aud: "https://appleid.apple.com",
+      iat: expect.any(Number),
+      exp: expect.any(Number),
+    });
+    expect(payload.iat).toBeGreaterThanOrEqual(before);
+    expect((payload.exp ?? 0) - (payload.iat ?? 0)).toBe(300);
+  });
+
+  it("signs a new client secret for every grant", async () => {
+    const secretsBefore = apple.clientSecrets().length;
+    apple.setNextIdToken({ sub: "apple-subject-1" });
+    expect(await linkWithApple()).toEqual({ result: "linked" });
+    apple.setNextIdToken({ sub: "apple-subject-2" });
+    expect(await linkWithApple()).toEqual({ result: "linked" });
+    expect(apple.clientSecrets().slice(secretsBefore)).toHaveLength(2);
+  });
+
+  it("fails the sign-in when the secret is signed with another key, which Apple refuses", async () => {
+    const outcome = await linkWithApple(generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey);
+    expect(outcome).toEqual({ result: "external_sign_in_failed" });
+  });
+
+  it("refuses a re-authentication with Apple at the start, before writing a state", async () => {
+    const { userId, sessionId } = await signedInUser();
+    const start = runAsSystem("test", () =>
+      startExternalSignIn(pool, appleRegistry(), {
+        provider: "apple",
+        purpose: "reauthenticate",
+        platform: "web",
+        userId,
+        sessionId,
+        redirectUri: REDIRECT_URI,
+        formPostRedirectUri: FORM_POST_REDIRECT_URI,
+      }),
+    );
+    await expect(start).rejects.toBeInstanceOf(ValidationError);
+    await expect(start).rejects.toMatchObject({ details: { field: "provider" } });
+    const { rows } = await pool.query<{ n: number }>("SELECT count(*)::int AS n FROM external_sign_in_states");
+    expect(rows).toEqual([{ n: 0 }]);
+  });
+
+  describe("recordExternalSignInProviderName", () => {
+    async function stateFor(provider: "apple" | "google"): Promise<string> {
+      const created = await runAsSystem("test", () =>
+        withTransaction(pool, (client) =>
+          createExternalSignInState(client, { purpose: "signIn", platform: "web", provider }),
+        ),
+      );
+      return created.state;
+    }
+
+    it("stores the name on an open Apple state", async () => {
+      const state = await stateFor("apple");
+      expect(
+        await runAsSystem("test", () =>
+          withTransaction(pool, (client) => recordExternalSignInProviderName(client, { state, name: "Jane" })),
+        ),
+      ).toBe(true);
+      const { rows } = await pool.query<{ provider_name: string | null }>(
+        "SELECT provider_name FROM external_sign_in_states",
+      );
+      expect(rows).toEqual([{ provider_name: "Jane" }]);
+    });
+
+    it("stores nothing on a Google state or an unknown one", async () => {
+      const state = await stateFor("google");
+      for (const named of [state, "unknown-state"]) {
+        expect(
+          await runAsSystem("test", () =>
+            withTransaction(pool, (client) => recordExternalSignInProviderName(client, { state: named, name: "Jane" })),
+          ),
+        ).toBe(false);
+      }
+      const { rows } = await pool.query<{ provider_name: string | null }>(
+        "SELECT provider_name FROM external_sign_in_states",
+      );
+      expect(rows).toEqual([{ provider_name: null }]);
+    });
   });
 });

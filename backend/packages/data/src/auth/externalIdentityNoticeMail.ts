@@ -26,6 +26,7 @@ export interface ExternalIdentityNoticeMailer {
 const PROVIDER_PRODUCT_NAMES: Readonly<Record<ExternalSignInProvider, string>> = {
   google: "Google",
   microsoft: "Microsoft",
+  apple: "Apple",
 };
 
 export function renderExternalIdentityNotice(

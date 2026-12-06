@@ -297,7 +297,7 @@ tenant by earliest, first or `LIMIT 1`.
 
 ### External identities
 
-- An account links at most one Google and one Microsoft identity (`user_external_identities`,
+- An account links at most one Google, one Microsoft and one Apple identity (`user_external_identities`,
   global). An identity is the pair (`iss`, `sub`) of an ID token that `openid-client` validated
   (signature through the provider's JWKS, `iss`, `aud`, `exp`, `nonce`); unique indexes on
   (`issuer`, `subject`) and (`user_id`, `provider`) decide a conflicting link. An email address never
@@ -369,6 +369,28 @@ tenant by earliest, first or `LIMIT 1`.
   It answers `{ token, user }` like the native password login. Every refusal (unknown, used, expired,
   wrong verifier or platform, inactive tenant) is the same 401 `unauthorized`.
 
+- Sign in with Apple (`provider: "apple"`) runs the same states and callback, with three differences:
+  - The client secret is not stored. For each token request the registry signs a JWT with the team's
+    `.p8` key (`ES256`, `kid` the key id, `iss` the team id, `sub` the services id, `aud`
+    `https://appleid.apple.com`, valid for five minutes; `auth/externalIdentityProviders.ts`), so
+    nothing has to be rotated by hand. Any of `APPLE_SIGN_IN_TEAM_ID`, `APPLE_SIGN_IN_KEY_ID`,
+    `APPLE_SIGN_IN_PRIVATE_KEY` and `APPLE_SIGN_IN_SERVICES_ID` unset leaves Apple unavailable.
+  - The authorization request asks for `openid name email` with `response_mode=form_post` to
+    `/api/auth/external/callback/apple` and no `prompt`. Apple cannot be asked to re-authenticate, so
+    a `reauthenticate` with Apple is refused at the start (400 `validation_failed` on `provider`).
+  - Apple answers with a cross-site form `POST` from `https://appleid.apple.com`, which carries no
+    `SameSite=Lax` binding cookie. `POST /api/auth/external/callback/apple` (public, throttled as
+    `externalSignInCallback` before the body is read; at most 16 KiB of
+    `application/x-www-form-urlencoded`, else 413 or 400 `validation_failed`) trusts nothing it
+    receives: it stores the `firstName` and `lastName` of the optional `user` field, joined and
+    normalized as a display name, as `provider_name` on the open Apple state the posted `state` names
+    (an unknown, used, expired or other provider's state stores it nowhere), then answers `303` to
+    `/api/auth/external/callback` with the same `state` and `code` (or `error`). The browser's
+    same-site `GET` carries the binding cookie, and the shared callback finishes the flow. The grant
+    presents the form post URL as `redirect_uri`, as the authorization request named it.
+  - Apple sends the person's name only on the first authorization and never in the ID token. An
+    account created by an invitation takes the state's display name, else that `provider_name`, else
+    the token's `name` claim.
 - `externalSignInStatesSweep` deletes states and handoffs expired for over an hour; the tenant purge
   deletes a user's handoffs, identities and states with the user.
 
@@ -453,6 +475,13 @@ tenant by earliest, first or `LIMIT 1`.
   URL whose host (lowercase, with port) equals the `Host` header. Forwarding headers are never read.
 - `dispatch` (`alldots-api/src/app.ts`, check in `src/originCheck.ts`) answers any method other than
   `GET`/`HEAD`/`OPTIONS` that fails the check with `403 origin_not_allowed` before routing.
+- One exemption (`isAppleSignInFormPost`): a `POST` to exactly `/api/auth/external/callback/apple`
+  whose `Origin` is `https://appleid.apple.com` (or absent, which passes anyway). Sign in with Apple
+  delivers its answer as a form post from that origin, and the route cannot be reached any other way.
+  It is safe to exempt because the route authenticates nobody and reads no cookie: it only stores a
+  name on the open Apple state the posted value names and redirects to the shared callback, where the
+  state together with its binding cookie is the credential. Any other origin, method or path is still
+  checked, including other routes posted from Apple's origin.
 - The `WS /api/sync` upgrade refuses a foreign `Origin` with a raw `403` before authentication
   (`src/syncHandler.ts`).
 - The check trusts `Host`, so a proxy in front of the API must pass `Host` through.
