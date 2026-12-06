@@ -55,7 +55,11 @@ struct AppScene: View {
                 .modifier(NotificationUpkeep(notifications: composition.notifications))
         } signedOut: {
             AuthScreenFactory.login(makeModel: { composition.models.makeLogin() })
-                .task { await composition.notifications?.signedOut() }
+                .task {
+                    // The tabs made ahead hold the data of the session that ended; the next sign-in makes its own.
+                    composition.preparedTabs.discard()
+                    await composition.notifications?.signedOut()
+                }
         }
         .passwordResetLinks(models: composition.models, navigation: composition.navigation)
         .wakeGuard(makeModel: { composition.models.makeWakeGuard() }, navigation: composition.navigation)
@@ -125,7 +129,8 @@ private extension AppScene {
         .onReceive(composition.navigation.tabRequests) { tab in selectedTab.wrappedValue = tab }
         // Once the first tab is on screen, the other tabs read their content ahead of being opened.
         .task {
-            try? await Task.sleep(for: .milliseconds(300))
+            // Cancelled when the tabs go away, as on signing out: nothing is made ahead for a session that ended.
+            guard (try? await Task.sleep(for: .milliseconds(300))) != nil else { return }
             composition.preparedTabs.prepare(today: AppScene.deviceToday())
         }
         // Signed in: a tapped notification opens.

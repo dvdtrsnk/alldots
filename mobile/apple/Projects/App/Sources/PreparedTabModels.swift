@@ -28,6 +28,12 @@ final class PreparedTabModels {
         if journal == nil { journal = (today, models.makeJournal(initialDay: today)) }
     }
 
+    /// Drops what was made ahead: it read the data of a session that has ended, which the next person must not see.
+    func discard() {
+        calendar = nil
+        journal = nil
+    }
+
     /// The calendar's model for `day`: the one made ahead when it was made for that day, otherwise a new one.
     func calendarModel(initialDay day: String) -> any CalendarScreenModel {
         defer { calendar = nil }

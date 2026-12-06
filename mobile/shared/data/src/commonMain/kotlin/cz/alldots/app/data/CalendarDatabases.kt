@@ -1,6 +1,7 @@
 package cz.alldots.app.data
 
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.StoredSession
 import cz.alldots.app.domain.RepositoryResult
 import io.ktor.http.HttpMethod
 
@@ -13,15 +14,16 @@ internal object CalendarDatabaseKeys {
 }
 
 /**
- * Finds a database of the tenant by its canonical key through `GET /api/schema`, once, and keeps the answer; the
- * ids belong to the tenant and do not change while the app runs. A tenant that lacks the database is
- * [FailureKind.NOT_FOUND].
+ * Finds a database of the tenant by its canonical key through `GET /api/schema`, once per session, and keeps the
+ * answer: the ids belong to the tenant of the session they were read in, and another person, or another server, reads
+ * them again. A tenant that lacks the database is [FailureKind.NOT_FOUND].
  */
 internal class CalendarDatabases(private val api: AuthenticatedApi) {
-    private var byKey: Map<String, String>? = null
+    private var byKey: Pair<StoredSession, Map<String, String>>? = null
 
     suspend fun id(key: String): RepositoryResult<String> {
-        val known = when (val loaded = byKey?.let { RepositoryResult.Content(it) } ?: loadSchema()) {
+        val kept = byKey?.takeIf { it.first == api.session() }?.second
+        val known = when (val loaded = kept?.let { RepositoryResult.Content(it) } ?: loadSchema()) {
             is RepositoryResult.Failure -> return loaded
             is RepositoryResult.Content -> loaded.value
         }
@@ -30,6 +32,7 @@ internal class CalendarDatabases(private val api: AuthenticatedApi) {
     }
 
     private suspend fun loadSchema(): RepositoryResult<Map<String, String>> {
+        val session = api.session()
         val response = api.send(HttpMethod.Get, "/api/schema")
         return when (val schema = response.decode<CalendarSchemaResponse>()) {
             is RepositoryResult.Failure -> schema
@@ -37,7 +40,7 @@ internal class CalendarDatabases(private val api: AuthenticatedApi) {
                 val ids = schema.value.databases
                     .mapNotNull { database -> database.key?.let { it to database.databaseId } }
                     .toMap()
-                byKey = ids
+                if (session != null) byKey = session to ids
                 RepositoryResult.Content(ids)
             }
         }

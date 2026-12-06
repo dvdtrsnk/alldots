@@ -175,6 +175,8 @@ class HttpCollectionWritesTest {
         assertEquals(HttpMethod.Put, request.method)
         assertEquals("/api/items/$PROJECT_ITEM/page.md", request.url.encodedPath)
         assertEquals("\"old\"", request.headers[HttpHeaders.IfMatch])
+        // The server refuses a page body that is not declared Markdown.
+        assertEquals("text/markdown; charset=utf-8", request.body.contentType.toString())
         assertEquals("# Nové", f.recorder.bodies.single().decodeToString())
         assertEquals("new", page.etag)
         assertEquals("# Nové", page.markdown)
