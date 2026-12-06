@@ -622,6 +622,7 @@
         "invitees.noAddress",
         "invitees.sendLink",
         "invitees.mailbox",
+        "invitees.noMailbox",
         "invitees.empty",
         "invitees.hint",
         "invitees.message",
@@ -804,7 +805,6 @@
         "repeat.rule.weeks %lld",
         "repeat.rule.workday.first",
         "repeat.rule.workday.last",
-        "repeat.rule.yearWeekday %@ %@",
         "repeat.rule.years %lld",
         "repeat.yearly",
         "repeat.editor.dates.add",
@@ -812,7 +812,30 @@
         "details.skipOccurrence.refused",
         "details.delete.repeating",
         "details.delete.thisEvent",
-        "details.delete.futureEvents"
+        "details.delete.futureEvents",
+        "details.missed",
+        "details.missed.repeatHint",
+        "details.done.repeatHint",
+        "details.skipped.repeatHint",
+        "details.repeatEnd",
+        "details.repeatEnd.never",
+        "details.scope.cancel",
+        "details.scope.futureEvents",
+        "details.scope.message",
+        "details.scope.thisEvent",
+        "details.scope.title",
+        "repeat.rule.yearWeekday.1 %@",
+        "repeat.rule.yearWeekday.2 %@",
+        "repeat.rule.yearWeekday.3 %@",
+        "repeat.rule.yearWeekday.4 %@",
+        "repeat.rule.yearWeekday.5 %@",
+        "repeat.rule.yearWeekday.6 %@",
+        "repeat.rule.yearWeekday.7 %@",
+        "repeat.rule.yearWeekday.8 %@",
+        "repeat.rule.yearWeekday.9 %@",
+        "repeat.rule.yearWeekday.10 %@",
+        "repeat.rule.yearWeekday.11 %@",
+        "repeat.rule.yearWeekday.12 %@"
       ]
     },
     {
@@ -2104,7 +2127,10 @@
         "calendar.view",
         "calendar.view.singleDay",
         "calendar.view.list",
-        "calendar.search"
+        "calendar.search",
+        "newItem.repeatEnd",
+        "newItem.repeatEnd.never",
+        "newItem.repeatEnd.onDate"
       ]
     }
   ]

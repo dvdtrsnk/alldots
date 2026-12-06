@@ -115,6 +115,14 @@ function recurrenceKey(properties: Record<string, unknown>): string | null {
   return rule.success ? rule.data.kind : null;
 }
 
+/** A task names its status once it is no longer open, else a done or missed occurrence reads as an open one. */
+const CLOSED_TASK_STATUSES: ReadonlySet<string> = new Set(["done", "wontDo", "missed"]);
+
+function taskStatusParts(properties: Record<string, unknown>): SearchSubtitlePart[] {
+  const status = text(properties, "status");
+  return status !== null && CLOSED_TASK_STATUSES.has(status) ? [{ kind: "status", value: status }] : [];
+}
+
 /** One number per line, no reformatting. */
 function firstPhone(properties: Record<string, unknown>): string | null {
   const value = properties.phones;
@@ -205,6 +213,7 @@ export async function buildSubtitleParts(
           ...timeParts(properties),
           ...(recurrence === null ? [] : [{ kind: "recurrence" as const, value: recurrence }]),
           ...linkedOf(source, "project"),
+          ...taskStatusParts(properties),
         );
         break;
       }

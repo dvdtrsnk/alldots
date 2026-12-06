@@ -1,13 +1,18 @@
 import CoreKit
+import DesignSystem
 import SwiftUI
 
 // MARK: - Style
 extension CalendarItem {
 
-    /// The colour of the item's calendar.
+    /// The colour of the item's calendar, or the app's accent for an item without one, such as the new event a long
+    /// press holds. The accent is the fixed colour, not `Color.accentColor`: that one follows the view's tint, which
+    /// the system dims to near black while a sheet is presented over the day.
     var tint: Color {
-        Color(hex: color) ?? .accentColor
+        Color(hex: color) ?? Self.fallbackTint
     }
+
+    static let fallbackTint = Theme.Colors.appAccent
 
     /// Whether the item is a task, which has a checkbox instead of a time block's bar.
     var isTask: Bool { kind == .task }

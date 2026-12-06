@@ -49,7 +49,9 @@ struct CalendarTimedItemView: View {
                 if let place = item.place, Layout.showsDetails(height) {
                     Text(place).font(.caption2).foregroundStyle(secondaryStyle).lineLimit(1)
                 }
-                if let carried = item.carriedDescription, Layout.showsDetails(height) {
+                if let missed = item.missedDescription, Layout.showsDetails(height) {
+                    Text(missed).font(.caption2).foregroundStyle(warningStyle)
+                } else if let carried = item.carriedDescription, Layout.showsDetails(height) {
                     Text(carried).font(.caption2).foregroundStyle(secondaryStyle)
                 }
                 ForEach(item.tasks.prefix(shownTasks)) { task in
@@ -187,6 +189,11 @@ private extension CalendarTimedItemView {
 
     var secondaryStyle: AnyShapeStyle {
         selected ? AnyShapeStyle(Color.white.opacity(0.85)) : AnyShapeStyle(.secondary)
+    }
+
+    /// A missed task's note is orange, as its outline, until the block is held and filled with its colour.
+    var warningStyle: AnyShapeStyle {
+        selected ? secondaryStyle : AnyShapeStyle(Color.orange)
     }
 
     @ViewBuilder var outline: some View {

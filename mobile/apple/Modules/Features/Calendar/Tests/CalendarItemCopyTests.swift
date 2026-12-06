@@ -32,6 +32,17 @@ final class CalendarItemCopyTests: XCTestCase {
         XCTAssertNil(Color(hex: "orange"))
     }
 
+    /// The new event a long press holds has no calendar colour; its fill must not follow the view's tint, which the
+    /// system dims to near black while the new-event sheet slides up over it.
+    func testAnItemWithoutACalendarColourIsTheFixedAccentNotTheTint() {
+        let newEvent = CalendarItem(
+            id: "new", kind: .event, title: "New Event", color: "", date: "2026-10-16", allDay: false,
+            startMinutes: 600, endMinutes: 660, hasEnd: true, editable: false
+        )
+        XCTAssertEqual(newEvent.tint, CalendarItem.fallbackTint)
+        XCTAssertNotEqual(newEvent.tint, Color.accentColor)
+    }
+
     func testOnlyAnEditableTaskCanBeTicked() {
         XCTAssertTrue(item().canToggle)
         XCTAssertFalse(item(editable: false).canToggle)
@@ -71,6 +82,25 @@ final class CalendarItemCopyTests: XCTestCase {
             item(kind: .trace, trace: .missed).traceDescription
         )
         XCTAssertNil(item().traceDescription)
+    }
+
+    func testAMissedTaskSaysItWasNotDoneRatherThanWhereItCameFrom() {
+        let missed = CalendarItem(
+            id: "t1", kind: .task, title: "Stretch", color: "#FF9500", date: "2026-12-04", allDay: true,
+            missed: true, carriedFrom: "2026-12-04"
+        )
+        let carried = CalendarItem(
+            id: "t2", kind: .task, title: "Invoice", color: "#FF9500", date: "2026-12-06", allDay: true,
+            carriedFrom: "2026-12-04"
+        )
+        // The same words as a task not done in its event.
+        XCTAssertEqual(
+            missed.missedDescription,
+            CalendarEventTask(id: "t", title: "T", state: .missed, note: nil).stateNote
+        )
+        XCTAssertNil(missed.carriedDescription)
+        XCTAssertNil(carried.missedDescription)
+        XCTAssertNotNil(carried.carriedDescription)
     }
 
     func testATaskInAnEventDescribesItsState() {

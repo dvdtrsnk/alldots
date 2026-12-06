@@ -359,7 +359,8 @@ empties the write registries.
 
 - Pages are reached only through catalog operations (`page.*` in `operationNames.ts`, all on
   `core.item.read`/`core.item.write`); there is no page CRUD route. Deleting a page is `item.delete`.
-- `page.get` never creates a document; `page.ensure` is idempotent.
+- `page.get` never creates a document; `page.ensure` is idempotent. A page whose only block is an empty,
+  unindented `text` block (what `deleteBlocks` leaves in an emptied page) reads as an empty body too.
 - A page's version is `docEtag` (`data/docs/pageMarkdown.ts`): base64url SHA-256 of the encoded Yjs
   snapshot. `GET /api/items/:id/page.md` sends it as a strong `ETag`; `PUT` of the same URL requires
   `If-Match` (428 without, 409 when stale).

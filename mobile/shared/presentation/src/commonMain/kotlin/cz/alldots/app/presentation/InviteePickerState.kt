@@ -46,7 +46,8 @@ data class InviteMailbox(val id: String, val name: String, val address: String)
  * The invitee picker. [rows] answer [query]; [picked] are kept across searches until confirmed. [mailboxes] are listed
  * when an event that invites by mail has several to send from, and [mailboxId] is the chosen one (the only one when
  * there is one). [saving] while the people to save are created; [notice] a failed save or mailbox read. [canConfirm]
- * once something is picked, a needed mailbox is chosen and nothing is being saved.
+ * once something is picked, a needed mailbox is chosen and nothing is being saved. [noMailbox] says that an event that
+ * invites by mail cannot be confirmed because the person has no mailbox with an address to send from.
  */
 data class InviteePickerState(
     val query: String = "",
@@ -59,6 +60,7 @@ data class InviteePickerState(
     val saving: Boolean = false,
     val notice: FailureKind? = null,
     val canConfirm: Boolean = false,
+    val noMailbox: Boolean = false,
 )
 
 sealed interface InviteePickerAction {

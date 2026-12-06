@@ -69,7 +69,8 @@ final class SharedInviteePickerMappingTests: XCTestCase {
             mailboxId: "m1",
             saving: true,
             notice: .rejected,
-            canConfirm: true
+            canConfirm: true,
+            noMailbox: true
         ))
         XCTAssertEqual(state.query, "eva")
         XCTAssertEqual(
@@ -86,6 +87,7 @@ final class SharedInviteePickerMappingTests: XCTestCase {
         XCTAssertTrue(state.saving)
         XCTAssertEqual(state.notice, .rejected)
         XCTAssertTrue(state.canConfirm)
+        XCTAssertTrue(state.noMailbox)
     }
 
     // MARK: - Actions and effects
@@ -158,7 +160,8 @@ private extension SharedInviteePickerMappingTests {
         mailboxId: String? = nil,
         saving: Bool = false,
         notice: SharedSDK.FailureKind? = nil,
-        canConfirm: Bool = false
+        canConfirm: Bool = false,
+        noMailbox: Bool = false
     ) -> SharedSDK.InviteePickerState {
         SharedSDK.InviteePickerState(
             query: "eva",
@@ -170,7 +173,8 @@ private extension SharedInviteePickerMappingTests {
             mailboxId: mailboxId,
             saving: saving,
             notice: notice,
-            canConfirm: canConfirm
+            canConfirm: canConfirm,
+            noMailbox: noMailbox
         )
     }
 }

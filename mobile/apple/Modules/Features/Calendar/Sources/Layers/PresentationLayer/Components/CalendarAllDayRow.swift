@@ -49,7 +49,7 @@ private extension CalendarAllDayRow {
 
     /// Whether a chip says where its item came from, which needs the width of the whole area.
     func hasNote(_ item: CalendarItem) -> Bool {
-        item.trace != nil || item.hostEventTitle != nil || item.carriedFrom != nil
+        item.trace != nil || item.hostEventTitle != nil || item.carriedFrom != nil || item.missed
     }
 
     var columns: [GridItem] {
@@ -77,10 +77,10 @@ private extension CalendarAllDayRow {
         .animation(.snappy(duration: 0.28), value: items.map(\.identity))
     }
 
-    /// The note of a task that was in an event and was not done is orange, as a warning; other notes, a trace's among
-    /// them, are quiet.
+    /// The note of a missed task, and of a task that was in an event and was not done, is orange, as a warning; other
+    /// notes, a trace's among them, are quiet.
     func noteStyle(_ item: CalendarItem) -> AnyShapeStyle {
-        let warns = item.traceDescription == nil && item.hostedDescription != nil
+        let warns = item.traceDescription == nil && (item.missed || item.hostedDescription != nil)
         return warns ? AnyShapeStyle(Color.orange) : AnyShapeStyle(.secondary)
     }
 
@@ -114,7 +114,8 @@ private extension CalendarAllDayRow {
             if item.isTask {
                 Text("calendar.item.task", bundle: .module).font(.caption2).foregroundStyle(.secondary)
             }
-            if let note = item.traceDescription ?? item.hostedDescription ?? item.carriedDescription {
+            if let note = item.traceDescription ?? item.missedDescription ?? item.hostedDescription
+                ?? item.carriedDescription {
                 Spacer(minLength: 4)
                 Text(note)
                     .font(.caption2)

@@ -32,6 +32,8 @@ struct NewItemForm: Equatable {
     /// Minutes of travel before an event, `nil` for none.
     var travelMinutes: Int?
     var repeatRule: NewItemRepeat = .never
+    /// The last day a repeating event occurs on, `nil` for one that repeats without an end.
+    var repeatEnd: String?
     var flagged = false
 
     // MARK: - Init
@@ -79,7 +81,8 @@ struct NewItemForm: Equatable {
             alertMinutes: isEvent ? alertMinutes : nil,
             travelMinutes: isEvent ? travelMinutes : nil,
             repeatRule: repeatRule,
-            flagged: !isEvent && flagged
+            flagged: !isEvent && flagged,
+            repeatEnd: isEvent && repeatRule != .never ? repeatEnd ?? "" : ""
         )
     }
 
@@ -97,6 +100,8 @@ struct NewItemForm: Equatable {
         let first = Self.date(ofDay: newDay, calendar: calendar)
         let last = calendar.date(byAdding: .day, value: max(length, 0), to: first)
         endDay = last.map { Self.day(of: $0, calendar: calendar) } ?? newDay
+        // A series cannot end before its first day.
+        if let end = repeatEnd, end < newDay { repeatEnd = newDay }
     }
 
     /// A repeat an event cannot keep, every year, becomes no repeat when a task becomes an event.

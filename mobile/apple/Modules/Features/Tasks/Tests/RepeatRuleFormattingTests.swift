@@ -12,9 +12,11 @@ final class RepeatRuleFormattingTests: XCTestCase {
 
     // MARK: - Labels
     func testTheIntervalStepperNamesOnlyHowOften() {
-        XCTAssertEqual(RepeatRuleFormatting.base(RepeatRule(frequency: .weekly)), "Weekly")
-        XCTAssertEqual(RepeatRuleFormatting.base(RepeatRule(frequency: .weekly, interval: 2)), "Every 2 weeks")
-        XCTAssertEqual(RepeatRuleFormatting.base(RepeatRule(frequency: .yearly, month: 1, day: 1)), "Yearly")
+        XCTAssertEqual(RepeatRuleFormatting.interval(RepeatRule(frequency: .daily)), "Every day")
+        XCTAssertEqual(RepeatRuleFormatting.interval(RepeatRule(frequency: .weekly)), "Every week")
+        XCTAssertEqual(RepeatRuleFormatting.interval(RepeatRule(frequency: .monthly)), "Every month")
+        XCTAssertEqual(RepeatRuleFormatting.interval(RepeatRule(frequency: .yearly, month: 1, day: 1)), "Every year")
+        XCTAssertEqual(RepeatRuleFormatting.interval(RepeatRule(frequency: .weekly, interval: 2)), "Every 2 weeks")
     }
 
     func testARuleWithoutItsDaysYetHasNoEmptyBrackets() {
@@ -37,8 +39,20 @@ final class RepeatRuleFormattingTests: XCTestCase {
     func testAYearlyWeekdayReadsWithItsMonth() {
         let thanksgiving = RepeatRule(frequency: .yearly, ordinal: 4, weekday: 4, month: 11)
         XCTAssertEqual(title(thanksgiving), "Yearly (fourth Thursday of November)")
-        // Czech names the month in the genitive inside the phrase: `4. čtvrtek listopadu`.
-        XCTAssertEqual(RepeatRuleFormatting.monthNameInPhrase(11, calendar: calendar, locale: czech), "listopadu")
+        let june = RepeatRule(frequency: .yearly, ordinal: -1, weekday: 1, month: 6)
+        XCTAssertEqual(title(june), "Yearly (last Monday of June)")
+    }
+
+    func testCzechPutsTheMonthOfAYearlyWeekdayAfterVInTheLocative() throws {
+        let path = try XCTUnwrap(Bundle.module.path(forResource: "cs", ofType: "lproj"))
+        let czechBundle = try XCTUnwrap(Bundle(path: path))
+        let phrases = (1...12).map {
+            czechBundle.localizedString(forKey: "repeat.rule.yearWeekday.\($0) %@", value: nil, table: nil)
+        }
+        XCTAssertEqual(phrases, [
+            "%@ v lednu", "%@ v únoru", "%@ v březnu", "%@ v dubnu", "%@ v květnu", "%@ v červnu",
+            "%@ v červenci", "%@ v srpnu", "%@ v září", "%@ v říjnu", "%@ v listopadu", "%@ v prosinci"
+        ])
     }
 
     func testATaskRowKeepsTheCapitalsOfNamesInItsRepeat() {

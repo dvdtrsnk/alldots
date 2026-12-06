@@ -39,6 +39,10 @@ internal fun TaskRepeat.presetName(): String? = PRESETS.entries.firstOrNull { it
 /** An item of the generic API as the task or event it is; a target the reader may not see is left out. */
 internal fun ItemDto.toWorkItem(kind: ItemKind): WorkItem {
     val people = relations["people"].visible().map { it.toEntity() }
+    val recurrence = properties[WorkKeys.RECURRENCE] as? JsonObject
+    val seriesEnd = properties.text(WorkKeys.RECURRENCE_END)
+    // An event carries its fixed rule itself; a task's recurrence names its preset and mode around its rule.
+    val rule = if (kind == ItemKind.EVENT) recurrence?.toEventRepeatRule(seriesEnd) else recurrence?.toRepeatRule()
     return WorkItem(
         kind = kind,
         id = id,
@@ -54,8 +58,8 @@ internal fun ItemDto.toWorkItem(kind: ItemKind): WorkItem {
         status = STATUSES[properties.text(WorkKeys.STATUS)] ?: TaskStatus.NOT_DONE,
         effectiveDate = properties.text(WorkKeys.EFFECTIVE_DATE),
         flagged = properties.flag(WorkKeys.FLAGGED),
-        repeat = properties.repeat(),
-        repeatRule = (properties[WorkKeys.RECURRENCE] as? JsonObject)?.toRepeatRule(),
+        repeat = if (kind == ItemKind.EVENT && rule == null) TaskRepeat.NONE else properties.repeat(),
+        repeatRule = rule,
         place = properties.text(WorkKeys.PLACE).orEmpty(),
         project = relations[WorkKeys.PROJECT].visible().firstOrNull()?.toProject(),
         people = people,
@@ -67,6 +71,7 @@ internal fun ItemDto.toWorkItem(kind: ItemKind): WorkItem {
         peopleLink = links["people"]?.toValueLink(),
         trail = if (kind == ItemKind.TASK) properties.trail() else null,
         series = properties.seriesPlace(),
+        seriesEnd = seriesEnd.takeIf { kind == ItemKind.EVENT && rule != null },
     )
 }
 

@@ -37,12 +37,21 @@ internal fun TasksState.shaped(loaded: List<WorkItem>, catalog: TasksCatalog, to
     return copy(
         groups = groups,
         openCount = matching.count { !it.isClosed },
-        projectOptions = catalog.projects.map { project ->
+        projectOptions = (catalog.projects + chosenOutsideCatalog(catalog, loaded)).map { project ->
             TaskFilterOption(project.id, project.title, project.color, count(filter.copy(projectId = project.id)))
         },
         projectAllCount = count(filter.copy(projectId = null)),
         matchesNothing = filter.isActive && matching.isEmpty(),
     )
+}
+
+/**
+ * The chosen project when the catalog does not offer it (it is done or archived, or the catalog was read before it
+ * existed), as a loaded task names it, so the filter still shows its name.
+ */
+private fun TasksState.chosenOutsideCatalog(catalog: TasksCatalog, loaded: List<WorkItem>): List<ProjectRef> {
+    val chosen = projectId?.takeIf { id -> catalog.projects.none { it.id == id } } ?: return emptyList()
+    return listOfNotNull(loaded.firstNotNullOfOrNull { task -> task.project?.takeIf { it.id == chosen } })
 }
 
 /** Done or skipped: a task that is no longer open. */

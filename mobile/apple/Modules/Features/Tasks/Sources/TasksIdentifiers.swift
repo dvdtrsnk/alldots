@@ -19,12 +19,14 @@ enum TasksIdentifiers {
     static let detailsScreen = "taskDetails.screen"
     static let detailsTitle = "taskDetails.title"
     static let detailsDone = "taskDetails.done"
+    static let detailsMissed = "taskDetails.missed"
     static let detailsClose = "taskDetails.close"
     static let detailsDelete = "taskDetails.delete"
     static let detailsDate = "taskDetails.date"
     static let detailsProject = "taskDetails.project"
     static let detailsPeople = "taskDetails.people"
     static let detailsRepeat = "taskDetails.repeat"
+    static let detailsRepeatEnd = "taskDetails.repeatEnd"
     static let detailsSkipOccurrence = "taskDetails.skipOccurrence"
 
     static let repeatCustom = "taskDetails.repeat.custom"
@@ -69,6 +71,7 @@ enum TasksIdentifiers {
     static let inviteesCancel = "invitees.cancel"
     static let inviteesConfirm = "invitees.confirm"
     static let inviteesMailboxes = "invitees.mailboxes"
+    static let inviteesNoMailbox = "invitees.noMailbox"
     /// Followed by the row's position in the results, from 0.
     static let inviteesRowPrefix = "invitees.row."
     /// Followed by the picked address.

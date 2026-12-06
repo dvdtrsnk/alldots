@@ -243,7 +243,8 @@ private extension TasksScreen {
             chips.append(
                 Chip(
                     id: "project",
-                    title: chipTitle("tasks.chip.project", option?.title ?? projectId),
+                    title: option.map { chipTitle("tasks.chip.project", $0.title) }
+                        ?? String(localized: "tasks.filter.project", bundle: .module),
                     color: option?.color
                 ) {
                     viewModel.send(.setProject(nil))

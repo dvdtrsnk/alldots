@@ -431,6 +431,37 @@ describe("calendar timeline: recurring task occurrences (issue gh-1886)", () => 
     expect(moved).toMatchObject({ id: storedId, timeFrom: "08:00", overridden: true, readOnly: false });
   });
 
+  it("says a missed occurrence that keeps a first planned day was carried from nowhere", async () => {
+    const w = world(await seededTenant());
+    const { seriesId } = await stretchFixture(w);
+    const missedId = await w.occurrenceItemId(seriesId, "2026-10-15");
+    if (missedId === null) throw new Error("No missed occurrence");
+    // An occurrence moved onto a past day keeps that day as `since`; the nightly close then marks it missed.
+    await w.storeRaw(missedId, { since: "2026-10-15" });
+
+    const found = await w.occurrences("2026-10-15", "2026-10-16");
+
+    expect(found.map((entry) => [entry.date, entry.status, entry.carriedFrom])).toEqual([
+      ["2026-10-15", "missed", null],
+      ["2026-10-16", "notDone", null],
+    ]);
+  });
+
+  it("says an open occurrence was carried only from a day before the one it is shown on", async () => {
+    const w = world(await seededTenant());
+    const { seriesId } = await stretchFixture(w);
+    const openId = await w.occurrenceItemId(seriesId, "2026-10-16");
+    if (openId === null) throw new Error("No open occurrence");
+
+    await w.storeRaw(openId, { since: "2026-10-16" });
+    const sameDay = await w.occurrences("2026-10-16", "2026-10-16");
+    await w.storeRaw(openId, { since: "2026-10-14" });
+    const earlier = await w.occurrences("2026-10-16", "2026-10-16");
+
+    expect(sameDay.map((entry) => entry.carriedFrom)).toEqual([null]);
+    expect(earlier.map((entry) => entry.carriedFrom)).toEqual(["2026-10-14"]);
+  });
+
   it("shows a past virtual occurrence as missed on its own day and carries it nowhere", async () => {
     const w = world(await seededTenant());
     await w.startDaily("Stretch 10 min");

@@ -71,6 +71,7 @@ extension SharedNoteEditorScreenModel {
         case .tapBelow: SharedSDK.NoteEditorActionTapBelow.shared
         case .setTitle(let title): SharedSDK.NoteEditorActionSetTitle(title: title)
         case .flush: SharedSDK.NoteEditorActionFlush.shared
+        case .showText(let markdown): SharedSDK.NoteEditorActionShowText(markdown: markdown)
         }
     }
 

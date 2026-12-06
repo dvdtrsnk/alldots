@@ -50,7 +50,7 @@ struct RepeatRuleEditorPage: View {
                 if draft.frequency != .dates {
                     Stepper(value: $draft.interval, in: 1...maxInterval) {
                         let every = RepeatRule(frequency: draft.frequency, interval: draft.interval)
-                        Text(RepeatRuleFormatting.base(every))
+                        Text(RepeatRuleFormatting.interval(every))
                     }
                     .accessibilityIdentifier(TasksIdentifiers.repeatInterval)
                 }
@@ -309,9 +309,8 @@ private extension RepeatRuleEditorPage {
     // MARK: - Bindings
     var frequency: Binding<RepeatRule.Frequency> {
         Binding(get: { draft.frequency }, set: { value in
-            draft.frequency = value
+            draft = RepeatRuleDraft.switched(draft, to: value, date: state.date)
             draft.interval = min(draft.interval, maxInterval)
-            if value == .yearly, draft.month == nil { draft.ordinal = nil }
         })
     }
 

@@ -8,8 +8,9 @@ public enum NoteEditorFactory {
 
     /// `trail` names the pages above a subpage, outermost first; `focusTitle` puts the cursor into the title of a
     /// page just made from an empty block. `onTextChanged` receives the Markdown of a note kept as text
-    /// (`NoteEditorSource.text`) after each change. `focus` tells the screen around the note when a block is edited and
-    /// lets it end the editing.
+    /// (`NoteEditorSource.text`) after each change, and `text` is the Markdown its owner holds now: a change of it made
+    /// elsewhere is shown in place unless a change of the note has not reached the owner yet. `focus` tells the screen
+    /// around the note when a block is edited and lets it end the editing.
     public static func editor(
         variant: NoteEditorVariant,
         trail: [String] = [],
@@ -17,7 +18,8 @@ public enum NoteEditorFactory {
         focus: NoteEditorFocus? = nil,
         makeModel: @escaping @MainActor () -> any NoteEditorScreenModel,
         router: any NoteEditorRouting,
-        onTextChanged: @escaping @MainActor (String) -> Void = { _ in }
+        onTextChanged: @escaping @MainActor (String) -> Void = { _ in },
+        text: String? = nil
     ) -> some View {
         NoteEditorScreen(
             viewModel: NoteEditorViewModel(
@@ -28,7 +30,8 @@ public enum NoteEditorFactory {
                 router: router,
                 onTextChanged: onTextChanged
             ),
-            focus: focus
+            focus: focus,
+            text: text
         )
     }
 }

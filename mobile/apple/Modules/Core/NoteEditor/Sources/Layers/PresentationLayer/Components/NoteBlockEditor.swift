@@ -3,8 +3,8 @@ import SwiftUI
 
 /// The block being edited, in the system rich text editor, so its formatting stays visible while typing. Its text
 /// carries `NoteText.sentinel` in front, whose deletion is Backspace at the start. Each change is read as the editing
-/// action it is (`NoteTextChange`) and sent; the text is laid out again from the block whenever the shared layer
-/// changed it differently.
+/// action it is (`NoteTextChange`) and sent, typed text once typing pauses (`NoteTypingBatch`); the text is laid out
+/// again from the block whenever the shared layer changed it differently.
 struct NoteBlockEditor: View {
 
     // MARK: - Dependencies
@@ -31,6 +31,7 @@ struct NoteBlockEditor: View {
     @State private var sent: [[NoteEditorRun]] = []
     /// Set while the line break Shift-Return put in waits to be read as typing.
     @State private var softBreak = false
+    @State private var batch = NoteTypingBatch()
     @FocusState private var isFocused: Bool
 
     // MARK: - Body
@@ -55,8 +56,8 @@ struct NoteBlockEditor: View {
                     blockId: block.id,
                     length: shown.map(\.text).joined().utf16.count,
                     cursor: cursor,
-                    onTyping: onTyping,
-                    onKey: onKey,
+                    onTyping: type,
+                    onKey: key,
                     onSoftBreak: breakLine
                 )
             )
@@ -70,6 +71,7 @@ struct NoteBlockEditor: View {
                 pendingRead?.cancel()
                 pendingRead = nil
                 readUnread()
+                batch.flush()
             }
     }
 }
@@ -135,7 +137,7 @@ private extension NoteBlockEditor {
         guard let runs = NoteText.editedRuns(new) else {
             // Only the sentinel gone is Backspace at the start; a selection deleted with it is typing.
             if old.characters.count - new.characters.count == 1 {
-                onTyping(.backspaceAtStart(blockId: block.id))
+                type(.backspaceAtStart(blockId: block.id))
                 layOut(shown, keepingCursor: false)
             } else {
                 shown = NoteText.runs(new)
@@ -151,13 +153,13 @@ private extension NoteBlockEditor {
         switch change {
         case .typed:
             shown = runs
-            send(runs)
+            batch.add(runs) { send($0) }
         case .enter(let offset):
             layOut(shown, keepingCursor: false)
-            onTyping(.enter(blockId: block.id, offset: offset))
+            type(.enter(blockId: block.id, offset: offset))
         case .linked(let start, let end, let address):
             layOut(shown, keepingCursor: false)
-            onTyping(.setLink(blockId: block.id, start: start, end: end, address: address))
+            type(.setLink(blockId: block.id, start: start, end: end, address: address))
         case .inserted(let offset, let removed, let inserted):
             insert(inserted, at: offset, removing: removed)
         }
@@ -174,18 +176,35 @@ private extension NoteBlockEditor {
             send(shown)
         }
         layOut(shown, keepingCursor: false)
-        onTyping(.paste(blockId: block.id, offset: offset, text: inserted))
+        type(.paste(blockId: block.id, offset: offset, text: inserted))
     }
 
     func send(_ runs: [NoteEditorRun]) {
+        batch.flush()
         sent.append(runs)
         onTyping(.setRuns(blockId: block.id, runs: runs))
+    }
+
+    /// Sends an editing action after the typed text that waits, so the shared layer applies it to that text.
+    func type(_ typing: NoteEditorTyping) {
+        batch.flush()
+        onTyping(typing)
+    }
+
+    func key(_ key: NoteEditorKey) {
+        batch.flush()
+        onKey(key)
     }
 
     /// Shows the block's runs from the shared layer, unless they are only what was typed earlier coming back.
     func follow(_ runs: [NoteEditorRun]) {
         if let echoed = sent.firstIndex(of: runs) {
             sent.removeFirst(echoed + 1)
+            return
+        }
+        // Typed text the shared layer has not seen yet would be lost: it goes now, and what it makes comes back.
+        if batch.isWaiting {
+            batch.flush()
             return
         }
         sent = []

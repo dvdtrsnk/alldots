@@ -19,6 +19,10 @@ enum class ChoicesPhase { IDLE, LOADING, READY, ERROR }
  * from start and end. Fields the other kind does not have stay at their empty value. [notice] is a failed write; the
  * sheet shows what the server holds again.
  *
+ * [repeatRule] of an event is the rule of its series and [seriesEnd] the series' last day. A change of the title,
+ * the place or the time of an occurrence of a repeating event waits for the answer to [askingScope]: whether it is
+ * for this occurrence alone or for the later ones too.
+ *
  * [attendance] is who an event's meeting invites and how each answered, `null` for a task, for an event without
  * attendees that the person cannot invite to, and until it is read. [sentAnswer] is the person's answer to it that was sent and that no read has
  * returned yet; the attendance shows it until a read returns it or the sheet is left.
@@ -31,6 +35,11 @@ data class ItemDetailsState(
     val done: Boolean = false,
     /** The person decided not to do the task: a cross where a done task has a check. */
     val skipped: Boolean = false,
+    /**
+     * An occurrence of a repeating task that was not done on its day, which the nightly job closed: it is history, and
+     * its series goes on from the open occurrence.
+     */
+    val missed: Boolean = false,
     /** What happened to the task, oldest first; empty for a task that never moved. */
     val history: List<ItemHistoryEntry> = emptyList(),
     val description: String = "",
@@ -43,8 +52,12 @@ data class ItemDetailsState(
     val allDay: Boolean = false,
     val lengthMinutes: Int? = null,
     val repeat: TaskRepeat = TaskRepeat.NONE,
-    /** The rule of a repeating task, for its label and the custom editor; `null` when it does not repeat. */
+    /**
+     * The rule of a repeating task, for its label and the custom editor, or of an event's series; `null` when it does
+     * not repeat.
+     */
     val repeatRule: RepeatRule? = null,
+    val seriesEnd: String? = null,
     /** An open occurrence of a repeating task, which can move to its next day. */
     val canSkipOccurrence: Boolean = false,
     val project: ProjectRef? = null,
@@ -61,5 +74,6 @@ data class ItemDetailsState(
     val attendance: ItemAttendance? = null,
     /** An occurrence of a repeating event: deleting it asks whether the later occurrences go too. */
     val repeating: Boolean = false,
+    val askingScope: Boolean = false,
     val sentAnswer: AttendanceReply? = null,
 )

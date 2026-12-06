@@ -115,7 +115,7 @@ struct CalendarRowDragPreview: View {
 // MARK: - Subviews
 private extension CalendarRowDragPreview {
 
-    var tint: Color { host?.tint ?? .accentColor }
+    var tint: Color { host?.tint ?? CalendarItem.fallbackTint }
 
     /// The task as the block it would become, the time it would start at in the gutter beside it.
     func block(start: Int) -> some View {

@@ -248,6 +248,8 @@ public struct NewItemDraft: Equatable, Sendable {
     public let travelMinutes: Int?
     public let repeatRule: NewItemRepeat
     public let flagged: Bool
+    /// The last day a repeating event occurs on, `YYYY-MM-DD`; empty for a series without an end.
+    public let repeatEnd: String
 
     public init(
         kind: NewItemKind,
@@ -265,7 +267,8 @@ public struct NewItemDraft: Equatable, Sendable {
         alertMinutes: Int? = nil,
         travelMinutes: Int? = nil,
         repeatRule: NewItemRepeat = .never,
-        flagged: Bool = false
+        flagged: Bool = false,
+        repeatEnd: String = ""
     ) {
         self.kind = kind
         self.title = title
@@ -283,6 +286,7 @@ public struct NewItemDraft: Equatable, Sendable {
         self.travelMinutes = travelMinutes
         self.repeatRule = repeatRule
         self.flagged = flagged
+        self.repeatEnd = repeatEnd
     }
 }
 

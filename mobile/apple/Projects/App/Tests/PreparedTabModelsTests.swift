@@ -43,6 +43,18 @@ final class PreparedTabModelsTests: XCTestCase {
         XCTAssertEqual(models.calendarDays, ["2026-11-24", "2026-11-25", "2026-11-24"])
     }
 
+    func testSigningOutDropsWhatWasPreparedSoTheNextSessionMakesItsOwn() {
+        let models = SignedInModels()
+        let prepared = PreparedTabModels(models: models)
+        prepared.prepare(today: "2026-11-24")
+        prepared.discard()
+        prepared.prepare(today: "2026-11-24")
+        XCTAssertEqual(models.calendarDays, ["2026-11-24", "2026-11-24"], "The calendar is made again")
+        XCTAssertEqual(models.journalDays, ["2026-11-24", "2026-11-24"], "The diary is made again")
+        _ = prepared.calendarModel(initialDay: "2026-11-24")
+        XCTAssertEqual(models.calendarDays.count, 2, "The tab gets the model of the new session")
+    }
+
     func testATabOpenedBeforeAnythingWasPreparedMakesItsOwnModel() {
         let models = SignedInModels()
         let prepared = PreparedTabModels(models: models)

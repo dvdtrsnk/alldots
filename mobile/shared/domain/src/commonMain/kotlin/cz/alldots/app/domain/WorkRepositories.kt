@@ -33,6 +33,13 @@ interface ItemRepository {
      * are gone. A repository that cannot end a series refuses.
      */
     suspend fun deleteFollowing(item: WorkItem): RepositoryResult<Unit> = RepositoryResult.Failure(FailureKind.REJECTED)
+
+    /**
+     * Writes [change] to [item], an occurrence of a repeating event, and to every later occurrence of its series, and
+     * answers the occurrence as the server now holds it. A repository that cannot split a series refuses.
+     */
+    suspend fun updateFollowing(item: WorkItem, change: ItemChange): RepositoryResult<WorkItem> =
+        RepositoryResult.Failure(FailureKind.REJECTED)
 }
 
 /** The projects and people a task or an event can be filtered or tied by. */

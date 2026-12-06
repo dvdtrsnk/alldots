@@ -308,7 +308,10 @@ private fun NewCalendarItem.toProperties(): JsonObject = buildJsonObject {
         url?.let { put("url", JsonPrimitive(it)) }
         alertMinutes?.let { put("alertMinutes", JsonPrimitive(it)) }
         travelMinutes?.let { put("travelMinutes", JsonPrimitive(it)) }
-        eventRecurrence(repeat, schedule.date)?.let { put("recurrence", it) }
+        eventRecurrence(repeat, schedule.date)?.let { rule ->
+            put("recurrence", rule)
+            repeatEnd?.let { put("recurrenceEnd", JsonPrimitive(it.toString())) }
+        }
     } else if (flagged) {
         put("flagged", JsonPrimitive(true))
     }

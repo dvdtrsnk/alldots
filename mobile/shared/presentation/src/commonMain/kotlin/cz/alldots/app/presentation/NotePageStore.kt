@@ -84,9 +84,19 @@ internal class NotePageStore(
      * The blocks the answer holds unchanged keep their ids, so the caret stays: the server tells of every write of the
      * page, this device's own included, and a reread follows each. An answer of the version the device holds already
      * changes nothing.
+     *
+     * A note kept as text is not read: [text] is what its owner holds now, shown in place the same way, unless it is
+     * the Markdown handed to the owner last (most often the owner's echo of it) or a change has not been handed to
+     * the owner yet.
      */
-    fun reread() {
-        if (host.state.phase != NoteEditorPhase.CONTENT || host.state.saving || source is NoteEditorSource.Text) return
+    fun reread(text: String? = null) {
+        if (host.state.phase != NoteEditorPhase.CONTENT) return
+        if (source is NoteEditorSource.Text) {
+            val unsent = NoteDocument.markdown(blocks, origin) != saved
+            val owners = text?.takeIf { it != saved && !unsent }
+            if (owners != null) apply(NoteSnapshot(null, null, owners, "", null), inPlace = true)
+        }
+        if (host.state.saving || source is NoteEditorSource.Text) return
         loadJob?.cancel()
         val seen = generation
         loadJob = host.scope.launch {

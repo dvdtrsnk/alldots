@@ -282,6 +282,7 @@ class InviteePickerViewModelTest : MainDispatcherTest() {
             vm.state.value.mailboxes,
         )
         assertNull(vm.state.value.mailboxId)
+        assertFalse(vm.state.value.noMailbox)
 
         vm.onAction(InviteePickerAction.Search("eva"))
         advanceUntilIdle()
@@ -323,11 +324,17 @@ class InviteePickerViewModelTest : MainDispatcherTest() {
     }
 
     @Test fun `an invitation by mail cannot be confirmed without a mailbox to send it from`() = runTest(dispatcher) {
-        val withoutSender = listOf<Pair<String, MailCall<Unit, List<MailAccount>>>>(
-            "the mailboxes cannot be read" to MailCall(mailFailure(FailureKind.UNAVAILABLE)),
-            "no mailbox has an address" to MailCall(mailContent(listOf(mailAccount("m1").copy(primaryAddress = null)))),
+        // The last value: whether the picker says there is no mailbox; a failed read shows a notice instead.
+        val withoutSender = listOf<Triple<String, MailCall<Unit, List<MailAccount>>, Boolean>>(
+            Triple("the mailboxes cannot be read", MailCall(mailFailure(FailureKind.UNAVAILABLE)), false),
+            Triple(
+                "no mailbox has an address",
+                MailCall(mailContent(listOf(mailAccount("m1").copy(primaryAddress = null)))),
+                true,
+            ),
+            Triple("there is no mailbox", MailCall(mailContent(emptyList())), true),
         )
-        for ((case, list) in withoutSender) {
+        for ((case, list, saysNoMailbox) in withoutSender) {
             serving(EVA)
             val vm = picker(invitesByMail = true, mailboxes = ScriptedMailboxRepository(list = list))
             val received = mutableListOf<InviteePickerEffect>()
@@ -338,6 +345,7 @@ class InviteePickerViewModelTest : MainDispatcherTest() {
             vm.onAction(InviteePickerAction.Toggle("eva@work.test"))
             assertNull(vm.state.value.mailboxId, case)
             assertFalse(vm.state.value.canConfirm, case)
+            assertEquals(saysNoMailbox, vm.state.value.noMailbox, case)
             vm.onAction(InviteePickerAction.Confirm)
             advanceUntilIdle()
             assertTrue(received.isEmpty(), case)

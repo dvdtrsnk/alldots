@@ -2,6 +2,7 @@ package cz.alldots.app.presentation
 
 import androidx.lifecycle.ViewModelStore
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.ProjectRef
 import cz.alldots.app.core.TaskRepeat
 import cz.alldots.app.core.TaskSectionKind
 import cz.alldots.app.core.TaskStatus
@@ -477,6 +478,37 @@ class TasksViewModelTest : MainDispatcherTest() {
         runCurrent()
 
         assertEquals(2, vm.rows(TaskSectionKind.TODAY).size)
+        vm.close()
+    }
+
+    @Test fun `a project created or renamed elsewhere is named in the filter`() = runTest(dispatcher) {
+        val created = ProjectRef("p-new", "Garden", "#34C759")
+        fake.projectAnswer = RepositoryResult.Content(listOf(WORK_PROJECT))
+        content(aTask("a", project = WORK_PROJECT))
+        val vm = tasks(TasksStart(projectId = "p-new"))
+        runCurrent()
+        assertTrue(vm.state.value.projectOptions.none { it.id == "p-new" })
+
+        fake.projectAnswer = RepositoryResult.Content(listOf(WORK_PROJECT.copy(title = "Alldots"), created))
+        fake.elsewhere.emit(Unit)
+        runCurrent()
+
+        assertEquals(listOf("Alldots", "Garden"), vm.state.value.projectOptions.map { it.title })
+        vm.close()
+    }
+
+    @Test fun `a chosen project the catalog does not offer is named by its tasks`() = runTest(dispatcher) {
+        val archived = ProjectRef("p-old", "Old house", "#8E8E93")
+        content(aTask("a", project = archived), aTask("b", project = WORK_PROJECT))
+        val vm = tasks(TasksStart(projectId = "p-old"))
+        runCurrent()
+
+        assertEquals(
+            TaskFilterOption("p-old", "Old house", "#8E8E93", 1),
+            vm.state.value.projectOptions.single { it.id == "p-old" },
+        )
+        vm.onAction(TasksAction.SetProject("p-work"))
+        assertTrue(vm.state.value.projectOptions.none { it.id == "p-old" })
         vm.close()
     }
 

@@ -205,6 +205,31 @@ class ItemDetailsViewModelTest : MainDispatcherTest() {
         }
     }
 
+    @Test fun `a missed occurrence is shown as missed and ticking it marks it done`() = runTest(dispatcher) {
+        val missed = invoice.copy(status = TaskStatus.MISSED, series = SeriesPlace("s1", WORK_TODAY))
+        for (status in TaskStatus.entries) {
+            task(missed.copy(status = status))
+            val vm = sheet()
+            runCurrent()
+            assertEquals(status == TaskStatus.MISSED, vm.state.value.missed, "$status")
+            vm.close()
+        }
+
+        fake.updates.clear()
+        task(missed)
+        val vm = sheet()
+        runCurrent()
+        fake.onUpdate = { item, _ -> RepositoryResult.Content(item.copy(status = TaskStatus.DONE, version = "v2")) }
+
+        vm.onAction(ItemDetailsAction.ToggleDone)
+        runCurrent()
+
+        assertEquals(ItemChange.Done(true), fake.updates.single().second)
+        assertTrue(vm.state.value.done)
+        assertFalse(vm.state.value.missed)
+        vm.close()
+    }
+
     @Test fun `text and flag edits are written as they are`() = runTest(dispatcher) {
         task(meeting)
         val vm = sheet(ItemKind.EVENT, "e1")

@@ -513,6 +513,22 @@
         }
       }
     },
+    "details.done.repeatHint" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toto opakování je splněné. Úkol pokračuje dalším opakováním, kde lze opakování změnit."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This repeat is done. The task goes on with its next repeat, where the repeat can be changed."
+          }
+        }
+      }
+    },
     "details.end" : {
       "localizations" : {
         "cs" : {
@@ -749,6 +765,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Mark as not done"
+          }
+        }
+      }
+    },
+    "details.missed" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nesplněno v daný den"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not done on its day"
+          }
+        }
+      }
+    },
+    "details.missed.repeatHint" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toto opakování nebylo v daný den splněno. Úkol pokračuje dalším opakováním, kde lze opakování změnit."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This repeat was not done on its day. The task goes on with its next repeat, where the repeat can be changed."
           }
         }
       }
@@ -1025,6 +1073,125 @@
         }
       }
     },
+    "details.repeatEnd" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ukončit opakování"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "End Repeat"
+          }
+        }
+      }
+    },
+    "details.repeatEnd.never" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nikdy"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Never"
+          }
+        }
+      }
+    },
+    "details.scope.cancel" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zrušit"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cancel"
+          }
+        }
+      }
+    },
+    "details.scope.futureEvents" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uložit pro budoucí události"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Save for Future Events"
+          }
+        }
+      }
+    },
+    "details.scope.message" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chcete změnu uložit jen pro tuto událost, nebo i pro všechny budoucí?"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Do you want to save this change for this event only, or for all future events too?"
+          }
+        }
+      }
+    },
+    "details.scope.thisEvent" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uložit jen pro tuto událost"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Save for This Event Only"
+          }
+        }
+      }
+    },
+    "details.scope.title" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tato událost se opakuje."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This is a repeating event."
+          }
+        }
+      }
+    },
     "details.skipOccurrence" : {
       "localizations" : {
         "cs" : {
@@ -1053,6 +1220,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "There is nothing to skip to: this is the last date of the repeat, or the next date is already stored."
+          }
+        }
+      }
+    },
+    "details.skipped.repeatHint" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toto opakování bylo přeskočeno. Úkol pokračuje dalším opakováním, kde lze opakování změnit."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This repeat was skipped. The task goes on with its next repeat, where the repeat can be changed."
           }
         }
       }
@@ -1533,6 +1716,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "No e-mail address"
+          }
+        }
+      }
+    },
+    "invitees.noMailbox" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pozvánky se posílají e-mailem. Abyste mohli pozvat lidi, přidejte v Internetových účtech schránku s adresou."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Invitations are sent by e-mail. To invite people, add a mailbox with an address in Internet accounts."
           }
         }
       }
@@ -2949,18 +3148,194 @@
         }
       }
     },
-    "repeat.rule.yearWeekday %@ %@" : {
+    "repeat.rule.yearWeekday.1 %@" : {
       "localizations" : {
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@ %2$@"
+            "value" : "%@ v lednu"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@ of %2$@"
+            "value" : "%@ of January"
+          }
+        }
+      }
+    },
+    "repeat.rule.yearWeekday.10 %@" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ v říjnu"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ of October"
+          }
+        }
+      }
+    },
+    "repeat.rule.yearWeekday.11 %@" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ v listopadu"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ of November"
+          }
+        }
+      }
+    },
+    "repeat.rule.yearWeekday.12 %@" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ v prosinci"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ of December"
+          }
+        }
+      }
+    },
+    "repeat.rule.yearWeekday.2 %@" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ v únoru"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ of February"
+          }
+        }
+      }
+    },
+    "repeat.rule.yearWeekday.3 %@" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ v březnu"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ of March"
+          }
+        }
+      }
+    },
+    "repeat.rule.yearWeekday.4 %@" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ v dubnu"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ of April"
+          }
+        }
+      }
+    },
+    "repeat.rule.yearWeekday.5 %@" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ v květnu"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ of May"
+          }
+        }
+      }
+    },
+    "repeat.rule.yearWeekday.6 %@" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ v červnu"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ of June"
+          }
+        }
+      }
+    },
+    "repeat.rule.yearWeekday.7 %@" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ v červenci"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ of July"
+          }
+        }
+      }
+    },
+    "repeat.rule.yearWeekday.8 %@" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ v srpnu"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ of August"
+          }
+        }
+      }
+    },
+    "repeat.rule.yearWeekday.9 %@" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ v září"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ of September"
           }
         }
       }
