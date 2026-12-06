@@ -3,6 +3,7 @@ package cz.alldots.app.presentation
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.CalendarEntryKind
 import cz.alldots.app.domain.RepositoryResult
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
@@ -202,6 +203,25 @@ class CalendarGesturesTest : MainDispatcherTest() {
         assertNull(vm.state.value.drag)
         assertFalse(vm.state.value.busy)
         assertTrue(vm.state.value.problem)
+        assertEquals(FailureKind.REJECTED, vm.state.value.problemFailure)
+        vm.close()
+    }
+
+    @Test fun `a refused drop puts the item back at the place it was dragged from`() = runTest(dispatcher) {
+        serve(MEETING)
+        val vm = loaded()
+        val before = vm.item("meeting").let { it.startMinutes to it.endMinutes }
+        val gate = CompletableDeferred<Unit>()
+        repository.writeGate = gate
+        repository.writeResult = RepositoryResult.Failure(FailureKind.REJECTED)
+        act(vm, CalendarAction.Gesture.DragMove("meeting", "2026-10-16", 15 * 60, false, null))
+        vm.onAction(CalendarAction.Gesture.EndDrag(true))
+        runCurrent()
+        assertEquals(15 * 60, vm.item("meeting").startMinutes, "The item is drawn at the drop while the write runs")
+
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(before, vm.item("meeting").let { it.startMinutes to it.endMinutes })
         assertEquals(FailureKind.REJECTED, vm.state.value.problemFailure)
         vm.close()
     }
