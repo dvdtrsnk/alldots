@@ -112,7 +112,8 @@ extension ItemDetailsScreen {
 
     /// How the event's series repeats, and the day it ends, which can be set or removed here; a series cannot end
     /// before the event shown.
-    @ViewBuilder private func seriesRows(_ rule: RepeatRule) -> some View {
+    @ViewBuilder
+    private func seriesRows(_ rule: RepeatRule) -> some View {
         LabeledContent {
             Text(RepeatRuleFormatting.title(rule)).multilineTextAlignment(.trailing)
         } label: {

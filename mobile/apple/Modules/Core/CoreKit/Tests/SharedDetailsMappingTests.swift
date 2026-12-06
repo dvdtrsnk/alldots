@@ -266,6 +266,16 @@ final class SharedDetailsMappingTests: XCTestCase {
         XCTAssertTrue(Details.action(.deleteFollowing) is SharedSDK.ItemDetailsActionDeleteFollowing)
     }
 
+    @MainActor
+    func testDetailsMapsTheDeletedEffect() {
+        XCTAssertEqual(Details.effect(SharedSDK.ItemDetailsEffectDeleted.shared), .deleted)
+    }
+}
+
+// MARK: - Series
+extension SharedDetailsMappingTests {
+
+    @MainActor
     func testDetailsMapTheSeriesEndAndTheScopeQuestion() throws {
         let asked = Details.state(detailsState(.content, kind: .event, seriesEnd: "2026-12-16", askingScope: true))
         XCTAssertEqual(asked.seriesEnd, "2026-12-16")
@@ -284,11 +294,6 @@ final class SharedDetailsMappingTests: XCTestCase {
         let this = try XCTUnwrap(Details.action(.applyScope(.thisEvent)) as? SharedSDK.ItemDetailsActionApplyScope)
         XCTAssertEqual(this.scope, .thisEvent)
         XCTAssertTrue(Details.action(.cancelScope) is SharedSDK.ItemDetailsActionCancelScope)
-    }
-
-    @MainActor
-    func testDetailsMapsTheDeletedEffect() {
-        XCTAssertEqual(Details.effect(SharedSDK.ItemDetailsEffectDeleted.shared), .deleted)
     }
 }
 
