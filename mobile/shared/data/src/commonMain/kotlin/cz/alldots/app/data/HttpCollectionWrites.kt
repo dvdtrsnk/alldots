@@ -11,6 +11,7 @@ import cz.alldots.app.domain.PageContent
 import cz.alldots.app.domain.PropertyKind
 import cz.alldots.app.domain.PropertyOption
 import cz.alldots.app.domain.RepositoryResult
+import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.encodeURLPathPart
@@ -21,6 +22,9 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
+
+/** The media type `PUT /api/items/:id/page.md` accepts; the server refuses any other. */
+private val MARKDOWN = ContentType.parse("text/markdown; charset=utf-8")
 
 /** The writes of the generic item API over the signed-in person's [api]; [reads] holds the schema they decode by. */
 class HttpCollectionWrites(private val api: AuthenticatedApi, private val reads: CollectionReads) : CollectionWrites {
@@ -118,6 +122,7 @@ class HttpCollectionWrites(private val api: AuthenticatedApi, private val reads:
             "${itemPath(itemId)}/page.md",
             body = markdown,
             extraHeaders = listOf(HttpHeaders.IfMatch to "\"$etag\""),
+            bodyContentType = MARKDOWN,
         )
         return when (response) {
             is ApiResponse.Failure -> RepositoryResult.Failure(response.kind)
