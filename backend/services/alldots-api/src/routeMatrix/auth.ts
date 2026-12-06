@@ -116,6 +116,22 @@ export const AUTH_ROUTES: RouteMatrixEntry[] = [
     tenancy: "account",
   },
   {
+    name: "sign-in methods",
+    method: "GET",
+    path: "/api/auth/methods",
+    surface: "api",
+    public: false,
+    tenancy: "account",
+  },
+  {
+    name: "unlink external identity",
+    method: "POST",
+    path: `/api/auth/external/identities/${EXAMPLE_ID}/unlink`,
+    surface: "api",
+    public: false,
+    tenancy: "account",
+  },
+  {
     name: "start external sign-in",
     method: "POST",
     path: "/api/auth/external/start",

@@ -18,7 +18,9 @@ import {
   requestPasswordReset,
   resetPassword,
   changePassword,
+  getSignInMethods,
   setPassword,
+  unlinkExternalIdentity,
   startExternalSignIn,
   completeExternalSignIn,
   exchangeExternalSignInHandoff,
@@ -236,6 +238,7 @@ const MAX_BODY_BYTES = 64 * 1024;
 const REVOKE_SESSION_PATH = /^\/api\/auth\/sessions\/([^/]+)\/revoke$/;
 /** Keeps the calling session. */
 const REVOKE_OTHER_SESSIONS_PATH = "/api/auth/sessions/revoke-others";
+const UNLINK_EXTERNAL_IDENTITY_PATH = /^\/api\/auth\/external\/identities\/([^/]+)\/unlink$/;
 
 export interface AuthRequestListenerOptions {
   passwordResetMailer: PasswordResetMailer;
@@ -591,6 +594,22 @@ export function createAuthRequestListener(pool: Pool, options: AuthRequestListen
           // The same key `login` uses, so both count toward one (email, IP) streak.
           ip: clientIpFromRequest(req, { trustProxy: options.trustProxy ?? false }),
         });
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
+      if (req.method === "GET" && url.pathname === "/api/auth/methods") {
+        const identity = await authenticateRequest(pool, req);
+        sendJson(res, 200, await getSignInMethods(pool, identity.user.id));
+        return;
+      }
+
+      const unlinkMatch = url.pathname.match(UNLINK_EXTERNAL_IDENTITY_PATH);
+      if (req.method === "POST" && unlinkMatch) {
+        const identity = await authenticateRequest(pool, req);
+        // Group 1 of UNLINK_EXTERNAL_IDENTITY_PATH is not optional.
+        const identityId = assertUuid(unlinkMatch[1]!, "id");
+        await unlinkExternalIdentity(pool, { userId: identity.user.id, sessionId: identity.session.id, identityId });
         sendJson(res, 200, { ok: true });
         return;
       }

@@ -1,6 +1,8 @@
 import type { PoolClient } from "pg";
+import { assertKnownValue } from "../dbRowValidation.js";
 import { ChokePointError } from "../errors.js";
-import type { ExternalSignInProvider } from "./externalSignInStatesStore.js";
+import { deleteExternalSignInHandoffsOfIdentity } from "./externalSignInHandoffsStore.js";
+import { EXTERNAL_SIGN_IN_PROVIDERS, type ExternalSignInProvider } from "./externalSignInStatesStore.js";
 
 export class ExternalIdentityInUseError extends ChokePointError {
   constructor() {
@@ -72,5 +74,54 @@ export async function markExternalIdentityUsed(client: PoolClient, identity: Ext
     "UPDATE user_external_identities SET last_used_at = now() WHERE id = $1 AND user_id = $2",
     [identity.id, identity.userId],
   );
+  return rowCount === 1;
+}
+
+/** An identity as its user sees it among their sign-in methods. */
+export interface LinkedExternalIdentity {
+  id: string;
+  provider: ExternalSignInProvider;
+  emailAtProvider: string | null;
+  createdAt: string;
+  lastUsedAt: string | null;
+}
+
+/** The user's identities, oldest first. */
+export async function listExternalIdentitiesForUser(
+  client: PoolClient,
+  userId: string,
+): Promise<LinkedExternalIdentity[]> {
+  const { rows } = await client.query<{
+    id: string;
+    provider: string;
+    email_at_provider: string | null;
+    created_at: Date;
+    last_used_at: Date | null;
+  }>(
+    `SELECT id, provider, email_at_provider, created_at, last_used_at
+       FROM user_external_identities
+      WHERE user_id = $1
+      ORDER BY created_at, id`,
+    [userId],
+  );
+  return rows.map((row) => ({
+    id: row.id,
+    provider: assertKnownValue(EXTERNAL_SIGN_IN_PROVIDERS, row.provider, "user_external_identities.provider"),
+    emailAtProvider: row.email_at_provider,
+    createdAt: row.created_at.toISOString(),
+    lastUsedAt: row.last_used_at ? row.last_used_at.toISOString() : null,
+  }));
+}
+
+/**
+ * Deletes the identity if it is still the user's, after its handoffs, which reference it without a cascade; `false`
+ * when it is not. The caller holds the user row `FOR UPDATE` (see `deleteExternalSignInHandoffsOfIdentity`).
+ */
+export async function deleteExternalIdentity(client: PoolClient, identity: ExternalIdentityRow): Promise<boolean> {
+  await deleteExternalSignInHandoffsOfIdentity(client, identity.id);
+  const { rowCount } = await client.query("DELETE FROM user_external_identities WHERE id = $1 AND user_id = $2", [
+    identity.id,
+    identity.userId,
+  ]);
   return rowCount === 1;
 }

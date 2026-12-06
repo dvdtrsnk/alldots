@@ -18,7 +18,11 @@ import {
   markExternalIdentityUsed,
 } from "./externalIdentitiesStore.js";
 import type { ExternalIdentityProviderRegistry } from "./externalIdentityProviders.js";
-import { consumeExternalSignInHandoff, createExternalSignInHandoff } from "./externalSignInHandoffsStore.js";
+import {
+  consumeExternalSignInHandoff,
+  createExternalSignInHandoff,
+  findExternalSignInHandoffUser,
+} from "./externalSignInHandoffsStore.js";
 import {
   consumeExternalSignInState,
   createExternalSignInState,
@@ -491,17 +495,22 @@ function handoffRefused(reason: string): null {
 }
 
 /**
- * Redeems an app's handoff code for a session of its platform, in one transaction: the guarded consume (code, platform,
- * challenge of the verifier, unused, unexpired), `issueSession` (the issuance `login` uses: tenant re-read under lock,
- * installation replacement), and the identity's `last_used_at`. The handoff's foreign key keeps its identity while the
- * code exists, and the consume holds the handoff's row lock until commit, so the identity is still there. Every
- * refusal throws the same `UnauthorizedError`.
+ * Redeems an app's handoff code for a session of its platform, in one transaction: the code's user row and tenant row
+ * locked first (`lockUserTenantBinding`, the order unlinking an identity uses before it deletes the identity's
+ * handoffs), the guarded consume (code, platform, challenge of the verifier, unused, unexpired), `issueSession` (the
+ * issuance `login` uses: tenant re-read under lock, installation replacement), and the identity's `last_used_at`. The
+ * handoff's foreign key keeps its identity while the code exists, and the consume holds the handoff's row lock until
+ * commit, so the identity is still there. Every refusal throws the same `UnauthorizedError`.
  */
 export async function exchangeExternalSignInHandoff(
   pool: Pool,
   input: ExchangeExternalSignInHandoffInput,
 ): Promise<ExchangedExternalSignInHandoff> {
   const exchanged = await withTransaction(pool, async (client) => {
+    const userId = await findExternalSignInHandoffUser(client, input.handoff);
+    if (userId === null) return handoffRefused("handoff_unusable");
+    // Before the handoff row: an unlink holding the user row deletes the handoff, and the consume then finds nothing.
+    await lockUserTenantBinding(client, userId);
     const identity = await consumeExternalSignInHandoff(client, {
       code: input.handoff,
       verifier: input.handoffVerifier,

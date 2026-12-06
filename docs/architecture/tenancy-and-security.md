@@ -358,10 +358,12 @@ tenant by earliest, first or `LIMIT 1`.
   identity `FOR KEY SHARE` after the user and tenant locks, so an identity unlinked in between is
   refused. `POST /api/auth/external/handoff` (public, throttled as `externalSignInHandoff` before the
   body is read) redeems `{ handoff, handoffVerifier, platform }` in one transaction:
-  1. one guarded `UPDATE` matches the code hash, the platform and the S256 of the verifier on an
+  1. the code's user row and tenant row are locked (`lockUserTenantBinding`) before the handoff row,
+     the order an unlink uses (see [Sign-in methods](#sign-in-methods));
+  2. one guarded `UPDATE` matches the code hash, the platform and the S256 of the verifier on an
      unused, unexpired row;
-  2. `issueSession` creates the session for that platform with the device fields `login` accepts;
-  3. the identity's `last_used_at` is written. The handoff's foreign key keeps the identity while the
+  3. `issueSession` creates the session for that platform with the device fields `login` accepts;
+  4. the identity's `last_used_at` is written. The handoff's foreign key keeps the identity while the
      code exists.
 
   It answers `{ token, user }` like the native password login. Every refusal (unknown, used, expired,
@@ -369,6 +371,23 @@ tenant by earliest, first or `LIMIT 1`.
 
 - `externalSignInStatesSweep` deletes states and handoffs expired for over an hour; the tenant purge
   deletes a user's handoffs, identities and states with the user.
+
+### Sign-in methods
+
+- `GET /api/auth/methods` answers the calling user's `{ password, identities }`: whether the account
+  has a password, and its own identities (`id`, `provider`, `emailAtProvider`, `createdAt`,
+  `lastUsedAt`), oldest first.
+- `POST /api/auth/external/identities/:id/unlink` (`unlinkExternalIdentity`,
+  `auth/signInMethodsActions.ts`) runs in one transaction: the user row `FOR UPDATE`, the tenant
+  binding (`lockUserTenantBinding`), the calling session's [re-authentication](#re-authentication)
+  (else 403 `reauthentication_required`), the identity among the user's own (else 404 `not_found`,
+  the same for another account's identity), then the last-method rule, then the identity's
+  handoffs and the identity are deleted.
+- Last-method rule: an account without a password keeps its last identity (409
+  `last_sign_in_method`). It is decided under the user row lock, which a link, a first password and
+  every other unlink also take, so two concurrent unlinks of an account's two identities leave one.
+- An exchange of a handoff locks the user row before the handoff row, so it never holds a handoff
+  an unlink waits to delete while it waits for that unlink's user row.
 
 ### Re-authentication
 
@@ -385,7 +404,7 @@ tenant by earliest, first or `LIMIT 1`.
 - The mark confirms a write for 300 seconds (`REAUTHENTICATION_WINDOW_SECONDS`). Only
   `isRecentlyReauthenticated` (`auth/sessionsStore.ts`) decides it, in the transaction of the write
   that requires it, reading the session row under a lock. `POST /api/account/delete` without
-  `password` and `POST /api/auth/password-set` require it of the calling session (else 403
+  `password`, `POST /api/auth/password-set` and an unlink require it of the calling session (else 403
   `reauthentication_required`); a deletion with a password runs the password check as before.
 - Lock order: the user row, the tenant row, then the session row. The mark takes them through
   `lockUserTenantBinding` and its `UPDATE`; `isRecentlyReauthenticated` through

@@ -31,4 +31,5 @@ export {
 // Explicit so `lockPasswordHash` stays out of the frozen public surface.
 export { changePassword, type ChangePasswordInput } from "./passwordChangeActions.js";
 export { PasswordAlreadySetError, setPassword, type SetPasswordInput } from "./passwordSetActions.js";
+export * from "./signInMethodsActions.js";
 export * from "./externalSignInActions.js";

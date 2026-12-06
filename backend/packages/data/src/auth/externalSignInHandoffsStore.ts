@@ -40,6 +40,27 @@ export async function createExternalSignInHandoff(
 }
 
 /**
+ * The user a handoff code was stored for, used or not, read without a lock so that the exchange can lock that user's
+ * row before the handoff's; `null` for an unknown code.
+ */
+export async function findExternalSignInHandoffUser(client: Queryable, code: string): Promise<string | null> {
+  const { rows } = await client.query<{ user_id: string }>(
+    "SELECT user_id FROM external_sign_in_handoffs WHERE code_hash = $1",
+    [hashToken(code)],
+  );
+  return rows[0]?.user_id ?? null;
+}
+
+/**
+ * Deletes every handoff of the identity, used or not, and returns how many. The caller holds the identity's user row
+ * `FOR UPDATE`; an exchange locks that row before its handoff, so none is being redeemed.
+ */
+export async function deleteExternalSignInHandoffsOfIdentity(client: PoolClient, identityId: string): Promise<number> {
+  const { rowCount } = await client.query("DELETE FROM external_sign_in_handoffs WHERE identity_id = $1", [identityId]);
+  return rowCount ?? 0;
+}
+
+/**
  * Marks the handoff used in one guarded statement (code hash, platform, challenge of the verifier, unused, unexpired),
  * so a code redeems at most once. `null` does not say which condition failed.
  */

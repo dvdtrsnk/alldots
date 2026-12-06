@@ -428,9 +428,15 @@ function startExternalLink(session: Member): Promise<Answer> {
  * Links a Google identity to `tenant`'s member through the web flow, then signs in on iOS with it and returns the
  * handoff code the callback sends to the app, unredeemed.
  */
-async function externalHandoffFor(tenant: TenantFixture, verifier: string): Promise<string> {
+/**
+ * The subject of the member's Google identity, linked through the web link flow by the first case that needs one: an
+ * account links at most one identity per provider, and the cases share the fixture.
+ */
+async function linkExternalIdentity(tenant: TenantFixture): Promise<string> {
   const provider = identityProvider;
   if (!provider) throw new Error("the test identity provider is not running");
+  const [existing] = await externalIdentitiesOf(tenant.member.userId);
+  if (existing) return existing.subject;
   const subject = `isolation-${randomUUID()}`;
   const linkStart = await startExternalLink(tenant.webSession);
   provider.setNextIdToken({ sub: subject });
@@ -440,6 +446,22 @@ async function externalHandoffFor(tenant: TenantFixture, verifier: string): Prom
     headers: { Cookie: `${EXTERNAL_SIGN_IN_COOKIE_NAME}=${bindingOf(linkStart)}` },
   });
   expect(linked.headers.location).toBe("https://app.example.test/?page=external-sign-in&result=linked");
+  return subject;
+}
+
+/** The member's linked identities, a global identity table read as the superuser. */
+async function externalIdentitiesOf(userId: string): Promise<{ id: string; subject: string }[]> {
+  const { rows } = await adminPool.query<{ id: string; subject: string }>(
+    "SELECT id, subject FROM user_external_identities WHERE user_id = $1 ORDER BY created_at, id",
+    [userId],
+  );
+  return rows;
+}
+
+async function externalHandoffFor(tenant: TenantFixture, verifier: string): Promise<string> {
+  const provider = identityProvider;
+  if (!provider) throw new Error("the test identity provider is not running");
+  const subject = await linkExternalIdentity(tenant);
   const signInStart = await send(
     null,
     POST("/api/auth/external/start", {
@@ -2459,6 +2481,37 @@ const ROUTE_CASES: Record<string, RouteCase> = {
       userId: a.member.userId,
       consumedAt: null,
     });
+  },
+  // B lists its own sign-in methods: none of A's identities appear.
+  "sign-in methods": async () => {
+    await linkExternalIdentity(a);
+    await linkExternalIdentity(b);
+    const identitiesOfA = await externalIdentitiesOf(a.member.userId);
+    const identitiesOfB = await externalIdentitiesOf(b.member.userId);
+    await leavesAUnchanged(async () => {
+      const answer = await send(b.member, GET("/api/auth/methods"));
+      expect(answer.status, answer.text).toBe(200);
+      expectNoneOf(answer.text, [...a.ids, ...identitiesOfA.map((identity) => identity.id)], "sign-in methods");
+      const listed = z.object({ identities: z.array(z.object({ id: z.string() })) }).parse(JSON.parse(answer.text));
+      expect(listed.identities.map((identity) => identity.id)).toEqual(identitiesOfB.map((identity) => identity.id));
+    });
+  },
+  // B, re-authenticated, presenting A's identity id answers exactly like a random id, and A keeps its identity.
+  "unlink external identity": async () => {
+    await linkExternalIdentity(a);
+    const identitiesOfA = await externalIdentitiesOf(a.member.userId);
+    // The write the external sign-in callback makes for a re-authentication of B's session.
+    await runAsSystem("test-fixture-reauthenticate", () =>
+      withTransaction(adminPool, (client) =>
+        markSessionReauthenticated(client, { userId: b.member.userId, sessionId: b.member.sessionId }),
+      ),
+    );
+    await leavesAUnchanged(async () => {
+      await expectForeign404(b.member, [identitiesOfA[0]!.id], ([id]) =>
+        POST(entryPath("unlink external identity", id!), {}),
+      );
+    });
+    expect(await externalIdentitiesOf(a.member.userId)).toEqual(identitiesOfA);
   },
   "set first password": async () => {
     // A third tenant's account without a password, re-authenticated: its own write must reach nobody else.

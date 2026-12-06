@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { createServer, type RequestListener, type Server } from "node:http";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Pool } from "pg";
@@ -10,12 +10,17 @@ import {
   acceptInvitation,
   createExternalIdentityProviderRegistry,
   createInvite,
+  createSession,
   createUser,
   deviceFromUserAgent,
+  generateOpaqueToken,
   hashPassword,
+  NotFoundError,
   revokeInvite,
   revokeUserSession,
   suspendAccount,
+  UnauthorizedError,
+  unlinkExternalIdentity,
   withTransaction,
   type ExternalIdentityProviderRegistry,
   type PasswordResetMailer,
@@ -1678,6 +1683,325 @@ describe("external sign-in: re-authenticating with a linked identity", () => {
       expect(answer.headers.get("location")).toBe("alldots://sign-in?result=reauthenticated");
       expect(answer.headers.getSetCookie()).toEqual([]);
       expect(await markedSessions()).toEqual([iosSessionId]);
+    });
+  });
+});
+
+const methodsBody = z.object({
+  password: z.boolean(),
+  identities: z.array(
+    z.strictObject({
+      id: z.string(),
+      provider: z.string(),
+      emailAtProvider: z.string().nullable(),
+      createdAt: z.string(),
+      lastUsedAt: z.string().nullable(),
+    }),
+  ),
+});
+
+describe("external sign-in: sign-in methods and unlinking an identity", () => {
+  let server: Listening;
+  const api = createApi(() => server.base);
+
+  /** Both providers point at the test provider, so an account can link two identities. */
+  function bothProvidersRegistry(): ExternalIdentityProviderRegistry {
+    const client = { clientId: CLIENT_ID, clientSecret: CLIENT_SECRET };
+    return createExternalIdentityProviderRegistry({
+      clients: { google: client, microsoft: client },
+      issuers: { google: op.issuer, microsoft: op.issuer },
+      execute: op.execute,
+    });
+  }
+
+  beforeEach(async () => {
+    await resetDatabase(pool);
+    server = await listen(listenerWith(pool, { externalIdentityProviders: bothProvidersRegistry() }));
+  });
+
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    await server.close();
+  });
+
+  const now = () => Math.floor(Date.now() / 1000);
+
+  async function linkIdentity(cookie: string, provider: "google" | "microsoft", subject: string): Promise<string> {
+    const res = await api.start({ Cookie: cookie }, { ...LINK_BODY, provider });
+    expect(res.status).toBe(200);
+    op.setNextIdToken({ sub: subject, email: `${subject}@provider.example` });
+    const redirected = await op.authorize(startBody.parse(await res.json()).authorizeUrl);
+    expect((await api.callback(redirected.search, cookieValue(res, EXTERNAL_SIGN_IN_COOKIE_NAME))).result).toBe(
+      "linked",
+    );
+    const { rows } = await pool.query<{ id: string }>("SELECT id FROM user_external_identities WHERE subject = $1", [
+      subject,
+    ]);
+    if (!rows[0]) throw new Error(`no identity ${subject}`);
+    return rows[0].id;
+  }
+
+  /** An account with a password, signed in on the web, with a Google identity. */
+  async function passwordAccount(email: string, subject: string) {
+    const user = await makeUser(email);
+    const session = await api.webSession(email);
+    return { user, ...session, identityId: await linkIdentity(session.cookie, "google", subject) };
+  }
+
+  /** An account without a password (as an invitation accepted with an identity leaves it), with two identities. */
+  async function passwordlessAccount(email: string) {
+    const user = await createUser(pool, { tenantId: await tenantForNextTestUser(pool), email, passwordHash: null });
+    const { token, tokenHash } = generateOpaqueToken();
+    const session = await createSession(pool, {
+      userId: user.id,
+      tokenHash,
+      platform: "web",
+      expiresAt: new Date(Date.now() + 86_400_000),
+    });
+    const cookie = `${SESSION_COOKIE_NAME}=${token}`;
+    const google = await linkIdentity(cookie, "google", `google-${user.id}`);
+    const microsoft = await linkIdentity(cookie, "microsoft", `microsoft-${user.id}`);
+    return { user, cookie, sessionId: session.id, google, microsoft, googleSubject: `google-${user.id}` };
+  }
+
+  /** Re-authenticates the session through the provider with the identity `subject`. */
+  async function reauthenticate(cookie: string, subject: string): Promise<void> {
+    const res = await api.start({ Cookie: cookie }, { provider: "google", purpose: "reauthenticate", platform: "web" });
+    expect(res.status).toBe(200);
+    op.setNextIdToken({ sub: subject, authTime: now() });
+    const redirected = await op.authorize(startBody.parse(await res.json()).authorizeUrl);
+    const answer = await api.callback(redirected.search, cookieValue(res, EXTERNAL_SIGN_IN_COOKIE_NAME));
+    expect(answer.result).toBe("reauthenticated");
+  }
+
+  const methods = (cookie: string) => fetch(`${server.base}/api/auth/methods`, { headers: { Cookie: cookie } });
+  const unlink = (cookie: string, identityId: string) =>
+    fetch(`${server.base}/api/auth/external/identities/${identityId}/unlink`, {
+      method: "POST",
+      headers: { Cookie: cookie },
+    });
+
+  async function identityIds(): Promise<string[]> {
+    const { rows } = await pool.query<{ id: string }>("SELECT id FROM user_external_identities ORDER BY id");
+    return rows.map((row) => row.id);
+  }
+
+  describe("GET /api/auth/methods", () => {
+    it("answers whether the account has a password and its own identities, oldest first, and no other account's", async () => {
+      const account = await passwordlessAccount("person@example.com");
+      await passwordAccount("other@example.com", "other-subject");
+
+      const res = await methods(account.cookie);
+
+      expect(res.status).toBe(200);
+      const body = methodsBody.parse(await res.json());
+      expect(body.password).toBe(false);
+      expect(body.identities.map((identity) => [identity.id, identity.provider, identity.emailAtProvider])).toEqual([
+        [account.google, "google", `google-${account.user.id}@provider.example`],
+        [account.microsoft, "microsoft", `microsoft-${account.user.id}@provider.example`],
+      ]);
+      expect(body.identities[0]?.lastUsedAt).toBeNull();
+      expect(Date.parse(body.identities[0]?.createdAt ?? "")).not.toBeNaN();
+    });
+
+    it("answers password true for an account with a password", async () => {
+      const account = await passwordAccount("person@example.com", "google-subject-1");
+
+      const body = methodsBody.parse(await (await methods(account.cookie)).json());
+
+      expect(body.password).toBe(true);
+      expect(body.identities.map((identity) => identity.id)).toEqual([account.identityId]);
+    });
+
+    it("answers 401 without a session", async () => {
+      expect((await fetch(`${server.base}/api/auth/methods`)).status).toBe(401);
+    });
+  });
+
+  describe("POST /api/auth/external/identities/:id/unlink", () => {
+    it("unlinks the only identity of a re-authenticated account with a password", async () => {
+      const account = await passwordAccount("person@example.com", "google-subject-1");
+      await reauthenticate(account.cookie, "google-subject-1");
+
+      const res = await unlink(account.cookie, account.identityId);
+
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ ok: true });
+      expect(await identityIds()).toEqual([]);
+      expect(methodsBody.parse(await (await methods(account.cookie)).json())).toEqual({
+        password: true,
+        identities: [],
+      });
+    });
+
+    it("unlinks one of two identities of an account without a password, and refuses its last one with 409", async () => {
+      const account = await passwordlessAccount("person@example.com");
+      await reauthenticate(account.cookie, account.googleSubject);
+
+      const first = await unlink(account.cookie, account.microsoft);
+      expect(first.status).toBe(200);
+      const last = await unlink(account.cookie, account.google);
+
+      expect(last.status).toBe(409);
+      expect(errorBody.parse(await last.json()).code).toBe("last_sign_in_method");
+      expect(await identityIds()).toEqual([account.google]);
+    });
+
+    it("leaves one identity when two unlinks of an account without a password race", async () => {
+      const account = await passwordlessAccount("person@example.com");
+      await reauthenticate(account.cookie, account.googleSubject);
+      const holder = await pool.connect();
+      let answers: Response[];
+      try {
+        await holder.query("BEGIN");
+        await holder.query("SELECT id FROM users WHERE id = $1 FOR UPDATE", [account.user.id]);
+        const { rows } = await holder.query<{ pid: number }>("SELECT pg_backend_pid() AS pid");
+        const racing = [unlink(account.cookie, account.google), unlink(account.cookie, account.microsoft)];
+        for (const request of racing) request.catch(() => undefined);
+        await waitUntilBlockedBy(rows[0]!.pid, 2);
+        await holder.query("COMMIT");
+        answers = await Promise.all(racing);
+      } finally {
+        holder.release();
+      }
+
+      expect(answers.map((answer) => answer.status).sort()).toEqual([200, 409]);
+      expect(await identityIds()).toHaveLength(1);
+    });
+
+    it("answers 403 reauthentication_required without a recent re-authentication and unlinks nothing", async () => {
+      const account = await passwordAccount("person@example.com", "google-subject-1");
+
+      const res = await unlink(account.cookie, account.identityId);
+
+      expect(res.status).toBe(403);
+      expect(errorBody.parse(await res.json()).code).toBe("reauthentication_required");
+      expect(await identityIds()).toEqual([account.identityId]);
+    });
+
+    it("answers another account's identity exactly like an unknown id, with 404, and unlinks nothing", async () => {
+      const account = await passwordAccount("person@example.com", "google-subject-1");
+      const other = await passwordAccount("other@example.com", "google-subject-2");
+      await reauthenticate(account.cookie, "google-subject-1");
+
+      const foreign = await unlink(account.cookie, other.identityId);
+      const unknown = await unlink(account.cookie, randomUUID());
+
+      expect(foreign.status).toBe(404);
+      expect(errorBody.parse(await foreign.json())).toEqual(errorBody.parse(await unknown.json()));
+      expect((await identityIds()).sort()).toEqual([account.identityId, other.identityId].sort());
+    });
+
+    it("answers 400 for an id that is not a UUID", async () => {
+      const account = await passwordAccount("person@example.com", "google-subject-1");
+
+      const res = await unlink(account.cookie, "not-a-uuid");
+
+      expect(res.status).toBe(400);
+      expect(errorBody.parse(await res.json()).code).toBe("validation_failed");
+    });
+
+    it("answers 401 without a session", async () => {
+      expect((await unlink("", randomUUID())).status).toBe(401);
+    });
+
+    it("deletes the identity's unredeemed handoff with it, which then redeems nothing", async () => {
+      const account = await passwordAccount("person@example.com", "google-subject-1");
+      const { verifier, challenge } = newVerifier();
+      const started = await api.start(
+        {},
+        { provider: "google", purpose: "signIn", platform: "ios", handoffChallenge: challenge },
+      );
+      op.setNextIdToken({ sub: "google-subject-1" });
+      const redirected = await op.authorize(startBody.parse(await started.json()).authorizeUrl);
+      const handedOff = await fetch(`${server.base}${CALLBACK_PATH}${redirected.search}`, { redirect: "manual" });
+      const code = new URL(handedOff.headers.get("location") ?? "").searchParams.get("handoff");
+      if (!code) throw new Error("expected a handoff code");
+      await reauthenticate(account.cookie, "google-subject-1");
+
+      expect((await unlink(account.cookie, account.identityId)).status).toBe(200);
+
+      const { rows } = await pool.query<{ n: number }>("SELECT count(*)::int AS n FROM external_sign_in_handoffs");
+      expect(rows[0]?.n).toBe(0);
+      const exchange = await fetch(`${server.base}/api/auth/external/handoff`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ handoff: code, handoffVerifier: verifier, platform: "ios" }),
+      });
+      expect(exchange.status).toBe(401);
+    });
+
+    it("lets an unlink holding the user row delete a handoff whose exchange waits for that row", async () => {
+      const account = await passwordAccount("person@example.com", "google-subject-1");
+      const { verifier, challenge } = newVerifier();
+      const started = await api.start(
+        {},
+        { provider: "google", purpose: "signIn", platform: "ios", handoffChallenge: challenge },
+      );
+      op.setNextIdToken({ sub: "google-subject-1" });
+      const redirected = await op.authorize(startBody.parse(await started.json()).authorizeUrl);
+      const handedOff = await fetch(`${server.base}${CALLBACK_PATH}${redirected.search}`, { redirect: "manual" });
+      const code = new URL(handedOff.headers.get("location") ?? "").searchParams.get("handoff");
+      if (!code) throw new Error("expected a handoff code");
+      const sessionsBefore = (await sessionRows()).length;
+      // Holds the user row as an unlink does, then deletes as it does; a handoff the waiting exchange had locked
+      // would make the delete wait, which the lock timeout turns into a failure.
+      const holder = await pool.connect();
+      let exchange: Response;
+      try {
+        await holder.query("BEGIN");
+        await holder.query("SET LOCAL lock_timeout = '2s'");
+        await holder.query("SELECT id FROM users WHERE id = $1 FOR UPDATE", [account.user.id]);
+        const { rows } = await holder.query<{ pid: number }>("SELECT pg_backend_pid() AS pid");
+        const exchanging = fetch(`${server.base}/api/auth/external/handoff`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ handoff: code, handoffVerifier: verifier, platform: "ios" }),
+        });
+        exchanging.catch(() => undefined);
+        await waitUntilBlockedBy(rows[0]!.pid);
+        await holder.query("DELETE FROM external_sign_in_handoffs WHERE identity_id = $1", [account.identityId]);
+        await holder.query("DELETE FROM user_external_identities WHERE id = $1", [account.identityId]);
+        await holder.query("COMMIT");
+        exchange = await exchanging;
+      } finally {
+        holder.release();
+      }
+
+      expect(exchange.status).toBe(401);
+      expect((await sessionRows()).length).toBe(sessionsBefore);
+    });
+  });
+
+  describe("unlinkExternalIdentity", () => {
+    it("refuses an account whose tenant is no longer active with UnauthorizedError and unlinks nothing", async () => {
+      const admin = await makeUser("admin@example.com", "admin");
+      const account = await passwordAccount("person@example.com", "google-subject-1");
+      await reauthenticate(account.cookie, "google-subject-1");
+      await runAsSystem("test", () =>
+        withTransaction(pool, (client) =>
+          suspendAccount(client, { actorUserId: admin.id, targetUserId: account.user.id }),
+        ),
+      );
+
+      await expect(
+        runAsSystem("test", () =>
+          unlinkExternalIdentity(pool, {
+            userId: account.user.id,
+            sessionId: account.sessionId,
+            identityId: account.identityId,
+          }),
+        ),
+      ).rejects.toBeInstanceOf(UnauthorizedError);
+      expect(await identityIds()).toEqual([account.identityId]);
+    });
+
+    it("answers NotFoundError for an unknown user", async () => {
+      await expect(
+        runAsSystem("test", () =>
+          unlinkExternalIdentity(pool, { userId: randomUUID(), sessionId: randomUUID(), identityId: randomUUID() }),
+        ),
+      ).rejects.toBeInstanceOf(NotFoundError);
     });
   });
 });
