@@ -79,24 +79,37 @@ abstract class CalendarGestureViewModel internal constructor(
         preview(entry, schedule, null)
     }
 
-    /** The finger lifted: write the previewed move, or drop it. */
-    internal fun endDrag(commit: Boolean) {
+    /**
+     * The end of a drag: a drop ([CalendarAction.Gesture.EndDrag]), or the answer to the question a dropped move of a
+     * repeating event asks ([CalendarAction.Gesture.ApplyScope], [CalendarAction.Gesture.CancelScope]). A drop that moves
+     * a repeating event asks first which occurrences it is for and keeps its preview until it is answered.
+     */
+    internal fun endDrag(action: CalendarAction.Gesture) {
+        val scope = (action as? CalendarAction.Gesture.ApplyScope)?.scope
         val target = dragTarget
         val schedule = dragSchedule
+        val dropped = action is CalendarAction.Gesture.EndDrag && action.commit
+        val asked = if (dropped) scopeQuestion(target, schedule) else null
+        if (asked != null) {
+            update { it.copy(askingScope = asked, selectedItemId = null) }
+            return
+        }
+        // An answer that no question is waiting for, a reload having cleared it, writes nothing.
+        val answered = scope != null && state.value.askingScope != null
+        val commit = (action as? CalendarAction.Gesture.EndDrag)?.commit ?: answered
         dragTarget = null
         dragSchedule = null
-        if (target == null || schedule == null) {
-            update { it.copy(drag = null) }
+        if (target == null || schedule == null || !commit) {
+            update { it.copy(drag = null, askingScope = null) }
             return
         }
-        if (!commit) {
-            update { it.copy(drag = null) }
-            return
-        }
-        update { it.copy(drag = it.drag?.copy(committing = true), selectedItemId = null) }
+        update { it.copy(drag = it.drag?.copy(committing = true), selectedItemId = null, askingScope = null) }
         val (itemId, hostId) = target
-        queued(itemId, hostId) { entry, host ->
-            if (host != null) edit.putTaskInEvent(entry, host) else edit.reschedule(entry, schedule)
+        queued(itemId, hostId) { item, host ->
+            when {
+                host != null -> edit.putTaskInEvent(item, host)
+                else -> edit.reschedule(item, schedule, following = scope == CalendarChangeScope.FUTURE_EVENTS)
+            }
         }
     }
 

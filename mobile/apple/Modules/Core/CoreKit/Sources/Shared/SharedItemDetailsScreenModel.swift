@@ -78,7 +78,8 @@ extension SharedItemDetailsScreenModel {
             personChoices: state.personChoices.map(EntityRef.init),
             notice: state.notice.map(FailureKind.init),
             attendance: state.attendance.map(ItemAttendance.init),
-            sentAnswer: state.sentAnswer.map(AttendanceReply.init)
+            sentAnswer: state.sentAnswer.map(AttendanceReply.init),
+            repeating: state.repeating
         )
     }
 
@@ -87,11 +88,9 @@ extension SharedItemDetailsScreenModel {
         case .retry: SharedSDK.ItemDetailsActionRetry.shared
         case .dismissNotice: SharedSDK.ItemDetailsActionDismissNotice.shared
         case .loadChoices: SharedSDK.ItemDetailsActionLoadChoices.shared
-        case .toggleDone: SharedSDK.ItemDetailsActionToggleDone.shared
-        case .skip: SharedSDK.ItemDetailsActionSkip.shared
-        case .skipOccurrence: SharedSDK.ItemDetailsActionSkipOccurrence.shared
         case .setRepeatRule(let rule): SharedSDK.ItemDetailsActionSetRepeatRule(rule: rule.shared)
-        case .delete: SharedSDK.ItemDetailsActionDelete.shared
+        case .toggleDone, .skip, .skipOccurrence, .delete, .deleteFollowing:
+            lifecycleAction(action)
         case .answerAttendance(let reply, let onlyOccurrence):
             SharedSDK.ItemDetailsActionAnswerAttendance(reply: reply.shared, onlyOccurrence: onlyOccurrence)
         case .invite(let invitees, let onlyOccurrence, let mailboxId):
@@ -110,6 +109,16 @@ extension SharedItemDetailsScreenModel {
             scheduleAction(action)
         case .selectProject, .togglePerson, .removeFile, .unlink, .relink:
             relationAction(action)
+        }
+    }
+
+    private static func lifecycleAction(_ action: ItemDetailsAction) -> any SharedSDK.ItemDetailsAction {
+        switch action {
+        case .toggleDone: SharedSDK.ItemDetailsActionToggleDone.shared
+        case .skip: SharedSDK.ItemDetailsActionSkip.shared
+        case .skipOccurrence: SharedSDK.ItemDetailsActionSkipOccurrence.shared
+        case .delete: SharedSDK.ItemDetailsActionDelete.shared
+        default: SharedSDK.ItemDetailsActionDeleteFollowing.shared
         }
     }
 

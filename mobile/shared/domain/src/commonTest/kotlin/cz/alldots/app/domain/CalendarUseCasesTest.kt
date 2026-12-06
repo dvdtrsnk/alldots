@@ -17,6 +17,7 @@ internal fun entry(
     readOnly: Boolean = false,
     seriesId: String? = null,
     status: String? = null,
+    occurrenceDate: CalendarDay? = null,
 ) = CalendarEntry(
     id = id,
     kind = kind,
@@ -33,6 +34,7 @@ internal fun entry(
     readOnly = readOnly,
     version = "4",
     seriesId = seriesId,
+    occurrenceDate = occurrenceDate,
 )
 
 internal fun calendar(
@@ -114,6 +116,19 @@ internal class RecordingCalendarRepository(
 
     override suspend fun delete(entry: CalendarEntry): RepositoryResult<Unit> {
         calls += "delete ${entry.id}"
+        return RepositoryResult.Content(Unit)
+    }
+
+    override suspend fun deleteFollowing(entry: CalendarEntry): RepositoryResult<Unit> {
+        calls += "delete following ${entry.id}"
+        return RepositoryResult.Content(Unit)
+    }
+
+    override suspend fun rescheduleFollowing(
+        entry: CalendarEntry,
+        schedule: CalendarSchedule,
+    ): RepositoryResult<Unit> {
+        calls += "reschedule following ${entry.id} ${schedule.date} ${schedule.timeFrom}"
         return RepositoryResult.Content(Unit)
     }
 
@@ -358,6 +373,48 @@ class CalendarUseCasesTest {
         assertEquals(RepositoryResult.Content("copy"), edit.duplicate(entry(), entry().schedule))
         assertEquals(RepositoryResult.Content(Unit), edit.delete(entry()))
         assertEquals(listOf("duplicate e1", "delete e1"), repository.calls)
+    }
+
+    @Test fun `the later occurrences are removed or moved only for an occurrence of a repeating event`() = runTest {
+        data class Case(val name: String, val entry: CalendarEntry, val reaches: Boolean)
+        val cases = listOf(
+            Case("stored occurrence", entry(id = "s@d", seriesId = "s", occurrenceDate = DAY), reaches = true),
+            Case(
+                "occurrence not stored yet",
+                entry(id = "s@d", seriesId = "s", occurrenceDate = DAY, readOnly = true),
+                reaches = true,
+            ),
+            Case("event without a series", entry(id = "single"), reaches = false),
+            Case("series without its rule day", entry(id = "s@d", seriesId = "s"), reaches = false),
+            Case(
+                "occurrence of a repeating task",
+                entry(id = "t@d", kind = CalendarEntryKind.TASK, seriesId = "t", occurrenceDate = DAY),
+                reaches = false,
+            ),
+            Case("read only event", entry(id = "feed", readOnly = true), reaches = false),
+        )
+        val moved = CalendarSchedule(DAY.plusDays(1), null, ClockTime(700), ClockTime(760))
+        for (case in cases) {
+            val repository = RecordingCalendarRepository()
+            val edit = EditCalendarEntry(repository)
+            val expected: RepositoryResult<Unit> =
+                if (case.reaches) RepositoryResult.Content(Unit) else RepositoryResult.Failure(FailureKind.REJECTED)
+            assertEquals(expected, edit.delete(case.entry, following = true), case.name)
+            assertEquals(expected, edit.reschedule(case.entry, moved, following = true), case.name)
+            val written = listOf(
+                "delete following ${case.entry.id}",
+                "reschedule following ${case.entry.id} ${moved.date} ${moved.timeFrom}",
+            )
+            assertEquals(if (case.reaches) written else emptyList(), repository.calls, case.name)
+        }
+    }
+
+    @Test fun `moving the later occurrences to where they already are writes nothing and is no error`() = runTest {
+        val repository = RecordingCalendarRepository()
+        val occurrence = entry(id = "s@d", seriesId = "s", occurrenceDate = DAY)
+        val result = EditCalendarEntry(repository).reschedule(occurrence, occurrence.schedule, following = true)
+        assertEquals(RepositoryResult.Content(Unit), result)
+        assertTrue(repository.calls.isEmpty())
     }
 
     @Test fun `a new item needs a title and an event or a task`() = runTest {

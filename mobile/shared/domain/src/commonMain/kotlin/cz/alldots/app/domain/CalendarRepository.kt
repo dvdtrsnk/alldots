@@ -124,6 +124,20 @@ interface CalendarRepository : EventTaskRepository {
     /** Moves an event or a task to the trash, from which it can be restored for 30 days. */
     suspend fun delete(entry: CalendarEntry): RepositoryResult<Unit>
 
+    /**
+     * Ends the series of [entry], an occurrence of a repeating event, before its day: it and every later occurrence
+     * are gone. A repository that cannot end a series refuses.
+     */
+    suspend fun deleteFollowing(entry: CalendarEntry): RepositoryResult<Unit> =
+        RepositoryResult.Failure(FailureKind.REJECTED)
+
+    /**
+     * Gives [entry], an occurrence of a repeating event, and every later occurrence of its series [schedule]: the
+     * later ones move by as many days and to the same times. A repository that cannot split a series refuses.
+     */
+    suspend fun rescheduleFollowing(entry: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<Unit> =
+        RepositoryResult.Failure(FailureKind.REJECTED)
+
     /** Creates an event or a task; answers its id. */
     suspend fun create(draft: NewCalendarItem): RepositoryResult<String>
 }

@@ -1,7 +1,9 @@
 // The one series test shared by occurrence materialization and the timeline, so both agree.
 import { ValidationError } from "../errors.js";
+import { occurrenceDatesInRange } from "../tasks/nextDueDate.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY } from "./eventOccurrenceId.js";
 import {
+  EVENT_RECURRENCE_END_PROPERTY_KEY,
   EVENT_RECURRENCE_PROPERTY_KEY,
   parseEventRecurrenceRule,
   type EventRecurrenceRule,
@@ -18,6 +20,8 @@ import {
 export interface EventSeriesDefinition {
   rule: EventRecurrenceRule;
   startDate: string;
+  /** The inclusive last day with an occurrence; `null` for a series without an end. */
+  recurrenceEnd: string | null;
 }
 
 /**
@@ -30,11 +34,27 @@ export function readEventSeries(properties: Record<string, unknown>): EventSerie
   if (recurrence === undefined || recurrence === null) return null;
   if (properties[EVENT_SERIES_ID_PROPERTY_KEY] !== undefined || !isCalendarDate(date)) return null;
   try {
-    return { rule: parseEventRecurrenceRule(recurrence), startDate: date };
+    const end = properties[EVENT_RECURRENCE_END_PROPERTY_KEY];
+    return {
+      rule: parseEventRecurrenceRule(recurrence),
+      startDate: date,
+      recurrenceEnd: isCalendarDate(end) ? end : null,
+    };
   } catch (error) {
     if (error instanceof ValidationError) return null;
     throw error;
   }
+}
+
+/** The series' days in `from`..`to`: rule days from its start through its `recurrenceEnd`. Ascending. */
+export function eventSeriesDatesInRange(series: EventSeriesDefinition, from: string, to: string): string[] {
+  const last = series.recurrenceEnd !== null && series.recurrenceEnd < to ? series.recurrenceEnd : to;
+  return occurrenceDatesInRange(series.rule, series.startDate, from, last);
+}
+
+/** Throws `RangeError` for a non-`YYYY-MM-DD` date. */
+export function eventSeriesOccursOn(series: EventSeriesDefinition, date: string): boolean {
+  return eventSeriesDatesInRange(series, date, date).length > 0;
 }
 
 export interface SyncedEventSeriesDefinition {

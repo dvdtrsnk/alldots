@@ -59,5 +59,7 @@ data class ItemDetailsState(
     val personChoices: List<EntityRef> = emptyList(),
     val notice: FailureKind? = null,
     val attendance: ItemAttendance? = null,
+    /** An occurrence of a repeating event: deleting it asks whether the later occurrences go too. */
+    val repeating: Boolean = false,
     val sentAnswer: AttendanceReply? = null,
 )

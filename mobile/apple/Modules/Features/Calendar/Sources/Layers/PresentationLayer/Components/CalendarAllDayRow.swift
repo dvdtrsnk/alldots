@@ -1,4 +1,5 @@
 import CoreKit
+import DesignSystem
 import SwiftUI
 
 /// The area above the timeline for what has no time: holidays, birthdays, events of the whole day and tasks without a
@@ -10,6 +11,8 @@ struct CalendarAllDayRow: View {
     // MARK: - Dependencies
     let items: [CalendarItem]
     let selectedItemId: String?
+    /// The item a tap is opening, drawn in its full colour for a moment before its sheet comes.
+    let highlightedItemId: String?
     let drag: CalendarDrag?
     let handlers: CalendarItemHandlers
 
@@ -94,7 +97,7 @@ private extension CalendarAllDayRow {
                 CalendarTaskCheckbox(
                     done: item.done,
                     skipped: item.skipped,
-                    tint: item.tint,
+                    tint: held ? .white : item.tint,
                     size: 16,
                     enabled: item.canToggle,
                     label: item.toggleLabel,
@@ -106,7 +109,6 @@ private extension CalendarAllDayRow {
             }
             Text(item.displayTitle)
                 .font(.caption.weight(.semibold))
-                .strikethrough(item.isClosed)
                 .foregroundStyle(titleStyle(item, held: held))
                 .lineLimit(1)
             if item.isTask {
@@ -127,12 +129,13 @@ private extension CalendarAllDayRow {
     func chip(_ item: CalendarItem) -> some View {
         let dragged = drag?.itemId == item.id
         let held = selectedItemId == item.id && drag == nil
-        chipContent(item, held: held)
+        let filled = held || highlightedItemId == item.id
+        chipContent(item, held: filled)
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            held ? item.tint : item.tint.opacity(item.isTask ? 0.08 : 0.18),
+            filled ? item.tint : item.tint.opacity(item.isTask ? 0.08 : 0.18),
             in: RoundedRectangle(cornerRadius: 6)
         )
         .background(held ? AnyView(SelectedFrameReporter()) : AnyView(EmptyView()))
@@ -147,6 +150,8 @@ private extension CalendarAllDayRow {
         // to its chip.
         .opacity(dragged ? (drag?.allDay == false ? 0 : 0.4) : 1)
         .animation(.snappy(duration: 0.18), value: drag?.allDay)
+        .animation(.easeOut(duration: 0.12), value: filled)
+        .itemZoomSource(item.id, cornerRadius: 6)
         .calendarItemGestures(item, enabled: item.editable, selected: selectedItemId == item.id, handlers: handlers)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier(CalendarIdentifiers.item(item.id))

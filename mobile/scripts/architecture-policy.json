@@ -809,7 +809,10 @@
         "repeat.yearly",
         "repeat.editor.dates.add",
         "details.delete.impactSeries",
-        "details.skipOccurrence.refused"
+        "details.skipOccurrence.refused",
+        "details.delete.repeating",
+        "details.delete.thisEvent",
+        "details.delete.futureEvents"
       ]
     },
     {
@@ -2083,7 +2086,25 @@
         "calendar.transfer.task.open",
         "calendar.transfer.untitled",
         "newItem.discard",
-        "newItem.keepEditing"
+        "newItem.discard.askEvent",
+        "newItem.discard.askTask",
+        "calendar.menu.markDone",
+        "calendar.menu.markOpen",
+        "calendar.menu.more",
+        "calendar.delete.repeating",
+        "calendar.delete.thisEvent",
+        "calendar.delete.futureEvents",
+        "calendar.scope.title",
+        "calendar.scope.message",
+        "calendar.scope.thisEvent",
+        "calendar.scope.futureEvents",
+        "calendar.scope.cancel",
+        "calendar.newEvent",
+        "calendar.menu.showDetails",
+        "calendar.view",
+        "calendar.view.singleDay",
+        "calendar.view.list",
+        "calendar.search"
       ]
     }
   ]

@@ -156,6 +156,7 @@
   "property.events.icalUid.name": "iCalendar UID",
   "property.events.icalSequence.name": "iCalendar sequence",
   "property.events.recurrence.name": "Recurrence",
+  "property.events.recurrenceEnd.name": "Recurrence end",
   "property.events.nextOccurrenceDate.name": "Next occurrence date",
   "property.events.seriesId.name": "Series ID",
   "property.events.occurrenceDate.name": "Occurrence date",

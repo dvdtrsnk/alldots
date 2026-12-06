@@ -194,6 +194,18 @@ class FakeCalendarRepository(val changes: CalendarChanges = CalendarChanges()) :
         return write()
     }
 
+    override suspend fun deleteFollowing(entry: CalendarEntry): RepositoryResult<Unit> {
+        calls += "delete following ${entry.id}"
+        return write()
+    }
+
+    override suspend fun rescheduleFollowing(entry: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<Unit> {
+        calls += "reschedule following ${entry.id}"
+        lastSchedule = schedule
+        lastRescheduled = entry
+        return write()
+    }
+
     override suspend fun create(draft: NewCalendarItem): RepositoryResult<String> {
         lastDraft = draft
         calls += "create ${draft.kind} ${draft.title} ${draft.schedule.date} ${draft.schedule.timeFrom} " +

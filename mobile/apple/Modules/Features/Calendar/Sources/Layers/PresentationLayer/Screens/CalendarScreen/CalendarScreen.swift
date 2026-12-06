@@ -168,10 +168,23 @@ private extension CalendarScreen {
             }
         }
         PlainToolbarItem(placement: .primaryAction) {
-            Button { viewModel.open(.agenda(day: viewModel.state.selectedDay)) } label: {
-                Label { Text("calendar.agenda", bundle: .module) } icon: { Image(systemName: "list.bullet") }
+            // How the calendar shows, as the system Calendar offers it: the days one by one, or a list.
+            Menu {
+                Button {} label: {
+                    Label { Text("calendar.view.singleDay", bundle: .module) } icon: { Image(systemName: "checkmark") }
+                }
+                Button { viewModel.open(.agenda(day: viewModel.state.selectedDay)) } label: {
+                    Text("calendar.view.list", bundle: .module)
+                }
+            } label: {
+                Label { Text("calendar.view", bundle: .module) } icon: { Image(systemName: "list.bullet") }
             }
             .accessibilityIdentifier(CalendarIdentifiers.agenda)
+        }
+        PlainToolbarItem(placement: .primaryAction) {
+            Button { viewModel.search() } label: {
+                Label { Text("calendar.search", bundle: .module) } icon: { Image(systemName: "magnifyingglass") }
+            }
         }
         PlainToolbarItem(placement: .primaryAction) {
             Button { viewModel.open(.newItem(day: viewModel.state.selectedDay)) } label: {
@@ -231,7 +244,12 @@ private extension CalendarScreen {
     func parkable(_ layer: CalendarZoomStage.Layer) -> some View {
         let isParked = layer.phase == .parked
         layer.visibility.isShown = layer.phase == .shown
-        return CalendarParkGate(isParked: isParked, state: viewModel.state, todayRequests: todayRequests) {
+        return CalendarParkGate(
+            isParked: isParked,
+            state: viewModel.state,
+            todayRequests: todayRequests,
+            newEvent: viewModel.newEvent
+        ) {
             zoomView(layer.zoom)
         }
         .equatable()
@@ -245,6 +263,7 @@ private extension CalendarScreen {
             CalendarDayView(
                 state: viewModel.state,
                 viewModel: viewModel,
+                newEvent: viewModel.newEvent,
                 todayRequests: todayRequests,
                 paper: paperScroll
             )

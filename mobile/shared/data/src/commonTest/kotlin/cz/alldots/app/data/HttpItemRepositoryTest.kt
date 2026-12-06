@@ -129,7 +129,11 @@ class HttpItemRepositoryTest {
 
     private suspend fun changed(change: ItemChange): Pair<HttpRequestData, String> {
         val repo = repository { request ->
-            if (request.url.encodedPath.startsWith("/api/tasks/")) json("{}") else json(ruled("cur1", "notDone", "2026-12-13"))
+            if (request.url.encodedPath.startsWith("/api/tasks/")) {
+                json("{}")
+            } else {
+                json(ruled("cur1", "notDone", "2026-12-13"))
+            }
         }
         val item = assertIs<RepositoryResult.Content<WorkItem>>(repo.load(ItemKind.TASK, "cur1")).value
         assertIs<RepositoryResult.Content<WorkItem>>(repo.update(item, change))

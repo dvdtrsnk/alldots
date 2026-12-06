@@ -226,15 +226,97 @@ class CalendarGesturesTest : MainDispatcherTest() {
         vm.close()
     }
 
-    @Test fun `a series occurrence is moved through the repository`() = runTest(dispatcher) {
+    @Test fun `dropping a repeating event somewhere else asks which occurrences it is for and writes nothing`() =
+        runTest(dispatcher) {
+            serve(STANDUP)
+            val vm = loaded()
+            assertTrue(vm.item(STANDUP.id).editable)
+            assertTrue(vm.item(STANDUP.id).repeating)
+            act(vm, CalendarAction.Gesture.DragMove(STANDUP.id, "2026-10-16", 8 * 60, false, null))
+            act(vm, CalendarAction.Gesture.EndDrag(true))
+            assertEquals(STANDUP.id, vm.state.value.askingScope)
+            assertNull(vm.state.value.selectedItemId)
+            assertEquals(
+                CalendarDrag(STANDUP.id, "2026-10-16", false, 8 * 60, 8 * 60 + 30, null, false),
+                vm.state.value.drag,
+            )
+            assertEquals(listOf("window"), repository.calls)
+            vm.close()
+        }
+
+    @Test fun `the answer writes the dragged move to the one occurrence or to it and the later ones`() =
+        runTest(dispatcher) {
+            val cases = mapOf(
+                CalendarChangeScope.THIS_EVENT to "reschedule ${STANDUP.id}",
+                CalendarChangeScope.FUTURE_EVENTS to "reschedule following ${STANDUP.id}",
+            )
+            for ((scope, write) in cases) {
+                repository.calls.clear()
+                serve(STANDUP)
+                val vm = loaded()
+                act(vm, CalendarAction.Gesture.DragMove(STANDUP.id, "2026-10-17", 8 * 60, false, null))
+                act(vm, CalendarAction.Gesture.EndDrag(true))
+                act(vm, CalendarAction.Gesture.ApplyScope(scope))
+                assertEquals(listOf("window", write, "window"), repository.calls, "$scope")
+                assertEquals(schedule("08:00", "08:30", DAY_ZERO.plusDays(1)), repository.lastSchedule, "$scope")
+                assertEquals(STANDUP.id, repository.lastRescheduled?.id, "$scope")
+                assertNull(vm.state.value.askingScope, "$scope")
+                assertNull(vm.state.value.drag, "$scope")
+                // The question is answered once: a second answer finds no move to write.
+                act(vm, CalendarAction.Gesture.ApplyScope(scope))
+                assertEquals(1, repository.calls.count { it == write }, "$scope")
+                vm.close()
+            }
+        }
+
+    @Test fun `cancelling the question puts the event back and writes nothing`() = runTest(dispatcher) {
         serve(STANDUP)
         val vm = loaded()
-        assertTrue(vm.item("series@2026-10-16").editable)
-        act(vm, CalendarAction.Gesture.DragMove("series@2026-10-16", "2026-10-16", 8 * 60, false, null))
+        act(vm, CalendarAction.Gesture.DragMove(STANDUP.id, "2026-10-16", 8 * 60, false, null))
         act(vm, CalendarAction.Gesture.EndDrag(true))
-        assertTrue("reschedule series@2026-10-16" in repository.calls)
+        act(vm, CalendarAction.Gesture.CancelScope)
+        assertNull(vm.state.value.askingScope)
+        assertNull(vm.state.value.drag)
+        act(vm, CalendarAction.Gesture.ApplyScope(CalendarChangeScope.THIS_EVENT))
+        act(vm, CalendarAction.Gesture.EndDrag(true))
+        assertEquals(listOf("window"), repository.calls)
         vm.close()
     }
+
+    @Test fun `a drop that needs no answer is written without a question`() = runTest(dispatcher) {
+        data class Case(val name: String, val itemId: String, val rawStart: Int, val written: List<String>)
+        val cases = listOf(
+            Case("an event that does not repeat", "meeting", 15 * 60, listOf("reschedule meeting")),
+            // A repeating event dropped where it already is changes nothing, so there is nothing to ask about.
+            Case("a repeating event dropped in place", STANDUP.id, 9 * 60, emptyList()),
+        )
+        for (case in cases) {
+            repository.calls.clear()
+            serve(MEETING, STANDUP)
+            val vm = loaded()
+            act(vm, CalendarAction.Gesture.DragMove(case.itemId, "2026-10-16", case.rawStart, false, null))
+            vm.onAction(CalendarAction.Gesture.EndDrag(true))
+            assertNull(vm.state.value.askingScope, case.name)
+            runCurrent()
+            assertEquals(case.written, repository.calls.filter { it.startsWith("reschedule") }, case.name)
+            assertNull(vm.state.value.drag, case.name)
+            vm.close()
+        }
+    }
+
+    @Test fun `deleting the later occurrences ends the series of a repeating event and of nothing else`() =
+        runTest(dispatcher) {
+            serve(MEETING, STANDUP)
+            val vm = loaded()
+            act(vm, CalendarAction.Gesture.Select(STANDUP.id))
+            act(vm, CalendarAction.Edit.DeleteFollowing(STANDUP.id))
+            assertNull(vm.state.value.selectedItemId)
+            act(vm, CalendarAction.Gesture.Select("meeting"))
+            act(vm, CalendarAction.Edit.DeleteFollowing("meeting"))
+            assertNull(vm.state.value.selectedItemId)
+            assertEquals(listOf("delete following ${STANDUP.id}"), repository.calls.filter { it.startsWith("delete") })
+            vm.close()
+        }
 
     @Test fun `a task is done and open again`() = runTest(dispatcher) {
         serve(INVOICE, INVOICE.copy(id = "paid", status = "done"))

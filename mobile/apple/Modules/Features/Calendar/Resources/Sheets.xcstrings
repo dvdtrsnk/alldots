@@ -1596,6 +1596,38 @@
         }
       }
     },
+    "newItem.discard.askEvent" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opravdu chcete tuto novou událost zahodit?"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Are you sure you want to discard this new event?"
+          }
+        }
+      }
+    },
+    "newItem.discard.askTask" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opravdu chcete tento nový úkol zahodit?"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Are you sure you want to discard this new task?"
+          }
+        }
+      }
+    },
     "newItem.end" : {
       "localizations" : {
         "cs" : {
@@ -1625,22 +1657,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Vlajka"
-          }
-        }
-      }
-    },
-    "newItem.keepEditing" : {
-      "localizations" : {
-        "cs" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Pokračovat v úpravách"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Keep Editing"
           }
         }
       }

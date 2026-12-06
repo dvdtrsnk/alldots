@@ -63,7 +63,8 @@ extension SharedCalendarScreenModel {
             clipboard: state.clipboard.map(CalendarClipboard.init),
             busy: state.busy,
             problem: state.problem,
-            problemFailure: state.problemFailure.map(FailureKind.init)
+            problemFailure: state.problemFailure.map(FailureKind.init),
+            askingScope: state.askingScope
         )
     }
 
@@ -82,7 +83,8 @@ extension SharedCalendarScreenModel {
             .openDetails(itemId: details.itemId, kind: CalendarItemKind(details.kind), day: details.day)
         case .openCalendars: .openCalendars
         case .openInvitations: .openInvitations
-        case .openNewItem(let item): .openNewItem(day: item.day)
+        case .openNewItem(let item):
+            .openNewItem(day: item.day, startMinutes: item.startMinutes.map { Int(truncating: $0) })
         case .openSleep(let sleep): .openSleep(night: sleep.night)
         case .openAgenda(let agenda): .openAgenda(day: agenda.day)
         }
@@ -126,6 +128,8 @@ private extension SharedCalendarScreenModel {
         case .dragResize(let id, let edge, let raw):
             SharedSDK.CalendarActionGestureDragResize(itemId: id, edge: edge.shared, rawMinutes: Int32(raw))
         case .endDrag(let commit): SharedSDK.CalendarActionGestureEndDrag(commit: commit)
+        case .applyScope(let scope): SharedSDK.CalendarActionGestureApplyScope(scope: scope.shared)
+        case .cancelScope: SharedSDK.CalendarActionGestureCancelScope.shared
         case .sleepDrag(let night, let edge, let delta):
             SharedSDK.CalendarActionGestureSleepDrag(night: night, edge: edge?.shared, deltaMinutes: Int32(delta))
         case .endSleepDrag(let commit): SharedSDK.CalendarActionGestureEndSleepDrag(commit: commit)
@@ -141,6 +145,7 @@ private extension SharedCalendarScreenModel {
         case .paste(let day, let rawStart, let allDay):
             SharedSDK.CalendarActionEditPaste(day: day, rawStart: Int32(rawStart), allDay: allDay)
         case .delete(let id): SharedSDK.CalendarActionEditDelete(itemId: id)
+        case .deleteFollowing(let id): SharedSDK.CalendarActionEditDeleteFollowing(itemId: id)
         case .dismissProblem: SharedSDK.CalendarActionEditDismissProblem.shared
         }
     }
@@ -149,7 +154,8 @@ private extension SharedCalendarScreenModel {
         switch action {
         case .calendars: SharedSDK.CalendarActionOpenCalendars.shared
         case .invitations: SharedSDK.CalendarActionOpenInvitations.shared
-        case .newItem(let day): SharedSDK.CalendarActionOpenNewItem(day: day)
+        case .newItem(let day, let startMinutes):
+            SharedSDK.CalendarActionOpenNewItem(day: day, startMinutes: startMinutes.map { KotlinInt(int: Int32($0)) })
         case .sleep(let night): SharedSDK.CalendarActionOpenSleep(night: night)
         case .agenda(let day): SharedSDK.CalendarActionOpenAgenda(day: day)
         }

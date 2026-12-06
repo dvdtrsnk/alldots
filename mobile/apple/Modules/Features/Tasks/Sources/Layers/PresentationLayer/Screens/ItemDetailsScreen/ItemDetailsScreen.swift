@@ -147,17 +147,6 @@ private extension ItemDetailsScreen {
             inviteePicker(invitesByMail: state.attendance?.invitesByMail ?? false)
         }
         .inviteeChangeScope($pendingChange, send: viewModel.send)
-        .confirmationDialog(
-            Text(isEvent ? "details.delete.askEvent" : "details.delete.askTask", bundle: .module),
-            isPresented: $confirmingDelete,
-            titleVisibility: .visible
-        ) {
-            Button(role: .destructive) { viewModel.send(.delete) } label: {
-                Text(isEvent ? "details.delete.event" : "details.delete.task", bundle: .module)
-            }
-        } message: {
-            Text(deleteImpact)
-        }
     }
 
     var titleSection: some View {
@@ -224,6 +213,8 @@ private extension ItemDetailsScreen {
         }
     }
 
+    /// The question comes out of the button that asked and goes back into it, as the system Calendar's does: the
+    /// dialog is attached to the button itself. A repeating event asks whether the later occurrences go too.
     var deleteSection: some View {
         Section {
             Button(role: .destructive) { confirmingDelete = true } label: {
@@ -231,6 +222,26 @@ private extension ItemDetailsScreen {
                     .frame(maxWidth: .infinity)
             }
             .accessibilityIdentifier(TasksIdentifiers.detailsDelete)
+            .confirmationDialog(
+                Text(deleteTitle, bundle: .module),
+                isPresented: $confirmingDelete,
+                titleVisibility: .visible
+            ) {
+                if state.repeating {
+                    Button(role: .destructive) { viewModel.send(.delete) } label: {
+                        Text("details.delete.thisEvent", bundle: .module)
+                    }
+                    Button(role: .destructive) { viewModel.send(.deleteFollowing) } label: {
+                        Text("details.delete.futureEvents", bundle: .module)
+                    }
+                } else {
+                    Button(role: .destructive) { viewModel.send(.delete) } label: {
+                        Text(isEvent ? "details.delete.event" : "details.delete.task", bundle: .module)
+                    }
+                }
+            } message: {
+                Text(deleteImpact)
+            }
         }
     }
 
@@ -304,24 +315,6 @@ private extension ItemDetailsScreen {
 
     var noticeShown: Binding<Bool> {
         Binding(get: { viewModel.state.notice != nil }, set: { if !$0 { viewModel.send(.dismissNotice) } })
-    }
-
-    var deleteImpact: String {
-        if isEvent { return String(localized: "details.delete.impactEvent", bundle: .module) }
-        var base = String(localized: "details.delete.impactTask", bundle: .module)
-        // Deleting any occurrence of a repeating task trashes the whole series, done occurrences included.
-        if state.repeats != .never {
-            base = String(localized: "details.delete.impactSeries", bundle: .module) + " " + base
-        }
-        switch state.files.count {
-        case 0:
-            return base
-        case 1:
-            return base + " " + String(localized: "details.delete.impactFile", bundle: .module)
-        default:
-            let files = String(localized: "details.delete.impactFiles", bundle: .module)
-            return base + " " + String(format: files, locale: .current, state.files.count)
-        }
     }
 
     func inEventText(_ title: String) -> String {

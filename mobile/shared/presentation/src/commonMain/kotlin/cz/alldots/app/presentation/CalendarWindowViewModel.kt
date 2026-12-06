@@ -147,6 +147,7 @@ abstract class CalendarWindowViewModel internal constructor(
                 drag = null,
                 sleepDrag = null,
                 busy = false,
+                askingScope = null,
             )
         }
         val dayChanged = serverToday != null && serverToday != timeline.today

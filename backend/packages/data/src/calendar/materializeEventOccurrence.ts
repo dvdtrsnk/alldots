@@ -21,8 +21,7 @@ import {
   liveEdgesOf,
 } from "./duplicateCalendarItem.js";
 import { EVENT_OCCURRENCE_DATE_PROPERTY_KEY, EVENT_SERIES_ID_PROPERTY_KEY } from "./eventOccurrenceId.js";
-import { eventRecurrenceOccursOn } from "./eventRecurrenceRule.js";
-import { readEventSeries, readSyncedEventSeries } from "./eventSeries.js";
+import { eventSeriesOccursOn, readEventSeries, readSyncedEventSeries } from "./eventSeries.js";
 import { readTime } from "./eventTime.js";
 import { isCalendarDate } from "./eventValidationHook.js";
 import { isAccountCalendar } from "./calendarRowHooks.js";
@@ -88,7 +87,7 @@ async function findOccurrenceItem(
   return rows[0] ? itemsStore.getItemById(client, databaseId, rows[0].id) : null;
 }
 
-async function isInAccountCalendar(client: PoolClient, calendarId: string): Promise<boolean> {
+export async function isInAccountCalendar(client: PoolClient, calendarId: string): Promise<boolean> {
   const [calendar] = await itemsStore.getItemsByIds(client, [calendarId]);
   return calendar !== undefined && isAccountCalendar(calendar.properties.kind);
 }
@@ -103,7 +102,7 @@ async function occursOn(
   date: string,
 ): Promise<boolean | null> {
   const fixed = readEventSeries(properties);
-  if (fixed !== null) return eventRecurrenceOccursOn(fixed.rule, fixed.startDate, date);
+  if (fixed !== null) return eventSeriesOccursOn(fixed, date);
   const synced = readSyncedEventSeries(properties);
   if (synced === null) return null;
   const zone = readEventTimeZone(properties);

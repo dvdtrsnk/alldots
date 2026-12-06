@@ -12,7 +12,8 @@ enum CalendarKotlin {
         start: Int32? = 600,
         end: Int32? = 660,
         tasks: [SharedSDK.CalendarEventTask] = [],
-        trace: SharedSDK.CalendarTraceOutcome? = nil
+        trace: SharedSDK.CalendarTraceOutcome? = nil,
+        repeating: Bool = true
     ) -> SharedSDK.CalendarItem {
         SharedSDK.CalendarItem(
             id: id,
@@ -40,7 +41,8 @@ enum CalendarKotlin {
             trace: trace,
             traceNote: "2026-10-15",
             timeFrom: start.map { KotlinInt(int: $0) },
-            timeTo: end.map { KotlinInt(int: $0) }
+            timeTo: end.map { KotlinInt(int: $0) },
+            repeating: repeating
         )
     }
 
@@ -89,7 +91,8 @@ enum CalendarKotlin {
         drag: SharedSDK.CalendarDrag? = nil,
         sleepDrag: SharedSDK.CalendarSleepDrag? = nil,
         clipboard: SharedSDK.CalendarClipboard? = nil,
-        problemFailure: SharedSDK.FailureKind? = nil
+        problemFailure: SharedSDK.FailureKind? = nil,
+        askingScope: String? = nil
     ) -> SharedSDK.CalendarState {
         SharedSDK.CalendarState(
             phase: phase,
@@ -109,7 +112,8 @@ enum CalendarKotlin {
             clipboard: clipboard,
             busy: true,
             problem: true,
-            problemFailure: problemFailure
+            problemFailure: problemFailure,
+            askingScope: askingScope
         )
     }
 

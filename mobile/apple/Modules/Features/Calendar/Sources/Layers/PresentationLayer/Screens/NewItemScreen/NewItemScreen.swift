@@ -17,10 +17,11 @@ struct NewItemScreen: View {
     @State private var isConfirmingDiscard = false
 
     // MARK: - Init
-    /// `day` (`YYYY-MM-DD`) is the day the form starts on, the one the model was made for.
-    init(day: String, viewModel: @autoclosure @escaping () -> NewItemViewModel) {
+    /// `day` (`YYYY-MM-DD`) is the day the form starts on, the one the model was made for; `startMinutes` the time it
+    /// starts at, the next full hour when it is not given.
+    init(day: String, startMinutes: Int? = nil, viewModel: @autoclosure @escaping () -> NewItemViewModel) {
         _viewModel = StateObject(wrappedValue: viewModel())
-        let opened = NewItemForm(day: day)
+        let opened = NewItemForm(day: day, startMinutes: startMinutes)
         self.opened = opened
         _form = State(initialValue: opened)
     }
@@ -83,20 +84,18 @@ private extension NewItemScreen {
                 }
             }
             .accessibilityIdentifier(CalendarSheetIdentifiers.newItemCancel)
-            // It comes out of the button that asked, as the system Calendar's does.
+            // It comes out of the button that asked, as the system Calendar's does: the question above one red
+            // button; a tap beside it keeps editing.
             .confirmationDialog(
-                Text("newItem.discard", tableName: "Sheets", bundle: .module),
+                Text(form.kind == .event ? "newItem.discard.askEvent" : "newItem.discard.askTask",
+                     tableName: "Sheets", bundle: .module),
                 isPresented: $isConfirmingDiscard,
-                titleVisibility: .hidden
+                titleVisibility: .visible
             ) {
                 Button(role: .destructive) { dismiss() } label: {
                     Text("newItem.discard", tableName: "Sheets", bundle: .module)
                 }
                 .accessibilityIdentifier(CalendarSheetIdentifiers.newItemDiscard)
-                Button(role: .cancel) {} label: {
-                    Text("newItem.keepEditing", tableName: "Sheets", bundle: .module)
-                }
-                .accessibilityIdentifier(CalendarSheetIdentifiers.newItemKeepEditing)
             }
         }
         ToolbarItem(placement: .principal) {

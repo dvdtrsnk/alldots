@@ -57,11 +57,11 @@ private final class AgendaRouterSpy: CalendarRouting {
 
     func showInvitations() {}
 
-    func showNewItem(day: String) {}
+    func showNewItem(day: String, startMinutes: Int?, onClose: @escaping @MainActor () -> Void) {}
 
     func showSleepNight(night: String) {}
 
     func showSleepPlan() {}
 
-    func showAgenda(from day: String) {}
+    func showAgenda(from day: String, searching: Bool) {}
 }

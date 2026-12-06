@@ -1,6 +1,7 @@
 package cz.alldots.app.domain
 
 import cz.alldots.app.core.EntityRef
+import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.ItemKind
 import cz.alldots.app.core.ProjectRef
 import kotlinx.coroutines.flow.Flow
@@ -26,6 +27,12 @@ interface ItemRepository {
 
     /** Moves the item to the trash, from where it can be restored for 30 days. */
     suspend fun delete(kind: ItemKind, id: String): RepositoryResult<Unit>
+
+    /**
+     * Ends the series of [item], an occurrence of a repeating event, before its day: it and every later occurrence
+     * are gone. A repository that cannot end a series refuses.
+     */
+    suspend fun deleteFollowing(item: WorkItem): RepositoryResult<Unit> = RepositoryResult.Failure(FailureKind.REJECTED)
 }
 
 /** The projects and people a task or an event can be filtered or tied by. */

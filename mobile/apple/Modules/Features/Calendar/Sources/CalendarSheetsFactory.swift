@@ -18,12 +18,14 @@ public extension CalendarScreenFactory {
         InvitationsScreen(viewModel: InvitationsViewModel(model: makeModel()))
     }
 
-    /// The new item sheet for `day` (`YYYY-MM-DD`). The app presents it inside its own `NavigationStack`; the sheet
-    /// dismisses itself when it is cancelled or the item was created.
+    /// The new item sheet for `day` (`YYYY-MM-DD`), starting at `startMinutes` of the day when it is given. The app
+    /// presents it inside its own `NavigationStack`; the sheet dismisses itself when it is cancelled or the item was
+    /// created.
     static func newItem(
         day: String,
+        startMinutes: Int? = nil,
         makeModel: @escaping @MainActor (_ day: String) -> any NewItemScreenModel
     ) -> some View {
-        NewItemScreen(day: day, viewModel: NewItemViewModel(model: makeModel(day)))
+        NewItemScreen(day: day, startMinutes: startMinutes, viewModel: NewItemViewModel(model: makeModel(day)))
     }
 }

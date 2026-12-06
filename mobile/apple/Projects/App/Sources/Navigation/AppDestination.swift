@@ -32,8 +32,8 @@ enum AppDestination: Hashable {
     case calendars
     /// The invitations sheet.
     case invitations
-    /// The new item sheet, opened for the day `YYYY-MM-DD`.
-    case newItem(day: String)
+    /// The new item sheet, opened for the day `YYYY-MM-DD`, starting at `startMinutes` of the day when it is given.
+    case newItem(day: String, startMinutes: Int? = nil)
     /// The page of notes of an item (a project or a subpage), on the stack of `tab`. A subpage has the
     /// titles of the pages above it in `trail`, outermost first; `focusTitle` when it was just made from an empty
     /// block.
@@ -61,7 +61,7 @@ enum AppDestination: Hashable {
     case transcript(recordingId: String, tab: AppTab)
 
     /// The calendar as a list from `day` (`YYYY-MM-DD`) on, on the Calendar tab's stack.
-    case calendarAgenda(day: String)
+    case calendarAgenda(day: String, searching: Bool = false)
 }
 
 // MARK: - Presentation

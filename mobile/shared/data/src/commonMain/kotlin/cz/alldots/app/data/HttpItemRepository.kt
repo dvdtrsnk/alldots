@@ -10,6 +10,7 @@ import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.ItemRepository
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.Schedule
+import cz.alldots.app.domain.SeriesPlace
 import cz.alldots.app.domain.WorkItem
 import cz.alldots.app.domain.map
 import cz.alldots.app.domain.then
@@ -78,6 +79,14 @@ internal class HttpItemRepository(
 
     override suspend fun delete(kind: ItemKind, id: String): RepositoryResult<Unit> =
         stored(kind, id, version = "").then { (storedId, _) -> writes.delete(storedId) }
+
+    /** `POST /api/events/series/:seriesId/end` from the occurrence's rule day on. */
+    override suspend fun deleteFollowing(item: WorkItem): RepositoryResult<Unit> {
+        val place = item.series
+        if (item.kind != ItemKind.EVENT || place == null) return RepositoryResult.Failure(FailureKind.REJECTED)
+        val body = buildJsonObject { put("from", place.occurrenceDate) }
+        return items.send(HttpMethod.Post, "/api/events/series/${place.seriesId}/end", body = body).ignoreBody()
+    }
 
     /** The id and version of the row behind [id]: itself, or the occurrence of a series stored just now. */
     private suspend fun stored(kind: ItemKind, id: String, version: String): RepositoryResult<Pair<String, String>> {
@@ -169,6 +178,7 @@ private data class SeriesOccurrence(val seriesId: String, val day: CalendarDay) 
         return series.copy(
             id = "$seriesId@$day",
             schedule = series.schedule.copy(date = day.toString(), endDate = end?.toString()),
+            series = SeriesPlace(seriesId, day.toString()),
         )
     }
 

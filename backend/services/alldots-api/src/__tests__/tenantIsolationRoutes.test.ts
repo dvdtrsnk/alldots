@@ -832,6 +832,19 @@ async function databaseIdFor(tenantId: string, moduleId: string): Promise<string
   return (await inTenantTransaction(tenantId, (client) => moduleDatabase(client, moduleId))).id;
 }
 
+/** A Monday to Friday series from Monday 12 October 2026, created through the REST route as the tenant's member. */
+async function seedSeriesProbe(tenant: TenantFixture): Promise<{ seriesId: string; eventsDatabaseId: string }> {
+  const eventsDatabaseId = await databaseIdFor(tenant.tenantId, "events");
+  const seriesId = await createItemAs(tenant, "events", {
+    name: "Series probe",
+    date: "2026-10-12",
+    timeFrom: "09:00",
+    timeTo: "09:30",
+    recurrence: { kind: "weekdays", days: ["mon", "tue", "wed", "thu", "fri"] },
+  });
+  return { seriesId, eventsDatabaseId };
+}
+
 /** Created through the REST route, as the tenant's member. */
 async function createItemAs(
   tenant: TenantFixture,
@@ -4758,6 +4771,51 @@ const ROUTE_CASES: Record<string, RouteCase> = {
     expect(readString(again.text, "id")).toBe(readString(created.text, "id"));
     expect((await send(b.member, materializeOf(own.seriesId, "2026-10-17"))).status).toBe(400);
     expectNoneOf(await eventsOf(b.member, own.eventsDatabaseId), [foreign.seriesId, foreignOccurrenceId], "B's Events");
+  },
+  "event series end": async () => {
+    const [own, foreign] = [await seedSeriesProbe(b), await seedSeriesProbe(a)];
+    const endOf = (seriesId: string | undefined, from = "2026-10-19"): Request =>
+      POST(`/api/events/series/${seriesId}/end`, { from });
+    const eventsOfA = await sendOk(a.member, POST(`/api/databases/${foreign.eventsDatabaseId}/query`, {}));
+
+    for (const from of ["2026-10-12", "2026-10-19"]) {
+      const answer = await expectForeignLikeRandom(b.member, [foreign.seriesId], ([id]) => endOf(id, from));
+      expect(answer.status, from).toBe(404);
+      expectNoneOf(answer.text, [foreign.seriesId], "B's refusal");
+    }
+    expect(await sendOk(a.member, POST(`/api/databases/${foreign.eventsDatabaseId}/query`, {}))).toBe(eventsOfA);
+
+    // The answer a foreign series must not get.
+    const ended = await send(b.member, endOf(own.seriesId));
+    expect(ended.status, ended.text).toBe(200);
+    expect(JSON.parse(ended.text)).toEqual({ ended: true });
+    const series = await sendOk(b.member, GET(`/api/items/${own.seriesId}`));
+    expect(readString(series, "properties", "recurrenceEnd")).toBe("2026-10-18");
+  },
+  "event series split": async () => {
+    const [own, foreign] = [await seedSeriesProbe(b), await seedSeriesProbe(a)];
+    const splitOf = (seriesId: string | undefined, body: Record<string, string>): Request =>
+      POST(`/api/events/series/${seriesId}/split`, body);
+    const eventsOfA = await sendOk(a.member, POST(`/api/databases/${foreign.eventsDatabaseId}/query`, {}));
+    const eventsOfB = await sendOk(b.member, POST(`/api/databases/${own.eventsDatabaseId}/query`, {}));
+
+    const bodies: Record<string, string>[] = [{ from: "2026-10-12" }, { from: "2026-10-19", to: "2026-10-20" }];
+    for (const body of bodies) {
+      const answer = await expectForeignLikeRandom(b.member, [foreign.seriesId], ([id]) => splitOf(id, body));
+      expect(answer.status, JSON.stringify(body)).toBe(404);
+      expectNoneOf(answer.text, [foreign.seriesId], "B's refusal");
+    }
+    expect(await sendOk(a.member, POST(`/api/databases/${foreign.eventsDatabaseId}/query`, {}))).toBe(eventsOfA);
+    expect(await sendOk(b.member, POST(`/api/databases/${own.eventsDatabaseId}/query`, {}))).toBe(eventsOfB);
+
+    // The two answers a foreign series must not get.
+    const same = await send(b.member, splitOf(own.seriesId, { from: "2026-10-12" }));
+    expect(same.status, same.text).toBe(200);
+    expect(readString(same.text, "id")).toBe(own.seriesId);
+    const created = await send(b.member, splitOf(own.seriesId, { from: "2026-10-19", to: "2026-10-20" }));
+    expect(created.status, created.text).toBe(201);
+    expect(readString(created.text, "properties", "date")).toBe("2026-10-20");
+    expectNoneOf(created.text, [foreign.seriesId], "B's new series");
   },
   // A's page of its occurrence already exists, so B naming A's series, A's stored Event or A's page
   // meets stored rows of A and must still answer like a random id, and make nothing.

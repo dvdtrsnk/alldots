@@ -89,6 +89,9 @@ data class CalendarEntry(
     /** Whether this is a series occurrence that is not a stored row yet. */
     val isVirtualOccurrence: Boolean get() = seriesId != null && readOnly
 
+    /** Whether this is one occurrence of a repeating event, which a change can be made to alone or with the later ones. */
+    val isRepeatingEvent: Boolean get() = kind == CalendarEntryKind.EVENT && seriesId != null && occurrenceDate != null
+
     companion object {
         const val STATUS_DONE: String = "done"
         const val STATUS_WONT_DO: String = "wontDo"

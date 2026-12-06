@@ -156,6 +156,7 @@
   "property.events.icalUid.name": "UID iCalendar",
   "property.events.icalSequence.name": "Pořadí revize iCalendar",
   "property.events.recurrence.name": "Opakování",
+  "property.events.recurrenceEnd.name": "Konec opakování",
   "property.events.nextOccurrenceDate.name": "Datum nejbližšího výskytu",
   "property.events.seriesId.name": "ID série",
   "property.events.occurrenceDate.name": "Datum výskytu",

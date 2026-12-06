@@ -42,6 +42,7 @@ internal fun CalendarEntry.toItem(day: CalendarDay, color: String, lane: Timelin
         traceNote = traceNote,
         timeFrom = timeFrom?.minutes,
         timeTo = (timeTo ?: if (kind == CalendarEntryKind.EVENT) effectiveTo else null)?.minutes,
+        repeating = isRepeatingEvent,
     )
 }
 

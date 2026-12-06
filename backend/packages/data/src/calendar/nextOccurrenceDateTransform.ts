@@ -3,14 +3,14 @@
 import type { ItemPreWritePreparation, ItemPreWriteTransform } from "../chokePoint/hooks.js";
 import { getSystemTimezone } from "../systemSettings.js";
 import { assertValidTimezone } from "../timezone.js";
-import { EVENT_RECURRENCE_PROPERTY_KEY } from "./eventRecurrenceRule.js";
+import { EVENT_RECURRENCE_END_PROPERTY_KEY, EVENT_RECURRENCE_PROPERTY_KEY } from "./eventRecurrenceRule.js";
 import {
   computeNextOccurrenceDate,
   computeNextOccurrenceDateFromRule,
   NEXT_OCCURRENCE_DATE_PROPERTY_KEY,
 } from "./nextOccurrenceDate.js";
 
-const INPUT_KEYS = ["date", "endDate", EVENT_RECURRENCE_PROPERTY_KEY] as const;
+const INPUT_KEYS = ["date", "endDate", EVENT_RECURRENCE_PROPERTY_KEY, EVENT_RECURRENCE_END_PROPERTY_KEY] as const;
 
 function hasInput(stored: unknown, patch: Record<string, unknown>): boolean {
   return stored === null || INPUT_KEYS.some((key) => Object.hasOwn(patch, key));

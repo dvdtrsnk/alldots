@@ -260,6 +260,13 @@ final class SharedDetailsMappingTests: XCTestCase {
     }
 
     @MainActor
+    func testDetailsMapRepeatingAndDeleteFollowing() {
+        XCTAssertTrue(Details.state(detailsState(.content, kind: .event, repeating: true)).repeating)
+        XCTAssertFalse(Details.state(detailsState(.content)).repeating)
+        XCTAssertTrue(Details.action(.deleteFollowing) is SharedSDK.ItemDetailsActionDeleteFollowing)
+    }
+
+    @MainActor
     func testDetailsMapsTheDeletedEffect() {
         XCTAssertEqual(Details.effect(SharedSDK.ItemDetailsEffectDeleted.shared), .deleted)
     }
@@ -297,7 +304,8 @@ private extension SharedDetailsMappingTests {
         personChoices: [SharedSDK.EntityRef] = [],
         notice: SharedSDK.FailureKind? = nil,
         attendance: SharedSDK.ItemAttendance? = nil,
-        sentAnswer: SharedSDK.AttendanceReply? = nil
+        sentAnswer: SharedSDK.AttendanceReply? = nil,
+        repeating: Bool = false
     ) -> SharedSDK.ItemDetailsState {
         SharedSDK.ItemDetailsState(
             phase: phase,
@@ -331,6 +339,7 @@ private extension SharedDetailsMappingTests {
             personChoices: personChoices,
             notice: notice,
             attendance: attendance,
+            repeating: repeating,
             sentAnswer: sentAnswer
         )
     }

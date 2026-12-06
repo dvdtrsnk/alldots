@@ -260,6 +260,9 @@ export async function seedTenDatabasesInTransaction(
     { key: "icalSequence", name: "iCalendar sequence", type: "number", owner: "system", locked: true },
     // Validated by `calendar/eventRecurrenceHook.ts`.
     { key: "recurrence", name: "Recurrence", type: "json", owner: "user" },
+    // Inclusive last day of a `recurrence` series; also written by the series end and split routes
+    // (`calendar/eventSeriesFuture.ts`) as the user. Validated by `calendar/eventRecurrenceHook.ts`.
+    { key: "recurrenceEnd", name: "Recurrence end", type: "date", owner: "user" },
     // Nearest occurrence from today (tenant zone), refreshed daily, so generic sort/group/filter work on recurring Events.
     { key: "nextOccurrenceDate", name: "Next occurrence date", type: "date", owner: "system", locked: true },
     // Identity of a materialized occurrence of a recurring Event; written only by

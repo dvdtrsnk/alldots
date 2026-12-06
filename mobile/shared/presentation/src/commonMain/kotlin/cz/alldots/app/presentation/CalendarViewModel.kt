@@ -81,7 +81,10 @@ class CalendarViewModel internal constructor(
             is CalendarAction.Gesture.EndSleepDrag -> endSleepDrag(action.commit)
             is CalendarAction.Gesture.DragMove -> dragMove(action)
             is CalendarAction.Gesture.DragResize -> dragResize(action)
-            is CalendarAction.Gesture.EndDrag -> endDrag(action.commit)
+            is CalendarAction.Gesture.EndDrag,
+            is CalendarAction.Gesture.ApplyScope,
+            CalendarAction.Gesture.CancelScope,
+            -> endDrag(action)
             is CalendarAction.Gesture.MoveToDay -> moveToDay(action.itemId, action.day)
         }
     }
@@ -98,6 +101,7 @@ class CalendarViewModel internal constructor(
             is CalendarAction.Edit.Duplicate -> duplicate(action.itemId)
             is CalendarAction.Edit.Paste -> paste(action)
             is CalendarAction.Edit.Delete -> delete(action.itemId)
+            is CalendarAction.Edit.DeleteFollowing -> deleteFollowing(action.itemId)
             CalendarAction.Edit.DismissProblem -> update { it.copy(problem = false, problemFailure = null) }
         }
     }
@@ -107,7 +111,7 @@ class CalendarViewModel internal constructor(
             when (action) {
                 CalendarAction.Open.Calendars -> CalendarEffect.OpenCalendars
                 CalendarAction.Open.Invitations -> CalendarEffect.OpenInvitations
-                is CalendarAction.Open.NewItem -> CalendarEffect.OpenNewItem(action.day)
+                is CalendarAction.Open.NewItem -> CalendarEffect.OpenNewItem(action.day, action.startMinutes)
                 is CalendarAction.Open.Sleep -> CalendarEffect.OpenSleep(action.night)
                 is CalendarAction.Open.Agenda -> CalendarEffect.OpenAgenda(action.day)
             },

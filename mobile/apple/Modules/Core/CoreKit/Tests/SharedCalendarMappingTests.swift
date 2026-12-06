@@ -267,7 +267,10 @@ final class SharedCalendarMappingTests: XCTestCase {
         )
         XCTAssertEqual(Model.effect(SharedSDK.CalendarEffectOpenCalendars.shared), .openCalendars)
         XCTAssertEqual(Model.effect(SharedSDK.CalendarEffectOpenInvitations.shared), .openInvitations)
-        XCTAssertEqual(Model.effect(SharedSDK.CalendarEffectOpenNewItem(day: "d")), .openNewItem(day: "d"))
+        XCTAssertEqual(
+            Model.effect(SharedSDK.CalendarEffectOpenNewItem(day: "d", startMinutes: nil)),
+            .openNewItem(day: "d")
+        )
         XCTAssertEqual(Model.effect(SharedSDK.CalendarEffectOpenSleep(night: "n")), .openSleep(night: "n"))
         XCTAssertEqual(Model.effect(SharedSDK.CalendarEffectOpenAgenda(day: "d")), .openAgenda(day: "d"))
     }

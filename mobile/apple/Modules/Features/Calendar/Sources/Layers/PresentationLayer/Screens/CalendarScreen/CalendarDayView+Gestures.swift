@@ -26,7 +26,7 @@ extension CalendarDayView {
         CalendarItemHandlers(
             tap: { item in
                 if let until = tapsHeldBackUntil, Date() < until { return }
-                viewModel.gesture(.tap(itemId: item.id))
+                open(item)
             },
             hold: { viewModel.gesture(.select(itemId: $0.id)) },
             slide: { item, value in slide(item, value) },
@@ -64,12 +64,55 @@ extension CalendarDayView {
         )
     }
 
+    /// A tap on an item. One that opens shows its full colour first, for as long as the system Calendar shows it, and
+    /// its sheet then grows out of it; a tap while another item is held only lets go of that one.
+    func open(_ item: CalendarItem) {
+        guard state.selectedItemId == nil, item.kind == .event || item.kind == .task else {
+            viewModel.gesture(.tap(itemId: item.id))
+            return
+        }
+        highlightedItemId = item.id
+    }
+
+    /// Opens the item a tap highlighted once its colour has shown, then lets the colour go once the sheet covers it.
+    /// It runs as the day view's task for that item, so a day view that goes away first opens nothing.
+    func openHighlighted() async {
+        guard let id = highlightedItemId,
+              (try? await Task.sleep(for: .milliseconds(Self.highlightMilliseconds))) != nil else { return }
+        viewModel.gesture(.tap(itemId: id))
+        guard (try? await Task.sleep(for: .milliseconds(Self.highlightHoldMilliseconds))) != nil else { return }
+        highlightedItemId = nil
+    }
+
+    /// How long a tapped item shows its full colour before its sheet comes.
+    static var highlightMilliseconds: Int { 120 }
+
+    /// How long the colour stays after the sheet was asked for: until the sheet covers the item.
+    static var highlightHoldMilliseconds: Int { 500 }
+
+    /// An edge of a held block moved `travel` points: it follows the finger from where it was grabbed, rather than
+    /// jumping to the finger.
+    func resize(_ item: CalendarItem, _ edge: CalendarEdge, _ travel: CGFloat) {
+        let from = (edge == .start ? item.startMinutes : item.endMinutes) ?? 0
+        let moved = Int((travel / CGFloat(hourHeight) * 60).rounded())
+        viewModel.gesture(.dragResize(itemId: item.id, edge: edge, rawMinutes: from + moved))
+    }
+
     func menu(_ action: CalendarEditAction, _ item: CalendarItem) {
         switch action {
         case .cut: viewModel.edit(.cut(itemId: item.id))
         case .copy: viewModel.edit(.copy(itemId: item.id))
         case .duplicate: viewModel.edit(.duplicate(itemId: item.id))
         case .delete: viewModel.edit(.delete(itemId: item.id))
+        case .deleteFollowing: viewModel.edit(.deleteFollowing(itemId: item.id))
+        case .toggleDone:
+            // The menu closes and lets go of the task, which then shows its new mark.
+            viewModel.gesture(.tapBackground)
+            viewModel.gesture(.toggleDone(itemId: item.id, inEventId: nil))
+        case .showDetails:
+            // The first tap lets go of the held item, the second opens it.
+            viewModel.gesture(.tap(itemId: item.id))
+            viewModel.gesture(.tap(itemId: item.id))
         }
     }
 
@@ -290,5 +333,66 @@ extension CalendarDayView {
         guard nightHold != nil else { return }
         nightHold = nil
         if state.sleepDrag != nil { viewModel.gesture(.endSleepDrag(commit: true)) }
+    }
+}
+
+// MARK: - Holding a new event
+extension CalendarDayView {
+
+    /// Whether a long press holds a new event whose sheet is not open yet.
+    var holdsNewEvent: Bool { newEvent?.opened == false }
+
+    /// A global place in the day view's own coordinates.
+    func local(_ point: CGPoint) -> CGPoint {
+        CGPoint(x: point.x - dayOrigin.x, y: point.y - dayOrigin.y)
+    }
+
+    /// Whether a long press at `location` holds a new event: on the shown day's timeline, below its header, where no
+    /// item, night or clipboard asks for the press, and while nothing else is held.
+    func canHoldNewEvent(at location: CGPoint) -> Bool {
+        guard visibility.isShown, state.zoom == .day, state.clipboard == nil, state.selectedItemId == nil,
+            state.drag == nil, state.sleepDrag == nil, carry == nil, selectedNight == nil, nightHold == nil,
+            newEvent == nil else { return false }
+        guard location.y > headerHeight, location.y < frames.viewport.maxY, location.x >= 0, location.x <= dayWidth
+        else { return false }
+        if itemFrames.values.contains(where: { $0.contains(location) }) { return false }
+        let minute = minutes(at: location.y)
+        return !dayState(shownDay).sleepParts.contains { part in
+            if case .band(_, let band, _) = part { return band.contains(minute) }
+            return false
+        }
+    }
+
+    /// The finger holds the new event at `location`: it first takes the hour it rests in, then follows the finger by
+    /// quarter hours.
+    func holdNewEvent(at location: CGPoint) {
+        let minute = minutes(at: location.y)
+        if let grab = newEventGrab {
+            viewModel.holdNewEvent(day: shownDay, startMinutes: Int((Double(minute - grab) / 15).rounded()) * 15)
+        } else {
+            let start = max(minute, 0) / 60 * 60
+            newEventGrab = minute - start
+            viewModel.holdNewEvent(day: shownDay, startMinutes: start)
+        }
+    }
+
+    /// The finger let go of the new event: its sheet opens, or, when the touch was taken away, it is gone.
+    func releaseNewEvent(open: Bool) {
+        newEventGrab = nil
+        if open { viewModel.openNewEvent() } else { viewModel.dropNewEvent() }
+    }
+
+    /// On macOS a long press on an empty place of the day, read by SwiftUI, opens a new event at once at the hour it
+    /// rests in.
+    func holdEmptyOnMac(day key: String) -> ((CGPoint) -> Void)? {
+        #if os(macOS)
+        guard state.clipboard == nil else { return nil }
+        return { location in
+            viewModel.holdNewEvent(day: key, startMinutes: max(minutes(at: location.y), 0) / 60 * 60)
+            viewModel.openNewEvent()
+        }
+        #else
+        return nil
+        #endif
     }
 }

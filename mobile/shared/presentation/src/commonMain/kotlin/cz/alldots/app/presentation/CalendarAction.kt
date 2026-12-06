@@ -71,8 +71,17 @@ sealed interface CalendarAction {
         /** A handle is dragged to [rawMinutes]. */
         data class DragResize(val itemId: String, val edge: CalendarEdge, val rawMinutes: Int) : Gesture
 
-        /** The finger lifted: [commit] writes the move, otherwise it is dropped. */
+        /**
+         * The finger lifted: [commit] writes the move, otherwise it is dropped. A move of a repeating event first asks
+         * which occurrences it is for ([CalendarState.askingScope]).
+         */
         data class EndDrag(val commit: Boolean) : Gesture
+
+        /** The answer to [CalendarState.askingScope]: the move is written for [scope]. */
+        data class ApplyScope(val scope: CalendarChangeScope) : Gesture
+
+        /** The question of [CalendarState.askingScope] was cancelled: the event goes back to where it was. */
+        data object CancelScope : Gesture
 
         /**
          * The night that starts on the evening [night] is moved (no [edge]: both times by [deltaMinutes]) or one of its
@@ -102,6 +111,9 @@ sealed interface CalendarAction {
         /** Deletes the item at once, as the system Calendar does; the server keeps it restorable for 30 days. */
         data class Delete(val itemId: String) : Edit
 
+        /** Deletes an occurrence of a repeating event and every later one, by ending its series before its day. */
+        data class DeleteFollowing(val itemId: String) : Edit
+
         data object DismissProblem : Edit
     }
 
@@ -111,7 +123,8 @@ sealed interface CalendarAction {
 
         data object Invitations : Open
 
-        data class NewItem(val day: String) : Open
+        /** A new item on [day], starting at [startMinutes] of the day when it is given. */
+        data class NewItem(val day: String, val startMinutes: Int? = null) : Open
 
         data class Sleep(val night: String) : Open
 

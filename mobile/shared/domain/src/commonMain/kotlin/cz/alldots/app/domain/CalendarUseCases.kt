@@ -51,8 +51,18 @@ val CalendarEntry.isEditable: Boolean
  * can be moved, finished, copied or removed, only a task can be done, and only a task can be put into an event.
  */
 class EditCalendarEntry(private val repository: CalendarRepository) {
-    suspend fun reschedule(entry: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<Unit> = when {
+    /**
+     * Gives [entry] [schedule]; with [following], an occurrence of a repeating event takes it together with every later
+     * occurrence of its series.
+     */
+    suspend fun reschedule(
+        entry: CalendarEntry,
+        schedule: CalendarSchedule,
+        following: Boolean = false,
+    ): RepositoryResult<Unit> = when {
+        following && !entry.isRepeatingEvent -> refused(false)
         !entry.isEditable || schedule == entry.schedule -> refused(entry.isEditable)
+        following -> repository.rescheduleFollowing(entry, schedule)
         // A trace is a past day of a task's chain: only its time changes, the day stays.
         entry.kind == CalendarEntryKind.TRACE ->
             if (schedule.date == entry.date) repository.setTraceDayTime(entry, schedule) else refused(true)
@@ -134,8 +144,13 @@ class EditCalendarEntry(private val repository: CalendarRepository) {
             RepositoryResult.Failure(FailureKind.REJECTED)
         }
 
-    suspend fun delete(entry: CalendarEntry): RepositoryResult<Unit> =
-        if (entry.isEditable && entry.kind != CalendarEntryKind.TRACE) repository.delete(entry) else refused(false)
+    /** Removes [entry]; with [following], an occurrence of a repeating event goes with every later one of its series. */
+    suspend fun delete(entry: CalendarEntry, following: Boolean = false): RepositoryResult<Unit> = when {
+        !entry.isEditable || entry.kind == CalendarEntryKind.TRACE -> refused(false)
+        !following -> repository.delete(entry)
+        entry.isRepeatingEvent -> repository.deleteFollowing(entry)
+        else -> refused(false)
+    }
 }
 
 /** A move to a place the entry already is changes nothing and is not an error. */
