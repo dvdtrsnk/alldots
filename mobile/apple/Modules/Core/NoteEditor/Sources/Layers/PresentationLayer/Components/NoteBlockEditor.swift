@@ -21,6 +21,8 @@ struct NoteBlockEditor: View {
     @State private var text = AttributedString(NoteText.sentinel)
     /// The text as `read` last took it, so that an edit is read once whichever of its two paths comes first.
     @State private var lastRead = AttributedString(NoteText.sentinel)
+    /// The read of the last edit, waiting for the view update to end; see `edited`.
+    @State private var pendingRead: Task<Void, Never>?
     @State private var selection = AttributedTextSelection()
     /// The runs the text was last laid out from or last sent as.
     @State private var shown: [NoteEditorRun] = []
@@ -63,6 +65,12 @@ struct NoteBlockEditor: View {
                 place(caretTarget)
                 isFocused = true
             }
+            .onDisappear {
+                // The editor goes away: an edit still waiting is read now, while its block is still shown.
+                pendingRead?.cancel()
+                pendingRead = nil
+                readUnread()
+            }
     }
 }
 
@@ -101,17 +109,25 @@ private extension NoteBlockEditor {
 
     /// The text the editor edits. SwiftUI at times leaves out the `onChange(of: text)` of an edit made while the view
     /// updates (a write of the note finishing as a key is pressed), and the edit would never be sent: an edit the
-    /// change handler has not read once the update is over is read here.
+    /// change handler has not read once the update is over is read here. Only the latest edit waits: each read takes
+    /// the whole text, so an earlier one is cancelled.
     var edited: Binding<AttributedString> {
         Binding(
             get: { text },
             set: { new in
                 text = new
-                DispatchQueue.main.async {
-                    if text != lastRead { read(old: lastRead, new: text) }
+                pendingRead?.cancel()
+                pendingRead = Task { @MainActor in
+                    guard !Task.isCancelled else { return }
+                    readUnread()
                 }
             }
         )
+    }
+
+    /// Reads the text unless `read` already took it as it is.
+    func readUnread() {
+        if text != lastRead { read(old: lastRead, new: text) }
     }
 
     func read(old: AttributedString, new: AttributedString) {
