@@ -106,13 +106,15 @@ import {
   writeNotification,
   upsertMailServerSettings,
   type PasswordResetMailer,
+  createExternalIdentityProviderRegistry,
 } from "@alldots/data";
+import { startTestOidcProvider, type TestOidcProvider } from "@alldots/data/testSupport/testOidcProvider";
 import { AGENT_TASK_NAMES, CORE_TASK_NAMES, enqueueJob, runOnce, runWorker, type TaskList } from "@alldots/queue";
 import { createDispatcher } from "../app.js";
 import { createChatRun, playReply, type ReplySetup } from "./agentRunReplyFixtures.js";
 import type { CustomRouteDependencies } from "../adapter/customRouteMount.js";
 import { createVoiceChannel, type VoiceIdentity } from "../voiceChannel.js";
-import { SESSION_COOKIE_NAME } from "../authHandler.js";
+import { EXTERNAL_SIGN_IN_COOKIE_NAME, SESSION_COOKIE_NAME } from "../authHandler.js";
 import { ROUTE_MATRIX, ROUTE_TENANCIES, type RouteMatrixEntry } from "../routeMatrix.js";
 
 /**
@@ -207,6 +209,7 @@ let adminPool: Pool;
 let pool: Pool;
 let server: Server;
 let baseUrl: string;
+let identityProvider: TestOidcProvider | undefined;
 const originalScopeMode = process.env.ALLDOTS_TENANT_SCOPE;
 
 interface Caller {
@@ -415,6 +418,31 @@ function revokedInvitationToken(invitedBy: string): Promise<string> {
   );
 }
 
+function startExternalLink(session: Member): Promise<Answer> {
+  return send(session, POST("/api/auth/external/start", { provider: "google", purpose: "link", platform: "web" }));
+}
+
+function bindingOf(started: Answer): string {
+  const match = started.headers["set-cookie"]?.match(new RegExp(`${EXTERNAL_SIGN_IN_COOKIE_NAME}=([^;]+)`));
+  if (!match?.[1]) throw new Error(`expected a binding cookie: ${started.status} ${started.text}`);
+  return match[1];
+}
+
+function startedState(started: Answer): string {
+  const state = new URL(readString(started.text, "authorizeUrl")).searchParams.get("state");
+  if (!state) throw new Error(`expected a state in ${started.text}`);
+  return state;
+}
+
+/** A global identity table, read as the superuser. */
+async function externalSignInStatesOf(userId: string): Promise<{ session_id: string | null; used: boolean }[]> {
+  const { rows } = await adminPool.query<{ session_id: string | null; used: boolean }>(
+    "SELECT session_id, used_at IS NOT NULL AS used FROM external_sign_in_states WHERE user_id = $1 ORDER BY created_at",
+    [userId],
+  );
+  return rows;
+}
+
 /** Read as the superuser so the count sees every tenant. */
 async function tenantCount(): Promise<number> {
   const { rows } = await adminPool.query<{ n: number }>("SELECT count(*)::int AS n FROM tenants");
@@ -429,7 +457,8 @@ async function send(caller: Caller | null, request: Request): Promise<Answer> {
     body =
       typeof request.body === "string" || Buffer.isBuffer(request.body) ? request.body : JSON.stringify(request.body);
   }
-  const res = await fetch(`${baseUrl}${request.path}`, { method: request.method, headers, body });
+  // A redirect is part of the answer compared, never followed.
+  const res = await fetch(`${baseUrl}${request.path}`, { method: request.method, headers, body, redirect: "manual" });
   const responseHeaders: Record<string, string> = {};
   res.headers.forEach((value, name) => {
     if (!IGNORED_HEADERS.has(name)) responseHeaders[name] = value;
@@ -3233,6 +3262,43 @@ const ROUTE_CASES: Record<string, RouteCase> = {
     const afterOwn = await mailOauthStates(a, stateOfA);
     expect(afterOwn).toHaveLength(1);
     expect(afterOwn[0]?.used_at).not.toBeNull();
+  },
+  // The state is global and written for the starting session's own user and session only.
+  "start external sign-in": async () => {
+    const statesOfA = await externalSignInStatesOf(a.member.userId);
+    const statesOfB = await externalSignInStatesOf(b.member.userId);
+    await leavesAUnchanged(async () => {
+      const started = await startExternalLink(b.webSession);
+      expect(started.status).toBe(200);
+    });
+    expect(await externalSignInStatesOf(a.member.userId)).toEqual(statesOfA);
+    expect(await externalSignInStatesOf(b.member.userId)).toEqual([
+      ...statesOfB,
+      { session_id: b.webSession.sessionId, used: false },
+    ]);
+  },
+  // Presenting A's state with another browser's binding answers exactly like a random state, and A's state stays
+  // usable: the state and its binding are consumed together or not at all.
+  "external sign-in callback": async () => {
+    const statesOfA = await externalSignInStatesOf(a.member.userId);
+    const stateOfA = startedState(await startExternalLink(a.webSession));
+    const bindingOfB = bindingOf(await startExternalLink(b.webSession));
+    await leavesAUnchanged(async () => {
+      const answer = await expectForeignLikeRandom(null, [stateOfA], ([state]) => ({
+        ...GET(`/api/auth/external/callback?code=isolation-code&state=${state}`),
+        headers: { Cookie: `${EXTERNAL_SIGN_IN_COOKIE_NAME}=${bindingOfB}` },
+      }));
+      expect(answer.status).toBe(303);
+      expect(answer.headers.location).toBe(
+        "https://app.example.test/?page=external-sign-in&result=external_sign_in_failed",
+      );
+    });
+    expect(await externalSignInStatesOf(a.member.userId)).toEqual([
+      ...statesOfA,
+      { session_id: a.webSession.sessionId, used: false },
+    ]);
+    const { rows } = await adminPool.query<{ n: number }>("SELECT count(*)::int AS n FROM user_external_identities");
+    expect(rows[0]?.n).toBe(0);
   },
   // The public callback only reads the redirect target of an open state, and A's state names none,
   // so it is handed on like a random value and stays unused.
@@ -6939,6 +7005,7 @@ describe("two-tenant isolation over every REST route and MCP operation (issue #1
       ),
     );
     expect(role.rows).toEqual([{ role_name: "alldots_data", rolsuper: false, rolbypassrls: false }]);
+    identityProvider = await startTestOidcProvider({ clientId: "isolation-client", clientSecret: "isolation-secret" });
     const dispatch = await createDispatcher(pool, {
       passwordResetMailer: noopMailer,
       appBaseUrl: "https://app.example.test",
@@ -6946,6 +7013,11 @@ describe("two-tenant isolation over every REST route and MCP operation (issue #1
       moduleRegistry,
       blobStorage: filesStorage,
       maxFileSizeBytes: 10 * 1024 * 1024,
+      externalIdentityProviders: createExternalIdentityProviderRegistry({
+        clients: { google: { clientId: "isolation-client", clientSecret: "isolation-secret" } },
+        issuers: { google: identityProvider.issuer },
+        execute: identityProvider.execute,
+      }),
       customRouteDependencies: {
         ...MAIL_OAUTH_DEPENDENCIES,
         ...MAILBOX_PASSWORD_DEPENDENCIES,
@@ -6974,6 +7046,7 @@ describe("two-tenant isolation over every REST route and MCP operation (issue #1
 
   afterAll(async () => {
     await new Promise<void>((resolve) => server?.close(() => resolve()));
+    await identityProvider?.stop();
     await pool?.end();
     await adminPool?.end();
     if (originalScopeMode === undefined) delete process.env.ALLDOTS_TENANT_SCOPE;

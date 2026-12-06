@@ -32,6 +32,7 @@ Related documents:
   - the PERMISSIVE policy `tenant_rows USING (true) WITH CHECK (true)`.
 
   The isolation policy is restrictive, so no later permissive policy can widen it.
+
 - `FORCE ROW LEVEL SECURITY` is not used. The migrating superuser owns the tables and bypasses RLS
   anyway. What protects the data is that no runtime role is a superuser, has `BYPASSRLS` or owns a
   table. Every service checks this at startup (`backend/packages/data/src/db/runtimeRoleAssertion.ts`).
@@ -120,12 +121,12 @@ The rules:
 
 `backend/packages/shared/src/tenantScope.ts` keeps the scope in an `AsyncLocalStorage`:
 
-| Current scope | `runInTenant(T)`             | `runAsSystem(r)`             |
-| ------------- | ---------------------------- | ---------------------------- |
-| none          | enters T                     | enters system `r`            |
-| system        | enters T                     | system, inner reason wins    |
-| tenant T      | runs `fn`                    | `TenantScopeConflictError`   |
-| tenant U      | `TenantScopeConflictError`   | `TenantScopeConflictError`   |
+| Current scope | `runInTenant(T)`           | `runAsSystem(r)`           |
+| ------------- | -------------------------- | -------------------------- |
+| none          | enters T                   | enters system `r`          |
+| system        | enters T                   | system, inner reason wins  |
+| tenant T      | runs `fn`                  | `TenantScopeConflictError` |
+| tenant U      | `TenantScopeConflictError` | `TenantScopeConflictError` |
 
 - `runInTenant` accepts only a canonical UUID. Postgres sees a system scope as no tenant.
 - `runDetachedAsSystem` starts a fresh system scope whatever the current one is. It is used only to
@@ -203,6 +204,7 @@ tenant by earliest, first or `LIMIT 1`.
   `ensureQueueSchema` (`backend/packages/queue/src/index.ts`) pre-registers the three identifiers, so
   the flush never inserts task rows. These rules keep search enqueues from deadlocking against each
   other.
+
 - Two-key advisory lock classes in use: 2331 (seed), 2332/2333 (search flush), 2334 (session device),
   2335 (queue schema grants).
   A new two-key lock takes an unused class.
@@ -242,6 +244,7 @@ tenant by earliest, first or `LIMIT 1`.
      (`sessionsStore.revokeSessionsForDevice`), together with their push subscriptions.
 
   A login without a `deviceId` revokes nothing. The mechanism relies on READ COMMITTED.
+
 - A failed `login_attempts` row is auto-committed on the `Pool` so that the operation's rollback
   cannot erase it (see [edges-io-and-errors.md](edges-io-and-errors.md#records-that-must-survive-a-failure)).
   The per-(email, address) lockout reads these rows.
@@ -271,18 +274,46 @@ tenant by earliest, first or `LIMIT 1`.
 
   It must not raise its isolation level.
 
+### External identities
+
+- An account links at most one Google and one Microsoft identity (`user_external_identities`,
+  global). An identity is the pair (`iss`, `sub`) of an ID token that `openid-client` validated
+  (signature through the provider's JWKS, `iss`, `aud`, `exp`, `nonce`); unique indexes on
+  (`issuer`, `subject`) and (`user_id`, `provider`) decide a conflicting link. An email address never
+  identifies, links or merges an identity: the provider's `email` claim is kept only for display.
+  Microsoft is discovered at its `common` endpoint, so `openid-client` expects each token's issuer to
+  be `https://login.microsoftonline.com/<tid>/v2.0` for the token's own `tid`; nothing else
+  re-implements that check.
+- `POST /api/auth/external/start` needs a web session and writes one `external_sign_in_states` row
+  (global): the SHA-256 hashes of `state` and of a browser binding, the `nonce` and the PKCE
+  verifier, valid for 10 minutes. The verifier is stored unsealed: the master key only wraps tenant
+  data keys, and the verifier is single use and useless without the code the provider sends to the
+  browser. The binding goes to the browser as the cookie
+  `alldots_external_sign_in` (`Path=/api/auth/external; HttpOnly; Secure; SameSite=Lax`).
+- `GET /api/auth/external/callback` consumes the state together with the binding cookie in one
+  guarded `UPDATE` and commits it, so a state is used at most once whatever follows. It redeems the
+  code outside any transaction, then links in its own transaction, which re-reads the binding with
+  `lockUserTenantBinding` and requires the state's session to be unrevoked and unexpired
+  (`FOR SHARE`). It always clears the cookie and answers `303` to
+  `/?page=external-sign-in&result=<result>` with `Referrer-Policy: no-referrer`. Log lines carry a
+  failure reason or error name, never a code, state, nonce, verifier, token or the binding.
+- `externalSignInStatesSweep` deletes states expired for over an hour; the tenant purge deletes a
+  user's identities and states with the user.
+
 ### Public auth throttles
 
 - The routes reachable without a session (login, password-reset request and consume, invitation
-  acceptance, the mail OAuth callback, the Google and Graph calendar webhooks, the Graph mail
-  webhook) are throttled per
+  acceptance, the external sign-in callback (`externalSignInCallback`), the mail OAuth callback, the
+  Google and Graph calendar webhooks, the Graph mail webhook) are throttled per
   client address in process memory (`createClientIpThrottle` in
   `backend/services/alldots-api/src/clientIpThrottle.ts`, limits in `CLIENT_IP_THROTTLE_LIMITS`). The
   same throttle counts five signed-in actions per user id: mailbox credential verification, a mail
   provider fetch on demand (`mailContentFetch`), a mail search that asks the providers
   (`mailRemoteSearch`), a native client's IMAP history claim or upload (`mailHistoryUpload`) and a
   project mail signals preview, which scans the tenant's whole mail index (`mailSignalPreview`).
-- The mail OAuth callback (`mailOauthCallback`), both calendar webhooks (`calendarWebhook`, one
+  Starting an external sign-in (`externalSignInStart`) is counted per client address like the public
+  routes.
+- The external sign-in callback, the mail OAuth callback (`mailOauthCallback`), both calendar webhooks (`calendarWebhook`, one
   budget shared by the two) and the Graph mail webhook (`mailWebhook`, its own budget) count every
   request before any database read; a refused one gets `429` with `Retry-After` (an empty body on
   the webhooks). A Graph calendar or mail batch looks each distinct `(subscriptionId, clientState)`
@@ -404,6 +435,7 @@ tenant by earliest, first or `LIMIT 1`.
        timeout, delete the tenant's idle `_private_job_queues` rows and check that none remain.
 
     The purge is the only writer of that queue table outside graphile-worker.
+
   - It checks `helpers.abortSignal` between chunks. When one tenant fails, the purge goes on with the
     others and rethrows the failures together.
 

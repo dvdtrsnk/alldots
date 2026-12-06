@@ -78,6 +78,8 @@ describe("Cache-Control on every API response (issue #1072)", () => {
     it(`answers ${route.name} (${route.method} ${route.path}) without credentials with no-store`, async () => {
       const res = await fetch(`${baseUrl}${route.path}`, {
         method: route.method,
+        // A public route may answer a redirect into the app; this checks that answer's own headers.
+        redirect: "manual",
         headers: route.method === "GET" ? undefined : { "Content-Type": "application/json" },
         body: route.method === "GET" ? undefined : JSON.stringify({}),
       });

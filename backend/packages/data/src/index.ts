@@ -662,33 +662,8 @@ export {
 } from "./calendar/materializeEventOccurrence.js";
 export { manifest as inboxPipelineModuleManifest } from "./inbox/inboxModuleManifest.js";
 
-export * from "./auth/types.js";
-export * from "./auth/passwordHash.js";
-export * from "./auth/token.js";
-export * from "./auth/locales.js";
-export * from "./auth/usersStore.js";
-export * from "./auth/sessionsStore.js";
-export * from "./auth/userAgentDevice.js";
-export * from "./auth/loginAttemptsStore.js";
-export * from "./auth/emailNormalization.js";
-// Explicit so `DISPLAY_NAME_MAX_LENGTH` stays out of the frozen public surface (`publicSurface.test.ts`).
-export { normalizeDisplayName } from "./auth/displayName.js";
-export * from "./auth/loginLockout.js";
-export * from "./auth/authActions.js";
-export * from "./auth/nativeBridge.js";
-export * from "./auth/passwordResetStore.js";
-export * from "./auth/passwordResetMail.js";
-// Explicit so `PASSWORD_RESET_REQUEST_MIN_DURATION_MS` stays out of the frozen public surface.
-export {
-  PASSWORD_RESET_TOKEN_TTL_SECONDS,
-  PASSWORD_RESET_RATE_LIMIT_WINDOW_SECONDS,
-  PASSWORD_RESET_MAX_REQUESTS_PER_WINDOW,
-  requestPasswordReset,
-  resetPassword,
-  type RequestPasswordResetInput,
-  type ResetPasswordInput,
-} from "./auth/passwordResetActions.js";
-export * from "./auth/passwordChangeActions.js";
+// The account, session and sign-in surface; `auth/index.ts` lists it.
+export * from "./auth/index.js";
 
 export * from "./push/types.js";
 export * from "./push/pushSubscriptionsStore.js";

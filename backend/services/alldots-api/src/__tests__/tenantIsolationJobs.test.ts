@@ -2281,6 +2281,33 @@ const cases: Record<string, TaskCase> = {
       };
     },
   },
+  [CORE_TASK_NAMES.EXTERNAL_SIGN_IN_STATES_SWEEP]: {
+    tenancy: "system",
+    touchesTenantTables: false,
+    async seed() {
+      // Production only writes states valid for ten minutes; the sweep needs one expired for over an hour. The
+      // two expiry expressions below are fixed literals.
+      const insertState = async (expiresAt: string): Promise<string> => {
+        const { rows } = await adminPool.query<{ id: string }>(
+          `INSERT INTO external_sign_in_states
+             (purpose, provider, platform, state_hash, nonce, code_verifier, browser_binding_hash, user_id, expires_at)
+           VALUES ('link', 'google', 'web', $1, 'nonce', 'verifier', $2, $3, ${expiresAt})
+           RETURNING id`,
+          [randomUUID(), randomUUID(), tenantA.userId],
+        );
+        return rows[0]!.id;
+      };
+      const expiredId = await insertState("now() - interval '2 hours'");
+      const liveId = await insertState("now() + interval '5 minutes'");
+      return async () => {
+        const { rows } = await adminPool.query<{ id: string }>(
+          "SELECT id FROM external_sign_in_states WHERE id = ANY($1::uuid[])",
+          [[expiredId, liveId]],
+        );
+        expect(rows).toEqual([{ id: liveId }]);
+      };
+    },
+  },
   [CALENDAR_SEND_EVENT_INVITATION_TASK]: {
     tenancy: "tenant",
     async seed(tenant) {

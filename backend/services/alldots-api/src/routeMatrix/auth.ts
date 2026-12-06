@@ -107,4 +107,22 @@ export const AUTH_ROUTES: RouteMatrixEntry[] = [
     public: false,
     tenancy: "account",
   },
+  {
+    name: "start external sign-in",
+    method: "POST",
+    path: "/api/auth/external/start",
+    surface: "api",
+    public: false,
+    tenancy: "account",
+  },
+  {
+    name: "external sign-in callback",
+    method: "GET",
+    path: "/api/auth/external/callback?code=example-code&state=example-state",
+    surface: "api",
+    public: true,
+    tenancy: "anonymous",
+    publicReason:
+      "Issue sp-5cd1455c-f99e-4e8f-84a1-83074c815f21: Google or Microsoft redirects the browser here, and a cookie is not a credential this route trusts. The single-use state, presented together with the httpOnly binding cookie set by the authenticated start route, is the credential; the link is written for the state's own user and session, both re-checked as active, and every unusable state ends as external_sign_in_failed.",
+  },
 ];

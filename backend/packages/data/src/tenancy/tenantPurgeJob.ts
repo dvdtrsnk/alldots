@@ -246,22 +246,38 @@ async function finalise(ctx: PurgeContext): Promise<void> {
     );
     for (const user of users) {
       const email = normalizeEmail(user.email);
-      // Zero rows is valid: a user may have no sessions, tokens, attempts or invites.
-      const pushSubscriptions = await client.query("DELETE FROM push_subscriptions WHERE user_id = $1", [user.id]);
-      const sessions = await client.query("DELETE FROM sessions WHERE user_id = $1", [user.id]);
-      const resetTokens = await client.query("DELETE FROM password_reset_tokens WHERE user_id = $1", [user.id]);
-      const loginAttempts = await client.query("DELETE FROM login_attempts WHERE email = $1", [email]);
-      const invites = await client.query("DELETE FROM invites WHERE email = $1", [email]);
+      // Zero rows is valid: a user may have no sessions, tokens, attempts or invites. Each count is read where it is
+      // deleted.
+      const { rowCount: pushSubscriptions } = await client.query("DELETE FROM push_subscriptions WHERE user_id = $1", [
+        user.id,
+      ]);
+      const { rowCount: externalIdentities } = await client.query(
+        "DELETE FROM user_external_identities WHERE user_id = $1",
+        [user.id],
+      );
+      // Before the sessions: a state references the session that started it.
+      const { rowCount: externalSignInStates } = await client.query(
+        "DELETE FROM external_sign_in_states WHERE user_id = $1",
+        [user.id],
+      );
+      const { rowCount: sessions } = await client.query("DELETE FROM sessions WHERE user_id = $1", [user.id]);
+      const { rowCount: resetTokens } = await client.query("DELETE FROM password_reset_tokens WHERE user_id = $1", [
+        user.id,
+      ]);
+      const { rowCount: loginAttempts } = await client.query("DELETE FROM login_attempts WHERE email = $1", [email]);
+      const { rowCount: invites } = await client.query("DELETE FROM invites WHERE email = $1", [email]);
       logger.info(
         {
           tenantId: ctx.tenantId,
           step: "identity",
           counts: {
-            pushSubscriptions: pushSubscriptions.rowCount ?? 0,
-            sessions: sessions.rowCount ?? 0,
-            resetTokens: resetTokens.rowCount ?? 0,
-            loginAttempts: loginAttempts.rowCount ?? 0,
-            invites: invites.rowCount ?? 0,
+            pushSubscriptions: pushSubscriptions ?? 0,
+            externalIdentities: externalIdentities ?? 0,
+            externalSignInStates: externalSignInStates ?? 0,
+            sessions: sessions ?? 0,
+            resetTokens: resetTokens ?? 0,
+            loginAttempts: loginAttempts ?? 0,
+            invites: invites ?? 0,
           },
         },
         "tenant_purge_step",

@@ -2,6 +2,7 @@ import { createServer } from "node:http";
 import {
   assertRuntimeRole,
   bindMailboxServiceLiveSyncStop,
+  createExternalIdentityProviderRegistry,
   createMailLiveSyncRoot,
   createPool,
   LocalFsBlobStorageWriter,
@@ -79,6 +80,17 @@ function optionalOAuthClient(idKey: string, secretKey: string): CustomRouteOAuth
   const client = readOAuthClient(process.env, idKey, secretKey);
   return "missingEnv" in client ? undefined : client;
 }
+
+/**
+ * Google and Microsoft sign-in. An unset or empty pair leaves that provider unavailable; its start route answers
+ * `external_provider_unavailable`.
+ */
+const externalIdentityProviders = createExternalIdentityProviderRegistry({
+  clients: {
+    google: optionalOAuthClient("GOOGLE_SIGN_IN_CLIENT_ID", "GOOGLE_SIGN_IN_CLIENT_SECRET"),
+    microsoft: optionalOAuthClient("MICROSOFT_SIGN_IN_CLIENT_ID", "MICROSOFT_SIGN_IN_CLIENT_SECRET"),
+  },
+});
 
 // The live-sync root is created after the dispatcher and bound to this control there. A restart or
 // stop through it also closes the account's kept IMAP sync session.
@@ -168,6 +180,7 @@ const dispatch = await createDispatcher(pool, {
   speechGateway: { port: Number(process.env.AI_GATEWAY_PORT ?? "3002"), token: speechGatewayToken },
   maxFileSizeBytes,
   trustProxy,
+  externalIdentityProviders,
   customRouteDependencies,
 });
 const syncServer = await createSyncUpgradeHandler(pool);

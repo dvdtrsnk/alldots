@@ -11,7 +11,13 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Pool } from "pg";
 import { CAPABILITY_IDS, withTraceContext, type GenericApplicationPort } from "@alldots/shared";
 import { createGenericApplicationService, createGenericOperationGateway } from "@alldots/application";
-import type { BlobStorageWriter, InviteMailer, PasswordResetMailer, loadFullModuleRegistry } from "@alldots/data";
+import type {
+  BlobStorageWriter,
+  ExternalIdentityProviderRegistry,
+  InviteMailer,
+  PasswordResetMailer,
+  loadFullModuleRegistry,
+} from "@alldots/data";
 import { createMcpRequestListener } from "./mcp/mcpHandler.js";
 import {
   createCustomRouteDependencies,
@@ -82,6 +88,8 @@ export interface AppOptions {
   maxFileSizeBytes: number;
   /** Login throttling keys on the last `X-Forwarded-For` hop. */
   trustProxy?: boolean;
+  /** Google and Microsoft sign-in; absent means neither provider is available. */
+  externalIdentityProviders?: ExternalIdentityProviderRegistry;
   /**
    * Absent means the empty container. `createDispatcher` adds its registry provider, and a
    * `throttle` when the container carries none.
@@ -217,6 +225,7 @@ export async function createDispatcher(
     passwordResetMailer: options.passwordResetMailer,
     appBaseUrl: options.appBaseUrl,
     trustProxy: options.trustProxy,
+    externalIdentityProviders: options.externalIdentityProviders,
   });
   const notificationsListener = createNotificationsRequestListener(pool);
   const setupListener = createSetupRequestListener(pool, { setupToken: options.setupToken });

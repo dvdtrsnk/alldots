@@ -16,6 +16,12 @@ import {
   requestPasswordReset,
   resetPassword,
   changePassword,
+  startExternalSignIn,
+  completeExternalSignIn,
+  createExternalIdentityProviderRegistry,
+  EXTERNAL_SIGN_IN_PROVIDERS,
+  EXTERNAL_SIGN_IN_PURPOSES,
+  EXTERNAL_SIGN_IN_PLATFORMS,
   SESSION_MAX_LIFETIME_SECONDS,
   SESSION_PLATFORMS,
   SESSION_DELIVERY_CHANNEL_BY_PLATFORM,
@@ -26,12 +32,14 @@ import {
   type SessionDeliveryChannel,
   type AuthenticatedIdentity,
   type PasswordResetMailer,
+  type ExternalIdentityProviderRegistry,
+  type ExternalSignInOutcome,
 } from "@alldots/data";
 import { runAsSystem, runInTenant } from "@alldots/shared";
 import type { Pool } from "pg";
 import { toPublicErrorBody } from "./adapter/errorContract.js";
 import { assertUuid, requireJsonObjectBody, requireStringField } from "./adapter/requestValidation.js";
-import { PayloadTooLargeError, readJsonBody, sendJson } from "./adapter/http.js";
+import { NO_STORE, PayloadTooLargeError, readJsonBody, sendJson } from "./adapter/http.js";
 import { clientIpFromRequest } from "./clientIp.js";
 import {
   createClientIpThrottle,
@@ -81,6 +89,34 @@ function sessionCookieHeader(token: string, maxAgeSeconds: number): string {
 }
 
 const CLEAR_SESSION_COOKIE = `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`;
+
+/** Binds a Google or Microsoft sign-in to the browser that started it; only the external sign-in routes see it. */
+export const EXTERNAL_SIGN_IN_COOKIE_NAME = "alldots_external_sign_in";
+const EXTERNAL_SIGN_IN_COOKIE_ATTRIBUTES = "Path=/api/auth/external; HttpOnly; Secure; SameSite=Lax";
+/** The lifetime of the stored state. */
+const EXTERNAL_SIGN_IN_COOKIE_MAX_AGE_SECONDS = 600;
+const CLEAR_EXTERNAL_SIGN_IN_COOKIE = `${EXTERNAL_SIGN_IN_COOKIE_NAME}=; ${EXTERNAL_SIGN_IN_COOKIE_ATTRIBUTES}; Max-Age=0`;
+
+const EXTERNAL_SIGN_IN_START_PATH = "/api/auth/external/start";
+const EXTERNAL_SIGN_IN_CALLBACK_PATH = "/api/auth/external/callback";
+
+function externalSignInCookieHeader(binding: string): string {
+  return `${EXTERNAL_SIGN_IN_COOKIE_NAME}=${encodeURIComponent(binding)}; ${EXTERNAL_SIGN_IN_COOKIE_ATTRIBUTES}; Max-Age=${EXTERNAL_SIGN_IN_COOKIE_MAX_AGE_SECONDS}`;
+}
+
+function readExternalSignInCookie(req: IncomingMessage): string | null {
+  const cookieHeader = req.headers.cookie;
+  if (!cookieHeader) return null;
+  return parseCookieHeader(cookieHeader)[EXTERNAL_SIGN_IN_COOKIE_NAME] ?? null;
+}
+
+function requireKnownField<T extends string>(body: Record<string, unknown>, field: string, allowed: readonly T[]): T {
+  const value = allowed.find((candidate) => candidate === body[field]);
+  if (value === undefined) {
+    throw new ValidationError(`'${field}' must be one of: ${allowed.join(", ")}`, { field });
+  }
+  return value;
+}
 
 /**
  * Throws `UnauthorizedError` for a missing, invalid, expired or revoked token, or one presented
@@ -179,6 +215,8 @@ export interface AuthRequestListenerOptions {
   trustProxy?: boolean;
   /** Defaults to one fresh limiter per listener. */
   clientIpThrottle?: ClientIpThrottle;
+  /** Google and Microsoft sign-in; defaults to a registry with no provider available. */
+  externalIdentityProviders?: ExternalIdentityProviderRegistry;
 }
 
 /**
@@ -192,6 +230,26 @@ export interface AuthRequestListenerOptions {
  */
 export function createAuthRequestListener(pool: Pool, options: AuthRequestListenerOptions) {
   const clientIpThrottle = options.clientIpThrottle ?? createClientIpThrottle();
+  const externalIdentityProviders =
+    options.externalIdentityProviders ?? createExternalIdentityProviderRegistry({ clients: {} });
+  const externalSignInRedirectUri = new URL(EXTERNAL_SIGN_IN_CALLBACK_PATH, options.appBaseUrl).toString();
+
+  /**
+   * Every callback ends here: the binding cookie is cleared and the browser goes back to the app with the result.
+   * `no-referrer` keeps the code and state of this request's URL out of the app's `Referer`.
+   */
+  function redirectExternalSignInResult(res: ServerResponse, outcome: ExternalSignInOutcome): void {
+    const location = new URL("/", options.appBaseUrl);
+    location.searchParams.set("page", "external-sign-in");
+    location.searchParams.set("result", outcome.result);
+    res.writeHead(303, {
+      Location: location.toString(),
+      "Set-Cookie": CLEAR_EXTERNAL_SIGN_IN_COOKIE,
+      "Referrer-Policy": "no-referrer",
+      "Cache-Control": NO_STORE,
+    });
+    res.end();
+  }
 
   /**
    * Answers 429 and returns `null` when over the limit; callers return before reading the body.
@@ -277,6 +335,52 @@ export function createAuthRequestListener(pool: Pool, options: AuthRequestListen
         } else {
           sendJson(res, 200, { token: result.token, user });
         }
+        return;
+      }
+
+      if (req.method === "POST" && url.pathname === EXTERNAL_SIGN_IN_START_PATH) {
+        const ip = clientIpFromRequest(req, { trustProxy: options.trustProxy ?? false });
+        if (!acquireOrRefuse(res, "externalSignInStart", ip)) return;
+        const identity = await authenticateRequest(pool, req);
+        // The binding travels in a cookie, which only a browser session carries.
+        if (identity.session.platform !== "web") throw new UnauthorizedError();
+        const body = requireJsonObjectBody(await readJsonBody(req, { maxBytes: MAX_BODY_BYTES }));
+        const started = await startExternalSignIn(pool, externalIdentityProviders, {
+          provider: requireKnownField(body, "provider", EXTERNAL_SIGN_IN_PROVIDERS),
+          purpose: requireKnownField(body, "purpose", EXTERNAL_SIGN_IN_PURPOSES),
+          platform: requireKnownField(body, "platform", EXTERNAL_SIGN_IN_PLATFORMS),
+          userId: identity.user.id,
+          sessionId: identity.session.id,
+          redirectUri: externalSignInRedirectUri,
+        });
+        sendJson(
+          res,
+          200,
+          { authorizeUrl: started.authorizeUrl },
+          { "Set-Cookie": externalSignInCookieHeader(started.browserBinding) },
+        );
+        return;
+      }
+
+      // Public: the provider sends the browser here. Counted before any database read.
+      if (req.method === "GET" && url.pathname === EXTERNAL_SIGN_IN_CALLBACK_PATH) {
+        const ip = clientIpFromRequest(req, { trustProxy: options.trustProxy ?? false });
+        if (!acquireOrRefuse(res, "externalSignInCallback", ip)) return;
+        const callbackUrl = new URL(externalSignInRedirectUri);
+        callbackUrl.search = url.search;
+        let outcome: ExternalSignInOutcome;
+        try {
+          outcome = await completeExternalSignIn(pool, externalIdentityProviders, {
+            callbackUrl,
+            browserBinding: readExternalSignInCookie(req),
+          });
+        } catch (err) {
+          // The browser still has to be sent back and its cookie cleared. Only the error's name is logged: this
+          // request's URL and the provider's answers carry the code and state.
+          logger.error({ errorName: err instanceof Error ? err.name : typeof err }, "external_sign_in_callback_failed");
+          outcome = { result: "external_sign_in_failed" };
+        }
+        redirectExternalSignInResult(res, outcome);
         return;
       }
 

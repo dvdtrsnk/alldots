@@ -1333,6 +1333,44 @@ ALTER TABLE ONLY public.external_credentials
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.external_credentials TO alldots_side;
 
 -- ----------------------------------------------------------------------------------------------------
+-- external_sign_in_states
+-- ----------------------------------------------------------------------------------------------------
+
+CREATE TABLE public.external_sign_in_states (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    purpose text NOT NULL,
+    provider text NOT NULL,
+    platform text NOT NULL,
+    state_hash text NOT NULL,
+    nonce text NOT NULL,
+    code_verifier text NOT NULL,
+    browser_binding_hash text NOT NULL,
+    user_id uuid,
+    session_id uuid,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    expires_at timestamp with time zone DEFAULT (now() + '00:10:00'::interval) NOT NULL,
+    used_at timestamp with time zone,
+    CONSTRAINT external_sign_in_states_purpose_check CHECK ((purpose = 'link'::text)),
+    CONSTRAINT external_sign_in_states_provider_check CHECK ((provider = ANY (ARRAY['google'::text, 'microsoft'::text]))),
+    CONSTRAINT external_sign_in_states_platform_check CHECK ((platform = 'web'::text))
+);
+
+COMMENT ON TABLE public.external_sign_in_states IS 'alldots:tenancy=global';
+
+ALTER TABLE ONLY public.external_sign_in_states
+    ADD CONSTRAINT external_sign_in_states_pkey PRIMARY KEY (id);
+
+CREATE UNIQUE INDEX external_sign_in_states_state_hash_key ON public.external_sign_in_states USING btree (state_hash);
+
+CREATE INDEX external_sign_in_states_expires_idx ON public.external_sign_in_states USING btree (expires_at);
+
+CREATE INDEX external_sign_in_states_user_id_idx ON public.external_sign_in_states USING btree (user_id) WHERE (user_id IS NOT NULL);
+
+CREATE INDEX external_sign_in_states_session_id_idx ON public.external_sign_in_states USING btree (session_id) WHERE (session_id IS NOT NULL);
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.external_sign_in_states TO alldots_data;
+
+-- ----------------------------------------------------------------------------------------------------
 -- heartbeat_occurrences
 -- ----------------------------------------------------------------------------------------------------
 
@@ -3196,6 +3234,33 @@ GRANT SELECT ON TABLE public.transcript_action_item_states TO alldots_side;
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.transcript_action_item_states TO alldots_data;
 
 -- ----------------------------------------------------------------------------------------------------
+-- user_external_identities
+-- ----------------------------------------------------------------------------------------------------
+
+CREATE TABLE public.user_external_identities (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    user_id uuid NOT NULL,
+    provider text NOT NULL,
+    issuer text NOT NULL,
+    subject text NOT NULL,
+    email_at_provider text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    last_used_at timestamp with time zone,
+    CONSTRAINT user_external_identities_provider_check CHECK ((provider = ANY (ARRAY['google'::text, 'microsoft'::text])))
+);
+
+COMMENT ON TABLE public.user_external_identities IS 'alldots:tenancy=global';
+
+ALTER TABLE ONLY public.user_external_identities
+    ADD CONSTRAINT user_external_identities_pkey PRIMARY KEY (id);
+
+CREATE UNIQUE INDEX user_external_identities_issuer_subject_key ON public.user_external_identities USING btree (issuer, subject);
+
+CREATE UNIQUE INDEX user_external_identities_user_provider_key ON public.user_external_identities USING btree (user_id, provider);
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.user_external_identities TO alldots_data;
+
+-- ----------------------------------------------------------------------------------------------------
 -- users
 -- ----------------------------------------------------------------------------------------------------
 
@@ -3510,6 +3575,12 @@ ALTER TABLE ONLY public.docs
 
 ALTER TABLE ONLY public.external_credentials
     ADD CONSTRAINT external_credentials_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
+
+ALTER TABLE ONLY public.external_sign_in_states
+    ADD CONSTRAINT external_sign_in_states_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id);
+
+ALTER TABLE ONLY public.external_sign_in_states
+    ADD CONSTRAINT external_sign_in_states_session_id_fkey FOREIGN KEY (session_id) REFERENCES public.sessions(id);
 
 ALTER TABLE ONLY public.heartbeat_occurrences
     ADD CONSTRAINT heartbeat_occurrences_heartbeat_id_fkey FOREIGN KEY (heartbeat_id) REFERENCES public.project_heartbeats(id) ON DELETE CASCADE;
@@ -3852,6 +3923,9 @@ ALTER TABLE ONLY public.tenant_observability_checks
 
 ALTER TABLE ONLY public.transcript_action_item_states
     ADD CONSTRAINT transcript_action_item_states_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
+
+ALTER TABLE ONLY public.user_external_identities
+    ADD CONSTRAINT user_external_identities_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id);
 
 ALTER TABLE ONLY public.users
     ADD CONSTRAINT users_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
