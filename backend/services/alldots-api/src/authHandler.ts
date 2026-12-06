@@ -291,7 +291,7 @@ export function createAuthRequestListener(pool: Pool, options: AuthRequestListen
 
   /**
    * An app's callback sets and clears no cookie: the app gets `handoff=<code>` for a sign-in, `result=linked` for a
-   * link, or `error=<code>` with the web callback's codes.
+   * link, `result=reauthenticated` for a re-authentication, or `error=<code>` with the web callback's codes.
    */
   function redirectExternalSignInToApp(res: ServerResponse, outcome: ExternalSignInOutcome): void {
     const location = new URL(APP_SIGN_IN_URL);
@@ -300,6 +300,7 @@ export function createAuthRequestListener(pool: Pool, options: AuthRequestListen
         location.searchParams.set("handoff", outcome.code);
         break;
       case "linked":
+      case "reauthenticated":
         location.searchParams.set("result", outcome.result);
         break;
       case "signedIn":
@@ -399,8 +400,8 @@ export function createAuthRequestListener(pool: Pool, options: AuthRequestListen
         return;
       }
 
-      // A `signIn` and an `acceptInvitation` start without a session; every other purpose is a `link` and needs a
-      // session, checked before the rest of the body is validated.
+      // A `signIn` and an `acceptInvitation` start without a session; every other purpose (`link`, `reauthenticate`)
+      // needs one, checked before the rest of the body is validated.
       if (req.method === "POST" && url.pathname === EXTERNAL_SIGN_IN_START_PATH) {
         const ip = clientIpFromRequest(req, { trustProxy: options.trustProxy ?? false });
         if (!acquireOrRefuse(res, "externalSignInStart", ip)) return;
@@ -414,7 +415,7 @@ export function createAuthRequestListener(pool: Pool, options: AuthRequestListen
         let started: Awaited<ReturnType<typeof startExternalSignIn>>;
         try {
           let owner: ExternalSignInStartOwner;
-          let linkingPlatform: SessionPlatform | null = null;
+          let sessionPlatform: SessionPlatform | null = null;
           if (body.purpose === "signIn") {
             owner = { purpose: "signIn" };
           } else if (body.purpose === "acceptInvitation") {
@@ -425,15 +426,19 @@ export function createAuthRequestListener(pool: Pool, options: AuthRequestListen
             };
           } else {
             const identity = await authenticateRequest(pool, req);
-            // Every other purpose is a `link`; an unknown one is refused here.
-            requireKnownField(body, "purpose", EXTERNAL_SIGN_IN_PURPOSES);
-            owner = { purpose: "link", userId: identity.user.id, sessionId: identity.session.id };
-            linkingPlatform = identity.session.platform;
+            // An unknown purpose is refused here; `signIn` and `acceptInvitation` were taken above.
+            const purpose = requireKnownField(body, "purpose", EXTERNAL_SIGN_IN_PURPOSES);
+            owner = {
+              purpose: purpose === "reauthenticate" ? "reauthenticate" : "link",
+              userId: identity.user.id,
+              sessionId: identity.session.id,
+            };
+            sessionPlatform = identity.session.platform;
           }
           const platform = requireKnownField(body, "platform", EXTERNAL_SIGN_IN_PLATFORMS);
-          // A browser's link is bound by a cookie only a browser session carries; an app links with its own Bearer
-          // session.
-          if (linkingPlatform !== null && linkingPlatform !== platform) throw new UnauthorizedError();
+          // A browser's link or re-authentication is bound by a cookie only a browser session carries; an app's uses
+          // its own Bearer session.
+          if (sessionPlatform !== null && sessionPlatform !== platform) throw new UnauthorizedError();
           let client: ExternalSignInStateClient;
           if (platform === "web") {
             if (body.handoffChallenge !== undefined) {

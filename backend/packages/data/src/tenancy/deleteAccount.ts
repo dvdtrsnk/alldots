@@ -4,7 +4,7 @@ import { normalizeEmail } from "../auth/emailNormalization.js";
 import { getFailureStreak, recordLoginAttempt } from "../auth/loginAttemptsStore.js";
 import { lockoutDurationSeconds } from "../auth/loginLockout.js";
 import { verifyPassword } from "../auth/passwordHash.js";
-import { revokeAllSessionsForUser } from "../auth/sessionsStore.js";
+import { isRecentlyReauthenticated, revokeAllSessionsForUser } from "../auth/sessionsStore.js";
 import { getUserById } from "../auth/usersStore.js";
 import type { UserRole } from "../auth/types.js";
 import { assertKnownValue } from "../dbRowValidation.js";
@@ -30,6 +30,17 @@ export class ReauthenticationFailedError extends ChokePointError {
   constructor() {
     super(403, "reauthentication_failed", "Password is incorrect");
     this.name = "ReauthenticationFailedError";
+  }
+}
+
+/**
+ * A sensitive write confirmed by the calling session instead of a password, whose session was not re-authenticated with
+ * a linked identity recently enough (`isRecentlyReauthenticated`).
+ */
+export class ReauthenticationRequiredError extends ChokePointError {
+  constructor() {
+    super(403, "reauthentication_required", "Confirm it is you again before this change");
+    this.name = "ReauthenticationRequiredError";
   }
 }
 
@@ -94,18 +105,33 @@ async function lockUserAndGuardLastAdmin(
   return { tenantId: row.tenant_id, passwordHash: row.password_hash };
 }
 
-export interface DeleteOwnAccountInput {
-  userId: string;
-  tenantId: string;
-  password: string;
-  ip: string;
-}
+/** Confirmed by the current password, or without one by the calling session's recent re-authentication. */
+export type DeleteOwnAccountInput = { userId: string; tenantId: string } & (
+  { password: string; ip: string } | { password?: undefined; sessionId: string }
+);
 
 /**
- * Password re-entry with `login`'s lockout and timing-safe check; a failure records an auto-committed attempt.
+ * With a password: re-entry with `login`'s lockout and timing-safe check; a failure records an auto-committed attempt.
  * Then one transaction refuses the last active admin, rejects a hash changed since, and begins deletion.
+ *
+ * Without one: one transaction locks the user and refuses the last active admin, then requires the calling session to
+ * be recently re-authenticated (`ReauthenticationRequiredError`), and begins deletion.
  */
 export async function deleteOwnAccount(pool: Pool, input: DeleteOwnAccountInput): Promise<void> {
+  if (input.password === undefined) {
+    const { sessionId } = input;
+    await runInTenant(input.tenantId, () =>
+      withTransaction(pool, async (client) => {
+        const locked = await lockUserAndGuardLastAdmin(client, input.userId);
+        if (!(await isRecentlyReauthenticated(client, { userId: input.userId, sessionId }))) {
+          throw new ReauthenticationRequiredError();
+        }
+        await beginTenantDeletion(client, locked.tenantId);
+      }),
+    );
+    return;
+  }
+  const { password } = input;
   const user = await getUserById(pool, input.userId);
   if (!user) throw new NotFoundError("Account not found", { userId: input.userId });
   // No password to re-enter: not a guess at one, so no attempt is recorded.
@@ -120,7 +146,7 @@ export async function deleteOwnAccount(pool: Pool, input: DeleteOwnAccountInput)
     locked = Date.now() < lockedUntil;
   }
   // A locked pair skips verification, exactly as `login` does.
-  const passwordOk = !locked && (await verifyPassword(currentHash, input.password));
+  const passwordOk = !locked && (await verifyPassword(currentHash, password));
   if (locked || !passwordOk) {
     await recordLoginAttempt(pool, { email, ip: input.ip, succeeded: false });
     throw new ReauthenticationFailedError();

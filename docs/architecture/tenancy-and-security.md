@@ -248,9 +248,10 @@ tenant by earliest, first or `LIMIT 1`.
 
 - An account may have no password (`users.password_hash` is `NULL`): one created by accepting an
   invitation with an external identity. `login` verifies such an account against the same dummy
-  hash an unknown email uses and answers like a wrong password; `changePassword` and
-  `deleteOwnAccount` refuse it with `reauthentication_failed`. A password-reset mail to its address
-  sets its first password.
+  hash an unknown email uses and answers like a wrong password; `changePassword`, and
+  `deleteOwnAccount` given a password, refuse it with `reauthentication_failed`. It deletes itself
+  after a [re-authentication](#re-authentication). A password-reset mail to its address sets its
+  first password.
 - A failed `login_attempts` row is auto-committed on the `Pool` so that the operation's rollback
   cannot erase it (see [edges-io-and-errors.md](edges-io-and-errors.md#records-that-must-survive-a-failure)).
   The per-(email, address) lockout reads these rows.
@@ -298,11 +299,12 @@ tenant by earliest, first or `LIMIT 1`.
   the same locked issuance `login` uses (see [Sessions and login](#sessions-and-login)); the
   identity's `last_used_at` is written in that transaction by an `UPDATE` matching its row, so an
   identity unlinked before that write rolls the session back.
-- `POST /api/auth/external/start` needs, for a `link`, a session of the body's `platform` (a web
-  cookie session, or an iOS or macOS Bearer session) and none for a `signIn` or an
-  `acceptInvitation`. An `acceptInvitation` is also counted under `invitationAccept` (one limiter
-  shared with `POST /api/invitations/accept`), refuses an unusable invitation with the same 404 and
-  stores the invitation id and the normalized display name in the state. The start writes one
+- `POST /api/auth/external/start` needs, for a `link` or a `reauthenticate`, a session of the body's
+  `platform` (a web cookie session, or an iOS or macOS Bearer session), whose user and session id
+  the state stores, and none for a `signIn` or an `acceptInvitation`. An `acceptInvitation` is also
+  counted under `invitationAccept` (one limiter shared with `POST /api/invitations/accept`), refuses
+  an unusable invitation with the same 404 and stores the invitation id and the normalized display
+  name in the state. The start writes one
   `external_sign_in_states` row (global): the SHA-256 hash of `state`, the `nonce` and the PKCE
   verifier, valid for 10 minutes, and the client's binding. The verifier is stored unsealed: the
   master key only wraps tenant data keys, and the verifier is single use and useless without the code
@@ -318,8 +320,9 @@ tenant by earliest, first or `LIMIT 1`.
   binding cookie; an app's state by `state` alone, because what the callback hands back is useless
   without the app's verifier. It redeems the code outside any transaction, then runs the purpose's
   write in its own transaction. A link re-reads the binding with `lockUserTenantBinding` and requires
-  the state's session to be unrevoked and unexpired (`FOR SHARE`); a web sign-in also sets the session
-  cookie. An invitation acceptance runs `acceptInvitation`'s own steps (`tenancy/acceptInvitation.ts`,
+  the state's session to be unrevoked and unexpired (`FOR SHARE`); a re-authentication marks that
+  session (see [Re-authentication](#re-authentication)); a web sign-in also sets the session cookie.
+  An invitation acceptance runs `acceptInvitation`'s own steps (`tenancy/acceptInvitation.ts`,
   shared rather than copied): the invitation locked usable `FOR UPDATE` (a refused one is
   `external_sign_in_failed`), the tenant and the `member` account with no password and the state's
   display name (else the token's `name` claim), the identity, the invitation marked accepted, all in
@@ -330,7 +333,7 @@ tenant by earliest, first or `LIMIT 1`.
   - A `web` state's callback always clears the cookie and answers `303` to
     `/?page=external-sign-in&result=<result>`.
   - An app's callback sets no cookie and answers `302` to `alldots://sign-in` with `result=linked`,
-    `handoff=<code>` for a sign-in, or `error=<code>` with the web codes.
+    `result=reauthenticated`, `handoff=<code>` for a sign-in, or `error=<code>` with the web codes.
   - A state that cannot be used is answered on the platform that started it; an unknown state on the
     web. Every answer carries `Referrer-Policy: no-referrer`. Log lines carry a failure reason or
     error name, never a code, state, nonce, verifier, handoff, token or the binding.
@@ -352,6 +355,28 @@ tenant by earliest, first or `LIMIT 1`.
 
 - `externalSignInStatesSweep` deletes states and handoffs expired for over an hour; the tenant purge
   deletes a user's handoffs, identities and states with the user.
+
+### Re-authentication
+
+- A signed-in person confirms a sensitive change without a password by signing in again with an
+  identity linked to their own account: `POST /api/auth/external/start` with
+  `purpose: "reauthenticate"`. The authorization request adds `prompt=login` and `max_age=300`, and
+  the callback requires the ID token's `auth_time` to be at most 300 seconds old.
+- The callback requires the token's (`iss`, `sub`) to be an identity of the state's user; any other
+  identity, an old or missing `auth_time`, an inactive tenant and a session revoked or expired since
+  the start answer `external_sign_in_failed` and mark nothing. In one transaction it re-reads the
+  binding with `lockUserTenantBinding`, sets `sessions.reauthenticated_at = now()` on the state's
+  active session only, and writes the identity's `last_used_at` by an `UPDATE` matching its row, so an
+  identity unlinked in between rolls the mark back. It answers `result=reauthenticated`.
+- The mark confirms a write for 300 seconds (`REAUTHENTICATION_WINDOW_SECONDS`). Only
+  `isRecentlyReauthenticated` (`auth/sessionsStore.ts`) decides it, in the transaction of the write
+  that requires it, reading the session row under a lock. `POST /api/account/delete` without
+  `password` requires it of the calling session (else 403 `reauthentication_required`); with a
+  password the password check runs as before.
+- Lock order: the user row, the tenant row, then the session row. The mark takes them through
+  `lockUserTenantBinding` and its `UPDATE`; `isRecentlyReauthenticated` through
+  `lockUserTenantBinding` and `FOR SHARE`. Account deletion locks the user row `FOR UPDATE` before
+  either.
 
 ### Public auth throttles
 

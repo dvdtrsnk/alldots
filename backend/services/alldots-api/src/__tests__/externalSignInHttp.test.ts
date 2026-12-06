@@ -1456,6 +1456,232 @@ describe("external sign-in: accepting an invitation with an external identity", 
   });
 });
 
+const REAUTHENTICATE_BODY = { provider: "google", purpose: "reauthenticate", platform: "web" };
+
+describe("external sign-in: re-authenticating with a linked identity", () => {
+  let server: Listening;
+  const api = createApi(() => server.base);
+
+  beforeEach(async () => {
+    await resetDatabase(pool);
+    server = await listen(listenerWith(pool));
+  });
+
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    await server.close();
+  });
+
+  const now = () => Math.floor(Date.now() / 1000);
+
+  /** A user with `subject` linked, and the web session that will re-authenticate. */
+  async function linkedUser(
+    email: string,
+    subject: string,
+  ): Promise<{ user: UserRow; cookie: string; sessionId: string }> {
+    const user = await makeUser(email);
+    const session = await api.webSession(email);
+    op.setNextIdToken({ sub: subject });
+    expect((await api.link(session.cookie)).result).toBe("linked");
+    return { user, ...session };
+  }
+
+  async function startReauthentication(cookie: string): Promise<{ authorizeUrl: string; binding: string }> {
+    const res = await api.start({ Cookie: cookie }, REAUTHENTICATE_BODY);
+    expect(res.status).toBe(200);
+    return {
+      authorizeUrl: startBody.parse(await res.json()).authorizeUrl,
+      binding: cookieValue(res, EXTERNAL_SIGN_IN_COOKIE_NAME),
+    };
+  }
+
+  /** Starts a re-authentication for the session, lets the provider answer, and presents its redirect. */
+  async function reauthenticate(cookie: string): Promise<CallbackAnswer> {
+    const started = await startReauthentication(cookie);
+    const redirected = await op.authorize(started.authorizeUrl);
+    return api.callback(redirected.search, started.binding);
+  }
+
+  /** The ids of the sessions marked re-authenticated. */
+  async function markedSessions(): Promise<string[]> {
+    const { rows } = await pool.query<{ id: string }>(
+      "SELECT id FROM sessions WHERE reauthenticated_at IS NOT NULL ORDER BY id",
+    );
+    return rows.map((row) => row.id);
+  }
+
+  async function expectFailedAndUnmarked(answer: CallbackAnswer): Promise<void> {
+    expect(answer.status).toBe(303);
+    expect(answer.location?.href).toBe(`${APP_BASE_URL}/?page=external-sign-in&result=external_sign_in_failed`);
+    expect(answer.cookies).toEqual([CLEARED_BINDING]);
+    expect(await markedSessions()).toEqual([]);
+  }
+
+  describe(`POST ${START_PATH}`, () => {
+    it("asks the provider for a fresh sign-in of at most five minutes and stores the calling user and session", async () => {
+      const { user, cookie, sessionId } = await linkedUser("person@example.com", "google-subject-1");
+
+      const { authorizeUrl } = await startReauthentication(cookie);
+
+      const url = new URL(authorizeUrl);
+      expect(url.searchParams.get("prompt")).toBe("login");
+      expect(url.searchParams.get("max_age")).toBe("300");
+      const { rows } = await pool.query<{ purpose: string; user_id: string | null; session_id: string | null }>(
+        "SELECT purpose, user_id, session_id FROM external_sign_in_states WHERE used_at IS NULL",
+      );
+      expect(rows).toEqual([{ purpose: "reauthenticate", user_id: user.id, session_id: sessionId }]);
+    });
+
+    it("answers 401 for a re-authentication without a session and writes no state", async () => {
+      const res = await api.start({}, REAUTHENTICATE_BODY);
+
+      expect(res.status).toBe(401);
+      expect(await stateCount()).toBe(0);
+    });
+
+    it("answers 401 for a web re-authentication with a native session", async () => {
+      await makeUser("person@example.com");
+      const { token } = tokenBody.parse(await (await api.login("person@example.com", "ios")).json());
+
+      const res = await api.start({ Authorization: `Bearer ${token}` }, REAUTHENTICATE_BODY);
+
+      expect(res.status).toBe(401);
+      expect(await stateCount()).toBe(0);
+    });
+  });
+
+  describe(`GET ${CALLBACK_PATH}`, () => {
+    it("marks the calling session and no other, marks the identity used and redirects with reauthenticated", async () => {
+      const { cookie, sessionId } = await linkedUser("person@example.com", "google-subject-1");
+      const other = await api.webSession("person@example.com");
+      op.setNextIdToken({ sub: "google-subject-1", authTime: now() - 60 });
+
+      const answer = await reauthenticate(cookie);
+
+      expect(answer.status).toBe(303);
+      expect(answer.location?.href).toBe(`${APP_BASE_URL}/?page=external-sign-in&result=reauthenticated`);
+      expect(answer.cookies).toEqual([CLEARED_BINDING]);
+      expect(answer.referrerPolicy).toBe("no-referrer");
+      expect(await markedSessions()).toEqual([sessionId]);
+      expect(await markedSessions()).not.toContain(other.sessionId);
+      const { rows } = await pool.query<{ used: boolean }>(
+        "SELECT last_used_at IS NOT NULL AS used FROM user_external_identities",
+      );
+      expect(rows).toEqual([{ used: true }]);
+    });
+
+    it("refuses an identity linked to another account", async () => {
+      const { cookie } = await linkedUser("person@example.com", "google-subject-1");
+      await linkedUser("other@example.com", "google-subject-2");
+      op.setNextIdToken({ sub: "google-subject-2", authTime: now() });
+
+      await expectFailedAndUnmarked(await reauthenticate(cookie));
+    });
+
+    it("refuses an identity linked to nobody", async () => {
+      const { cookie } = await linkedUser("person@example.com", "google-subject-1");
+      op.setNextIdToken({ sub: "google-subject-unknown", authTime: now() });
+
+      await expectFailedAndUnmarked(await reauthenticate(cookie));
+    });
+
+    it.each([
+      ["older than five minutes", { authTime: Math.floor(Date.now() / 1000) - 600 }],
+      ["missing", {}],
+    ])("refuses a token whose auth_time is %s", async (_name, overrides) => {
+      const { cookie } = await linkedUser("person@example.com", "google-subject-1");
+      const tokenRequests = op.tokenRequestCount();
+      op.setNextIdToken({ sub: "google-subject-1", ...overrides });
+
+      await expectFailedAndUnmarked(await reauthenticate(cookie));
+      expect(op.tokenRequestCount()).toBe(tokenRequests + 1);
+    });
+
+    it("refuses when the starting session was revoked before the callback", async () => {
+      const { user, cookie, sessionId } = await linkedUser("person@example.com", "google-subject-1");
+      const started = await startReauthentication(cookie);
+      op.setNextIdToken({ sub: "google-subject-1", authTime: now() });
+      const redirected = await op.authorize(started.authorizeUrl);
+      const revoked = await runAsSystem("test", () =>
+        withTransaction(pool, (client) => revokeUserSession(client, user.id, sessionId)),
+      );
+      expect(revoked).toBe(true);
+
+      await expectFailedAndUnmarked(await api.callback(redirected.search, started.binding));
+    });
+
+    it("refuses when the tenant was suspended before the callback", async () => {
+      const admin = await makeUser("admin@example.com", "admin");
+      const { user, cookie } = await linkedUser("person@example.com", "google-subject-1");
+      const started = await startReauthentication(cookie);
+      op.setNextIdToken({ sub: "google-subject-1", authTime: now() });
+      const redirected = await op.authorize(started.authorizeUrl);
+      await runAsSystem("test", () =>
+        withTransaction(pool, (client) => suspendAccount(client, { actorUserId: admin.id, targetUserId: user.id })),
+      );
+
+      await expectFailedAndUnmarked(await api.callback(redirected.search, started.binding));
+    });
+
+    it("marks nothing when the identity is unlinked between the mark and the identity's write", async () => {
+      const { cookie } = await linkedUser("person@example.com", "google-subject-1");
+      op.setNextIdToken({ sub: "google-subject-1", authTime: now() });
+      // Raw DDL: no API can unlink inside the re-authentication's own transaction. The trigger deletes the identity
+      // when a session is marked, between the identity lookup and the `last_used_at` write.
+      await pool.query(`CREATE FUNCTION test_unlink_during_reauthentication() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+          IF NEW.reauthenticated_at IS DISTINCT FROM OLD.reauthenticated_at THEN
+            DELETE FROM user_external_identities WHERE user_id = NEW.user_id;
+          END IF;
+          RETURN NEW;
+        END $$`);
+      await pool.query(
+        "CREATE TRIGGER test_unlink_during_reauthentication BEFORE UPDATE ON sessions FOR EACH ROW EXECUTE FUNCTION test_unlink_during_reauthentication()",
+      );
+      let failure: { error: unknown } | undefined;
+      try {
+        await expectFailedAndUnmarked(await reauthenticate(cookie));
+        // The rollback also undid the trigger's delete.
+        expect(await identities()).toHaveLength(1);
+      } catch (error) {
+        failure = { error };
+      }
+      try {
+        await pool.query("DROP TRIGGER test_unlink_during_reauthentication ON sessions");
+        await pool.query("DROP FUNCTION test_unlink_during_reauthentication()");
+      } catch (error) {
+        if (failure) throw new AggregateError([failure.error, error], "Test and cleanup failed", { cause: error });
+        throw error;
+      }
+      if (failure) throw failure.error;
+    });
+
+    it("marks an iOS Bearer session and answers the app with result=reauthenticated and no cookie", async () => {
+      await linkedUser("person@example.com", "google-subject-1");
+      const login = await api.login("person@example.com", "ios");
+      const headers = { Authorization: `Bearer ${tokenBody.parse(await login.json()).token}` };
+      const current = await fetch(`${server.base}/api/auth/session`, { headers });
+      const iosSessionId = sessionBody.parse(await current.json()).session.id;
+      const res = await api.start(headers, {
+        ...REAUTHENTICATE_BODY,
+        platform: "ios",
+        handoffChallenge: newVerifier().challenge,
+      });
+      expect(res.status).toBe(200);
+      expect(res.headers.get("set-cookie")).toBeNull();
+      op.setNextIdToken({ sub: "google-subject-1", authTime: now() });
+      const redirected = await op.authorize(startBody.parse(await res.json()).authorizeUrl);
+
+      const answer = await fetch(`${server.base}${CALLBACK_PATH}${redirected.search}`, { redirect: "manual" });
+
+      expect(answer.status).toBe(302);
+      expect(answer.headers.get("location")).toBe("alldots://sign-in?result=reauthenticated");
+      expect(answer.headers.getSetCookie()).toEqual([]);
+      expect(await markedSessions()).toEqual([iosSessionId]);
+    });
+  });
+});
+
 describe("external sign-in: the invitation acceptance throttle", () => {
   let server: Listening;
   const api = createApi(() => server.base);

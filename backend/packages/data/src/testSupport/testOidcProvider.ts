@@ -21,6 +21,8 @@ export interface TestIdTokenOverrides {
   email?: string | null;
   /** The `name` claim; left out when absent. */
   name?: string;
+  /** The `auth_time` claim in seconds since the epoch; left out when absent. */
+  authTime?: number;
   iss?: string;
   aud?: string;
   nonce?: string;
@@ -94,6 +96,7 @@ export async function startTestOidcProvider(options: TestOidcProviderOptions): P
     const email = overrides.email === undefined ? "person@example.com" : overrides.email;
     if (email !== null) claims.email = email;
     if (overrides.name !== undefined) claims.name = overrides.name;
+    if (overrides.authTime !== undefined) claims.auth_time = overrides.authTime;
     const resolvedNonce = overrides.nonce ?? nonce;
     if (resolvedNonce !== null) claims.nonce = resolvedNonce;
     const key: CryptoKey = overrides.foreignSignature ? foreign.privateKey : signing.privateKey;

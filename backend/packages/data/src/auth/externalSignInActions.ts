@@ -33,6 +33,7 @@ import {
 import { logger } from "./logger.js";
 import { normalizeDisplayName } from "./displayName.js";
 import { issueSession, type LoginDevice } from "./sessionIssuance.js";
+import { markSessionReauthenticated, REAUTHENTICATION_WINDOW_SECONDS } from "./sessionsStore.js";
 import type { SessionRow, UserRole, UserRow } from "./types.js";
 import { getUserById } from "./usersStore.js";
 
@@ -66,9 +67,9 @@ export class ExternalProviderUnavailableError extends ChokePointError {
 const SCOPE = "openid email profile";
 
 /**
- * Who a start is for: a `link` names the signed-in user and session that start it; a `signIn` starts without a
- * session; an `acceptInvitation` presents the invitation's raw token and the invitee's display name (already
- * normalized), which the start resolves to the invitation.
+ * Who a start is for: a `link` and a `reauthenticate` name the signed-in user and session that start them; a `signIn`
+ * starts without a session; an `acceptInvitation` presents the invitation's raw token and the invitee's display name
+ * (already normalized), which the start resolves to the invitation.
  */
 export type ExternalSignInStartOwner =
   | Exclude<ExternalSignInStateOwner, { purpose: "acceptInvitation" }>
@@ -91,7 +92,8 @@ export interface StartedExternalSignIn {
 async function stateOwner(pool: Pool, owner: ExternalSignInStartOwner): Promise<ExternalSignInStateOwner> {
   switch (owner.purpose) {
     case "link":
-      return { purpose: "link", userId: owner.userId, sessionId: owner.sessionId };
+    case "reauthenticate":
+      return { purpose: owner.purpose, userId: owner.userId, sessionId: owner.sessionId };
     case "signIn":
       return { purpose: "signIn" };
     case "acceptInvitation": {
@@ -103,7 +105,9 @@ async function stateOwner(pool: Pool, owner: ExternalSignInStartOwner): Promise<
 
 /**
  * An unusable invitation answers `NotFoundError("Not found")`, as `acceptInvitation` does. The provider is discovered
- * before the state is written, so a provider that cannot be reached leaves no state.
+ * before the state is written, so a provider that cannot be reached leaves no state. A `reauthenticate` asks the
+ * provider to authenticate the person again (`prompt=login`) and for an `auth_time` at most
+ * `REAUTHENTICATION_WINDOW_SECONDS` old (`max_age`), which the callback checks.
  */
 export async function startExternalSignIn(
   pool: Pool,
@@ -127,7 +131,9 @@ export async function startExternalSignIn(
     nonce: created.nonce,
     code_challenge: created.codeChallenge,
     code_challenge_method: "S256",
-    prompt: "select_account",
+    ...(owner.purpose === "reauthenticate"
+      ? { prompt: "login", max_age: String(REAUTHENTICATION_WINDOW_SECONDS) }
+      : { prompt: "select_account" }),
   });
   return { authorizeUrl: authorizeUrl.href, browserBinding: created.browserBinding };
 }
@@ -146,6 +152,7 @@ export type ExternalSignInFailure =
  */
 export type ExternalSignInOutcome =
   | { result: "linked" }
+  | { result: "reauthenticated" }
   | { result: "signedIn"; token: string }
   | { result: "invitationAccepted"; token: string }
   | { result: "handoff"; code: string }
@@ -258,11 +265,38 @@ async function linkIdentity(
   }
 }
 
-/** Rolls the sign-in's transaction back when its identity was unlinked while the session was being issued. */
+/** Rolls the transaction back when its identity was unlinked while the session was being issued or marked. */
 class IdentityUnlinkedError extends Error {
   constructor() {
     super("The external identity was unlinked during the sign-in");
     this.name = "IdentityUnlinkedError";
+  }
+}
+
+/**
+ * Marks the session that started the re-authentication, only for an identity linked to that session's user: the
+ * identity is read without a lock, then the user and tenant rows are locked (an inactive tenant is refused), the active
+ * session is marked, and the identity's `last_used_at` write matches it by id and user and locks it until commit (an
+ * identity unlinked in between rolls the mark back).
+ */
+async function reauthenticate(
+  pool: Pool,
+  state: { userId: string; sessionId: string },
+  identity: VerifiedIdentity,
+): Promise<ExternalSignInOutcome> {
+  try {
+    return await withTransaction(pool, async (client) => {
+      const linked = await findExternalIdentity(client, identity);
+      if (linked?.userId !== state.userId) return failed("identity_not_users");
+      const binding = await lockUserTenantBinding(client, state.userId);
+      if (binding?.status !== "active") return failed("tenant_inactive");
+      if (!(await markSessionReauthenticated(client, state))) return failed("session_inactive");
+      if (!(await markExternalIdentityUsed(client, linked))) throw new IdentityUnlinkedError();
+      return { result: "reauthenticated" } as const;
+    });
+  } catch (err) {
+    if (err instanceof IdentityUnlinkedError) return failed("identity_unlinked");
+    throw err;
   }
 }
 
@@ -329,8 +363,9 @@ async function issueHandoff(
  * 2. A provider `error` ends the flow as cancelled.
  * 3. Outside any transaction, `openid-client` redeems the code with the stored verifier and validates the ID token
  *    against the stored state and nonce. Any failure of this step ends the flow as failed (see `grantFailed`).
- * 4. The purpose's write runs in its own transaction: a `link` adds the identity to the state's user; a `signIn`
- *    issues a web session for the identity's user, or for an app a handoff code.
+ * 4. The purpose's write runs in its own transaction: a `link` adds the identity to the state's user; a
+ *    `reauthenticate` marks the state's session; a `signIn` issues a web session for the identity's user, or for an
+ *    app a handoff code; an `acceptInvitation` creates the invited account, then signs it in the same way.
  */
 export async function completeExternalSignIn(
   pool: Pool,
@@ -365,6 +400,8 @@ async function completeConsumed(
       pkceCodeVerifier: consumed.codeVerifier,
       expectedState: state,
       expectedNonce: consumed.nonce,
+      // Requires the ID token's `auth_time` and refuses one older than the window.
+      ...(consumed.purpose === "reauthenticate" ? { maxAge: REAUTHENTICATION_WINDOW_SECONDS } : {}),
     });
     const claims = tokens.claims();
     // `openid-client` already rejects a response without an ID token (`OAUTH_INVALID_RESPONSE`, see
@@ -381,6 +418,7 @@ async function completeConsumed(
   }
 
   if (consumed.purpose === "link") return linkIdentity(pool, consumed, identity);
+  if (consumed.purpose === "reauthenticate") return reauthenticate(pool, consumed, identity);
   if (consumed.purpose === "acceptInvitation") {
     const accepted = await acceptInvitationWithIdentity(pool, consumed, identity);
     if (!("tenantId" in accepted)) return accepted;

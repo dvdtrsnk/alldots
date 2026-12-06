@@ -8,7 +8,7 @@ import { hashToken } from "./token.js";
 export const EXTERNAL_SIGN_IN_PROVIDERS = ["google", "microsoft"] as const;
 export type ExternalSignInProvider = (typeof EXTERNAL_SIGN_IN_PROVIDERS)[number];
 
-export const EXTERNAL_SIGN_IN_PURPOSES = ["link", "signIn", "acceptInvitation"] as const;
+export const EXTERNAL_SIGN_IN_PURPOSES = ["link", "signIn", "acceptInvitation", "reauthenticate"] as const;
 export type ExternalSignInPurpose = (typeof EXTERNAL_SIGN_IN_PURPOSES)[number];
 
 export const EXTERNAL_SIGN_IN_PLATFORMS = ["web", "ios", "macos"] as const;
@@ -24,11 +24,11 @@ function randomValue(): string {
 }
 
 /**
- * A `link` belongs to the signed-in user and session that started it; a `signIn` to nobody yet; an `acceptInvitation`
- * to the invitation it accepts, with the display name the invitee chose (already normalized).
+ * A `link` and a `reauthenticate` belong to the signed-in user and session that started them; a `signIn` to nobody yet;
+ * an `acceptInvitation` to the invitation it accepts, with the display name the invitee chose (already normalized).
  */
 export type ExternalSignInStateOwner =
-  | { purpose: "link"; userId: string; sessionId: string }
+  | { purpose: "link" | "reauthenticate"; userId: string; sessionId: string }
   | { purpose: "signIn" }
   | { purpose: "acceptInvitation"; inviteId: string; displayName: string | null };
 
@@ -80,8 +80,8 @@ export async function createExternalSignInState(
       codeVerifier,
       browserBinding === null ? null : hashToken(browserBinding),
       input.platform === "web" ? null : input.handoffChallenge,
-      input.purpose === "link" ? input.userId : null,
-      input.purpose === "link" ? input.sessionId : null,
+      input.purpose === "link" || input.purpose === "reauthenticate" ? input.userId : null,
+      input.purpose === "link" || input.purpose === "reauthenticate" ? input.sessionId : null,
       input.purpose === "acceptInvitation" ? input.inviteId : null,
       input.purpose === "acceptInvitation" ? input.displayName : null,
     ],
@@ -152,7 +152,7 @@ export async function consumeExternalSignInState(
   }
   const { user_id: userId, session_id: sessionId } = row;
   if (userId === null || sessionId === null) {
-    throw new Error("An external_sign_in_states row of purpose link holds no user or session");
+    throw new Error(`An external_sign_in_states row of purpose ${purpose} holds no user or session`);
   }
   return { purpose, userId, sessionId, ...common };
 }

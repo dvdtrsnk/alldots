@@ -64,12 +64,17 @@ export function createAccountRoutes(pool: Pool, options: AppOptions): RouteDefin
       handler: async (ctx) => {
         const body = requireJsonObjectBody(ctx.body);
         const password = body.password;
+        const account = { userId: ctx.identity.user.id, tenantId: ctx.identity.tenantId };
+        // Without a password the calling session's recent re-authentication confirms the deletion.
+        if (password === undefined) {
+          await deleteOwnAccount(pool, { ...account, sessionId: ctx.identity.session.id });
+          return { status: 202, body: { status: "deleting" } };
+        }
         if (typeof password !== "string" || password.length === 0) {
           throw new ValidationError("'password' must be a non-empty string", { field: "password" });
         }
         await deleteOwnAccount(pool, {
-          userId: ctx.identity.user.id,
-          tenantId: ctx.identity.tenantId,
+          ...account,
           password,
           ip: clientIpFromRequest(ctx.req, { trustProxy: options.trustProxy ?? false }),
         });
