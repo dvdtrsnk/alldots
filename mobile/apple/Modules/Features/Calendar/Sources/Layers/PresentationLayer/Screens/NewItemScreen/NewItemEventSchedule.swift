@@ -3,8 +3,9 @@ import DesignSystem
 import SwiftUI
 
 /// When an event is, as the system Calendar asks it: first one line with the day and the times, which opens into
-/// the start and the end, each a day and a time in a pill, the all-day switch and the repeat. A pill opens its
-/// calendar or its time wheels under its row; only one is open at a time.
+/// the start and the end, each a day and a time in a pill, the all-day switch, the repeat and, for an event that
+/// repeats, the day the repeat ends. A pill opens its calendar or its time wheels under its row; only one is open at
+/// a time.
 struct NewItemEventSchedule: View {
 
     // MARK: - Dependencies
@@ -33,7 +34,7 @@ struct NewItemEventSchedule: View {
 private extension NewItemEventSchedule {
 
     enum Picking: Equatable {
-        case startDay, startTime, endDay, endTime
+        case startDay, startTime, endDay, endTime, repeatEnd
     }
 
     /// The day and the times in one line; a tap opens the rows.
@@ -75,6 +76,30 @@ private extension NewItemEventSchedule {
         NewItemRow(systemImage: "repeat", key: "newItem.repeat") {
             NewItemRepeatMenu(repeatRule: $form.repeatRule, choices: NewItemOptions.eventRepeats)
         }
+        if form.repeatRule != .never {
+            NewItemDivider(inset: NewItemCard.rowPadding + NewItemCard.iconWidth + 12)
+            NewItemRow(systemImage: "calendar.badge.checkmark", key: "newItem.repeatEnd") {
+                if let repeatEnd = form.repeatEnd {
+                    pill(NewItemDates.numeric(repeatEnd), for: .repeatEnd, struck: false)
+                }
+                repeatEndMenu
+            }
+            .accessibilityIdentifier(CalendarSheetIdentifiers.newItemRepeatEnd)
+            picker(for: .repeatEnd)
+        }
+    }
+
+    /// Whether the repeat ends: never, or on a day the pill beside it shows, the event's last day at first.
+    var repeatEndMenu: some View {
+        Picker(selection: endsRepeat) {
+            Text("newItem.repeatEnd.never", tableName: "Sheets", bundle: .module).tag(false)
+            Text("newItem.repeatEnd.onDate", tableName: "Sheets", bundle: .module).tag(true)
+        } label: {
+            Text("newItem.repeatEnd", tableName: "Sheets", bundle: .module)
+        }
+        .pickerStyle(.menu)
+        .labelsHidden()
+        .tint(.secondary)
     }
 
     /// A row with a day pill and, for a timed event, a time pill.
@@ -122,6 +147,13 @@ private extension NewItemEventSchedule {
                 .datePickerStyle(.graphical)
                 .tint(NewItemCard.pickerTint)
                 .padding(.horizontal, NewItemCard.rowPadding)
+            case .repeatEnd:
+                DatePicker(selection: repeatEnd, in: NewItemForm.date(ofDay: form.day)..., displayedComponents: .date) {
+                    EmptyView()
+                }
+                .datePickerStyle(.graphical)
+                .tint(NewItemCard.pickerTint)
+                .padding(.horizontal, NewItemCard.rowPadding)
             case .startTime, .endTime:
                 DatePicker(selection: target == .startTime ? start : end, displayedComponents: .hourAndMinute) {
                     EmptyView()
@@ -143,6 +175,23 @@ private extension NewItemEventSchedule {
 
     var endDay: Binding<Date> {
         Binding(get: { NewItemForm.date(ofDay: form.endDay) }, set: { form.endDay = NewItemForm.day(of: $0) })
+    }
+
+    var endsRepeat: Binding<Bool> {
+        Binding(
+            get: { form.repeatEnd != nil },
+            set: { ends in
+                form.repeatEnd = ends ? form.endDay : nil
+                picking = ends ? .repeatEnd : nil
+            }
+        )
+    }
+
+    var repeatEnd: Binding<Date> {
+        Binding(
+            get: { NewItemForm.date(ofDay: form.repeatEnd ?? form.day) },
+            set: { form.repeatEnd = NewItemForm.day(of: $0) }
+        )
     }
 
     var start: Binding<Date> {

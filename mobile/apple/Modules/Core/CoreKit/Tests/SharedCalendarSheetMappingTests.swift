@@ -254,10 +254,11 @@ final class SharedCalendarSheetMappingTests: XCTestCase {
         let draft = NewItemDraft(
             kind: .event, title: "Trip", day: "2026-10-17", timed: true, startMinutes: 600, hasEnd: true,
             endMinutes: 540, place: "", calendarId: "", endDay: "2026-10-19", notes: "Map", url: "https://x.cz",
-            alertMinutes: 25, travelMinutes: 45, repeatRule: .weekly, flagged: true
+            alertMinutes: 25, travelMinutes: 45, repeatRule: .weekly, flagged: true, repeatEnd: "2026-12-31"
         )
         let create = try XCTUnwrap(Model.action(.create(draft)) as? SharedSDK.NewItemActionCreate)
         XCTAssertEqual([create.endDay, create.notes, create.url], ["2026-10-19", "Map", "https://x.cz"])
+        XCTAssertEqual(create.repeatEnd, "2026-12-31")
         XCTAssertEqual(create.alertMinutes?.intValue, 25)
         XCTAssertEqual(create.travelMinutes?.intValue, 45)
         XCTAssertTrue(create.flagged)

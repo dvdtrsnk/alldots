@@ -96,6 +96,36 @@ class NewCalendarItemOptionsTest : MainDispatcherTest() {
             assertTrue(repository.calls.none { it.startsWith("create") })
         }
 
+    @Test fun `a repeating event ends on its end repeat day and anything else has no end`() = runTest(dispatcher) {
+        data class Case(val action: NewItemAction.Create, val end: CalendarDay?)
+        val cases = listOf(
+            Case(create(repeat = NewItemRepeat.DAILY).copy(repeatEnd = "2026-10-20"), CalendarDay(2026, 10, 20)),
+            Case(create(repeat = NewItemRepeat.DAILY).copy(repeatEnd = "2026-10-17"), CalendarDay(2026, 10, 17)),
+            Case(create(repeat = NewItemRepeat.DAILY), null),
+            Case(create().copy(repeatEnd = "2026-10-20"), null),
+            Case(create(kind = NewItemKind.TASK, repeat = NewItemRepeat.DAILY).copy(repeatEnd = "2026-10-20"), null),
+        )
+        for (case in cases) {
+            val vm = loaded()
+            vm.onAction(case.action)
+            runCurrent()
+            assertEquals(case.end, repository.lastDraft?.repeatEnd, "${case.action}")
+            vm.close()
+        }
+    }
+
+    @Test fun `an end repeat before the first day or one that is no day fails without the server`() =
+        runTest(dispatcher) {
+            for (end in listOf("2026-10-16", "someday")) {
+                val vm = loaded()
+                vm.onAction(create(repeat = NewItemRepeat.WEEKLY).copy(repeatEnd = end))
+                runCurrent()
+                assertEquals(FailureKind.REJECTED, vm.state.value.failure, end)
+                vm.close()
+            }
+            assertTrue(repository.calls.none { it.startsWith("create") })
+        }
+
     @Test fun `custom alert and travel minutes at the ends of their ranges are kept`() = runTest(dispatcher) {
         val vm = loaded()
         vm.onAction(create(alertMinutes = 40_320, travelMinutes = 1_440))

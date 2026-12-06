@@ -82,7 +82,7 @@ sealed interface NewItemAction {
      * when [hasEnd]. [place] and [calendarId] apply to an event; an empty [calendarId] is the default calendar.
      * [endDay] is the last day of an event that lasts several days, empty for one that ends on [day]. [url],
      * [alertMinutes] (minutes before the start) and [travelMinutes] belong to an event, [flagged] to a task; `null`
-     * is no alert or no travel time.
+     * is no alert or no travel time. [repeatEnd] is the last day a repeating event occurs on, empty for no end.
      */
     data class Create(
         val kind: NewItemKind,
@@ -101,6 +101,7 @@ sealed interface NewItemAction {
         val travelMinutes: Int? = null,
         val repeat: NewItemRepeat = NewItemRepeat.NEVER,
         val flagged: Boolean = false,
+        val repeatEnd: String = "",
     ) : NewItemAction
 
     /** The person changed a field: an earlier failure no longer applies. */
@@ -236,22 +237,28 @@ private fun newSubmissionKey(): String = Uuid.random().toString()
 /** The item the form describes as the submission [submissionKey], or `null` for a schedule that cannot be one. */
 private fun NewItemAction.Create.toDraft(submissionKey: String): NewCalendarItem? {
     val isEvent = kind == NewItemKind.EVENT
-    return schedule(isEvent)?.let { schedule ->
-        NewCalendarItem(
-            kind = if (isEvent) CalendarEntryKind.EVENT else CalendarEntryKind.TASK,
-            title = title,
-            schedule = schedule,
-            place = place.takeIf { it.isNotBlank() },
-            calendarId = calendarId.takeIf { it.isNotEmpty() },
-            notes = notes,
-            url = url.takeIf { isEvent },
-            alertMinutes = alertMinutes.takeIf { isEvent },
-            travelMinutes = travelMinutes.takeIf { isEvent },
-            repeat = repeat.toDomain(),
-            flagged = flagged && !isEvent,
-            submissionKey = submissionKey,
-        )
+    val schedule = schedule(isEvent) ?: return null
+    val seriesEnd = if (isEvent && repeat != NewItemRepeat.NEVER && repeatEnd.isNotEmpty()) {
+        // An end that is no day, or one before the first occurrence, cannot end the series.
+        CalendarDay.parse(repeatEnd)?.takeIf { it >= schedule.date } ?: return null
+    } else {
+        null
     }
+    return NewCalendarItem(
+        kind = if (isEvent) CalendarEntryKind.EVENT else CalendarEntryKind.TASK,
+        title = title,
+        schedule = schedule,
+        place = place.takeIf { it.isNotBlank() },
+        calendarId = calendarId.takeIf { it.isNotEmpty() },
+        notes = notes,
+        url = url.takeIf { isEvent },
+        alertMinutes = alertMinutes.takeIf { isEvent },
+        travelMinutes = travelMinutes.takeIf { isEvent },
+        repeat = repeat.toDomain(),
+        flagged = flagged && !isEvent,
+        submissionKey = submissionKey,
+        repeatEnd = seriesEnd,
+    )
 }
 
 /**

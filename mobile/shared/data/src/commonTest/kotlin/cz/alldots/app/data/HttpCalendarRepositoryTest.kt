@@ -512,6 +512,7 @@ class HttpCalendarRepositoryTest {
         for ((repeat, rule) in cases) {
             requests.clear()
             bodies.clear()
+            bodies.clear()
             val draft = NewCalendarItem(
                 CalendarEntryKind.EVENT,
                 "Trip",
@@ -534,6 +535,28 @@ class HttpCalendarRepositoryTest {
             assertEquals(45, properties["travelMinutes"]?.jsonPrimitive?.int)
             assertEquals(DAY.plusDays(2).toString(), properties["endDate"]?.jsonPrimitive?.content)
             assertEquals(Json.parseToJsonElement(rule), properties["recurrence"])
+        }
+    }
+
+    @Test fun `a repeating event sends its end repeat day and one that does not repeat sends none`() = runTest {
+        val cases = listOf(CalendarRepeat.DAILY to DAY.plusDays(5).toString(), CalendarRepeat.NEVER to null)
+        for ((repeat, expected) in cases) {
+            requests.clear()
+            bodies.clear()
+            val draft = NewCalendarItem(
+                CalendarEntryKind.EVENT,
+                "Course",
+                CalendarSchedule(DAY, null, ClockTime(600), ClockTime(660)),
+                null,
+                null,
+                repeat = repeat,
+                submissionKey = "k",
+                repeatEnd = DAY.plusDays(5),
+            )
+            repository { reads(it) }.create(draft)
+            val create = requests.indexOfFirst { it.path() == "/api/databases/db-ev/items" }
+            val properties = sent(create)["properties"]!!.jsonObject
+            assertEquals(expected, properties["recurrenceEnd"]?.jsonPrimitive?.content, "$repeat")
         }
     }
 
