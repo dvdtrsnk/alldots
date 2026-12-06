@@ -81,6 +81,22 @@ class ItemDetailsSeriesTest : MainDispatcherTest() {
             }
         }
 
+    @Test fun `closing the sheet while the question is open writes nothing on a later answer`() = runTest(dispatcher) {
+        val occurrence = meeting.copy(id = "s1@$WORK_TODAY", series = SeriesPlace("s1", WORK_TODAY))
+        task(occurrence)
+        val vm = sheet(ItemKind.EVENT, occurrence.id)
+        runCurrent()
+        vm.onAction(ItemDetailsAction.SetTitle("Porada"))
+        runCurrent()
+        assertTrue(vm.state.value.askingScope)
+
+        vm.close()
+        vm.onAction(ItemDetailsAction.ApplyScope(CalendarChangeScope.THIS_EVENT))
+        runCurrent()
+
+        assertTrue(fake.updates.isEmpty() && fake.updatesFollowing.isEmpty())
+    }
+
     @Test fun `a cancelled question writes nothing and shows the occurrence as it was`() = runTest(dispatcher) {
         task(meeting.copy(series = SeriesPlace("s1", WORK_TODAY)))
         val vm = sheet(ItemKind.EVENT, "e1")

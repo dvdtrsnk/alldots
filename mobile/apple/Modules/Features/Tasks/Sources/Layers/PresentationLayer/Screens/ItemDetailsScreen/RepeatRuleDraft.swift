@@ -101,7 +101,7 @@ enum RepeatRuleDraft {
             rule.ordinal = nil
             rule.month = start.month
             rule.day = start.day
-        default:
+        case .daily, .dates, .weekly, .yearly:
             break
         }
         return rule

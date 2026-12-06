@@ -164,6 +164,7 @@ export async function projectTaskOccurrences(
   });
   if (series.length === 0) return [];
 
+  // TASK_DISPLAY_DAY_SQL is a module constant built from hardcoded property keys; no user input reaches it.
   const itemsResult = await client.query<z.input<typeof itemRowSchema>>(
     `SELECT i.id, i.database_id, i.properties, i.computed, i.created_at, i.updated_at, i.version,
        i.properties->>'seriesId' AS series_id, i.properties->>'occurrenceDate' AS occurrence_date
