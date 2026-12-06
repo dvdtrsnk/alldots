@@ -25,13 +25,20 @@ enum WorkFormatting {
         locale: Locale = .current
     ) -> String {
         if let word = relativeWord(day, today: today, calendar: calendar) { return word }
-        return compactDay(day, calendar: calendar, locale: locale)
+        return compactDay(day, today: today, calendar: calendar, locale: locale)
     }
 
-    /// The weekday and the day without a relative word (`čt 22. 10.`), or `day` itself when it is no day.
-    static func compactDay(_ day: String, calendar: Calendar = .current, locale: Locale = .current) -> String {
+    /// The weekday and the day without a relative word (`čt 22. 10.`), with its year when that is not today's
+    /// (`čt 25. 11. 2027`), or `day` itself when it is no day.
+    static func compactDay(
+        _ day: String,
+        today: String,
+        calendar: Calendar = .current,
+        locale: Locale = .current
+    ) -> String {
         guard let date = date(day, calendar: calendar) else { return day }
-        return date.formatted(.dateTime.weekday(.abbreviated).day().month(.defaultDigits).locale(locale))
+        let style = Date.FormatStyle.dateTime.weekday(.abbreviated).day().month(.defaultDigits).locale(locale)
+        return date.formatted(day.prefix(4) != today.prefix(4) ? style.year() : style)
     }
 
     /// The day as the Datum row of the sheet writes it: `Dnes, pátek 16. 10.`, or `Pátek 16. 10.`.
@@ -109,7 +116,7 @@ enum WorkFormatting {
         if distance(from: today, to: day, calendar: calendar) == -1 {
             return String(localized: "task.movedFromYesterday", bundle: .module)
         }
-        let compact = compactDay(day, calendar: calendar, locale: locale)
+        let compact = compactDay(day, today: today, calendar: calendar, locale: locale)
         return String(format: String(localized: "task.movedFrom", bundle: .module), locale: locale, compact)
     }
 

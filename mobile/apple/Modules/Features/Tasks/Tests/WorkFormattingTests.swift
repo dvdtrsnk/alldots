@@ -25,8 +25,15 @@ final class WorkFormattingTests: XCTestCase {
         XCTAssertEqual(plain(day("2026-10-22", czech)), "čt 22. 10.")
         XCTAssertEqual(plain(day("2026-10-22", american)), "Thu, 10/22")
         XCTAssertEqual(day("2026-10-16", czech), "Today")
-        XCTAssertEqual(plain(WorkFormatting.compactDay("2026-10-13", calendar: calendar, locale: czech)), "út 13. 10.")
-        XCTAssertEqual(WorkFormatting.compactDay("nonsense", calendar: calendar, locale: czech), "nonsense")
+        XCTAssertEqual(plain(compactDay("2026-10-13")), "út 13. 10.")
+        XCTAssertEqual(compactDay("nonsense"), "nonsense")
+    }
+
+    func testADayInAnotherYearNamesItsYear() {
+        XCTAssertEqual(plain(day("2027-11-25", czech)), "čt 25. 11. 2027")
+        XCTAssertEqual(plain(compactDay("2025-12-30")), "út 30. 12. 2025")
+        let row = TaskRow(id: "t", title: "A", date: "2027-11-25")
+        XCTAssertEqual(plain(meta(row, .later)), "čt 25. 11. 2027")
     }
 
     func testTheLongDayLabelKeepsTheRelativeWordBeforeTheWeekday() {
@@ -97,6 +104,10 @@ private extension WorkFormattingTests {
 
     func day(_ day: String, _ locale: Locale) -> String {
         WorkFormatting.dayLabel(day, today: today, calendar: calendar, locale: locale)
+    }
+
+    func compactDay(_ day: String) -> String {
+        WorkFormatting.compactDay(day, today: today, calendar: calendar, locale: czech)
     }
 
     func longDay(_ day: String) -> String {

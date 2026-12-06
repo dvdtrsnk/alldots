@@ -59,6 +59,18 @@ enum RepeatRuleFormatting {
         }
     }
 
+    /// The interval stepper's words: `Every week` for one, `Every 2 weeks` for more.
+    static func interval(_ rule: RepeatRule) -> String {
+        guard rule.interval == 1 else { return base(rule) }
+        switch rule.frequency {
+        case .daily: return WorkFormatting.repeatTitle(.daily)
+        case .weekly: return WorkFormatting.repeatTitle(.weekly)
+        case .monthly: return WorkFormatting.repeatTitle(.monthly)
+        case .yearly: return WorkFormatting.repeatTitle(.yearly)
+        case .dates: return base(rule)
+        }
+    }
+
     // MARK: - Private
     /// The day a weekly, monthly or yearly preset keeps, in the words its picker shows; nil for any other rule.
     private static func presetDay(_ rule: RepeatRule, calendar: Calendar, locale: Locale) -> String? {
@@ -111,10 +123,9 @@ enum RepeatRuleFormatting {
         let month = rule.month ?? 1
         if rule.ordinal != nil {
             return String(
-                format: String(localized: "repeat.rule.yearWeekday %@ %@", bundle: .module),
+                format: yearWeekdayFormat(month),
                 locale: locale,
-                nthWeekday(rule, calendar: calendar, locale: locale),
-                monthNameInPhrase(month, calendar: calendar, locale: locale)
+                nthWeekday(rule, calendar: calendar, locale: locale)
             )
         }
         let date = calendar.date(from: DateComponents(year: 2000, month: month, day: rule.day ?? 1)) ?? Date()
@@ -159,13 +170,23 @@ enum RepeatRuleFormatting {
         return locale.language.languageCode == .english ? name : name.lowercased(with: locale)
     }
 
-    /// A month's name inside a phrase (`4th Thursday of November`, `4. čtvrtek listopadu`): the format form, which is
-    /// the genitive in Czech.
-    static func monthNameInPhrase(_ month: Int, calendar: Calendar, locale: Locale) -> String {
-        var calendar = calendar
-        calendar.locale = locale
-        let name = calendar.monthSymbols[(month - 1 + 12) % 12]
-        return locale.language.languageCode == .english ? name : name.lowercased(with: locale)
+    /// The n-th weekday in a month of the year: `%@ of November`, `%@ v listopadu`. One phrase per month, because
+    /// Czech names the month after `v` in the locative (`v lednu`, `v prosinci`), which no system format provides.
+    private static func yearWeekdayFormat(_ month: Int) -> String {
+        switch month {
+        case 2: String(localized: "repeat.rule.yearWeekday.2 %@", bundle: .module)
+        case 3: String(localized: "repeat.rule.yearWeekday.3 %@", bundle: .module)
+        case 4: String(localized: "repeat.rule.yearWeekday.4 %@", bundle: .module)
+        case 5: String(localized: "repeat.rule.yearWeekday.5 %@", bundle: .module)
+        case 6: String(localized: "repeat.rule.yearWeekday.6 %@", bundle: .module)
+        case 7: String(localized: "repeat.rule.yearWeekday.7 %@", bundle: .module)
+        case 8: String(localized: "repeat.rule.yearWeekday.8 %@", bundle: .module)
+        case 9: String(localized: "repeat.rule.yearWeekday.9 %@", bundle: .module)
+        case 10: String(localized: "repeat.rule.yearWeekday.10 %@", bundle: .module)
+        case 11: String(localized: "repeat.rule.yearWeekday.11 %@", bundle: .module)
+        case 12: String(localized: "repeat.rule.yearWeekday.12 %@", bundle: .module)
+        default: String(localized: "repeat.rule.yearWeekday.1 %@", bundle: .module)
+        }
     }
 
     /// `15th` or `15.`, and the last day of the month in words.
