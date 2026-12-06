@@ -267,7 +267,7 @@ class ItemDetailsViewModelTest : MainDispatcherTest() {
         }
     }
 
-    @Test fun `turning repeat off drops the rule at once, so the skip is no longer offered`() = runTest(dispatcher) {
+    @Test fun `turning repeat off drops the rule at once and the skip is no longer offered`() = runTest(dispatcher) {
         task(invoice.copy(repeat = TaskRepeat.DAILY, repeatRule = RepeatRule(RepeatFrequency.DAILY)))
         val vm = sheet()
         runCurrent()
