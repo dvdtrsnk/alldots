@@ -3,18 +3,18 @@ schemaVersion: 1
 id: "sp-ce1bbdac-e93d-4b33-8a2d-5929cc5ac7d8"
 title: "[external-sign-in 09/13] Sign in with Apple in the browser"
 kind: "implementation"
-state: "open"
-stateReason: null
+state: "closed"
+stateReason: "completed"
 labels: ["spec:approved"]
 parent: "sp-3c7ea0b2-213b-4437-bebe-38a4b4d1b48c"
 assignees: []
 milestone: null
 createdAt: "2026-12-06T17:48:51.337Z"
-updatedAt: "2026-12-06T17:49:02.532Z"
-closedAt: null
+updatedAt: "2026-12-06T21:57:22.518Z"
+closedAt: "2026-12-06T21:57:22.518Z"
 source: null
 approval: {"specSha256":"dfc0d80b97ec79b9c758fca896297ece695a37362c6e91955639b68d55c06dba","source":"repository","actor":"dvdtrsnk (owner) in thr_tggfygynv7: approved the external sign-in plan, 2026-12-06","at":"2026-12-06T17:49:02.532Z"}
-resolution: null
+resolution: {"pullRequests":[],"commit":"5b049d881cf9d2b04a8d5eca672644891dbdf1db","at":"2026-12-06T21:57:22.518Z"}
 ---
 **Blocked by:** sp-883cdfb2-8448-457e-8d5f-62675f34f273
 
