@@ -168,10 +168,19 @@ private extension CalendarScreen {
             }
         }
         PlainToolbarItem(placement: .primaryAction) {
-            // How the calendar shows, as the system Calendar offers it: the days one by one, or a list.
+            // How the calendar shows, as the system Calendar offers it: the days one by one, or a list. Single Day
+            // opens the selected day from the month or the year; the day view is already it.
             Menu {
-                Button {} label: {
-                    Label { Text("calendar.view.singleDay", bundle: .module) } icon: { Image(systemName: "checkmark") }
+                Button {
+                    viewModel.navigate(.show(zoom: .day, day: viewModel.state.selectedDay))
+                } label: {
+                    if viewModel.state.zoom == .day {
+                        Label { Text("calendar.view.singleDay", bundle: .module) } icon: {
+                            Image(systemName: "checkmark")
+                        }
+                    } else {
+                        Text("calendar.view.singleDay", bundle: .module)
+                    }
                 }
                 Button { viewModel.open(.agenda(day: viewModel.state.selectedDay)) } label: {
                     Text("calendar.view.list", bundle: .module)
