@@ -80,10 +80,6 @@ abstract class CalendarGestureViewModel internal constructor(
     }
 
     /**
-     * The finger lifted: write the previewed move, or drop it. The move of a repeating event to another place waits
-     * for [applyScope] instead, with its preview kept, until the person says which occurrences it is for.
-     */
-    /**
      * The end of a drag: a drop ([CalendarAction.Gesture.EndDrag]), or the answer to the question a dropped move of a
      * repeating event asks ([CalendarAction.Gesture.ApplyScope], [CalendarAction.Gesture.CancelScope]). A drop that moves
      * a repeating event asks first which occurrences it is for and keeps its preview until it is answered.

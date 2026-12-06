@@ -61,13 +61,13 @@ final class CalendarViewModel: ObservableObject {
         newEvent = CalendarNewEvent(day: day, startMinutes: start, opened: false)
     }
 
-    /// The finger let go of the new event: its sheet opens at its time, and the event stays drawn until it closes.
     /// Opens the calendar as a list with the cursor in its search, as the search button of the system Calendar does.
     func search() {
         searchesAgenda = true
         open(.agenda(day: state.selectedDay))
     }
 
+    /// The finger let go of the new event: its sheet opens at its time, and the event stays drawn until it closes.
     func openNewEvent() {
         guard var held = newEvent, !held.opened else { return }
         held.opened = true

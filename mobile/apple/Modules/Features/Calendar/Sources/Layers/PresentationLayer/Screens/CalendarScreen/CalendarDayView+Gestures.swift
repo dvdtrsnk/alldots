@@ -72,12 +72,16 @@ extension CalendarDayView {
             return
         }
         highlightedItemId = item.id
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(Self.highlightMilliseconds))
-            viewModel.gesture(.tap(itemId: item.id))
-            try? await Task.sleep(for: .milliseconds(Self.highlightHoldMilliseconds))
-            if highlightedItemId == item.id { highlightedItemId = nil }
-        }
+    }
+
+    /// Opens the item a tap highlighted once its colour has shown, then lets the colour go once the sheet covers it.
+    /// It runs as the day view's task for that item, so a day view that goes away first opens nothing.
+    func openHighlighted() async {
+        guard let id = highlightedItemId,
+              (try? await Task.sleep(for: .milliseconds(Self.highlightMilliseconds))) != nil else { return }
+        viewModel.gesture(.tap(itemId: id))
+        guard (try? await Task.sleep(for: .milliseconds(Self.highlightHoldMilliseconds))) != nil else { return }
+        highlightedItemId = nil
     }
 
     /// How long a tapped item shows its full colour before its sheet comes.

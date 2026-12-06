@@ -140,6 +140,7 @@ struct CalendarDayView: View {
             tick(for: new)
         }
         .task(id: sideEdge) { await countEdgeMoments() }
+        .task(id: highlightedItemId) { await openHighlighted() }
         .onChange(of: edgeMoments) {
             guard carry?.moved == true, sideEdge != 0 else { return }
             turnDay(sideEdge)
@@ -150,8 +151,7 @@ struct CalendarDayView: View {
             // Today plays its own haptic where it is asked for; the day it brings does not tick again.
             if state.selectedDay != state.today { tickedDay = state.today }
         }
-        .onGeometryChange(for: CGFloat.self, of: { $0.size.height }, action: { dayHeight = $0 })
-        .onGeometryChange(for: CGFloat.self, of: { $0.size.width }, action: { dayWidth = $0 })
+        .onGeometryChange(for: CGSize.self, of: { $0.size }, action: { (dayHeight, dayWidth) = ($0.height, $0.width) })
         .onGeometryChange(for: CGPoint.self, of: { $0.frame(in: .global).origin }, action: { dayOrigin = $0 })
         .coordinateSpace(.calendarDay)
         // The new event lifts under the finger with the tap of a held item, and each quarter hour it moves to ticks.
