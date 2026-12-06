@@ -275,6 +275,9 @@ async function finalise(ctx: PurgeContext): Promise<void> {
       const { rowCount: resetTokens } = await client.query("DELETE FROM password_reset_tokens WHERE user_id = $1", [
         user.id,
       ]);
+      const { rowCount: emailChangeTokens } = await client.query("DELETE FROM email_change_tokens WHERE user_id = $1", [
+        user.id,
+      ]);
       const { rowCount: loginAttempts } = await client.query("DELETE FROM login_attempts WHERE email = $1", [email]);
       // Before the invitations: a state of an invitation being accepted references it.
       const { rowCount: invitationSignInStates } = await client.query(
@@ -294,6 +297,7 @@ async function finalise(ctx: PurgeContext): Promise<void> {
             invitationSignInStates: invitationSignInStates ?? 0,
             sessions: sessions ?? 0,
             resetTokens: resetTokens ?? 0,
+            emailChangeTokens: emailChangeTokens ?? 0,
             loginAttempts: loginAttempts ?? 0,
             invites: invites ?? 0,
           },

@@ -1283,6 +1283,34 @@ CREATE UNIQUE INDEX docs_tenant_item_id_uq ON public.docs USING btree (tenant_id
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.docs TO alldots_side;
 
 -- ----------------------------------------------------------------------------------------------------
+-- email_change_tokens
+-- ----------------------------------------------------------------------------------------------------
+
+-- A requested change of an account's email: `new_email` becomes the account's address once the link mailed to it is
+-- confirmed. Only the token's hash is stored; a token is open while unconsumed and unexpired.
+CREATE TABLE public.email_change_tokens (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    user_id uuid NOT NULL,
+    new_email text NOT NULL,
+    token_hash text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    consumed_at timestamp with time zone
+);
+
+COMMENT ON TABLE public.email_change_tokens IS 'alldots:tenancy=global';
+
+ALTER TABLE ONLY public.email_change_tokens
+    ADD CONSTRAINT email_change_tokens_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY public.email_change_tokens
+    ADD CONSTRAINT email_change_tokens_token_hash_key UNIQUE (token_hash);
+
+CREATE INDEX email_change_tokens_user_id_idx ON public.email_change_tokens USING btree (user_id);
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.email_change_tokens TO alldots_data;
+
+-- ----------------------------------------------------------------------------------------------------
 -- event_remote_state
 -- ----------------------------------------------------------------------------------------------------
 
@@ -3620,6 +3648,9 @@ ALTER TABLE ONLY public.docs
 
 ALTER TABLE ONLY public.external_credentials
     ADD CONSTRAINT external_credentials_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
+
+ALTER TABLE ONLY public.email_change_tokens
+    ADD CONSTRAINT email_change_tokens_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id);
 
 ALTER TABLE ONLY public.external_sign_in_handoffs
     ADD CONSTRAINT external_sign_in_handoffs_identity_id_fkey FOREIGN KEY (identity_id) REFERENCES public.user_external_identities(id);

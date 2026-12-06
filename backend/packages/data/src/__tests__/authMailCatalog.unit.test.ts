@@ -116,6 +116,65 @@ describe("external identity notices", () => {
   });
 });
 
+describe("email change mails", () => {
+  async function sentByEmailChange(send: (mailer: NodemailerPasswordResetMailer) => Promise<void>) {
+    const { sendMail, transporter } = sender();
+    await send(new NodemailerPasswordResetMailer(transporter, "from@example.test"));
+    expect(sendMail).toHaveBeenCalledTimes(1);
+    const options: unknown = sendMail.mock.calls[0]?.[0];
+    expect(options).toMatchObject({ from: "from@example.test", to: "to@example.test" });
+    return sentMail(options);
+  }
+
+  const confirmation = (locale: string, confirmUrl = PLAIN_URL) =>
+    sentByEmailChange((mailer) => mailer.sendEmailChangeConfirmation({ to: "to@example.test", confirmUrl, locale }));
+  const notice = (locale: string) =>
+    sentByEmailChange((mailer) => mailer.sendEmailChangedNotice({ to: "to@example.test", locale }));
+
+  it("renders the English confirmation with one link and its expiry", async () => {
+    const mail = await confirmation("en");
+    expect(mail.subject).toBe("Confirm your new email address");
+    expect(mail.text).toBe(
+      `Use this link to make this address the email of your Alldots account:\n\n${PLAIN_URL}\n\nThis link expires in 30 minutes and can only be used once. If you didn't request this, you can safely ignore this email.`,
+    );
+    expectOneAnchor(mail.html, PLAIN_URL);
+  });
+
+  it("renders the Czech confirmation", async () => {
+    const mail = await confirmation("cs");
+    expect(mail.subject).toBe("Potvrďte svou novou e-mailovou adresu");
+    expect(mail.text).toContain("Odkaz platí 30 minut a lze jej použít jen jednou.");
+    expect(count(mail.text, PLAIN_URL)).toBe(1);
+    expectOneAnchor(mail.html, PLAIN_URL);
+  });
+
+  it("HTML-escapes the URL in the html body of the confirmation and leaves the text body verbatim", async () => {
+    const mail = await confirmation("en", URL_WITH_SPECIALS);
+    expectOneAnchor(mail.html, ESCAPED_URL);
+    expect(count(mail.text, URL_WITH_SPECIALS)).toBe(1);
+  });
+
+  it("renders the notice to the previous address in English and in Czech", async () => {
+    const english = await notice("en");
+    expect(english.subject).toBe("The email of your account was changed");
+    expect(english.text).toBe(
+      "The email address of your Alldots account was just changed. Password sign-in, password resets and notices now use the new address.\n\nIf you didn't do this, contact the administrator of your Alldots server right away.",
+    );
+    const czech = await notice("cs");
+    expect(czech.subject).toBe("E-mail vašeho účtu byl změněn");
+    expect(czech.html).toContain("ihned kontaktujte správce svého serveru Alldots");
+  });
+
+  it("falls back to English for an unknown locale and leaves no placeholder unfilled", async () => {
+    expect((await notice("de")).subject).toBe("The email of your account was changed");
+    for (const locale of ["en", "cs"]) {
+      for (const mail of [await confirmation(locale), await notice(locale)]) {
+        expect(`${mail.subject}${mail.text}${mail.html}`).not.toMatch(/\{\w+\}/);
+      }
+    }
+  });
+});
+
 describe("renderAuthMail placeholders", () => {
   it("fills every placeholder in one pass, so a value is never searched for further placeholders", async () => {
     const rendered = await renderAuthMail("invite", "en", { url: "https://x.test/{provider}" }, (v) => v);

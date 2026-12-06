@@ -3,6 +3,7 @@ import {
   bindMailAgentRemoteSearch,
   createCollectionMetadataResolver,
   createMailTransportFactory,
+  noopPasswordResetMailer,
   resolveModuleRuleKinds,
   type CollectionMetadataResolver,
   type HeartbeatRuleKindRegistry,
@@ -17,6 +18,7 @@ import type {
   InviteMailer,
   PasswordResetMailer,
   ExternalIdentityNoticeMailer,
+  EmailChangeMailer,
   loadFullModuleRegistry,
 } from "@alldots/data";
 import { createMcpRequestListener } from "./mcp/mcpHandler.js";
@@ -29,7 +31,13 @@ import { mountRoutes, type RouteDefinition } from "./adapter/routeTable.js";
 import { createSempThreadRoutes } from "./sempThreadsHandler.js";
 import { createSempSpeechRequestListener, isMessageSpeechPath } from "./sempSpeechHandler.js";
 import type { HttpAiGatewayClientConfig } from "@alldots/ai-gateway-client";
-import { createAccountExportDownloadListener, createAccountRoutes } from "./accountHandler.js";
+import {
+  createAccountExportDownloadListener,
+  createAccountRoutes,
+  createEmailChangeRequestListener,
+  EMAIL_CHANGE_CONFIRM_PATH,
+  EMAIL_CHANGE_REQUEST_PATH,
+} from "./accountHandler.js";
 import { createAdminRoutes } from "./adminHandler.js";
 import { createDatabaseRoutes } from "./databasesHandler.js";
 import { createItemRoutes } from "./itemsHandler.js";
@@ -81,6 +89,11 @@ export interface AppOptions {
    * notice fails and is logged (see `AuthRequestListenerOptions`).
    */
   externalIdentityNoticeMailer?: ExternalIdentityNoticeMailer;
+  /**
+   * The confirmation link and the notice of an email change; `serve.ts` passes the password reset's mailer. Absent:
+   * `noopPasswordResetMailer`, whose every send fails and is logged.
+   */
+  emailChangeMailer?: EmailChangeMailer;
   /** Absent when SMTP is not configured: invitations are still issued, but no mail is sent. */
   inviteMailer?: InviteMailer;
   appBaseUrl: string;
@@ -277,6 +290,11 @@ export async function createDispatcher(
     trustProxy: options.trustProxy ?? false,
   });
   const accountExportDownloadListener = createAccountExportDownloadListener(pool, { storage: options.blobStorage });
+  const emailChangeListener = createEmailChangeRequestListener(pool, {
+    mailer: options.emailChangeMailer ?? noopPasswordResetMailer,
+    appBaseUrl: options.appBaseUrl,
+    trustProxy: options.trustProxy ?? false,
+  });
 
   // Every request mints its own trace id; `AsyncLocalStorage` carries it through the promise chains
   // the matched route starts.
@@ -367,6 +385,10 @@ export async function createDispatcher(
     }
     if (pathname.startsWith("/api/blobs/") && req.method === "GET") {
       void blobsListener(req, res);
+      return;
+    }
+    if (pathname === EMAIL_CHANGE_REQUEST_PATH || pathname === EMAIL_CHANGE_CONFIRM_PATH) {
+      void emailChangeListener(req, res);
       return;
     }
     if (pathname.startsWith("/api/account/exports/") && pathname.endsWith("/download") && req.method === "GET") {

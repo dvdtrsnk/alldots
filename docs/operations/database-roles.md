@@ -67,10 +67,10 @@ tenancy rules list them as the accepted remainder
 
 ## Identity tables
 
-`users`, `sessions`, `password_reset_tokens`, `login_attempts`, `user_external_identities`,
+`users`, `sessions`, `password_reset_tokens`, `email_change_tokens`, `login_attempts`, `user_external_identities`,
 `external_sign_in_states`, `external_sign_in_handoffs` and `tenants` make up the identity plane: they decide who a request is and
 which tenant it belongs to. Only `alldots-api` writes them (login, logout, session touch, first-account
-setup, password reset, external sign-in). Four more tables turn a database
+setup, password reset, email change, external sign-in). Four more tables turn a database
 row into an actor the API accepts or into a delivery endpoint: `agent_runs`,
 `agent_run_mcp_credentials`, `approval_requests` and `push_subscriptions`. They are written only by
 `alldots_data` as well, so:
@@ -79,7 +79,7 @@ row into an actor the API accepts or into a delivery endpoint: `agent_runs`,
   not inherited from `alldots_side`. Its `login_attempts.id` sequence access still comes through the
   inherited `USAGE, SELECT` on all sequences.
 - `alldots_side` cannot write any of them. It cannot read `agent_run_mcp_credentials`,
-  `push_subscriptions`, `sessions`, `password_reset_tokens`, `login_attempts`, `invites`,
+  `push_subscriptions`, `sessions`, `password_reset_tokens`, `email_change_tokens`, `login_attempts`, `invites`,
   `user_external_identities`, `external_sign_in_states`, `external_sign_in_handoffs`, `admin_audit_log` or `tenant_deletions` at all (no privilege of any kind). It reads `users`,
   `tenants`, `tenant_ai_budgets`, `agent_runs` and `approval_requests` (`SELECT` only), plus its own
   side tables: `app_sole_tenant()`, the operator alert and the restore-test recorder read `users` and

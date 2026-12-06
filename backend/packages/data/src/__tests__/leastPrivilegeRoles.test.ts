@@ -217,12 +217,14 @@ describe("least-privilege runtime roles (alldots_data / alldots_side)", () => {
     // privilege, alldots_data holds DML. admin_audit_log is append-only and tenant_deletions is the purge
     // tombstone: alldots_data only inserts. invites is written by the admin routes only. user_external_identities
     // decides who a sign-in is, external_sign_in_states holds the PKCE verifiers of sign-ins in flight, and
-    // external_sign_in_handoffs the codes an app redeems for a session.
+    // external_sign_in_handoffs the codes an app redeems for a session, email_change_tokens the links that change an
+    // account's email.
     const NO_ACCESS_FOR_SIDE_TABLES = new Set([
       "agent_run_mcp_credentials",
       "push_subscriptions",
       "sessions",
       "password_reset_tokens",
+      "email_change_tokens",
       "login_attempts",
       "invites",
       "admin_audit_log",

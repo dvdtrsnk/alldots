@@ -36,6 +36,15 @@ export {
 // Explicit so `lockPasswordHash` stays out of the frozen public surface.
 export { changePassword, type ChangePasswordInput } from "./passwordChangeActions.js";
 export { PasswordAlreadySetError, setPassword, type SetPasswordInput } from "./passwordSetActions.js";
+export {
+  confirmEmailChange,
+  EmailChangeTokenInvalidError,
+  requestEmailChange,
+  type EmailChangeMailer,
+  type RequestEmailChangeInput,
+  type SendEmailChangeConfirmationInput,
+  type SendEmailChangedNoticeInput,
+} from "./emailChangeActions.js";
 export * from "./signInMethodsActions.js";
 export * from "./externalSignInActions.js";
 export { appleNativeFullName, type AppleNativeAnswer } from "./appleNativeSignIn.js";

@@ -23,6 +23,7 @@ import {
   verifyMailCredentials,
   type AppleSignInClient,
   type InviteMailer,
+  type EmailChangeMailer,
   type ExternalIdentityNoticeMailer,
   type PasswordResetMailer,
 } from "@alldots/data";
@@ -161,8 +162,8 @@ function buildSmtpTransport(): { transporter: Transporter; from: string } | null
 }
 
 const smtp = buildSmtpTransport();
-// Also sends the notices of a linked or unlinked external identity.
-const passwordResetMailer: PasswordResetMailer & ExternalIdentityNoticeMailer = smtp
+// Also sends the notices of a linked or unlinked external identity and the mails of an email change.
+const passwordResetMailer: PasswordResetMailer & ExternalIdentityNoticeMailer & EmailChangeMailer = smtp
   ? new NodemailerPasswordResetMailer(smtp.transporter, smtp.from)
   : noopPasswordResetMailer;
 // Absent means no invitation mail is sent; the invite and its link still work.
@@ -198,6 +199,7 @@ const moduleRegistry = await loadFullModuleRegistry();
 const dispatch = await createDispatcher(pool, {
   passwordResetMailer,
   externalIdentityNoticeMailer: passwordResetMailer,
+  emailChangeMailer: passwordResetMailer,
   inviteMailer,
   appBaseUrl,
   setupToken,

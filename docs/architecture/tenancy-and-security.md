@@ -302,6 +302,37 @@ tenant by earliest, first or `LIMIT 1`.
 
   Of two concurrent calls the second waits on the user row and then finds the password set.
 
+### Email change
+
+- An account's email changes only through a link mailed to the new address
+  (`auth/emailChangeActions.ts`, `accountHandler.ts`). The token's SHA-256 is stored in
+  `email_change_tokens` (global) with the normalized new address; a token is valid 30 minutes, once.
+- `POST /api/account/email-change/request` (session) takes `{ newEmail }` with `currentPassword`
+  (verified with `login`'s lockout rules; a failure is 403 `reauthentication_failed` and records an
+  attempt), or without it for a session recently re-authenticated (else 403
+  `reauthentication_required`). An invalid address or the account's own is 400 `validation_failed`.
+  One transaction locks the user row `FOR UPDATE`, then the tenant row (an inactive tenant is 401),
+  rejects a hash changed since the verification, marks the user's open tokens consumed (superseded),
+  stores the new token and mails the link after the commit. It answers `{ ok: true }` without
+  looking at whether another account uses the address.
+- `POST /api/account/email-change/confirm` is public: the token is the credential. One READ
+  COMMITTED transaction:
+  1. read the token's user (an unknown token is refused);
+  2. mark the user's password-reset tokens (`consumeAllPasswordResetTokensForUser`);
+  3. lock the user row `FOR UPDATE`, then `lockUserTenantBinding`;
+  4. consume the token in one guarded `UPDATE` (the user's, unused, unexpired);
+  5. mark the unlocked reset tokens again, and refuse with 409 `password_reset_in_progress` if a reset
+     still holds one;
+  6. set `users.email`; the unique index `users_email_key` decides an address another account took
+     (409 `email_taken`).
+
+  Every unusable token (unknown, used, superseded, expired, or of an inactive tenant) is 400
+  `email_change_token_invalid`. A refusal rolls everything back, the token included. After the commit
+  the previous address gets a notice. Sessions stay signed in.
+- Both paths lock the user row before any `email_change_tokens` row: the request supersedes token
+  rows while it holds the user row, so a confirmation that consumed its token first and then waited
+  for the user row would deadlock with it.
+
 ### External identities
 
 - An account links at most one Google, one Microsoft and one Apple identity (`user_external_identities`,
@@ -486,12 +517,13 @@ tenant by earliest, first or `LIMIT 1`.
 ### Public auth throttles
 
 - The routes reachable without a session (login, password-reset request and consume, invitation
-  acceptance, the external sign-in callback (`externalSignInCallback`) and handoff
+  acceptance, the email change confirmation (`emailChangeConfirm`), the external sign-in callback (`externalSignInCallback`) and handoff
   (`externalSignInHandoff`), the mail OAuth callback, the
   Google and Graph calendar webhooks, the Graph mail webhook) are throttled per
   client address in process memory (`createClientIpThrottle` in
   `backend/services/alldots-api/src/clientIpThrottle.ts`, limits in `CLIENT_IP_THROTTLE_LIMITS`). The
-  same throttle counts five signed-in actions per user id: mailbox credential verification, a mail
+  same throttle counts six signed-in actions per user id: an email change request, which mails a link
+  (`emailChangeRequest`), mailbox credential verification, a mail
   provider fetch on demand (`mailContentFetch`), a mail search that asks the providers
   (`mailRemoteSearch`), a native client's IMAP history claim or upload (`mailHistoryUpload`) and a
   project mail signals preview, which scans the tenant's whole mail index (`mailSignalPreview`).
@@ -533,8 +565,9 @@ tenant by earliest, first or `LIMIT 1`.
 
 - A link that carries a secret token puts it in the URL fragment: `/?page=password-reset#token=…`
   (`buildPasswordResetUrl`, `auth/passwordResetActions.ts`) and `/?page=invite#token=…`
-  (`tenancy/invites.ts`). The page that reads the fragment clears it with `history.replaceState` on
-  mount.
+  (`tenancy/invites.ts`) and `/?page=email-change#token=…` (`buildEmailChangeUrl`,
+  `auth/emailChangeActions.ts`). The page that reads the fragment clears it with
+  `history.replaceState` on mount.
 - Tokens are base64url (`auth/token.ts`), single use and expiring. Compare them in constant time.
 - The setup wizard's bootstrap `?token=` is the one query-string token.
 

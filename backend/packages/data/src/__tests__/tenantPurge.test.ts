@@ -127,6 +127,12 @@ async function seedTenant(tenantId: string): Promise<SeededTenant> {
     tokenHash: `hash-${randomUUID()}`,
     expiresAt: new Date(Date.now() + 3_600_000),
   });
+  // A pending email change. Inserted directly: the fixture also seeds a suspended tenant, whose user can hold a token
+  // requested before the suspension but cannot request one any more.
+  await adminPool.query(
+    "INSERT INTO email_change_tokens (user_id, new_email, token_hash, expires_at) VALUES ($1, $2, $3, $4)",
+    [user.id, `${randomUUID()}@example.com`, `hash-${randomUUID()}`, new Date(Date.now() + 1_800_000)],
+  );
   await withTransaction(adminPool, async (client) => {
     await createExternalSignInState(client, {
       purpose: "link",
@@ -596,7 +602,8 @@ describe("tenant purge (issue #1055)", () => {
     expect(b.filePaths).toHaveLength(3);
 
     const identityRows = async (
-      table: "user_external_identities" | "external_sign_in_states" | "external_sign_in_handoffs",
+      table:
+        "user_external_identities" | "external_sign_in_states" | "external_sign_in_handoffs" | "email_change_tokens",
     ) => {
       const { rows } = await adminPool.query<Record<string, unknown>>(
         `SELECT count(*) AS n FROM ${escapeIdentifier(table)} WHERE user_id = $1`,
@@ -607,6 +614,7 @@ describe("tenant purge (issue #1055)", () => {
     expect(await identityRows("user_external_identities")).toBe(1);
     expect(await identityRows("external_sign_in_states")).toBe(1);
     expect(await identityRows("external_sign_in_handoffs")).toBe(1);
+    expect(await identityRows("email_change_tokens")).toBe(1);
 
     await purge();
 
@@ -621,6 +629,7 @@ describe("tenant purge (issue #1055)", () => {
       ["sessions", "user_id", b.userId],
       ["push_subscriptions", "user_id", b.userId],
       ["password_reset_tokens", "user_id", b.userId],
+      ["email_change_tokens", "user_id", b.userId],
       ["user_external_identities", "user_id", b.userId],
       ["external_sign_in_states", "user_id", b.userId],
       ["external_sign_in_handoffs", "user_id", b.userId],

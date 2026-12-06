@@ -708,6 +708,21 @@ async function expectAAccountActive(): Promise<void> {
   });
 }
 
+/** A user's address and email change tokens, oldest first; global identity tables read in the system scope. */
+async function emailChangeStateOf(
+  userId: string,
+): Promise<{ email: string; tokens: Array<{ newEmail: string; open: boolean }> }> {
+  return runAsSystem("isolation test email change read", async () => {
+    const user = await getUserById(pool, userId);
+    if (!user) throw new Error(`no user ${userId}`);
+    const { rows } = await pool.query<{ new_email: string; open: boolean }>(
+      `SELECT new_email, consumed_at IS NULL AS open FROM email_change_tokens WHERE user_id = $1 ORDER BY created_at, id`,
+      [userId],
+    );
+    return { email: user.email, tokens: rows.map((row) => ({ newEmail: row.new_email, open: row.open })) };
+  });
+}
+
 async function leavesAUnchanged(body: () => Promise<void>): Promise<void> {
   const before = await readAState();
   await body();
@@ -2330,6 +2345,18 @@ const ROUTE_CASES: Record<string, RouteCase> = {
       );
     });
   },
+  "confirm email change": async () => {
+    // A's session token and user id stand in for a foreign credential: each answers like a random token.
+    await leavesAUnchanged(async () => {
+      for (const foreign of [a.member.token, a.member.userId]) {
+        const answer = await expectForeignLikeRandom(null, [foreign], ([token]) =>
+          POST("/api/account/email-change/confirm", { token }),
+        );
+        expect(answer.status).toBe(400);
+      }
+    });
+    expect(await emailChangeStateOf(a.member.userId)).toEqual({ email: a.member.email, tokens: [] });
+  },
   "first-account setup (API)": () =>
     expectAEmailLikeUnknown((email) => ({
       ...POST("/api/setup", { email, password: "setup-password" }),
@@ -2556,6 +2583,35 @@ const ROUTE_CASES: Record<string, RouteCase> = {
     expect({ a: await passwordHashOf(a.member.userId), b: await passwordHashOf(b.member.userId) }).toEqual(
       hashesBefore,
     );
+  },
+  "request email change": async () => {
+    // A member of a third tenant calls it: B's account is a fixture the cases after this one use.
+    const caller = await signUp(await createTestTenant(adminPool), "member");
+    const request = (newEmail: string, currentPassword: string): Request =>
+      POST("/api/account/email-change/request", { newEmail, currentPassword });
+
+    // A's real password is a wrong current password for the caller.
+    const refused = await expectForeignLikeRandom(caller, [a.member.password], ([password]) =>
+      request(`${randomUUID()}@example.test`, password!),
+    );
+    expect(refused.status).toBe(403);
+    // A's address answers exactly like an unused one; the token it stores is the caller's own.
+    const unused = `${randomUUID()}@example.test`;
+    const named = await send(caller, request(a.member.email, caller.password));
+    const other = await send(caller, request(unused, caller.password));
+    expect(masked(named, [a.member.email])).toEqual(masked(other, [unused]));
+    expect(named.status, named.text).toBe(200);
+    expectNoneOf(named.text, a.ids, "request email change");
+
+    expect(await emailChangeStateOf(caller.userId)).toEqual({
+      email: caller.email,
+      tokens: [
+        { newEmail: a.member.email, open: false },
+        { newEmail: unused, open: true },
+      ],
+    });
+    expect(await emailChangeStateOf(a.member.userId)).toEqual({ email: a.member.email, tokens: [] });
+    await expectAAccountActive();
   },
   "register push subscription": async () => {
     const register = (deviceToken: string): Request =>

@@ -43,6 +43,24 @@ export const ACCOUNT_ROUTES: RouteMatrixEntry[] = [
     tenancy: "tenant",
   },
   {
+    name: "request email change",
+    method: "POST",
+    path: "/api/account/email-change/request",
+    surface: "api",
+    public: false,
+    tenancy: "account",
+  },
+  {
+    name: "confirm email change",
+    method: "POST",
+    path: "/api/account/email-change/confirm",
+    surface: "api",
+    public: true,
+    tenancy: "anonymous",
+    publicReason:
+      "The single-use token mailed to the new address is the credential; the link may be opened without a session.",
+  },
+  {
     name: "update profile",
     method: "PATCH",
     path: "/api/account/profile",

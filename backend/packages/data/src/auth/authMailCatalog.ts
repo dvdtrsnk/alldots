@@ -1,7 +1,13 @@
 import { loadModuleCatalogs, resolveCatalogLabel, type ModuleCatalogs } from "@alldots/module-registry";
 import { toManifestLocale } from "../manifest/catalogResolution.js";
 
-export type AuthMailKind = "passwordReset" | "invite" | "externalIdentityLinked" | "externalIdentityUnlinked";
+export type AuthMailKind =
+  | "passwordReset"
+  | "invite"
+  | "externalIdentityLinked"
+  | "externalIdentityUnlinked"
+  | "emailChangeConfirm"
+  | "emailChanged";
 
 export interface RenderedAuthMail {
   subject: string;
