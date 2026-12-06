@@ -6,7 +6,8 @@ public enum CalendarAgendaKind: Equatable, Sendable {
     case task
 }
 
-/// One stored event or task of the agenda; `timeFrom` and `timeTo` are `HH:mm`, both nil for an all-day entry.
+/// One stored event or task of the agenda; `timeFrom` and `timeTo` are `HH:mm`, both nil for an all-day entry. `missed`
+/// is an occurrence of a repeating task that was not done on its day.
 public struct CalendarAgendaEntry: Equatable, Sendable, Identifiable {
 
     public let id: String
@@ -17,6 +18,7 @@ public struct CalendarAgendaEntry: Equatable, Sendable, Identifiable {
     public let allDay: Bool
     public let done: Bool
     public let place: String?
+    public let missed: Bool
 
     public init(
         id: String,
@@ -26,7 +28,8 @@ public struct CalendarAgendaEntry: Equatable, Sendable, Identifiable {
         timeTo: String? = nil,
         allDay: Bool = false,
         done: Bool = false,
-        place: String? = nil
+        place: String? = nil,
+        missed: Bool = false
     ) {
         self.id = id
         self.kind = kind
@@ -36,6 +39,7 @@ public struct CalendarAgendaEntry: Equatable, Sendable, Identifiable {
         self.allDay = allDay
         self.done = done
         self.place = place
+        self.missed = missed
     }
 }
 

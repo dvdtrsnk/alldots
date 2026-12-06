@@ -131,24 +131,19 @@ private struct CalendarAgendaRow: View {
                 // A finished task is quieter, as a completed reminder in the system Calendar is, and not struck out.
                 Text(entry.title).foregroundStyle(entry.done ? .secondary : .primary)
                 if let place = entry.place { Text(place) }
+                if let missed = entry.missedDescription { Text(missed).foregroundStyle(Color.orange) }
             } icon: {
-                Image(systemName: icon)
+                Image(systemName: entry.symbolName)
                     .foregroundStyle(iconTint)
             }
         }
     }
 
-    private var icon: String {
-        switch entry.kind {
-        case .event: "calendar"
-        case .task: entry.done ? "smallcircle.filled.circle" : "circle"
-        }
-    }
-
-    /// An event's symbol and a finished task's are in colour; an open task's ring is quiet.
+    /// An event's symbol and a finished task's are in colour, a missed task's ring is orange as a warning, as in the
+    /// calendar; an open task's ring is quiet.
     private var iconTint: Color {
-        let coloured = entry.kind == .event || entry.done
-        return coloured ? Color.accentColor : Color.secondary
+        if entry.kind == .event || entry.done { return Color.accentColor }
+        return entry.missed ? Color.orange : Color.secondary
     }
 
     private var when: String {
@@ -167,6 +162,7 @@ private struct CalendarAgendaRow: View {
                 days: [
                     CalendarAgendaDay(day: "2026-11-16", entries: [
                         CalendarAgendaEntry(id: "t1", kind: .task, title: "Poslat nabídku", allDay: true, done: true),
+                        CalendarAgendaEntry(id: "t2", kind: .task, title: "Protáhnout se", allDay: true, missed: true),
                         CalendarAgendaEntry(
                             id: "e1", kind: .event, title: "Schůzka", timeFrom: "14:00", timeTo: "15:00", place: "Praha"
                         )

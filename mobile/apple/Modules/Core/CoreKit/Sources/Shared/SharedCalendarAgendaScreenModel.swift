@@ -92,7 +92,8 @@ extension SharedCalendarAgendaScreenModel {
             timeTo: entry.timeTo,
             allDay: entry.allDay,
             done: entry.done,
-            place: entry.place
+            place: entry.place,
+            missed: entry.missed
         )
     }
 

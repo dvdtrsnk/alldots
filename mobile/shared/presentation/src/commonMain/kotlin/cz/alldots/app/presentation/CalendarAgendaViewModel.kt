@@ -191,7 +191,10 @@ private fun SearchGroup.matchesByDay(): List<Pair<String, CalendarAgendaEntry>> 
     return results.mapNotNull { it.toAgendaMatch(agendaKind) }
 }
 
-/** A search match as an agenda entry on its day; the server's time range is `HH:mm-HH:mm`. */
+/**
+ * A search match as an agenda entry on its day; the server's time range is `HH:mm-HH:mm`, and its status part names
+ * only a missed task.
+ */
 private fun SearchResult.toAgendaMatch(kind: CalendarAgendaKind): Pair<String, CalendarAgendaEntry>? {
     val id = itemId
     val day = part(SearchSubtitleKind.DATE)?.let(CalendarDay::parse)
@@ -207,6 +210,7 @@ private fun SearchResult.toAgendaMatch(kind: CalendarAgendaKind): Pair<String, C
         allDay = timeFrom == null,
         done = false,
         place = part(SearchSubtitleKind.PLACE),
+        missed = part(SearchSubtitleKind.STATUS) == CalendarEntry.STATUS_MISSED,
     )
     return day.toString() to entry
 }
@@ -229,5 +233,6 @@ private fun CalendarEntry.toAgenda(): CalendarAgendaEntry? {
         allDay = allDay,
         done = isDone,
         place = place,
+        missed = isMissed,
     )
 }

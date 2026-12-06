@@ -25,12 +25,14 @@ import kotlinx.serialization.json.put
 internal class HttpItemRepository(
     private val items: ItemsApi,
     private val writes: ItemWrites,
+    private val today: () -> String = ::localToday,
 ) : ItemRepository {
     /**
      * An occurrence of a series not stored yet (`series@YYYY-MM-DD`, as the calendar names it) reads as its series
      * moved to the occurrence's day, under the occurrence's id: it has no row of its own until it is changed. An
      * event series is an item itself; a task series is not, so it reads as one of its stored occurrences, the open
-     * one when there is one, reopened. A stored occurrence of an event series has no rule of its own and reads its
+     * one when there is one, open again on a day from today on and missed on an earlier one, as the calendar shows a
+     * day the series passed over. A stored occurrence of an event series has no rule of its own and reads its
      * series' rule and end from the series.
      */
     override suspend fun load(kind: ItemKind, id: String): RepositoryResult<WorkItem> {
@@ -44,7 +46,7 @@ internal class HttpItemRepository(
             kind == ItemKind.TASK ->
                 taskSeriesRow(occurrence.seriesId)
                     .then { row -> items.get(row, WorkKeys.detailRelations(kind), links = true) }
-                    .map { occurrence.of(it.toWorkItem(kind)).copy(status = TaskStatus.NOT_DONE) }
+                    .map { occurrence.of(it.toWorkItem(kind)).copy(status = occurrence.taskStatus(today())) }
             else ->
                 items.get(occurrence.seriesId, WorkKeys.detailRelations(kind), links = true, derived = derived)
                     .map { occurrence.of(it.toWorkItem(kind)) }
@@ -275,6 +277,10 @@ private data class SeriesOccurrence(val seriesId: String, val day: CalendarDay) 
             series = SeriesPlace(seriesId, day.toString()),
         )
     }
+
+    /** An occurrence not stored yet is open, unless its day is before [today] (`YYYY-MM-DD`): then it was missed. */
+    fun taskStatus(today: String): TaskStatus =
+        if (CalendarDay.parse(today)?.let { day < it } == true) TaskStatus.MISSED else TaskStatus.NOT_DONE
 
     companion object {
         fun parse(id: String): SeriesOccurrence? {
