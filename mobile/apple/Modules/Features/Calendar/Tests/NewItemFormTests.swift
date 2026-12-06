@@ -56,6 +56,30 @@ final class NewItemFormTests: XCTestCase {
         )
     }
 
+    func testOnlyARepeatingEventCarriesTheDayItsRepeatEnds() {
+        var form = makeForm()
+        form.title = "Course"
+        form.repeatEnd = "2026-11-20"
+        XCTAssertEqual(form.draft.repeatEnd, "", "An event that does not repeat has no end of its repeat")
+        form.repeatRule = .daily
+        XCTAssertEqual(form.draft.repeatEnd, "2026-11-20")
+        form.kind = .task
+        XCTAssertEqual(form.draft.repeatEnd, "")
+        form.kind = .event
+        form.repeatEnd = nil
+        XCTAssertEqual(form.draft.repeatEnd, "")
+    }
+
+    func testMovingTheDayPastTheRepeatEndMovesTheEndToIt() {
+        var form = makeForm()
+        form.repeatRule = .weekly
+        form.repeatEnd = "2026-10-20"
+        form.moveDay(to: "2026-10-18")
+        XCTAssertEqual(form.repeatEnd, "2026-10-20")
+        form.moveDay(to: "2026-10-25")
+        XCTAssertEqual(form.repeatEnd, "2026-10-25")
+    }
+
     func testAnEventWithoutATimeHasNoEnd() {
         var form = makeForm()
         form.title = "Holiday"

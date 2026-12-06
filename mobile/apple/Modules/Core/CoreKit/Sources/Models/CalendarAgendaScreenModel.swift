@@ -61,7 +61,19 @@ public enum CalendarAgendaPhase: Equatable, Sendable {
     case failure(FailureKind?)
 }
 
+/// Where a search of the whole calendar is: none typed, under way, answered with or without matches, or failed
+/// (`failure` nil for an unexpected failure).
+public enum CalendarAgendaSearchPhase: Equatable, Sendable {
+
+    case idle
+    case searching
+    case results
+    case empty
+    case failure(FailureKind?)
+}
+
 /// The calendar as a list, by day; `hasMore` while a further page exists, `moreFailure` why the last one was not read.
+/// `matches` are the events and tasks of the whole calendar that the search text matches, by day in date order.
 public struct CalendarAgendaState: Equatable, Sendable {
 
     public var phase: CalendarAgendaPhase
@@ -69,19 +81,25 @@ public struct CalendarAgendaState: Equatable, Sendable {
     public var hasMore: Bool
     public var loadingMore: Bool
     public var moreFailure: Failed?
+    public var searchPhase: CalendarAgendaSearchPhase
+    public var matches: [CalendarAgendaDay]
 
     public init(
         phase: CalendarAgendaPhase = .loading,
         days: [CalendarAgendaDay] = [],
         hasMore: Bool = false,
         loadingMore: Bool = false,
-        moreFailure: Failed? = nil
+        moreFailure: Failed? = nil,
+        searchPhase: CalendarAgendaSearchPhase = .idle,
+        matches: [CalendarAgendaDay] = []
     ) {
         self.phase = phase
         self.days = days
         self.hasMore = hasMore
         self.loadingMore = loadingMore
         self.moreFailure = moreFailure
+        self.searchPhase = searchPhase
+        self.matches = matches
     }
 }
 
@@ -89,6 +107,8 @@ public enum CalendarAgendaAction: Equatable, Sendable {
 
     case retry
     case loadMore
+    /// Searches the whole calendar; a blank text ends the search.
+    case search(String)
     case open(id: String)
 }
 

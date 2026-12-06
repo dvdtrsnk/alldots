@@ -272,6 +272,31 @@ final class SharedDetailsMappingTests: XCTestCase {
     }
 }
 
+// MARK: - Series
+extension SharedDetailsMappingTests {
+
+    @MainActor
+    func testDetailsMapTheSeriesEndAndTheScopeQuestion() throws {
+        let asked = Details.state(detailsState(.content, kind: .event, seriesEnd: "2026-12-16", askingScope: true))
+        XCTAssertEqual(asked.seriesEnd, "2026-12-16")
+        XCTAssertTrue(asked.askingScope)
+        let plain = Details.state(detailsState(.content))
+        XCTAssertNil(plain.seriesEnd)
+        XCTAssertFalse(plain.askingScope)
+        let end = try XCTUnwrap(Details.action(.setSeriesEnd("2026-12-16")) as? SharedSDK.ItemDetailsActionSetSeriesEnd)
+        XCTAssertEqual(end.date, "2026-12-16")
+        let never = try XCTUnwrap(Details.action(.setSeriesEnd(nil)) as? SharedSDK.ItemDetailsActionSetSeriesEnd)
+        XCTAssertNil(never.date)
+        let future = try XCTUnwrap(
+            Details.action(.applyScope(.futureEvents)) as? SharedSDK.ItemDetailsActionApplyScope
+        )
+        XCTAssertEqual(future.scope, .futureEvents)
+        let this = try XCTUnwrap(Details.action(.applyScope(.thisEvent)) as? SharedSDK.ItemDetailsActionApplyScope)
+        XCTAssertEqual(this.scope, .thisEvent)
+        XCTAssertTrue(Details.action(.cancelScope) is SharedSDK.ItemDetailsActionCancelScope)
+    }
+}
+
 // MARK: - Builders
 private extension SharedDetailsMappingTests {
 
@@ -305,7 +330,9 @@ private extension SharedDetailsMappingTests {
         notice: SharedSDK.FailureKind? = nil,
         attendance: SharedSDK.ItemAttendance? = nil,
         sentAnswer: SharedSDK.AttendanceReply? = nil,
-        repeating: Bool = false
+        repeating: Bool = false,
+        seriesEnd: String? = nil,
+        askingScope: Bool = false
     ) -> SharedSDK.ItemDetailsState {
         SharedSDK.ItemDetailsState(
             phase: phase,
@@ -326,6 +353,7 @@ private extension SharedDetailsMappingTests {
             lengthMinutes: lengthMinutes.map { KotlinInt(int: $0) },
             repeat: repeats,
             repeatRule: nil,
+            seriesEnd: seriesEnd,
             canSkipOccurrence: false,
             project: project,
             people: people,
@@ -340,6 +368,7 @@ private extension SharedDetailsMappingTests {
             notice: notice,
             attendance: attendance,
             repeating: repeating,
+            askingScope: askingScope,
             sentAnswer: sentAnswer
         )
     }

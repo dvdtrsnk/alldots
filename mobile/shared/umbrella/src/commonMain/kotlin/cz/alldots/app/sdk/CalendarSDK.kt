@@ -6,8 +6,10 @@ import cz.alldots.app.data.HttpCalendarCatalogRepository
 import cz.alldots.app.data.HttpCalendarRepository
 import cz.alldots.app.data.HttpInvitationRepository
 import cz.alldots.app.data.HttpMailboxRepository
+import cz.alldots.app.data.HttpSearchRepository
 import cz.alldots.app.data.HttpSleepRepository
 import cz.alldots.app.domain.CalendarChanges
+import cz.alldots.app.domain.SearchEverything
 import cz.alldots.app.domain.SyncChanges
 import cz.alldots.app.presentation.CalendarAgendaViewModel
 import cz.alldots.app.presentation.CalendarAgendaViewModelFactory
@@ -35,7 +37,11 @@ class CalendarSDK internal constructor(api: AuthenticatedApi, sync: SyncChanges)
         sync,
         HttpSleepRepository(api),
     )
-    private val agenda = CalendarAgendaViewModelFactory(HttpCalendarAgendaRepository(api), api.changes.events)
+    private val agenda = CalendarAgendaViewModelFactory(
+        HttpCalendarAgendaRepository(api),
+        SearchEverything(HttpSearchRepository(api)),
+        api.changes.events,
+    )
 
     /** [initialDay] is the device's current day, `YYYY-MM-DD`; the first answer of the server names today. */
     fun calendarViewModel(initialDay: String): CalendarViewModel = viewModels.calendarViewModel(initialDay)

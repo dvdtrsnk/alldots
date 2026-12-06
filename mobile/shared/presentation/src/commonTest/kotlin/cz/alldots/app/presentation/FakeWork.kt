@@ -72,6 +72,11 @@ class FakeWork {
     /** The items whose later occurrences were asked to go with them. */
     val deletedFollowing = mutableListOf<WorkItem>()
     var onDeleteFollowing: suspend (WorkItem) -> RepositoryResult<Unit> = { RepositoryResult.Content(Unit) }
+
+    /** The changes asked to be made to an occurrence and every later one of its series. */
+    val updatesFollowing = mutableListOf<Pair<WorkItem, ItemChange>>()
+    var onUpdateFollowing: suspend (WorkItem, ItemChange) -> RepositoryResult<WorkItem> =
+        { item, _ -> RepositoryResult.Content(item) }
     var catalogCalls = 0
     /** The changes the window learns of from outside itself: the sync socket and the offline layer. */
     val elsewhere = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
@@ -148,6 +153,11 @@ class FakeWork {
         override suspend fun deleteFollowing(item: WorkItem): RepositoryResult<Unit> {
             deletedFollowing += item
             return onDeleteFollowing(item)
+        }
+
+        override suspend fun updateFollowing(item: WorkItem, change: ItemChange): RepositoryResult<WorkItem> {
+            updatesFollowing += item to change
+            return onUpdateFollowing(item, change)
         }
     }
 

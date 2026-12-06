@@ -1,6 +1,8 @@
 package cz.alldots.app.presentation
 
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.SearchGroupType
+import cz.alldots.app.core.SearchSubtitleKind
 import cz.alldots.app.domain.CalendarAgendaPage
 import cz.alldots.app.domain.CalendarAgendaRepository
 import cz.alldots.app.domain.CalendarDay
@@ -8,10 +10,16 @@ import cz.alldots.app.domain.CalendarEntry
 import cz.alldots.app.domain.CalendarEntryKind
 import cz.alldots.app.domain.ClockTime
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.SearchEverything
+import cz.alldots.app.domain.SearchGroup
+import cz.alldots.app.domain.SearchRepository
+import cz.alldots.app.domain.SearchResult
+import cz.alldots.app.domain.SearchSubtitlePart
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -71,7 +79,10 @@ private class ScriptedAgenda : CalendarAgendaRepository {
 class CalendarAgendaViewModelTest : MainDispatcherTest() {
     private val agenda = ScriptedAgenda()
 
-    private fun viewModel(from: String = "2026-11-16") = CalendarAgendaViewModel(from, agenda)
+    private val search = ScriptedCalendarSearch()
+
+    private fun viewModel(from: String = "2026-11-16") =
+        CalendarAgendaViewModel(from, agenda, SearchEverything(search))
 
     @Test fun `the first page shows its events and tasks by day`() = runTest(dispatcher) {
         val vm = viewModel()
@@ -228,7 +239,7 @@ class CalendarAgendaViewModelTest : MainDispatcherTest() {
 
     @Test fun `a write elsewhere in the window reads the agenda again from its first day`() = runTest(dispatcher) {
         val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
-        val vm = CalendarAgendaViewModel("2026-11-16", agenda, changes)
+        val vm = CalendarAgendaViewModel("2026-11-16", agenda, SearchEverything(search), changes)
         runCurrent()
         agenda.onPage = {
             RepositoryResult.Content(
@@ -240,5 +251,125 @@ class CalendarAgendaViewModelTest : MainDispatcherTest() {
         assertEquals(listOf<Pair<CalendarDay, String?>>(AGENDA_MONDAY to null, AGENDA_MONDAY to null), agenda.reads)
         assertEquals(listOf("new"), vm.state.value.days.single().entries.map { it.id })
         vm.close()
+    }
+
+    @Test fun `a search finds events and tasks before the first day too, by day`() = runTest(dispatcher) {
+        search.groups = mapOf(
+            SearchGroupType.EVENT to listOf(
+                match("e-late", "2026-12-07", SearchSubtitlePart(SearchSubtitleKind.TIME_RANGE, "09:00-10:00", null)),
+                match("e-past", "2026-11-02", SearchSubtitlePart(SearchSubtitleKind.PLACE, "Praha", null)),
+            ),
+            SearchGroupType.TASK to listOf(
+                match("t-early", "2026-12-07", SearchSubtitlePart(SearchSubtitleKind.TIME, "08:00", null)),
+                match("t-undated", null),
+            ),
+        )
+        val vm = viewModel()
+        runCurrent()
+        vm.onAction(CalendarAgendaAction.Search(" k07 "))
+        assertEquals(CalendarAgendaSearchPhase.SEARCHING, vm.state.value.searchPhase)
+        advanceUntilIdle()
+
+        val state = vm.state.value
+        assertEquals(CalendarAgendaSearchPhase.RESULTS, state.searchPhase)
+        assertEquals<List<Pair<String, SearchGroupType?>>>(
+            listOf("k07" to SearchGroupType.EVENT, "k07" to SearchGroupType.TASK),
+            search.queries,
+        )
+        assertEquals(listOf("2026-11-02", "2026-12-07"), state.matches.map { it.day }, "Days before the agenda's too")
+        assertEquals(
+            CalendarAgendaEntry("e-past", CalendarAgendaKind.EVENT, "E-PAST", null, null, true, false, "Praha"),
+            state.matches[0].entries.single(),
+        )
+        val december = state.matches[1].entries
+        assertEquals(listOf("t-early", "e-late"), december.map { it.id })
+        assertEquals("08:00" to null, december[0].timeFrom to december[0].timeTo)
+        assertEquals("09:00" to "10:00", december[1].timeFrom to december[1].timeTo)
+        vm.close()
+    }
+
+    @Test fun `a search without matches ends, a blank one stops searching and a failure says why`() =
+        runTest(dispatcher) {
+            val vm = viewModel()
+            runCurrent()
+            vm.onAction(CalendarAgendaAction.Search("nothing"))
+            advanceUntilIdle()
+            assertEquals(CalendarAgendaSearchPhase.EMPTY, vm.state.value.searchPhase)
+
+            search.failure = FailureKind.UNAVAILABLE
+            vm.onAction(CalendarAgendaAction.Search("again"))
+            advanceUntilIdle()
+            assertEquals(CalendarAgendaSearchPhase.ERROR, vm.state.value.searchPhase)
+            assertEquals(FailureKind.UNAVAILABLE, vm.state.value.searchFailure)
+            assertEquals<List<Pair<String, SearchGroupType?>>>(
+                listOf("again" to SearchGroupType.EVENT),
+                search.queries.drop(2),
+                "A failure stops the search",
+            )
+
+            vm.onAction(CalendarAgendaAction.Search("  "))
+            assertEquals(CalendarAgendaSearchPhase.IDLE, vm.state.value.searchPhase)
+            assertNull(vm.state.value.searchFailure)
+            vm.close()
+        }
+
+    @Test fun `a newer search text supersedes the one before it`() = runTest(dispatcher) {
+        val vm = viewModel()
+        runCurrent()
+        vm.onAction(CalendarAgendaAction.Search("k"))
+        vm.onAction(CalendarAgendaAction.Search("k0"))
+        advanceUntilIdle()
+        assertEquals(listOf("k0", "k0"), search.queries.map { it.first })
+        vm.close()
+    }
+
+    @Test fun `a match opens its details and a new read of the agenda keeps the search`() = runTest(dispatcher) {
+        search.groups = mapOf(SearchGroupType.EVENT to listOf(match("e-past", "2026-11-02")))
+        val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+        val vm = CalendarAgendaViewModel("2026-11-16", agenda, SearchEverything(search), changes)
+        val seen = mutableListOf<CalendarAgendaEffect>()
+        backgroundScope.launch { vm.effects.collect { seen += it } }
+        runCurrent()
+        vm.onAction(CalendarAgendaAction.Search("past"))
+        advanceUntilIdle()
+        changes.emit(Unit)
+        runCurrent()
+        assertEquals(listOf("e-past"), vm.state.value.matches.single().entries.map { it.id })
+        vm.onAction(CalendarAgendaAction.Open("e-past"))
+        runCurrent()
+        assertEquals<List<CalendarAgendaEffect>>(
+            listOf(CalendarAgendaEffect.OpenDetails(CalendarAgendaKind.EVENT, "e-past")),
+            seen,
+        )
+        vm.close()
+    }
+}
+
+private fun match(id: String, date: String?, vararg parts: SearchSubtitlePart) = SearchResult(
+    itemId = id,
+    threadId = null,
+    databaseKey = null,
+    title = id.uppercase(),
+    subtitle = listOfNotNull(date?.let { SearchSubtitlePart(SearchSubtitleKind.DATE, it, null) }) + parts,
+    snippet = null,
+    journalType = null,
+    journalPeriod = null,
+)
+
+/** Search answers a test sets by kind; every query is recorded with its kind. */
+private class ScriptedCalendarSearch : SearchRepository {
+    val queries = mutableListOf<Pair<String, SearchGroupType?>>()
+    var groups: Map<SearchGroupType, List<SearchResult>> = emptyMap()
+    var failure: FailureKind? = null
+
+    override suspend fun search(
+        query: String,
+        scope: SearchGroupType?,
+        perGroupLimit: Int,
+    ): RepositoryResult<List<SearchGroup>> {
+        queries += query to scope
+        failure?.let { return RepositoryResult.Failure(it) }
+        val found = groups.filterKeys { scope == null || it == scope }
+        return RepositoryResult.Content(found.map { (type, results) -> SearchGroup(type, results.size, results) })
     }
 }

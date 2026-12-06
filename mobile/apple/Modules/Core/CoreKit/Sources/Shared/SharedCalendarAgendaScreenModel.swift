@@ -54,8 +54,25 @@ extension SharedCalendarAgendaScreenModel {
             },
             hasMore: state.hasMore,
             loadingMore: state.loadingMore,
-            moreFailure: state.moreFailure.map(Failed.init)
+            moreFailure: state.moreFailure.map(Failed.init),
+            searchPhase: searchPhase(state.searchPhase, failure: state.searchFailure),
+            matches: state.matches.map { day in
+                CalendarAgendaDay(day: day.day, entries: day.entries.map(entry))
+            }
         )
+    }
+
+    static func searchPhase(
+        _ phase: SharedSDK.CalendarAgendaSearchPhase,
+        failure: SharedSDK.FailureKind?
+    ) -> CalendarAgendaSearchPhase {
+        switch phase {
+        case .idle: .idle
+        case .searching: .searching
+        case .results: .results
+        case .empty: .empty
+        case .error: .failure(failure.map(FailureKind.init))
+        }
     }
 
     static func phase(_ phase: SharedSDK.CalendarAgendaPhase, failure: SharedSDK.FailureKind?) -> CalendarAgendaPhase {
@@ -90,6 +107,7 @@ extension SharedCalendarAgendaScreenModel {
         switch action {
         case .retry: SharedSDK.CalendarAgendaActionRetry.shared
         case .loadMore: SharedSDK.CalendarAgendaActionLoadMore.shared
+        case .search(let text): SharedSDK.CalendarAgendaActionSearch(text: text)
         case .open(let id): SharedSDK.CalendarAgendaActionOpen(id: id)
         }
     }

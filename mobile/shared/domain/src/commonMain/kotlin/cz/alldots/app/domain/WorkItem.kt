@@ -33,7 +33,10 @@ data class WorkItem(
     val effectiveDate: String? = null,
     val flagged: Boolean = false,
     val repeat: TaskRepeat = TaskRepeat.NONE,
-    /** The rule of a repeating task, `null` when it does not repeat or the server sent a rule the app cannot read. */
+    /**
+     * The rule of a repeating task, or of the series of an event, `null` when it does not repeat or the server sent a
+     * rule the app cannot read. An event's rule ends on its series' [seriesEnd].
+     */
     val repeatRule: RepeatRule? = null,
     val place: String = "",
     val project: ProjectRef? = null,
@@ -46,9 +49,18 @@ data class WorkItem(
     val trail: TaskTrail? = null,
     /** Where the item stands in a series: the series and the day it is the occurrence of; `null` for no series. */
     val series: SeriesPlace? = null,
+    /** The last day the series of a repeating event occurs on (`YYYY-MM-DD`), `null` for a series without an end. */
+    val seriesEnd: String? = null,
 ) {
     /** An occurrence the calendar projects but the server has not stored, named `series@YYYY-MM-DD`. */
     val isUnstoredOccurrence: Boolean get() = '@' in id
+
+    /** The event that carries the rule of this event's series: the series itself or the one it is an occurrence of. */
+    val seriesEventId: String?
+        get() = when {
+            kind != ItemKind.EVENT || repeatRule == null -> null
+            else -> series?.seriesId ?: id
+        }
 
     /**
      * Whether this task can skip to its series' next day: an open, stored occurrence of a repeating task. The server
@@ -96,6 +108,9 @@ sealed interface ItemChange {
     data class Reschedule(val schedule: Schedule) : ItemChange
     /** A preset, or [TaskRepeat.CUSTOM] with the [rule] the person composed. */
     data class Repeat(val repeat: TaskRepeat, val rule: RepeatRule? = null) : ItemChange
+
+    /** The last day of a repeating event's series (`YYYY-MM-DD`); `null` repeats it without an end. */
+    data class SeriesEnd(val date: String?) : ItemChange
 
     /** Moves a repeating task to its next day and keeps no record of this one, unlike [WontDo]. */
     data object SkipOccurrence : ItemChange

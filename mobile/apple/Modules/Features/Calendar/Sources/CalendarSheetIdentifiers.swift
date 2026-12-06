@@ -65,6 +65,7 @@ enum CalendarSheetIdentifiers {
     static let newItemFailure = "newItem.failure"
     static let newItemSchedule = "newItem.schedule"
     static let newItemRepeat = "newItem.repeat"
+    static let newItemRepeatEnd = "newItem.repeatEnd"
     static let newItemAlert = "newItem.alert"
     static let newItemTravel = "newItem.travel"
     static let newItemNotes = "newItem.notes"
