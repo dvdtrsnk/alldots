@@ -208,6 +208,36 @@ describe("replace a page from Markdown (issue #1765)", () => {
     expect(stored).toContain("type=h1 indent=0 toggle=true -->\n# New");
   });
 
+  it("reads an emptied page as an empty body, and a write from that read stores only the typed text", async () => {
+    const host = await hostWithText("Gone");
+    await replace(host.id, "");
+    expect(await blocksOf(host.id)).toMatchObject([{ type: "text", indent: 0, text: [] }]);
+
+    expect(await markdownOf(host.id)).toBe("");
+
+    await replace(host.id, "Typed");
+    expect(await blocksOf(host.id)).toMatchObject([{ type: "text", indent: 0, text: [{ insert: "Typed" }] }]);
+    expect(await markdownOf(host.id)).toBe("Typed");
+  });
+
+  it.each([
+    [
+      "an indented empty paragraph",
+      "<!-- alldots:block id=e type=text indent=1 -->",
+      /^<!-- alldots:block id=\S+ type=text indent=1 -->$/,
+    ],
+    ["an empty heading", "#", /^#$/],
+    [
+      "two empty paragraphs",
+      "<!-- alldots:block id=a type=text indent=0 -->\n\n<!-- alldots:block id=b type=text indent=0 -->",
+      /^<!-- alldots:block id=\S+ type=text indent=0 -->\n\n<!-- alldots:block id=\S+ type=text indent=0 -->$/,
+    ],
+  ])("still reads %s, which is content rather than an emptied page", async (_name, markdown, expected) => {
+    const host = await hostWithText(markdown);
+
+    expect(await markdownOf(host.id)).toMatch(expected);
+  });
+
   it("refuses a stale token with the current one and writes nothing", async () => {
     const host = await hostWithText("One");
     const stale = (await withTransaction(pool, (client) => readPageMarkdown(client, host.id))).etag;

@@ -14,6 +14,7 @@ import {
   validateBlockInput,
   type BlockIssue,
   type NewBlockInput,
+  type PageBlock,
   type ParsedBlock,
 } from "@alldots/block-model";
 import type { PageInsertInput } from "@alldots/shared";
@@ -58,8 +59,19 @@ export interface PageMarkdownRead {
 }
 
 /**
+ * A page holding nothing but one plain empty paragraph, which is what `deleteBlocks` leaves when a page is emptied.
+ * Serialized it is a bare `alldots:block` comment that no reader can show, and an empty body replaces it with the
+ * same page.
+ */
+function isEmptiedPage(blocks: readonly PageBlock[]): boolean {
+  const real = blocks.filter((block) => !block.synthetic);
+  const only = real[0];
+  return real.length === 1 && only?.type === "text" && only.indent === 0 && only.text.length === 0;
+}
+
+/**
  * Never creates a document: an item without one reads as an empty body with the empty-document token, so the token
- * stays valid once a later write creates the document lazily.
+ * stays valid once a later write creates the document lazily. An emptied page reads as an empty body as well.
  */
 export async function readPageMarkdown(client: PoolClient, itemId: string): Promise<PageMarkdownRead> {
   const row = await getDocByItemId(client, itemId);
@@ -70,9 +82,11 @@ export async function readPageMarkdown(client: PoolClient, itemId: string): Prom
     return {
       docId: row?.id ?? null,
       // Each page block keeps its own caption: two blocks may name one page id with different text.
-      markdown: serializeBlocks(blocks, {
-        resolvePageTitle: (_pageId, block) => (block.text ?? []).map((run) => run.insert).join(""),
-      }),
+      markdown: isEmptiedPage(blocks)
+        ? ""
+        : serializeBlocks(blocks, {
+            resolvePageTitle: (_pageId, block) => (block.text ?? []).map((run) => run.insert).join(""),
+          }),
       etag: docEtag(doc),
     };
   } finally {
