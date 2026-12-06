@@ -408,7 +408,7 @@ describe("Sign in with Apple", () => {
 
   function appleRegistry(privateKey: KeyObject = configured.privateKey) {
     return createExternalIdentityProviderRegistry({
-      clients: { apple: { teamId: TEAM_ID, keyId: KEY_ID, servicesId: SERVICES_ID, privateKey } },
+      clients: { apple: { teamId: TEAM_ID, keyId: KEY_ID, servicesId: SERVICES_ID, bundleId: null, privateKey } },
       issuers: { apple: apple.issuer },
       execute: apple.execute,
     });

@@ -24,6 +24,9 @@ import {
   startExternalSignIn,
   completeExternalSignIn,
   exchangeExternalSignInHandoff,
+  startAppleNativeSignIn,
+  completeAppleNativeSignIn,
+  appleNativeFullName,
   recordExternalSignInProviderName,
   createExternalIdentityProviderRegistry,
   EXTERNAL_SIGN_IN_PROVIDERS,
@@ -114,6 +117,12 @@ const CLEAR_EXTERNAL_SIGN_IN_COOKIE = `${EXTERNAL_SIGN_IN_COOKIE_NAME}=; ${EXTER
 const EXTERNAL_SIGN_IN_START_PATH = "/api/auth/external/start";
 const EXTERNAL_SIGN_IN_CALLBACK_PATH = "/api/auth/external/callback";
 const EXTERNAL_SIGN_IN_HANDOFF_PATH = "/api/auth/external/handoff";
+/** Where an app completes its own Sign in with Apple sheet. */
+const APPLE_NATIVE_SIGN_IN_PATH = "/api/auth/external/apple/native";
+/** Far above an Apple identity token (about 1 KiB) and authorization code. */
+const MAX_APPLE_IDENTITY_TOKEN_LENGTH = 8 * 1024;
+const MAX_APPLE_AUTHORIZATION_CODE_LENGTH = 1024;
+const EXTERNAL_SIGN_IN_FLOWS = ["native"] as const;
 /** Where the callback sends an iOS or macOS app's system browser sheet back to. */
 const APP_SIGN_IN_URL = "alldots://sign-in";
 /** Apple's form post: a state, a code or an error, and on a first authorization the `user` JSON. */
@@ -220,6 +229,32 @@ function requireHandoffField(body: Record<string, unknown>, field: string): stri
     throw new ValidationError(`'${field}' must be a string of 1-${MAX_HANDOFF_FIELD_LENGTH} characters`, { field });
   }
   return value;
+}
+
+function requireBoundedStringField(body: Record<string, unknown>, field: string, maxLength: number): string {
+  const value = body[field];
+  if (typeof value !== "string" || value.length === 0 || value.length > maxLength) {
+    throw new ValidationError(`'${field}' must be a string of 1-${maxLength} characters`, { field });
+  }
+  return value;
+}
+
+function optionalNamePartField(name: Record<string, unknown>, part: "givenName" | "familyName"): string | null {
+  const value = name[part];
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "string")
+    throw new ValidationError(`'fullName.${part}' must be a string`, { field: "fullName" });
+  return value;
+}
+
+/** The sheet's `fullName` (`{ givenName, familyName }`, both optional), joined; dropped when no usable display name. */
+function nativeFullName(value: unknown): string | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "object" || Array.isArray(value)) {
+    throw new ValidationError("'fullName' must be an object", { field: "fullName" });
+  }
+  const name: Record<string, unknown> = { ...value };
+  return appleNativeFullName(optionalNamePartField(name, "givenName"), optionalNamePartField(name, "familyName"));
 }
 
 function requireKnownField<T extends string>(body: Record<string, unknown>, field: string, allowed: readonly T[]): T {
@@ -500,7 +535,7 @@ export function createAuthRequestListener(pool: Pool, options: AuthRequestListen
           invitationReservation = acquireOrRefuse(res, "invitationAccept", ip);
           if (!invitationReservation) return;
         }
-        let started: Awaited<ReturnType<typeof startExternalSignIn>>;
+        let started: { body: unknown; headers?: Record<string, string> };
         try {
           let owner: ExternalSignInStartOwner;
           let sessionPlatform: SessionPlatform | null = null;
@@ -536,27 +571,40 @@ export function createAuthRequestListener(pool: Pool, options: AuthRequestListen
           } else {
             client = { platform, handoffChallenge: requireHandoffChallenge(body) };
           }
-          started = await startExternalSignIn(pool, externalIdentityProviders, {
-            ...owner,
-            ...client,
-            provider: requireKnownField(body, "provider", EXTERNAL_SIGN_IN_PROVIDERS),
-            redirectUri: externalSignInRedirectUri,
-            formPostRedirectUri: appleSignInRedirectUri,
-          });
+          const provider = requireKnownField(body, "provider", EXTERNAL_SIGN_IN_PROVIDERS);
+          if (body.flow === undefined) {
+            const redirect = await startExternalSignIn(pool, externalIdentityProviders, {
+              ...owner,
+              ...client,
+              provider,
+              redirectUri: externalSignInRedirectUri,
+              formPostRedirectUri: appleSignInRedirectUri,
+            });
+            started = {
+              body: { authorizeUrl: redirect.authorizeUrl },
+              headers:
+                redirect.browserBinding === null
+                  ? undefined
+                  : { "Set-Cookie": externalSignInCookieHeader(redirect.browserBinding) },
+            };
+          } else {
+            // An app's own Sign in with Apple sheet: the app gets the state and the nonce to give the sheet.
+            requireKnownField(body, "flow", EXTERNAL_SIGN_IN_FLOWS);
+            if (provider !== "apple") {
+              throw new ValidationError("Only Sign in with Apple has a native flow", { field: "provider" });
+            }
+            if (client.platform === "web") {
+              throw new ValidationError("The native flow is for an app", { field: "platform" });
+            }
+            started = { body: await startAppleNativeSignIn(pool, externalIdentityProviders, { ...owner, ...client }) };
+          }
         } catch (err) {
           // As `POST /api/invitations/accept`: only an unusable invitation stays counted.
           if (!(err instanceof NotFoundError)) invitationReservation?.release();
           throw err;
         }
         invitationReservation?.release();
-        sendJson(
-          res,
-          200,
-          { authorizeUrl: started.authorizeUrl },
-          started.browserBinding === null
-            ? undefined
-            : { "Set-Cookie": externalSignInCookieHeader(started.browserBinding) },
-        );
+        sendJson(res, 200, started.body, started.headers);
         return;
       }
 
@@ -617,6 +665,37 @@ export function createAuthRequestListener(pool: Pool, options: AuthRequestListen
         }
         if (completion.platform === "web") redirectExternalSignInResult(res, completion.outcome);
         else redirectExternalSignInToApp(res, completion.outcome);
+        return;
+      }
+
+      // Public: an app completes its own Sign in with Apple sheet. The state is used only with the app's verifier, and the
+      // identity token only with the state's nonce. Counted before the body is read.
+      if (req.method === "POST" && url.pathname === APPLE_NATIVE_SIGN_IN_PATH) {
+        const ip = clientIpFromRequest(req, { trustProxy: options.trustProxy ?? false });
+        if (!acquireOrRefuse(res, "externalSignInCallback", ip)) return;
+        const body = requireJsonObjectBody(await readJsonBody(req, { maxBytes: MAX_BODY_BYTES }));
+        const platform = requireKnownField(body, "platform", NATIVE_EXTERNAL_SIGN_IN_PLATFORMS);
+        const userAgentHeader = req.headers["user-agent"];
+        const userAgent = typeof userAgentHeader === "string" ? userAgentHeader : null;
+        const outcome = await completeAppleNativeSignIn(pool, externalIdentityProviders, externalIdentityNoticeMailer, {
+          state: requireHandoffField(body, "state"),
+          handoffVerifier: requireHandoffField(body, "handoffVerifier"),
+          identityToken: requireBoundedStringField(body, "identityToken", MAX_APPLE_IDENTITY_TOKEN_LENGTH),
+          authorizationCode: requireBoundedStringField(body, "authorizationCode", MAX_APPLE_AUTHORIZATION_CODE_LENGTH),
+          platform,
+          fullName: nativeFullName(body.fullName),
+          userAgent,
+          // The same device fields `POST /api/auth/login` accepts for this platform.
+          device: parseLoginDevice(body, platform, userAgent),
+        });
+        if (outcome.result === "signedIn") {
+          // As the native password login answers: the token for the Keychain, no cookie.
+          sendJson(res, 200, { token: outcome.token, user: { ...outcome.user, role: outcome.role } });
+        } else if (outcome.result === "linked" || outcome.result === "reauthenticated") {
+          sendJson(res, 200, { ok: true });
+        } else {
+          sendJson(res, 400, { error: { code: outcome.result } });
+        }
         return;
       }
 

@@ -377,7 +377,8 @@ tenant by earliest, first or `LIMIT 1`.
     `APPLE_SIGN_IN_PRIVATE_KEY` and `APPLE_SIGN_IN_SERVICES_ID` unset leaves Apple unavailable.
   - The authorization request asks for `openid name email` with `response_mode=form_post` to
     `/api/auth/external/callback/apple` and no `prompt`. Apple cannot be asked to re-authenticate, so
-    a `reauthenticate` with Apple is refused at the start (400 `validation_failed` on `provider`).
+    a browser `reauthenticate` with Apple is refused at the start (400 `validation_failed` on
+    `provider`); the app's sheet below reports `auth_time` instead.
   - Apple answers with a cross-site form `POST` from `https://appleid.apple.com`, which carries no
     `SameSite=Lax` binding cookie. `POST /api/auth/external/callback/apple` (public, throttled as
     `externalSignInCallback` before the body is read; at most 16 KiB of
@@ -391,6 +392,29 @@ tenant by earliest, first or `LIMIT 1`.
   - Apple sends the person's name only on the first authorization and never in the ID token. An
     account created by an invitation takes the state's display name, else that `provider_name`, else
     the token's `name` claim.
+- On iOS and macOS the app uses its own Sign in with Apple sheet (`ASAuthorizationController`), which
+  answers the app directly with an identity token and an authorization code, no redirect:
+  - `POST /api/auth/external/start` with `provider: "apple"`, an `ios` or `macos` platform, the app's
+    `handoffChallenge` and `flow: "native"` stores the same state as an app's redirect flow (any
+    purpose, a `reauthenticate` included) and answers `{ state, nonce }`; the app gives the sheet the
+    nonce. `flow: "native"` with another provider or the `web` platform is 400 `validation_failed`.
+    Without `APPLE_SIGN_IN_BUNDLE_ID` (the app's bundle id) it is 400 `external_provider_unavailable`.
+  - `POST /api/auth/external/apple/native` (public, throttled as `externalSignInCallback` before the
+    body is read) takes `{ state, identityToken, authorizationCode, handoffVerifier, platform }`, the
+    native device fields and an optional `fullName` (`{ givenName, familyName }`). One guarded
+    `UPDATE` consumes the open Apple state of that platform whose challenge is the S256 of the
+    verifier; a wrong verifier or platform leaves it unused. Outside any transaction the identity
+    token is verified with `jose` against the JWKS of Apple's discovery document
+    (`https://appleid.apple.com/auth/keys`): `ES256` or `RS256` only, `iss` Apple, `aud` the bundle
+    id, unexpired, `nonce` the state's, and for a `reauthenticate` an `auth_time` at most five minutes
+    old. The code is then redeemed with the bundle id as the client and a client secret signed as
+    above with `sub` the bundle id; the ID token Apple answers must name the same `sub`
+    (`auth/appleNativeSignIn.ts`).
+  - The state's purpose completes as in the shared callback. A `signIn` and an `acceptInvitation`
+    (named by the start's display name, else the sheet's `fullName`) answer `{ token, user }` of a new
+    session of the request's platform, like the native password login; a `link` and a
+    `reauthenticate` answer `{ ok: true }`. A refusal is 400 `{ error: { code } }` with the shared
+    callback's codes. Neither the token nor the code is ever logged.
 - `externalSignInStatesSweep` deletes states and handoffs expired for over an hour; the tenant purge
   deletes a user's handoffs, identities and states with the user.
 

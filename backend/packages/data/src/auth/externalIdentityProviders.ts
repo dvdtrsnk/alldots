@@ -10,13 +10,16 @@ export interface ExternalIdentityProviderClient {
 }
 
 /**
- * Sign in with Apple's client: the services id is the `client_id`, and each grant's client secret is a JWT signed with
- * the team's private key (see `appleClientSecretPost`).
+ * Sign in with Apple's client: the services id is the `client_id` of the browser flow, the app's bundle id that of the
+ * app's own sheet, and each grant's client secret is a JWT signed with the team's private key (see
+ * `appleClientSecretPost`).
  */
 export interface AppleSignInClient {
   teamId: string;
   keyId: string;
   servicesId: string;
+  /** The iOS and macOS app's bundle id; `null` leaves the native flow unavailable. */
+  bundleId: string | null;
   /** The `.p8` key, already parsed, so a malformed key fails at startup rather than at the first grant. */
   privateKey: KeyObject;
 }
@@ -43,10 +46,11 @@ const APPLE_CLIENT_SECRET_LIFETIME_SECONDS = 5 * 60;
 
 /**
  * `client_secret_post` with a client secret signed for each grant: `ES256` with the key id as `kid`, `iss` the team id,
- * `sub` the services id, `aud` Apple, valid for five minutes. Nothing long-lived is stored, so nothing has to be rotated
+ * `sub` the grant's client id (the services id, or the bundle id for the app's sheet), `aud` Apple, valid for five
+ * minutes. Nothing long-lived is stored, so nothing has to be rotated
  * by hand. `openid-client` awaits a client authentication that returns a promise.
  */
-function appleClientSecretPost(client: AppleSignInClient): oidc.ClientAuth {
+function appleClientSecretPost(client: AppleSignInClient, clientId: string): oidc.ClientAuth {
   // `ClientAuth` is typed `void`, but the token request awaits it, as it does the library's own `PrivateKeyJwt`.
   // eslint-disable-next-line @typescript-eslint/no-misused-promises
   return async (_server, metadata, body) => {
@@ -54,7 +58,7 @@ function appleClientSecretPost(client: AppleSignInClient): oidc.ClientAuth {
     const secret = await new SignJWT({})
       .setProtectedHeader({ alg: "ES256", kid: client.keyId })
       .setIssuer(client.teamId)
-      .setSubject(client.servicesId)
+      .setSubject(clientId)
       .setAudience(APPLE_CLIENT_SECRET_AUDIENCE)
       .setIssuedAt(now)
       .setExpirationTime(now + APPLE_CLIENT_SECRET_LIFETIME_SECONDS)
@@ -80,6 +84,13 @@ export interface ExternalIdentityProviderRegistry {
   isAvailable(provider: ExternalSignInProvider): boolean;
   /** Throws for an unavailable provider; a failed discovery is retried by the next call. */
   configuration(provider: ExternalSignInProvider): Promise<oidc.Configuration>;
+  /** Apple is configured with the app's bundle id, so the app's own Sign in with Apple sheet can be used. */
+  isNativeAppleAvailable(): boolean;
+  /**
+   * Apple discovered with the bundle id as the client, for the app's sheet; throws when the native flow is unavailable.
+   * A failed discovery is retried by the next call.
+   */
+  nativeAppleConfiguration(): Promise<oidc.Configuration>;
 }
 
 /** Aborts the request through `abort` when the body passes the limit, which also ends the body stream. */
@@ -105,8 +116,11 @@ async function readCapped(response: Response, abort: AbortController): Promise<U
   return Buffer.concat(chunks);
 }
 
-/** Every request to a provider is aborted after `REQUEST_TIMEOUT_MS` and its body is read to at most 1 MiB. */
-const boundedFetch: oidc.CustomFetch = async (url, options) => {
+/**
+ * Every request to a provider is aborted after `REQUEST_TIMEOUT_MS` and its body is read to at most 1 MiB. Also used
+ * for Apple's JWKS, which `jose` fetches to verify the app's identity token.
+ */
+export async function fetchFromIdentityProvider(url: string, options: RequestInit): Promise<Response> {
   const abort = new AbortController();
   const signals = [AbortSignal.timeout(REQUEST_TIMEOUT_MS), abort.signal];
   if (options.signal) signals.push(options.signal);
@@ -117,17 +131,22 @@ const boundedFetch: oidc.CustomFetch = async (url, options) => {
     statusText: response.statusText,
     headers: response.headers,
   });
-};
+}
+
+const boundedFetch: oidc.CustomFetch = (url, options) => fetchFromIdentityProvider(url, options);
 
 export function createExternalIdentityProviderRegistry(
   options: ExternalIdentityProviderRegistryOptions,
 ): ExternalIdentityProviderRegistry {
-  const discovered = new Map<ExternalSignInProvider, Promise<oidc.Configuration>>();
+  const discovered = new Map<ExternalSignInProvider | "appleNative", Promise<oidc.Configuration>>();
 
-  function clientOf(provider: ExternalSignInProvider): { clientId: string; auth: oidc.ClientAuth } | null {
-    if (provider === "apple") {
+  function clientOf(
+    provider: ExternalSignInProvider | "appleNative",
+  ): { clientId: string; auth: oidc.ClientAuth } | null {
+    if (provider === "apple" || provider === "appleNative") {
       const apple = options.clients.apple;
-      return apple ? { clientId: apple.servicesId, auth: appleClientSecretPost(apple) } : null;
+      const clientId = provider === "apple" ? apple?.servicesId : apple?.bundleId;
+      return apple && clientId ? { clientId, auth: appleClientSecretPost(apple, clientId) } : null;
     }
     const client = options.clients[provider];
     return client ? { clientId: client.clientId, auth: oidc.ClientSecretPost(client.clientSecret) } : null;
@@ -148,18 +167,22 @@ export function createExternalIdentityProviderRegistry(
     );
   }
 
+  function configurationOf(key: ExternalSignInProvider | "appleNative"): Promise<oidc.Configuration> {
+    const client = clientOf(key);
+    if (!client) return Promise.reject(new Error(`External identity provider "${key}" is not configured`));
+    let configuration = discovered.get(key);
+    if (!configuration) {
+      configuration = discover(key === "appleNative" ? "apple" : key, client);
+      discovered.set(key, configuration);
+      configuration.catch(() => discovered.delete(key));
+    }
+    return configuration;
+  }
+
   return {
     isAvailable: (provider) => options.clients[provider] !== undefined,
-    configuration(provider) {
-      const client = clientOf(provider);
-      if (!client) return Promise.reject(new Error(`External identity provider "${provider}" is not configured`));
-      let configuration = discovered.get(provider);
-      if (!configuration) {
-        configuration = discover(provider, client);
-        discovered.set(provider, configuration);
-        configuration.catch(() => discovered.delete(provider));
-      }
-      return configuration;
-    },
+    configuration: (provider) => configurationOf(provider),
+    isNativeAppleAvailable: () => clientOf("appleNative") !== null,
+    nativeAppleConfiguration: () => configurationOf("appleNative"),
   };
 }

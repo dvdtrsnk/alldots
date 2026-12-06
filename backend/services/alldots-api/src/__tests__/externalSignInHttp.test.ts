@@ -5,7 +5,11 @@ import type { Pool } from "pg";
 import { z } from "zod";
 import { runAsSystem } from "@alldots/shared";
 import { createRuntimeRolePool, getTestPool, resetDatabase, tenantForNextTestUser } from "@alldots/data/testSupport";
-import { startTestOidcProvider, type TestOidcProvider } from "@alldots/data/testSupport/testOidcProvider";
+import {
+  startTestOidcProvider,
+  type TestIdTokenOverrides,
+  type TestOidcProvider,
+} from "@alldots/data/testSupport/testOidcProvider";
 import {
   acceptInvitation,
   createExternalIdentityProviderRegistry,
@@ -2195,6 +2199,7 @@ describe("external sign-in: Sign in with Apple in the browser", () => {
           teamId: "TEAM123456",
           keyId: "KEY1234567",
           servicesId: APPLE_SERVICES_ID,
+          bundleId: null,
           privateKey: generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey,
         },
       },
@@ -2521,6 +2526,634 @@ describe("external sign-in: Sign in with Apple in the browser", () => {
   });
 });
 
+const APPLE_BUNDLE_ID = "com.example.alldots";
+const APPLE_NATIVE_PATH = "/api/auth/external/apple/native";
+const nativeStartBody = z.object({ state: z.string(), nonce: z.string() }).strict();
+const nativeErrorBody = z.object({ error: z.object({ code: z.string() }) });
+const clientSecretClaims = z.object({ iss: z.string(), sub: z.string(), aud: z.string() });
+
+describe("external sign-in: Sign in with Apple in an app", () => {
+  let server: Listening;
+  let apple: TestOidcProvider;
+  // Provisioning an invited account refuses a pool that bypasses row-level security.
+  let dataPool: Pool;
+  let admin: UserRow;
+  const api = createApi(() => server.base);
+  const now = () => Math.floor(Date.now() / 1000);
+
+  beforeAll(async () => {
+    dataPool = await createRuntimeRolePool(pool, "alldots_data");
+    // The signed client secret itself is verified in externalSignInActions.test.ts; here any JWT-shaped secret passes,
+    // and the native code is redeemed only by the bundle id.
+    apple = await startTestOidcProvider({
+      clientId: APPLE_SERVICES_ID,
+      nativeClientId: APPLE_BUNDLE_ID,
+      clientSecret: async (secret) => secret.split(".").length === 3,
+      authorizationResponseIss: false,
+    });
+  });
+
+  afterAll(async () => {
+    try {
+      await apple.stop();
+    } finally {
+      await dataPool.end();
+    }
+  });
+
+  function appleRegistry(options: { bundleId?: string | null; issuer?: URL } = {}): ExternalIdentityProviderRegistry {
+    return createExternalIdentityProviderRegistry({
+      clients: {
+        google: { clientId: CLIENT_ID, clientSecret: CLIENT_SECRET },
+        apple: {
+          teamId: "TEAM123456",
+          keyId: "KEY1234567",
+          servicesId: APPLE_SERVICES_ID,
+          bundleId: options.bundleId === undefined ? APPLE_BUNDLE_ID : options.bundleId,
+          privateKey: generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey,
+        },
+      },
+      issuers: { google: op.issuer, apple: options.issuer ?? apple.issuer },
+      execute: apple.execute,
+    });
+  }
+
+  beforeEach(async () => {
+    await resetDatabase(pool);
+    server = await listen(listenerWith(dataPool, { externalIdentityProviders: appleRegistry() }));
+    admin = await makeUser("admin@example.com", "admin");
+  });
+
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    await server.close();
+  });
+
+  interface NativeStart {
+    state: string;
+    nonce: string;
+    verifier: string;
+  }
+
+  async function nativeStart(
+    headers: Record<string, string>,
+    body: Record<string, unknown>,
+    platform: "ios" | "macos" = "ios",
+  ): Promise<NativeStart> {
+    const { verifier, challenge } = newVerifier();
+    const res = await api.start(headers, {
+      provider: "apple",
+      platform,
+      flow: "native",
+      handoffChallenge: challenge,
+      ...body,
+    });
+    expect(res.status).toBe(200);
+    return { ...nativeStartBody.parse(await res.json()), verifier };
+  }
+
+  const complete = (body: Record<string, unknown>, base = server.base) =>
+    fetch(`${base}${APPLE_NATIVE_PATH}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+
+  interface FinishOptions {
+    identityToken?: TestIdTokenOverrides;
+    codeIdToken?: TestIdTokenOverrides;
+    /** Replaces or adds request body fields. */
+    body?: Record<string, unknown>;
+    base?: string;
+  }
+
+  /** Lets the app's sheet answer for the started state, then completes it as the app does. */
+  async function finish(started: NativeStart, options: FinishOptions = {}): Promise<Response> {
+    const answer = await apple.issueNativeAnswer({
+      nonce: started.nonce,
+      ...(options.identityToken ? { identityToken: options.identityToken } : {}),
+      ...(options.codeIdToken ? { codeIdToken: options.codeIdToken } : {}),
+    });
+    return complete(
+      {
+        state: started.state,
+        handoffVerifier: started.verifier,
+        platform: "ios",
+        ...answer,
+        ...IPHONE,
+        ...options.body,
+      },
+      options.base,
+    );
+  }
+
+  async function expectRefused(res: Response, code = "external_sign_in_failed"): Promise<void> {
+    expect(res.status).toBe(400);
+    expect(nativeErrorBody.parse(await res.json())).toEqual({ error: { code } });
+  }
+
+  async function bearerOf(email: string): Promise<{ token: string; sessionId: string }> {
+    const { token } = tokenBody.parse(await (await api.login(email, "ios")).json());
+    const current = await fetch(`${server.base}/api/auth/session`, { headers: { Authorization: `Bearer ${token}` } });
+    return { token, sessionId: sessionBody.parse(await current.json()).session.id };
+  }
+
+  /** A user with the Apple identity `subject` linked through the native flow, and the iOS session that linked it. */
+  async function linkedAppleUser(
+    email: string,
+    subject: string,
+  ): Promise<{ user: UserRow; token: string; sessionId: string }> {
+    const user = await makeUser(email);
+    const session = await bearerOf(email);
+    const started = await nativeStart({ Authorization: `Bearer ${session.token}` }, { purpose: "link" });
+    const res = await finish(started, { identityToken: { sub: subject } });
+    expect(res.status).toBe(200);
+    return { user, ...session };
+  }
+
+  async function invite(): Promise<string> {
+    const created = await runAsSystem("test", () =>
+      withTransaction(pool, (client) =>
+        createInvite(client, { email: INVITEE, invitedBy: admin.id, appBaseUrl: APP_BASE_URL, mailer: null }),
+      ),
+    );
+    const token = new URLSearchParams(new URL(created.inviteUrl).hash.slice(1)).get("token");
+    if (!token) throw new Error("expected an invitation token");
+    return token;
+  }
+
+  async function inviteeName(): Promise<string | null | undefined> {
+    const { rows } = await pool.query<{ display_name: string | null }>(
+      "SELECT display_name FROM users WHERE email = $1",
+      [INVITEE],
+    );
+    return rows[0]?.display_name;
+  }
+
+  async function statesUsed(): Promise<boolean[]> {
+    const { rows } = await pool.query<{ used: boolean }>(
+      "SELECT used_at IS NOT NULL AS used FROM external_sign_in_states ORDER BY created_at",
+    );
+    return rows.map((row) => row.used);
+  }
+
+  async function markedSessions(): Promise<string[]> {
+    const { rows } = await pool.query<{ id: string }>(
+      "SELECT id FROM sessions WHERE reauthenticated_at IS NOT NULL ORDER BY id",
+    );
+    return rows.map((row) => row.id);
+  }
+
+  async function expectSignedInOnIos(res: Response, user: { id: string; email: string }): Promise<void> {
+    expect(res.status).toBe(200);
+    expect(res.headers.get("set-cookie")).toBeNull();
+    const body = exchangeBody.parse(await res.json());
+    expect(body.user).toEqual({ id: user.id, email: user.email, role: "member" });
+    const current = await fetch(`${server.base}/api/auth/session`, {
+      headers: { Authorization: `Bearer ${body.token}` },
+    });
+    expect(
+      z
+        .object({ user: z.object({ id: z.string() }), session: z.object({ platform: z.string() }) })
+        .parse(await current.json()),
+    ).toEqual({ user: { id: user.id }, session: { platform: "ios" } });
+  }
+
+  describe(`POST ${START_PATH} with flow native`, () => {
+    it("answers only the state and the nonce, sets no cookie and stores an Apple state bound to the app's challenge", async () => {
+      const { verifier, challenge } = newVerifier();
+
+      const res = await api.start(
+        {},
+        { provider: "apple", purpose: "signIn", platform: "macos", flow: "native", handoffChallenge: challenge },
+      );
+
+      expect(res.status).toBe(200);
+      expect(res.headers.get("set-cookie")).toBeNull();
+      const body = nativeStartBody.parse(await res.json());
+      expect(body.state).toMatch(/^[A-Za-z0-9_-]{43}$/);
+      expect(body.nonce).toMatch(/^[A-Za-z0-9_-]{43}$/);
+      const { rows } = await pool.query<{
+        purpose: string;
+        provider: string;
+        platform: string;
+        nonce: string;
+        handoff_challenge: string | null;
+        browser_binding_hash: string | null;
+      }>(
+        "SELECT purpose, provider, platform, nonce, handoff_challenge, browser_binding_hash FROM external_sign_in_states",
+      );
+      expect(rows).toEqual([
+        {
+          purpose: "signIn",
+          provider: "apple",
+          platform: "macos",
+          nonce: body.nonce,
+          handoff_challenge: challenge,
+          browser_binding_hash: null,
+        },
+      ]);
+      expect(verifier).not.toBe(challenge);
+    });
+
+    it("starts every purpose: an invitation without a session, a link and a re-authentication with the app's session", async () => {
+      const user = await makeUser("person@example.com");
+      const { token, sessionId } = await bearerOf("person@example.com");
+
+      await nativeStart({}, { purpose: "acceptInvitation", invitationToken: await invite() });
+      await nativeStart({ Authorization: `Bearer ${token}` }, { purpose: "link" });
+      await nativeStart({ Authorization: `Bearer ${token}` }, { purpose: "reauthenticate" });
+
+      const { rows } = await pool.query<{ purpose: string; user_id: string | null; session_id: string | null }>(
+        "SELECT purpose, user_id, session_id FROM external_sign_in_states ORDER BY created_at",
+      );
+      expect(rows).toEqual([
+        { purpose: "acceptInvitation", user_id: null, session_id: null },
+        { purpose: "link", user_id: user.id, session_id: sessionId },
+        { purpose: "reauthenticate", user_id: user.id, session_id: sessionId },
+      ]);
+    });
+
+    it.each([
+      ["a non-Apple provider", { provider: "google" }, "provider"],
+      ["the web platform", { platform: "web", handoffChallenge: undefined }, "platform"],
+      ["an unknown flow", { flow: "redirect" }, "flow"],
+    ])("answers 400 validation_failed for %s and writes no state", async (_name, override, field) => {
+      const res = await api.start(
+        {},
+        {
+          provider: "apple",
+          purpose: "signIn",
+          platform: "ios",
+          flow: "native",
+          handoffChallenge: newVerifier().challenge,
+          ...override,
+        },
+      );
+
+      expect(res.status).toBe(400);
+      expect(z.object({ code: z.string(), details: z.object({ field: z.string() }) }).parse(await res.json())).toEqual({
+        code: "validation_failed",
+        details: { field },
+      });
+      expect(await stateCount()).toBe(0);
+    });
+
+    it("answers 400 external_provider_unavailable without a bundle id and writes no state", async () => {
+      const withoutBundle = await listen(
+        listenerWith(dataPool, { externalIdentityProviders: appleRegistry({ bundleId: null }) }),
+      );
+      try {
+        const res = await fetch(`${withoutBundle.base}${START_PATH}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            provider: "apple",
+            purpose: "signIn",
+            platform: "ios",
+            flow: "native",
+            handoffChallenge: newVerifier().challenge,
+          }),
+        });
+
+        expect(res.status).toBe(400);
+        expect(errorBody.parse(await res.json()).code).toBe("external_provider_unavailable");
+        expect(await stateCount()).toBe(0);
+      } finally {
+        await withoutBundle.close();
+      }
+    });
+  });
+
+  describe(`POST ${APPLE_NATIVE_PATH}`, () => {
+    it("signs in with a linked Apple identity: a new iOS session's token and the user, no cookie", async () => {
+      const { user } = await linkedAppleUser("person@example.com", "apple-subject-1");
+      const sessions = await sessionRows();
+      const started = await nativeStart({}, { purpose: "signIn" });
+
+      const res = await finish(started, { identityToken: { sub: "apple-subject-1" } });
+
+      await expectSignedInOnIos(res, user);
+      expect((await sessionRows()).slice(sessions.length)).toEqual([
+        { user_id: user.id, platform: "ios", device_kind: "iphone", device_name: IPHONE.deviceName },
+      ]);
+      expect(await statesUsed()).toEqual([true, true]);
+    });
+
+    it("redeems the code with the bundle id as the client and a client secret signed for it", async () => {
+      await linkedAppleUser("person@example.com", "apple-subject-1");
+      const started = await nativeStart({}, { purpose: "signIn" });
+
+      expect((await finish(started, { identityToken: { sub: "apple-subject-1" } })).status).toBe(200);
+
+      const secret = apple.clientSecrets().at(-1) ?? "";
+      const payload = clientSecretClaims.parse(
+        JSON.parse(Buffer.from(secret.split(".")[1] ?? "", "base64url").toString()),
+      );
+      expect(payload).toEqual({ iss: "TEAM123456", sub: APPLE_BUNDLE_ID, aud: "https://appleid.apple.com" });
+    });
+
+    it("links an Apple identity to the session's user, answers ok and tells the account's address", async () => {
+      await server.close();
+      const recorder = noticeRecorder();
+      server = await listen(
+        listenerWith(dataPool, {
+          externalIdentityProviders: appleRegistry(),
+          externalIdentityNoticeMailer: recorder.mailer,
+        }),
+      );
+      const user = await makeUser("person@example.com");
+      const { token } = await bearerOf("person@example.com");
+      const started = await nativeStart({ Authorization: `Bearer ${token}` }, { purpose: "link" });
+
+      const res = await finish(started, {
+        identityToken: { sub: "apple-subject-1", email: "relay@privaterelay.appleid.example" },
+      });
+
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ ok: true });
+      expect(await identities()).toEqual([
+        {
+          user_id: user.id,
+          provider: "apple",
+          issuer: apple.issuer.href,
+          subject: "apple-subject-1",
+          email_at_provider: "relay@privaterelay.appleid.example",
+        },
+      ]);
+      await vi.waitFor(() => expect(recorder.notices).toHaveLength(1));
+      expect(recorder.notices).toEqual([
+        { to: "person@example.com", kind: "externalIdentityLinked", provider: "apple", locale: "cs" },
+      ]);
+    });
+
+    it("marks the app's session re-authenticated for a fresh sign-in, answers ok", async () => {
+      const { token, sessionId } = await linkedAppleUser("person@example.com", "apple-subject-1");
+      const started = await nativeStart({ Authorization: `Bearer ${token}` }, { purpose: "reauthenticate" });
+
+      const res = await finish(started, { identityToken: { sub: "apple-subject-1", authTime: now() - 60 } });
+
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ ok: true });
+      expect(await markedSessions()).toEqual([sessionId]);
+    });
+
+    it.each([
+      ["an auth_time older than five minutes", { authTime: Math.floor(Date.now() / 1000) - 600 }],
+      ["no auth_time", {}],
+    ])("refuses a re-authentication with %s and marks nothing", async (_name, overrides) => {
+      const { token } = await linkedAppleUser("person@example.com", "apple-subject-1");
+      const started = await nativeStart({ Authorization: `Bearer ${token}` }, { purpose: "reauthenticate" });
+
+      const res = await finish(started, { identityToken: { sub: "apple-subject-1", ...overrides } });
+
+      await expectRefused(res);
+      expect(await markedSessions()).toEqual([]);
+    });
+
+    it("refuses a sign-in with an Apple identity no account has linked, issuing no session", async () => {
+      await makeUser("person@example.com");
+      const started = await nativeStart({}, { purpose: "signIn" });
+
+      const res = await finish(started, { identityToken: { sub: "apple-unknown" } });
+
+      await expectRefused(res, "external_sign_in_refused");
+      expect(await sessionRows()).toEqual([]);
+    });
+
+    describe("accepting an invitation", () => {
+      it("creates the account with the invitation's address and the sheet's name, and signs it in on iOS", async () => {
+        const started = await nativeStart({}, { purpose: "acceptInvitation", invitationToken: await invite() });
+
+        const res = await finish(started, {
+          identityToken: { sub: "apple-invitee", email: "someone-else@example.com" },
+          body: { fullName: { givenName: " Jane ", familyName: "Appleseed" } },
+        });
+
+        const { rows } = await pool.query<{ id: string; email: string; display_name: string | null }>(
+          "SELECT id, email, display_name FROM users WHERE email <> 'admin@example.com'",
+        );
+        expect(rows).toEqual([{ id: expect.any(String), email: INVITEE, display_name: "Jane Appleseed" }]);
+        await expectSignedInOnIos(res, { id: rows[0]?.id ?? "", email: INVITEE });
+        expect(await identities()).toEqual([
+          expect.objectContaining({ user_id: rows[0]?.id, provider: "apple", subject: "apple-invitee" }),
+        ]);
+      });
+
+      it("keeps the name the invitee chose over the sheet's", async () => {
+        const started = await nativeStart(
+          {},
+          { purpose: "acceptInvitation", invitationToken: await invite(), displayName: "Nova" },
+        );
+
+        const res = await finish(started, { body: { fullName: { givenName: "Jane", familyName: "Appleseed" } } });
+
+        expect(res.status).toBe(200);
+        expect(await inviteeName()).toBe("Nova");
+      });
+
+      it.each([
+        ["no fullName", undefined],
+        ["empty name parts", { givenName: " ", familyName: null }],
+        ["a name that is no usable display name", { givenName: "x".repeat(81) }],
+      ])("leaves the account unnamed for %s", async (_name, fullName) => {
+        const started = await nativeStart({}, { purpose: "acceptInvitation", invitationToken: await invite() });
+
+        const res = await finish(started, { body: { fullName } });
+
+        expect(res.status).toBe(200);
+        expect(await inviteeName()).toBeNull();
+      });
+    });
+
+    describe("refuses with external_sign_in_failed and creates nothing", () => {
+      async function expectNothingCreated(res: Response, sessionsBefore: SessionRowView[]): Promise<void> {
+        await expectRefused(res);
+        expect(await sessionRows()).toEqual(sessionsBefore);
+        expect((await identities()).map((row) => row.subject)).toEqual(["apple-subject-1"]);
+      }
+
+      it.each<[string, TestIdTokenOverrides]>([
+        ["a wrong nonce", { nonce: "another-nonce" }],
+        ["a wrong audience (the services id)", { aud: APPLE_SERVICES_ID }],
+        ["a wrong issuer", { iss: "https://appleid.apple.com.example" }],
+        ["a signature by an unpublished key", { foreignSignature: true }],
+        ["an HS256 signature", { symmetricSignature: true }],
+        ["an expired token", { expiresIn: -60 }],
+      ])("an identity token with %s, before the code is redeemed", async (_name, overrides) => {
+        await linkedAppleUser("person@example.com", "apple-subject-1");
+        const sessions = await sessionRows();
+        const started = await nativeStart({}, { purpose: "signIn" });
+        const tokenRequests = apple.tokenRequestCount();
+
+        const res = await finish(started, { identityToken: { sub: "apple-subject-1", ...overrides } });
+
+        await expectNothingCreated(res, sessions);
+        expect(apple.tokenRequestCount()).toBe(tokenRequests);
+        // The state is spent: the same answer cannot be tried again.
+        expect(await statesUsed()).toEqual([true, true]);
+      });
+
+      it("a code Apple refuses", async () => {
+        await linkedAppleUser("person@example.com", "apple-subject-1");
+        const sessions = await sessionRows();
+        const started = await nativeStart({}, { purpose: "signIn" });
+
+        const res = await finish(started, {
+          identityToken: { sub: "apple-subject-1" },
+          body: { authorizationCode: "a-code-apple-never-issued" },
+        });
+
+        await expectNothingCreated(res, sessions);
+      });
+
+      it("a code Apple redeems for another person", async () => {
+        await linkedAppleUser("person@example.com", "apple-subject-1");
+        const sessions = await sessionRows();
+        const started = await nativeStart({}, { purpose: "signIn" });
+
+        const res = await finish(started, {
+          identityToken: { sub: "apple-subject-1" },
+          codeIdToken: { sub: "apple-subject-2" },
+        });
+
+        await expectNothingCreated(res, sessions);
+      });
+
+      it("a used state", async () => {
+        await linkedAppleUser("person@example.com", "apple-subject-1");
+        const started = await nativeStart({}, { purpose: "signIn" });
+        expect((await finish(started, { identityToken: { sub: "apple-subject-1" } })).status).toBe(200);
+        const sessions = await sessionRows();
+
+        const res = await finish(started, { identityToken: { sub: "apple-subject-1" } });
+
+        await expectNothingCreated(res, sessions);
+      });
+
+      it("an expired state", async () => {
+        await linkedAppleUser("person@example.com", "apple-subject-1");
+        const sessions = await sessionRows();
+        const started = await nativeStart({}, { purpose: "signIn" });
+        // Production writes states valid for ten minutes; ageing the row stands in for waiting them out.
+        await pool.query(
+          "UPDATE external_sign_in_states SET expires_at = now() - interval '1 second' WHERE used_at IS NULL",
+        );
+
+        const res = await finish(started, { identityToken: { sub: "apple-subject-1" } });
+
+        await expectNothingCreated(res, sessions);
+      });
+
+      it("a wrong verifier, which leaves the state for the right one", async () => {
+        const { user } = await linkedAppleUser("person@example.com", "apple-subject-1");
+        const sessions = await sessionRows();
+        const started = await nativeStart({}, { purpose: "signIn" });
+        const tokenRequests = apple.tokenRequestCount();
+
+        const res = await finish(started, {
+          identityToken: { sub: "apple-subject-1" },
+          body: { handoffVerifier: newVerifier().verifier },
+        });
+
+        await expectNothingCreated(res, sessions);
+        expect(apple.tokenRequestCount()).toBe(tokenRequests);
+        expect(await statesUsed()).toEqual([true, false]);
+        await expectSignedInOnIos(await finish(started, { identityToken: { sub: "apple-subject-1" } }), user);
+      });
+
+      it("another platform than the start's, which leaves the state unused", async () => {
+        await linkedAppleUser("person@example.com", "apple-subject-1");
+        const sessions = await sessionRows();
+        const started = await nativeStart({}, { purpose: "signIn" }, "macos");
+
+        const res = await finish(started, { identityToken: { sub: "apple-subject-1" } });
+
+        await expectNothingCreated(res, sessions);
+        expect(await statesUsed()).toEqual([true, false]);
+      });
+
+      it("an app's Google state, which stays unused", async () => {
+        await linkedAppleUser("person@example.com", "apple-subject-1");
+        const sessions = await sessionRows();
+        const { verifier, challenge } = newVerifier();
+        const startRes = await api.start(
+          {},
+          { provider: "google", purpose: "signIn", platform: "ios", handoffChallenge: challenge },
+        );
+        const state = new URL(startBody.parse(await startRes.json()).authorizeUrl).searchParams.get("state") ?? "";
+
+        const res = await finish({ state, nonce: "unknown", verifier }, { identityToken: { sub: "apple-subject-1" } });
+
+        await expectNothingCreated(res, sessions);
+        expect(await statesUsed()).toEqual([true, false]);
+      });
+
+      it("a server without a bundle id, which leaves the state unused", async () => {
+        await linkedAppleUser("person@example.com", "apple-subject-1");
+        const sessions = await sessionRows();
+        const started = await nativeStart({}, { purpose: "signIn" });
+        const withoutBundle = await listen(
+          listenerWith(dataPool, { externalIdentityProviders: appleRegistry({ bundleId: null }) }),
+        );
+        try {
+          const res = await finish(started, {
+            identityToken: { sub: "apple-subject-1" },
+            base: withoutBundle.base,
+          });
+
+          await expectNothingCreated(res, sessions);
+          expect(await statesUsed()).toEqual([true, false]);
+        } finally {
+          await withoutBundle.close();
+        }
+      });
+
+      it("Apple's discovery failing", async () => {
+        await linkedAppleUser("person@example.com", "apple-subject-1");
+        const sessions = await sessionRows();
+        const started = await nativeStart({}, { purpose: "signIn" });
+        const unreachable = await listen(
+          listenerWith(dataPool, {
+            externalIdentityProviders: appleRegistry({ issuer: new URL("http://127.0.0.1:1/op") }),
+          }),
+        );
+        try {
+          const res = await finish(started, { identityToken: { sub: "apple-subject-1" }, base: unreachable.base });
+
+          await expectNothingCreated(res, sessions);
+        } finally {
+          await unreachable.close();
+        }
+      });
+    });
+
+    it.each<[string, Record<string, unknown>, string]>([
+      ["no state", { state: undefined }, "state"],
+      ["no verifier", { handoffVerifier: undefined }, "handoffVerifier"],
+      ["no identity token", { identityToken: undefined }, "identityToken"],
+      ["an identity token over 8 KiB", { identityToken: "x".repeat(8 * 1024 + 1) }, "identityToken"],
+      ["an empty authorization code", { authorizationCode: "" }, "authorizationCode"],
+      ["the web platform", { platform: "web" }, "platform"],
+      ["a fullName that is no object", { fullName: "Jane Appleseed" }, "fullName"],
+      ["a given name that is no string", { fullName: { givenName: 7 } }, "fullName"],
+    ])("answers 400 validation_failed for %s and leaves the state unused", async (_name, body, field) => {
+      const started = await nativeStart({}, { purpose: "signIn" });
+      const tokenRequests = apple.tokenRequestCount();
+
+      const res = await finish(started, { body });
+
+      expect(res.status).toBe(400);
+      expect(z.object({ code: z.string(), details: z.object({ field: z.string() }) }).parse(await res.json())).toEqual({
+        code: "validation_failed",
+        details: { field },
+      });
+      expect(await statesUsed()).toEqual([false]);
+      expect(apple.tokenRequestCount()).toBe(tokenRequests);
+    });
+  });
+});
+
 describe("external sign-in: the invitation acceptance throttle", () => {
   let server: Listening;
   const api = createApi(() => server.base);
@@ -2688,6 +3321,20 @@ describe("external sign-in callback throttle", () => {
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       // Over the form's 16 KiB: read, it would answer 413.
       body: `state=s&code=c&user=${"x".repeat(17 * 1024)}`,
+    });
+
+    expect(res.status).toBe(429);
+    expect(errorBody.parse(await res.json()).code).toBe("rate_limited");
+  });
+
+  it("counts the native Apple completion against the same budget, before its body is read", async () => {
+    expect((await api.callback("?state=unknown", null)).result).toBe("external_sign_in_failed");
+
+    const res = await fetch(`${server.base}/api/auth/external/apple/native`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      // Not JSON: read, it would answer 400.
+      body: "{",
     });
 
     expect(res.status).toBe(429);

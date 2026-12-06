@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import * as oidc from "openid-client";
 import type { Pool, PoolClient } from "pg";
 import { withTransaction } from "../db/pool.js";
@@ -22,6 +23,7 @@ import {
   type ExternalIdentityNoticeMailer,
 } from "./externalIdentityNoticeMail.js";
 import type { ExternalIdentityProviderRegistry } from "./externalIdentityProviders.js";
+import { verifyAppleNativeAnswer, type AppleNativeAnswer } from "./appleNativeSignIn.js";
 import {
   consumeExternalSignInHandoff,
   createExternalSignInHandoff,
@@ -29,6 +31,7 @@ import {
 } from "./externalSignInHandoffsStore.js";
 import {
   consumeExternalSignInState,
+  consumeNativeAppleSignInState,
   createExternalSignInState,
   findExternalSignInStatePlatform,
   type ExternalSignInPlatform,
@@ -219,12 +222,12 @@ function displayNameClaim(value: unknown): string | null {
   }
 }
 
-function failed(reason: string): ExternalSignInOutcome {
+function failed(reason: string): { result: "external_sign_in_failed" } {
   logger.warn({ reason }, "external_sign_in_failed");
   return { result: "external_sign_in_failed" };
 }
 
-function refused(reason: string): ExternalSignInOutcome {
+function refused(reason: string): { result: "external_sign_in_refused" } {
   logger.info({ reason }, "external_sign_in_refused");
   return { result: "external_sign_in_refused" };
 }
@@ -521,6 +524,151 @@ async function acceptInvitationWithIdentity(
     if (err instanceof ExternalIdentityInUseError) return { result: "external_identity_in_use" };
     // `createInvitedAccount`: the invitation's address already has an account.
     if (err instanceof NotFoundError) return failed("invitation_unusable");
+    throw err;
+  }
+}
+
+/** The app's own Sign in with Apple sheet starts with the state's identity and owner, as an app's redirect does. */
+export type StartAppleNativeSignInInput = ExternalSignInStartOwner & {
+  platform: NativeExternalSignInPlatform;
+  handoffChallenge: string;
+};
+
+/**
+ * Starts the app's own Sign in with Apple sheet: the same state an app's redirect flow stores (owner, Apple, the
+ * platform and the S256 challenge of the app's verifier), but no authorization URL. The app passes `nonce` to the sheet,
+ * so the identity token it gets back is bound to this state; `state` names it when the app completes. Unavailable
+ * without the app's bundle id (`ExternalProviderUnavailableError`).
+ */
+export async function startAppleNativeSignIn(
+  pool: Pool,
+  providers: ExternalIdentityProviderRegistry,
+  input: StartAppleNativeSignInInput,
+): Promise<{ state: string; nonce: string }> {
+  if (!providers.isNativeAppleAvailable()) throw new ExternalProviderUnavailableError();
+  const owner = await stateOwner(pool, input);
+  const created = await withTransaction(pool, (tx) =>
+    createExternalSignInState(tx, {
+      ...owner,
+      platform: input.platform,
+      handoffChallenge: input.handoffChallenge,
+      provider: "apple",
+    }),
+  );
+  return { state: created.state, nonce: created.nonce };
+}
+
+export interface CompleteAppleNativeSignInInput extends AppleNativeAnswer {
+  state: string;
+  /** The verifier whose S256 challenge the start stored. */
+  handoffVerifier: string;
+  platform: NativeExternalSignInPlatform;
+  /** The sheet's name from a first authorization, already normalized; names an account an invitation creates. */
+  fullName: string | null;
+  userAgent: string | null;
+  /** Already validated, as for the password login of the same platform. */
+  device: LoginDevice;
+}
+
+/** A sign-in and an invitation acceptance answer the new session of the request's platform, as the handoff does. */
+export type AppleNativeSignInOutcome =
+  | { result: "linked" }
+  | { result: "reauthenticated" }
+  | ({ result: "signedIn" } & ExchangedExternalSignInHandoff)
+  | { result: ExternalSignInFailure };
+
+/** The shared purposes' outcomes the native flow can see: never a web session or a handoff. */
+function nativeOutcome(outcome: ExternalSignInOutcome): AppleNativeSignInOutcome {
+  if (outcome.result === "signedIn" || outcome.result === "invitationAccepted" || outcome.result === "handoff") {
+    throw new Error(`The native Apple flow got a ${outcome.result} outcome`);
+  }
+  return { result: outcome.result };
+}
+
+/**
+ * Completes the app's own Sign in with Apple sheet. No transaction is open across Apple's calls:
+ * 1. The state is consumed only with the platform and the S256 of `handoffVerifier` (`consumeNativeAppleSignInState`)
+ *    and committed; a wrong verifier or platform leaves it unused.
+ * 2. `verifyAppleNativeAnswer` checks the identity token (its `nonce` must be the state's; a `reauthenticate` also needs
+ *    an `auth_time` at most `REAUTHENTICATION_WINDOW_SECONDS` old) and redeems the code.
+ * 3. The purpose's write runs as the shared callback's does: a `link` adds the identity and tells the account's address,
+ *    a `reauthenticate` marks the state's session, a `signIn` issues a session of the request's platform for the
+ *    identity's user, an `acceptInvitation` creates the invited account (named by the start, else by `fullName`), then
+ *    signs it in the same way.
+ * A refusal answers the shared callback's codes.
+ */
+export async function completeAppleNativeSignIn(
+  pool: Pool,
+  providers: ExternalIdentityProviderRegistry,
+  noticeMailer: ExternalIdentityNoticeMailer,
+  input: CompleteAppleNativeSignInInput,
+): Promise<AppleNativeSignInOutcome> {
+  if (!providers.isNativeAppleAvailable()) return failed("native_apple_unavailable");
+  const consumed = await withTransaction(pool, (client) =>
+    consumeNativeAppleSignInState(client, {
+      state: input.state,
+      platform: input.platform,
+      handoffChallenge: createHash("sha256").update(input.handoffVerifier, "utf8").digest("base64url"),
+    }),
+  );
+  if (consumed === null) return failed("state_unusable");
+
+  let verified: Awaited<ReturnType<typeof verifyAppleNativeAnswer>>;
+  try {
+    verified = await verifyAppleNativeAnswer(await providers.nativeAppleConfiguration(), {
+      identityToken: input.identityToken,
+      authorizationCode: input.authorizationCode,
+      nonce: consumed.nonce,
+      ...(consumed.purpose === "reauthenticate" ? { maxAuthAgeSeconds: REAUTHENTICATION_WINDOW_SECONDS } : {}),
+    });
+  } catch (err) {
+    // A failed discovery of Apple; only the error's name is logged.
+    logger.error({ errorName: err instanceof Error ? err.name : typeof err }, "apple_native_discovery_failed");
+    return { result: "external_sign_in_failed" };
+  }
+  if (verified === null) return { result: "external_sign_in_failed" };
+  const identity: VerifiedIdentity = { ...verified, name: null };
+
+  if (consumed.purpose === "link") return nativeOutcome(await linkIdentity(pool, noticeMailer, consumed, identity));
+  if (consumed.purpose === "reauthenticate") return nativeOutcome(await reauthenticate(pool, consumed, identity));
+  if (consumed.purpose === "acceptInvitation") {
+    const accepted = await acceptInvitationWithIdentity(pool, { ...consumed, providerName: input.fullName }, identity);
+    if (!("tenantId" in accepted)) return nativeOutcome(accepted);
+    await provisionInvitedAccount(pool, accepted);
+  }
+  return issueAppSession(pool, identity, input);
+}
+
+/**
+ * A session of the app's platform for the identity's user, as `signIn` issues a browser's: the identity read without a
+ * lock, `issueSession`, then the identity's `last_used_at` written by an `UPDATE` matching its row (an identity
+ * unlinked in between rolls the session back).
+ */
+async function issueAppSession(
+  pool: Pool,
+  identity: VerifiedIdentity,
+  input: { platform: NativeExternalSignInPlatform; userAgent: string | null; device: LoginDevice },
+): Promise<AppleNativeSignInOutcome> {
+  try {
+    return await withTransaction(pool, async (client) => {
+      const linked = await findExternalIdentity(client, identity);
+      if (!linked) return refused("identity_unknown");
+      const issued = await issueSession(client, {
+        userId: linked.userId,
+        platform: input.platform,
+        userAgent: input.userAgent,
+        device: input.device,
+      });
+      if (!issued) return refused("tenant_inactive");
+      if (!(await markExternalIdentityUsed(client, linked))) throw new IdentityUnlinkedError();
+      const user = await getUserById(client, linked.userId);
+      // `issueSession` locked this user's row, so it exists.
+      if (!user) throw new Error("The signed-in user is missing under its own lock");
+      const { passwordHash: _passwordHash, ...publicUser } = user;
+      return { result: "signedIn", token: issued.token, session: issued.session, user: publicUser, role: issued.role };
+    });
+  } catch (err) {
+    if (err instanceof IdentityUnlinkedError) return refused("identity_unlinked");
     throw err;
   }
 }

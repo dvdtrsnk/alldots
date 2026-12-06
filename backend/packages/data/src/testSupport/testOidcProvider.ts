@@ -7,7 +7,8 @@ import * as oidc from "openid-client";
  * An in-process OpenID provider on `127.0.0.1` for tests: discovery, JWKS, an authorization endpoint that redirects
  * with a code, and a token endpoint (`client_secret_post`, PKCE S256) answering an RS256 ID token. A test sets the
  * next ID token's claims, including a wrong `iss`, `aud` or `nonce` or a foreign signing key, or makes the next token
- * request fail.
+ * request fail. `issueNativeAnswer` plays the app's own Sign in with Apple sheet: an identity token and a code that the
+ * token endpoint redeems for `nativeClientId` without PKCE or `redirect_uri`.
  */
 
 export interface TestOidcProviderOptions {
@@ -19,6 +20,8 @@ export interface TestOidcProviderOptions {
    * Google and Microsoft do). Apple does neither.
    */
   authorizationResponseIss?: boolean;
+  /** A second client (an app's bundle id) the token endpoint accepts, for the codes `issueNativeAnswer` issues. */
+  nativeClientId?: string;
 }
 
 export interface TestIdTokenOverrides {
@@ -32,8 +35,12 @@ export interface TestIdTokenOverrides {
   iss?: string;
   aud?: string;
   nonce?: string;
+  /** `exp` this many seconds from now (default 300); negative for an expired token. */
+  expiresIn?: number;
   /** Signs with a key the JWKS does not publish. */
   foreignSignature?: boolean;
+  /** Signs with `HS256` and a random secret instead of the published RS256 key. */
+  symmetricSignature?: boolean;
   /** Answers the token request without an ID token. */
   omit?: boolean;
 }
@@ -51,6 +58,16 @@ export interface TestOidcProvider {
    * `error`, the provider answers that error instead of a code.
    */
   authorize(authorizeUrl: string, options?: { error?: string }): Promise<URL>;
+  /**
+   * What the app's own sheet hands the app: an identity token for `nativeClientId` carrying `nonce` (and `identityToken`'s
+   * overrides), and a one-time code whose redemption answers an ID token with `codeIdToken`'s overrides (by default the
+   * identity token's `sub`).
+   */
+  issueNativeAnswer(input: {
+    nonce: string;
+    identityToken?: TestIdTokenOverrides;
+    codeIdToken?: TestIdTokenOverrides;
+  }): Promise<{ identityToken: string; authorizationCode: string }>;
   /** Token requests received so far. */
   tokenRequestCount(): number;
   /** The `client_secret` of every token request so far, oldest first. */
@@ -61,9 +78,14 @@ export interface TestOidcProvider {
 }
 
 interface PendingCode {
-  redirectUri: string;
+  clientId: string;
+  /** `null` for a native code, redeemed without `redirect_uri`. */
+  redirectUri: string | null;
   nonce: string | null;
-  codeChallenge: string;
+  /** `null` for a native code, redeemed without PKCE. */
+  codeChallenge: string | null;
+  /** A native code's own ID token claims; a redirect's code uses `setNextIdToken`'s. */
+  idToken: TestIdTokenOverrides | null;
 }
 
 const ISSUER_PATH = "/op";
@@ -86,6 +108,7 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
 export async function startTestOidcProvider(options: TestOidcProviderOptions): Promise<TestOidcProvider> {
   const signing = await generateKeyPair("RS256", { extractable: true });
   const foreign = await generateKeyPair("RS256");
+  const symmetric = new Uint8Array(randomBytes(32));
   const publicJwk: JWK = { ...(await exportJWK(signing.publicKey)), kid: KEY_ID, alg: "RS256", use: "sig" };
   const codes = new Map<string, PendingCode>();
   let nextIdToken: TestIdTokenOverrides = {};
@@ -116,14 +139,19 @@ export async function startTestOidcProvider(options: TestOidcProviderOptions): P
     if (overrides.authTime !== undefined) claims.auth_time = overrides.authTime;
     const resolvedNonce = overrides.nonce ?? nonce;
     if (resolvedNonce !== null) claims.nonce = resolvedNonce;
-    const key: CryptoKey = overrides.foreignSignature ? foreign.privateKey : signing.privateKey;
+    const key: CryptoKey | Uint8Array = overrides.symmetricSignature
+      ? symmetric
+      : overrides.foreignSignature
+        ? foreign.privateKey
+        : signing.privateKey;
+    const now = Math.floor(Date.now() / 1000);
     const idToken = await new SignJWT(claims)
-      .setProtectedHeader({ alg: "RS256", kid: KEY_ID })
+      .setProtectedHeader({ alg: overrides.symmetricSignature ? "HS256" : "RS256", kid: KEY_ID })
       .setIssuer(overrides.iss ?? requireIssuer().href)
       .setAudience(overrides.aud ?? clientId)
       .setSubject(overrides.sub ?? "subject-1")
-      .setIssuedAt()
-      .setExpirationTime("5m")
+      .setIssuedAt(now)
+      .setExpirationTime(now + (overrides.expiresIn ?? 300))
       .sign(key);
     idTokens.push(idToken);
     return idToken;
@@ -140,30 +168,40 @@ export async function startTestOidcProvider(options: TestOidcProviderOptions): P
     }
     const secret = form.get("client_secret");
     if (secret !== null) clientSecrets.push(secret);
-    if (form.get("client_id") !== options.clientId || !(await clientSecretMatches(secret))) {
+    const clientId = form.get("client_id");
+    const knownClient = clientId === options.clientId || (clientId !== null && clientId === options.nativeClientId);
+    if (!knownClient || !(await clientSecretMatches(secret))) {
       sendJson(res, 401, { error: "invalid_client" });
       return;
     }
     const code = form.get("code");
     const pending = code === null ? undefined : codes.get(code);
-    if (code === null || !pending) {
+    if (code === null || !pending || pending.clientId !== clientId) {
       sendJson(res, 400, { error: "invalid_grant" });
       return;
     }
     codes.delete(code);
-    const verifier = form.get("code_verifier") ?? "";
-    const challenge = createHash("sha256").update(verifier, "utf8").digest("base64url");
-    if (challenge !== pending.codeChallenge || form.get("redirect_uri") !== pending.redirectUri) {
+    const verifier = form.get("code_verifier");
+    const pkceHolds =
+      pending.codeChallenge === null
+        ? verifier === null
+        : createHash("sha256")
+            .update(verifier ?? "", "utf8")
+            .digest("base64url") === pending.codeChallenge;
+    if (!pkceHolds || form.get("redirect_uri") !== pending.redirectUri) {
       sendJson(res, 400, { error: "invalid_grant" });
       return;
     }
-    const overrides = nextIdToken;
-    nextIdToken = {};
+    let overrides = pending.idToken;
+    if (overrides === null) {
+      overrides = nextIdToken;
+      nextIdToken = {};
+    }
     sendJson(res, 200, {
       access_token: randomBytes(16).toString("base64url"),
       token_type: "Bearer",
       expires_in: 300,
-      ...(overrides.omit ? {} : { id_token: await signIdToken(overrides, options.clientId, pending.nonce) }),
+      ...(overrides.omit ? {} : { id_token: await signIdToken(overrides, pending.clientId, pending.nonce) }),
     });
   }
 
@@ -187,7 +225,13 @@ export async function startTestOidcProvider(options: TestOidcProviderOptions): P
       target.searchParams.set("error", error);
     } else {
       const code = randomBytes(16).toString("base64url");
-      codes.set(code, { redirectUri, nonce: url.searchParams.get("nonce"), codeChallenge });
+      codes.set(code, {
+        clientId: options.clientId,
+        redirectUri,
+        nonce: url.searchParams.get("nonce"),
+        codeChallenge,
+        idToken: null,
+      });
       target.searchParams.set("code", code);
     }
     if (state !== null) target.searchParams.set("state", state);
@@ -256,6 +300,20 @@ export async function startTestOidcProvider(options: TestOidcProviderOptions): P
         throw new Error(`testOidcProvider: authorization answered ${response.status}`);
       }
       return new URL(location);
+    },
+    async issueNativeAnswer(input) {
+      const clientId = options.nativeClientId;
+      if (clientId === undefined) throw new Error("testOidcProvider: no nativeClientId");
+      const identityOverrides = input.identityToken ?? {};
+      const authorizationCode = randomBytes(16).toString("base64url");
+      codes.set(authorizationCode, {
+        clientId,
+        redirectUri: null,
+        nonce: null,
+        codeChallenge: null,
+        idToken: input.codeIdToken ?? { sub: identityOverrides.sub },
+      });
+      return { identityToken: await signIdToken(identityOverrides, clientId, input.nonce), authorizationCode };
     },
     tokenRequestCount: () => tokenRequests,
     clientSecrets: () => [...clientSecrets],

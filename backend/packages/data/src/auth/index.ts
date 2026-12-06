@@ -38,3 +38,4 @@ export { changePassword, type ChangePasswordInput } from "./passwordChangeAction
 export { PasswordAlreadySetError, setPassword, type SetPasswordInput } from "./passwordSetActions.js";
 export * from "./signInMethodsActions.js";
 export * from "./externalSignInActions.js";
+export { appleNativeFullName, type AppleNativeAnswer } from "./appleNativeSignIn.js";

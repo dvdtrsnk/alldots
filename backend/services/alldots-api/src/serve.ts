@@ -87,6 +87,7 @@ function optionalOAuthClient(idKey: string, secretKey: string): CustomRouteOAuth
 /**
  * Sign in with Apple. Any of the four values unset or empty leaves Apple unavailable. The private key is the `.p8`
  * PEM; a value written on one line with `\n` escapes is unescaped. A key that does not parse stops the startup.
+ * `APPLE_SIGN_IN_BUNDLE_ID` unset or empty leaves only the app's own sheet (the native flow) unavailable.
  */
 function optionalAppleSignInClient(): AppleSignInClient | undefined {
   const teamId = process.env.APPLE_SIGN_IN_TEAM_ID;
@@ -94,7 +95,13 @@ function optionalAppleSignInClient(): AppleSignInClient | undefined {
   const servicesId = process.env.APPLE_SIGN_IN_SERVICES_ID;
   const pem = process.env.APPLE_SIGN_IN_PRIVATE_KEY;
   if (!teamId || !keyId || !servicesId || !pem) return undefined;
-  return { teamId, keyId, servicesId, privateKey: createPrivateKey(pem.replaceAll("\\n", "\n")) };
+  return {
+    teamId,
+    keyId,
+    servicesId,
+    bundleId: process.env.APPLE_SIGN_IN_BUNDLE_ID || null,
+    privateKey: createPrivateKey(pem.replaceAll("\\n", "\n")),
+  };
 }
 
 /**

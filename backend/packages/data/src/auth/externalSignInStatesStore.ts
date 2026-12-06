@@ -113,32 +113,64 @@ export async function consumeExternalSignInState(
   client: Queryable,
   input: { state: string; browserBinding: string | null },
 ): Promise<ConsumedExternalSignInState | null> {
-  const { rows, rowCount } = await client.query<{
-    purpose: string;
-    provider: string;
-    platform: string;
-    nonce: string;
-    code_verifier: string;
-    handoff_challenge: string | null;
-    user_id: string | null;
-    session_id: string | null;
-    invite_id: string | null;
-    display_name: string | null;
-    provider_name: string | null;
-  }>(
+  const { rows, rowCount } = await client.query<ExternalSignInStateRow>(
     `UPDATE external_sign_in_states
         SET used_at = now()
       WHERE state_hash = $1
         AND (platform <> 'web' OR browser_binding_hash = $2)
         AND used_at IS NULL
         AND expires_at > now()
-      RETURNING purpose, provider, platform, nonce, code_verifier, handoff_challenge, user_id, session_id, invite_id,
-                display_name, provider_name`,
+      RETURNING ${CONSUMED_COLUMNS}`,
     [hashToken(input.state), input.browserBinding === null ? null : hashToken(input.browserBinding)],
   );
   // Zero rows is the refusal; the unique state hash allows no more than one.
   const row = rowCount === 1 ? rows[0] : undefined;
-  if (!row) return null;
+  return row ? toConsumedState(row) : null;
+}
+
+/**
+ * Marks an app's Apple state used for the app's own Sign in with Apple sheet, in one guarded statement: state hash,
+ * Apple, the platform, the S256 `handoffChallenge` of the verifier the app presents, unused, unexpired. A wrong verifier
+ * or platform leaves the state as it was. `null` does not say which condition failed.
+ */
+export async function consumeNativeAppleSignInState(
+  client: Queryable,
+  input: { state: string; platform: NativeExternalSignInPlatform; handoffChallenge: string },
+): Promise<ConsumedExternalSignInState | null> {
+  const { rows, rowCount } = await client.query<ExternalSignInStateRow>(
+    `UPDATE external_sign_in_states
+        SET used_at = now()
+      WHERE state_hash = $1
+        AND provider = 'apple'
+        AND platform = $2
+        AND handoff_challenge = $3
+        AND used_at IS NULL
+        AND expires_at > now()
+      RETURNING ${CONSUMED_COLUMNS}`,
+    [hashToken(input.state), input.platform, input.handoffChallenge],
+  );
+  const row = rowCount === 1 ? rows[0] : undefined;
+  return row ? toConsumedState(row) : null;
+}
+
+interface ExternalSignInStateRow {
+  purpose: string;
+  provider: string;
+  platform: string;
+  nonce: string;
+  code_verifier: string;
+  handoff_challenge: string | null;
+  user_id: string | null;
+  session_id: string | null;
+  invite_id: string | null;
+  display_name: string | null;
+  provider_name: string | null;
+}
+
+const CONSUMED_COLUMNS = `purpose, provider, platform, nonce, code_verifier, handoff_challenge, user_id, session_id,
+                invite_id, display_name, provider_name`;
+
+function toConsumedState(row: ExternalSignInStateRow): ConsumedExternalSignInState {
   const common = {
     ...stateClient(row.platform, row.handoff_challenge),
     provider: assertKnownValue(EXTERNAL_SIGN_IN_PROVIDERS, row.provider, "external_sign_in_states.provider"),

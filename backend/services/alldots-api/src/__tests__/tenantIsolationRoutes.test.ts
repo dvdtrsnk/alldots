@@ -1,7 +1,7 @@
 import { createServer, type Server } from "node:http";
 import { WebSocket } from "ws";
 import { z } from "zod";
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -3474,6 +3474,44 @@ const ROUTE_CASES: Record<string, RouteCase> = {
       "SELECT count(*)::int AS n FROM external_sign_in_states WHERE provider_name IS NOT NULL",
     );
     expect(rows).toEqual([{ n: 0 }]);
+  },
+  // A's native Apple state presented with another app's verifier answers exactly like a random state, reaches no
+  // identity token check, and stays unused for A's app.
+  "Apple native sign-in": async () => {
+    const challengeOfA = createHash("sha256").update(randomBytes(32).toString("base64url")).digest("base64url");
+    const started = await send(
+      null,
+      POST("/api/auth/external/start", {
+        provider: "apple",
+        purpose: "signIn",
+        platform: "ios",
+        flow: "native",
+        handoffChallenge: challengeOfA,
+      }),
+    );
+    expect(started.status).toBe(200);
+    const stateOfA = readString(started.text, "state");
+    const verifierOfB = randomBytes(32).toString("base64url");
+    await leavesAUnchanged(async () => {
+      const answer = await expectForeignLikeRandom(null, [stateOfA], ([state]) =>
+        POST("/api/auth/external/apple/native", {
+          state,
+          handoffVerifier: verifierOfB,
+          identityToken: "header.payload.signature",
+          authorizationCode: "isolation-code",
+          platform: "ios",
+        }),
+      );
+      expect({ status: answer.status, body: answer.text }).toEqual({
+        status: 400,
+        body: JSON.stringify({ error: { code: "external_sign_in_failed" } }),
+      });
+    });
+    const { rows } = await adminPool.query<{ used: boolean }>(
+      "SELECT used_at IS NOT NULL AS used FROM external_sign_in_states WHERE handoff_challenge = $1",
+      [challengeOfA],
+    );
+    expect(rows).toEqual([{ used: false }]);
   },
   // A's handoff code presented with another app's verifier answers exactly like a random code, issues no session,
   // and stays redeemable by A's app only.
@@ -7212,8 +7250,18 @@ describe("two-tenant isolation over every REST route and MCP operation (issue #1
       blobStorage: filesStorage,
       maxFileSizeBytes: 10 * 1024 * 1024,
       externalIdentityProviders: createExternalIdentityProviderRegistry({
-        clients: { google: { clientId: "isolation-client", clientSecret: "isolation-secret" } },
-        issuers: { google: identityProvider.issuer },
+        clients: {
+          google: { clientId: "isolation-client", clientSecret: "isolation-secret" },
+          // Only for the native Apple state; no case reaches Apple itself.
+          apple: {
+            teamId: "TEAM123456",
+            keyId: "KEY1234567",
+            servicesId: "isolation-services-id",
+            bundleId: "isolation-bundle-id",
+            privateKey: generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey,
+          },
+        },
+        issuers: { google: identityProvider.issuer, apple: identityProvider.issuer },
         execute: identityProvider.execute,
       }),
       customRouteDependencies: {

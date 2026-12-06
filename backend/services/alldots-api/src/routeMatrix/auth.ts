@@ -160,6 +160,16 @@ export const AUTH_ROUTES: RouteMatrixEntry[] = [
       "Issue sp-ce1bbdac-e93d-4b33-8a2d-5929cc5ac7d8: Sign in with Apple posts its answer here as a cross-site form from https://appleid.apple.com, which carries no cookie. The route trusts nothing it receives: it only stores the posted name on the open Apple state the posted state names, then redirects the browser with the same state and code to the shared callback, where the state together with its httpOnly binding cookie is the credential.",
   },
   {
+    name: "Apple native sign-in",
+    method: "POST",
+    path: "/api/auth/external/apple/native",
+    surface: "api",
+    public: true,
+    tenancy: "anonymous",
+    publicReason:
+      "Issue sp-184bc12f-dd18-4eab-90c5-4d11a67ca9e0: an iOS or macOS app completes its own Sign in with Apple sheet here, before it has a session. The open native Apple state is the credential, used only together with the verifier whose S256 challenge the app sent when it started, for the platform it started on; the identity token must be signed by Apple for the app's bundle id and carry that state's nonce, and Apple must redeem the sheet's code for the same person. A link or re-authentication is written for the state's own user and session; every refusal answers 400 with the shared callback's codes.",
+  },
+  {
     name: "external sign-in handoff",
     method: "POST",
     path: "/api/auth/external/handoff",
