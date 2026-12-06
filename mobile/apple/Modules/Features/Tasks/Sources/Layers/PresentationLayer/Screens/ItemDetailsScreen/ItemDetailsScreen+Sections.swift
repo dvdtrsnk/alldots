@@ -73,8 +73,8 @@ extension ItemDetailsScreen {
                 if state.repeatLock == nil {
                     NavigationLink(value: ItemDetailsPage.repeats) { repeatRow }
                 } else {
-                    // A locked repeat is read only: no chevron, greyed as a disabled row, explained in the footer.
-                    repeatRow.disabled(true)
+                    // A locked repeat is read only: no chevron, greyed, explained in the footer.
+                    repeatRow.foregroundStyle(.secondary)
                 }
             }
             .accessibilityIdentifier(TasksIdentifiers.detailsRepeat)
