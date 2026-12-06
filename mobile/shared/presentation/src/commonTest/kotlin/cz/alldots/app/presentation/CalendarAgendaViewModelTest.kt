@@ -122,7 +122,7 @@ class CalendarAgendaViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
-    @Test fun `a missed task, stored or a day its series passed over, is marked missed in the agenda`() =
+    @Test fun `a missed task stored or a day its series passed over is marked missed in the agenda`() =
         runTest(dispatcher) {
             val missed = { id: String, seriesId: String? ->
                 agendaEntry(id, CalendarEntryKind.TASK, AGENDA_MONDAY).copy(
@@ -160,7 +160,7 @@ class CalendarAgendaViewModelTest : MainDispatcherTest() {
             vm.close()
         }
 
-    @Test fun `a search match of a done task is marked done and of a missed task missed, as in the agenda`() =
+    @Test fun `a search match of a done task is marked done and of a missed task missed as in the agenda`() =
         runTest(dispatcher) {
             val status = { value: String -> SearchSubtitlePart(SearchSubtitleKind.STATUS, value, null) }
             search.groups = mapOf(
@@ -320,7 +320,7 @@ class CalendarAgendaViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
-    @Test fun `a search finds events and tasks before the first day too, by day`() = runTest(dispatcher) {
+    @Test fun `a search finds events and tasks before the first day too by day`() = runTest(dispatcher) {
         search.groups = mapOf(
             SearchGroupType.EVENT to listOf(
                 match("e-late", "2026-12-07", SearchSubtitlePart(SearchSubtitleKind.TIME_RANGE, "09:00-10:00", null)),
@@ -355,7 +355,7 @@ class CalendarAgendaViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
-    @Test fun `a search without matches ends, a blank one stops searching and a failure says why`() =
+    @Test fun `a search without matches ends a blank one stops searching and a failure says why`() =
         runTest(dispatcher) {
             val vm = viewModel()
             runCurrent()

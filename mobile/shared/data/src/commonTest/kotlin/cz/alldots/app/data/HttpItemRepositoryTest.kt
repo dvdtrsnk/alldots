@@ -115,7 +115,7 @@ class HttpItemRepositoryTest {
         assertEquals(TaskStatus.NOT_DONE, item.status)
     }
 
-    @Test fun `an unstored task occurrence before today reads as missed, from today on as open`() = runTest {
+    @Test fun `an unstored task occurrence before today reads as missed from today on as open`() = runTest {
         val rows = task("done1", "done", "2026-12-05") + "," + task("late1", "done", "2026-12-19")
         val statuses = listOf("2026-12-19", TODAY, "2026-12-21").map { day ->
             val result = repository(reads(rows)).load(ItemKind.TASK, "s1@$day")

@@ -205,7 +205,7 @@ class ItemDetailsViewModelTest : MainDispatcherTest() {
         }
     }
 
-    @Test fun `a missed occurrence is shown as missed, and ticking it marks it done`() = runTest(dispatcher) {
+    @Test fun `a missed occurrence is shown as missed and ticking it marks it done`() = runTest(dispatcher) {
         val missed = invoice.copy(status = TaskStatus.MISSED, series = SeriesPlace("s1", WORK_TODAY))
         for (status in TaskStatus.entries) {
             task(missed.copy(status = status))
