@@ -135,11 +135,10 @@ internal class HttpItemRepository(
         val split = items.send(HttpMethod.Post, "/api/events/series/${place.seriesId}/split", body = body)
             .decode<CalendarStoredItem>()
         return split.then { series ->
-            val seriesItem = item.copy(id = series.id, version = series.version, series = null)
-            writes.patch(series.id, change.seriesProperties(series.properties), series.version).map { seriesItem }
-        }.then { series ->
+            writes.patch(series.id, change.seriesProperties(series.properties), series.version).map { series.id }
+        }.then { seriesId ->
             if (item.isUnstoredOccurrence) {
-                load(item.kind, "${series.id}@$to")
+                load(item.kind, "$seriesId@$to")
             } else {
                 load(item.kind, item.id).then { occurrence -> update(occurrence, change) }
             }
