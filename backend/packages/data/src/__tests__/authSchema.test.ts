@@ -128,13 +128,13 @@ describe("auth schema (issue #139)", () => {
     expect(await getActiveSessionByTokenHash(pool, revoked.tokenHash)).toBeNull();
   });
 
-  it("rejects platform values outside web/ios/macos", async () => {
+  it("rejects platform values outside web/ios/macos/android", async () => {
     const user = await makeUser(pool);
     await expect(
       createSession(pool, {
         userId: user.id,
         tokenHash: generateOpaqueToken().tokenHash,
-        platform: "android" as never,
+        platform: "windows" as never,
         expiresAt: new Date(Date.now() + 60_000),
       }),
     ).rejects.toThrow();

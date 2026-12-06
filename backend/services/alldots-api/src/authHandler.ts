@@ -33,6 +33,7 @@ import {
   EXTERNAL_SIGN_IN_PURPOSES,
   EXTERNAL_SIGN_IN_PLATFORMS,
   NATIVE_EXTERNAL_SIGN_IN_PLATFORMS,
+  APPLE_NATIVE_SIGN_IN_PLATFORMS,
   SESSION_MAX_LIFETIME_SECONDS,
   SESSION_PLATFORMS,
   SESSION_DELIVERY_CHANNEL_BY_PLATFORM,
@@ -282,9 +283,10 @@ export async function authenticateRequest(pool: Pool, req: IncomingMessage): Pro
   return identity;
 }
 
-const NATIVE_DEVICE_KINDS: Record<"ios" | "macos", readonly SessionDeviceKind[]> = {
+const NATIVE_DEVICE_KINDS: Record<Exclude<SessionPlatform, "web">, readonly SessionDeviceKind[]> = {
   ios: ["iphone", "ipad"],
   macos: ["mac"],
+  android: ["androidPhone", "androidTablet"],
 };
 
 /** An absent field yields `null`. */
@@ -593,10 +595,18 @@ export function createAuthRequestListener(pool: Pool, options: AuthRequestListen
             if (provider !== "apple") {
               throw new ValidationError("Only Sign in with Apple has a native flow", { field: "provider" });
             }
-            if (client.platform === "web") {
-              throw new ValidationError("The native flow is for an app", { field: "platform" });
+            // Only iOS and macOS have Apple's sheet; Android signs in with Apple through the redirect.
+            const sheetPlatform = APPLE_NATIVE_SIGN_IN_PLATFORMS.find((candidate) => candidate === client.platform);
+            if (sheetPlatform === undefined || client.platform === "web") {
+              throw new ValidationError("The native flow is for the iOS and macOS apps", { field: "platform" });
             }
-            started = { body: await startAppleNativeSignIn(pool, externalIdentityProviders, { ...owner, ...client }) };
+            started = {
+              body: await startAppleNativeSignIn(pool, externalIdentityProviders, {
+                ...owner,
+                platform: sheetPlatform,
+                handoffChallenge: client.handoffChallenge,
+              }),
+            };
           }
         } catch (err) {
           // As `POST /api/invitations/accept`: only an unusable invitation stays counted.
@@ -674,7 +684,7 @@ export function createAuthRequestListener(pool: Pool, options: AuthRequestListen
         const ip = clientIpFromRequest(req, { trustProxy: options.trustProxy ?? false });
         if (!acquireOrRefuse(res, "externalSignInCallback", ip)) return;
         const body = requireJsonObjectBody(await readJsonBody(req, { maxBytes: MAX_BODY_BYTES }));
-        const platform = requireKnownField(body, "platform", NATIVE_EXTERNAL_SIGN_IN_PLATFORMS);
+        const platform = requireKnownField(body, "platform", APPLE_NATIVE_SIGN_IN_PLATFORMS);
         const userAgentHeader = req.headers["user-agent"];
         const userAgent = typeof userAgentHeader === "string" ? userAgentHeader : null;
         const outcome = await completeAppleNativeSignIn(pool, externalIdentityProviders, externalIdentityNoticeMailer, {

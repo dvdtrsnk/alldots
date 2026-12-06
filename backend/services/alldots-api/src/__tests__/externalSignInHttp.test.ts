@@ -345,7 +345,7 @@ describe("external sign-in: linking a Google or Microsoft identity on the web", 
     it.each([
       ["an unknown provider", { ...LINK_BODY, provider: "github" }],
       ["an unknown purpose", { ...LINK_BODY, purpose: "merge" }],
-      ["an unknown platform", { ...LINK_BODY, platform: "android" }],
+      ["an unknown platform", { ...LINK_BODY, platform: "windows" }],
       ["a missing provider", { purpose: "link", platform: "web" }],
       ["a body that is not an object", "[]"],
     ])("answers 400 validation_failed for %s and writes no state", async (_name, body) => {
@@ -849,7 +849,7 @@ describe("external sign-in: iOS and macOS apps through the handoff", () => {
   });
 
   const nativeStart = (
-    platform: "ios" | "macos",
+    platform: "ios" | "macos" | "android",
     challenge: string,
     headers: Record<string, string> = {},
     purpose: "signIn" | "link" = "signIn",
@@ -871,7 +871,7 @@ describe("external sign-in: iOS and macOS apps through the handoff", () => {
   /** Starts an app's sign-in, lets the provider answer for `subject`, and presents the redirect. */
   async function appSignIn(
     subject: string,
-    platform: "ios" | "macos" = "ios",
+    platform: "ios" | "macos" | "android" = "ios",
   ): Promise<{ answer: AppAnswer; verifier: string }> {
     const { verifier, challenge } = newVerifier();
     const res = await nativeStart(platform, challenge);
@@ -1071,6 +1071,54 @@ describe("external sign-in: iOS and macOS apps through the handoff", () => {
       headers: { Authorization: `Bearer ${firstToken}` },
     });
     expect(stale.status).toBe(401);
+  });
+
+  it("signs an Android app in through the handoff with an android Bearer session and its device", async () => {
+    const user = await linkedUser("person@example.com", "google-subject-1");
+    const sessions = await sessionRows();
+    const { answer, verifier } = await appSignIn("google-subject-1", "android");
+    const code = handoffOf(answer);
+    const { rows: stored } = await pool.query<{ platform: string }>("SELECT platform FROM external_sign_in_handoffs");
+    expect(stored).toEqual([{ platform: "android" }]);
+
+    const res = await exchange({
+      handoff: code,
+      handoffVerifier: verifier,
+      platform: "android",
+      deviceId: "0b7e5c1a-2f3d-4e6a-9b8c-7d6e5f4a3b2c",
+      deviceName: "Pixel",
+      deviceKind: "androidPhone",
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get("set-cookie")).toBeNull();
+    const body = exchangeBody.parse(await res.json());
+    const current = await fetch(`${server.base}/api/auth/session`, {
+      headers: { Authorization: `Bearer ${body.token}` },
+    });
+    expect(
+      z
+        .object({ user: z.object({ id: z.string() }), session: z.object({ platform: z.string() }) })
+        .parse(await current.json()),
+    ).toEqual({ user: { id: user.id }, session: { platform: "android" } });
+    expect((await sessionRows()).slice(sessions.length)).toEqual([
+      { user_id: user.id, platform: "android", device_kind: "androidPhone", device_name: "Pixel" },
+    ]);
+  });
+
+  it("answers 400 validation_failed for an Android exchange with an iPhone deviceKind and keeps the code", async () => {
+    await linkedUser("person@example.com", "google-subject-1");
+    const sessions = await sessionRows();
+    const { answer, verifier } = await appSignIn("google-subject-1", "android");
+    const code = handoffOf(answer);
+
+    const res = await exchange({ handoff: code, handoffVerifier: verifier, platform: "android", ...IPHONE });
+
+    expect(res.status).toBe(400);
+    const refused = z.object({ code: z.string(), details: z.object({ field: z.string() }) }).parse(await res.json());
+    expect(refused).toEqual({ code: "validation_failed", details: { field: "deviceKind" } });
+    expect(await sessionRows()).toEqual(sessions);
+    expect((await exchange({ handoff: code, handoffVerifier: verifier, platform: "android" })).status).toBe(200);
   });
 
   describe(`POST ${HANDOFF_PATH} refuses with 401 unauthorized and issues no session`, () => {
@@ -2796,6 +2844,7 @@ describe("external sign-in: Sign in with Apple in an app", () => {
     it.each([
       ["a non-Apple provider", { provider: "google" }, "provider"],
       ["the web platform", { platform: "web", handoffChallenge: undefined }, "platform"],
+      ["the android platform", { platform: "android" }, "platform"],
       ["an unknown flow", { flow: "redirect" }, "flow"],
     ])("answers 400 validation_failed for %s and writes no state", async (_name, override, field) => {
       const res = await api.start(
@@ -3157,6 +3206,7 @@ describe("external sign-in: Sign in with Apple in an app", () => {
       ["an identity token over 8 KiB", { identityToken: "x".repeat(8 * 1024 + 1) }, "identityToken"],
       ["an empty authorization code", { authorizationCode: "" }, "authorizationCode"],
       ["the web platform", { platform: "web" }, "platform"],
+      ["the android platform", { platform: "android" }, "platform"],
       ["a fullName that is no object", { fullName: "Jane Appleseed" }, "fullName"],
       ["a given name that is no string", { fullName: { givenName: 7 } }, "fullName"],
     ])("answers 400 validation_failed for %s and leaves the state unused", async (_name, body, field) => {

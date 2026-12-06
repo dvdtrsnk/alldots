@@ -292,7 +292,7 @@ describe("createAuthRequestListener", () => {
   afterEach(() => server.close());
 
   describe("POST /api/auth/login", () => {
-    it.each(["web", "ios"] as const)(
+    it.each(["web", "ios", "android"] as const)(
       "logs a %s client in with its credential kind and a body with the user's public fields",
       async (platform) => {
         const user = await makeUser();
@@ -313,6 +313,19 @@ describe("createAuthRequestListener", () => {
         }
       },
     );
+
+    it("stores an android login as an android session that authenticates through its Bearer token", async () => {
+      const user = await makeUser();
+      const token = await api.nativeToken(user.email, { platform: "android" });
+
+      const sessions = await pool.query<{ platform: string }>("SELECT platform FROM sessions WHERE user_id = $1", [
+        user.id,
+      ]);
+      expect(sessions.rows).toEqual([{ platform: "android" }]);
+      const res = await api.session(bearer(token));
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ user: { email: user.email } });
+    });
 
     it("returns the stored displayName and an admin's role at login and through the session", async () => {
       const user = await makeUser("admin@example.com", "admin");
@@ -337,7 +350,7 @@ describe("createAuthRequestListener", () => {
       expect(wrongPassword.status).toBe(401);
       expect(unknownEmail.status).toBe(401);
       expect(await wrongPassword.json()).toEqual(await unknownEmail.json());
-      expect((await api.login(user.email, { platform: "android" })).status).toBe(400);
+      expect((await api.login(user.email, { platform: "windows" })).status).toBe(400);
     });
 
     it("locks out the correct password after LOCKOUT_THRESHOLD failures, recording every failed attempt", async () => {
@@ -424,6 +437,16 @@ describe("createAuthRequestListener", () => {
           expected: { ...noDevice, device_kind: "mac" },
         },
         {
+          name: "accepts an android login with deviceKind androidPhone",
+          fields: { platform: "android", deviceKind: "androidPhone", osVersion: "16", appVersion: "1.0.0" },
+          expected: { ...noDevice, device_kind: "androidPhone", os_version: "16", app_version: "1.0.0" },
+        },
+        {
+          name: "accepts an android login with deviceKind androidTablet",
+          fields: { platform: "android", deviceKind: "androidTablet" },
+          expected: { ...noDevice, device_kind: "androidTablet" },
+        },
+        {
           name: "leaves the device columns NULL when a native login sends none",
           fields: { platform: "ios" },
           expected: noDevice,
@@ -462,6 +485,9 @@ describe("createAuthRequestListener", () => {
         ["an unknown deviceKind", { platform: "ios", deviceKind: "phone" }, "deviceKind"],
         ["a mac deviceKind on ios", { platform: "ios", deviceKind: "mac" }, "deviceKind"],
         ["an iphone deviceKind on macos", { platform: "macos", deviceKind: "iphone" }, "deviceKind"],
+        ["an iphone deviceKind on android", { platform: "android", deviceKind: "iphone" }, "deviceKind"],
+        ["an androidPhone deviceKind on ios", { platform: "ios", deviceKind: "androidPhone" }, "deviceKind"],
+        ["an androidTablet deviceKind on macos", { platform: "macos", deviceKind: "androidTablet" }, "deviceKind"],
         ["a non-UUID deviceId", { platform: "ios", deviceId: "not-a-uuid" }, "deviceId"],
         ["a non-string deviceId", { platform: "ios", deviceId: 7 }, "deviceId"],
         ["a null deviceId", { platform: "ios", deviceId: null }, "deviceId"],
@@ -626,6 +652,10 @@ describe("createAuthRequestListener", () => {
       [
         "a macos session's token presented as a cookie",
         async () => cookie(await api.nativeToken((await makeUser()).email, { platform: "macos" })),
+      ],
+      [
+        "an android session's token presented as a cookie",
+        async () => cookie(await api.nativeToken((await makeUser()).email, { platform: "android" })),
       ],
     ])("answers 401 to %s", async (_name, headers) => {
       expect((await api.session(await headers())).status).toBe(401);

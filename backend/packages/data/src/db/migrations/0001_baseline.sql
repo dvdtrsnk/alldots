@@ -1356,7 +1356,7 @@ CREATE TABLE public.external_sign_in_states (
     provider_name text,
     CONSTRAINT external_sign_in_states_purpose_check CHECK ((purpose = ANY (ARRAY['link'::text, 'signIn'::text, 'acceptInvitation'::text, 'reauthenticate'::text]))),
     CONSTRAINT external_sign_in_states_provider_check CHECK ((provider = ANY (ARRAY['google'::text, 'microsoft'::text, 'apple'::text]))),
-    CONSTRAINT external_sign_in_states_platform_check CHECK ((platform = ANY (ARRAY['web'::text, 'ios'::text, 'macos'::text]))),
+    CONSTRAINT external_sign_in_states_platform_check CHECK ((platform = ANY (ARRAY['web'::text, 'ios'::text, 'macos'::text, 'android'::text]))),
     CONSTRAINT external_sign_in_states_binding_check CHECK ((((platform = 'web'::text) AND (browser_binding_hash IS NOT NULL) AND (handoff_challenge IS NULL)) OR ((platform <> 'web'::text) AND (browser_binding_hash IS NULL) AND (handoff_challenge IS NOT NULL))))
 );
 
@@ -1391,7 +1391,7 @@ CREATE TABLE public.external_sign_in_handoffs (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     expires_at timestamp with time zone DEFAULT (now() + '00:02:00'::interval) NOT NULL,
     used_at timestamp with time zone,
-    CONSTRAINT external_sign_in_handoffs_platform_check CHECK ((platform = ANY (ARRAY['ios'::text, 'macos'::text])))
+    CONSTRAINT external_sign_in_handoffs_platform_check CHECK ((platform = ANY (ARRAY['ios'::text, 'macos'::text, 'android'::text])))
 );
 
 COMMENT ON TABLE public.external_sign_in_handoffs IS 'alldots:tenancy=global';
@@ -3066,8 +3066,8 @@ CREATE TABLE public.sessions (
     os_version text,
     app_version text,
     reauthenticated_at timestamp with time zone,
-    CONSTRAINT sessions_device_kind_check CHECK ((device_kind = ANY (ARRAY['iphone'::text, 'ipad'::text, 'mac'::text, 'browser'::text]))),
-    CONSTRAINT sessions_platform_check CHECK ((platform = ANY (ARRAY['web'::text, 'ios'::text, 'macos'::text])))
+    CONSTRAINT sessions_device_kind_check CHECK ((device_kind = ANY (ARRAY['iphone'::text, 'ipad'::text, 'mac'::text, 'browser'::text, 'androidPhone'::text, 'androidTablet'::text]))),
+    CONSTRAINT sessions_platform_check CHECK ((platform = ANY (ARRAY['web'::text, 'ios'::text, 'macos'::text, 'android'::text])))
 );
 
 COMMENT ON TABLE public.sessions IS 'alldots:tenancy=global';

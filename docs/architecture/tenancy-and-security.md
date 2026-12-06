@@ -233,6 +233,11 @@ tenant by earliest, first or `LIMIT 1`.
 - Browser sessions use the cookie `Path=/; HttpOnly; Secure; SameSite=Lax`. Native clients send the
   session token as `Authorization: Bearer` (preferred over the cookie, `authHandler.ts`). MCP clients
   on `/mcp` send a bearer token too.
+- A session's `platform` is `web`, `ios`, `macos` or `android`. Only `web` gets the cookie; the three
+  apps get the token in the body and authenticate only through `Authorization: Bearer`. The idle
+  lifetime is 30 days for `web` and 90 days for the apps. A `deviceKind` must belong to the platform:
+  `iphone`/`ipad` on `ios`, `mac` on `macos`, `androidPhone`/`androidTablet` on `android`; another
+  is 400 `validation_failed`.
 - `verifySessionToken` reads the session and tenant status without locking and writes only
   `last_seen_at`. A suspension stops the next request, not one that is already authenticated.
 - `login` reads the tenant binding without locking for every known user before `verifyPassword`, so
@@ -328,7 +333,8 @@ tenant by earliest, first or `LIMIT 1`.
   - A browser (`web`) is bound by a random value whose SHA-256 is stored and which goes to the browser
     as the cookie `alldots_external_sign_in`
     (`Path=/api/auth/external; HttpOnly; Secure; SameSite=Lax`).
-  - An app (`ios`, `macos`) runs the flow in a system browser sheet and is bound by the S256
+  - An app (`ios`, `macos`, `android`) runs the flow in a system browser sheet (on Android a Custom
+    Tab) and is bound by the S256
     `handoffChallenge` of a verifier only it holds; no cookie is set. A check on the table requires a
     binding hash and no challenge for `web`, and the reverse for an app.
 - `GET /api/auth/external/callback` consumes the state in one guarded `UPDATE` and commits it, so a
@@ -409,7 +415,8 @@ tenant by earliest, first or `LIMIT 1`.
   - `POST /api/auth/external/start` with `provider: "apple"`, an `ios` or `macos` platform, the app's
     `handoffChallenge` and `flow: "native"` stores the same state as an app's redirect flow (any
     purpose, a `reauthenticate` included) and answers `{ state, nonce }`; the app gives the sheet the
-    nonce. `flow: "native"` with another provider or the `web` platform is 400 `validation_failed`.
+    nonce. `flow: "native"` with another provider or the `web` or `android` platform is 400
+    `validation_failed`: the Android app signs in with Apple through the redirect flow.
     Without `APPLE_SIGN_IN_BUNDLE_ID` (the app's bundle id) it is 400 `external_provider_unavailable`.
   - `POST /api/auth/external/apple/native` (public, throttled as `externalSignInCallback` before the
     body is read) takes `{ state, identityToken, authorizationCode, handoffVerifier, platform }`, the

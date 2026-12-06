@@ -11,11 +11,21 @@ export type ExternalSignInProvider = (typeof EXTERNAL_SIGN_IN_PROVIDERS)[number]
 export const EXTERNAL_SIGN_IN_PURPOSES = ["link", "signIn", "acceptInvitation", "reauthenticate"] as const;
 export type ExternalSignInPurpose = (typeof EXTERNAL_SIGN_IN_PURPOSES)[number];
 
-export const EXTERNAL_SIGN_IN_PLATFORMS = ["web", "ios", "macos"] as const;
+export const EXTERNAL_SIGN_IN_PLATFORMS = ["web", "ios", "macos", "android"] as const;
 export type ExternalSignInPlatform = (typeof EXTERNAL_SIGN_IN_PLATFORMS)[number];
 /** The platforms that redeem a handoff instead of a browser cookie. */
-export const NATIVE_EXTERNAL_SIGN_IN_PLATFORMS = ["ios", "macos"] as const satisfies readonly ExternalSignInPlatform[];
+export const NATIVE_EXTERNAL_SIGN_IN_PLATFORMS = [
+  "ios",
+  "macos",
+  "android",
+] as const satisfies readonly ExternalSignInPlatform[];
 export type NativeExternalSignInPlatform = (typeof NATIVE_EXTERNAL_SIGN_IN_PLATFORMS)[number];
+/** The platforms with Apple's own Sign in with Apple sheet; Android signs in with Apple through the redirect. */
+export const APPLE_NATIVE_SIGN_IN_PLATFORMS = [
+  "ios",
+  "macos",
+] as const satisfies readonly NativeExternalSignInPlatform[];
+export type AppleNativeSignInPlatform = (typeof APPLE_NATIVE_SIGN_IN_PLATFORMS)[number];
 
 const RANDOM_BYTES = 32;
 
@@ -135,7 +145,7 @@ export async function consumeExternalSignInState(
  */
 export async function consumeNativeAppleSignInState(
   client: Queryable,
-  input: { state: string; platform: NativeExternalSignInPlatform; handoffChallenge: string },
+  input: { state: string; platform: AppleNativeSignInPlatform; handoffChallenge: string },
 ): Promise<ConsumedExternalSignInState | null> {
   const { rows, rowCount } = await client.query<ExternalSignInStateRow>(
     `UPDATE external_sign_in_states

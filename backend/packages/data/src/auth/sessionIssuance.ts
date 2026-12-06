@@ -12,6 +12,7 @@ const SECONDS_PER_DAY = 60 * 60 * 24;
 export const SESSION_IDLE_TTL_SECONDS_BY_PLATFORM: Record<SessionPlatform, number> = {
   ios: 90 * SECONDS_PER_DAY,
   macos: 90 * SECONDS_PER_DAY,
+  android: 90 * SECONDS_PER_DAY,
   web: 30 * SECONDS_PER_DAY,
 };
 

@@ -42,6 +42,7 @@ import {
   type ExternalSignInStateClient,
   type ExternalSignInStateOwner,
   type NativeExternalSignInPlatform,
+  type AppleNativeSignInPlatform,
   type ConsumedExternalSignInState,
 } from "./externalSignInStatesStore.js";
 import { logger } from "./logger.js";
@@ -57,11 +58,13 @@ export {
   EXTERNAL_SIGN_IN_PURPOSES,
   EXTERNAL_SIGN_IN_PLATFORMS,
   NATIVE_EXTERNAL_SIGN_IN_PLATFORMS,
+  APPLE_NATIVE_SIGN_IN_PLATFORMS,
   recordExternalSignInProviderName,
   type ExternalSignInProvider,
   type ExternalSignInPurpose,
   type ExternalSignInPlatform,
   type NativeExternalSignInPlatform,
+  type AppleNativeSignInPlatform,
   type ExternalSignInStateClient,
   type ExternalSignInStateOwner,
 } from "./externalSignInStatesStore.js";
@@ -594,7 +597,7 @@ async function keepInvitedAccountRefreshToken(
 
 /** The app's own Sign in with Apple sheet starts with the state's identity and owner, as an app's redirect does. */
 export type StartAppleNativeSignInInput = ExternalSignInStartOwner & {
-  platform: NativeExternalSignInPlatform;
+  platform: AppleNativeSignInPlatform;
   handoffChallenge: string;
 };
 
@@ -626,7 +629,7 @@ export interface CompleteAppleNativeSignInInput extends AppleNativeAnswer {
   state: string;
   /** The verifier whose S256 challenge the start stored. */
   handoffVerifier: string;
-  platform: NativeExternalSignInPlatform;
+  platform: AppleNativeSignInPlatform;
   /** The sheet's name from a first authorization, already normalized; names an account an invitation creates. */
   fullName: string | null;
   userAgent: string | null;
