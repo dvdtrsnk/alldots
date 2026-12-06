@@ -108,6 +108,14 @@ export const AUTH_ROUTES: RouteMatrixEntry[] = [
     tenancy: "account",
   },
   {
+    name: "set first password",
+    method: "POST",
+    path: "/api/auth/password-set",
+    surface: "api",
+    public: false,
+    tenancy: "account",
+  },
+  {
     name: "start external sign-in",
     method: "POST",
     path: "/api/auth/external/start",

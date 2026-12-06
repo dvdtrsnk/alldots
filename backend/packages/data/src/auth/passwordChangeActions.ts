@@ -14,8 +14,14 @@ import {
 } from "./passwordResetStore.js";
 import { getUserById, updateUserPasswordHash } from "./usersStore.js";
 
-/** `null` when the row is gone; `passwordHash` is `null` for an account without a password. */
-async function lockPasswordHash(client: PoolClient, userId: string): Promise<{ passwordHash: string | null } | null> {
+/**
+ * Locks the user row `FOR UPDATE` and reads its hash; `null` when the row is gone, `passwordHash` `null` for an account
+ * without a password.
+ */
+export async function lockPasswordHash(
+  client: PoolClient,
+  userId: string,
+): Promise<{ passwordHash: string | null } | null> {
   const { rows } = await client.query<{ password_hash: string | null }>(
     "SELECT password_hash FROM users WHERE id = $1 FOR UPDATE",
     [userId],

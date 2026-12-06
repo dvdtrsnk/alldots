@@ -18,6 +18,7 @@ import {
   requestPasswordReset,
   resetPassword,
   changePassword,
+  setPassword,
   startExternalSignIn,
   completeExternalSignIn,
   exchangeExternalSignInHandoff,
@@ -590,6 +591,16 @@ export function createAuthRequestListener(pool: Pool, options: AuthRequestListen
           // The same key `login` uses, so both count toward one (email, IP) streak.
           ip: clientIpFromRequest(req, { trustProxy: options.trustProxy ?? false }),
         });
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
+      // A first password for an account without one, confirmed by the session's re-authentication.
+      if (req.method === "POST" && url.pathname === "/api/auth/password-set") {
+        const identity = await authenticateRequest(pool, req);
+        const body = requireJsonObjectBody(await readJsonBody(req, { maxBytes: MAX_BODY_BYTES }));
+        const newPassword = requireStringField(body, "newPassword");
+        await setPassword(pool, { userId: identity.user.id, sessionId: identity.session.id, newPassword });
         sendJson(res, 200, { ok: true });
         return;
       }

@@ -250,8 +250,8 @@ tenant by earliest, first or `LIMIT 1`.
   invitation with an external identity. `login` verifies such an account against the same dummy
   hash an unknown email uses and answers like a wrong password; `changePassword`, and
   `deleteOwnAccount` given a password, refuse it with `reauthentication_failed`. It deletes itself
-  after a [re-authentication](#re-authentication). A password-reset mail to its address sets its
-  first password.
+  after a [re-authentication](#re-authentication). A password-reset mail to its address, or
+  `POST /api/auth/password-set` after a re-authentication, sets its first password.
 - A failed `login_attempts` row is auto-committed on the `Pool` so that the operation's rollback
   cannot erase it (see [edges-io-and-errors.md](edges-io-and-errors.md#records-that-must-survive-a-failure)).
   The per-(email, address) lockout reads these rows.
@@ -280,6 +280,20 @@ tenant by earliest, first or `LIMIT 1`.
   6. write the hash, revoke the other sessions, record the attempt.
 
   It must not raise its isolation level.
+
+- `setPassword` (`auth/passwordSetActions.ts`, `POST /api/auth/password-set`) gives an account
+  without a password its first one, hashed before the transaction. It runs in one READ COMMITTED
+  transaction in `changePassword`'s order:
+  1. mark every unconsumed token (`consumeAllPasswordResetTokensForUser`);
+  2. lock the user row `FOR UPDATE`;
+  3. `lockUserTenantBinding` (an inactive tenant is 401);
+  4. refuse a hash that is already set with 409 `password_already_set`;
+  5. require the calling session to be recently re-authenticated (`isRecentlyReauthenticated`, which
+     takes the tenant row and then the session row), else 403 `reauthentication_required`;
+  6. mark the unlocked tokens again and refuse with `password_already_set` if a reset still holds one;
+  7. write the hash. Other sessions stay signed in.
+
+  Of two concurrent calls the second waits on the user row and then finds the password set.
 
 ### External identities
 
@@ -371,8 +385,8 @@ tenant by earliest, first or `LIMIT 1`.
 - The mark confirms a write for 300 seconds (`REAUTHENTICATION_WINDOW_SECONDS`). Only
   `isRecentlyReauthenticated` (`auth/sessionsStore.ts`) decides it, in the transaction of the write
   that requires it, reading the session row under a lock. `POST /api/account/delete` without
-  `password` requires it of the calling session (else 403 `reauthentication_required`); with a
-  password the password check runs as before.
+  `password` and `POST /api/auth/password-set` require it of the calling session (else 403
+  `reauthentication_required`); a deletion with a password runs the password check as before.
 - Lock order: the user row, the tenant row, then the session row. The mark takes them through
   `lockUserTenantBinding` and its `UPDATE`; `isRecentlyReauthenticated` through
   `lockUserTenantBinding` and `FOR SHARE`. Account deletion locks the user row `FOR UPDATE` before

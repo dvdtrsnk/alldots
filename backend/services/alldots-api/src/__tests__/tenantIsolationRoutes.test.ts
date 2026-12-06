@@ -56,6 +56,7 @@ import {
   createPasswordResetToken,
   createRelationWithClient,
   createPendingApprovalRequest,
+  createSession,
   claimSempMessage,
   createSempChatThread,
   createUser,
@@ -82,6 +83,7 @@ import {
   insertValueLink,
   listPushSubscriptionsForUser,
   loadFullModuleRegistry,
+  markSessionReauthenticated,
   retryHeartbeatFireJobKey,
   listAgentRunsByHeartbeat,
   LocalFsBlobStorageWriter,
@@ -2457,6 +2459,50 @@ const ROUTE_CASES: Record<string, RouteCase> = {
       userId: a.member.userId,
       consumedAt: null,
     });
+  },
+  "set first password": async () => {
+    // A third tenant's account without a password, re-authenticated: its own write must reach nobody else.
+    const email = `${randomUUID()}@example.test`;
+    const tenantId = await createTestTenant(adminPool);
+    const user = await runAsSystem("test-fixture-create-user", () =>
+      createUser(adminPool, { email, passwordHash: null, tenantId }),
+    );
+    const { token, tokenHash } = generateOpaqueToken();
+    const session = await runAsSystem("test-fixture-create-session", () =>
+      createSession(adminPool, {
+        userId: user.id,
+        tokenHash,
+        platform: "ios",
+        expiresAt: new Date(Date.now() + 86_400_000),
+      }),
+    );
+    // The write the external sign-in callback makes for a re-authentication.
+    await runAsSystem("test-fixture-reauthenticate", () =>
+      withTransaction(adminPool, (client) =>
+        markSessionReauthenticated(client, { userId: user.id, sessionId: session.id }),
+      ),
+    );
+    const passwordHashOf = async (userId: string): Promise<string | null> => {
+      const found = await runAsSystem("isolation test user read", () => getUserById(pool, userId));
+      if (!found) throw new Error(`no user ${userId}`);
+      return found.passwordHash;
+    };
+    const hashesBefore = { a: await passwordHashOf(a.member.userId), b: await passwordHashOf(b.member.userId) };
+    const newPassword = `pw-${randomUUID()}`;
+    const setRequest = POST("/api/auth/password-set", { newPassword });
+
+    const answer = await send({ headers: { Authorization: `Bearer ${token}` } }, setRequest);
+    expect(answer.status, answer.text).toBe(200);
+    expect(answer.text).toBe(JSON.stringify({ ok: true }));
+    expectNoneOf(answer.text, a.ids, "set first password");
+    expect((await passwordHashOf(user.id)) === null).toBe(false);
+    // B has a password: refused, and nothing of A's or B's changes.
+    expect((await send(b.member, setRequest)).status).toBe(409);
+
+    await expectAAccountActive();
+    expect({ a: await passwordHashOf(a.member.userId), b: await passwordHashOf(b.member.userId) }).toEqual(
+      hashesBefore,
+    );
   },
   "register push subscription": async () => {
     const register = (deviceToken: string): Request =>
