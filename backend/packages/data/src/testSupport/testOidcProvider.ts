@@ -19,6 +19,8 @@ export interface TestIdTokenOverrides {
   sub?: string;
   /** `null` leaves the claim out. */
   email?: string | null;
+  /** The `name` claim; left out when absent. */
+  name?: string;
   iss?: string;
   aud?: string;
   nonce?: string;
@@ -91,6 +93,7 @@ export async function startTestOidcProvider(options: TestOidcProviderOptions): P
     const claims: Record<string, unknown> = {};
     const email = overrides.email === undefined ? "person@example.com" : overrides.email;
     if (email !== null) claims.email = email;
+    if (overrides.name !== undefined) claims.name = overrides.name;
     const resolvedNonce = overrides.nonce ?? nonce;
     if (resolvedNonce !== null) claims.nonce = resolvedNonce;
     const key: CryptoKey = overrides.foreignSignature ? foreign.privateKey : signing.privateKey;

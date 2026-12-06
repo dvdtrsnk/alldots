@@ -1351,7 +1351,9 @@ CREATE TABLE public.external_sign_in_states (
     expires_at timestamp with time zone DEFAULT (now() + '00:10:00'::interval) NOT NULL,
     used_at timestamp with time zone,
     handoff_challenge text,
-    CONSTRAINT external_sign_in_states_purpose_check CHECK ((purpose = ANY (ARRAY['link'::text, 'signIn'::text]))),
+    invite_id uuid,
+    display_name text,
+    CONSTRAINT external_sign_in_states_purpose_check CHECK ((purpose = ANY (ARRAY['link'::text, 'signIn'::text, 'acceptInvitation'::text]))),
     CONSTRAINT external_sign_in_states_provider_check CHECK ((provider = ANY (ARRAY['google'::text, 'microsoft'::text]))),
     CONSTRAINT external_sign_in_states_platform_check CHECK ((platform = ANY (ARRAY['web'::text, 'ios'::text, 'macos'::text]))),
     CONSTRAINT external_sign_in_states_binding_check CHECK ((((platform = 'web'::text) AND (browser_binding_hash IS NOT NULL) AND (handoff_challenge IS NULL)) OR ((platform <> 'web'::text) AND (browser_binding_hash IS NULL) AND (handoff_challenge IS NOT NULL))))
@@ -1369,6 +1371,8 @@ CREATE INDEX external_sign_in_states_expires_idx ON public.external_sign_in_stat
 CREATE INDEX external_sign_in_states_user_id_idx ON public.external_sign_in_states USING btree (user_id) WHERE (user_id IS NOT NULL);
 
 CREATE INDEX external_sign_in_states_session_id_idx ON public.external_sign_in_states USING btree (session_id) WHERE (session_id IS NOT NULL);
+
+CREATE INDEX external_sign_in_states_invite_id_idx ON public.external_sign_in_states USING btree (invite_id) WHERE (invite_id IS NOT NULL);
 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.external_sign_in_states TO alldots_data;
 
@@ -3303,7 +3307,7 @@ CREATE TABLE public.users (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     email text NOT NULL,
-    password_hash text NOT NULL,
+    password_hash text,
     locale text DEFAULT 'cs'::text NOT NULL,
     tenant_id uuid NOT NULL,
     role text DEFAULT 'member'::text NOT NULL,
@@ -3616,6 +3620,9 @@ ALTER TABLE ONLY public.external_sign_in_handoffs
 
 ALTER TABLE ONLY public.external_sign_in_handoffs
     ADD CONSTRAINT external_sign_in_handoffs_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id);
+
+ALTER TABLE ONLY public.external_sign_in_states
+    ADD CONSTRAINT external_sign_in_states_invite_id_fkey FOREIGN KEY (invite_id) REFERENCES public.invites(id);
 
 ALTER TABLE ONLY public.external_sign_in_states
     ADD CONSTRAINT external_sign_in_states_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id);

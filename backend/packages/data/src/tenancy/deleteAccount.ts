@@ -71,9 +71,14 @@ export async function beginTenantDeletion(client: PoolClient, tenantId: string):
 async function lockUserAndGuardLastAdmin(
   client: PoolClient,
   userId: string,
-): Promise<{ tenantId: string; passwordHash: string }> {
+): Promise<{ tenantId: string; passwordHash: string | null }> {
   await lockAdminMembership(client);
-  const { rows } = await client.query<{ tenant_id: string; role: string; status: string; password_hash: string }>(
+  const { rows } = await client.query<{
+    tenant_id: string;
+    role: string;
+    status: string;
+    password_hash: string | null;
+  }>(
     `SELECT t.id AS tenant_id, u.role, t.status, u.password_hash
        FROM users u
        JOIN tenants t ON t.id = u.tenant_id
@@ -103,6 +108,9 @@ export interface DeleteOwnAccountInput {
 export async function deleteOwnAccount(pool: Pool, input: DeleteOwnAccountInput): Promise<void> {
   const user = await getUserById(pool, input.userId);
   if (!user) throw new NotFoundError("Account not found", { userId: input.userId });
+  // No password to re-enter: not a guess at one, so no attempt is recorded.
+  const currentHash = user.passwordHash;
+  if (currentHash === null) throw new ReauthenticationFailedError();
   const email = normalizeEmail(user.email);
 
   const streak = await getFailureStreak(pool, email, input.ip);
@@ -112,7 +120,7 @@ export async function deleteOwnAccount(pool: Pool, input: DeleteOwnAccountInput)
     locked = Date.now() < lockedUntil;
   }
   // A locked pair skips verification, exactly as `login` does.
-  const passwordOk = !locked && (await verifyPassword(user.passwordHash, input.password));
+  const passwordOk = !locked && (await verifyPassword(currentHash, input.password));
   if (locked || !passwordOk) {
     await recordLoginAttempt(pool, { email, ip: input.ip, succeeded: false });
     throw new ReauthenticationFailedError();
@@ -122,7 +130,7 @@ export async function deleteOwnAccount(pool: Pool, input: DeleteOwnAccountInput)
     withTransaction(pool, async (client) => {
       const locked = await lockUserAndGuardLastAdmin(client, input.userId);
       // A password change committed since verification replaced the hash, so the verified credential is stale.
-      if (locked.passwordHash !== user.passwordHash) throw new ReauthenticationFailedError();
+      if (locked.passwordHash !== currentHash) throw new ReauthenticationFailedError();
       await beginTenantDeletion(client, locked.tenantId);
     }),
   );

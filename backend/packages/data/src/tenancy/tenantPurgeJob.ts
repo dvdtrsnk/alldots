@@ -270,6 +270,11 @@ async function finalise(ctx: PurgeContext): Promise<void> {
         user.id,
       ]);
       const { rowCount: loginAttempts } = await client.query("DELETE FROM login_attempts WHERE email = $1", [email]);
+      // Before the invitations: a state of an invitation being accepted references it.
+      const { rowCount: invitationSignInStates } = await client.query(
+        "DELETE FROM external_sign_in_states WHERE invite_id IN (SELECT id FROM invites WHERE email = $1)",
+        [email],
+      );
       const { rowCount: invites } = await client.query("DELETE FROM invites WHERE email = $1", [email]);
       logger.info(
         {
@@ -280,6 +285,7 @@ async function finalise(ctx: PurgeContext): Promise<void> {
             externalIdentities: externalIdentities ?? 0,
             externalSignInStates: externalSignInStates ?? 0,
             externalSignInHandoffs: externalSignInHandoffs ?? 0,
+            invitationSignInStates: invitationSignInStates ?? 0,
             sessions: sessions ?? 0,
             resetTokens: resetTokens ?? 0,
             loginAttempts: loginAttempts ?? 0,

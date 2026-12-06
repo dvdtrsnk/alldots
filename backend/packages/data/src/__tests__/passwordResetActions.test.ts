@@ -24,6 +24,12 @@ import { suspendAccount } from "../tenancy/accountsAdminStore.js";
 import { PasswordResetTokenError, ValidationError } from "../errors.js";
 import { logger } from "../auth/logger.js";
 
+/** The stored hash of an account that has a password. */
+function hashOf(user: { passwordHash: string | null } | null): string {
+  if (!user?.passwordHash) throw new Error("expected an account with a password");
+  return user.passwordHash;
+}
+
 let pool: Pool;
 
 const OLD_PASSWORD = "s3cret-password";
@@ -263,8 +269,8 @@ describe("password reset actions (issue #142)", () => {
 
       const updated = await getUserByEmail(pool, user.email);
       expect(updated).not.toBeNull();
-      expect(await verifyPassword(updated!.passwordHash, "a-brand-new-password")).toBe(true);
-      expect(await verifyPassword(updated!.passwordHash, OLD_PASSWORD)).toBe(false);
+      expect(await verifyPassword(hashOf(updated), "a-brand-new-password")).toBe(true);
+      expect(await verifyPassword(hashOf(updated), OLD_PASSWORD)).toBe(false);
     });
 
     it("rejects a second consumption of the same token with a 'consumed' reason", async () => {
@@ -280,7 +286,7 @@ describe("password reset actions (issue #142)", () => {
       expect((err as PasswordResetTokenError).reason).toBe("consumed");
 
       const updated = await getUserByEmail(pool, user.email);
-      expect(await verifyPassword(updated!.passwordHash, "first-new-password")).toBe(true);
+      expect(await verifyPassword(hashOf(updated), "first-new-password")).toBe(true);
     });
 
     it("rejects a newPassword shorter than 8 characters without consuming the token", async () => {
@@ -300,7 +306,7 @@ describe("password reset actions (issue #142)", () => {
 
       await resetPasswordInTransaction(pool, { token, newPassword: "12345678" });
       const updated = await getUserByEmail(pool, user.email);
-      expect(await verifyPassword(updated!.passwordHash, "12345678")).toBe(true);
+      expect(await verifyPassword(hashOf(updated), "12345678")).toBe(true);
     });
 
     it("rejects a token that was never issued with an 'invalid' reason", async () => {
@@ -326,7 +332,7 @@ describe("password reset actions (issue #142)", () => {
       expect((err as PasswordResetTokenError).reason).toBe("expired");
 
       const updated = await getUserByEmail(pool, user.email);
-      expect(await verifyPassword(updated!.passwordHash, OLD_PASSWORD)).toBe(true);
+      expect(await verifyPassword(hashOf(updated), OLD_PASSWORD)).toBe(true);
     });
 
     it("revokes every pre-existing session for the user on a successful reset", async () => {
@@ -551,7 +557,7 @@ describe("password reset actions (issue #142)", () => {
       expect(row!.revokedAt).toBeNull();
 
       const unchanged = await getUserByEmail(pool, user.email);
-      expect(await verifyPassword(unchanged!.passwordHash, OLD_PASSWORD)).toBe(true);
+      expect(await verifyPassword(hashOf(unchanged), OLD_PASSWORD)).toBe(true);
     });
   });
 

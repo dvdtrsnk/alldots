@@ -8,7 +8,7 @@ import { hashToken } from "./token.js";
 export const EXTERNAL_SIGN_IN_PROVIDERS = ["google", "microsoft"] as const;
 export type ExternalSignInProvider = (typeof EXTERNAL_SIGN_IN_PROVIDERS)[number];
 
-export const EXTERNAL_SIGN_IN_PURPOSES = ["link", "signIn"] as const;
+export const EXTERNAL_SIGN_IN_PURPOSES = ["link", "signIn", "acceptInvitation"] as const;
 export type ExternalSignInPurpose = (typeof EXTERNAL_SIGN_IN_PURPOSES)[number];
 
 export const EXTERNAL_SIGN_IN_PLATFORMS = ["web", "ios", "macos"] as const;
@@ -23,8 +23,14 @@ function randomValue(): string {
   return randomBytes(RANDOM_BYTES).toString("base64url");
 }
 
-/** A `link` belongs to the signed-in user and session that started it; a `signIn` to nobody yet. */
-export type ExternalSignInStateOwner = { purpose: "link"; userId: string; sessionId: string } | { purpose: "signIn" };
+/**
+ * A `link` belongs to the signed-in user and session that started it; a `signIn` to nobody yet; an `acceptInvitation`
+ * to the invitation it accepts, with the display name the invitee chose (already normalized).
+ */
+export type ExternalSignInStateOwner =
+  | { purpose: "link"; userId: string; sessionId: string }
+  | { purpose: "signIn" }
+  | { purpose: "acceptInvitation"; inviteId: string; displayName: string | null };
 
 /**
  * A browser is bound through a cookie; an app through the S256 challenge of a verifier only it holds, which it presents
@@ -63,8 +69,8 @@ export async function createExternalSignInState(
   await client.query(
     `INSERT INTO external_sign_in_states
        (purpose, provider, platform, state_hash, nonce, code_verifier, browser_binding_hash, handoff_challenge,
-        user_id, session_id)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+        user_id, session_id, invite_id, display_name)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
     [
       input.purpose,
       input.provider,
@@ -76,6 +82,8 @@ export async function createExternalSignInState(
       input.platform === "web" ? null : input.handoffChallenge,
       input.purpose === "link" ? input.userId : null,
       input.purpose === "link" ? input.sessionId : null,
+      input.purpose === "acceptInvitation" ? input.inviteId : null,
+      input.purpose === "acceptInvitation" ? input.displayName : null,
     ],
   );
   return {
@@ -112,6 +120,8 @@ export async function consumeExternalSignInState(
     handoff_challenge: string | null;
     user_id: string | null;
     session_id: string | null;
+    invite_id: string | null;
+    display_name: string | null;
   }>(
     `UPDATE external_sign_in_states
         SET used_at = now()
@@ -119,7 +129,8 @@ export async function consumeExternalSignInState(
         AND (platform <> 'web' OR browser_binding_hash = $2)
         AND used_at IS NULL
         AND expires_at > now()
-      RETURNING purpose, provider, platform, nonce, code_verifier, handoff_challenge, user_id, session_id`,
+      RETURNING purpose, provider, platform, nonce, code_verifier, handoff_challenge, user_id, session_id, invite_id,
+                display_name`,
     [hashToken(input.state), input.browserBinding === null ? null : hashToken(input.browserBinding)],
   );
   // Zero rows is the refusal; the unique state hash allows no more than one.
@@ -133,6 +144,12 @@ export async function consumeExternalSignInState(
   };
   const purpose = assertKnownValue(EXTERNAL_SIGN_IN_PURPOSES, row.purpose, "external_sign_in_states.purpose");
   if (purpose === "signIn") return { purpose, ...common };
+  if (purpose === "acceptInvitation") {
+    if (row.invite_id === null) {
+      throw new Error("An external_sign_in_states row of purpose acceptInvitation holds no invitation");
+    }
+    return { purpose, inviteId: row.invite_id, displayName: row.display_name, ...common };
+  }
   const { user_id: userId, session_id: sessionId } = row;
   if (userId === null || sessionId === null) {
     throw new Error("An external_sign_in_states row of purpose link holds no user or session");

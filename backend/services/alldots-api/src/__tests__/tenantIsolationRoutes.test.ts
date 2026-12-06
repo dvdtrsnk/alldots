@@ -2412,7 +2412,7 @@ const ROUTE_CASES: Record<string, RouteCase> = {
     const caller = await signUp(await createTestTenant(adminPool), "member");
     const second = await signIn(caller.email, caller.password, "ios");
     // Global identity tables, read in the system scope the route uses.
-    const passwordHashOf = async (userId: string): Promise<string> => {
+    const passwordHashOf = async (userId: string): Promise<string | null> => {
       const user = await runAsSystem("isolation test user read", () => getUserById(pool, userId));
       if (!user) throw new Error(`no user ${userId}`);
       return user.passwordHash;

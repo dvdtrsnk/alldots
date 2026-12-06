@@ -24,7 +24,8 @@ export interface UserRow {
   email: string;
   /** `null` until one is set. */
   displayName: string | null;
-  passwordHash: string;
+  /** `null` for an account created with an external identity until a password is set. */
+  passwordHash: string | null;
   locale: string;
   createdAt: string;
 }

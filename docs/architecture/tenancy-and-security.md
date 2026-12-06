@@ -246,6 +246,11 @@ tenant by earliest, first or `LIMIT 1`.
 
   A login without a `deviceId` revokes nothing. The mechanism relies on READ COMMITTED.
 
+- An account may have no password (`users.password_hash` is `NULL`): one created by accepting an
+  invitation with an external identity. `login` verifies such an account against the same dummy
+  hash an unknown email uses and answers like a wrong password; `changePassword` and
+  `deleteOwnAccount` refuse it with `reauthentication_failed`. A password-reset mail to its address
+  sets its first password.
 - A failed `login_attempts` row is auto-committed on the `Pool` so that the operation's rollback
   cannot erase it (see [edges-io-and-errors.md](edges-io-and-errors.md#records-that-must-survive-a-failure)).
   The per-(email, address) lockout reads these rows.
@@ -285,14 +290,19 @@ tenant by earliest, first or `LIMIT 1`.
   Microsoft is discovered at its `common` endpoint, so `openid-client` expects each token's issuer to
   be `https://login.microsoftonline.com/<tid>/v2.0` for the token's own `tid`; nothing else
   re-implements that check.
-- An external sign-in never creates an account and never matches one by email: only an identity
-  somebody linked signs in, into its own user. An unknown identity and an inactive tenant get the same
+- An external sign-in never matches an account by email: only an identity somebody linked signs in,
+  into its own user. An external identity creates an account only by accepting an invitation
+  (`purpose: "acceptInvitation"`), and that account's email is the invitation's address, which the
+  invitation mail proved, never the provider's `email` claim. An unknown identity and an inactive tenant get the same
   `external_sign_in_refused`. The session is created by `issueSession` (`auth/sessionIssuance.ts`),
   the same locked issuance `login` uses (see [Sessions and login](#sessions-and-login)); the
   identity's `last_used_at` is written in that transaction by an `UPDATE` matching its row, so an
   identity unlinked before that write rolls the session back.
 - `POST /api/auth/external/start` needs, for a `link`, a session of the body's `platform` (a web
-  cookie session, or an iOS or macOS Bearer session) and none for a `signIn`, and writes one
+  cookie session, or an iOS or macOS Bearer session) and none for a `signIn` or an
+  `acceptInvitation`. An `acceptInvitation` is also counted under `invitationAccept` (one limiter
+  shared with `POST /api/invitations/accept`), refuses an unusable invitation with the same 404 and
+  stores the invitation id and the normalized display name in the state. The start writes one
   `external_sign_in_states` row (global): the SHA-256 hash of `state`, the `nonce` and the PKCE
   verifier, valid for 10 minutes, and the client's binding. The verifier is stored unsealed: the
   master key only wraps tenant data keys, and the verifier is single use and useless without the code
@@ -309,7 +319,14 @@ tenant by earliest, first or `LIMIT 1`.
   without the app's verifier. It redeems the code outside any transaction, then runs the purpose's
   write in its own transaction. A link re-reads the binding with `lockUserTenantBinding` and requires
   the state's session to be unrevoked and unexpired (`FOR SHARE`); a web sign-in also sets the session
-  cookie.
+  cookie. An invitation acceptance runs `acceptInvitation`'s own steps (`tenancy/acceptInvitation.ts`,
+  shared rather than copied): the invitation locked usable `FOR UPDATE` (a refused one is
+  `external_sign_in_failed`), the tenant and the `member` account with no password and the state's
+  display name (else the token's `name` claim), the identity, the invitation marked accepted, all in
+  one transaction; an identity already linked anywhere is refused by its unique index
+  (`external_identity_in_use`) and nothing is kept. After the commit the tenant is provisioned and the
+  system project guidance seeded, then the session is issued as for a sign-in: the cookie and
+  `result=invitationAccepted` on the web, a handoff for an app.
   - A `web` state's callback always clears the cookie and answers `303` to
     `/?page=external-sign-in&result=<result>`.
   - An app's callback sets no cookie and answers `302` to `alldots://sign-in` with `result=linked`,

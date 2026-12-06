@@ -18,7 +18,7 @@ import {
   createPasswordResetToken,
   getPasswordResetTokenByHash,
 } from "../auth/passwordResetStore.js";
-import { isSessionActive } from "../auth/sessionsStore.js";
+import { createSession, isSessionActive } from "../auth/sessionsStore.js";
 import { generateOpaqueToken } from "../auth/token.js";
 import { createUser, getUserById, updateUserPasswordHash } from "../auth/usersStore.js";
 import { withTransaction } from "../db/pool.js";
@@ -114,7 +114,7 @@ function change(account: Account, sessionId: string, overrides: Partial<ChangePa
   );
 }
 
-async function passwordHashOf(userId: string): Promise<string> {
+async function passwordHashOf(userId: string): Promise<string | null> {
   const user = await getUserById(adminPool, userId);
   if (!user) throw new Error(`no user ${userId}`);
   return user.passwordHash;
@@ -272,6 +272,54 @@ describe("password change (issue #1701)", () => {
     hooks.afterVerify = null;
     hooks.afterConsume = null;
     hooks.afterCreate = null;
+  });
+
+  describe("an account without a password", () => {
+    async function passwordlessAccount(): Promise<Account & { sessionId: string }> {
+      const tenantId = await createTestTenant(adminPool);
+      const email = `${randomUUID()}@example.test`;
+      const user = await createUser(adminPool, { email, passwordHash: null, tenantId });
+      const session = await createSession(adminPool, {
+        userId: user.id,
+        tokenHash: generateOpaqueToken().tokenHash,
+        platform: "web",
+        expiresAt: new Date(Date.now() + 86_400_000),
+      });
+      return { userId: user.id, email, sessionId: session.id };
+    }
+
+    it("answers the password login like a wrong password and records the failed attempt", async () => {
+      const account = await passwordlessAccount();
+
+      await expect(signIn(account, "any-password-at-all")).rejects.toBeInstanceOf(UnauthorizedError);
+
+      expect(await failedAttemptsOf(account.email)).toEqual([IP]);
+    });
+
+    it("refuses changePassword with reauthentication_failed, records the failed attempt and sets no password", async () => {
+      const account = await passwordlessAccount();
+
+      const attempt = change(account, account.sessionId, { currentPassword: "any-password-at-all" });
+
+      await expect(attempt).rejects.toBeInstanceOf(ReauthenticationFailedError);
+      await expect(attempt).rejects.toMatchObject({ status: 403, code: "reauthentication_failed" });
+      expect(await failedAttemptsOf(account.email)).toEqual([IP]);
+      expect(await passwordHashOf(account.userId)).toBeNull();
+    });
+
+    it("gets its first password from a reset mail, and then signs in with it", async () => {
+      const account = await passwordlessAccount();
+      const mailer = fakeMailer();
+      await runAsSystem("passwordChangeActions.test", () =>
+        requestPasswordReset(adminPool, mailer, { email: account.email, appBaseUrl: APP_BASE_URL }),
+      );
+      const resetUrl = mailer.sent[0]?.resetUrl ?? "";
+      const token = new URLSearchParams(new URL(resetUrl).hash.slice(1)).get("token") ?? "";
+
+      await consumeResetLink(token, "a-first-password");
+
+      await expect(signIn(account, "a-first-password")).resolves.toMatchObject({ sessionId: expect.any(String) });
+    });
   });
 
   describe("changePassword", () => {

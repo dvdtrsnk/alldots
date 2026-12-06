@@ -65,6 +65,8 @@ let mailStorage: LocalFsBlobStorageWriter;
 const countSchema = z.object({ n: z.coerce.number() });
 
 interface SeededTenant {
+  /** The user's own invitation, which an external sign-in state references. */
+  inviteId: string;
   tenantId: string;
   userId: string;
   email: string;
@@ -98,12 +100,12 @@ async function seedTenant(tenantId: string): Promise<SeededTenant> {
     passwordHash: "unused",
     tenantId: await createTestTenant(adminPool),
   });
-  await adminPool.query("INSERT INTO invites (email, token_hash, invited_by, expires_at) VALUES ($1, $2, $3, $4)", [
-    email,
-    `hash-${randomUUID()}`,
-    placeholder.id,
-    new Date(Date.now() + 86_400_000),
-  ]);
+  const { rows: invites } = await adminPool.query<{ id: string }>(
+    "INSERT INTO invites (email, token_hash, invited_by, expires_at) VALUES ($1, $2, $3, $4) RETURNING id",
+    [email, `hash-${randomUUID()}`, placeholder.id, new Date(Date.now() + 86_400_000)],
+  );
+  const inviteId = invites[0]?.id;
+  if (!inviteId) throw new Error("expected the seeded invitation");
   const user = await createUser(adminPool, { email, passwordHash: `hash-${randomUUID()}`, tenantId });
   const session = await createSession(adminPool, {
     userId: user.id,
@@ -132,6 +134,14 @@ async function seedTenant(tenantId: string): Promise<SeededTenant> {
       platform: "web",
       userId: user.id,
       sessionId: session.id,
+    });
+    // An acceptance of the user's own invitation in flight: it holds no user, only the invitation.
+    await createExternalSignInState(client, {
+      purpose: "acceptInvitation",
+      inviteId,
+      displayName: null,
+      provider: "google",
+      platform: "web",
     });
     const subject = randomUUID();
     await insertExternalIdentity(client, {
@@ -289,6 +299,7 @@ async function seedTenant(tenantId: string): Promise<SeededTenant> {
   return {
     tenantId,
     userId: user.id,
+    inviteId,
     email,
     databaseIds,
     filePaths,
@@ -613,6 +624,7 @@ describe("tenant purge (issue #1055)", () => {
       ["user_external_identities", "user_id", b.userId],
       ["external_sign_in_states", "user_id", b.userId],
       ["external_sign_in_handoffs", "user_id", b.userId],
+      ["external_sign_in_states", "invite_id", b.inviteId],
       ["login_attempts", "email", b.email],
       ["invites", "email", b.email],
       ["tenant_ai_budgets", "tenant_id", tenantB],

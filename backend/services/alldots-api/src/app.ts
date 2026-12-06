@@ -221,15 +221,22 @@ export async function createDispatcher(
   const mcpAgentPageListener = createMcpAgentPageRequestListener(pool, routeDependencies.aiGateway);
   const approvalRequestsListener = createApprovalRequestsRequestListener(pool);
   const agentRunListener = createAgentRunRequestListener(pool, options.moduleRegistry);
+  // Shared, so an invitation accepted with an external identity and one accepted with a password count against one
+  // `invitationAccept` budget per address.
+  const authAndInvitationThrottle = createClientIpThrottle();
   const authListener = createAuthRequestListener(pool, {
     passwordResetMailer: options.passwordResetMailer,
     appBaseUrl: options.appBaseUrl,
     trustProxy: options.trustProxy,
     externalIdentityProviders: options.externalIdentityProviders,
+    clientIpThrottle: authAndInvitationThrottle,
   });
   const notificationsListener = createNotificationsRequestListener(pool);
   const setupListener = createSetupRequestListener(pool, { setupToken: options.setupToken });
-  const invitationListener = createInvitationRequestListener(pool, { trustProxy: options.trustProxy ?? false });
+  const invitationListener = createInvitationRequestListener(pool, {
+    trustProxy: options.trustProxy ?? false,
+    clientIpThrottle: authAndInvitationThrottle,
+  });
   const healthzListener = createHealthzRequestListener(pool);
   const serverInfoListener = createServerInfoRequestListener();
   const schemaListener = createSchemaRequestListener(pool, options.moduleRegistry);

@@ -190,6 +190,20 @@ describe("account deletion (issue #1049)", () => {
   });
 
   describe("deleteOwnAccount", () => {
+    it("refuses an account without a password with reauthentication_failed and deletes nothing", async () => {
+      const tenantId = await createTestTenant(adminPool);
+      const email = `${randomUUID()}@example.test`;
+      const user = await createUser(adminPool, { email, passwordHash: null, tenantId });
+
+      const attempt = deleteOwn({ userId: user.id, email, tenantId }, "anything-at-all");
+
+      await expect(attempt).rejects.toBeInstanceOf(ReauthenticationFailedError);
+      await expect(attempt).rejects.toMatchObject({ status: 403, code: "reauthentication_failed" });
+      expect(await tenantStatusOf(tenantId)).toBe("active");
+      // Not a guess at a password: nothing counts towards a lockout.
+      expect(await failedAttempts(email)).toEqual([]);
+    });
+
     it("moves B to deleting, revokes sessions and push, shreds B's key and notifies; A is untouched", async () => {
       const a = await makeAccount("admin");
       const b = await makeAccount("admin");

@@ -4,13 +4,16 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import type { Pool } from "pg";
 import { z } from "zod";
 import { runAsSystem } from "@alldots/shared";
-import { getTestPool, resetDatabase, tenantForNextTestUser } from "@alldots/data/testSupport";
+import { createRuntimeRolePool, getTestPool, resetDatabase, tenantForNextTestUser } from "@alldots/data/testSupport";
 import { startTestOidcProvider, type TestOidcProvider } from "@alldots/data/testSupport/testOidcProvider";
 import {
+  acceptInvitation,
   createExternalIdentityProviderRegistry,
+  createInvite,
   createUser,
   deviceFromUserAgent,
   hashPassword,
+  revokeInvite,
   revokeUserSession,
   suspendAccount,
   withTransaction,
@@ -25,6 +28,7 @@ import {
   type AuthRequestListenerOptions,
 } from "../authHandler.js";
 import { createClientIpThrottle } from "../clientIpThrottle.js";
+import { createInvitationRequestListener } from "../invitationHandler.js";
 import { logger } from "../logger.js";
 
 const PASSWORD = "s3cret-password";
@@ -1129,15 +1133,412 @@ describe("external sign-in: iOS and macOS apps through the handoff", () => {
   });
 });
 
-/** Waits until some connection waits on a lock `holderPid` holds; fails after five seconds. */
-async function waitUntilBlockedBy(holderPid: number): Promise<void> {
+const INVITEE = "invitee@example.com";
+
+describe("external sign-in: accepting an invitation with an external identity", () => {
+  let server: Listening;
+  const api = createApi(() => server.base);
+  let admin: UserRow;
+  // Provisioning refuses a pool that bypasses row-level security, so the listener runs as the API's own role.
+  let dataPool: Pool;
+
+  beforeAll(async () => {
+    dataPool = await createRuntimeRolePool(pool, "alldots_data");
+  });
+
+  afterAll(async () => {
+    await dataPool.end();
+  });
+
+  beforeEach(async () => {
+    await resetDatabase(pool);
+    server = await listen(listenerWith(dataPool));
+    admin = await makeUser("admin@example.com", "admin");
+  });
+
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    await server.close();
+  });
+
+  async function invite(email = INVITEE): Promise<{ id: string; token: string }> {
+    const created = await runAsSystem("test", () =>
+      withTransaction(pool, (client) =>
+        createInvite(client, { email, invitedBy: admin.id, appBaseUrl: APP_BASE_URL, mailer: null }),
+      ),
+    );
+    const token = new URLSearchParams(new URL(created.inviteUrl).hash.slice(1)).get("token");
+    if (!token) throw new Error("expected an invitation token");
+    return { id: created.invite.id, token };
+  }
+
+  const acceptBody = (token: string, extra: Record<string, unknown> = {}) => ({
+    provider: "google",
+    purpose: "acceptInvitation",
+    platform: "web",
+    invitationToken: token,
+    ...extra,
+  });
+
+  /** Starts an acceptance on the web, lets the provider answer, and returns the redirect and its binding. */
+  async function startWebAcceptance(
+    token: string,
+    idToken: Parameters<TestOidcProvider["setNextIdToken"]>[0],
+    extra: Record<string, unknown> = {},
+  ): Promise<{ search: string; binding: string }> {
+    const res = await api.start({}, acceptBody(token, extra));
+    expect(res.status).toBe(200);
+    op.setNextIdToken(idToken);
+    const redirected = await op.authorize(startBody.parse(await res.json()).authorizeUrl);
+    return { search: redirected.search, binding: cookieValue(res, EXTERNAL_SIGN_IN_COOKIE_NAME) };
+  }
+
+  interface Counts {
+    tenants: number;
+    users: number;
+    identities: number;
+    acceptedInvites: number;
+  }
+
+  async function counts(): Promise<Counts> {
+    const { rows } = await pool.query<Counts>(
+      `SELECT (SELECT count(*)::int FROM tenants) AS tenants,
+              (SELECT count(*)::int FROM users) AS users,
+              (SELECT count(*)::int FROM user_external_identities) AS identities,
+              (SELECT count(*)::int FROM invites WHERE accepted_at IS NOT NULL) AS "acceptedInvites"`,
+    );
+    const row = rows[0];
+    if (!row) throw new Error("expected one row of counts");
+    return row;
+  }
+
+  async function invitee(): Promise<{
+    id: string;
+    password_hash: string | null;
+    display_name: string | null;
+    status: string;
+  } | null> {
+    const { rows } = await pool.query<{
+      id: string;
+      password_hash: string | null;
+      display_name: string | null;
+      status: string;
+    }>(
+      `SELECT u.id, u.password_hash, u.display_name, t.status
+         FROM users u JOIN tenants t ON t.id = u.tenant_id
+        WHERE u.email = $1`,
+      [INVITEE],
+    );
+    return rows[0] ?? null;
+  }
+
+  it("creates an active account with the invitation's address and no password, links the identity and signs in", async () => {
+    const { id: inviteId, token } = await invite();
+    const { search, binding } = await startWebAcceptance(
+      token,
+      { sub: "google-invitee", email: "someone-else@provider.example" },
+      { displayName: "  Nova  " },
+    );
+
+    const answer = await api.callback(search, binding);
+
+    expect(answer.status).toBe(303);
+    expect(answer.location?.href).toBe(`${APP_BASE_URL}/?page=external-sign-in&result=invitationAccepted`);
+    expect(answer.cookies[0]).toBe(CLEARED_BINDING);
+    expect(answer.cookies[1]).toMatch(new RegExp(`^${SESSION_COOKIE_NAME}=[^;]+; Path=/; HttpOnly; Secure`));
+    const account = await invitee();
+    expect(account).toEqual({ id: expect.any(String), password_hash: null, display_name: "Nova", status: "active" });
+    expect(await identities()).toEqual([
+      {
+        user_id: account?.id,
+        provider: "google",
+        issuer: op.issuer.href,
+        subject: "google-invitee",
+        email_at_provider: "someone-else@provider.example",
+      },
+    ]);
+    const { rows: invites } = await pool.query<{ accepted: boolean }>(
+      "SELECT accepted_at IS NOT NULL AS accepted FROM invites WHERE id = $1",
+      [inviteId],
+    );
+    expect(invites).toEqual([{ accepted: true }]);
+    const current = await fetch(`${server.base}/api/auth/session`, {
+      headers: { Cookie: answer.cookies[1]?.split(";")[0] ?? "" },
+    });
+    expect(current.status).toBe(200);
+    expect(
+      z.object({ user: z.object({ id: z.string(), email: z.string() }) }).parse(await current.json()).user,
+    ).toEqual({ id: account?.id, email: INVITEE });
+    // The account has no password, so the password login refuses it.
+    const passwordLogin = await fetch(`${server.base}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: INVITEE, password: PASSWORD, platform: "web" }),
+    });
+    expect(passwordLogin.status).toBe(401);
+  });
+
+  it.each([
+    ["the token's name claim when the invitee chose none", { name: "Token Name" }, "Token Name"],
+    ["no name when the token's name claim is not a usable display name", { name: "x".repeat(81) }, null],
+    ["no name when the token carries none", {}, null],
+  ])("names the account with %s", async (_name, claims, expected) => {
+    const { token } = await invite();
+    const { search, binding } = await startWebAcceptance(token, { sub: "google-invitee", ...claims });
+
+    expect((await api.callback(search, binding)).result).toBe("invitationAccepted");
+
+    expect((await invitee())?.display_name).toBe(expected);
+  });
+
+  it("accepts on iOS through a handoff that exchanges for a Bearer session", async () => {
+    const { token } = await invite();
+    const verifier = randomBytes(32).toString("base64url");
+    const res = await api.start(
+      {},
+      acceptBody(token, {
+        platform: "ios",
+        handoffChallenge: createHash("sha256").update(verifier).digest("base64url"),
+      }),
+    );
+    expect(res.status).toBe(200);
+    expect(res.headers.get("set-cookie")).toBeNull();
+    op.setNextIdToken({ sub: "google-invitee" });
+    const redirected = await op.authorize(startBody.parse(await res.json()).authorizeUrl);
+
+    const callback = await fetch(`${server.base}${CALLBACK_PATH}${redirected.search}`, { redirect: "manual" });
+
+    expect(callback.status).toBe(302);
+    expect(callback.headers.getSetCookie()).toEqual([]);
+    const handoff = new URL(callback.headers.get("location") ?? "alldots://sign-in").searchParams.get("handoff");
+    expect(handoff).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    const exchanged = await fetch(`${server.base}/api/auth/external/handoff`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ handoff, handoffVerifier: verifier, platform: "ios", deviceKind: "iphone" }),
+    });
+    expect(exchanged.status).toBe(200);
+    const { token: bearer, user } = z
+      .object({ token: z.string(), user: z.object({ email: z.string() }) })
+      .parse(await exchanged.json());
+    expect(user.email).toBe(INVITEE);
+    const current = await fetch(`${server.base}/api/auth/session`, { headers: { Authorization: `Bearer ${bearer}` } });
+    expect(z.object({ session: z.object({ platform: z.string() }) }).parse(await current.json()).session).toEqual({
+      platform: "ios",
+    });
+    expect((await invitee())?.password_hash).toBeNull();
+  });
+
+  it("refuses an unusable invitation token at the start with the 404 of the password acceptance, writing no state", async () => {
+    const invitations = await listen(createInvitationRequestListener(pool, { trustProxy: false }));
+    try {
+      const unknown = randomBytes(32).toString("base64url");
+      const passwordAnswer = await fetch(`${invitations.base}/api/invitations/accept`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: unknown, password: PASSWORD }),
+      });
+
+      const res = await api.start({}, acceptBody(unknown));
+
+      expect(res.status).toBe(404);
+      expect(passwordAnswer.status).toBe(404);
+      expect(await res.json()).toEqual(await passwordAnswer.json());
+      expect(await stateCount()).toBe(0);
+    } finally {
+      await invitations.close();
+    }
+  });
+
+  it.each([
+    ["without an invitationToken", { invitationToken: undefined }, "invitationToken"],
+    ["with a blank displayName", { displayName: "   " }, "displayName"],
+  ])("answers 400 validation_failed for an acceptance %s, writing no state", async (_name, override, field) => {
+    const { token } = await invite();
+
+    const res = await api.start({}, acceptBody(token, override));
+
+    expect(res.status).toBe(400);
+    const body = z.object({ code: z.string(), details: z.object({ field: z.string() }) }).parse(await res.json());
+    expect(body).toEqual({ code: "validation_failed", details: { field } });
+    expect(await stateCount()).toBe(0);
+  });
+
+  it.each([
+    [
+      "accepted with a password",
+      async (token: string) => {
+        await acceptInvitation(dataPool, { token, password: PASSWORD }, async () => undefined);
+      },
+    ],
+    [
+      "revoked",
+      async (_token: string, inviteId: string) => {
+        await runAsSystem("test", () => withTransaction(pool, (client) => revokeInvite(client, inviteId)));
+      },
+    ],
+  ])("creates nothing for an invitation %s between the start and the callback", async (_name, change) => {
+    const { id, token } = await invite();
+    const { search, binding } = await startWebAcceptance(token, { sub: "google-invitee" });
+    await change(token, id);
+    const before = await counts();
+
+    const answer = await api.callback(search, binding);
+
+    expect(answer.result).toBe("external_sign_in_failed");
+    expect(answer.cookies).toEqual([CLEARED_BINDING]);
+    expect(await counts()).toEqual(before);
+  });
+
+  it("creates nothing when the invitation's address got an account between the start and the callback", async () => {
+    const { token } = await invite();
+    const { search, binding } = await startWebAcceptance(token, { sub: "google-invitee" });
+    const holder = await makeUser(INVITEE);
+    const before = await counts();
+
+    const answer = await api.callback(search, binding);
+
+    expect(answer.result).toBe("external_sign_in_failed");
+    expect(await counts()).toEqual(before);
+    expect((await invitee())?.id).toBe(holder.id);
+  });
+
+  it("refuses an identity already linked to an account and creates nothing", async () => {
+    const holder = await makeUser("holder@example.com");
+    const { cookie } = await api.webSession("holder@example.com");
+    op.setNextIdToken({ sub: "google-subject-1" });
+    expect((await api.link(cookie)).result).toBe("linked");
+    const { token } = await invite();
+    const { search, binding } = await startWebAcceptance(token, { sub: "google-subject-1" });
+    const before = await counts();
+
+    const answer = await api.callback(search, binding);
+
+    expect(answer.result).toBe("external_identity_in_use");
+    expect(answer.cookies).toEqual([CLEARED_BINDING]);
+    expect(await counts()).toEqual(before);
+    expect((await identities()).map((row) => row.user_id)).toEqual([holder.id]);
+  });
+
+  it("creates one account when two acceptances of one invitation reach the callback together", async () => {
+    const { id, token } = await invite();
+    const first = await startWebAcceptance(token, { sub: "google-first" });
+    const second = await startWebAcceptance(token, { sub: "google-second" });
+    const before = await counts();
+    // A dedicated connection holds the invitation row, so both callbacks wait on it before either decides.
+    const holder = await pool.connect();
+    let committed = false;
+    try {
+      await holder.query("BEGIN");
+      await holder.query("SELECT id FROM invites WHERE id = $1 FOR UPDATE", [id]);
+      const { rows } = await holder.query<{ pid: number }>("SELECT pg_backend_pid() AS pid");
+      const answers = Promise.all([
+        api.callback(first.search, first.binding),
+        api.callback(second.search, second.binding),
+      ]);
+      await waitUntilBlockedBy(rows[0]?.pid ?? -1, 2);
+      await holder.query("COMMIT");
+      committed = true;
+
+      const results = (await answers).map((answer) => answer.result).sort();
+
+      expect(results).toEqual(["external_sign_in_failed", "invitationAccepted"]);
+      expect(await counts()).toEqual({
+        tenants: before.tenants + 1,
+        users: before.users + 1,
+        identities: before.identities + 1,
+        acceptedInvites: before.acceptedInvites + 1,
+      });
+    } finally {
+      if (!committed) await holder.query("ROLLBACK");
+      holder.release();
+    }
+  });
+});
+
+describe("external sign-in: the invitation acceptance throttle", () => {
+  let server: Listening;
+  const api = createApi(() => server.base);
+
+  beforeEach(async () => {
+    await resetDatabase(pool);
+    server = await listen(
+      listenerWith(pool, {
+        clientIpThrottle: createClientIpThrottle({
+          limits: { invitationAccept: { maxEvents: 1, windowSeconds: 15 * 60 } },
+        }),
+      }),
+    );
+  });
+
+  afterEach(() => server.close());
+
+  const body = (token: string, extra: Record<string, unknown> = {}) => ({
+    provider: "google",
+    purpose: "acceptInvitation",
+    platform: "web",
+    invitationToken: token,
+    ...extra,
+  });
+
+  it("keeps an unusable invitation counted, so the next acceptance answers 429", async () => {
+    expect((await api.start({}, body("unknown-token"))).status).toBe(404);
+
+    const res = await api.start({}, body("another-unknown-token"));
+
+    expect(res.status).toBe(429);
+    expect(errorBody.parse(await res.json()).code).toBe("rate_limited");
+  });
+
+  it("releases a refused display name, so the next acceptance is still counted afresh", async () => {
+    expect((await api.start({}, body("unknown-token", { displayName: "   " }))).status).toBe(400);
+
+    expect((await api.start({}, body("unknown-token"))).status).toBe(404);
+  });
+
+  it("releases a successful acceptance start, as the password acceptance releases a success", async () => {
+    const admin = await makeUser("admin@example.com", "admin");
+    const created = await runAsSystem("test", () =>
+      withTransaction(pool, (client) =>
+        createInvite(client, { email: INVITEE, invitedBy: admin.id, appBaseUrl: APP_BASE_URL, mailer: null }),
+      ),
+    );
+    const token = new URLSearchParams(new URL(created.inviteUrl).hash.slice(1)).get("token") ?? "";
+
+    expect((await api.start({}, body(token))).status).toBe(200);
+
+    expect((await api.start({}, body("unknown-token"))).status).toBe(404);
+  });
+
+  it("does not count a sign-in start", async () => {
+    expect((await api.start({}, SIGN_IN_BODY)).status).toBe(200);
+    expect((await api.start({}, SIGN_IN_BODY)).status).toBe(200);
+    expect((await api.start({}, body("unknown-token"))).status).toBe(404);
+  });
+});
+
+/**
+ * Waits until `count` connections wait, directly or behind another waiter, on a lock `holderPid` holds; fails after
+ * five seconds. A second waiter for one row queues on the first waiter's tuple lock, not on the holder.
+ */
+async function waitUntilBlockedBy(holderPid: number, count = 1): Promise<void> {
   const deadline = Date.now() + 5000;
   while (Date.now() < deadline) {
-    const { rows } = await pool.query<{ n: number }>(
-      "SELECT count(*)::int AS n FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))",
-      [holderPid],
+    const { rows } = await pool.query<{ pid: number; blockers: number[] }>(
+      "SELECT pid, pg_blocking_pids(pid) AS blockers FROM pg_stat_activity WHERE cardinality(pg_blocking_pids(pid)) > 0",
     );
-    if ((rows[0]?.n ?? 0) > 0) return;
+    const behindHolder = new Set<number>([holderPid]);
+    let grown = true;
+    while (grown) {
+      grown = false;
+      for (const row of rows) {
+        if (!behindHolder.has(row.pid) && row.blockers.some((blocker) => behindHolder.has(blocker))) {
+          behindHolder.add(row.pid);
+          grown = true;
+        }
+      }
+    }
+    if (behindHolder.size - 1 >= count) return;
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
   throw new Error("no connection waited on the held lock within five seconds");

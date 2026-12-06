@@ -1,7 +1,14 @@
 import * as oidc from "openid-client";
 import type { Pool, PoolClient } from "pg";
 import { withTransaction } from "../db/pool.js";
-import { ChokePointError, UnauthorizedError } from "../errors.js";
+import { ChokePointError, NotFoundError, UnauthorizedError, ValidationError } from "../errors.js";
+import {
+  createInvitedAccount,
+  findUsableInvitation,
+  lockUsableInviteById,
+  provisionInvitedAccount,
+  type InvitedAccount,
+} from "../tenancy/acceptInvitation.js";
 import { lockUserTenantBinding } from "../tenancy/tenantsStore.js";
 import {
   ExternalIdentityInUseError,
@@ -24,6 +31,7 @@ import {
   type ConsumedExternalSignInState,
 } from "./externalSignInStatesStore.js";
 import { logger } from "./logger.js";
+import { normalizeDisplayName } from "./displayName.js";
 import { issueSession, type LoginDevice } from "./sessionIssuance.js";
 import type { SessionRow, UserRole, UserRow } from "./types.js";
 import { getUserById } from "./usersStore.js";
@@ -58,10 +66,16 @@ export class ExternalProviderUnavailableError extends ChokePointError {
 const SCOPE = "openid email profile";
 
 /**
- * A `link` names the signed-in user and session that start it; a `signIn` starts without a session. An app's start
- * carries the challenge of its handoff verifier.
+ * Who a start is for: a `link` names the signed-in user and session that start it; a `signIn` starts without a
+ * session; an `acceptInvitation` presents the invitation's raw token and the invitee's display name (already
+ * normalized), which the start resolves to the invitation.
  */
-export type StartExternalSignInInput = ExternalSignInStateOwner &
+export type ExternalSignInStartOwner =
+  | Exclude<ExternalSignInStateOwner, { purpose: "acceptInvitation" }>
+  | { purpose: "acceptInvitation"; invitationToken: string; displayName: string | null };
+
+/** An app's start carries the challenge of its handoff verifier. */
+export type StartExternalSignInInput = ExternalSignInStartOwner &
   ExternalSignInStateClient & {
     provider: ExternalSignInProvider;
     /** The callback URL registered with the providers. */
@@ -74,16 +88,38 @@ export interface StartedExternalSignIn {
   browserBinding: string | null;
 }
 
-/** The provider is discovered before the state is written, so a provider that cannot be reached leaves no state. */
+async function stateOwner(pool: Pool, owner: ExternalSignInStartOwner): Promise<ExternalSignInStateOwner> {
+  switch (owner.purpose) {
+    case "link":
+      return { purpose: "link", userId: owner.userId, sessionId: owner.sessionId };
+    case "signIn":
+      return { purpose: "signIn" };
+    case "acceptInvitation": {
+      const invite = await findUsableInvitation(pool, owner.invitationToken);
+      return { purpose: "acceptInvitation", inviteId: invite.id, displayName: owner.displayName };
+    }
+  }
+}
+
+/**
+ * An unusable invitation answers `NotFoundError("Not found")`, as `acceptInvitation` does. The provider is discovered
+ * before the state is written, so a provider that cannot be reached leaves no state.
+ */
 export async function startExternalSignIn(
   pool: Pool,
   providers: ExternalIdentityProviderRegistry,
   input: StartExternalSignInInput,
 ): Promise<StartedExternalSignIn> {
   if (!providers.isAvailable(input.provider)) throw new ExternalProviderUnavailableError();
+  const owner = await stateOwner(pool, input);
   const configuration = await providers.configuration(input.provider);
-  const { redirectUri: _redirectUri, ...state } = input;
-  const created = await withTransaction(pool, (client) => createExternalSignInState(client, state));
+  const client: ExternalSignInStateClient =
+    input.platform === "web"
+      ? { platform: "web" }
+      : { platform: input.platform, handoffChallenge: input.handoffChallenge };
+  const created = await withTransaction(pool, (tx) =>
+    createExternalSignInState(tx, { ...owner, ...client, provider: input.provider }),
+  );
   const authorizeUrl = oidc.buildAuthorizationUrl(configuration, {
     redirect_uri: input.redirectUri,
     scope: SCOPE,
@@ -104,12 +140,14 @@ export type ExternalSignInFailure =
   | "external_provider_already_linked";
 
 /**
- * `signedIn` (a browser) carries the new session's token, which only the caller's cookie may carry on. `handoff` (an
- * app) carries the one-time code the app redeems with its verifier at `exchangeExternalSignInHandoff`.
+ * `signedIn` and `invitationAccepted` (a browser) carry the new session's token, which only the caller's cookie may
+ * carry on. `handoff` (an app) carries the one-time code the app redeems with its verifier at
+ * `exchangeExternalSignInHandoff`.
  */
 export type ExternalSignInOutcome =
   | { result: "linked" }
   | { result: "signedIn"; token: string }
+  | { result: "invitationAccepted"; token: string }
   | { result: "handoff"; code: string }
   | { result: ExternalSignInFailure };
 
@@ -133,6 +171,17 @@ interface VerifiedIdentity {
   issuer: string;
   subject: string;
   email: string | null;
+  /** The token's `name` claim, when it is a usable display name. */
+  name: string | null;
+}
+
+function displayNameClaim(value: unknown): string | null {
+  try {
+    return normalizeDisplayName(typeof value === "string" ? value : undefined);
+  } catch (err) {
+    if (err instanceof ValidationError) return null;
+    throw err;
+  }
 }
 
 function failed(reason: string): ExternalSignInOutcome {
@@ -325,13 +374,61 @@ async function completeConsumed(
       issuer: claims.iss,
       subject: claims.sub,
       email: typeof claims.email === "string" ? claims.email : null,
+      name: displayNameClaim(claims.name),
     };
   } catch (err) {
     return grantFailed(err);
   }
 
   if (consumed.purpose === "link") return linkIdentity(pool, consumed, identity);
+  if (consumed.purpose === "acceptInvitation") {
+    const accepted = await acceptInvitationWithIdentity(pool, consumed, identity);
+    if (!("tenantId" in accepted)) return accepted;
+    await provisionInvitedAccount(pool, accepted);
+    if (consumed.platform !== "web") return issueHandoff(pool, identity, consumed);
+    const session = await signIn(pool, identity, input);
+    return session.result === "signedIn" ? { result: "invitationAccepted", token: session.token } : session;
+  }
   return consumed.platform === "web" ? signIn(pool, identity, input) : issueHandoff(pool, identity, consumed);
+}
+
+/**
+ * Creates the invited account for an external identity in one transaction, as `acceptInvitation` does with a
+ * password: the invitation locked usable (`FOR UPDATE`, so of two concurrent acceptances the waiter is refused), the
+ * tenant and the `member` with the invitation's address and no password, the identity, the invitation marked
+ * accepted. The provider's email never becomes the account's. An identity linked to any account is refused by the
+ * identity's unique index, which rolls the account back.
+ */
+async function acceptInvitationWithIdentity(
+  pool: Pool,
+  state: { provider: ExternalSignInProvider; inviteId: string; displayName: string | null },
+  identity: VerifiedIdentity,
+): Promise<InvitedAccount | ExternalSignInOutcome> {
+  try {
+    const accepted = await withTransaction(pool, async (client) => {
+      const invite = await lockUsableInviteById(client, state.inviteId);
+      if (!invite) return null;
+      const account = await createInvitedAccount(client, {
+        invite,
+        passwordHash: null,
+        displayName: state.displayName ?? identity.name,
+      });
+      await insertExternalIdentity(client, {
+        userId: account.user.id,
+        provider: state.provider,
+        issuer: identity.issuer,
+        subject: identity.subject,
+        emailAtProvider: identity.email,
+      });
+      return account;
+    });
+    return accepted ?? failed("invitation_unusable");
+  } catch (err) {
+    if (err instanceof ExternalIdentityInUseError) return { result: "external_identity_in_use" };
+    // `createInvitedAccount`: the invitation's address already has an account.
+    if (err instanceof NotFoundError) return failed("invitation_unusable");
+    throw err;
+  }
 }
 
 export interface ExchangeExternalSignInHandoffInput {

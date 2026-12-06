@@ -6,6 +6,8 @@ import {
   ChokePointError,
   ValidationError,
   UnauthorizedError,
+  NotFoundError,
+  normalizeDisplayName,
   PasswordResetTokenError,
   login,
   logout,
@@ -37,8 +39,8 @@ import {
   type ExternalIdentityProviderRegistry,
   type ExternalSignInCompletion,
   type ExternalSignInOutcome,
+  type ExternalSignInStartOwner,
   type ExternalSignInStateClient,
-  type ExternalSignInStateOwner,
 } from "@alldots/data";
 import { runAsSystem, runInTenant } from "@alldots/shared";
 import type { Pool } from "pg";
@@ -275,7 +277,9 @@ export function createAuthRequestListener(pool: Pool, options: AuthRequestListen
     location.searchParams.set("result", outcome.result);
     const cookies = [CLEAR_EXTERNAL_SIGN_IN_COOKIE];
     // The same cookie `POST /api/auth/login` sets for a web session.
-    if (outcome.result === "signedIn") cookies.push(sessionCookieHeader(outcome.token, SESSION_MAX_LIFETIME_SECONDS));
+    if (outcome.result === "signedIn" || outcome.result === "invitationAccepted") {
+      cookies.push(sessionCookieHeader(outcome.token, SESSION_MAX_LIFETIME_SECONDS));
+    }
     res.writeHead(303, {
       Location: location.toString(),
       "Set-Cookie": cookies,
@@ -299,6 +303,7 @@ export function createAuthRequestListener(pool: Pool, options: AuthRequestListen
         location.searchParams.set("result", outcome.result);
         break;
       case "signedIn":
+      case "invitationAccepted":
         throw new Error("A web session token is never sent to an app");
       default:
         location.searchParams.set("error", outcome.result);
@@ -394,42 +399,62 @@ export function createAuthRequestListener(pool: Pool, options: AuthRequestListen
         return;
       }
 
-      // A `signIn` starts without a session; every other purpose is a `link` and needs a session, checked before the
-      // rest of the body is validated.
+      // A `signIn` and an `acceptInvitation` start without a session; every other purpose is a `link` and needs a
+      // session, checked before the rest of the body is validated.
       if (req.method === "POST" && url.pathname === EXTERNAL_SIGN_IN_START_PATH) {
         const ip = clientIpFromRequest(req, { trustProxy: options.trustProxy ?? false });
         if (!acquireOrRefuse(res, "externalSignInStart", ip)) return;
         const body = requireJsonObjectBody(await readJsonBody(req, { maxBytes: MAX_BODY_BYTES }));
-        let owner: ExternalSignInStateOwner;
-        let linkingPlatform: SessionPlatform | null = null;
-        if (body.purpose === "signIn") {
-          owner = { purpose: "signIn" };
-        } else {
-          const identity = await authenticateRequest(pool, req);
-          // Every purpose other than `signIn` is a `link`; an unknown one is refused here.
-          requireKnownField(body, "purpose", EXTERNAL_SIGN_IN_PURPOSES);
-          owner = { purpose: "link", userId: identity.user.id, sessionId: identity.session.id };
-          linkingPlatform = identity.session.platform;
+        // An acceptance is also counted against the budget `POST /api/invitations/accept` uses.
+        let invitationReservation: ThrottleReservation | null = null;
+        if (body.purpose === "acceptInvitation") {
+          invitationReservation = acquireOrRefuse(res, "invitationAccept", ip);
+          if (!invitationReservation) return;
         }
-        const platform = requireKnownField(body, "platform", EXTERNAL_SIGN_IN_PLATFORMS);
-        // A browser's link is bound by a cookie only a browser session carries; an app links with its own Bearer
-        // session.
-        if (linkingPlatform !== null && linkingPlatform !== platform) throw new UnauthorizedError();
-        let client: ExternalSignInStateClient;
-        if (platform === "web") {
-          if (body.handoffChallenge !== undefined) {
-            throw new ValidationError("'handoffChallenge' is only sent by an app", { field: "handoffChallenge" });
+        let started: Awaited<ReturnType<typeof startExternalSignIn>>;
+        try {
+          let owner: ExternalSignInStartOwner;
+          let linkingPlatform: SessionPlatform | null = null;
+          if (body.purpose === "signIn") {
+            owner = { purpose: "signIn" };
+          } else if (body.purpose === "acceptInvitation") {
+            owner = {
+              purpose: "acceptInvitation",
+              displayName: normalizeDisplayName(body.displayName),
+              invitationToken: requireStringField(body, "invitationToken"),
+            };
+          } else {
+            const identity = await authenticateRequest(pool, req);
+            // Every other purpose is a `link`; an unknown one is refused here.
+            requireKnownField(body, "purpose", EXTERNAL_SIGN_IN_PURPOSES);
+            owner = { purpose: "link", userId: identity.user.id, sessionId: identity.session.id };
+            linkingPlatform = identity.session.platform;
           }
-          client = { platform };
-        } else {
-          client = { platform, handoffChallenge: requireHandoffChallenge(body) };
+          const platform = requireKnownField(body, "platform", EXTERNAL_SIGN_IN_PLATFORMS);
+          // A browser's link is bound by a cookie only a browser session carries; an app links with its own Bearer
+          // session.
+          if (linkingPlatform !== null && linkingPlatform !== platform) throw new UnauthorizedError();
+          let client: ExternalSignInStateClient;
+          if (platform === "web") {
+            if (body.handoffChallenge !== undefined) {
+              throw new ValidationError("'handoffChallenge' is only sent by an app", { field: "handoffChallenge" });
+            }
+            client = { platform };
+          } else {
+            client = { platform, handoffChallenge: requireHandoffChallenge(body) };
+          }
+          started = await startExternalSignIn(pool, externalIdentityProviders, {
+            ...owner,
+            ...client,
+            provider: requireKnownField(body, "provider", EXTERNAL_SIGN_IN_PROVIDERS),
+            redirectUri: externalSignInRedirectUri,
+          });
+        } catch (err) {
+          // As `POST /api/invitations/accept`: only an unusable invitation stays counted.
+          if (!(err instanceof NotFoundError)) invitationReservation?.release();
+          throw err;
         }
-        const started = await startExternalSignIn(pool, externalIdentityProviders, {
-          ...owner,
-          ...client,
-          provider: requireKnownField(body, "provider", EXTERNAL_SIGN_IN_PROVIDERS),
-          redirectUri: externalSignInRedirectUri,
-        });
+        invitationReservation?.release();
         sendJson(
           res,
           200,

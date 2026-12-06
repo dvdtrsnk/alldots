@@ -91,8 +91,8 @@ export interface LoginResult {
 }
 
 /**
- * The session is created by `issueSession`. Only the token's hash is stored. Every failure (unknown email, wrong password, active lockout,
- * inactive tenant) throws the same `UnauthorizedError`. An active lockout rejects even a correct
+ * The session is created by `issueSession`. Only the token's hash is stored. Every failure (unknown email, wrong
+ * password, an account without a password, active lockout, inactive tenant) throws the same `UnauthorizedError`. An active lockout rejects even a correct
  * password and is itself recorded as a failure, so retrying through it extends it.
  *
  * Takes a `Pool` on purpose: failed attempts are auto-committed so they survive the throw;
@@ -118,10 +118,12 @@ export async function login(pool: Pool, input: LoginInput): Promise<LoginResult>
   // Same queries for every outcome, so timing confirms neither the email nor the password.
   const found = await getUserByEmailWithTenantStatus(pool, email);
   const user = found?.user ?? null;
-  const passwordOk = await verifyPassword(user ? user.passwordHash : await dummyPasswordHash, input.password);
+  // An account without a password is verified against the dummy hash too, so it answers like a wrong password.
+  const passwordHash = user?.passwordHash ?? null;
+  const passwordOk = await verifyPassword(passwordHash ?? (await dummyPasswordHash), input.password);
 
   // A user whose tenant is not active gets exactly the wrong-password outcome: no session, a failed attempt.
-  if (!user || !passwordOk || found?.tenantStatus !== "active") {
+  if (!user || passwordHash === null || !passwordOk || found?.tenantStatus !== "active") {
     await recordLoginAttempt(pool, { email, ip: input.ip, succeeded: false });
     throw new UnauthorizedError();
   }
