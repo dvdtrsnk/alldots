@@ -13,11 +13,19 @@ extension ItemDetailsScreen {
                 taskRows
             }
         } footer: {
-            if !isEvent, state.timeFrom != nil, state.timeTo == nil {
-                Text("details.noEnd", bundle: .module)
+            if !isEvent, hasNoEnd || explainsMissedRepeat {
+                VStack(alignment: .leading, spacing: Theme.Spacing.small) {
+                    if hasNoEnd { Text("details.noEnd", bundle: .module) }
+                    if explainsMissedRepeat { Text("details.missed.repeatHint", bundle: .module) }
+                }
             }
         }
     }
+
+    private var hasNoEnd: Bool { state.timeFrom != nil && state.timeTo == nil }
+
+    /// A missed occurrence says why its repeat cannot be changed here.
+    private var explainsMissedRepeat: Bool { state.missed && state.repeatIsLocked }
 
     @ViewBuilder private var taskRows: some View {
         LabeledContent {
@@ -70,8 +78,7 @@ extension ItemDetailsScreen {
                 }
             }
             .accessibilityIdentifier(TasksIdentifiers.detailsRepeat)
-            // A done or skipped occurrence is history: its series is changed from the open one.
-            .disabled((state.done || state.skipped) && state.repeats != .never)
+            .disabled(state.repeatIsLocked)
             if state.canSkipOccurrence {
                 Button {
                     skipping = true

@@ -96,6 +96,8 @@ final class SharedDetailsMappingTests: XCTestCase {
         }
         let state = SharedItemDetailsScreenModel.state(detailsState(.content, skipped: true, history: history))
         XCTAssertTrue(state.skipped)
+        XCTAssertFalse(state.missed)
+        XCTAssertTrue(SharedItemDetailsScreenModel.state(detailsState(.content, missed: true)).missed)
         XCTAssertEqual(state.history.map(\.kind), entries.map(\.1))
         XCTAssertEqual(
             state.history.first,
@@ -323,6 +325,7 @@ private extension SharedDetailsMappingTests {
         projectLink: SharedSDK.ValueLink? = nil,
         peopleLink: SharedSDK.ValueLink? = nil,
         skipped: Bool = false,
+        missed: Bool = false,
         history: [SharedSDK.ItemHistoryEntry] = [],
         choices: SharedSDK.ChoicesPhase = .idle,
         projectChoices: [SharedSDK.ProjectRef] = [],
@@ -341,6 +344,7 @@ private extension SharedDetailsMappingTests {
             title: title,
             done: false,
             skipped: skipped,
+            missed: missed,
             history: history,
             description: description,
             place: place,

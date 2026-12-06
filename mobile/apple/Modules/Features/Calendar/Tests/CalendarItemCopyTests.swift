@@ -73,6 +73,25 @@ final class CalendarItemCopyTests: XCTestCase {
         XCTAssertNil(item().traceDescription)
     }
 
+    func testAMissedTaskSaysItWasNotDoneRatherThanWhereItCameFrom() {
+        let missed = CalendarItem(
+            id: "t1", kind: .task, title: "Stretch", color: "#FF9500", date: "2026-12-04", allDay: true,
+            missed: true, carriedFrom: "2026-12-04"
+        )
+        let carried = CalendarItem(
+            id: "t2", kind: .task, title: "Invoice", color: "#FF9500", date: "2026-12-06", allDay: true,
+            carriedFrom: "2026-12-04"
+        )
+        // The same words as a task not done in its event.
+        XCTAssertEqual(
+            missed.missedDescription,
+            CalendarEventTask(id: "t", title: "T", state: .missed, note: nil).stateNote
+        )
+        XCTAssertNil(missed.carriedDescription)
+        XCTAssertNil(carried.missedDescription)
+        XCTAssertNotNil(carried.carriedDescription)
+    }
+
     func testATaskInAnEventDescribesItsState() {
         func note(_ state: CalendarTaskInEvent, _ text: String? = nil) -> String? {
             CalendarEventTask(id: "t", title: "T", state: state, note: text).stateNote

@@ -35,6 +35,11 @@ data class ItemDetailsState(
     val done: Boolean = false,
     /** The person decided not to do the task: a cross where a done task has a check. */
     val skipped: Boolean = false,
+    /**
+     * An occurrence of a repeating task that was not done on its day, which the nightly job closed: it is history, and
+     * its series goes on from the open occurrence.
+     */
+    val missed: Boolean = false,
     /** What happened to the task, oldest first; empty for a task that never moved. */
     val history: List<ItemHistoryEntry> = emptyList(),
     val description: String = "",

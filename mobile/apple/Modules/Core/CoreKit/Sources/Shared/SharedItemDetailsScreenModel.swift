@@ -53,6 +53,7 @@ extension SharedItemDetailsScreenModel {
             title: state.title,
             done: state.done,
             skipped: state.skipped,
+            missed: state.missed,
             history: state.history.map(ItemHistoryEntry.init),
             description: state.description_,
             place: state.place,

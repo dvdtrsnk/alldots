@@ -31,9 +31,17 @@ extension CalendarItem {
         }
     }
 
-    /// `přesunuto z čt 15. 10.`, for a task that was carried to this day.
+    /// `přesunuto z čt 15. 10.`, for a task that was carried to this day. A missed task stays on its own day.
     @MainActor var carriedDescription: String? {
-        carriedFrom.map { String(format: String(localized: "calendar.carriedFrom", bundle: .module), dayName($0)) }
+        guard !missed else { return nil }
+        return carriedFrom.map {
+            String(format: String(localized: "calendar.carriedFrom", bundle: .module), dayName($0))
+        }
+    }
+
+    /// `nesplněno`, for an occurrence of a repeating task that was not done on its day.
+    var missedDescription: String? {
+        missed ? String(localized: "calendar.task.missed", bundle: .module) : nil
     }
 
     /// `z Schůzka s klientem · nesplněno`, for a task that was put into an event that ended without it being done.

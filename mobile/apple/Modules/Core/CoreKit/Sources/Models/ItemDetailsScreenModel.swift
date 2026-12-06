@@ -28,6 +28,8 @@ public struct ItemDetailsState: Equatable, Sendable {
     public var done: Bool
     /// The person decided not to do the task: a cross where a done task has a check.
     public var skipped: Bool
+    /// An occurrence of a repeating task that was not done on its day: history, its series goes on from the open one.
+    public var missed: Bool
     /// What happened to the task, oldest first; empty for a task that never moved.
     public var history: [ItemHistoryEntry]
     public var description: String
@@ -76,6 +78,7 @@ public struct ItemDetailsState: Equatable, Sendable {
         title: String = "",
         done: Bool = false,
         skipped: Bool = false,
+        missed: Bool = false,
         history: [ItemHistoryEntry] = [],
         description: String = "",
         place: String = "",
@@ -111,6 +114,7 @@ public struct ItemDetailsState: Equatable, Sendable {
         self.title = title
         self.done = done
         self.skipped = skipped
+        self.missed = missed
         self.history = history
         self.description = description
         self.place = place

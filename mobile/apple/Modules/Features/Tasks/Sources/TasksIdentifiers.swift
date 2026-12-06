@@ -19,6 +19,7 @@ enum TasksIdentifiers {
     static let detailsScreen = "taskDetails.screen"
     static let detailsTitle = "taskDetails.title"
     static let detailsDone = "taskDetails.done"
+    static let detailsMissed = "taskDetails.missed"
     static let detailsClose = "taskDetails.close"
     static let detailsDelete = "taskDetails.delete"
     static let detailsDate = "taskDetails.date"

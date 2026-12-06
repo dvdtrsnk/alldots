@@ -369,6 +369,7 @@ private fun WorkItem.toState(previous: ItemDetailsState): ItemDetailsState {
         title = title,
         done = status == TaskStatus.DONE,
         skipped = status == TaskStatus.WONT_DO,
+        missed = status == TaskStatus.MISSED,
         history = history(),
         description = description,
         place = place,

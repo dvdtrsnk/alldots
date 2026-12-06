@@ -753,6 +753,38 @@
         }
       }
     },
+    "details.missed" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nesplněno v daný den"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not done on its day"
+          }
+        }
+      }
+    },
+    "details.missed.repeatHint" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toto opakování nebylo v daný den splněno. Úkol pokračuje dalším opakováním, kde lze opakování změnit."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This repeat was not done on its day. The task goes on with its next repeat, where the repeat can be changed."
+          }
+        }
+      }
+    },
     "details.noCompany" : {
       "localizations" : {
         "cs" : {

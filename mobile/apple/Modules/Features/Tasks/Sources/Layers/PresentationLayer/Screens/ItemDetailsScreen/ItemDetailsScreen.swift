@@ -175,6 +175,7 @@ private extension ItemDetailsScreen {
                 .singleLineTitle(text(.title)) { focus = nil }
                 .accessibilityIdentifier(TasksIdentifiers.detailsTitle)
             }
+            if !isEvent && state.missed { missedNote }
             if isEvent {
                 TextField(text: text(.place)) {
                     Text("details.place", bundle: .module)
@@ -198,7 +199,7 @@ private extension ItemDetailsScreen {
         TaskMarkButton(onToggle: { viewModel.send(.toggleDone) }, onSkip: { viewModel.send(.skip) }, mark: {
             Image(systemName: markSymbol)
                 .font(.title2)
-                .foregroundStyle(isClosed ? Theme.Colors.accent : Theme.Colors.secondaryText)
+                .foregroundStyle(markColor)
         })
         .accessibilityLabel(Text(isClosed ? "details.markOpen" : "details.markDone", bundle: .module))
         .accessibilityAddTraits(isClosed ? .isSelected : [])
@@ -206,13 +207,31 @@ private extension ItemDetailsScreen {
         .accessibilityIdentifier(TasksIdentifiers.detailsDone)
     }
 
+    /// An occurrence not done on its day says so in orange, as the calendar outlines it; it can still be ticked.
+    var missedNote: some View {
+        Label {
+            Text("details.missed", bundle: .module)
+        } icon: {
+            Image(systemName: "exclamationmark.circle")
+        }
+        .font(.footnote)
+        .foregroundStyle(Color.orange)
+        .accessibilityIdentifier(TasksIdentifiers.detailsMissed)
+    }
+
     /// Done, or one the person decided not to do.
     var isClosed: Bool { state.done || state.skipped }
 
-    /// A check for a done task, a cross for a skipped one.
+    /// A check for a done task, a cross for a skipped one, a dashed ring for a missed one.
     var markSymbol: String {
         if state.skipped { return "xmark.circle.fill" }
-        return state.done ? "checkmark.circle.fill" : "circle"
+        if state.done { return "checkmark.circle.fill" }
+        return state.missed ? "circle.dashed" : "circle"
+    }
+
+    var markColor: Color {
+        if isClosed { return Theme.Colors.accent }
+        return state.missed ? Color.orange : Theme.Colors.secondaryText
     }
 
     /// A quiet way to the history of the task: the calendar is where its days are seen.
