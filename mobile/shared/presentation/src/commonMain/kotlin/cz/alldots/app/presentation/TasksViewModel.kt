@@ -66,7 +66,7 @@ class TasksViewModel internal constructor(
 
     init {
         load(silent = false)
-        viewModelScope.launch { dependencies.changes.events.collect { load(silent = true) } }
+        viewModelScope.launch { dependencies.changes.events.collect { load(silent = true, freshCatalog = true) } }
     }
 
     override fun onAction(action: TasksAction) {
@@ -92,13 +92,14 @@ class TasksViewModel internal constructor(
 
     private fun shaped(next: TasksState): TasksState = next.shaped(loaded, catalog, today())
 
-    private fun load(silent: Boolean) {
+    /** A change made elsewhere can be a project created or renamed, so [freshCatalog] reads the projects again. */
+    private fun load(silent: Boolean, freshCatalog: Boolean = false) {
         loadJob?.cancel()
         if (!silent) update { it.copy(phase = TasksPhase.LOADING, failure = null) }
         val tab = state.value.tab
         loadJob = viewModelScope.launch {
             val result = try {
-                fetch(tab)
+                fetch(tab, freshCatalog)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -121,8 +122,8 @@ class TasksViewModel internal constructor(
         }
     }
 
-    private suspend fun fetch(tab: TasksTab): RepositoryResult<List<WorkItem>> {
-        val known = catalog.projects.isNotEmpty()
+    private suspend fun fetch(tab: TasksTab, freshCatalog: Boolean): RepositoryResult<List<WorkItem>> {
+        val known = catalog.projects.isNotEmpty() && !freshCatalog
         val prepared = if (known) {
             RepositoryResult.Content(catalog)
         } else {

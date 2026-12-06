@@ -115,10 +115,10 @@ class InviteePickerViewModel internal constructor(
                         account.primaryAddress?.let { InviteMailbox(account.id, account.name, it) }
                     }
                     update {
-                        if (senders.size == 1) {
-                            it.copy(mailboxId = senders.single().id)
-                        } else {
-                            it.copy(mailboxes = senders)
+                        when (senders.size) {
+                            0 -> it.copy(noMailbox = true)
+                            1 -> it.copy(mailboxId = senders.single().id)
+                            else -> it.copy(mailboxes = senders)
                         }
                     }
                 }

@@ -70,6 +70,7 @@ enum TasksIdentifiers {
     static let inviteesCancel = "invitees.cancel"
     static let inviteesConfirm = "invitees.confirm"
     static let inviteesMailboxes = "invitees.mailboxes"
+    static let inviteesNoMailbox = "invitees.noMailbox"
     /// Followed by the row's position in the results, from 0.
     static let inviteesRowPrefix = "invitees.row."
     /// Followed by the picked address.

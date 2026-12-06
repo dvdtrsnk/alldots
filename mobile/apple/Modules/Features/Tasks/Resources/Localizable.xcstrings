@@ -1656,6 +1656,22 @@
         }
       }
     },
+    "invitees.noMailbox" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pozvánky se posílají e-mailem. Abyste mohli pozvat lidi, přidejte v Internetových účtech schránku s adresou."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Invitations are sent by e-mail. To invite people, add a mailbox with an address in Internet accounts."
+          }
+        }
+      }
+    },
     "invitees.picked" : {
       "localizations" : {
         "cs" : {

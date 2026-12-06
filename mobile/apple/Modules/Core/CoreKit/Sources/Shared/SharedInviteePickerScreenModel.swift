@@ -64,7 +64,8 @@ extension SharedInviteePickerScreenModel {
             mailboxId: state.mailboxId,
             saving: state.saving,
             notice: state.notice.map(FailureKind.init),
-            canConfirm: state.canConfirm
+            canConfirm: state.canConfirm,
+            noMailbox: state.noMailbox
         )
     }
 

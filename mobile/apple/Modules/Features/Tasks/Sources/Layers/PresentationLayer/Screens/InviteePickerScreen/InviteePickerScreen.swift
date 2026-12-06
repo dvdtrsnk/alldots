@@ -29,6 +29,7 @@ struct InviteePickerScreen: View {
     var body: some View {
         NavigationStack {
             List {
+                if state.noMailbox { noMailboxSection }
                 if !state.mailboxes.isEmpty { mailboxSection }
                 if !state.picked.isEmpty { pickedSection }
                 resultsSection
@@ -95,6 +96,19 @@ private extension InviteePickerScreen {
             Text("invitees.mailbox", bundle: .module)
         }
         .accessibilityIdentifier(TasksIdentifiers.inviteesMailboxes)
+    }
+
+    var noMailboxSection: some View {
+        Section {
+            Label {
+                Text("invitees.noMailbox", bundle: .module)
+            } icon: {
+                Image(systemName: "envelope.badge.shield.half.filled")
+            }
+            .font(.footnote)
+            .foregroundStyle(Theme.Colors.secondaryText)
+        }
+        .accessibilityIdentifier(TasksIdentifiers.inviteesNoMailbox)
     }
 
     var pickedSection: some View {

@@ -622,6 +622,7 @@
         "invitees.noAddress",
         "invitees.sendLink",
         "invitees.mailbox",
+        "invitees.noMailbox",
         "invitees.empty",
         "invitees.hint",
         "invitees.message",
