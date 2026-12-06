@@ -237,13 +237,12 @@ private fun newSubmissionKey(): String = Uuid.random().toString()
 /** The item the form describes as the submission [submissionKey], or `null` for a schedule that cannot be one. */
 private fun NewItemAction.Create.toDraft(submissionKey: String): NewCalendarItem? {
     val isEvent = kind == NewItemKind.EVENT
-    val schedule = schedule(isEvent) ?: return null
-    val seriesEnd = if (isEvent && repeat != NewItemRepeat.NEVER && repeatEnd.isNotEmpty()) {
-        // An end that is no day, or one before the first occurrence, cannot end the series.
-        CalendarDay.parse(repeatEnd)?.takeIf { it >= schedule.date } ?: return null
-    } else {
-        null
-    }
+    val schedule = schedule(isEvent)
+    val ends = isEvent && repeat != NewItemRepeat.NEVER && repeatEnd.isNotEmpty()
+    val seriesEnd = if (ends) CalendarDay.parse(repeatEnd) else null
+    // An end that is no day, or one before the first occurrence, cannot end the series.
+    val endFits = !ends || (seriesEnd != null && schedule != null && seriesEnd >= schedule.date)
+    if (schedule == null || !endFits) return null
     return NewCalendarItem(
         kind = if (isEvent) CalendarEntryKind.EVENT else CalendarEntryKind.TASK,
         title = title,

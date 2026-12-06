@@ -116,7 +116,9 @@ class CalendarAgendaViewModel internal constructor(
     private fun startSearch(text: String) {
         searchJob?.cancel()
         if (text.isBlank()) {
-            update { it.copy(searchPhase = CalendarAgendaSearchPhase.IDLE, searchFailure = null, matches = emptyList()) }
+            update {
+                it.copy(searchPhase = CalendarAgendaSearchPhase.IDLE, searchFailure = null, matches = emptyList())
+            }
             return
         }
         update { it.copy(searchPhase = CalendarAgendaSearchPhase.SEARCHING, searchFailure = null) }
@@ -191,8 +193,9 @@ private fun SearchGroup.matchesByDay(): List<Pair<String, CalendarAgendaEntry>> 
 
 /** A search match as an agenda entry on its day; the server's time range is `HH:mm-HH:mm`. */
 private fun SearchResult.toAgendaMatch(kind: CalendarAgendaKind): Pair<String, CalendarAgendaEntry>? {
-    val id = itemId ?: return null
-    val day = part(SearchSubtitleKind.DATE)?.let(CalendarDay::parse) ?: return null
+    val id = itemId
+    val day = part(SearchSubtitleKind.DATE)?.let(CalendarDay::parse)
+    if (id == null || day == null) return null
     val range = part(SearchSubtitleKind.TIME_RANGE)?.split('-')
     val timeFrom = range?.getOrNull(0) ?: part(SearchSubtitleKind.TIME)
     val entry = CalendarAgendaEntry(

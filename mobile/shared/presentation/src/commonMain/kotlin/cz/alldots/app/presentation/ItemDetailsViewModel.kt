@@ -95,8 +95,8 @@ class ItemDetailsViewModel internal constructor(
             ItemDetailsAction.LoadChoices -> loadChoices()
             ItemDetailsAction.Delete -> delete { dependencies.items.delete(it.kind, it.id) }
             ItemDetailsAction.DeleteFollowing -> delete { dependencies.items.deleteFollowing(it) }
-            is ItemDetailsAction.ApplyScope -> applyScope(action.scope)
-            ItemDetailsAction.CancelScope -> cancelScope()
+            is ItemDetailsAction.ApplyScope -> answerScope(action.scope)
+            ItemDetailsAction.CancelScope -> answerScope(null)
             is ItemDetailsAction.AnswerAttendance -> meeting?.answer(action.reply, action.onlyOccurrence)
             is ItemDetailsAction.Invite -> meeting?.change(
                 add = action.invitees.map { it.toEventInvitee() },
@@ -130,22 +130,20 @@ class ItemDetailsViewModel internal constructor(
         }
     }
 
-    private fun applyScope(scope: CalendarChangeScope) {
-        val change = scoped ?: return
-        val current = item ?: return
+    /**
+     * Writes the change that asked for [scope]; without one (cancelled) the change is dropped and the sheet shows the
+     * item as it was before it.
+     */
+    private fun answerScope(scope: CalendarChangeScope?) {
+        val change = scoped
+        val current = item
         scoped = null
         update { it.copy(askingScope = false) }
-        when (scope) {
-            CalendarChangeScope.THIS_EVENT -> write(current, change)
-            CalendarChangeScope.FUTURE_EVENTS -> write(current, change, following = true)
+        when {
+            change == null || current == null -> Unit
+            scope == null -> publish()
+            else -> write(current, change, following = scope == CalendarChangeScope.FUTURE_EVENTS)
         }
-    }
-
-    /** The sheet shows the item as it was before the change that asked. */
-    private fun cancelScope() {
-        scoped = null
-        update { it.copy(askingScope = false) }
-        publish()
     }
 
     private fun load(silent: Boolean) {
@@ -211,14 +209,14 @@ class ItemDetailsViewModel internal constructor(
                 // A split moves the later occurrences by as far as the change moves this one, so it is measured from
                 // the occurrence as it was before the change, under the identity the writes before it left.
                 val target = if (following) current.copy(id = latest.id, version = latest.version) else latest
-                val first = guardedUpdate(target, change, following)
+                val first = dependencies.items.guardedUpdate(target, change, following)
                 // Refused, most often because the item changed elsewhere since it was read: the change the person
                 // just made is made once more against the item as the server holds it now. A split of a series is
                 // not made again, since its refusal does not come from a version.
                 val refused = first is RepositoryResult.Failure && first.kind == FailureKind.REJECTED
                 val result = if (!following && refused) {
                     when (val fresh = guardedLoad()) {
-                        is RepositoryResult.Content -> guardedUpdate(fresh.value, change)
+                        is RepositoryResult.Content -> dependencies.items.guardedUpdate(fresh.value, change)
                         is RepositoryResult.Failure -> first
                     }
                 } else {
@@ -235,18 +233,6 @@ class ItemDetailsViewModel internal constructor(
                 }
             }
         }
-    }
-
-    private suspend fun guardedUpdate(
-        target: WorkItem,
-        change: ItemChange,
-        following: Boolean = false,
-    ): RepositoryResult<WorkItem> = try {
-        if (following) dependencies.items.updateFollowing(target, change) else dependencies.items.update(target, change)
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (_: Exception) {
-        RepositoryResult.Failure(FailureKind.UNAVAILABLE)
     }
 
     private suspend fun guardedLoad(): RepositoryResult<WorkItem> = try {
@@ -336,6 +322,19 @@ class ItemDetailsViewModel internal constructor(
             )
         }
     }
+}
+
+/** Writes [change] to [target], with [following] to the later occurrences of its series too. */
+private suspend fun ItemRepository.guardedUpdate(
+    target: WorkItem,
+    change: ItemChange,
+    following: Boolean = false,
+): RepositoryResult<WorkItem> = try {
+    if (following) updateFollowing(target, change) else update(target, change)
+} catch (cancelled: CancellationException) {
+    throw cancelled
+} catch (_: Exception) {
+    RepositoryResult.Failure(FailureKind.UNAVAILABLE)
 }
 
 /** [this] as it looks while the write of [change] is on its way. */

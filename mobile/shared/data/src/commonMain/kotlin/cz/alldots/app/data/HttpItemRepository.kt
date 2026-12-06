@@ -247,9 +247,9 @@ private fun ItemChange.seriesProperties(series: JsonObject): JsonObject {
 
 /** The days from [first] to [last] (`YYYY-MM-DD`), 0 when either is no day. */
 private fun daysBetween(first: String?, last: String?): Int {
-    val start = first?.let(CalendarDay::parse) ?: return 0
-    val end = last?.let(CalendarDay::parse) ?: return 0
-    return (end.epochDay - start.epochDay).toInt()
+    val start = first?.let(CalendarDay::parse)
+    val end = last?.let(CalendarDay::parse)
+    return if (start != null && end != null) (end.epochDay - start.epochDay).toInt() else 0
 }
 
 private fun Schedule.properties(kind: ItemKind): Map<String, JsonElement> = buildMap {
