@@ -235,7 +235,8 @@ tenant by earliest, first or `LIMIT 1`.
   `last_seen_at`. A suspension stops the next request, not one that is already authenticated.
 - `login` reads the tenant binding without locking for every known user before `verifyPassword`, so
   a refusal for a non-active tenant costs the same as a wrong password.
-- On success, `login` creates the session in one transaction that:
+- On success, `login` creates the session through `issueSession` (`auth/sessionIssuance.ts`) in one
+  transaction that:
   1. re-reads the binding with `lockUserTenantBinding` (user row `FOR KEY SHARE`, then tenant row
      `FOR SHARE`);
   2. takes the installation lock `lockSessionDevice`, which is
@@ -284,17 +285,23 @@ tenant by earliest, first or `LIMIT 1`.
   Microsoft is discovered at its `common` endpoint, so `openid-client` expects each token's issuer to
   be `https://login.microsoftonline.com/<tid>/v2.0` for the token's own `tid`; nothing else
   re-implements that check.
-- `POST /api/auth/external/start` needs a web session and writes one `external_sign_in_states` row
-  (global): the SHA-256 hashes of `state` and of a browser binding, the `nonce` and the PKCE
+- An external sign-in never creates an account and never matches one by email: only an identity
+  somebody linked signs in, into its own user. An unknown identity and an inactive tenant get the same
+  `external_sign_in_refused`. The session is created by `issueSession` (`auth/sessionIssuance.ts`),
+  the same locked issuance `login` uses (see [Sessions and login](#sessions-and-login)); the
+  identity's `last_used_at` is written in that transaction by an `UPDATE` matching its row, so an
+  identity unlinked before that write rolls the session back.
+- `POST /api/auth/external/start` needs a web session for a `link` and none for a `signIn`, and writes
+  one `external_sign_in_states` row (global): the SHA-256 hashes of `state` and of a browser binding, the `nonce` and the PKCE
   verifier, valid for 10 minutes. The verifier is stored unsealed: the master key only wraps tenant
   data keys, and the verifier is single use and useless without the code the provider sends to the
   browser. The binding goes to the browser as the cookie
   `alldots_external_sign_in` (`Path=/api/auth/external; HttpOnly; Secure; SameSite=Lax`).
 - `GET /api/auth/external/callback` consumes the state together with the binding cookie in one
   guarded `UPDATE` and commits it, so a state is used at most once whatever follows. It redeems the
-  code outside any transaction, then links in its own transaction, which re-reads the binding with
-  `lockUserTenantBinding` and requires the state's session to be unrevoked and unexpired
-  (`FOR SHARE`). It always clears the cookie and answers `303` to
+  code outside any transaction, then runs the purpose's write in its own transaction. A link re-reads
+  the binding with `lockUserTenantBinding` and requires the state's session to be unrevoked and
+  unexpired (`FOR SHARE`); a sign-in also sets the session cookie. It always clears the cookie and answers `303` to
   `/?page=external-sign-in&result=<result>` with `Referrer-Policy: no-referrer`. Log lines carry a
   failure reason or error name, never a code, state, nonce, verifier, token or the binding.
 - `externalSignInStatesSweep` deletes states expired for over an hour; the tenant purge deletes a

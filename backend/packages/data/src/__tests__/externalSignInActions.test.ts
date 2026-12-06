@@ -93,6 +93,8 @@ async function runFlow(
     completeExternalSignIn(pool, registry, {
       callbackUrl,
       browserBinding: options.dropBinding ? null : started.browserBinding,
+      userAgent: null,
+      device: { deviceId: null, deviceName: null, deviceKind: "browser", osVersion: null, appVersion: null },
     }),
   );
   const secrets = [

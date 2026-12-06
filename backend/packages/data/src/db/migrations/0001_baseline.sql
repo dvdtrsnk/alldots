@@ -1350,7 +1350,7 @@ CREATE TABLE public.external_sign_in_states (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     expires_at timestamp with time zone DEFAULT (now() + '00:10:00'::interval) NOT NULL,
     used_at timestamp with time zone,
-    CONSTRAINT external_sign_in_states_purpose_check CHECK ((purpose = 'link'::text)),
+    CONSTRAINT external_sign_in_states_purpose_check CHECK ((purpose = ANY (ARRAY['link'::text, 'signIn'::text]))),
     CONSTRAINT external_sign_in_states_provider_check CHECK ((provider = ANY (ARRAY['google'::text, 'microsoft'::text]))),
     CONSTRAINT external_sign_in_states_platform_check CHECK ((platform = 'web'::text))
 );

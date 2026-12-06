@@ -9,6 +9,7 @@ import { startTestOidcProvider, type TestOidcProvider } from "@alldots/data/test
 import {
   createExternalIdentityProviderRegistry,
   createUser,
+  deviceFromUserAgent,
   hashPassword,
   revokeUserSession,
   suspendAccount,
@@ -33,6 +34,7 @@ const CLIENT_SECRET = "google-secret";
 const START_PATH = "/api/auth/external/start";
 const CALLBACK_PATH = "/api/auth/external/callback";
 const LINK_BODY = { provider: "google", purpose: "link", platform: "web" };
+const SIGN_IN_BODY = { provider: "google", purpose: "signIn", platform: "web" };
 
 const startBody = z.object({ authorizeUrl: z.string() });
 const errorBody = z.object({ code: z.string() });
@@ -113,6 +115,7 @@ interface CallbackAnswer {
   result: string | null;
   location: URL | null;
   setCookie: string | null;
+  cookies: string[];
   referrerPolicy: string | null;
 }
 
@@ -163,10 +166,14 @@ function createApi(base: () => string) {
     const { authorizeUrl } = startBody.parse(await res.json());
     return { authorizeUrl, binding: cookieValue(res, EXTERNAL_SIGN_IN_COOKIE_NAME), res };
   };
-  const callback = async (search: string, binding: string | null): Promise<CallbackAnswer> => {
+  const callback = async (
+    search: string,
+    binding: string | null,
+    headers: Record<string, string> = {},
+  ): Promise<CallbackAnswer> => {
     const res = await fetch(`${base()}${CALLBACK_PATH}${search}`, {
       redirect: "manual",
-      headers: binding === null ? {} : { Cookie: `${EXTERNAL_SIGN_IN_COOKIE_NAME}=${binding}` },
+      headers: binding === null ? headers : { ...headers, Cookie: `${EXTERNAL_SIGN_IN_COOKIE_NAME}=${binding}` },
     });
     const locationHeader = res.headers.get("location");
     const location = locationHeader === null ? null : new URL(locationHeader);
@@ -175,6 +182,7 @@ function createApi(base: () => string) {
       result: location?.searchParams.get("result") ?? null,
       location,
       setCookie: res.headers.get("set-cookie"),
+      cookies: res.headers.getSetCookie(),
       referrerPolicy: res.headers.get("referrer-policy"),
     };
   };
@@ -184,7 +192,15 @@ function createApi(base: () => string) {
     const redirected = await op.authorize(started.authorizeUrl, authorizeOptions);
     return callback(redirected.search, started.binding);
   };
-  return { login, webSession, start, startLink, callback, link };
+  /** Starts a sign-in without a session, lets the provider answer, and presents its redirect with the binding. */
+  const signIn = async (headers: Record<string, string> = {}) => {
+    const res = await start({}, SIGN_IN_BODY);
+    expect(res.status).toBe(200);
+    const { authorizeUrl } = startBody.parse(await res.json());
+    const redirected = await op.authorize(authorizeUrl);
+    return callback(redirected.search, cookieValue(res, EXTERNAL_SIGN_IN_COOKIE_NAME), headers);
+  };
+  return { login, webSession, start, startLink, callback, link, signIn };
 }
 
 const CLEARED_BINDING = `${EXTERNAL_SIGN_IN_COOKIE_NAME}=; Path=/api/auth/external; HttpOnly; Secure; SameSite=Lax; Max-Age=0`;
@@ -229,8 +245,14 @@ describe("external sign-in: linking a Google or Microsoft identity on the web", 
       expect(await stateCount()).toBe(1);
     });
 
-    it("answers 401 without a session and writes no state", async () => {
+    it("answers 401 for a link without a session and writes no state", async () => {
       const res = await api.start({});
+      expect(res.status).toBe(401);
+      expect(await stateCount()).toBe(0);
+    });
+
+    it("answers 401 for a body without a purpose and without a session", async () => {
+      const res = await api.start({}, {});
       expect(res.status).toBe(401);
       expect(await stateCount()).toBe(0);
     });
@@ -259,7 +281,7 @@ describe("external sign-in: linking a Google or Microsoft identity on the web", 
 
     it.each([
       ["an unknown provider", { ...LINK_BODY, provider: "apple" }],
-      ["an unknown purpose", { ...LINK_BODY, purpose: "signIn" }],
+      ["an unknown purpose", { ...LINK_BODY, purpose: "merge" }],
       ["an unknown platform", { ...LINK_BODY, platform: "ios" }],
       ["a missing provider", { purpose: "link", platform: "web" }],
       ["a body that is not an object", "[]"],
@@ -467,6 +489,207 @@ describe("external sign-in: linking a Google or Microsoft identity on the web", 
       expect(op.tokenRequestCount()).toBe(tokenRequests);
       expect(await identities()).toEqual([]);
     });
+  });
+});
+
+interface SessionRowView {
+  user_id: string;
+  platform: string;
+  device_kind: string | null;
+  device_name: string | null;
+}
+
+async function sessionRows(): Promise<SessionRowView[]> {
+  const { rows } = await pool.query<SessionRowView>(
+    "SELECT user_id, platform, device_kind, device_name FROM sessions ORDER BY created_at, id",
+  );
+  return rows;
+}
+
+async function userCount(): Promise<number> {
+  const { rows } = await pool.query<{ count: number }>("SELECT count(*)::int AS count FROM users");
+  return rows[0]?.count ?? -1;
+}
+
+const MAC_SAFARI =
+  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15";
+
+describe("external sign-in: signing in to the web with a linked identity", () => {
+  let server: Listening;
+  const api = createApi(() => server.base);
+
+  beforeEach(async () => {
+    await resetDatabase(pool);
+    server = await listen(listenerWith(pool));
+  });
+
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    await server.close();
+  });
+
+  /** Links `subject` to a new user through the link flow and returns the user and how many sessions exist. */
+  async function linkedUser(email: string, subject: string): Promise<UserRow> {
+    const user = await makeUser(email);
+    const { cookie } = await api.webSession(email);
+    op.setNextIdToken({ sub: subject });
+    expect((await api.link(cookie)).result).toBe("linked");
+    return user;
+  }
+
+  it("starts a sign-in without a session and writes a state of nobody", async () => {
+    const res = await api.start({}, SIGN_IN_BODY);
+
+    expect(res.status).toBe(200);
+    expect(cookieValue(res, EXTERNAL_SIGN_IN_COOKIE_NAME)).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    const { rows } = await pool.query<{ purpose: string; user_id: string | null; session_id: string | null }>(
+      "SELECT purpose, user_id, session_id FROM external_sign_in_states",
+    );
+    expect(rows).toEqual([{ purpose: "signIn", user_id: null, session_id: null }]);
+  });
+
+  it("signs the identity's user in to a new web session, sets its cookie and marks the identity used", async () => {
+    const user = await linkedUser("person@example.com", "google-subject-1");
+    const sessionsBefore = await sessionRows();
+    const { rows: before } = await pool.query<{ last_used_at: Date | null }>(
+      "SELECT last_used_at FROM user_external_identities",
+    );
+    expect(before).toEqual([{ last_used_at: null }]);
+    op.setNextIdToken({ sub: "google-subject-1" });
+
+    const answer = await api.signIn({ "User-Agent": MAC_SAFARI });
+
+    expect(answer.status).toBe(303);
+    expect(answer.location?.href).toBe(`${APP_BASE_URL}/?page=external-sign-in&result=signedIn`);
+    expect(answer.referrerPolicy).toBe("no-referrer");
+    expect(answer.cookies).toHaveLength(2);
+    expect(answer.cookies[0]).toBe(CLEARED_BINDING);
+    expect(answer.cookies[1]).toMatch(
+      new RegExp(`^${SESSION_COOKIE_NAME}=[^;]+; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=31536000$`),
+    );
+    const sessionCookie = answer.cookies[1]?.split(";")[0] ?? "";
+    const current = await fetch(`${server.base}/api/auth/session`, { headers: { Cookie: sessionCookie } });
+    expect(current.status).toBe(200);
+    const body = z
+      .object({ user: z.object({ id: z.string() }), session: z.object({ platform: z.string() }) })
+      .parse(await current.json());
+    expect(body).toEqual({ user: { id: user.id }, session: { platform: "web" } });
+    const sessionsAfter = await sessionRows();
+    expect(sessionsAfter.slice(0, sessionsBefore.length)).toEqual(sessionsBefore);
+    expect(sessionsAfter.slice(sessionsBefore.length)).toEqual([
+      {
+        user_id: user.id,
+        platform: "web",
+        device_kind: "browser",
+        device_name: deviceFromUserAgent(MAC_SAFARI).deviceName,
+      },
+    ]);
+    const { rows: after } = await pool.query<{ used: boolean }>(
+      "SELECT last_used_at IS NOT NULL AS used FROM user_external_identities",
+    );
+    expect(after).toEqual([{ used: true }]);
+  });
+
+  it("refuses an identity nobody linked and creates no session and no user", async () => {
+    await linkedUser("person@example.com", "google-subject-1");
+    const sessions = await sessionRows();
+    const users = await userCount();
+    op.setNextIdToken({ sub: "nobody-linked-this" });
+
+    const answer = await api.signIn();
+
+    expect(answer.status).toBe(303);
+    expect(answer.location?.href).toBe(`${APP_BASE_URL}/?page=external-sign-in&result=external_sign_in_refused`);
+    expect(answer.cookies).toEqual([CLEARED_BINDING]);
+    expect(await sessionRows()).toEqual(sessions);
+    expect(await userCount()).toBe(users);
+  });
+
+  it("signs nobody in when the token's email is an account's email but the identity is not linked", async () => {
+    await makeUser("person@example.com");
+    op.setNextIdToken({ sub: "unlinked-subject", email: "person@example.com" });
+
+    const answer = await api.signIn();
+
+    expect(answer.result).toBe("external_sign_in_refused");
+    expect(answer.cookies).toEqual([CLEARED_BINDING]);
+    expect(await sessionRows()).toEqual([]);
+    expect(await userCount()).toBe(1);
+  });
+
+  it("refuses a linked identity whose tenant is suspended, creates no session and leaves the identity unused", async () => {
+    const user = await linkedUser("person@example.com", "google-subject-1");
+    const admin = await makeUser("admin@example.com", "admin");
+    await runAsSystem("test", () =>
+      withTransaction(pool, (client) => suspendAccount(client, { actorUserId: admin.id, targetUserId: user.id })),
+    );
+    const sessions = await sessionRows();
+    op.setNextIdToken({ sub: "google-subject-1" });
+
+    const answer = await api.signIn();
+
+    expect(answer.result).toBe("external_sign_in_refused");
+    expect(answer.cookies).toEqual([CLEARED_BINDING]);
+    expect(await sessionRows()).toEqual(sessions);
+    const { rows } = await pool.query<{ used: boolean }>(
+      "SELECT last_used_at IS NOT NULL AS used FROM user_external_identities",
+    );
+    expect(rows).toEqual([{ used: false }]);
+  });
+
+  it("refuses an identity unlinked while its session was being issued and keeps no session", async () => {
+    await linkedUser("person@example.com", "google-subject-1");
+    const sessions = await sessionRows();
+    op.setNextIdToken({ sub: "google-subject-1" });
+    // Raw DDL: no API can unlink inside the sign-in's own transaction. The trigger deletes the identity at the
+    // session insert, between the identity lookup and the `last_used_at` write, only for this test's user agent.
+    await pool.query(`CREATE FUNCTION test_unlink_during_sign_in() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF NEW.user_agent = 'unlink-during-sign-in' THEN
+          DELETE FROM user_external_identities WHERE user_id = NEW.user_id;
+        END IF;
+        RETURN NEW;
+      END $$`);
+    await pool.query(
+      "CREATE TRIGGER test_unlink_during_sign_in BEFORE INSERT ON sessions FOR EACH ROW EXECUTE FUNCTION test_unlink_during_sign_in()",
+    );
+    let failure: { error: unknown } | undefined;
+    try {
+      const answer = await api.signIn({ "User-Agent": "unlink-during-sign-in" });
+
+      expect(answer.result).toBe("external_sign_in_refused");
+      expect(answer.cookies).toEqual([CLEARED_BINDING]);
+      expect(await sessionRows()).toEqual(sessions);
+      // The rollback also undid the trigger's delete.
+      const { rows } = await pool.query<{ used: boolean }>(
+        "SELECT last_used_at IS NOT NULL AS used FROM user_external_identities",
+      );
+      expect(rows).toEqual([{ used: false }]);
+    } catch (error) {
+      failure = { error };
+    }
+    try {
+      await pool.query("DROP TRIGGER test_unlink_during_sign_in ON sessions");
+      await pool.query("DROP FUNCTION test_unlink_during_sign_in()");
+    } catch (error) {
+      if (failure) throw new AggregateError([failure.error, error], "Test and cleanup failed", { cause: error });
+      throw error;
+    }
+    if (failure) throw failure.error;
+  });
+
+  it("refuses a sign-in state presented without its binding cookie and signs nobody in", async () => {
+    await linkedUser("person@example.com", "google-subject-1");
+    const sessions = await sessionRows();
+    const res = await api.start({}, SIGN_IN_BODY);
+    const { authorizeUrl } = startBody.parse(await res.json());
+    op.setNextIdToken({ sub: "google-subject-1" });
+    const redirected = await op.authorize(authorizeUrl);
+
+    const answer = await api.callback(redirected.search, null);
+
+    expect(answer.result).toBe("external_sign_in_failed");
+    expect(await sessionRows()).toEqual(sessions);
   });
 });
 

@@ -34,6 +34,7 @@ import {
   type PasswordResetMailer,
   type ExternalIdentityProviderRegistry,
   type ExternalSignInOutcome,
+  type ExternalSignInStateOwner,
 } from "@alldots/data";
 import { runAsSystem, runInTenant } from "@alldots/shared";
 import type { Pool } from "pg";
@@ -242,9 +243,12 @@ export function createAuthRequestListener(pool: Pool, options: AuthRequestListen
     const location = new URL("/", options.appBaseUrl);
     location.searchParams.set("page", "external-sign-in");
     location.searchParams.set("result", outcome.result);
+    const cookies = [CLEAR_EXTERNAL_SIGN_IN_COOKIE];
+    // The same cookie `POST /api/auth/login` sets for a web session.
+    if (outcome.result === "signedIn") cookies.push(sessionCookieHeader(outcome.token, SESSION_MAX_LIFETIME_SECONDS));
     res.writeHead(303, {
       Location: location.toString(),
-      "Set-Cookie": CLEAR_EXTERNAL_SIGN_IN_COOKIE,
+      "Set-Cookie": cookies,
       "Referrer-Policy": "no-referrer",
       "Cache-Control": NO_STORE,
     });
@@ -338,19 +342,27 @@ export function createAuthRequestListener(pool: Pool, options: AuthRequestListen
         return;
       }
 
+      // A `signIn` starts without a session; every other purpose needs a web session, checked before the rest of
+      // the body is validated.
       if (req.method === "POST" && url.pathname === EXTERNAL_SIGN_IN_START_PATH) {
         const ip = clientIpFromRequest(req, { trustProxy: options.trustProxy ?? false });
         if (!acquireOrRefuse(res, "externalSignInStart", ip)) return;
-        const identity = await authenticateRequest(pool, req);
-        // The binding travels in a cookie, which only a browser session carries.
-        if (identity.session.platform !== "web") throw new UnauthorizedError();
         const body = requireJsonObjectBody(await readJsonBody(req, { maxBytes: MAX_BODY_BYTES }));
+        let owner: ExternalSignInStateOwner;
+        if (body.purpose === "signIn") {
+          owner = { purpose: "signIn" };
+        } else {
+          const identity = await authenticateRequest(pool, req);
+          // The binding travels in a cookie, which only a browser session carries.
+          if (identity.session.platform !== "web") throw new UnauthorizedError();
+          // Every purpose other than `signIn` is a `link`; an unknown one is refused here.
+          requireKnownField(body, "purpose", EXTERNAL_SIGN_IN_PURPOSES);
+          owner = { purpose: "link", userId: identity.user.id, sessionId: identity.session.id };
+        }
         const started = await startExternalSignIn(pool, externalIdentityProviders, {
+          ...owner,
           provider: requireKnownField(body, "provider", EXTERNAL_SIGN_IN_PROVIDERS),
-          purpose: requireKnownField(body, "purpose", EXTERNAL_SIGN_IN_PURPOSES),
           platform: requireKnownField(body, "platform", EXTERNAL_SIGN_IN_PLATFORMS),
-          userId: identity.user.id,
-          sessionId: identity.session.id,
           redirectUri: externalSignInRedirectUri,
         });
         sendJson(
@@ -370,9 +382,14 @@ export function createAuthRequestListener(pool: Pool, options: AuthRequestListen
         callbackUrl.search = url.search;
         let outcome: ExternalSignInOutcome;
         try {
+          const userAgentHeader = req.headers["user-agent"];
+          const userAgent = typeof userAgentHeader === "string" ? userAgentHeader : null;
           outcome = await completeExternalSignIn(pool, externalIdentityProviders, {
             callbackUrl,
             browserBinding: readExternalSignInCookie(req),
+            userAgent,
+            // As `POST /api/auth/login` derives a browser's device.
+            device: parseLoginDevice({}, "web", userAgent),
           });
         } catch (err) {
           // The browser still has to be sent back and its cookie cleared. Only the error's name is logged: this

@@ -3,40 +3,27 @@ import type { Pool, PoolClient } from "pg";
 import { NotFoundError, UnauthorizedError, ValidationError } from "../errors.js";
 import { withTransaction } from "../db/pool.js";
 import { hashPassword, verifyPassword } from "./passwordHash.js";
-import { generateOpaqueToken, hashToken } from "./token.js";
+import { hashToken } from "./token.js";
 import { anyUserExists, createUser, getUserById } from "./usersStore.js";
 import {
-  createSession,
-  type CreateSessionInput,
   getActiveSessionByTokenHash,
   revokeOtherSessionsForUser,
   revokeSession,
   revokeSessionForUser,
-  revokeSessionsForDevice,
   touchSessionLastSeen,
 } from "./sessionsStore.js";
-import { lockSessionDevice } from "./sessionDeviceLock.js";
+import { issueSession, SESSION_IDLE_TTL_SECONDS_BY_PLATFORM, type LoginDevice } from "./sessionIssuance.js";
 import { recordLoginAttempt, getFailureStreak } from "./loginAttemptsStore.js";
 import { normalizeEmail } from "./emailNormalization.js";
 import { lockoutDurationSeconds } from "./loginLockout.js";
 import type { SessionPlatform, SessionRow, UserRole, UserRow } from "./types.js";
-import {
-  getSoleTenantId,
-  getUserByEmailWithTenantStatus,
-  getUserTenantBinding,
-  lockUserTenantBinding,
-} from "../tenancy/tenantsStore.js";
+import { getSoleTenantId, getUserByEmailWithTenantStatus, getUserTenantBinding } from "../tenancy/tenantsStore.js";
 import { revokePushSubscriptionsForSession } from "../push/pushSubscriptionsStore.js";
 import { seedAccountSystemProjectGuidance } from "../projectAgentGuidance/seedSystemProjectAgentGuidance.js";
 
-const SECONDS_PER_DAY = 60 * 60 * 24;
+export { SESSION_IDLE_TTL_SECONDS_BY_PLATFORM, type LoginDevice } from "./sessionIssuance.js";
 
-/** Idle TTL; each authenticated request slides expiry forward by this much. */
-export const SESSION_IDLE_TTL_SECONDS_BY_PLATFORM: Record<SessionPlatform, number> = {
-  ios: 90 * SECONDS_PER_DAY,
-  macos: 90 * SECONDS_PER_DAY,
-  web: 30 * SECONDS_PER_DAY,
-};
+const SECONDS_PER_DAY = 60 * 60 * 24;
 
 /** Absolute ceiling: a session never outlives `created_at` plus this, however actively it is used. */
 export const SESSION_MAX_LIFETIME_SECONDS = 365 * SECONDS_PER_DAY;
@@ -95,11 +82,6 @@ export interface LoginInput {
   device?: LoginDevice;
 }
 
-export type LoginDevice = Pick<
-  CreateSessionInput,
-  "deviceId" | "deviceName" | "deviceKind" | "osVersion" | "appVersion"
->;
-
 export interface LoginResult {
   token: string;
   session: SessionRow;
@@ -109,7 +91,7 @@ export interface LoginResult {
 }
 
 /**
- * Only the token's hash is stored. Every failure (unknown email, wrong password, active lockout,
+ * The session is created by `issueSession`. Only the token's hash is stored. Every failure (unknown email, wrong password, active lockout,
  * inactive tenant) throws the same `UnauthorizedError`. An active lockout rejects even a correct
  * password and is itself recorded as a failure, so retrying through it extends it.
  *
@@ -144,37 +126,23 @@ export async function login(pool: Pool, input: LoginInput): Promise<LoginResult>
     throw new UnauthorizedError();
   }
 
-  const { token, tokenHash } = generateOpaqueToken();
-  const expiresAt = new Date(Date.now() + SESSION_IDLE_TTL_SECONDS_BY_PLATFORM[input.platform] * 1000);
   const granted = await withTransaction(pool, async (client) => {
-    // Under lock: a concurrent suspension either is seen here or waits and then revokes this session.
-    const locked = await lockUserTenantBinding(client, user.id);
-    if (!locked || locked.status !== "active") return null;
-    const deviceId = input.device?.deviceId ?? null;
-    if (deviceId !== null) {
-      await lockSessionDevice(client, user.id, deviceId);
-    }
-    const created = await createSession(client, {
+    const issued = await issueSession(client, {
       userId: user.id,
-      tokenHash,
       platform: input.platform,
-      expiresAt,
       userAgent: input.userAgent,
-      ...input.device,
+      ...(input.device ? { device: input.device } : {}),
     });
-    if (deviceId !== null) {
-      const replaced = await revokeSessionsForDevice(client, user.id, deviceId, created.id);
-      for (const sessionId of replaced) await revokePushSubscriptionsForSession(client, sessionId);
-    }
+    if (!issued) return null;
     await recordLoginAttempt(client, { email, ip: input.ip, succeeded: true });
-    return { session: created, role: locked.role };
+    return issued;
   });
   if (!granted) {
     await recordLoginAttempt(pool, { email, ip: input.ip, succeeded: false });
     throw new UnauthorizedError();
   }
 
-  return { token, session: granted.session, user: toPublicUser(user), role: granted.role };
+  return { token: granted.token, session: granted.session, user: toPublicUser(user), role: granted.role };
 }
 
 /** Advisory-lock key for the `/setup` critical section; arbitrary but stable. */

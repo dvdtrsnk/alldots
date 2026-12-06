@@ -6,7 +6,9 @@ import { lockUserTenantBinding } from "../tenancy/tenantsStore.js";
 import {
   ExternalIdentityInUseError,
   ExternalProviderAlreadyLinkedError,
+  findExternalIdentity,
   insertExternalIdentity,
+  markExternalIdentityUsed,
 } from "./externalIdentitiesStore.js";
 import type { ExternalIdentityProviderRegistry } from "./externalIdentityProviders.js";
 import {
@@ -14,9 +16,10 @@ import {
   createExternalSignInState,
   type ExternalSignInPlatform,
   type ExternalSignInProvider,
-  type ExternalSignInPurpose,
+  type ExternalSignInStateOwner,
 } from "./externalSignInStatesStore.js";
 import { logger } from "./logger.js";
+import { issueSession, type LoginDevice } from "./sessionIssuance.js";
 
 // The package's public surface of external sign-in, re-exported by `index.ts`.
 export {
@@ -26,6 +29,7 @@ export {
   type ExternalSignInProvider,
   type ExternalSignInPurpose,
   type ExternalSignInPlatform,
+  type ExternalSignInStateOwner,
 } from "./externalSignInStatesStore.js";
 export {
   createExternalIdentityProviderRegistry,
@@ -43,15 +47,13 @@ export class ExternalProviderUnavailableError extends ChokePointError {
 
 const SCOPE = "openid email profile";
 
-export interface StartExternalSignInInput {
+/** A `link` names the signed-in user and session that start it; a `signIn` starts without a session. */
+export type StartExternalSignInInput = ExternalSignInStateOwner & {
   provider: ExternalSignInProvider;
-  purpose: ExternalSignInPurpose;
   platform: ExternalSignInPlatform;
-  userId: string;
-  sessionId: string;
   /** The callback URL registered with the providers. */
   redirectUri: string;
-}
+};
 
 export interface StartedExternalSignIn {
   authorizeUrl: string;
@@ -66,15 +68,8 @@ export async function startExternalSignIn(
 ): Promise<StartedExternalSignIn> {
   if (!providers.isAvailable(input.provider)) throw new ExternalProviderUnavailableError();
   const configuration = await providers.configuration(input.provider);
-  const created = await withTransaction(pool, (client) =>
-    createExternalSignInState(client, {
-      purpose: input.purpose,
-      provider: input.provider,
-      platform: input.platform,
-      userId: input.userId,
-      sessionId: input.sessionId,
-    }),
-  );
+  const { redirectUri: _redirectUri, ...state } = input;
+  const created = await withTransaction(pool, (client) => createExternalSignInState(client, state));
   const authorizeUrl = oidc.buildAuthorizationUrl(configuration, {
     redirect_uri: input.redirectUri,
     scope: SCOPE,
@@ -90,16 +85,22 @@ export async function startExternalSignIn(
 export type ExternalSignInFailure =
   | "external_sign_in_cancelled"
   | "external_sign_in_failed"
+  | "external_sign_in_refused"
   | "external_identity_in_use"
   | "external_provider_already_linked";
 
-export type ExternalSignInOutcome = { result: "linked" } | { result: ExternalSignInFailure };
+/** `signedIn` carries the new session's token, which only the caller's cookie may carry on. */
+export type ExternalSignInOutcome =
+  { result: "linked" } | { result: "signedIn"; token: string } | { result: ExternalSignInFailure };
 
 export interface CompleteExternalSignInInput {
   /** The registered callback URL with the query the provider sent. */
   callbackUrl: URL;
   /** From the starting browser's cookie; `null` when the cookie is missing. */
   browserBinding: string | null;
+  /** The calling browser, for the session a `signIn` creates. */
+  userAgent: string | null;
+  device: LoginDevice;
 }
 
 interface VerifiedIdentity {
@@ -111,6 +112,11 @@ interface VerifiedIdentity {
 function failed(reason: string): ExternalSignInOutcome {
   logger.warn({ reason }, "external_sign_in_failed");
   return { result: "external_sign_in_failed" };
+}
+
+function refused(reason: string): ExternalSignInOutcome {
+  logger.info({ reason }, "external_sign_in_refused");
+  return { result: "external_sign_in_refused" };
 }
 
 /** `openid-client` also reports a timeout, an abort and an unclassified fault as a `ClientError`. */
@@ -177,13 +183,53 @@ async function linkIdentity(
   }
 }
 
+/** Rolls the sign-in's transaction back when its identity was unlinked while the session was being issued. */
+class IdentityUnlinkedError extends Error {
+  constructor() {
+    super("The external identity was unlinked during the sign-in");
+    this.name = "IdentityUnlinkedError";
+  }
+}
+
+/**
+ * Only an identity somebody linked signs in, and only into its own user: an email address never matches an account,
+ * and nothing creates one. The identity is read without a lock, then `issueSession` creates the session. The
+ * `last_used_at` write matches the identity's row by id and user and locks it until commit: an identity deleted
+ * before that write matches nothing and rolls the session back, and a delete after it waits for this commit.
+ */
+async function signIn(
+  pool: Pool,
+  identity: VerifiedIdentity,
+  input: CompleteExternalSignInInput,
+): Promise<ExternalSignInOutcome> {
+  try {
+    return await withTransaction(pool, async (client) => {
+      const linked = await findExternalIdentity(client, identity);
+      if (!linked) return refused("identity_unknown");
+      const issued = await issueSession(client, {
+        userId: linked.userId,
+        platform: "web",
+        userAgent: input.userAgent,
+        device: input.device,
+      });
+      if (!issued) return refused("tenant_inactive");
+      if (!(await markExternalIdentityUsed(client, linked))) throw new IdentityUnlinkedError();
+      return { result: "signedIn", token: issued.token } as const;
+    });
+  } catch (err) {
+    if (err instanceof IdentityUnlinkedError) return refused("identity_unlinked");
+    throw err;
+  }
+}
+
 /**
  * The provider's redirect target. No transaction is open across the provider call:
  * 1. The state is consumed together with its browser binding and committed; it stays used whatever follows.
  * 2. A provider `error` ends the flow as cancelled.
  * 3. Outside any transaction, `openid-client` redeems the code with the stored verifier and validates the ID token
  *    against the stored state and nonce. Any failure of this step ends the flow as failed (see `grantFailed`).
- * 4. The purpose's write runs in its own transaction.
+ * 4. The purpose's write runs in its own transaction: a `link` adds the identity to the state's user, a `signIn`
+ *    issues a web session for the identity's user.
  */
 export async function completeExternalSignIn(
   pool: Pool,
@@ -220,5 +266,5 @@ export async function completeExternalSignIn(
     return grantFailed(err);
   }
 
-  return linkIdentity(pool, consumed, identity);
+  return consumed.purpose === "link" ? linkIdentity(pool, consumed, identity) : signIn(pool, identity, input);
 }

@@ -7,7 +7,7 @@ import { hashToken } from "./token.js";
 export const EXTERNAL_SIGN_IN_PROVIDERS = ["google", "microsoft"] as const;
 export type ExternalSignInProvider = (typeof EXTERNAL_SIGN_IN_PROVIDERS)[number];
 
-export const EXTERNAL_SIGN_IN_PURPOSES = ["link"] as const;
+export const EXTERNAL_SIGN_IN_PURPOSES = ["link", "signIn"] as const;
 export type ExternalSignInPurpose = (typeof EXTERNAL_SIGN_IN_PURPOSES)[number];
 
 export const EXTERNAL_SIGN_IN_PLATFORMS = ["web"] as const;
@@ -19,13 +19,13 @@ function randomValue(): string {
   return randomBytes(RANDOM_BYTES).toString("base64url");
 }
 
-export interface CreateExternalSignInStateInput {
-  purpose: ExternalSignInPurpose;
+/** A `link` belongs to the signed-in user and session that started it; a `signIn` to nobody yet. */
+export type ExternalSignInStateOwner = { purpose: "link"; userId: string; sessionId: string } | { purpose: "signIn" };
+
+export type CreateExternalSignInStateInput = ExternalSignInStateOwner & {
   provider: ExternalSignInProvider;
   platform: ExternalSignInPlatform;
-  userId: string;
-  sessionId: string;
-}
+};
 
 export interface CreatedExternalSignInState {
   /** Sent to the provider as `state`. */
@@ -61,8 +61,8 @@ export async function createExternalSignInState(
       nonce,
       codeVerifier,
       hashToken(browserBinding),
-      input.userId,
-      input.sessionId,
+      input.purpose === "link" ? input.userId : null,
+      input.purpose === "link" ? input.sessionId : null,
     ],
   );
   return {
@@ -73,15 +73,12 @@ export async function createExternalSignInState(
   };
 }
 
-export interface ConsumedExternalSignInState {
-  purpose: "link";
+export type ConsumedExternalSignInState = ExternalSignInStateOwner & {
   provider: ExternalSignInProvider;
   platform: ExternalSignInPlatform;
   nonce: string;
   codeVerifier: string;
-  userId: string;
-  sessionId: string;
-}
+};
 
 /**
  * Marks the state used in one guarded statement (state hash, binding hash, unused, unexpired), so two racing callbacks
@@ -108,20 +105,19 @@ export async function consumeExternalSignInState(
   );
   const row = rows[0];
   if (!row) return null;
-  const purpose = assertKnownValue(EXTERNAL_SIGN_IN_PURPOSES, row.purpose, "external_sign_in_states.purpose");
-  const { user_id: userId, session_id: sessionId } = row;
-  if (userId === null || sessionId === null) {
-    throw new Error("An external_sign_in_states row of purpose link holds no user or session");
-  }
-  return {
-    purpose,
+  const common = {
     provider: assertKnownValue(EXTERNAL_SIGN_IN_PROVIDERS, row.provider, "external_sign_in_states.provider"),
     platform: assertKnownValue(EXTERNAL_SIGN_IN_PLATFORMS, row.platform, "external_sign_in_states.platform"),
     nonce: row.nonce,
     codeVerifier: row.code_verifier,
-    userId,
-    sessionId,
   };
+  const purpose = assertKnownValue(EXTERNAL_SIGN_IN_PURPOSES, row.purpose, "external_sign_in_states.purpose");
+  if (purpose === "signIn") return { purpose, ...common };
+  const { user_id: userId, session_id: sessionId } = row;
+  if (userId === null || sessionId === null) {
+    throw new Error("An external_sign_in_states row of purpose link holds no user or session");
+  }
+  return { purpose, userId, sessionId, ...common };
 }
 
 /** Deletes states that expired over an hour ago, used or not. */
