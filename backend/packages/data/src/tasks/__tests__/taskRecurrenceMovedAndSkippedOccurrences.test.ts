@@ -207,6 +207,16 @@ describe("moved, skipped and closed-ahead occurrences of a task series", () => {
     expect(await projected("2026-12-05", "2026-12-26")).toEqual(["2026-12-05*", "2026-12-19", "2026-12-26"]);
   });
 
+  it.each([
+    ["starts after its occurrence date", "2026-12-19", "2026-12-26", ["2026-12-12*", "2026-12-26"]],
+    ["holds only the day it was moved to", "2026-12-21", "2026-12-21", ["2026-12-12*"]],
+  ])("returns an occurrence moved past the next rule date in a range that %s", async (_label, from, to, expected) => {
+    const id = await task({ date: "2026-12-12" });
+    await put(id, { preset: "weekly" });
+    await update(id, { date: "2026-12-21" });
+    expect(await projected(from, to)).toEqual(expected);
+  });
+
   it("advances an occurrence moved later from the day it was moved to, and records the dates it passed", async () => {
     const id = await task({ date: "2026-12-05" });
     await put(id, { preset: "weekly" });

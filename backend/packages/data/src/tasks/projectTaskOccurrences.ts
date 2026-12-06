@@ -12,6 +12,7 @@ import {
   type TaskRecurrenceMode,
   type TaskRecurrenceRule,
 } from "./taskRecurrenceRule.js";
+import { TASK_DISPLAY_DAY_SQL } from "./taskDisplayDaySql.js";
 import { parseTaskRecurrenceTemplate } from "./taskRecurrenceStore.js";
 
 /** Longest range, in days with both ends counted. */
@@ -98,7 +99,8 @@ function requireCalendarDate(value: string, field: keyof ProjectTaskOccurrencesI
  * Projects every recurring series over `[from, to]`. For each rule date in range and not before `anchor_date`,
  * returns the non-deleted materialized item, else a virtual occurrence from the template plus `date` and `status`
  * (`missed` before `today`, else `notDone`). The anchor bounds virtual dates only: materialized occurrences in range
- * are always returned. An inactive series projects nothing after its last materialized occurrence.
+ * are always returned, and so is one moved into the range from an `occurrenceDate` outside it. An inactive series
+ * projects nothing after its last materialized occurrence.
  *
  * No virtual occurrence is projected on a date the series skipped (`skipped_dates`), nor on a rule date after the
  * current occurrence's `occurrenceDate` up to the day it was moved to: moving it later takes those dates' place.
@@ -163,13 +165,14 @@ export async function projectTaskOccurrences(
   if (series.length === 0) return [];
 
   const itemsResult = await client.query<z.input<typeof itemRowSchema>>(
-    `SELECT id, database_id, properties, computed, created_at, updated_at, version,
-       properties->>'seriesId' AS series_id, properties->>'occurrenceDate' AS occurrence_date
-     FROM items
-     WHERE database_id = (SELECT id FROM databases WHERE owner_module_id = $1) AND deleted_at IS NULL
-       AND properties->>'seriesId' = ANY($2::text[])
-       AND properties->>'occurrenceDate' BETWEEN $3 AND $4
-     ORDER BY properties->>'occurrenceDate', id`,
+    `SELECT i.id, i.database_id, i.properties, i.computed, i.created_at, i.updated_at, i.version,
+       i.properties->>'seriesId' AS series_id, i.properties->>'occurrenceDate' AS occurrence_date
+     FROM items i
+     WHERE i.database_id = (SELECT id FROM databases WHERE owner_module_id = $1) AND i.deleted_at IS NULL
+       AND i.properties->>'seriesId' = ANY($2::text[])
+       AND (i.properties->>'occurrenceDate' BETWEEN $3 AND $4
+            OR ${TASK_DISPLAY_DAY_SQL} COLLATE "C" BETWEEN $3 AND $4)
+     ORDER BY i.properties->>'occurrenceDate', i.id`,
     [TASKS_MODULE_ID, series.map((entry) => entry.seriesId), input.from, input.to],
   );
   const occurrences: ProjectedTaskOccurrence[] = [];
