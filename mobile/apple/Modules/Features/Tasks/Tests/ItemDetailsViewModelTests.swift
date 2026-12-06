@@ -106,10 +106,24 @@ final class ItemDetailsViewModelTests: XCTestCase {
     func testClosingSendsTheTypedTitleAndClosesWhenNothingAsks() {
         let model = ScopeAskingModel(asksScope: false)
         let viewModel = ItemDetailsViewModel(model: model)
-        XCTAssertTrue(viewModel.finish(sending: .setTitle("Porada")))
+        viewModel.type("Porada", into: .title)
+        XCTAssertTrue(viewModel.finish())
         XCTAssertEqual(model.actions, [.setTitle("Porada")])
-        XCTAssertTrue(viewModel.finish(sending: nil))
+        XCTAssertEqual(viewModel.text(.title), "Porada")
+        XCTAssertEqual(viewModel.state.title, "Porada")
+        XCTAssertTrue(viewModel.drafts.isEmpty)
+        XCTAssertTrue(viewModel.finish())
         XCTAssertEqual(model.actions, [.setTitle("Porada")])
+    }
+
+    @MainActor
+    func testTextTypedAsTheStoredOneIsNotSent() {
+        let model = ScopeAskingModel(asksScope: true)
+        let viewModel = ItemDetailsViewModel(model: model)
+        viewModel.type("Schůzka", into: .title)
+        XCTAssertTrue(viewModel.finish())
+        XCTAssertTrue(model.actions.isEmpty)
+        XCTAssertTrue(viewModel.drafts.isEmpty)
     }
 
     @MainActor
@@ -117,19 +131,64 @@ final class ItemDetailsViewModelTests: XCTestCase {
         for scope in [CalendarChangeScope.thisEvent, .futureEvents] {
             let model = ScopeAskingModel(asksScope: true)
             let viewModel = ItemDetailsViewModel(model: model)
-            XCTAssertFalse(viewModel.finish(sending: .setPlace("Brno")))
+            viewModel.type("Brno", into: .place)
+            XCTAssertFalse(viewModel.finish())
+            XCTAssertEqual(viewModel.text(.place), "Brno", "The field keeps the typed text while it asks")
             XCTAssertTrue(viewModel.answerScope(scope))
             XCTAssertEqual(model.actions, [.setPlace("Brno"), .applyScope(scope)])
+            XCTAssertEqual(viewModel.text(.place), "Brno")
+            XCTAssertTrue(viewModel.drafts.isEmpty)
         }
     }
 
     @MainActor
-    func testACancelledScopeKeepsTheSheetOpen() {
+    func testACancelledScopeKeepsTheSheetOpenWithTheTypedText() {
         let model = ScopeAskingModel(asksScope: true)
         let viewModel = ItemDetailsViewModel(model: model)
-        XCTAssertFalse(viewModel.finish(sending: .setTitle("Porada")))
+        viewModel.type("Porada", into: .title)
+        XCTAssertFalse(viewModel.finish())
         XCTAssertFalse(viewModel.answerScope(nil))
         XCTAssertEqual(model.actions, [.setTitle("Porada"), .cancelScope])
+        XCTAssertEqual(model.state.title, "Schůzka")
+        XCTAssertEqual(viewModel.text(.title), "Porada", "Cancel keeps what the person typed")
+
+        // Closing again asks again, and an answer then writes and closes.
+        XCTAssertFalse(viewModel.finish())
+        XCTAssertTrue(viewModel.answerScope(.thisEvent))
+        XCTAssertEqual(model.actions, [.setTitle("Porada"), .cancelScope, .setTitle("Porada"), .applyScope(.thisEvent)])
+        XCTAssertEqual(viewModel.text(.title), "Porada")
+        XCTAssertTrue(viewModel.drafts.isEmpty)
+    }
+
+    @MainActor
+    func testLeavingAFieldAsksWithoutClosingAndKeepsTheTextUntilAnswered() {
+        let model = ScopeAskingModel(asksScope: true)
+        let viewModel = ItemDetailsViewModel(model: model)
+        viewModel.type("Porada", into: .title)
+        viewModel.leave(.title)
+        // Leaving it again while it asks does not send the held change again.
+        viewModel.leave(.title)
+        XCTAssertEqual(model.actions, [.setTitle("Porada")])
+        XCTAssertEqual(viewModel.text(.title), "Porada")
+        XCTAssertFalse(viewModel.answerScope(.futureEvents))
+        XCTAssertEqual(model.actions, [.setTitle("Porada"), .applyScope(.futureEvents)])
+        XCTAssertEqual(viewModel.text(.title), "Porada")
+    }
+
+    @MainActor
+    func testEachTypedChangeIsAskedAboutInTurnBeforeTheSheetCloses() {
+        let model = ScopeAskingModel(asksScope: true)
+        let viewModel = ItemDetailsViewModel(model: model)
+        viewModel.type("Porada", into: .title)
+        viewModel.type("Brno", into: .place)
+        XCTAssertFalse(viewModel.finish())
+        XCTAssertFalse(viewModel.answerScope(.thisEvent))
+        XCTAssertEqual(viewModel.text(.place), "Brno")
+        XCTAssertTrue(viewModel.answerScope(.thisEvent))
+        XCTAssertEqual(
+            model.actions,
+            [.setTitle("Porada"), .applyScope(.thisEvent), .setPlace("Brno"), .applyScope(.thisEvent)]
+        )
     }
 
     @MainActor
@@ -138,7 +197,8 @@ final class ItemDetailsViewModelTests: XCTestCase {
         let viewModel = ItemDetailsViewModel(model: model)
         viewModel.send(.setTimeFrom("10:00"))
         XCTAssertFalse(viewModel.answerScope(.thisEvent))
-        XCTAssertFalse(viewModel.finish(sending: .setTitle("Porada")))
+        viewModel.type("Porada", into: .title)
+        XCTAssertFalse(viewModel.finish())
         XCTAssertTrue(viewModel.answerScope(.thisEvent))
         XCTAssertFalse(viewModel.answerScope(.thisEvent))
     }
@@ -167,15 +227,16 @@ private final class RouterSpy: ItemDetailsRouting {
     }
 }
 
-/// A screen model that, like the shared ViewModel of an occurrence of a repeating event, asks whom a title, place or
-/// time change is for as soon as it is sent, and stops asking once answered.
+/// A screen model that, like the shared ViewModel of an occurrence of a repeating event, holds back a title, place or
+/// time change to ask whom it is for, writes it once answered and drops it on Cancel.
 @MainActor
 private final class ScopeAskingModel: ItemDetailsScreenModel {
 
     // MARK: - Properties
-    private(set) var state = ItemDetailsState(phase: .content)
+    private(set) var state = ItemDetailsState(phase: .content, title: "Schůzka", place: "Praha")
     private(set) var actions: [ItemDetailsAction] = []
     private let asksScope: Bool
+    private var held: ItemDetailsAction?
 
     // MARK: - Init
     init(asksScope: Bool) {
@@ -194,8 +255,28 @@ private final class ScopeAskingModel: ItemDetailsScreenModel {
     func send(_ action: ItemDetailsAction) {
         actions.append(action)
         switch action {
-        case .setTitle, .setPlace, .setTimeFrom: state.askingScope = asksScope
-        case .applyScope, .cancelScope: state.askingScope = false
+        case .setTitle, .setPlace, .setTimeFrom:
+            if asksScope {
+                held = action
+                state.askingScope = true
+            } else {
+                write(action)
+            }
+        case .applyScope:
+            held.map(write)
+            held = nil
+            state.askingScope = false
+        case .cancelScope:
+            held = nil
+            state.askingScope = false
+        default: break
+        }
+    }
+
+    private func write(_ action: ItemDetailsAction) {
+        switch action {
+        case .setTitle(let title): state.title = title
+        case .setPlace(let place): state.place = place
         default: break
         }
     }

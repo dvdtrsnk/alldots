@@ -7,12 +7,12 @@ import SwiftUI
 /// has a place, an all-day switch, start and end and a company derived from its project, and a meeting shows who it
 /// invites, lets the person add and remove invitees where the event allows it, opens an attendee's person and has a
 /// bar to answer it. Both have a description, a project, people, attachments and delete. The pickers push inside the
-/// sheet. Text typed into a field stays in this view until the field is left or the sheet is closed; the shared
-/// ViewModel gets it then. The description is a note in the light note editor, kept as Markdown, which hands each
-/// change to the shared ViewModel. A sheet that also shows another page of the item puts its switch (`principal`) in
-/// the middle of the bar, in place of the title. A change of an occurrence of a repeating event that the shared
-/// ViewModel holds back is asked about in the middle of the screen, as the system Calendar asks: this event only, or
-/// the future ones too.
+/// sheet. Text typed into a field stays in the feature ViewModel until the field is left or the sheet is closed; the
+/// shared ViewModel gets it then. The description is a note in the light note editor, kept as Markdown, which hands
+/// each change to the shared ViewModel. A sheet that also shows another page of the item puts its switch
+/// (`principal`) in the middle of the bar, in place of the title. A change of an occurrence of a repeating event that
+/// the shared ViewModel holds back is asked about in the middle of the screen, as the system Calendar asks: this event
+/// only, or the future ones too; the field keeps the typed text while it asks and after Cancel.
 struct ItemDetailsScreen<Principal: View>: View {
 
     // MARK: - Dependencies
@@ -28,8 +28,6 @@ struct ItemDetailsScreen<Principal: View>: View {
     @Environment(\.dismiss)
     private var dismiss
     @State var path: [ItemDetailsPage] = []
-    @State private var titleDraft: String?
-    @State private var placeDraft: String?
     @State private var confirmingDelete = false
     /// Set by the skip button until the occurrence moves or a notice is dismissed, so a refused skip is explained.
     @State var skipping = false
@@ -41,16 +39,11 @@ struct ItemDetailsScreen<Principal: View>: View {
     @State var pendingChange: InviteeChange?
     /// Set while the description is edited or its blocks are selected; the check then ends that instead of closing.
     @StateObject private var descriptionFocus = NoteEditorFocus()
-    @FocusState private var focus: Field?
+    @FocusState private var focus: ItemDetailsViewModel.Field?
 
     enum TimeField: Hashable {
         case start
         case end
-    }
-
-    fileprivate enum Field: Hashable {
-        case title
-        case place
     }
 
     // MARK: - Init
@@ -172,18 +165,18 @@ private extension ItemDetailsScreen {
         Section {
             HStack(alignment: .firstTextBaseline, spacing: Theme.Spacing.small) {
                 if !isEvent { doneButton }
-                TextField(text: text(\.title, draft: $titleDraft), axis: .vertical) {
+                TextField(text: text(.title), axis: .vertical) {
                     Text("details.titlePlaceholder", bundle: .module)
                 }
                 .font(.title3.weight(.semibold))
                 .strikethrough(state.done || state.skipped)
                 .foregroundStyle(isClosed ? Theme.Colors.secondaryText : Color.primary)
                 .focused($focus, equals: .title)
-                .singleLineTitle(text(\.title, draft: $titleDraft)) { focus = nil }
+                .singleLineTitle(text(.title)) { focus = nil }
                 .accessibilityIdentifier(TasksIdentifiers.detailsTitle)
             }
             if isEvent {
-                TextField(text: text(\.place, draft: $placeDraft)) {
+                TextField(text: text(.place)) {
                     Text("details.place", bundle: .module)
                 }
                 .focused($focus, equals: .place)
@@ -196,7 +189,9 @@ private extension ItemDetailsScreen {
                 onTextChanged: { viewModel.send(.setDescription($0)) }
             )
         }
-        .onChange(of: focus) { old, _ in commit(old) }
+        .onChange(of: focus) { old, _ in
+            if let old { viewModel.leave(old) }
+        }
     }
 
     var doneButton: some View {
@@ -303,41 +298,16 @@ private extension ItemDetailsScreen {
         Binding(get: { viewModel.state.notice != nil }, set: { if !$0 { viewModel.send(.dismissNotice) } })
     }
 
-    /// A field's text: what the person typed until the field is left, then what the shared state holds.
-    func text(_ value: KeyPath<ItemDetailsState, String>, draft: Binding<String?>) -> Binding<String> {
-        Binding(
-            get: { draft.wrappedValue ?? viewModel.state[keyPath: value] },
-            set: { draft.wrappedValue = $0 }
-        )
-    }
-
-    /// Sends the text of the field that was just left, when it changed.
-    func commit(_ field: Field?) {
-        if let edit = takeEdit(field) { viewModel.send(edit) }
-    }
-
-    /// The change of the text typed into `field`, when it differs from the shared state; the field shows the shared
-    /// state again afterwards.
-    func takeEdit(_ field: Field?) -> ItemDetailsAction? {
-        switch field {
-        case .title: take(&titleDraft, current: state.title, ItemDetailsAction.setTitle)
-        case .place: take(&placeDraft, current: state.place, ItemDetailsAction.setPlace)
-        case nil: nil
-        }
-    }
-
-    func take(_ draft: inout String?, current: String, _ action: (String) -> ItemDetailsAction) -> ItemDetailsAction? {
-        defer { draft = nil }
-        guard let typed = draft, typed != current else { return nil }
-        return action(typed)
+    /// A field's text: what the person typed until it is written, then what the shared state holds.
+    func text(_ field: ItemDetailsViewModel.Field) -> Binding<String> {
+        Binding(get: { viewModel.text(field) }, set: { viewModel.type($0, into: field) })
     }
 
     /// Closes the sheet with the text still being typed sent first, as leaving its field would. A change of a
     /// repeating event asks first whom it is for and the sheet closes once that is answered.
     func close() {
-        let edit = takeEdit(focus)
         focus = nil
-        if viewModel.finish(sending: edit) { dismiss() }
+        if viewModel.finish() { dismiss() }
     }
 
     func answerScope(_ scope: CalendarChangeScope?) {
