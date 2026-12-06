@@ -39,7 +39,9 @@ internal class ItemDetailsDependencies(
 /**
  * The Podrobnosti sheet of one task or event. Every edit shows at once and is written in turn, each naming the version
  * the one before it produced; a write that fails shows a notice and loads the item again, so that the sheet shows what
- * the server holds. Text typed into a field arrives only when it is committed.
+ * the server holds. Text typed into a field arrives only when it is committed. A change of the title, the place or the
+ * time of an occurrence of a repeating event first asks whether it is for this occurrence alone or for the later ones
+ * too, and is written once it is answered; for the later ones, the series is split at the occurrence.
  *
  * The item is read again whenever the server reports a change of the calendar or the invitations, or the window
  * learns of a change made outside it ([ItemChanges.elsewhere]; the window's own writes, this sheet's included, are not
@@ -63,6 +65,9 @@ class ItemDetailsViewModel internal constructor(
     private var choicesJob: Job? = null
     private val writes = Mutex()
     private var pendingWrites = 0
+
+    /** The change waiting for the answer to [ItemDetailsState.askingScope]. */
+    private var scoped: ItemChange? = null
     private val meeting: EventAttendanceFlow? = if (kind == ItemKind.EVENT) {
         EventAttendanceFlow(
             dependencies.attendance,
@@ -90,6 +95,8 @@ class ItemDetailsViewModel internal constructor(
             ItemDetailsAction.LoadChoices -> loadChoices()
             ItemDetailsAction.Delete -> delete { dependencies.items.delete(it.kind, it.id) }
             ItemDetailsAction.DeleteFollowing -> delete { dependencies.items.deleteFollowing(it) }
+            is ItemDetailsAction.ApplyScope -> applyScope(action.scope)
+            ItemDetailsAction.CancelScope -> cancelScope()
             is ItemDetailsAction.AnswerAttendance -> meeting?.answer(action.reply, action.onlyOccurrence)
             is ItemDetailsAction.Invite -> meeting?.change(
                 add = action.invitees.map { it.toEventInvitee() },
@@ -105,7 +112,7 @@ class ItemDetailsViewModel internal constructor(
             is ItemDetailsAction.SetPlace, is ItemDetailsAction.SetFlagged, is ItemDetailsAction.SetDate,
             is ItemDetailsAction.SetTimed, is ItemDetailsAction.SetEnded, is ItemDetailsAction.SetTimeFrom,
             is ItemDetailsAction.SetTimeTo, is ItemDetailsAction.SetAllDay, is ItemDetailsAction.SetRepeat,
-            is ItemDetailsAction.SetRepeatRule, ItemDetailsAction.SkipOccurrence,
+            is ItemDetailsAction.SetRepeatRule, ItemDetailsAction.SkipOccurrence, is ItemDetailsAction.SetSeriesEnd,
             is ItemDetailsAction.SelectProject, is ItemDetailsAction.TogglePerson, is ItemDetailsAction.RemoveFile,
             is ItemDetailsAction.Unlink, is ItemDetailsAction.Relink,
             -> edit(action)
@@ -114,7 +121,31 @@ class ItemDetailsViewModel internal constructor(
 
     private fun edit(action: ItemDetailsAction) {
         val current = item ?: return
-        ItemDetailsChanges.of(action, current)?.let { write(current, it) }
+        val change = ItemDetailsChanges.of(action, current) ?: return
+        if (current.asksScope(change)) {
+            scoped = change
+            update { it.copy(askingScope = true) }
+        } else {
+            write(current, change)
+        }
+    }
+
+    private fun applyScope(scope: CalendarChangeScope) {
+        val change = scoped ?: return
+        val current = item ?: return
+        scoped = null
+        update { it.copy(askingScope = false) }
+        when (scope) {
+            CalendarChangeScope.THIS_EVENT -> write(current, change)
+            CalendarChangeScope.FUTURE_EVENTS -> write(current, change, following = true)
+        }
+    }
+
+    /** The sheet shows the item as it was before the change that asked. */
+    private fun cancelScope() {
+        scoped = null
+        update { it.copy(askingScope = false) }
+        publish()
     }
 
     private fun load(silent: Boolean) {
@@ -168,17 +199,24 @@ class ItemDetailsViewModel internal constructor(
         }
     }
 
-    private fun write(current: WorkItem, change: ItemChange) {
+    /** Writes [change] to [current]; [following] writes it to the later occurrences of its series too. */
+    private fun write(current: WorkItem, change: ItemChange, following: Boolean = false) {
         item = current.applied(change)
         publish()
         pendingWrites += 1
         viewModelScope.launch {
             // The answer is applied before the next write starts, so that the next write names the version of this one.
             writes.withLock {
-                val first = guardedUpdate(item ?: current, change)
+                val latest = item ?: current
+                // A split moves the later occurrences by as far as the change moves this one, so it is measured from
+                // the occurrence as it was before the change, under the identity the writes before it left.
+                val target = if (following) current.copy(id = latest.id, version = latest.version) else latest
+                val first = guardedUpdate(target, change, following)
                 // Refused, most often because the item changed elsewhere since it was read: the change the person
-                // just made is made once more against the item as the server holds it now.
-                val result = if (first is RepositoryResult.Failure && first.kind == FailureKind.REJECTED) {
+                // just made is made once more against the item as the server holds it now. A split of a series is
+                // not made again, since its refusal does not come from a version.
+                val refused = first is RepositoryResult.Failure && first.kind == FailureKind.REJECTED
+                val result = if (!following && refused) {
                     when (val fresh = guardedLoad()) {
                         is RepositoryResult.Content -> guardedUpdate(fresh.value, change)
                         is RepositoryResult.Failure -> first
@@ -199,8 +237,12 @@ class ItemDetailsViewModel internal constructor(
         }
     }
 
-    private suspend fun guardedUpdate(target: WorkItem, change: ItemChange): RepositoryResult<WorkItem> = try {
-        dependencies.items.update(target, change)
+    private suspend fun guardedUpdate(
+        target: WorkItem,
+        change: ItemChange,
+        following: Boolean = false,
+    ): RepositoryResult<WorkItem> = try {
+        if (following) dependencies.items.updateFollowing(target, change) else dependencies.items.update(target, change)
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (_: Exception) {
@@ -215,10 +257,17 @@ class ItemDetailsViewModel internal constructor(
         RepositoryResult.Failure(FailureKind.UNAVAILABLE)
     }
 
-    /** The item as the server holds it after a write; edits still waiting keep what they show and take the version. */
+    /**
+     * The item as the server holds it after a write; edits still waiting keep what they show and take its identity and
+     * version, which storing an occurrence or splitting its series changes.
+     */
     private fun accept(written: WorkItem) {
         val latest = item
-        item = if (pendingWrites == 0 || latest == null) written else latest.copy(version = written.version)
+        item = if (pendingWrites == 0 || latest == null) {
+            written
+        } else {
+            latest.copy(id = written.id, version = written.version, series = written.series)
+        }
         publish()
         dependencies.changes.announce()
     }
@@ -302,8 +351,14 @@ private fun WorkItem.applied(change: ItemChange): WorkItem = when (change) {
         repeat = change.repeat,
         repeatRule = if (change.repeat == TaskRepeat.NONE) null else change.rule ?: repeatRule,
     )
+    is ItemChange.SeriesEnd -> copy(seriesEnd = change.date, repeatRule = repeatRule?.copy(until = change.date))
     else -> this
 }
+
+/** Whether [change] of this occurrence of a repeating event asks if the later occurrences take it too. */
+private fun WorkItem.asksScope(change: ItemChange): Boolean =
+    kind == ItemKind.EVENT && series != null &&
+        (change is ItemChange.Title || change is ItemChange.Place || change is ItemChange.Reschedule)
 
 private fun WorkItem.toState(previous: ItemDetailsState): ItemDetailsState {
     val schedule: Schedule = schedule
@@ -327,6 +382,7 @@ private fun WorkItem.toState(previous: ItemDetailsState): ItemDetailsState {
         lengthMinutes = ScheduleRules.lengthMinutes(schedule),
         repeat = repeat,
         repeatRule = repeatRule,
+        seriesEnd = seriesEnd,
         canSkipOccurrence = canSkipOccurrence,
         project = project,
         people = people,

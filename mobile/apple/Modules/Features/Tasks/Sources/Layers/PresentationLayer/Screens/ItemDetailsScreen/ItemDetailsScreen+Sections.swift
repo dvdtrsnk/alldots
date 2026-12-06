@@ -107,6 +107,54 @@ extension ItemDetailsScreen {
                 rowLabel("details.end", symbol: "clock.badge.checkmark", tint: .indigo, detail: lastsText)
             }
         }
+        if let rule = state.repeatRule { seriesRows(rule) }
+    }
+
+    /// How the event's series repeats, and the day it ends, which can be set or removed here; a series cannot end
+    /// before the event shown.
+    @ViewBuilder private func seriesRows(_ rule: RepeatRule) -> some View {
+        LabeledContent {
+            Text(RepeatRuleFormatting.title(rule)).multilineTextAlignment(.trailing)
+        } label: {
+            rowLabel("details.repeat", symbol: "repeat", tint: .gray)
+        }
+        .accessibilityIdentifier(TasksIdentifiers.detailsRepeat)
+        LabeledContent {
+            HStack(spacing: Theme.Spacing.small) {
+                if state.seriesEnd != nil {
+                    DatePicker(selection: seriesEnd, in: firstSeriesEnd..., displayedComponents: .date) {
+                        Text("details.repeatEnd", bundle: .module)
+                    }
+                    .labelsHidden()
+                } else {
+                    Text("details.repeatEnd.never", bundle: .module).foregroundStyle(Theme.Colors.secondaryText)
+                }
+                Toggle(
+                    isOn: Binding(
+                        get: { state.seriesEnd != nil },
+                        set: { viewModel.send(.setSeriesEnd($0 ? state.date ?? today : nil)) }
+                    )
+                ) {
+                    Text("details.repeatEnd", bundle: .module)
+                }
+                .labelsHidden()
+            }
+        } label: {
+            rowLabel("details.repeatEnd", symbol: "calendar.badge.checkmark", tint: .gray)
+        }
+        .accessibilityIdentifier(TasksIdentifiers.detailsRepeatEnd)
+    }
+
+    private var seriesEnd: Binding<Date> {
+        Binding(
+            get: { IsoDay.date(from: state.seriesEnd ?? state.date ?? today) ?? .now },
+            set: { viewModel.send(.setSeriesEnd(IsoDay.string(from: $0))) }
+        )
+    }
+
+    /// The day of the event shown, the earliest its series may end on.
+    private var firstSeriesEnd: Date {
+        IsoDay.date(from: state.date ?? today) ?? .now
     }
 }
 

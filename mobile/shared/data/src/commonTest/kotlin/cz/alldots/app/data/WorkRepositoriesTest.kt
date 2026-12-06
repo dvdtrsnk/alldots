@@ -471,6 +471,122 @@ class WorkRepositoriesTest {
     }
 
     @Test
+    fun anEventSeriesReadsItsRuleAndItsEndAndAStoredOccurrenceReadsThemFromItsSeries() = runTest {
+        val series = """{"id":"s1","databaseId":"d","version":"4","properties":{"name":"Kurz","date":"2026-12-14",""" +
+            """"recurrence":{"kind":"weekdays","days":["mon","tue","wed","thu","fri","sat","sun"]},""" +
+            """"recurrenceEnd":"2026-12-16"}}"""
+        val stored = """{"id":"o1","databaseId":"d","version":"2","properties":{"name":"Kurz","date":"2026-12-15",""" +
+            """"seriesId":"s1","occurrenceDate":"2026-12-15"}}"""
+        val data = work { request -> json(if (request.url.encodedPath.endsWith("/s1")) series else stored) }
+        val daily = RepeatRule(RepeatFrequency.DAILY, until = "2026-12-16")
+
+        for (id in listOf("s1", "s1@2026-12-15", "o1")) {
+            val item = assertIs<RepositoryResult.Content<WorkItem>>(data.details.load(ItemKind.EVENT, id)).value
+            assertEquals(daily, item.repeatRule, id)
+            assertEquals("2026-12-16", item.seriesEnd, id)
+            assertEquals("s1", item.seriesEventId, id)
+        }
+    }
+
+    @Test
+    fun aStoredOccurrenceWhoseSeriesIsGoneHasNoRule() = runTest {
+        val stored = """{"id":"o1","databaseId":"d","version":"2","properties":{"name":"Kurz","date":"2026-12-15",""" +
+            """"seriesId":"s1","occurrenceDate":"2026-12-15"}}"""
+        val data = work { request ->
+            if (request.url.encodedPath.endsWith("/s1")) json("{}", HttpStatusCode.NotFound) else json(stored)
+        }
+        val item = assertIs<RepositoryResult.Content<WorkItem>>(data.details.load(ItemKind.EVENT, "o1")).value
+        assertNull(item.repeatRule)
+        assertNull(item.seriesEventId)
+    }
+
+    @Test
+    fun theEndOfASeriesIsWrittenToTheSeriesAgainstItsVersion() = runTest {
+        val series = """{"id":"s1","databaseId":"d","version":"4","properties":{"name":"Kurz","date":"2026-12-14",""" +
+            """"recurrence":{"kind":"weekdays","days":["mon"]}}}"""
+        val data = work { json(series) }
+        val occurrence = WorkItem(ItemKind.EVENT, "s1@2026-12-21", "4", "Kurz", Schedule("2026-12-21", null, null))
+            .copy(series = SeriesPlace("s1", "2026-12-21"), repeatRule = RepeatRule(RepeatFrequency.WEEKLY))
+
+        val result = data.details.update(occurrence, ItemChange.SeriesEnd("2027-01-31"))
+
+        assertIs<RepositoryResult.Content<WorkItem>>(result)
+        assertEquals("PATCH /api/items/s1", routes(requests[1]))
+        assertEquals(
+            Json.parseToJsonElement("""{"properties":{"recurrenceEnd":"2027-01-31"},"ifVersion":"4"}"""),
+            Json.parseToJsonElement(bodies[1]),
+        )
+        assertTrue(requests.none { it.url.encodedPath.contains("/occurrences/") }, "No occurrence is stored")
+    }
+
+    @Test
+    fun aChangeOfTheLaterOccurrencesSplitsTheSeriesAndWritesTheNewOne() = runTest {
+        val split = """{"id":"s2","databaseId":"d","version":"1","properties":{"name":"Kurz","date":"2026-12-17"}}"""
+        val data = work { request ->
+            if (request.url.encodedPath.endsWith("/split")) json(split, HttpStatusCode.Created) else json(split)
+        }
+        val occurrence = WorkItem(
+            ItemKind.EVENT,
+            "s1@2026-12-16",
+            "4",
+            "Kurz",
+            Schedule("2026-12-16", "09:00", "10:00", "2026-12-17"),
+        ).copy(series = SeriesPlace("s1", "2026-12-16"), repeatRule = RepeatRule(RepeatFrequency.DAILY))
+        val moved = Schedule("2026-12-17", "10:00", "11:30", "2026-12-18")
+
+        val result = data.details.updateFollowing(occurrence, ItemChange.Reschedule(moved))
+
+        val written = assertIs<RepositoryResult.Content<WorkItem>>(result).value
+        assertEquals(
+            listOf("POST /api/events/series/s1/split", "PATCH /api/items/s2", "GET /api/items/s2"),
+            requests.map(::routes),
+        )
+        assertEquals(
+            Json.parseToJsonElement("""{"from":"2026-12-16","to":"2026-12-17"}"""),
+            Json.parseToJsonElement(bodies[0]),
+        )
+        assertEquals(
+            Json.parseToJsonElement(
+                """{"properties":{"timeFrom":"10:00","timeTo":"11:30","endDate":"2026-12-18"},"ifVersion":"1"}""",
+            ),
+            Json.parseToJsonElement(bodies[1]),
+        )
+        assertEquals("s2@2026-12-17", written.id, "The occurrence is now one of the new series")
+    }
+
+    @Test
+    fun aStoredOccurrenceTakesTheChangeOfTheLaterOccurrencesItself() = runTest {
+        val split = """{"id":"s2","databaseId":"d","version":"1","properties":{"name":"Kurz","date":"2026-12-16"}}"""
+        val stored = """{"id":"o1","databaseId":"d","version":"3","properties":{"name":"Kurz","date":"2026-12-16",""" +
+            """"seriesId":"s2","occurrenceDate":"2026-12-16"}}"""
+        val data = work { request ->
+            if (request.url.encodedPath.endsWith("/o1")) json(stored) else json(split)
+        }
+        val occurrence = WorkItem(ItemKind.EVENT, "o1", "2", "Kurz", Schedule("2026-12-16", null, null))
+            .copy(series = SeriesPlace("s1", "2026-12-16"))
+
+        val result = data.details.updateFollowing(occurrence, ItemChange.Title("Lekce"))
+
+        assertIs<RepositoryResult.Content<WorkItem>>(result)
+        assertEquals(Json.parseToJsonElement("""{"from":"2026-12-16"}"""), Json.parseToJsonElement(bodies[0]))
+        val patches = requests.indices.filter { requests[it].method.value == "PATCH" }
+        assertEquals(listOf("PATCH /api/items/s2", "PATCH /api/items/o1"), patches.map { routes(requests[it]) })
+        for (index in patches) {
+            val properties = Json.parseToJsonElement(bodies[index]).jsonObject["properties"]
+            assertEquals(Json.parseToJsonElement("""{"name":"Lekce"}"""), properties)
+        }
+    }
+
+    @Test
+    fun theLaterOccurrencesOfAnEventOutsideASeriesAreNotChanged() = runTest {
+        val data = work { json("{}") }
+        val event = WorkItem(ItemKind.EVENT, "e1", "1", "Kurz", Schedule("2026-12-16", null, null))
+        val result = assertIs<RepositoryResult.Failure>(data.details.updateFollowing(event, ItemChange.Title("x")))
+        assertEquals(FailureKind.REJECTED, result.kind)
+        assertTrue(requests.isEmpty())
+    }
+
+    @Test
     fun theLaterOccurrencesOfAnItemThatDoesNotRepeatAreRefusedWithoutARequest() = runTest {
         val data = work { json("{}") }
         val place = SeriesPlace("s1", "2026-11-24")

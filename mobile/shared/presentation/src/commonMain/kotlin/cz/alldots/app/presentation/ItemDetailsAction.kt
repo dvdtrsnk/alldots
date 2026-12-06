@@ -39,6 +39,18 @@ sealed interface ItemDetailsAction {
     /** A rule the person composed in the custom repeat editor. */
     data class SetRepeatRule(val rule: RepeatRule) : ItemDetailsAction
 
+    /** The last day of a repeating event's series, `YYYY-MM-DD`; `null` repeats it without an end. */
+    data class SetSeriesEnd(val date: String?) : ItemDetailsAction
+
+    /**
+     * The answer to [ItemDetailsState.askingScope]: the change waiting for it is written to this occurrence alone or
+     * to it and every later occurrence of its series.
+     */
+    data class ApplyScope(val scope: CalendarChangeScope) : ItemDetailsAction
+
+    /** The question of [ItemDetailsState.askingScope] was cancelled: the change waiting for it is dropped. */
+    data object CancelScope : ItemDetailsAction
+
     /** Moves a repeating task to its next day without keeping this one, unlike [Skip] (won't do). */
     data object SkipOccurrence : ItemDetailsAction
 

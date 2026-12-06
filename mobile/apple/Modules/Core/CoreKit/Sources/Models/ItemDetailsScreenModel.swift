@@ -40,8 +40,11 @@ public struct ItemDetailsState: Equatable, Sendable {
     public var allDay: Bool
     public var lengthMinutes: Int?
     public var repeats: TaskRepeat
-    /// The rule of a repeating task, for its label and the custom editor; `nil` when it does not repeat.
+    /// The rule of a repeating task, for its label and the custom editor, or of an event's series; `nil` when it does
+    /// not repeat.
     public var repeatRule: RepeatRule?
+    /// The last day of an event's series, `yyyy-MM-dd`; `nil` for a series without an end.
+    public var seriesEnd: String?
     /// An open occurrence of a repeating task, which can move to its next day.
     public var canSkipOccurrence: Bool
     public var project: ProjectRef?
@@ -63,6 +66,9 @@ public struct ItemDetailsState: Equatable, Sendable {
     public var sentAnswer: AttendanceReply?
     /// An occurrence of a repeating event: deleting it asks whether the later occurrences go too.
     public var repeating: Bool
+    /// A change of an occurrence of a repeating event waits to be told whether it is for this occurrence alone or for
+    /// the later ones too.
+    public var askingScope: Bool
 
     public init(
         phase: ItemDetailsPhase = .loading,
@@ -82,6 +88,7 @@ public struct ItemDetailsState: Equatable, Sendable {
         lengthMinutes: Int? = nil,
         repeats: TaskRepeat = .never,
         repeatRule: RepeatRule? = nil,
+        seriesEnd: String? = nil,
         canSkipOccurrence: Bool = false,
         project: ProjectRef? = nil,
         people: [EntityRef] = [],
@@ -96,7 +103,8 @@ public struct ItemDetailsState: Equatable, Sendable {
         notice: FailureKind? = nil,
         attendance: ItemAttendance? = nil,
         sentAnswer: AttendanceReply? = nil,
-        repeating: Bool = false
+        repeating: Bool = false,
+        askingScope: Bool = false
     ) {
         self.phase = phase
         self.kind = kind
@@ -115,6 +123,7 @@ public struct ItemDetailsState: Equatable, Sendable {
         self.lengthMinutes = lengthMinutes
         self.repeats = repeats
         self.repeatRule = repeatRule
+        self.seriesEnd = seriesEnd
         self.canSkipOccurrence = canSkipOccurrence
         self.project = project
         self.people = people
@@ -130,6 +139,7 @@ public struct ItemDetailsState: Equatable, Sendable {
         self.attendance = attendance
         self.sentAnswer = sentAnswer
         self.repeating = repeating
+        self.askingScope = askingScope
     }
 }
 
@@ -201,6 +211,12 @@ public enum ItemDetailsAction: Equatable, Sendable {
     case setRepeatRule(RepeatRule)
     /// Moves a repeating task to its next day without keeping this one, unlike `skip` (won't do).
     case skipOccurrence
+    /// The last day of a repeating event's series; `nil` repeats it without an end.
+    case setSeriesEnd(String?)
+    /// The answer to `askingScope`: the change waiting for it is for this occurrence alone or the later ones too.
+    case applyScope(CalendarChangeScope)
+    /// The question of `askingScope` was cancelled: the change waiting for it is dropped.
+    case cancelScope
     /// `nil` is no project.
     case selectProject(String?)
     case togglePerson(String)

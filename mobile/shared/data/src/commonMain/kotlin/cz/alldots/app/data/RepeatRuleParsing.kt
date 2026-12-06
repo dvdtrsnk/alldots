@@ -30,6 +30,22 @@ internal fun JsonObject.toRepeatRule(): RepeatRule? {
     return parsed?.copy(until = rule?.text("until"), count = rule?.ruleInt("count"))
 }
 
+/**
+ * The rule of an event's `recurrence`, a fixed rule itself, ending on [until] (the series' `recurrenceEnd`); every
+ * weekday once a week reads as every day. `null` for a shape the app cannot read.
+ */
+internal fun JsonObject.toEventRepeatRule(until: String?): RepeatRule? {
+    val rule = try {
+        fixedRepeatRule()
+    } catch (_: MalformedRule) {
+        null
+    } ?: return null
+    val everyDay = rule.frequency == RepeatFrequency.WEEKLY && rule.interval == 1 && rule.weekdays.toSet().size == DAYS
+    return if (everyDay) RepeatRule(RepeatFrequency.DAILY, until = until) else rule.copy(until = until)
+}
+
+private const val DAYS = 7
+
 private fun JsonObject.floatingRepeatRule(): RepeatRule {
     val n = ruleInt("n").need()
     val frequency = when (text("unit")) {

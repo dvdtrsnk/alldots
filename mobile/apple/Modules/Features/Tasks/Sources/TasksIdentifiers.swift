@@ -25,6 +25,7 @@ enum TasksIdentifiers {
     static let detailsProject = "taskDetails.project"
     static let detailsPeople = "taskDetails.people"
     static let detailsRepeat = "taskDetails.repeat"
+    static let detailsRepeatEnd = "taskDetails.repeatEnd"
     static let detailsSkipOccurrence = "taskDetails.skipOccurrence"
 
     static let repeatCustom = "taskDetails.repeat.custom"

@@ -25,6 +25,7 @@ internal object WorkKeys {
     const val SINCE_TIME = "sinceTime"
     const val COMPLETED_ON = "completedOn"
     const val RECURRENCE = "recurrence"
+    const val RECURRENCE_END = "recurrenceEnd"
     const val COLOR = "color"
     const val PROJECT = "project"
     const val FILES = "files"

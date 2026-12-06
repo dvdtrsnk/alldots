@@ -65,6 +65,7 @@ extension SharedItemDetailsScreenModel {
             lengthMinutes: state.lengthMinutes.map { Int(truncating: $0) },
             repeats: TaskRepeat(state.repeat),
             repeatRule: state.repeatRule.map(RepeatRule.init),
+            seriesEnd: state.seriesEnd,
             canSkipOccurrence: state.canSkipOccurrence,
             project: state.project.map(ProjectRef.init),
             people: state.people.map(EntityRef.init),
@@ -79,7 +80,8 @@ extension SharedItemDetailsScreenModel {
             notice: state.notice.map(FailureKind.init),
             attendance: state.attendance.map(ItemAttendance.init),
             sentAnswer: state.sentAnswer.map(AttendanceReply.init),
-            repeating: state.repeating
+            repeating: state.repeating,
+            askingScope: state.askingScope
         )
     }
 
@@ -103,6 +105,8 @@ extension SharedItemDetailsScreenModel {
             SharedSDK.ItemDetailsActionRemoveAttendee(address: address, onlyOccurrence: onlyOccurrence)
         case .openPerson(let personId):
             SharedSDK.ItemDetailsActionOpenPerson(personId: personId)
+        case .setSeriesEnd, .applyScope, .cancelScope:
+            seriesAction(action)
         case .setTitle, .setDescription, .setPlace, .setFlagged, .setRepeat:
             fieldAction(action)
         case .setDate, .setTimed, .setEnded, .setTimeFrom, .setTimeTo, .setAllDay:
@@ -119,6 +123,14 @@ extension SharedItemDetailsScreenModel {
         case .skipOccurrence: SharedSDK.ItemDetailsActionSkipOccurrence.shared
         case .delete: SharedSDK.ItemDetailsActionDelete.shared
         default: SharedSDK.ItemDetailsActionDeleteFollowing.shared
+        }
+    }
+
+    private static func seriesAction(_ action: ItemDetailsAction) -> any SharedSDK.ItemDetailsAction {
+        switch action {
+        case .setSeriesEnd(let date): SharedSDK.ItemDetailsActionSetSeriesEnd(date: date)
+        case .applyScope(let scope): SharedSDK.ItemDetailsActionApplyScope(scope: scope.shared)
+        default: SharedSDK.ItemDetailsActionCancelScope.shared
         }
     }
 

@@ -27,6 +27,7 @@ internal object ItemDetailsChanges {
         is ItemDetailsAction.SetRepeatRule -> ItemChange.Repeat(TaskRepeat.CUSTOM, action.rule)
         ItemDetailsAction.SkipOccurrence ->
             ItemChange.SkipOccurrence.takeIf { item.canSkipOccurrence }
+        is ItemDetailsAction.SetSeriesEnd -> seriesEnd(item, action.date)
         else -> null
     }
 
@@ -59,6 +60,13 @@ internal object ItemDetailsChanges {
             else -> null
         }
         return next?.takeIf { it != current }?.let { ItemChange.Reschedule(it) }
+    }
+
+    /** A series ends no earlier than the occurrence shown, which would otherwise be gone. */
+    private fun seriesEnd(item: WorkItem, date: String?): ItemChange? {
+        val day = item.schedule.date
+        val possible = item.seriesEventId != null && date != item.seriesEnd
+        return ItemChange.SeriesEnd(date).takeIf { possible && (date == null || day == null || date >= day) }
     }
 
     /** An event always has a day, so only a task loses it. */

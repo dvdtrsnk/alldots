@@ -10,7 +10,9 @@ import SwiftUI
 /// pickers push inside the sheet. Text typed into a field stays in this view until the field is left; the shared
 /// ViewModel gets it then. The description is a note in the light note editor, kept as Markdown, which hands each
 /// change to the shared ViewModel. A sheet that also shows another page of the item puts its switch (`principal`) in
-/// the middle of the bar, in place of the title.
+/// the middle of the bar, in place of the title. A change of an occurrence of a repeating event that the shared
+/// ViewModel holds back is asked about in the middle of the screen, as the system Calendar asks: this event only, or
+/// the future ones too.
 struct ItemDetailsScreen<Principal: View>: View {
 
     // MARK: - Dependencies
@@ -106,6 +108,23 @@ struct ItemDetailsScreen<Principal: View>: View {
                 }
             },
             message: { Text(noticeMessage) }
+        )
+        .alert(
+            Text("details.scope.title", bundle: .module),
+            isPresented: Binding(get: { viewModel.state.askingScope }, set: { _ in }),
+            actions: {
+                // Each answer goes to the shared ViewModel, which then stops asking.
+                Button { viewModel.send(.applyScope(.thisEvent)) } label: {
+                    Text("details.scope.thisEvent", bundle: .module)
+                }
+                Button { viewModel.send(.applyScope(.futureEvents)) } label: {
+                    Text("details.scope.futureEvents", bundle: .module)
+                }
+                Button(role: .cancel) { viewModel.send(.cancelScope) } label: {
+                    Text("details.scope.cancel", bundle: .module)
+                }
+            },
+            message: { Text("details.scope.message", bundle: .module) }
         )
         .onChange(of: viewModel.state.date) { skipping = false }
         .accessibilityElement(children: .contain)
