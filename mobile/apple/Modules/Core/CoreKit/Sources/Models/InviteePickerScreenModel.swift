@@ -89,6 +89,7 @@ public struct InviteMailbox: Equatable, Sendable, Identifiable {
 /// The invitee picker. `rows` answer `query`; `picked` are kept across searches until confirmed. `mailboxes` are listed
 /// when an event that invites by mail has several to send from, and `mailboxId` is the chosen one. `saving` while the
 /// people to save are created; `notice` a failed save or mailbox read; `canConfirm` once confirming is possible.
+/// `noMailbox` says an event that invites by mail cannot be confirmed: no mailbox has an address to send from.
 public struct InviteePickerState: Equatable, Sendable {
 
     public var query: String
@@ -100,6 +101,7 @@ public struct InviteePickerState: Equatable, Sendable {
     public var saving: Bool
     public var notice: FailureKind?
     public var canConfirm: Bool
+    public var noMailbox: Bool
 
     public init(
         query: String = "",
@@ -110,7 +112,8 @@ public struct InviteePickerState: Equatable, Sendable {
         mailboxId: String? = nil,
         saving: Bool = false,
         notice: FailureKind? = nil,
-        canConfirm: Bool = false
+        canConfirm: Bool = false,
+        noMailbox: Bool = false
     ) {
         self.query = query
         self.phase = phase
@@ -121,6 +124,7 @@ public struct InviteePickerState: Equatable, Sendable {
         self.saving = saving
         self.notice = notice
         self.canConfirm = canConfirm
+        self.noMailbox = noMailbox
     }
 }
 
