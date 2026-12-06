@@ -338,6 +338,32 @@ class CalendarGesturesTest : MainDispatcherTest() {
             vm.close()
         }
 
+    @Test fun `a refused write for the later events puts them back with the dragged one`() = runTest(dispatcher) {
+        val later = entry(
+            "series@2026-10-17",
+            schedule = schedule("09:00", "09:30", DAY_ZERO.plusDays(1)),
+            readOnly = true,
+            seriesId = "series",
+        )
+        serve(STANDUP, later)
+        val vm = loaded()
+        val gate = CompletableDeferred<Unit>()
+        repository.writeGate = gate
+        repository.writeResult = RepositoryResult.Failure(FailureKind.REJECTED)
+        act(vm, CalendarAction.Gesture.DragMove(STANDUP.id, "2026-10-16", 8 * 60, false, null))
+        act(vm, CalendarAction.Gesture.EndDrag(true))
+        vm.onAction(CalendarAction.Gesture.ApplyScope(CalendarChangeScope.FUTURE_EVENTS))
+        runCurrent()
+        assertEquals(8 * 60, vm.item(later.id).startMinutes, "The later occurrence is drawn moved while the write runs")
+
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(9 * 60, vm.item(STANDUP.id).startMinutes)
+        assertEquals(9 * 60, vm.item(later.id).startMinutes)
+        assertEquals(FailureKind.REJECTED, vm.state.value.problemFailure)
+        vm.close()
+    }
+
     @Test fun `cancelling the question puts the event back and writes nothing`() = runTest(dispatcher) {
         serve(STANDUP)
         val vm = loaded()
