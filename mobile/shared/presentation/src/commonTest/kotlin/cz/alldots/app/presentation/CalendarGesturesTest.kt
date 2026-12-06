@@ -161,13 +161,14 @@ class CalendarGesturesTest : MainDispatcherTest() {
         vm.close()
     }
 
-    @Test fun `a drop keeps its preview until the answer and a second drop meanwhile is written after it`() =
+    @Test fun `a drop shows the item at its new place at once and a second drop meanwhile is written after it`() =
         runTest(dispatcher) {
             serve(MEETING, INVOICE)
             val vm = loaded()
             act(vm, CalendarAction.Gesture.DragMove("meeting", "2026-10-16", 15 * 60, false, null))
             vm.onAction(CalendarAction.Gesture.EndDrag(true))
-            assertEquals(true, vm.state.value.drag?.committing)
+            assertNull(vm.state.value.drag, "No preview, and so no trace of the old place, while the write runs")
+            assertEquals(15 * 60 to 16 * 60 + 30, vm.item("meeting").let { it.startMinutes to it.endMinutes })
             act(vm, CalendarAction.Gesture.DragMove("invoice", "2026-10-16", 8 * 60, false, null))
             vm.onAction(CalendarAction.Gesture.EndDrag(true))
             runCurrent()

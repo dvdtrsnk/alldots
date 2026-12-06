@@ -17,6 +17,8 @@ final class CalendarViewModel: ObservableObject {
     @Published private(set) var newEvent: CalendarNewEvent?
     /// Whether the list the shared model opens next starts searching.
     private var searchesAgenda = false
+    /// Whether `newEvent` stays drawn after its sheet closed, until the days shown hold what the sheet saved.
+    private var newEventAwaitsWrite = false
 
     // MARK: - Init
     init(model: any CalendarScreenModel, router: any CalendarRouting) {
@@ -29,7 +31,7 @@ final class CalendarViewModel: ObservableObject {
     /// Applies shared state and effects until the screen's task is cancelled.
     func observe() async {
         await model.observe(
-            onState: { [weak self] in self?.state = $0 },
+            onState: { [weak self] in self?.apply($0) },
             onEffect: { [weak self] in self?.route($0) }
         )
     }
@@ -57,7 +59,8 @@ final class CalendarViewModel: ObservableObject {
     /// A long press on an empty place of `day` holds a new event starting at `startMinutes`, or moves the one held.
     func holdNewEvent(day: String, startMinutes: Int) {
         let start = min(max(startMinutes, 0), CalendarNewEvent.latestStart)
-        if newEvent?.day == day, newEvent?.startMinutes == start { return }
+        if newEvent?.day == day, newEvent?.startMinutes == start, !newEventAwaitsWrite { return }
+        newEventAwaitsWrite = false
         newEvent = CalendarNewEvent(day: day, startMinutes: start, opened: false)
     }
 
@@ -84,13 +87,32 @@ final class CalendarViewModel: ObservableObject {
 // MARK: - Private
 private extension CalendarViewModel {
 
+    func apply(_ newState: CalendarState) {
+        state = newState
+        if newEventAwaitsWrite, !newState.awaitsWrite {
+            newEventAwaitsWrite = false
+            newEvent = nil
+        }
+    }
+
+    /// The sheet of the new event closed: an event it saved is drawn in its place until the days shown hold it, so its
+    /// place is never empty in between.
+    func newItemClosed() {
+        open(.newItemClosed)
+        if model.state.awaitsWrite, newEvent != nil {
+            newEventAwaitsWrite = true
+        } else {
+            newEvent = nil
+        }
+    }
+
     func route(_ effect: CalendarEffect) {
         switch effect {
         case .openDetails(let itemId, let kind, let day): router.showDetails(itemId: itemId, kind: kind, day: day)
         case .openCalendars: router.showCalendars()
         case .openInvitations: router.showInvitations()
         case .openNewItem(let day, let startMinutes):
-            router.showNewItem(day: day, startMinutes: startMinutes) { [weak self] in self?.newEvent = nil }
+            router.showNewItem(day: day, startMinutes: startMinutes) { [weak self] in self?.newItemClosed() }
         case .openSleep(let night): router.showSleepNight(night: night)
         case .openAgenda(let day):
             router.showAgenda(from: day, searching: searchesAgenda)

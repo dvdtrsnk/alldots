@@ -35,7 +35,7 @@ class CalendarViewModel internal constructor(
     private var copied: CalendarEntry? = null
 
     init {
-        reloadOnChanges(dataChanges) { if (idle) reload() }
+        reloadOnChanges(dataChanges) { if (idle) reload(restart = false) }
         start()
         requestAccountSync(syncAccounts)
     }
@@ -55,7 +55,7 @@ class CalendarViewModel internal constructor(
             CalendarAction.Navigation.Retry -> retry()
             CalendarAction.Navigation.Refresh -> {
                 requestAccountSync(syncAccounts)
-                if (idle) reload()
+                if (idle) reload(restart = false)
             }
             is CalendarAction.Navigation.Show -> CalendarDay.parse(action.day)?.let { navigate(action.zoom, it) }
             is CalendarAction.Navigation.Page -> page(action.steps)
@@ -107,15 +107,16 @@ class CalendarViewModel internal constructor(
     }
 
     private fun open(action: CalendarAction.Open) {
-        emit(
-            when (action) {
-                CalendarAction.Open.Calendars -> CalendarEffect.OpenCalendars
-                CalendarAction.Open.Invitations -> CalendarEffect.OpenInvitations
-                is CalendarAction.Open.NewItem -> CalendarEffect.OpenNewItem(action.day, action.startMinutes)
-                is CalendarAction.Open.Sleep -> CalendarEffect.OpenSleep(action.night)
-                is CalendarAction.Open.Agenda -> CalendarEffect.OpenAgenda(action.day)
-            },
-        )
+        val effect = when (action) {
+            CalendarAction.Open.Calendars -> CalendarEffect.OpenCalendars
+            CalendarAction.Open.Invitations -> CalendarEffect.OpenInvitations
+            is CalendarAction.Open.NewItem -> CalendarEffect.OpenNewItem(action.day, action.startMinutes)
+            // A new item saved in the sheet stays where it was held until the window read after it shows it.
+            CalendarAction.Open.NewItemClosed -> null
+            is CalendarAction.Open.Sleep -> CalendarEffect.OpenSleep(action.night)
+            is CalendarAction.Open.Agenda -> CalendarEffect.OpenAgenda(action.day)
+        }
+        if (effect != null) emit(effect) else update { it.copy(awaitsWrite = writesShown.awaitWrites()) }
     }
 
     private fun moveToDay(itemId: String, day: String) {
@@ -123,7 +124,11 @@ class CalendarViewModel internal constructor(
         val target = CalendarDay.parse(day)
         if (entry != null && target != null && entry.isEditable) {
             val schedule = ScheduleEditing.toDay(entry.schedule, target)
-            if (schedule != entry.schedule) queued(entry.id, null) { current, _ -> edit.reschedule(current, schedule) }
+            if (schedule != entry.schedule) {
+                queued(entry.id, null, CalendarPlacing(entry.id, schedule, following = false)) { current, _ ->
+                    edit.reschedule(current, schedule)
+                }
+            }
         }
         update { it.copy(selectedItemId = null) }
     }
@@ -153,7 +158,9 @@ class CalendarViewModel internal constructor(
             CalendarClipboardMode.CUT -> {
                 // The item as the window shows it now: it may have changed since it was cut.
                 if (entryOf(entry.id) != null) {
-                    queued(entry.id, null) { current, _ -> edit.reschedule(current, schedule) }
+                    queued(entry.id, null, CalendarPlacing(entry.id, schedule, following = false)) { current, _ ->
+                        edit.reschedule(current, schedule)
+                    }
                 } else {
                     write { edit.reschedule(entry, schedule) }
                 }
