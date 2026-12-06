@@ -38,6 +38,11 @@ final class CalendarAgendaViewModel: ObservableObject {
         model.send(.loadMore)
     }
 
+    /// Searches the whole calendar for `text`; an empty text shows the agenda again.
+    func search(_ text: String) {
+        model.send(.search(text))
+    }
+
     func open(_ entry: CalendarAgendaEntry) {
         model.send(.open(id: entry.id))
     }
@@ -46,7 +51,7 @@ final class CalendarAgendaViewModel: ObservableObject {
     private func route(_ effect: CalendarAgendaEffect) {
         switch effect {
         case .openDetails(let kind, let id):
-            let day = state.days.first { $0.entries.contains { $0.id == id } }?.day ?? ""
+            let day = (state.days + state.matches).first { $0.entries.contains { $0.id == id } }?.day ?? ""
             router.showDetails(itemId: id, kind: kind == .event ? .event : .task, day: day)
         }
     }

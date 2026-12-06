@@ -2,13 +2,20 @@ package cz.alldots.app.presentation
 
 import androidx.lifecycle.viewModelScope
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.SearchGroupType
+import cz.alldots.app.core.SearchSubtitleKind
 import cz.alldots.app.domain.CalendarAgendaPage
 import cz.alldots.app.domain.CalendarAgendaRepository
 import cz.alldots.app.domain.CalendarDay
 import cz.alldots.app.domain.CalendarEntry
 import cz.alldots.app.domain.CalendarEntryKind
+import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.SearchEverything
+import cz.alldots.app.domain.SearchGroup
+import cz.alldots.app.domain.SearchResult
 import cz.alldots.app.domain.agendaDays
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
@@ -18,14 +25,20 @@ import kotlinx.coroutines.launch
  * The calendar as a list: the stored events and tasks from [from] (`YYYY-MM-DD`) on, by day, a page at a time. A
  * retry supersedes the reads before it, and a page that comes after it is not shown. A [from] that is no day is
  * invalid data, and nothing is read.
+ *
+ * A search asks the server's search for the events and the tasks whose text holds it, wherever they are in time, a
+ * moment after the last keystroke; a newer text supersedes the search before it, and a blank one ends the search. A
+ * new read of the agenda keeps the search.
  */
 class CalendarAgendaViewModel internal constructor(
     from: String,
     private val repository: CalendarAgendaRepository,
+    private val search: SearchEverything,
     changes: Flow<Unit> = emptyFlow(),
 ) : ScreenViewModel<CalendarAgendaState, CalendarAgendaAction, CalendarAgendaEffect>(CalendarAgendaState()) {
     private val first: CalendarDay? = CalendarDay.parse(from)
     private var job: Job? = null
+    private var searchJob: Job? = null
     private var cursor: String? = null
     private var entries: List<CalendarEntry> = emptyList()
 
@@ -39,6 +52,7 @@ class CalendarAgendaViewModel internal constructor(
         when (action) {
             CalendarAgendaAction.Retry -> load()
             CalendarAgendaAction.LoadMore -> loadMore()
+            is CalendarAgendaAction.Search -> startSearch(action.text)
             is CalendarAgendaAction.Open -> open(action.id)
         }
     }
@@ -49,17 +63,17 @@ class CalendarAgendaViewModel internal constructor(
         entries = emptyList()
         val day = first
         if (day == null) {
-            update { CalendarAgendaState(phase = CalendarAgendaPhase.ERROR, failure = FailureKind.INVALID_DATA) }
+            update { it.withAgenda(CalendarAgendaState(CalendarAgendaPhase.ERROR, FailureKind.INVALID_DATA)) }
             return
         }
-        update { CalendarAgendaState() }
+        update { it.withAgenda(CalendarAgendaState()) }
         job = viewModelScope.launch {
             val read = answer { repository.page(day, null) }
             ensureActive()
             when (read) {
                 is Answer.Done -> show(read.value)
                 is Answer.Rejected ->
-                    update { CalendarAgendaState(phase = CalendarAgendaPhase.ERROR, failure = read.kind) }
+                    update { it.withAgenda(CalendarAgendaState(CalendarAgendaPhase.ERROR, read.kind)) }
             }
         }
     }
@@ -99,11 +113,102 @@ class CalendarAgendaViewModel internal constructor(
         }
     }
 
+    private fun startSearch(text: String) {
+        searchJob?.cancel()
+        if (text.isBlank()) {
+            update { it.copy(searchPhase = CalendarAgendaSearchPhase.IDLE, searchFailure = null, matches = emptyList()) }
+            return
+        }
+        update { it.copy(searchPhase = CalendarAgendaSearchPhase.SEARCHING, searchFailure = null) }
+        searchJob = viewModelScope.launch {
+            delay(SEARCH_DEBOUNCE_MILLIS)
+            val found = answer { searchCalendar(text) }
+            ensureActive()
+            update {
+                when (found) {
+                    is Answer.Done -> it.copy(
+                        searchPhase = if (found.value.isEmpty()) {
+                            CalendarAgendaSearchPhase.EMPTY
+                        } else {
+                            CalendarAgendaSearchPhase.RESULTS
+                        },
+                        searchFailure = null,
+                        matches = found.value,
+                    )
+                    is Answer.Rejected -> it.copy(
+                        searchPhase = CalendarAgendaSearchPhase.ERROR,
+                        searchFailure = found.kind,
+                        matches = emptyList(),
+                    )
+                }
+            }
+        }
+    }
+
+    /** The events and the tasks that match [text], by day in date order; a match without a day is in no calendar. */
+    private suspend fun searchCalendar(text: String): RepositoryResult<List<CalendarAgendaDay>> {
+        val groups = mutableListOf<SearchGroup>()
+        for (scope in listOf(SearchGroupType.EVENT, SearchGroupType.TASK)) {
+            when (val found = search(text, scope)) {
+                is RepositoryResult.Failure -> return found
+                is RepositoryResult.Content -> groups += found.value
+            }
+        }
+        val byTime = compareBy<CalendarAgendaEntry> { it.timeFrom != null }.thenBy { it.timeFrom }
+        val days = groups.flatMap { it.matchesByDay() }
+            .groupBy({ it.first }, { it.second })
+            .entries
+            .sortedBy { it.key }
+            .map { (day, list) -> CalendarAgendaDay(day, list.sortedWith(byTime)) }
+        return RepositoryResult.Content(days)
+    }
+
     private fun open(id: String) {
-        val entry = entries.firstOrNull { it.id == id }?.toAgenda() ?: return
+        val entry = entries.firstOrNull { it.id == id }?.toAgenda()
+            ?: state.value.matches.firstNotNullOfOrNull { day -> day.entries.firstOrNull { it.id == id } }
+            ?: return
         emit(CalendarAgendaEffect.OpenDetails(entry.kind, entry.id))
     }
 }
+
+private const val SEARCH_DEBOUNCE_MILLIS = 250L
+
+/** [agenda] with the search of [this] kept. */
+private fun CalendarAgendaState.withAgenda(agenda: CalendarAgendaState): CalendarAgendaState =
+    agenda.copy(searchPhase = searchPhase, searchFailure = searchFailure, matches = matches)
+
+/** Each match of an event or a task group with its day (`YYYY-MM-DD`); one without an item or a day is left out. */
+private fun SearchGroup.matchesByDay(): List<Pair<String, CalendarAgendaEntry>> {
+    val agendaKind = when (type) {
+        SearchGroupType.EVENT -> CalendarAgendaKind.EVENT
+        SearchGroupType.TASK -> CalendarAgendaKind.TASK
+        SearchGroupType.PROJECT, SearchGroupType.CONTACT, SearchGroupType.JOURNAL, SearchGroupType.FILE,
+        SearchGroupType.MAIL, SearchGroupType.CHAT,
+        -> return emptyList()
+    }
+    return results.mapNotNull { it.toAgendaMatch(agendaKind) }
+}
+
+/** A search match as an agenda entry on its day; the server's time range is `HH:mm-HH:mm`. */
+private fun SearchResult.toAgendaMatch(kind: CalendarAgendaKind): Pair<String, CalendarAgendaEntry>? {
+    val id = itemId ?: return null
+    val day = part(SearchSubtitleKind.DATE)?.let(CalendarDay::parse) ?: return null
+    val range = part(SearchSubtitleKind.TIME_RANGE)?.split('-')
+    val timeFrom = range?.getOrNull(0) ?: part(SearchSubtitleKind.TIME)
+    val entry = CalendarAgendaEntry(
+        id = id,
+        kind = kind,
+        title = title,
+        timeFrom = timeFrom,
+        timeTo = range?.getOrNull(1),
+        allDay = timeFrom == null,
+        done = false,
+        place = part(SearchSubtitleKind.PLACE),
+    )
+    return day.toString() to entry
+}
+
+private fun SearchResult.part(kind: SearchSubtitleKind): String? = subtitle.firstOrNull { it.kind == kind }?.value
 
 /** An event or a task as the agenda shows it; the agenda has no derived entries, and any other kind is left out. */
 private fun CalendarEntry.toAgenda(): CalendarAgendaEntry? {
