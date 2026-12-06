@@ -32,6 +32,17 @@ final class CalendarItemCopyTests: XCTestCase {
         XCTAssertNil(Color(hex: "orange"))
     }
 
+    /// The new event a long press holds has no calendar colour; its fill must not follow the view's tint, which the
+    /// system dims to near black while the new-event sheet slides up over it.
+    func testAnItemWithoutACalendarColourIsTheFixedAccentNotTheTint() {
+        let newEvent = CalendarItem(
+            id: "new", kind: .event, title: "New Event", color: "", date: "2026-10-16", allDay: false,
+            startMinutes: 600, endMinutes: 660, hasEnd: true, editable: false
+        )
+        XCTAssertEqual(newEvent.tint, CalendarItem.fallbackTint)
+        XCTAssertNotEqual(newEvent.tint, Color.accentColor)
+    }
+
     func testOnlyAnEditableTaskCanBeTicked() {
         XCTAssertTrue(item().canToggle)
         XCTAssertFalse(item(editable: false).canToggle)
