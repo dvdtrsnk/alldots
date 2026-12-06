@@ -7,8 +7,12 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
-/** An open note read again after the server tells of a change: of its page, or of any item. */
+/**
+ * An open note read again after the server tells of a change: of its page, or of any item; a note kept as text shows
+ * what its owner holds now.
+ */
 @OptIn(ExperimentalCoroutinesApi::class)
 class NoteEditorChangesTest : NoteEditorTest() {
     private val pageChanges = MutableSharedFlow<String>(extraBufferCapacity = 4)
@@ -89,6 +93,51 @@ class NoteEditorChangesTest : NoteEditorTest() {
         itemChanges.emit(Unit)
         runCurrent()
         assertEquals(listOf("From the laptop"), vm.texts())
+        vm.close()
+    }
+
+    @Test fun `text its owner now holds is shown in place`() = runTest(dispatcher) {
+        val vm = loaded(NoteEditorSource.Text("Note 77\n\nSecond"))
+        val kept = vm.block(1).id
+        val received = effects(vm)
+        vm.onAction(NoteEditorAction.ShowText("Note 78\n\nSecond"))
+        settle()
+        assertEquals(listOf("Note 78", "Second"), vm.texts())
+        assertEquals(kept, vm.block(1).id)
+        // What the owner handed over is not handed back to it.
+        assertTrue(received.isEmpty())
+        vm.close()
+    }
+
+    @Test fun `text handed to the owner and echoed back changes nothing`() = runTest(dispatcher) {
+        val vm = loaded(NoteEditorSource.Text("Note"))
+        val received = effects(vm)
+        typed(vm, 0, "Mine")
+        val handed = (received.single() as NoteEditorEffect.TextChanged).markdown
+        val shown = vm.state.value.blocks
+        vm.onAction(NoteEditorAction.ShowText(handed))
+        runCurrent()
+        assertEquals(shown, vm.state.value.blocks)
+        vm.close()
+    }
+
+    @Test fun `text of the owner waits behind a change not handed to it yet`() = runTest(dispatcher) {
+        val vm = loaded(NoteEditorSource.Text("Note"))
+        val received = effects(vm)
+        vm.onAction(NoteEditorAction.SetRuns(vm.block(0).id, listOf(NoteEditorRun("Typed"))))
+        vm.onAction(NoteEditorAction.ShowText("Theirs"))
+        settle()
+        assertEquals(listOf("Typed"), vm.texts())
+        assertEquals("Typed", (received.single() as NoteEditorEffect.TextChanged).markdown)
+        vm.close()
+    }
+
+    @Test fun `text of the owner leaves a page alone`() = runTest(dispatcher) {
+        val vm = following()
+        val before = vm.texts()
+        vm.onAction(NoteEditorAction.ShowText("Elsewhere"))
+        runCurrent()
+        assertEquals(before, vm.texts())
         vm.close()
     }
 }

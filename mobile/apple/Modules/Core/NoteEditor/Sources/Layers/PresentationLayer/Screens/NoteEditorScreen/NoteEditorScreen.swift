@@ -13,6 +13,8 @@ struct NoteEditorScreen: View {
     /// The focus the screen around the note watches; a full page keeps its own.
     @StateObject private var ownFocus = NoteEditorFocus()
     private let givenFocus: NoteEditorFocus?
+    /// What the owner of a note kept as text holds now; nil for a page.
+    private let text: String?
 
     // MARK: - State
     @State private var selection: NoteSelection?
@@ -27,9 +29,14 @@ struct NoteEditorScreen: View {
 
     // MARK: - Init
     /// `viewModel` runs once per editor, when SwiftUI creates the state object.
-    init(viewModel: @autoclosure @escaping () -> NoteEditorViewModel, focus: NoteEditorFocus? = nil) {
+    init(
+        viewModel: @autoclosure @escaping () -> NoteEditorViewModel,
+        focus: NoteEditorFocus? = nil,
+        text: String? = nil
+    ) {
         _viewModel = StateObject(wrappedValue: viewModel())
         givenFocus = focus
+        self.text = text
     }
 
     // MARK: - Body
@@ -49,6 +56,9 @@ struct NoteEditorScreen: View {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(NoteEditorIdentifiers.editor)
             .task { await viewModel.observe() }
+            .onChange(of: text) { _, text in
+                if let text { viewModel.send(.showText(text)) }
+            }
             .onAppear {
                 // A page shown again reads what its subpages changed in it.
                 if hasAppeared { viewModel.send(.refresh) }
@@ -385,16 +395,5 @@ private extension NoteEditorScreen {
     func blurred(_ blockId: String) {
         guard viewModel.editingBlockId == blockId, styledIds == nil, link == nil else { return }
         viewModel.endEditing()
-    }
-}
-
-/// A note that is a screen of its own shows its format bar itself; a note inside another screen leaves it to that
-/// screen, whose bar spans the screen.
-private struct NoteOwnFormatBar: ViewModifier {
-
-    let focus: NoteEditorFocus?
-
-    func body(content: Content) -> some View {
-        if let focus { content.noteFormatBar(focus) } else { content }
     }
 }

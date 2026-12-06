@@ -176,6 +176,9 @@ public enum NoteEditorAction: Equatable, Sendable {
     case setTitle(String)
     /// Writes a waiting change now, as the editor goes away.
     case flush
+    /// The Markdown the owner of a note kept as text holds now, which may have changed elsewhere: shown in place
+    /// unless a change of the note has not reached the owner yet.
+    case showText(String)
 }
 
 /// What typing in one block does. Offsets count UTF-16 units of the block's text.

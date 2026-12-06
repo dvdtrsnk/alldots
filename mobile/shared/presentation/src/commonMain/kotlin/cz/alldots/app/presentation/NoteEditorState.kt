@@ -129,6 +129,12 @@ sealed interface NoteEditorAction {
 
     /** Writes a waiting change now, as the screen goes away. */
     data object Flush : NoteEditorAction
+
+    /**
+     * The Markdown the owner of a note kept as text holds now, which may have changed elsewhere: shown in place unless
+     * a change of the note has not reached the owner yet.
+     */
+    data class ShowText(val markdown: String) : NoteEditorAction
 }
 
 sealed interface NoteEditorEffect {
