@@ -7,8 +7,9 @@ import { isIPv4, isIPv6 } from "node:net";
  * signals matched against the whole mail index) are counted per user; the others are
  * public actions reachable without a session, counted per client address. `mailOauthCallback` is the provider's OAuth
  * redirect target, `calendarWebhook` a Google or Microsoft Graph calendar change notification and `mailWebhook` a
- * Microsoft Graph mail change notification. `externalSignInStart` starts a Google or Microsoft sign-in and
- * `externalSignInCallback` is that provider's redirect target.
+ * Microsoft Graph mail change notification. `externalSignInStart` starts a Google or Microsoft sign-in,
+ * `externalSignInCallback` is that provider's redirect target and `externalSignInHandoff` an app's redemption of the
+ * code that callback handed it.
  */
 export type ThrottledAction =
   | "login"
@@ -17,6 +18,7 @@ export type ThrottledAction =
   | "invitationAccept"
   | "externalSignInStart"
   | "externalSignInCallback"
+  | "externalSignInHandoff"
   | "mailboxCredentialVerification"
   | "mailContentFetch"
   | "mailRemoteSearch"
@@ -39,6 +41,7 @@ export const CLIENT_IP_THROTTLE_LIMITS: Record<ThrottledAction, ClientIpThrottle
   invitationAccept: { maxEvents: 10, windowSeconds: 60 * 60 },
   externalSignInStart: { maxEvents: 30, windowSeconds: 15 * 60 },
   externalSignInCallback: { maxEvents: 30, windowSeconds: 15 * 60 },
+  externalSignInHandoff: { maxEvents: 30, windowSeconds: 15 * 60 },
   mailboxCredentialVerification: { maxEvents: 10, windowSeconds: 15 * 60 },
   mailContentFetch: { maxEvents: 120, windowSeconds: 15 * 60 },
   mailRemoteSearch: { maxEvents: 30, windowSeconds: 15 * 60 },

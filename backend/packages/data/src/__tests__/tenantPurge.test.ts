@@ -14,7 +14,8 @@ import { createAgentRun } from "../agentRuns/agentRunsStore.js";
 import { insertAgentRunEvent } from "../agentRuns/agentRunEventsStore.js";
 import { recordLoginAttempt } from "../auth/loginAttemptsStore.js";
 import { createPasswordResetToken } from "../auth/passwordResetStore.js";
-import { insertExternalIdentity } from "../auth/externalIdentitiesStore.js";
+import { findExternalIdentity, insertExternalIdentity } from "../auth/externalIdentitiesStore.js";
+import { createExternalSignInHandoff } from "../auth/externalSignInHandoffsStore.js";
 import { createExternalSignInState } from "../auth/externalSignInStatesStore.js";
 import { createSession } from "../auth/sessionsStore.js";
 import { createUser } from "../auth/usersStore.js";
@@ -132,13 +133,22 @@ async function seedTenant(tenantId: string): Promise<SeededTenant> {
       userId: user.id,
       sessionId: session.id,
     });
+    const subject = randomUUID();
     await insertExternalIdentity(client, {
       userId: user.id,
       provider: "google",
       issuer: "https://accounts.google.com",
-      subject: randomUUID(),
+      subject,
       emailAtProvider: email,
     });
+    const identity = await findExternalIdentity(client, { issuer: "https://accounts.google.com", subject });
+    if (!identity) throw new Error("expected the identity just linked");
+    const code = await createExternalSignInHandoff(client, {
+      identity,
+      platform: "ios",
+      handoffChallenge: "A".repeat(43),
+    });
+    if (code === null) throw new Error("expected a handoff for the identity just linked");
   });
   await recordLoginAttempt(adminPool, { email, ip: "10.1.2.3", succeeded: true });
   await recordLoginAttempt(adminPool, { email, ip: "10.1.2.4", succeeded: false });
@@ -574,7 +584,9 @@ describe("tenant purge (issue #1055)", () => {
     for (const path of b.filePaths) expect(existsSync(path)).toBe(true);
     expect(b.filePaths).toHaveLength(3);
 
-    const identityRows = async (table: "user_external_identities" | "external_sign_in_states") => {
+    const identityRows = async (
+      table: "user_external_identities" | "external_sign_in_states" | "external_sign_in_handoffs",
+    ) => {
       const { rows } = await adminPool.query<Record<string, unknown>>(
         `SELECT count(*) AS n FROM ${escapeIdentifier(table)} WHERE user_id = $1`,
         [b.userId],
@@ -583,6 +595,7 @@ describe("tenant purge (issue #1055)", () => {
     };
     expect(await identityRows("user_external_identities")).toBe(1);
     expect(await identityRows("external_sign_in_states")).toBe(1);
+    expect(await identityRows("external_sign_in_handoffs")).toBe(1);
 
     await purge();
 
@@ -599,6 +612,7 @@ describe("tenant purge (issue #1055)", () => {
       ["password_reset_tokens", "user_id", b.userId],
       ["user_external_identities", "user_id", b.userId],
       ["external_sign_in_states", "user_id", b.userId],
+      ["external_sign_in_handoffs", "user_id", b.userId],
       ["login_attempts", "email", b.email],
       ["invites", "email", b.email],
       ["tenant_ai_budgets", "tenant_id", tenantB],

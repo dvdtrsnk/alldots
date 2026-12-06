@@ -18,10 +18,12 @@ import {
   changePassword,
   startExternalSignIn,
   completeExternalSignIn,
+  exchangeExternalSignInHandoff,
   createExternalIdentityProviderRegistry,
   EXTERNAL_SIGN_IN_PROVIDERS,
   EXTERNAL_SIGN_IN_PURPOSES,
   EXTERNAL_SIGN_IN_PLATFORMS,
+  NATIVE_EXTERNAL_SIGN_IN_PLATFORMS,
   SESSION_MAX_LIFETIME_SECONDS,
   SESSION_PLATFORMS,
   SESSION_DELIVERY_CHANNEL_BY_PLATFORM,
@@ -33,7 +35,9 @@ import {
   type AuthenticatedIdentity,
   type PasswordResetMailer,
   type ExternalIdentityProviderRegistry,
+  type ExternalSignInCompletion,
   type ExternalSignInOutcome,
+  type ExternalSignInStateClient,
   type ExternalSignInStateOwner,
 } from "@alldots/data";
 import { runAsSystem, runInTenant } from "@alldots/shared";
@@ -100,6 +104,13 @@ const CLEAR_EXTERNAL_SIGN_IN_COOKIE = `${EXTERNAL_SIGN_IN_COOKIE_NAME}=; ${EXTER
 
 const EXTERNAL_SIGN_IN_START_PATH = "/api/auth/external/start";
 const EXTERNAL_SIGN_IN_CALLBACK_PATH = "/api/auth/external/callback";
+const EXTERNAL_SIGN_IN_HANDOFF_PATH = "/api/auth/external/handoff";
+/** Where the callback sends an iOS or macOS app's system browser sheet back to. */
+const APP_SIGN_IN_URL = "alldots://sign-in";
+/** A PKCE S256 challenge: 32 bytes of SHA-256, base64url without padding. */
+const HANDOFF_CHALLENGE_PATTERN = /^[A-Za-z0-9_-]{43}$/;
+/** Longer than any code or verifier this API issues or accepts (RFC 7636 caps a verifier at 128 characters). */
+const MAX_HANDOFF_FIELD_LENGTH = 128;
 
 function externalSignInCookieHeader(binding: string): string {
   return `${EXTERNAL_SIGN_IN_COOKIE_NAME}=${encodeURIComponent(binding)}; ${EXTERNAL_SIGN_IN_COOKIE_ATTRIBUTES}; Max-Age=${EXTERNAL_SIGN_IN_COOKIE_MAX_AGE_SECONDS}`;
@@ -109,6 +120,24 @@ function readExternalSignInCookie(req: IncomingMessage): string | null {
   const cookieHeader = req.headers.cookie;
   if (!cookieHeader) return null;
   return parseCookieHeader(cookieHeader)[EXTERNAL_SIGN_IN_COOKIE_NAME] ?? null;
+}
+
+function requireHandoffChallenge(body: Record<string, unknown>): string {
+  const value = body.handoffChallenge;
+  if (typeof value !== "string" || !HANDOFF_CHALLENGE_PATTERN.test(value)) {
+    throw new ValidationError("'handoffChallenge' must be a base64url S256 challenge of 43 characters", {
+      field: "handoffChallenge",
+    });
+  }
+  return value;
+}
+
+function requireHandoffField(body: Record<string, unknown>, field: string): string {
+  const value = body[field];
+  if (typeof value !== "string" || value.length === 0 || value.length > MAX_HANDOFF_FIELD_LENGTH) {
+    throw new ValidationError(`'${field}' must be a string of 1-${MAX_HANDOFF_FIELD_LENGTH} characters`, { field });
+  }
+  return value;
 }
 
 function requireKnownField<T extends string>(body: Record<string, unknown>, field: string, allowed: readonly T[]): T {
@@ -236,7 +265,8 @@ export function createAuthRequestListener(pool: Pool, options: AuthRequestListen
   const externalSignInRedirectUri = new URL(EXTERNAL_SIGN_IN_CALLBACK_PATH, options.appBaseUrl).toString();
 
   /**
-   * Every callback ends here: the binding cookie is cleared and the browser goes back to the app with the result.
+   * Every browser's callback ends here: the binding cookie is cleared and the browser goes back to the web app with
+   * the result.
    * `no-referrer` keeps the code and state of this request's URL out of the app's `Referer`.
    */
   function redirectExternalSignInResult(res: ServerResponse, outcome: ExternalSignInOutcome): void {
@@ -252,6 +282,28 @@ export function createAuthRequestListener(pool: Pool, options: AuthRequestListen
       "Referrer-Policy": "no-referrer",
       "Cache-Control": NO_STORE,
     });
+    res.end();
+  }
+
+  /**
+   * An app's callback sets and clears no cookie: the app gets `handoff=<code>` for a sign-in, `result=linked` for a
+   * link, or `error=<code>` with the web callback's codes.
+   */
+  function redirectExternalSignInToApp(res: ServerResponse, outcome: ExternalSignInOutcome): void {
+    const location = new URL(APP_SIGN_IN_URL);
+    switch (outcome.result) {
+      case "handoff":
+        location.searchParams.set("handoff", outcome.code);
+        break;
+      case "linked":
+        location.searchParams.set("result", outcome.result);
+        break;
+      case "signedIn":
+        throw new Error("A web session token is never sent to an app");
+      default:
+        location.searchParams.set("error", outcome.result);
+    }
+    res.writeHead(302, { Location: location.toString(), "Referrer-Policy": "no-referrer", "Cache-Control": NO_STORE });
     res.end();
   }
 
@@ -342,34 +394,49 @@ export function createAuthRequestListener(pool: Pool, options: AuthRequestListen
         return;
       }
 
-      // A `signIn` starts without a session; every other purpose needs a web session, checked before the rest of
-      // the body is validated.
+      // A `signIn` starts without a session; every other purpose is a `link` and needs a session, checked before the
+      // rest of the body is validated.
       if (req.method === "POST" && url.pathname === EXTERNAL_SIGN_IN_START_PATH) {
         const ip = clientIpFromRequest(req, { trustProxy: options.trustProxy ?? false });
         if (!acquireOrRefuse(res, "externalSignInStart", ip)) return;
         const body = requireJsonObjectBody(await readJsonBody(req, { maxBytes: MAX_BODY_BYTES }));
         let owner: ExternalSignInStateOwner;
+        let linkingPlatform: SessionPlatform | null = null;
         if (body.purpose === "signIn") {
           owner = { purpose: "signIn" };
         } else {
           const identity = await authenticateRequest(pool, req);
-          // The binding travels in a cookie, which only a browser session carries.
-          if (identity.session.platform !== "web") throw new UnauthorizedError();
           // Every purpose other than `signIn` is a `link`; an unknown one is refused here.
           requireKnownField(body, "purpose", EXTERNAL_SIGN_IN_PURPOSES);
           owner = { purpose: "link", userId: identity.user.id, sessionId: identity.session.id };
+          linkingPlatform = identity.session.platform;
+        }
+        const platform = requireKnownField(body, "platform", EXTERNAL_SIGN_IN_PLATFORMS);
+        // A browser's link is bound by a cookie only a browser session carries; an app links with its own Bearer
+        // session.
+        if (linkingPlatform !== null && linkingPlatform !== platform) throw new UnauthorizedError();
+        let client: ExternalSignInStateClient;
+        if (platform === "web") {
+          if (body.handoffChallenge !== undefined) {
+            throw new ValidationError("'handoffChallenge' is only sent by an app", { field: "handoffChallenge" });
+          }
+          client = { platform };
+        } else {
+          client = { platform, handoffChallenge: requireHandoffChallenge(body) };
         }
         const started = await startExternalSignIn(pool, externalIdentityProviders, {
           ...owner,
+          ...client,
           provider: requireKnownField(body, "provider", EXTERNAL_SIGN_IN_PROVIDERS),
-          platform: requireKnownField(body, "platform", EXTERNAL_SIGN_IN_PLATFORMS),
           redirectUri: externalSignInRedirectUri,
         });
         sendJson(
           res,
           200,
           { authorizeUrl: started.authorizeUrl },
-          { "Set-Cookie": externalSignInCookieHeader(started.browserBinding) },
+          started.browserBinding === null
+            ? undefined
+            : { "Set-Cookie": externalSignInCookieHeader(started.browserBinding) },
         );
         return;
       }
@@ -380,11 +447,11 @@ export function createAuthRequestListener(pool: Pool, options: AuthRequestListen
         if (!acquireOrRefuse(res, "externalSignInCallback", ip)) return;
         const callbackUrl = new URL(externalSignInRedirectUri);
         callbackUrl.search = url.search;
-        let outcome: ExternalSignInOutcome;
+        let completion: ExternalSignInCompletion;
         try {
           const userAgentHeader = req.headers["user-agent"];
           const userAgent = typeof userAgentHeader === "string" ? userAgentHeader : null;
-          outcome = await completeExternalSignIn(pool, externalIdentityProviders, {
+          completion = await completeExternalSignIn(pool, externalIdentityProviders, {
             callbackUrl,
             browserBinding: readExternalSignInCookie(req),
             userAgent,
@@ -394,10 +461,35 @@ export function createAuthRequestListener(pool: Pool, options: AuthRequestListen
         } catch (err) {
           // The browser still has to be sent back and its cookie cleared. Only the error's name is logged: this
           // request's URL and the provider's answers carry the code and state.
+          // The platform is not known here, so the answer goes to the web app.
           logger.error({ errorName: err instanceof Error ? err.name : typeof err }, "external_sign_in_callback_failed");
-          outcome = { result: "external_sign_in_failed" };
+          completion = { platform: "web", outcome: { result: "external_sign_in_failed" } };
         }
-        redirectExternalSignInResult(res, outcome);
+        if (completion.platform === "web") redirectExternalSignInResult(res, completion.outcome);
+        else redirectExternalSignInToApp(res, completion.outcome);
+        return;
+      }
+
+      // Public: an app redeems the code its callback handed it. Counted before the body is read.
+      if (req.method === "POST" && url.pathname === EXTERNAL_SIGN_IN_HANDOFF_PATH) {
+        const ip = clientIpFromRequest(req, { trustProxy: options.trustProxy ?? false });
+        if (!acquireOrRefuse(res, "externalSignInHandoff", ip)) return;
+        const body = requireJsonObjectBody(await readJsonBody(req, { maxBytes: MAX_BODY_BYTES }));
+        const platform = requireKnownField(body, "platform", NATIVE_EXTERNAL_SIGN_IN_PLATFORMS);
+        const handoff = requireHandoffField(body, "handoff");
+        const handoffVerifier = requireHandoffField(body, "handoffVerifier");
+        const userAgentHeader = req.headers["user-agent"];
+        const userAgent = typeof userAgentHeader === "string" ? userAgentHeader : null;
+        const result = await exchangeExternalSignInHandoff(pool, {
+          handoff,
+          handoffVerifier,
+          platform,
+          userAgent,
+          // The same device fields `POST /api/auth/login` accepts for this platform.
+          device: parseLoginDevice(body, platform, userAgent),
+        });
+        // As the native password login answers: the token for the Keychain, no cookie.
+        sendJson(res, 200, { token: result.token, user: { ...result.user, role: result.role } });
         return;
       }
 

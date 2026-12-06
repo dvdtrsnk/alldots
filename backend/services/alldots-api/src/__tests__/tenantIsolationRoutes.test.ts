@@ -422,6 +422,48 @@ function startExternalLink(session: Member): Promise<Answer> {
   return send(session, POST("/api/auth/external/start", { provider: "google", purpose: "link", platform: "web" }));
 }
 
+/**
+ * Links a Google identity to `tenant`'s member through the web flow, then signs in on iOS with it and returns the
+ * handoff code the callback sends to the app, unredeemed.
+ */
+async function externalHandoffFor(tenant: TenantFixture, verifier: string): Promise<string> {
+  const provider = identityProvider;
+  if (!provider) throw new Error("the test identity provider is not running");
+  const subject = `isolation-${randomUUID()}`;
+  const linkStart = await startExternalLink(tenant.webSession);
+  provider.setNextIdToken({ sub: subject });
+  const linkRedirect = await provider.authorize(readString(linkStart.text, "authorizeUrl"));
+  const linked = await send(null, {
+    ...GET(`/api/auth/external/callback${linkRedirect.search}`),
+    headers: { Cookie: `${EXTERNAL_SIGN_IN_COOKIE_NAME}=${bindingOf(linkStart)}` },
+  });
+  expect(linked.headers.location).toBe("https://app.example.test/?page=external-sign-in&result=linked");
+  const signInStart = await send(
+    null,
+    POST("/api/auth/external/start", {
+      provider: "google",
+      purpose: "signIn",
+      platform: "ios",
+      handoffChallenge: createHash("sha256").update(verifier).digest("base64url"),
+    }),
+  );
+  provider.setNextIdToken({ sub: subject });
+  const signInRedirect = await provider.authorize(readString(signInStart.text, "authorizeUrl"));
+  const handedOff = await send(null, GET(`/api/auth/external/callback${signInRedirect.search}`));
+  const code = new URL(handedOff.headers.location ?? "alldots://sign-in").searchParams.get("handoff");
+  if (!code) throw new Error(`expected a handoff code: ${handedOff.status} ${handedOff.headers.location}`);
+  return code;
+}
+
+/** A global identity table, read as the superuser. */
+async function externalSignInHandoffsOf(userId: string): Promise<{ used: boolean }[]> {
+  const { rows } = await adminPool.query<{ used: boolean }>(
+    "SELECT used_at IS NOT NULL AS used FROM external_sign_in_handoffs WHERE user_id = $1 ORDER BY created_at",
+    [userId],
+  );
+  return rows;
+}
+
 function bindingOf(started: Answer): string {
   const match = started.headers["set-cookie"]?.match(new RegExp(`${EXTERNAL_SIGN_IN_COOKIE_NAME}=([^;]+)`));
   if (!match?.[1]) throw new Error(`expected a binding cookie: ${started.status} ${started.text}`);
@@ -3281,6 +3323,11 @@ const ROUTE_CASES: Record<string, RouteCase> = {
   // usable: the state and its binding are consumed together or not at all.
   "external sign-in callback": async () => {
     const statesOfA = await externalSignInStatesOf(a.member.userId);
+    const identityCount = async () => {
+      const { rows } = await adminPool.query<{ n: number }>("SELECT count(*)::int AS n FROM user_external_identities");
+      return rows[0]?.n ?? -1;
+    };
+    const identitiesBefore = await identityCount();
     const stateOfA = startedState(await startExternalLink(a.webSession));
     const bindingOfB = bindingOf(await startExternalLink(b.webSession));
     await leavesAUnchanged(async () => {
@@ -3297,8 +3344,30 @@ const ROUTE_CASES: Record<string, RouteCase> = {
       ...statesOfA,
       { session_id: a.webSession.sessionId, used: false },
     ]);
-    const { rows } = await adminPool.query<{ n: number }>("SELECT count(*)::int AS n FROM user_external_identities");
-    expect(rows[0]?.n).toBe(0);
+    expect(await identityCount()).toBe(identitiesBefore);
+  },
+  // A's handoff code presented with another app's verifier answers exactly like a random code, issues no session,
+  // and stays redeemable by A's app only.
+  "external sign-in handoff": async () => {
+    const verifierOfA = randomBytes(32).toString("base64url");
+    const handoffOfA = await externalHandoffFor(a, verifierOfA);
+    const verifierOfB = randomBytes(32).toString("base64url");
+    const sessionsOfA = async () => {
+      const { rows } = await adminPool.query<{ n: number }>(
+        "SELECT count(*)::int AS n FROM sessions WHERE user_id = $1",
+        [a.member.userId],
+      );
+      return rows[0]?.n ?? -1;
+    };
+    const sessionsBefore = await sessionsOfA();
+    await leavesAUnchanged(async () => {
+      const answer = await expectForeignLikeRandom(null, [handoffOfA], ([handoff]) =>
+        POST("/api/auth/external/handoff", { handoff, handoffVerifier: verifierOfB, platform: "ios" }),
+      );
+      expect(answer.status).toBe(401);
+    });
+    expect(await sessionsOfA()).toBe(sessionsBefore);
+    expect(await externalSignInHandoffsOf(a.member.userId)).toEqual([{ used: false }]);
   },
   // The public callback only reads the redirect target of an open state, and A's state names none,
   // so it is handed on like a random value and stays unused.

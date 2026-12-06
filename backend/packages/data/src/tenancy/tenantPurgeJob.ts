@@ -251,6 +251,11 @@ async function finalise(ctx: PurgeContext): Promise<void> {
       const { rowCount: pushSubscriptions } = await client.query("DELETE FROM push_subscriptions WHERE user_id = $1", [
         user.id,
       ]);
+      // Before the identities: a handoff references the identity that signed in.
+      const { rowCount: externalSignInHandoffs } = await client.query(
+        "DELETE FROM external_sign_in_handoffs WHERE user_id = $1",
+        [user.id],
+      );
       const { rowCount: externalIdentities } = await client.query(
         "DELETE FROM user_external_identities WHERE user_id = $1",
         [user.id],
@@ -274,6 +279,7 @@ async function finalise(ctx: PurgeContext): Promise<void> {
             pushSubscriptions: pushSubscriptions ?? 0,
             externalIdentities: externalIdentities ?? 0,
             externalSignInStates: externalSignInStates ?? 0,
+            externalSignInHandoffs: externalSignInHandoffs ?? 0,
             sessions: sessions ?? 0,
             resetTokens: resetTokens ?? 0,
             loginAttempts: loginAttempts ?? 0,

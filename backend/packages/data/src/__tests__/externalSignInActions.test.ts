@@ -89,7 +89,7 @@ async function runFlow(
     [userId],
   );
   await options.beforeCallback?.();
-  const outcome = await runAsSystem("test", () =>
+  const completion = await runAsSystem("test", () =>
     completeExternalSignIn(pool, registry, {
       callbackUrl,
       browserBinding: options.dropBinding ? null : started.browserBinding,
@@ -106,7 +106,9 @@ async function runFlow(
     ...rows.map((row) => row.code_verifier),
     ...provider.issuedIdTokens(),
   ].filter((value): value is string => typeof value === "string" && value.length > 0);
-  return { outcome, secrets };
+  // Every flow here starts on the web, so every answer goes back to the web, used state or not.
+  expect(completion.platform).toBe("web");
+  return { outcome: completion.outcome, secrets };
 }
 
 describe("external sign-in actions", () => {
@@ -140,10 +142,10 @@ describe("external sign-in actions", () => {
     expectNoSecretLogged(flow);
   });
 
-  it("warns with the reason, not the state, when the binding is missing", async () => {
+  it("warns that the state is unusable, not the state itself, when the binding is missing", async () => {
     const flow = await runFlow(op, { dropBinding: true });
     expect(flow.outcome).toEqual({ result: "external_sign_in_failed" });
-    expect(warn.mock.calls).toEqual([[{ reason: "state_or_binding_missing" }, "external_sign_in_failed"]]);
+    expect(warn.mock.calls).toEqual([[{ reason: "state_unusable" }, "external_sign_in_failed"]]);
     expectNoSecretLogged(flow);
   });
 
@@ -263,8 +265,54 @@ describe("handleExternalSignInStatesSweepTask", () => {
 
     const result = await runAsSystem("test", () => handleExternalSignInStatesSweepTask(pool));
 
-    expect(result).toEqual({ deleted: 2 });
+    expect(result).toEqual({ deleted: 2, deletedHandoffs: 0 });
     const { rows } = await pool.query<{ id: string }>("SELECT id FROM external_sign_in_states ORDER BY id");
+    expect(rows.map((row) => row.id)).toEqual([recentlyExpired, live].sort());
+  });
+
+  it("also deletes handoffs expired for over an hour, used or not, and keeps the others", async () => {
+    op.setNextIdToken({ sub: "sweep-subject" });
+    expect((await runFlow(op)).outcome).toEqual({ result: "linked" });
+    const registry = registryFor(op);
+    const handOff = async () => {
+      const started = await runAsSystem("test", () =>
+        startExternalSignIn(pool, registry, {
+          provider: "google",
+          purpose: "signIn",
+          platform: "ios",
+          handoffChallenge: "A".repeat(43),
+          redirectUri: REDIRECT_URI,
+        }),
+      );
+      op.setNextIdToken({ sub: "sweep-subject" });
+      const callbackUrl = await op.authorize(started.authorizeUrl);
+      const completion = await runAsSystem("test", () =>
+        completeExternalSignIn(pool, registry, {
+          callbackUrl,
+          browserBinding: null,
+          userAgent: null,
+          device: { deviceId: null, deviceName: null, deviceKind: "browser", osVersion: null, appVersion: null },
+        }),
+      );
+      expect(completion).toEqual({ platform: "ios", outcome: { result: "handoff", code: expect.any(String) } });
+    };
+    for (let i = 0; i < 4; i++) await handOff();
+    const { rows: ids } = await pool.query<{ id: string }>("SELECT id FROM external_sign_in_handoffs ORDER BY id");
+    const [expiredUnused, expiredUsed, recentlyExpired, live] = ids.map((row) => row.id);
+    // Production writes handoffs valid for two minutes; ageing the rows stands in for waiting them out.
+    await pool.query(
+      `UPDATE external_sign_in_handoffs SET expires_at = now() - interval '61 minutes' WHERE id = ANY($1::uuid[])`,
+      [[expiredUnused, expiredUsed]],
+    );
+    await pool.query("UPDATE external_sign_in_handoffs SET used_at = now() WHERE id = $1", [expiredUsed]);
+    await pool.query("UPDATE external_sign_in_handoffs SET expires_at = now() - interval '59 minutes' WHERE id = $1", [
+      recentlyExpired,
+    ]);
+
+    const result = await runAsSystem("test", () => handleExternalSignInStatesSweepTask(pool));
+
+    expect(result).toEqual({ deleted: 0, deletedHandoffs: 2 });
+    const { rows } = await pool.query<{ id: string }>("SELECT id FROM external_sign_in_handoffs ORDER BY id");
     expect(rows.map((row) => row.id)).toEqual([recentlyExpired, live].sort());
   });
 });

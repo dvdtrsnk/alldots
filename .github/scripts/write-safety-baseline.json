@@ -1,6 +1,5 @@
 {
   "unsafeWrites": [
-    "packages/data/src/auth/externalSignInStatesStore.ts::2b63d57e70ca",
     "packages/data/src/auth/passwordResetStore.ts::88c2b33a30ad",
     "packages/data/src/auth/sessionsStore.ts::faa37856cf24",
     "packages/data/src/auth/usersStore.ts::8b558d3e6405",

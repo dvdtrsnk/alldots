@@ -1,7 +1,7 @@
 import * as oidc from "openid-client";
 import type { Pool, PoolClient } from "pg";
 import { withTransaction } from "../db/pool.js";
-import { ChokePointError } from "../errors.js";
+import { ChokePointError, UnauthorizedError } from "../errors.js";
 import { lockUserTenantBinding } from "../tenancy/tenantsStore.js";
 import {
   ExternalIdentityInUseError,
@@ -11,24 +11,34 @@ import {
   markExternalIdentityUsed,
 } from "./externalIdentitiesStore.js";
 import type { ExternalIdentityProviderRegistry } from "./externalIdentityProviders.js";
+import { consumeExternalSignInHandoff, createExternalSignInHandoff } from "./externalSignInHandoffsStore.js";
 import {
   consumeExternalSignInState,
   createExternalSignInState,
+  findExternalSignInStatePlatform,
   type ExternalSignInPlatform,
   type ExternalSignInProvider,
+  type ExternalSignInStateClient,
   type ExternalSignInStateOwner,
+  type NativeExternalSignInPlatform,
+  type ConsumedExternalSignInState,
 } from "./externalSignInStatesStore.js";
 import { logger } from "./logger.js";
 import { issueSession, type LoginDevice } from "./sessionIssuance.js";
+import type { SessionRow, UserRole, UserRow } from "./types.js";
+import { getUserById } from "./usersStore.js";
 
 // The package's public surface of external sign-in, re-exported by `index.ts`.
 export {
   EXTERNAL_SIGN_IN_PROVIDERS,
   EXTERNAL_SIGN_IN_PURPOSES,
   EXTERNAL_SIGN_IN_PLATFORMS,
+  NATIVE_EXTERNAL_SIGN_IN_PLATFORMS,
   type ExternalSignInProvider,
   type ExternalSignInPurpose,
   type ExternalSignInPlatform,
+  type NativeExternalSignInPlatform,
+  type ExternalSignInStateClient,
   type ExternalSignInStateOwner,
 } from "./externalSignInStatesStore.js";
 export {
@@ -47,17 +57,21 @@ export class ExternalProviderUnavailableError extends ChokePointError {
 
 const SCOPE = "openid email profile";
 
-/** A `link` names the signed-in user and session that start it; a `signIn` starts without a session. */
-export type StartExternalSignInInput = ExternalSignInStateOwner & {
-  provider: ExternalSignInProvider;
-  platform: ExternalSignInPlatform;
-  /** The callback URL registered with the providers. */
-  redirectUri: string;
-};
+/**
+ * A `link` names the signed-in user and session that start it; a `signIn` starts without a session. An app's start
+ * carries the challenge of its handoff verifier.
+ */
+export type StartExternalSignInInput = ExternalSignInStateOwner &
+  ExternalSignInStateClient & {
+    provider: ExternalSignInProvider;
+    /** The callback URL registered with the providers. */
+    redirectUri: string;
+  };
 
 export interface StartedExternalSignIn {
   authorizeUrl: string;
-  browserBinding: string;
+  /** For the starting browser's cookie; `null` for an app. */
+  browserBinding: string | null;
 }
 
 /** The provider is discovered before the state is written, so a provider that cannot be reached leaves no state. */
@@ -89,16 +103,28 @@ export type ExternalSignInFailure =
   | "external_identity_in_use"
   | "external_provider_already_linked";
 
-/** `signedIn` carries the new session's token, which only the caller's cookie may carry on. */
+/**
+ * `signedIn` (a browser) carries the new session's token, which only the caller's cookie may carry on. `handoff` (an
+ * app) carries the one-time code the app redeems with its verifier at `exchangeExternalSignInHandoff`.
+ */
 export type ExternalSignInOutcome =
-  { result: "linked" } | { result: "signedIn"; token: string } | { result: ExternalSignInFailure };
+  | { result: "linked" }
+  | { result: "signedIn"; token: string }
+  | { result: "handoff"; code: string }
+  | { result: ExternalSignInFailure };
+
+/** The platform of the state the callback answered, which decides where the client is sent back. */
+export interface ExternalSignInCompletion {
+  platform: ExternalSignInPlatform;
+  outcome: ExternalSignInOutcome;
+}
 
 export interface CompleteExternalSignInInput {
   /** The registered callback URL with the query the provider sent. */
   callbackUrl: URL;
-  /** From the starting browser's cookie; `null` when the cookie is missing. */
+  /** From the starting browser's cookie; `null` when the cookie is missing (always for an app). */
   browserBinding: string | null;
-  /** The calling browser, for the session a `signIn` creates. */
+  /** The calling browser, for the session a web `signIn` creates. */
   userAgent: string | null;
   device: LoginDevice;
 }
@@ -223,26 +249,64 @@ async function signIn(
 }
 
 /**
+ * An app's sign-in gets no session here: the callback's answer travels through a URL scheme any app can claim, so it
+ * carries a one-time code that only the starting app's verifier redeems. The identity and tenant are checked as for a
+ * browser; the code is stored for the identity's user (see `createExternalSignInHandoff`).
+ */
+async function issueHandoff(
+  pool: Pool,
+  identity: VerifiedIdentity,
+  state: { platform: NativeExternalSignInPlatform; handoffChallenge: string },
+): Promise<ExternalSignInOutcome> {
+  return withTransaction(pool, async (client) => {
+    const linked = await findExternalIdentity(client, identity);
+    if (!linked) return refused("identity_unknown");
+    const binding = await lockUserTenantBinding(client, linked.userId);
+    if (binding?.status !== "active") return refused("tenant_inactive");
+    const code = await createExternalSignInHandoff(client, {
+      identity: linked,
+      platform: state.platform,
+      handoffChallenge: state.handoffChallenge,
+    });
+    if (code === null) return refused("identity_unlinked");
+    return { result: "handoff", code } as const;
+  });
+}
+
+/**
  * The provider's redirect target. No transaction is open across the provider call:
- * 1. The state is consumed together with its browser binding and committed; it stays used whatever follows.
+ * 1. The state is consumed (a browser's together with its binding) and committed; it stays used whatever follows. A
+ *    state that cannot be used still answers the platform that started it.
  * 2. A provider `error` ends the flow as cancelled.
  * 3. Outside any transaction, `openid-client` redeems the code with the stored verifier and validates the ID token
  *    against the stored state and nonce. Any failure of this step ends the flow as failed (see `grantFailed`).
- * 4. The purpose's write runs in its own transaction: a `link` adds the identity to the state's user, a `signIn`
- *    issues a web session for the identity's user.
+ * 4. The purpose's write runs in its own transaction: a `link` adds the identity to the state's user; a `signIn`
+ *    issues a web session for the identity's user, or for an app a handoff code.
  */
 export async function completeExternalSignIn(
   pool: Pool,
   providers: ExternalIdentityProviderRegistry,
   input: CompleteExternalSignInInput,
-): Promise<ExternalSignInOutcome> {
+): Promise<ExternalSignInCompletion> {
   const state = input.callbackUrl.searchParams.get("state");
-  if (state === null || input.browserBinding === null) return failed("state_or_binding_missing");
-  const browserBinding = input.browserBinding;
+  if (state === null) return { platform: "web", outcome: failed("state_missing") };
   const consumed = await withTransaction(pool, (client) =>
-    consumeExternalSignInState(client, { state, browserBinding }),
+    consumeExternalSignInState(client, { state, browserBinding: input.browserBinding }),
   );
-  if (consumed === null) return failed("state_unusable");
+  if (consumed === null) {
+    const platform = await withTransaction(pool, (client) => findExternalSignInStatePlatform(client, state));
+    return { platform: platform ?? "web", outcome: failed("state_unusable") };
+  }
+  return { platform: consumed.platform, outcome: await completeConsumed(pool, providers, input, state, consumed) };
+}
+
+async function completeConsumed(
+  pool: Pool,
+  providers: ExternalIdentityProviderRegistry,
+  input: CompleteExternalSignInInput,
+  state: string,
+  consumed: ConsumedExternalSignInState,
+): Promise<ExternalSignInOutcome> {
   if (input.callbackUrl.searchParams.has("error")) return { result: "external_sign_in_cancelled" };
 
   let identity: VerifiedIdentity;
@@ -266,5 +330,65 @@ export async function completeExternalSignIn(
     return grantFailed(err);
   }
 
-  return consumed.purpose === "link" ? linkIdentity(pool, consumed, identity) : signIn(pool, identity, input);
+  if (consumed.purpose === "link") return linkIdentity(pool, consumed, identity);
+  return consumed.platform === "web" ? signIn(pool, identity, input) : issueHandoff(pool, identity, consumed);
+}
+
+export interface ExchangeExternalSignInHandoffInput {
+  handoff: string;
+  handoffVerifier: string;
+  platform: NativeExternalSignInPlatform;
+  userAgent: string | null;
+  /** Already validated, as for the password login of the same platform. */
+  device: LoginDevice;
+}
+
+export interface ExchangedExternalSignInHandoff {
+  token: string;
+  session: SessionRow;
+  user: Omit<UserRow, "passwordHash">;
+  role: UserRole;
+}
+
+function handoffRefused(reason: string): null {
+  logger.info({ reason }, "external_sign_in_handoff_refused");
+  return null;
+}
+
+/**
+ * Redeems an app's handoff code for a session of its platform, in one transaction: the guarded consume (code, platform,
+ * challenge of the verifier, unused, unexpired), `issueSession` (the issuance `login` uses: tenant re-read under lock,
+ * installation replacement), and the identity's `last_used_at`. The handoff's foreign key keeps its identity while the
+ * code exists, and the consume holds the handoff's row lock until commit, so the identity is still there. Every
+ * refusal throws the same `UnauthorizedError`.
+ */
+export async function exchangeExternalSignInHandoff(
+  pool: Pool,
+  input: ExchangeExternalSignInHandoffInput,
+): Promise<ExchangedExternalSignInHandoff> {
+  const exchanged = await withTransaction(pool, async (client) => {
+    const identity = await consumeExternalSignInHandoff(client, {
+      code: input.handoff,
+      verifier: input.handoffVerifier,
+      platform: input.platform,
+    });
+    if (!identity) return handoffRefused("handoff_unusable");
+    const issued = await issueSession(client, {
+      userId: identity.userId,
+      platform: input.platform,
+      userAgent: input.userAgent,
+      device: input.device,
+    });
+    if (!issued) return handoffRefused("tenant_inactive");
+    if (!(await markExternalIdentityUsed(client, identity))) {
+      throw new Error("A handoff's identity is missing although its foreign key holds it");
+    }
+    const user = await getUserById(client, identity.userId);
+    // The locked tenant binding above found this user, so the row exists.
+    if (!user) throw new Error("The handoff's user is missing under its own lock");
+    const { passwordHash: _passwordHash, ...publicUser } = user;
+    return { token: issued.token, session: issued.session, user: publicUser, role: issued.role };
+  });
+  if (!exchanged) throw new UnauthorizedError();
+  return exchanged;
 }

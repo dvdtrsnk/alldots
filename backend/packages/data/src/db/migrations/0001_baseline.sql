@@ -1344,15 +1344,17 @@ CREATE TABLE public.external_sign_in_states (
     state_hash text NOT NULL,
     nonce text NOT NULL,
     code_verifier text NOT NULL,
-    browser_binding_hash text NOT NULL,
+    browser_binding_hash text,
     user_id uuid,
     session_id uuid,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     expires_at timestamp with time zone DEFAULT (now() + '00:10:00'::interval) NOT NULL,
     used_at timestamp with time zone,
+    handoff_challenge text,
     CONSTRAINT external_sign_in_states_purpose_check CHECK ((purpose = ANY (ARRAY['link'::text, 'signIn'::text]))),
     CONSTRAINT external_sign_in_states_provider_check CHECK ((provider = ANY (ARRAY['google'::text, 'microsoft'::text]))),
-    CONSTRAINT external_sign_in_states_platform_check CHECK ((platform = 'web'::text))
+    CONSTRAINT external_sign_in_states_platform_check CHECK ((platform = ANY (ARRAY['web'::text, 'ios'::text, 'macos'::text]))),
+    CONSTRAINT external_sign_in_states_binding_check CHECK ((((platform = 'web'::text) AND (browser_binding_hash IS NOT NULL) AND (handoff_challenge IS NULL)) OR ((platform <> 'web'::text) AND (browser_binding_hash IS NULL) AND (handoff_challenge IS NOT NULL))))
 );
 
 COMMENT ON TABLE public.external_sign_in_states IS 'alldots:tenancy=global';
@@ -1369,6 +1371,39 @@ CREATE INDEX external_sign_in_states_user_id_idx ON public.external_sign_in_stat
 CREATE INDEX external_sign_in_states_session_id_idx ON public.external_sign_in_states USING btree (session_id) WHERE (session_id IS NOT NULL);
 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.external_sign_in_states TO alldots_data;
+
+-- ----------------------------------------------------------------------------------------------------
+-- external_sign_in_handoffs
+-- ----------------------------------------------------------------------------------------------------
+
+CREATE TABLE public.external_sign_in_handoffs (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    code_hash text NOT NULL,
+    handoff_challenge text NOT NULL,
+    platform text NOT NULL,
+    user_id uuid NOT NULL,
+    identity_id uuid NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    expires_at timestamp with time zone DEFAULT (now() + '00:02:00'::interval) NOT NULL,
+    used_at timestamp with time zone,
+    CONSTRAINT external_sign_in_handoffs_platform_check CHECK ((platform = ANY (ARRAY['ios'::text, 'macos'::text])))
+);
+
+COMMENT ON TABLE public.external_sign_in_handoffs IS 'alldots:tenancy=global';
+
+ALTER TABLE ONLY public.external_sign_in_handoffs
+    ADD CONSTRAINT external_sign_in_handoffs_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY public.external_sign_in_handoffs
+    ADD CONSTRAINT external_sign_in_handoffs_code_hash_key UNIQUE (code_hash);
+
+CREATE INDEX external_sign_in_handoffs_expires_idx ON public.external_sign_in_handoffs USING btree (expires_at);
+
+CREATE INDEX external_sign_in_handoffs_user_id_idx ON public.external_sign_in_handoffs USING btree (user_id);
+
+CREATE INDEX external_sign_in_handoffs_identity_id_idx ON public.external_sign_in_handoffs USING btree (identity_id);
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.external_sign_in_handoffs TO alldots_data;
 
 -- ----------------------------------------------------------------------------------------------------
 -- heartbeat_occurrences
@@ -3575,6 +3610,12 @@ ALTER TABLE ONLY public.docs
 
 ALTER TABLE ONLY public.external_credentials
     ADD CONSTRAINT external_credentials_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
+
+ALTER TABLE ONLY public.external_sign_in_handoffs
+    ADD CONSTRAINT external_sign_in_handoffs_identity_id_fkey FOREIGN KEY (identity_id) REFERENCES public.user_external_identities(id);
+
+ALTER TABLE ONLY public.external_sign_in_handoffs
+    ADD CONSTRAINT external_sign_in_handoffs_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id);
 
 ALTER TABLE ONLY public.external_sign_in_states
     ADD CONSTRAINT external_sign_in_states_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id);

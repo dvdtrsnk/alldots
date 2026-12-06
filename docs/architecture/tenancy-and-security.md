@@ -291,26 +291,56 @@ tenant by earliest, first or `LIMIT 1`.
   the same locked issuance `login` uses (see [Sessions and login](#sessions-and-login)); the
   identity's `last_used_at` is written in that transaction by an `UPDATE` matching its row, so an
   identity unlinked before that write rolls the session back.
-- `POST /api/auth/external/start` needs a web session for a `link` and none for a `signIn`, and writes
-  one `external_sign_in_states` row (global): the SHA-256 hashes of `state` and of a browser binding, the `nonce` and the PKCE
-  verifier, valid for 10 minutes. The verifier is stored unsealed: the master key only wraps tenant
-  data keys, and the verifier is single use and useless without the code the provider sends to the
-  browser. The binding goes to the browser as the cookie
-  `alldots_external_sign_in` (`Path=/api/auth/external; HttpOnly; Secure; SameSite=Lax`).
-- `GET /api/auth/external/callback` consumes the state together with the binding cookie in one
-  guarded `UPDATE` and commits it, so a state is used at most once whatever follows. It redeems the
-  code outside any transaction, then runs the purpose's write in its own transaction. A link re-reads
-  the binding with `lockUserTenantBinding` and requires the state's session to be unrevoked and
-  unexpired (`FOR SHARE`); a sign-in also sets the session cookie. It always clears the cookie and answers `303` to
-  `/?page=external-sign-in&result=<result>` with `Referrer-Policy: no-referrer`. Log lines carry a
-  failure reason or error name, never a code, state, nonce, verifier, token or the binding.
-- `externalSignInStatesSweep` deletes states expired for over an hour; the tenant purge deletes a
-  user's identities and states with the user.
+- `POST /api/auth/external/start` needs, for a `link`, a session of the body's `platform` (a web
+  cookie session, or an iOS or macOS Bearer session) and none for a `signIn`, and writes one
+  `external_sign_in_states` row (global): the SHA-256 hash of `state`, the `nonce` and the PKCE
+  verifier, valid for 10 minutes, and the client's binding. The verifier is stored unsealed: the
+  master key only wraps tenant data keys, and the verifier is single use and useless without the code
+  the provider sends to the browser.
+  - A browser (`web`) is bound by a random value whose SHA-256 is stored and which goes to the browser
+    as the cookie `alldots_external_sign_in`
+    (`Path=/api/auth/external; HttpOnly; Secure; SameSite=Lax`).
+  - An app (`ios`, `macos`) runs the flow in a system browser sheet and is bound by the S256
+    `handoffChallenge` of a verifier only it holds; no cookie is set. A check on the table requires a
+    binding hash and no challenge for `web`, and the reverse for an app.
+- `GET /api/auth/external/callback` consumes the state in one guarded `UPDATE` and commits it, so a
+  state is used at most once whatever follows. A `web` state is consumed only together with its
+  binding cookie; an app's state by `state` alone, because what the callback hands back is useless
+  without the app's verifier. It redeems the code outside any transaction, then runs the purpose's
+  write in its own transaction. A link re-reads the binding with `lockUserTenantBinding` and requires
+  the state's session to be unrevoked and unexpired (`FOR SHARE`); a web sign-in also sets the session
+  cookie.
+  - A `web` state's callback always clears the cookie and answers `303` to
+    `/?page=external-sign-in&result=<result>`.
+  - An app's callback sets no cookie and answers `302` to `alldots://sign-in` with `result=linked`,
+    `handoff=<code>` for a sign-in, or `error=<code>` with the web codes.
+  - A state that cannot be used is answered on the platform that started it; an unknown state on the
+    web. Every answer carries `Referrer-Policy: no-referrer`. Log lines carry a failure reason or
+    error name, never a code, state, nonce, verifier, handoff, token or the binding.
+- An app's sign-in gets no session from the callback, because any app can claim the
+  `alldots://` scheme. The callback checks the identity and the tenant as for a browser and writes an
+  `external_sign_in_handoffs` row (global): the SHA-256 of a one-time 32-byte code, the state's
+  challenge, the platform, the user and the identity, valid for 2 minutes. The insert reads the
+  identity `FOR KEY SHARE` after the user and tenant locks, so an identity unlinked in between is
+  refused. `POST /api/auth/external/handoff` (public, throttled as `externalSignInHandoff` before the
+  body is read) redeems `{ handoff, handoffVerifier, platform }` in one transaction:
+  1. one guarded `UPDATE` matches the code hash, the platform and the S256 of the verifier on an
+     unused, unexpired row;
+  2. `issueSession` creates the session for that platform with the device fields `login` accepts;
+  3. the identity's `last_used_at` is written. The handoff's foreign key keeps the identity while the
+     code exists.
+
+  It answers `{ token, user }` like the native password login. Every refusal (unknown, used, expired,
+  wrong verifier or platform, inactive tenant) is the same 401 `unauthorized`.
+
+- `externalSignInStatesSweep` deletes states and handoffs expired for over an hour; the tenant purge
+  deletes a user's handoffs, identities and states with the user.
 
 ### Public auth throttles
 
 - The routes reachable without a session (login, password-reset request and consume, invitation
-  acceptance, the external sign-in callback (`externalSignInCallback`), the mail OAuth callback, the
+  acceptance, the external sign-in callback (`externalSignInCallback`) and handoff
+  (`externalSignInHandoff`), the mail OAuth callback, the
   Google and Graph calendar webhooks, the Graph mail webhook) are throttled per
   client address in process memory (`createClientIpThrottle` in
   `backend/services/alldots-api/src/clientIpThrottle.ts`, limits in `CLIENT_IP_THROTTLE_LIMITS`). The

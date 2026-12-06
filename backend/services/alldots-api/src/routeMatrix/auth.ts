@@ -125,4 +125,14 @@ export const AUTH_ROUTES: RouteMatrixEntry[] = [
     publicReason:
       "Issue sp-5cd1455c-f99e-4e8f-84a1-83074c815f21: Google or Microsoft redirects the browser here, and a cookie is not a credential this route trusts. The single-use state, presented together with the httpOnly binding cookie set by the authenticated start route, is the credential; the link is written for the state's own user and session, both re-checked as active, and every unusable state ends as external_sign_in_failed.",
   },
+  {
+    name: "external sign-in handoff",
+    method: "POST",
+    path: "/api/auth/external/handoff",
+    surface: "api",
+    public: true,
+    tenancy: "anonymous",
+    publicReason:
+      "Issue sp-49d45a89-b99c-4874-a5e6-d95ee2f0da71: an iOS or macOS app has no session yet; this is how it obtains one after a Google or Microsoft sign-in. The one-time handoff code the callback sent through alldots://sign-in is the credential, valid for two minutes and redeemed only together with the verifier whose S256 challenge the app sent when it started, for the platform it started on; every refusal answers the same 401.",
+  },
 ];

@@ -37,6 +37,7 @@ describe("CLIENT_IP_THROTTLE_LIMITS", () => {
       invitationAccept: { maxEvents: 10, windowSeconds: 3600 },
       externalSignInStart: { maxEvents: 30, windowSeconds: 900 },
       externalSignInCallback: { maxEvents: 30, windowSeconds: 900 },
+      externalSignInHandoff: { maxEvents: 30, windowSeconds: 900 },
       mailboxCredentialVerification: { maxEvents: 10, windowSeconds: 900 },
       mailContentFetch: { maxEvents: 120, windowSeconds: 900 },
       mailRemoteSearch: { maxEvents: 30, windowSeconds: 900 },
