@@ -78,6 +78,24 @@ class ItemsApiTest {
     }
 
     @Test
+    fun theKeysOfAnotherSessionAreLookedUpAgain() = runTest {
+        val storage = InMemorySessionStorage().apply { save(StoredSession(SERVER, "first")) }
+        val engine = MockEngine { request ->
+            requests += request
+            val id = if (request.headers[HttpHeaders.Authorization] == "Bearer first") TASKS_ID else "d-second"
+            json("""{"databases":[{"id":"$id","key":"tasks","name":"Tasks"}]}""")
+        }
+        val api = ItemsApi(AuthenticatedApi(ApiClient(engine), storage, onSessionRejected = {}))
+        assertEquals(TASKS_ID, assertIs<RepositoryResult.Content<String>>(api.databaseId("tasks")).value)
+
+        // Signed out and in as someone else without a restart: their tenant has databases of its own.
+        storage.save(StoredSession(SERVER, "second"))
+
+        assertEquals("d-second", assertIs<RepositoryResult.Content<String>>(api.databaseId("tasks")).value)
+        assertEquals(2, requests.size)
+    }
+
+    @Test
     fun anUnknownKeyIsNotFoundAfterOneLookup() = runTest {
         val api = items { json("""{"databases":[]}""") }
 

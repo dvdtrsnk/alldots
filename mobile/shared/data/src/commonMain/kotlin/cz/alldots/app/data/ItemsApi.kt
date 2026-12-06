@@ -1,6 +1,7 @@
 package cz.alldots.app.data
 
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.StoredSession
 import cz.alldots.app.domain.RepositoryResult
 import io.ktor.http.HttpMethod
 import kotlinx.serialization.json.JsonArray
@@ -14,13 +15,15 @@ import kotlinx.serialization.json.put
 /**
  * The calls of the generic item API that every collection of the app shares: reading and writing items of a database
  * by its key, and their relations. Nothing here knows a particular collection; a repository decides which keys to
- * ask for and what the values mean. The ids of the system databases are looked up once and remembered.
+ * ask for and what the values mean. The ids of the system databases are looked up once and remembered for the
+ * session they were read in: another person, or another server, has databases of its own and reads them again.
  */
 internal class ItemsApi(private val api: AuthenticatedApi) {
-    private var databaseIds: Map<String, String>? = null
+    private var databaseIds: Pair<StoredSession, Map<String, String>>? = null
 
     /** Every database of the person, following the pages of `GET /api/databases`. */
     suspend fun databases(): RepositoryResult<List<DatabaseDto>> {
+        val session = api.session()
         val all = mutableListOf<DatabaseDto>()
         var cursor: String? = null
         do {
@@ -32,21 +35,26 @@ internal class ItemsApi(private val api: AuthenticatedApi) {
             all += page.databases
             cursor = page.nextCursor
         } while (cursor != null)
-        databaseIds = all.mapNotNull { database -> database.key?.let { it to database.id } }.toMap()
+        if (session != null) {
+            databaseIds = session to all.mapNotNull { database -> database.key?.let { it to database.id } }.toMap()
+        }
         return RepositoryResult.Content(all)
     }
 
     /** The id of the system database with [key], looking the databases up once when it is not known yet. */
     suspend fun databaseId(key: String): RepositoryResult<String> {
-        databaseIds?.get(key)?.let { return RepositoryResult.Content(it) }
+        known()?.get(key)?.let { return RepositoryResult.Content(it) }
         val failure = (databases() as? RepositoryResult.Failure)?.kind
-        val id = databaseIds?.get(key)
+        val id = known()?.get(key)
         return when {
             failure != null -> RepositoryResult.Failure(failure)
             id != null -> RepositoryResult.Content(id)
             else -> RepositoryResult.Failure(FailureKind.NOT_FOUND)
         }
     }
+
+    /** The ids remembered for the session the calls go out with now, or `null`. */
+    private fun known(): Map<String, String>? = databaseIds?.takeIf { it.first == api.session() }?.second
 
     /** One page of `POST /api/databases/:id/query`. */
     suspend fun query(databaseId: String, request: ItemQuery): RepositoryResult<ItemPageDto> =
