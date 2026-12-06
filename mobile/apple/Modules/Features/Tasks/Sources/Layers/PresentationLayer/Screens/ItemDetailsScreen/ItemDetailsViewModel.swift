@@ -18,6 +18,10 @@ final class ItemDetailsViewModel: ObservableObject {
     /// `true` once the item went to the trash, which closes the sheet.
     @Published private(set) var deleted = false
 
+    // MARK: - Properties
+    /// Set while the sheet waits for the answer to `askingScope` before it closes.
+    private var closesAfterScope = false
+
     // MARK: - Init
     init(model: any ItemDetailsScreenModel, router: (any ItemDetailsRouting)? = nil) {
         self.model = model
@@ -39,6 +43,23 @@ final class ItemDetailsViewModel: ObservableObject {
 
     func send(_ action: ItemDetailsAction) {
         model.send(action)
+    }
+
+    /// Sends `typed`, the edit still in a field, and tells whether the sheet may close now. It may not while the
+    /// shared ViewModel asks whom a change of a repeating event is for; `answerScope(_:)` then tells whether it closes.
+    func finish(sending typed: ItemDetailsAction?) -> Bool {
+        if let typed { model.send(typed) }
+        // The shared state is read here rather than from `state`, which follows it only on the next turn.
+        closesAfterScope = model.state.askingScope
+        return !closesAfterScope
+    }
+
+    /// Answers whom the waiting change is for, `nil` dropping it, and tells whether the sheet closes now: it does when
+    /// the change came from closing it and was not cancelled.
+    func answerScope(_ scope: CalendarChangeScope?) -> Bool {
+        model.send(scope.map(ItemDetailsAction.applyScope) ?? .cancelScope)
+        defer { closesAfterScope = false }
+        return closesAfterScope && scope != nil
     }
 }
 

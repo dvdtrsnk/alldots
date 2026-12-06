@@ -102,6 +102,47 @@ final class ItemDetailsViewModelTests: XCTestCase {
         XCTAssertNil(viewModel)
     }
 
+    @MainActor
+    func testClosingSendsTheTypedTitleAndClosesWhenNothingAsks() {
+        let model = ScopeAskingModel(asksScope: false)
+        let viewModel = ItemDetailsViewModel(model: model)
+        XCTAssertTrue(viewModel.finish(sending: .setTitle("Porada")))
+        XCTAssertEqual(model.actions, [.setTitle("Porada")])
+        XCTAssertTrue(viewModel.finish(sending: nil))
+        XCTAssertEqual(model.actions, [.setTitle("Porada")])
+    }
+
+    @MainActor
+    func testClosingWithATypedChangeOfARepeatingEventWaitsForTheScopeAndThenCloses() {
+        for scope in [CalendarChangeScope.thisEvent, .futureEvents] {
+            let model = ScopeAskingModel(asksScope: true)
+            let viewModel = ItemDetailsViewModel(model: model)
+            XCTAssertFalse(viewModel.finish(sending: .setPlace("Brno")))
+            XCTAssertTrue(viewModel.answerScope(scope))
+            XCTAssertEqual(model.actions, [.setPlace("Brno"), .applyScope(scope)])
+        }
+    }
+
+    @MainActor
+    func testACancelledScopeKeepsTheSheetOpen() {
+        let model = ScopeAskingModel(asksScope: true)
+        let viewModel = ItemDetailsViewModel(model: model)
+        XCTAssertFalse(viewModel.finish(sending: .setTitle("Porada")))
+        XCTAssertFalse(viewModel.answerScope(nil))
+        XCTAssertEqual(model.actions, [.setTitle("Porada"), .cancelScope])
+    }
+
+    @MainActor
+    func testAScopeAskedWhileEditingDoesNotCloseTheSheet() {
+        let model = ScopeAskingModel(asksScope: true)
+        let viewModel = ItemDetailsViewModel(model: model)
+        viewModel.send(.setTimeFrom("10:00"))
+        XCTAssertFalse(viewModel.answerScope(.thisEvent))
+        XCTAssertFalse(viewModel.finish(sending: .setTitle("Porada")))
+        XCTAssertTrue(viewModel.answerScope(.thisEvent))
+        XCTAssertFalse(viewModel.answerScope(.thisEvent))
+    }
+
     // MARK: - Helpers
     @MainActor
     private func eventually(_ condition: @MainActor () -> Bool) async throws {
@@ -123,5 +164,39 @@ private final class RouterSpy: ItemDetailsRouting {
     // MARK: - Methods
     func showPerson(personId: String) {
         people.append(personId)
+    }
+}
+
+/// A screen model that, like the shared ViewModel of an occurrence of a repeating event, asks whom a title, place or
+/// time change is for as soon as it is sent, and stops asking once answered.
+@MainActor
+private final class ScopeAskingModel: ItemDetailsScreenModel {
+
+    // MARK: - Properties
+    private(set) var state = ItemDetailsState(phase: .content)
+    private(set) var actions: [ItemDetailsAction] = []
+    private let asksScope: Bool
+
+    // MARK: - Init
+    init(asksScope: Bool) {
+        self.asksScope = asksScope
+    }
+
+    // MARK: - Methods
+    func states() -> AsyncStream<ItemDetailsState> {
+        AsyncStream { $0.yield(state) }
+    }
+
+    func effects() -> AsyncStream<ItemDetailsEffect> {
+        AsyncStream { _ in }
+    }
+
+    func send(_ action: ItemDetailsAction) {
+        actions.append(action)
+        switch action {
+        case .setTitle, .setPlace, .setTimeFrom: state.askingScope = asksScope
+        case .applyScope, .cancelScope: state.askingScope = false
+        default: break
+        }
     }
 }

@@ -6,8 +6,8 @@ import SwiftUI
 /// Podrobnosti: the sheet that edits a task or an event. A task has done, day, times, repeat and a flag; an event
 /// has a place, an all-day switch, start and end and a company derived from its project, and a meeting shows who it
 /// invites, lets the person add and remove invitees where the event allows it, opens an attendee's person and has a
-/// bar to answer it. Both have a description, a project, people, attachments and delete. The
-/// pickers push inside the sheet. Text typed into a field stays in this view until the field is left; the shared
+/// bar to answer it. Both have a description, a project, people, attachments and delete. The pickers push inside the
+/// sheet. Text typed into a field stays in this view until the field is left or the sheet is closed; the shared
 /// ViewModel gets it then. The description is a note in the light note editor, kept as Markdown, which hands each
 /// change to the shared ViewModel. A sheet that also shows another page of the item puts its switch (`principal`) in
 /// the middle of the bar, in place of the title. A change of an occurrence of a repeating event that the shared
@@ -74,7 +74,7 @@ struct ItemDetailsScreen<Principal: View>: View {
                 .inlineNavigationTitle()
                 .toolbar {
                     PlainToolbarItem(placement: .cancellationAction) {
-                        Button { dismiss() } label: { Image(systemName: "xmark") }
+                        Button { close() } label: { Image(systemName: "xmark") }
                             .accessibilityLabel(Text("details.close", bundle: .module))
                             .accessibilityIdentifier(TasksIdentifiers.detailsClose)
                     }
@@ -85,7 +85,7 @@ struct ItemDetailsScreen<Principal: View>: View {
                         if descriptionFocus.isActive {
                             NoteFocusDoneButton(focus: descriptionFocus)
                         } else {
-                            Button { dismiss() } label: { Image(systemName: "checkmark") }
+                            Button { close() } label: { Image(systemName: "checkmark") }
                                 .accessibilityLabel(Text("details.done", bundle: .module))
                         }
                     }
@@ -114,13 +114,13 @@ struct ItemDetailsScreen<Principal: View>: View {
             isPresented: Binding(get: { viewModel.state.askingScope }, set: { _ in }),
             actions: {
                 // Each answer goes to the shared ViewModel, which then stops asking.
-                Button { viewModel.send(.applyScope(.thisEvent)) } label: {
+                Button { answerScope(.thisEvent) } label: {
                     Text("details.scope.thisEvent", bundle: .module)
                 }
-                Button { viewModel.send(.applyScope(.futureEvents)) } label: {
+                Button { answerScope(.futureEvents) } label: {
                     Text("details.scope.futureEvents", bundle: .module)
                 }
-                Button(role: .cancel) { viewModel.send(.cancelScope) } label: {
+                Button(role: .cancel) { answerScope(nil) } label: {
                     Text("details.scope.cancel", bundle: .module)
                 }
             },
@@ -263,39 +263,6 @@ private extension ItemDetailsScreen {
             }
         }
     }
-
-    var hostSection: some View {
-        Section {
-            ForEach(state.hostEvents) { event in
-                Label {
-                    Text(inEventText(event.title))
-                } icon: {
-                    Image(systemName: "calendar")
-                }
-            }
-        } footer: {
-            Text("details.inEvent.hint", bundle: .module)
-        }
-    }
-
-    var filesSection: some View {
-        Section {
-            ForEach(state.files) { file in
-                HStack(spacing: Theme.Spacing.small) {
-                    Image(systemName: "doc").foregroundStyle(Theme.Colors.secondaryText)
-                    Text(file.title)
-                    Spacer()
-                    Button { viewModel.send(.removeFile(file.id)) } label: {
-                        Image(systemName: "minus.circle").foregroundStyle(Theme.Colors.destructive)
-                    }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel(removeFileLabel(file.title))
-                }
-            }
-        } header: {
-            Text("details.files", bundle: .module)
-        }
-    }
 }
 
 // MARK: - Without a switch
@@ -336,14 +303,6 @@ private extension ItemDetailsScreen {
         Binding(get: { viewModel.state.notice != nil }, set: { if !$0 { viewModel.send(.dismissNotice) } })
     }
 
-    func inEventText(_ title: String) -> String {
-        String(format: String(localized: "details.inEvent", bundle: .module), locale: .current, title)
-    }
-
-    func removeFileLabel(_ name: String) -> String {
-        String(format: String(localized: "details.removeFile", bundle: .module), locale: .current, name)
-    }
-
     /// A field's text: what the person typed until the field is left, then what the shared state holds.
     func text(_ value: KeyPath<ItemDetailsState, String>, draft: Binding<String?>) -> Binding<String> {
         Binding(
@@ -354,17 +313,35 @@ private extension ItemDetailsScreen {
 
     /// Sends the text of the field that was just left, when it changed.
     func commit(_ field: Field?) {
+        if let edit = takeEdit(field) { viewModel.send(edit) }
+    }
+
+    /// The change of the text typed into `field`, when it differs from the shared state; the field shows the shared
+    /// state again afterwards.
+    func takeEdit(_ field: Field?) -> ItemDetailsAction? {
         switch field {
-        case .title: finish(&titleDraft, current: state.title, ItemDetailsAction.setTitle)
-        case .place: finish(&placeDraft, current: state.place, ItemDetailsAction.setPlace)
-        case nil: break
+        case .title: take(&titleDraft, current: state.title, ItemDetailsAction.setTitle)
+        case .place: take(&placeDraft, current: state.place, ItemDetailsAction.setPlace)
+        case nil: nil
         }
     }
 
-    func finish(_ draft: inout String?, current: String, _ action: (String) -> ItemDetailsAction) {
+    func take(_ draft: inout String?, current: String, _ action: (String) -> ItemDetailsAction) -> ItemDetailsAction? {
         defer { draft = nil }
-        guard let typed = draft, typed != current else { return }
-        viewModel.send(action(typed))
+        guard let typed = draft, typed != current else { return nil }
+        return action(typed)
+    }
+
+    /// Closes the sheet with the text still being typed sent first, as leaving its field would. A change of a
+    /// repeating event asks first whom it is for and the sheet closes once that is answered.
+    func close() {
+        let edit = takeEdit(focus)
+        focus = nil
+        if viewModel.finish(sending: edit) { dismiss() }
+    }
+
+    func answerScope(_ scope: CalendarChangeScope?) {
+        if viewModel.answerScope(scope) { dismiss() }
     }
 
     @ViewBuilder
