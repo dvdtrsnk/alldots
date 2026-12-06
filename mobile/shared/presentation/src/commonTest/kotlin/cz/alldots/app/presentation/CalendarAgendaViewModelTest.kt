@@ -390,6 +390,32 @@ class CalendarAgendaViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `a write in the window asks the search again at once and shows a task done from its matches`() =
+        runTest(dispatcher) {
+            val done = SearchSubtitlePart(SearchSubtitleKind.STATUS, CalendarEntry.STATUS_DONE, null)
+            search.groups = mapOf(SearchGroupType.TASK to listOf(match("t-open", "2026-12-11")))
+            val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+            val vm = CalendarAgendaViewModel("2026-11-16", agenda, SearchEverything(search), changes)
+            runCurrent()
+            vm.onAction(CalendarAgendaAction.Search("u-c01"))
+            advanceUntilIdle()
+            assertFalse(vm.state.value.matches.single().entries.single().done)
+
+            search.groups = mapOf(SearchGroupType.TASK to listOf(match("t-open", "2026-12-11", done)))
+            changes.emit(Unit)
+            runCurrent()
+            assertEquals(CalendarAgendaSearchPhase.RESULTS, vm.state.value.searchPhase)
+            assertTrue(vm.state.value.matches.single().entries.single().done)
+            assertEquals(List(4) { "u-c01" }, search.queries.map { it.first })
+
+            // Without a search nothing is asked of it after a write.
+            vm.onAction(CalendarAgendaAction.Search(""))
+            changes.emit(Unit)
+            advanceUntilIdle()
+            assertEquals(4, search.queries.size)
+            vm.close()
+        }
+
     @Test fun `a match opens its details and a new read of the agenda keeps the search`() = runTest(dispatcher) {
         search.groups = mapOf(SearchGroupType.EVENT to listOf(match("e-past", "2026-11-02")))
         val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
