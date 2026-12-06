@@ -21,10 +21,11 @@ import kotlinx.coroutines.sync.withLock
 
 /**
  * Selection, taps, dragging and the writes they lead to. A drag keeps a preview in the state, computed by the
- * scheduling rules of the domain from the raw minutes the gesture reports; the drop writes it, and the preview stays
- * until the answer of the server is shown. A write of a task or an event waits in a queue for the writes before it and
- * their reloads, and then reads the item again, so quick taps and drops one after another all happen, each on the
- * version the earlier one left.
+ * scheduling rules of the domain from the raw minutes the gesture reports. A drop that moves an item of the window
+ * shows it at its new place at once, the later occurrences of its series too when the move is for them, and the
+ * preview ends; a drop into an event keeps its preview until the answer of the server is shown. A write of a task or
+ * an event waits in a queue for the writes before it and their reloads, and then reads the item again, so quick taps
+ * and drops one after another all happen, each on the version the earlier one left.
  */
 abstract class CalendarGestureViewModel internal constructor(
     initialDay: String,
@@ -103,12 +104,13 @@ abstract class CalendarGestureViewModel internal constructor(
             update { it.copy(drag = null, askingScope = null) }
             return
         }
-        update { it.copy(drag = it.drag?.copy(committing = true), selectedItemId = null, askingScope = null) }
         val (itemId, hostId) = target
-        queued(itemId, hostId) { item, host ->
+        val following = scope == CalendarChangeScope.FUTURE_EVENTS
+        update { it.copy(drag = it.drag?.copy(committing = true), selectedItemId = null, askingScope = null) }
+        queued(itemId, hostId, CalendarPlacing(itemId, schedule, following).takeIf { hostId == null }) { item, host ->
             when {
                 host != null -> edit.putTaskInEvent(item, host)
-                else -> edit.reschedule(item, schedule, following = scope == CalendarChangeScope.FUTURE_EVENTS)
+                else -> edit.reschedule(item, schedule, following)
             }
         }
     }
@@ -117,18 +119,27 @@ abstract class CalendarGestureViewModel internal constructor(
      * Writes after every write queued before it and the reload that follows each. [itemId] and [hostId] are read again
      * when their turn comes, so the write names the version the earlier writes left. An item that is gone by then
      * is left alone. A refused write is made once more after the window is read again.
+     *
+     * The move [placing] the write makes is drawn at once when the item is one of the window, and the drag that moved
+     * it ends; it goes back when the write does not happen. Any other write keeps the drag's preview until the window
+     * read after it is shown.
      */
     internal fun queued(
         itemId: String,
         hostId: String?,
+        placing: CalendarPlacing? = null,
         operation: suspend (CalendarEntry, CalendarEntry?) -> RepositoryResult<Unit>,
     ) {
+        val drawn = writesShown.place(placing)
+        update { it.movedTo(drawn) }
         viewModelScope.launch {
             writeLock.withLock {
                 state.first { !it.busy }
                 val entry = entryOf(itemId)
                 val host = hostId?.let { entryOf(it) }
                 if (entry == null || (hostId != null && host == null)) {
+                    // Its move draws nothing on a window without the item.
+                    writesShown.unplace(placing)
                     update { it.copy(drag = null) }
                     return@withLock
                 }
@@ -151,9 +162,12 @@ abstract class CalendarGestureViewModel internal constructor(
                     first
                 }
                 when (result) {
-                    is RepositoryResult.Content -> reload()
-                    is RepositoryResult.Failure -> writeFailed(result.kind)
-                    null -> writeFailed(null)
+                    is RepositoryResult.Content -> {
+                        writesShown.written(placing)
+                        reload()
+                    }
+                    is RepositoryResult.Failure -> writeFailed(result.kind, placing)
+                    null -> writeFailed(null, placing)
                 }
                 state.first { !it.busy }
             }
@@ -197,10 +211,25 @@ abstract class CalendarGestureViewModel internal constructor(
         }
     }
 
-    private fun writeFailed(kind: FailureKind?) {
-        update { it.copy(busy = false, drag = null, sleepDrag = null, problem = true, problemFailure = kind) }
+    /** A write failed: its move, when it showed one, goes back, and the problem is shown. */
+    private fun writeFailed(kind: FailureKind?, placing: CalendarPlacing? = null) {
+        val days = writesShown.unplace(placing)
+        update {
+            it.copy(
+                days = days ?: it.days,
+                busy = false,
+                drag = null,
+                sleepDrag = null,
+                problem = true,
+                problemFailure = kind,
+            )
+        }
     }
 }
+
+/** The state showing the [days] a move drawn ahead of the server left, which end its drag; itself without them. */
+private fun CalendarState.movedTo(days: List<CalendarDayState>?): CalendarState =
+    if (days == null) this else copy(drag = null, days = days)
 
 /** A trace of a past day moves like the task it stands for. */
 private fun CalendarEntryKind.forMoving(): CalendarEntryKind =

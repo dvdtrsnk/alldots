@@ -292,6 +292,9 @@ public struct CalendarState: Equatable, Sendable {
     /// The repeating event whose dropped move waits for the person to say which occurrences it is for; its `drag`
     /// stays shown meanwhile.
     public var askingScope: String?
+    /// True after the new item sheet closed while the days shown were read before what it may have written: what the
+    /// sheet held, such as the place of a new event, stays drawn until a read made after that write is shown.
+    public var awaitsWrite: Bool
 
     public init(
         phase: CalendarPhase,
@@ -311,7 +314,8 @@ public struct CalendarState: Equatable, Sendable {
         busy: Bool = false,
         problem: Bool = false,
         problemFailure: FailureKind? = nil,
-        askingScope: String? = nil
+        askingScope: String? = nil,
+        awaitsWrite: Bool = false
     ) {
         self.phase = phase
         self.zoom = zoom
@@ -331,5 +335,6 @@ public struct CalendarState: Equatable, Sendable {
         self.problem = problem
         self.problemFailure = problemFailure
         self.askingScope = askingScope
+        self.awaitsWrite = awaitsWrite
     }
 }

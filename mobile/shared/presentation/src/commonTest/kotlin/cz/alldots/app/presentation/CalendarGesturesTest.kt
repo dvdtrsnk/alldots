@@ -3,6 +3,7 @@ package cz.alldots.app.presentation
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.CalendarEntryKind
 import cz.alldots.app.domain.RepositoryResult
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
@@ -161,13 +162,14 @@ class CalendarGesturesTest : MainDispatcherTest() {
         vm.close()
     }
 
-    @Test fun `a drop keeps its preview until the answer and a second drop meanwhile is written after it`() =
+    @Test fun `a drop shows the item at its new place at once and a second drop meanwhile is written after it`() =
         runTest(dispatcher) {
             serve(MEETING, INVOICE)
             val vm = loaded()
             act(vm, CalendarAction.Gesture.DragMove("meeting", "2026-10-16", 15 * 60, false, null))
             vm.onAction(CalendarAction.Gesture.EndDrag(true))
-            assertEquals(true, vm.state.value.drag?.committing)
+            assertNull(vm.state.value.drag, "No preview, and so no trace of the old place, while the write runs")
+            assertEquals(15 * 60 to 16 * 60 + 30, vm.item("meeting").let { it.startMinutes to it.endMinutes })
             act(vm, CalendarAction.Gesture.DragMove("invoice", "2026-10-16", 8 * 60, false, null))
             vm.onAction(CalendarAction.Gesture.EndDrag(true))
             runCurrent()
@@ -201,6 +203,25 @@ class CalendarGesturesTest : MainDispatcherTest() {
         assertNull(vm.state.value.drag)
         assertFalse(vm.state.value.busy)
         assertTrue(vm.state.value.problem)
+        assertEquals(FailureKind.REJECTED, vm.state.value.problemFailure)
+        vm.close()
+    }
+
+    @Test fun `a refused drop puts the item back at the place it was dragged from`() = runTest(dispatcher) {
+        serve(MEETING)
+        val vm = loaded()
+        val before = vm.item("meeting").let { it.startMinutes to it.endMinutes }
+        val gate = CompletableDeferred<Unit>()
+        repository.writeGate = gate
+        repository.writeResult = RepositoryResult.Failure(FailureKind.REJECTED)
+        act(vm, CalendarAction.Gesture.DragMove("meeting", "2026-10-16", 15 * 60, false, null))
+        vm.onAction(CalendarAction.Gesture.EndDrag(true))
+        runCurrent()
+        assertEquals(15 * 60, vm.item("meeting").startMinutes, "The item is drawn at the drop while the write runs")
+
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(before, vm.item("meeting").let { it.startMinutes to it.endMinutes })
         assertEquals(FailureKind.REJECTED, vm.state.value.problemFailure)
         vm.close()
     }
@@ -268,6 +289,80 @@ class CalendarGesturesTest : MainDispatcherTest() {
                 vm.close()
             }
         }
+
+    @Test fun `answering for the later events shows them moved with the dragged one while the write runs`() =
+        runTest(dispatcher) {
+            val later = entry(
+                "series@2026-10-17",
+                schedule = schedule("09:00", "09:30", DAY_ZERO.plusDays(1)),
+                readOnly = true,
+                seriesId = "series",
+            )
+            serve(STANDUP, later)
+            val vm = loaded()
+            val gate = CompletableDeferred<Unit>()
+            repository.writeGate = gate
+            act(vm, CalendarAction.Gesture.DragMove(STANDUP.id, "2026-10-16", 8 * 60, false, null))
+            act(vm, CalendarAction.Gesture.EndDrag(true))
+            vm.onAction(CalendarAction.Gesture.ApplyScope(CalendarChangeScope.FUTURE_EVENTS))
+            runCurrent()
+            assertEquals(8 * 60, vm.item(STANDUP.id).startMinutes, "The dragged occurrence is drawn at the drop")
+            assertEquals(8 * 60, vm.item(later.id).startMinutes, "A later occurrence of the series moves with it")
+
+            gate.complete(Unit)
+            runCurrent()
+            vm.close()
+        }
+
+    @Test fun `answering for this event only leaves the later events where they are while the write runs`() =
+        runTest(dispatcher) {
+            val later = entry(
+                "series@2026-10-17",
+                schedule = schedule("09:00", "09:30", DAY_ZERO.plusDays(1)),
+                readOnly = true,
+                seriesId = "series",
+            )
+            serve(STANDUP, later)
+            val vm = loaded()
+            val gate = CompletableDeferred<Unit>()
+            repository.writeGate = gate
+            act(vm, CalendarAction.Gesture.DragMove(STANDUP.id, "2026-10-16", 8 * 60, false, null))
+            act(vm, CalendarAction.Gesture.EndDrag(true))
+            vm.onAction(CalendarAction.Gesture.ApplyScope(CalendarChangeScope.THIS_EVENT))
+            runCurrent()
+            assertEquals(8 * 60, vm.item(STANDUP.id).startMinutes)
+            assertEquals(9 * 60, vm.item(later.id).startMinutes)
+
+            gate.complete(Unit)
+            runCurrent()
+            vm.close()
+        }
+
+    @Test fun `a refused write for the later events puts them back with the dragged one`() = runTest(dispatcher) {
+        val later = entry(
+            "series@2026-10-17",
+            schedule = schedule("09:00", "09:30", DAY_ZERO.plusDays(1)),
+            readOnly = true,
+            seriesId = "series",
+        )
+        serve(STANDUP, later)
+        val vm = loaded()
+        val gate = CompletableDeferred<Unit>()
+        repository.writeGate = gate
+        repository.writeResult = RepositoryResult.Failure(FailureKind.REJECTED)
+        act(vm, CalendarAction.Gesture.DragMove(STANDUP.id, "2026-10-16", 8 * 60, false, null))
+        act(vm, CalendarAction.Gesture.EndDrag(true))
+        vm.onAction(CalendarAction.Gesture.ApplyScope(CalendarChangeScope.FUTURE_EVENTS))
+        runCurrent()
+        assertEquals(8 * 60, vm.item(later.id).startMinutes, "The later occurrence is drawn moved while the write runs")
+
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(9 * 60, vm.item(STANDUP.id).startMinutes)
+        assertEquals(9 * 60, vm.item(later.id).startMinutes)
+        assertEquals(FailureKind.REJECTED, vm.state.value.problemFailure)
+        vm.close()
+    }
 
     @Test fun `cancelling the question puts the event back and writes nothing`() = runTest(dispatcher) {
         serve(STANDUP)

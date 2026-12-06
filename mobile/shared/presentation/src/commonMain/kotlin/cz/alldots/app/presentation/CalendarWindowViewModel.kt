@@ -45,7 +45,12 @@ internal fun initialCalendarState(initialDay: String): CalendarState {
  * Loads the window of the calendar around the selected day and keeps it up to date: the window covers the six weeks
  * of the selected month with a week on each side, so a day or a month is shown without a request, and a new one is
  * loaded when the month changes or when another screen changed the calendar data. A load supersedes the one before
- * it, and the content stays while a later load runs.
+ * it, and the content stays while a later load runs. A change reported while the same window is being read does not
+ * start the read over: that read is shown, and the window is read once more after it, so changes that keep coming
+ * cannot hold back what the calendar shows.
+ *
+ * A move written from the calendar is shown at once ([writesShown]) and stays shown, over every read of the window,
+ * until a read made after its write answered shows it as the server holds it.
  *
  * Once the server has named today, an answer that names another day means the date changed while the calendar stayed
  * open (the app came back to the front on a later day): the day view then shows the new today, whatever day it showed;
@@ -65,13 +70,22 @@ abstract class CalendarWindowViewModel internal constructor(
     /** Today as the server last named it; `null` until its first answer, the host's day standing in before then. */
     private var serverToday: CalendarDay? = null
 
+    /** The writes of this calendar shown before the read of the window after them. */
+    internal val writesShown = CalendarWritesShown(changes)
+
+    /** The window of the read under way, and whether a change reported meanwhile asks for one more read after it. */
+    private var reading: Pair<CalendarDay, CalendarDay>? = null
+    private var readingRevision = -1
+    private var readAgain = false
+
     internal fun start() {
         load(showLoading = true)
         viewModelScope.launch {
             changes.revision.collect { revision ->
                 if (revision != seenRevision) {
                     seenRevision = revision
-                    load(showLoading = false)
+                    // A read that began after this change, as the one a write here starts, shows it already.
+                    if (!(loadJob?.isActive == true && readingRevision >= revision)) reload(restart = false)
                 }
             }
         }
@@ -84,7 +98,19 @@ abstract class CalendarWindowViewModel internal constructor(
     internal fun hostsOf(taskId: String): List<CalendarEntry> =
         entries.values.filter { entry -> entry.tasks.any { it.id == taskId } }
 
-    internal fun reload() = load(showLoading = false)
+    /**
+     * Reads the window again. With [restart], as after a write of this calendar, which the read must show, a read
+     * under way is started over; without it, for a change reported elsewhere, a read of the same window under way is
+     * shown and the window is read once more after it.
+     */
+    internal fun reload(restart: Boolean = true) {
+        val day = CalendarDay.parse(state.value.selectedDay) ?: FALLBACK_DAY
+        if (!restart && loadJob?.isActive == true && reading == day.calendarWindow()) {
+            readAgain = true
+        } else {
+            load(showLoading = false)
+        }
+    }
 
     internal fun retry() = load(showLoading = true)
 
@@ -114,26 +140,34 @@ abstract class CalendarWindowViewModel internal constructor(
 
     private fun load(showLoading: Boolean) {
         loadJob?.cancel()
+        readAgain = false
         val day = CalendarDay.parse(state.value.selectedDay) ?: FALLBACK_DAY
         val (from, to) = day.calendarWindow()
+        val number = writesShown.nextRead()
+        val revision = changes.revision.value
+        reading = from to to
+        readingRevision = revision
         if (showLoading) update { it.copy(phase = CalendarPhase.LOADING, failure = null) }
         loadJob = viewModelScope.launch {
             val result = guarded { loadWindow(from, to) }
             ensureActive()
+            reading = null
             when (result) {
-                is RepositoryResult.Content -> show(result.value, day, from, to)
+                is RepositoryResult.Content -> show(result.value, Read(day, from, to, number, revision))
                 is RepositoryResult.Failure -> failed(result.kind)
                 null -> failed(null)
             }
+            if (readAgain) load(showLoading = false)
         }
     }
 
-    private fun show(window: CalendarWindow, day: CalendarDay, from: CalendarDay, to: CalendarDay) {
+    private fun show(window: CalendarWindow, read: Read) {
+        val (day, from, to) = read
         val timeline = window.timeline
         entries = timeline.entries.associateBy { it.id }
         hosted = hostedTasks(timeline.entries).filterKeys { it !in entries }
         loadedMonth = day.year to day.month
-        val days = dayStatesOf(timeline.entries, from, to, CalendarColors(window.calendars))
+        val days = writesShown.shown(window, from, to, read.number, read.revision)
         update {
             it.copy(
                 phase = CalendarPhase.CONTENT,
@@ -148,6 +182,7 @@ abstract class CalendarWindowViewModel internal constructor(
                 sleepDrag = null,
                 busy = false,
                 askingScope = null,
+                awaitsWrite = writesShown.awaitsWrite,
             )
         }
         val dayChanged = serverToday != null && serverToday != timeline.today
@@ -156,12 +191,22 @@ abstract class CalendarWindowViewModel internal constructor(
     }
 
     private fun failed(kind: FailureKind?) {
+        writesShown.failed()
         update {
             if (it.days.isEmpty()) {
                 it.copy(phase = CalendarPhase.ERROR, failure = kind, busy = false, drag = null, sleepDrag = null)
             } else {
                 it.copy(problem = true, problemFailure = kind, busy = false, drag = null, sleepDrag = null)
-            }
+            }.copy(awaitsWrite = false)
         }
     }
+
+    /** A read of the window: the day it was made for, the days it covers, its number and the revision it began at. */
+    private data class Read(
+        val day: CalendarDay,
+        val from: CalendarDay,
+        val to: CalendarDay,
+        val number: Int,
+        val revision: Int,
+    )
 }

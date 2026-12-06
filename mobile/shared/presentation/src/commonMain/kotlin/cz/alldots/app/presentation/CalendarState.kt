@@ -128,8 +128,9 @@ data class CalendarMonthState(val year: Int, val month: Int, val leading: Int, v
 
 /**
  * The item being dragged and where it would land: the snapped [startMinutes] and [endMinutes] (both `null` all
- * day) on [date], or into the event [intoEventId] when a task is over an event. [committing] is `true` from the drop
- * until the answer of the server is shown.
+ * day) on [date], or into the event [intoEventId] when a task is over an event. [committing] is `true` from a drop
+ * into an event until the answer of the server is shown; a drop that moves an item of the window ends the drag and
+ * shows the item at its new place instead.
  */
 data class CalendarDrag(
     val itemId: String,
@@ -175,4 +176,10 @@ data class CalendarState(
      * stays shown meanwhile. `null` while nothing asks.
      */
     val askingScope: String? = null,
+    /**
+     * `true` after a sheet that may have written to the calendar closed ([CalendarAction.Open.NewItemClosed]) while the
+     * window shown was read before that write: what the sheet held, such as the place of a new event, stays drawn until
+     * a read made after the write is shown.
+     */
+    val awaitsWrite: Boolean = false,
 )

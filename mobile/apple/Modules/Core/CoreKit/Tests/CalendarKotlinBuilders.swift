@@ -92,7 +92,8 @@ enum CalendarKotlin {
         sleepDrag: SharedSDK.CalendarSleepDrag? = nil,
         clipboard: SharedSDK.CalendarClipboard? = nil,
         problemFailure: SharedSDK.FailureKind? = nil,
-        askingScope: String? = nil
+        askingScope: String? = nil,
+        awaitsWrite: Bool = false
     ) -> SharedSDK.CalendarState {
         SharedSDK.CalendarState(
             phase: phase,
@@ -113,7 +114,8 @@ enum CalendarKotlin {
             busy: true,
             problem: true,
             problemFailure: problemFailure,
-            askingScope: askingScope
+            askingScope: askingScope,
+            awaitsWrite: awaitsWrite
         )
     }
 

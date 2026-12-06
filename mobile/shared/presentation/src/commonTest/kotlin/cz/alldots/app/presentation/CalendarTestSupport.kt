@@ -137,6 +137,9 @@ class FakeCalendarRepository(val changes: CalendarChanges = CalendarChanges()) :
     var lastRescheduled: CalendarEntry? = null
     var lastDraft: NewCalendarItem? = null
 
+    /** When set, every write waits for it before it answers. */
+    var writeGate: CompletableDeferred<Unit>? = null
+
     override suspend fun window(from: CalendarDay, to: CalendarDay): RepositoryResult<CalendarWindow> {
         calls += "window"
         ranges += from to to
@@ -216,7 +219,8 @@ class FakeCalendarRepository(val changes: CalendarChanges = CalendarChanges()) :
         }
     }
 
-    private fun write(): RepositoryResult<Unit> {
+    private suspend fun write(): RepositoryResult<Unit> {
+        writeGate?.await()
         val answer = writeResults.removeFirstOrNull() ?: writeResult
         if (answer is RepositoryResult.Content) changes.changed()
         return answer

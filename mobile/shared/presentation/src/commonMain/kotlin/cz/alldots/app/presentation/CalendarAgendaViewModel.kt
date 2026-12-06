@@ -28,7 +28,8 @@ import kotlinx.coroutines.launch
  *
  * A search asks the server's search for the events and the tasks whose text holds it, wherever they are in time, a
  * moment after the last keystroke; a newer text supersedes the search before it, and a blank one ends the search. A
- * new read of the agenda keeps the search.
+ * write in the window reads the agenda again and asks the search again for the same text at once, keeping its matches
+ * shown until the new ones come, so a task done from the matches shows as done.
  */
 class CalendarAgendaViewModel internal constructor(
     from: String,
@@ -42,8 +43,14 @@ class CalendarAgendaViewModel internal constructor(
     private var cursor: String? = null
     private var entries: List<CalendarEntry> = emptyList()
 
+    /** The text of the search under way or answered; blank when there is none. */
+    private var searchText = ""
+
     init {
-        reloadOnChanges(changes) { load() }
+        reloadOnChanges(changes) {
+            load()
+            if (searchText.isNotBlank()) askSearch(searchText, typed = false)
+        }
         load()
     }
 
@@ -114,16 +121,26 @@ class CalendarAgendaViewModel internal constructor(
     }
 
     private fun startSearch(text: String) {
-        searchJob?.cancel()
+        searchText = text
         if (text.isBlank()) {
+            searchJob?.cancel()
             update {
                 it.copy(searchPhase = CalendarAgendaSearchPhase.IDLE, searchFailure = null, matches = emptyList())
             }
             return
         }
-        update { it.copy(searchPhase = CalendarAgendaSearchPhase.SEARCHING, searchFailure = null) }
+        askSearch(text, typed = true)
+    }
+
+    /**
+     * Asks the search for [text], superseding the search before it: a [typed] text a moment after the keystroke, with
+     * the search shown as under way; a search asked again after a write at once, its matches staying until it answers.
+     */
+    private fun askSearch(text: String, typed: Boolean) {
+        searchJob?.cancel()
+        if (typed) update { it.copy(searchPhase = CalendarAgendaSearchPhase.SEARCHING, searchFailure = null) }
         searchJob = viewModelScope.launch {
-            delay(SEARCH_DEBOUNCE_MILLIS)
+            if (typed) delay(SEARCH_DEBOUNCE_MILLIS)
             val found = answer { searchCalendar(text) }
             ensureActive()
             update {
