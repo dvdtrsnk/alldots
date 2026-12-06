@@ -64,6 +64,7 @@ struct DeletionAlert: ViewModifier {
                     } label: {
                         Text("delete.confirm", bundle: .module)
                     }
+                    .accessibilityIdentifier(CollectionsIdentifiers.deleteConfirm)
                 }
                 Button(role: .cancel) { send(.deletion(.cancel)) } label: { Text("delete.cancel", bundle: .module) }
             } message: { deletion in

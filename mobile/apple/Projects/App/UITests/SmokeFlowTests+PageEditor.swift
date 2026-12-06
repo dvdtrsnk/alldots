@@ -1,0 +1,60 @@
+import XCTest
+
+extension SmokeFlowTests {
+
+    // MARK: - Tests
+    /// Text typed into a person's page and saved at once is kept whole. The test creates the person and deletes it
+    /// again. XCUITest types slower than a person can, so this guards the save, not the timing of fast typing. It
+    /// needs a signed-in session, so it is skipped on a fresh simulator.
+    @MainActor
+    func testAPageTypedAndSavedAtOnceIsSavedWhole() throws {
+        let typed = "abcdefghijklmnop"
+        let app = XCUIApplication()
+        app.launch()
+        let people = app.descendants(matching: .any)[OverviewIdentifiers.collectionPrefix + "people"].firstMatch
+        try XCTSkipUnless(people.waitForExistence(timeout: 15), "The app is signed out, so it has no people")
+        Self.scrollUntilHittable(people, in: app)
+        people.tap()
+
+        let add = app.descendants(matching: .any)[CollectionsIdentifiers.addButton].firstMatch
+        XCTAssertTrue(add.waitForExistence(timeout: 15), "People must offer a new person")
+        add.tap()
+        let name = app.textFields[CollectionsIdentifiers.newItemField].firstMatch
+        XCTAssertTrue(name.waitForExistence(timeout: 10), "The new person must ask for a name")
+        name.typeText("UI test page \(UUID().uuidString.prefix(8))")
+        app.buttons[CollectionsIdentifiers.newItemSave].firstMatch.tap()
+
+        let edit = app.descendants(matching: .any)[CollectionsIdentifiers.pageEditor].firstMatch
+        XCTAssertTrue(edit.waitForExistence(timeout: 15), "The new person must open with its page editor")
+        Self.scrollUntilHittable(edit, in: app)
+        edit.tap()
+        let text = app.textViews[CollectionsIdentifiers.pageEditorText].firstMatch
+        XCTAssertTrue(text.waitForExistence(timeout: 10), "The page editor must open")
+        text.tap()
+        text.typeText(typed)
+        app.buttons[CollectionsIdentifiers.pageEditorSave].firstMatch.tap()
+
+        let saved = app.descendants(matching: .any)[CollectionsIdentifiers.itemScreen].staticTexts[typed].firstMatch
+        XCTAssertTrue(saved.waitForExistence(timeout: 15), "The page must show every typed character once saved")
+
+        let delete = app.descendants(matching: .any)[CollectionsIdentifiers.deleteButton].firstMatch
+        Self.scrollUntilHittable(delete, in: app)
+        delete.tap()
+        let confirm = app.alerts.buttons[CollectionsIdentifiers.deleteConfirm].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 15), "Deleting the person must ask for confirmation")
+        confirm.tap()
+        XCTAssertTrue(
+            app.descendants(matching: .any)[CollectionsIdentifiers.itemScreen].waitForNonExistence(timeout: 15),
+            "The person must close once deleted"
+        )
+    }
+
+    // MARK: - Helpers
+    /// Swipes the screen up until `element` can be tapped, at most ten times.
+    @MainActor
+    private static func scrollUntilHittable(_ element: XCUIElement, in app: XCUIApplication) {
+        for _ in 0..<10 where !element.isHittable {
+            app.swipeUp()
+        }
+    }
+}
