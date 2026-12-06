@@ -31,6 +31,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIs
 
 private const val SERVER = "https://s.example"
+private const val TODAY = "2026-12-20"
 private const val DATABASES = """{"databases":[{"id":"db-task","name":"Tasks","key":"tasks"}],"nextCursor":null}"""
 
 class HttpItemRepositoryTest {
@@ -48,7 +49,7 @@ class HttpItemRepositoryTest {
             handler(request)
         }
         val api = AuthenticatedApi(ApiClient(engine), storage) {}
-        return HttpItemRepository(ItemsApi(api), ItemWrites(api))
+        return HttpItemRepository(ItemsApi(api), ItemWrites(api)) { TODAY }
     }
 
     private fun MockRequestHandleScope.json(body: String) =
@@ -112,6 +113,16 @@ class HttpItemRepositoryTest {
         val item = assertIs<RepositoryResult.Content<*>>(result).value as cz.alldots.app.domain.WorkItem
         assertEquals("/api/items/late1", requests.last().url.encodedPath)
         assertEquals(TaskStatus.NOT_DONE, item.status)
+    }
+
+    @Test fun `an unstored task occurrence before today reads as missed, from today on as open`() = runTest {
+        val rows = task("done1", "done", "2026-12-05") + "," + task("late1", "done", "2026-12-19")
+        val statuses = listOf("2026-12-19", TODAY, "2026-12-21").map { day ->
+            val result = repository(reads(rows)).load(ItemKind.TASK, "s1@$day")
+            (assertIs<RepositoryResult.Content<*>>(result).value as WorkItem).status
+        }
+
+        assertEquals(listOf(TaskStatus.MISSED, TaskStatus.NOT_DONE, TaskStatus.NOT_DONE), statuses)
     }
 
     @Test fun `a task series with no stored occurrence is not found`() = runTest {

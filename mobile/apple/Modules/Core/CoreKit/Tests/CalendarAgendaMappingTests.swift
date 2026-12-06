@@ -12,7 +12,7 @@ final class CalendarAgendaMappingTests: XCTestCase {
     func testTheStateMapsItsDaysEntriesAndFurtherPage() {
         let entry = SharedSDK.CalendarAgendaEntry(
             id: "e1", kind: .event, title: "Meeting", timeFrom: "14:00", timeTo: "15:00",
-            allDay: false, done: false, place: "Praha"
+            allDay: false, done: false, place: "Praha", missed: true
         )
         let state = SharedSDK.CalendarAgendaState(
             phase: .content,
@@ -33,7 +33,7 @@ final class CalendarAgendaMappingTests: XCTestCase {
                     CoreKit.CalendarAgendaDay(day: "2026-11-16", entries: [
                         CoreKit.CalendarAgendaEntry(
                             id: "e1", kind: .event, title: "Meeting", timeFrom: "14:00", timeTo: "15:00",
-                            allDay: false, done: false, place: "Praha"
+                            allDay: false, done: false, place: "Praha", missed: true
                         )
                     ])
                 ],
@@ -45,7 +45,7 @@ final class CalendarAgendaMappingTests: XCTestCase {
                     CoreKit.CalendarAgendaDay(day: "2026-10-01", entries: [
                         CoreKit.CalendarAgendaEntry(
                             id: "e1", kind: .event, title: "Meeting", timeFrom: "14:00", timeTo: "15:00",
-                            allDay: false, done: false, place: "Praha"
+                            allDay: false, done: false, place: "Praha", missed: true
                         )
                     ])
                 ]

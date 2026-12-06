@@ -122,6 +122,61 @@ class CalendarAgendaViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `a missed task, stored or a day its series passed over, is marked missed in the agenda`() =
+        runTest(dispatcher) {
+            val missed = { id: String, seriesId: String? ->
+                agendaEntry(id, CalendarEntryKind.TASK, AGENDA_MONDAY).copy(
+                    status = CalendarEntry.STATUS_MISSED,
+                    seriesId = seriesId,
+                    occurrenceDate = seriesId?.let { AGENDA_MONDAY },
+                    readOnly = seriesId != null,
+                )
+            }
+            agenda.onPage = {
+                RepositoryResult.Content(
+                    CalendarAgendaPage(
+                        listOf(
+                            missed("stored", null),
+                            missed("s1@2026-11-16", "s1"),
+                            agendaEntry("open", CalendarEntryKind.TASK, AGENDA_MONDAY),
+                            agendaEntry("done", CalendarEntryKind.TASK, AGENDA_MONDAY),
+                        ),
+                        null,
+                    ),
+                )
+            }
+            val vm = viewModel()
+            runCurrent()
+            val marks = vm.state.value.days.single().entries.associate { it.id to (it.missed to it.done) }
+            assertEquals(
+                mapOf(
+                    "stored" to (true to false),
+                    "s1@2026-11-16" to (true to false),
+                    "open" to (false to false),
+                    "done" to (false to true),
+                ),
+                marks,
+            )
+            vm.close()
+        }
+
+    @Test fun `a search match of a missed task is marked missed`() = runTest(dispatcher) {
+        search.groups = mapOf(
+            SearchGroupType.TASK to listOf(
+                match("t-missed", "2026-12-04", SearchSubtitlePart(SearchSubtitleKind.STATUS, "missed", null)),
+                match("t-open", "2026-12-06"),
+            ),
+        )
+        val vm = viewModel()
+        runCurrent()
+        vm.onAction(CalendarAgendaAction.Search("daily"))
+        advanceUntilIdle()
+
+        val marks = vm.state.value.matches.flatMap { it.entries }.associate { it.id to it.missed }
+        assertEquals(mapOf("t-missed" to true, "t-open" to false), marks)
+        vm.close()
+    }
+
     @Test fun `a further page joins the days and the last page ends the agenda`() = runTest(dispatcher) {
         val vm = viewModel()
         runCurrent()

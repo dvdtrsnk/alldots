@@ -6,7 +6,7 @@ enum class CalendarAgendaKind { EVENT, TASK }
 
 /**
  * One stored event or task of the agenda. [timeFrom] and [timeTo] are `HH:mm`, both `null` for an all-day entry;
- * [done] is a finished task.
+ * [done] is a finished task, [missed] an occurrence of a repeating task that was not done on its day.
  */
 data class CalendarAgendaEntry(
     val id: String,
@@ -17,6 +17,7 @@ data class CalendarAgendaEntry(
     val allDay: Boolean,
     val done: Boolean,
     val place: String?,
+    val missed: Boolean = false,
 )
 
 /** The entries of one day, `YYYY-MM-DD`, in time order. */
