@@ -373,10 +373,14 @@ function isHiddenAt(hiddenUntil: unknown, at: Date): boolean {
   return Date.parse(hiddenUntil) > at.getTime();
 }
 
-/** `since`, unless the Task was done before `today`. */
+/**
+ * `since` when it is before the day the Task is shown on (`date`), unless the Task was done before `today` or is a
+ * missed occurrence, which stays on its own day and was carried nowhere.
+ */
 function carriedFrom(properties: Record<string, unknown> | undefined, today: string): string | null {
   if (properties === undefined || !isCalendarDate(properties.since)) return null;
-  const { status, completedOn } = properties;
+  const { status, completedOn, date } = properties;
+  if (status === "missed" || !isCalendarDate(date) || properties.since >= date) return null;
   return status === "done" && isCalendarDate(completedOn) && completedOn < today ? null : properties.since;
 }
 
