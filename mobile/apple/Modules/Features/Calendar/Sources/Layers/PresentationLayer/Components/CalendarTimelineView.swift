@@ -341,9 +341,9 @@ private extension CalendarTimelineView {
             width: width,
             selected: selectedNight == sleep.night || sleepDrag?.night == sleep.night,
             labelHidden: isLabelCovered(top: labelTop, width: width),
-            handlers: sleepHandlers
+            handlers: sleepHandlers,
+            zoomId: sleepZoomSource(sleep)
         )
-        .itemZoomSource(sleepZoomSource(sleep), cornerRadius: 6)
     }
 
     func prepMarker(_ sleep: CalendarSleep, minutes: Int, width: CGFloat) -> some View {
@@ -364,8 +364,9 @@ private extension CalendarTimelineView {
             .frame(width: width, height: 18, alignment: .leading)
         }
         .buttonStyle(.plain)
-        .offset(x: CalendarGeometry.gutter, y: geometry.y(minutes: minutes) - 9)
+        // Before the offset, which moves the drawing but not the frame a source is taken from.
         .itemZoomSource(sleepZoomSource(sleep), cornerRadius: 6)
+        .offset(x: CalendarGeometry.gutter, y: geometry.y(minutes: minutes) - 9)
     }
 
     /// The id the sleep sheet of a night grows out of the band under, on the shown day only.
