@@ -224,6 +224,16 @@ internal fun NewCalendarItem.asEntry(id: String): CalendarEntry {
     )
 }
 
+/** An entry created without a calendar named is on the one the server puts it on: the default, or that of tasks. */
+fun CalendarEntry.onCalendarOf(calendars: List<CalendarInfo>): CalendarEntry {
+    if (calendarId != null) return this
+    val calendar = when (kind) {
+        CalendarEntryKind.TASK -> calendars.firstOrNull { it.systemKey == SYSTEM_TASKS }
+        else -> calendars.firstOrNull { it.isDefault }
+    }
+    return copy(calendarId = calendar?.id)
+}
+
 /**
  * An alert and a travel time are an event's, within the server's ranges; an event repeats at most monthly. A task
  * has neither.

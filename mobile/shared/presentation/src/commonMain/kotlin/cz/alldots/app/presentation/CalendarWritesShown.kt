@@ -3,10 +3,10 @@ package cz.alldots.app.presentation
 import cz.alldots.app.domain.CalendarDay
 import cz.alldots.app.domain.CalendarEntry
 import cz.alldots.app.domain.CalendarEntryKind
-import cz.alldots.app.domain.CalendarInfo
 import cz.alldots.app.domain.CalendarSchedule
 import cz.alldots.app.domain.CalendarWindow
 import cz.alldots.app.domain.ScheduleEditing
+import cz.alldots.app.domain.onCalendarOf
 
 /**
  * A move the calendar shows before the server has answered it: the item [itemId] at [schedule], and with [following]
@@ -127,18 +127,6 @@ internal class CalendarWritesShown {
 /** Whether the window shown holds the item [itemId]. */
 private fun Triple<CalendarWindow, CalendarDay, CalendarDay>?.holds(itemId: String): Boolean =
     this?.first?.timeline?.entries.orEmpty().any { it.id == itemId }
-
-/** An entry created without a calendar named is on the one the server puts it on: the default, or that of tasks. */
-private fun CalendarEntry.onCalendarOf(calendars: List<CalendarInfo>): CalendarEntry {
-    if (calendarId != null) return this
-    val calendar = when (kind) {
-        CalendarEntryKind.TASK -> calendars.firstOrNull { it.systemKey == SYSTEM_TASKS }
-        else -> calendars.firstOrNull { it.isDefault }
-    }
-    return copy(calendarId = calendar?.id)
-}
-
-private const val SYSTEM_TASKS = "tasks"
 
 /** The entries with [placings] applied in order; a move of an item the entries do not hold changes nothing. */
 internal fun List<CalendarEntry>.placedBy(placings: List<CalendarPlacing>): List<CalendarEntry> =

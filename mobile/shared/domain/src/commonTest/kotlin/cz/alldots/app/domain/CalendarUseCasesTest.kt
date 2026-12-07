@@ -180,6 +180,21 @@ class CalendarUseCasesTest {
         )
     }
 
+    @Test fun `an entry created without a calendar is put on the default one or on that of tasks`() {
+        val tasks = calendar("t").copy(systemKey = "tasks")
+        val default = calendar("d", isDefault = true)
+        val calendars = listOf(tasks, default)
+        val cases = listOf(
+            Triple(entry(kind = CalendarEntryKind.EVENT, calendarId = null), calendars, "d"),
+            Triple(entry(kind = CalendarEntryKind.TASK, calendarId = null), calendars, "t"),
+            Triple(entry(kind = CalendarEntryKind.EVENT, calendarId = "work"), calendars, "work"),
+        )
+        for ((created, known, expected) in cases) {
+            assertEquals(expected, created.onCalendarOf(known).calendarId, created.kind.name)
+        }
+        assertEquals(null, entry(calendarId = null).onCalendarOf(emptyList()).calendarId)
+    }
+
     @Test fun `a range longer than the server serves is refused without a request`() = runTest {
         val repository = RecordingCalendarRepository()
         val result = LoadCalendarWindow(repository)(DAY, DAY.plusDays(CALENDAR_MAX_WINDOW_DAYS))
