@@ -1,6 +1,7 @@
 package cz.alldots.app.presentation
 
 import cz.alldots.app.core.ItemKind
+import cz.alldots.app.domain.CalendarChanges
 import cz.alldots.app.domain.CatalogRepository
 import cz.alldots.app.domain.EventAttendanceRepository
 import cz.alldots.app.domain.ItemChanges
@@ -14,7 +15,8 @@ import kotlin.native.HiddenFromObjC
  * Creates the ViewModels of the task lists and of the Podrobnosti sheet for the SDK in the umbrella module. Hidden
  * from Objective-C and Swift so that the repositories it takes stay out of the exported native API. [serverChanges]
  * are the server's reports that the calendar or the invitations changed, on which an open event reads its attendance
- * again.
+ * again. [calendarChanges] are those of the calendar of the same window, which shows the sheet's changes at once;
+ * without them no calendar does.
  */
 @OptIn(ExperimentalObjCRefinement::class)
 @HiddenFromObjC
@@ -25,9 +27,11 @@ class WorkViewModelFactory(
     private val changes: ItemChanges,
     attendance: EventAttendanceRepository,
     serverChanges: Flow<Unit>,
+    calendarChanges: CalendarChanges = CalendarChanges(),
 ) {
     private val tasksDependencies = TasksDependencies(tasks, items, catalog, changes)
-    private val detailsDependencies = ItemDetailsDependencies(items, catalog, changes, attendance, serverChanges)
+    private val detailsDependencies =
+        ItemDetailsDependencies(items, catalog, changes, attendance, serverChanges, calendarChanges)
 
     /** One new ViewModel per call; the caller owns it (see [ScreenViewModel]). [today] is `yyyy-MM-dd`. */
     fun tasksViewModel(today: () -> String, start: TasksStart): TasksViewModel =

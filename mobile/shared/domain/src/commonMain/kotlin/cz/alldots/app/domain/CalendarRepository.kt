@@ -12,12 +12,13 @@ import kotlinx.coroutines.flow.update
 /**
  * A counter every write of the calendar data raises, so a screen that shows data another screen changes (the
  * calendars sheet hides a calendar, an invitation is accepted) reloads without the two knowing each other. The
- * entries created are told as well ([created]), as they will look once read, so a screen can show one at once.
+ * entries created are told as well ([created]), as they will look once read, so a screen can show one at once, and so
+ * are the changes another screen makes to an item ([edits]), so the calendar shows them before the server answers.
  */
 class CalendarChanges {
     private val mutableRevision = MutableStateFlow(0)
     val revision: StateFlow<Int> = mutableRevision.asStateFlow()
-    private val mutableCreated = MutableSharedFlow<CalendarEntry>(extraBufferCapacity = CREATED_BUFFER)
+    private val mutableCreated = MutableSharedFlow<CalendarEntry>(extraBufferCapacity = BUFFER)
 
     /** Each entry created from now on, told once its write answered. */
     val created: SharedFlow<CalendarEntry> = mutableCreated.asSharedFlow()
@@ -31,9 +32,50 @@ class CalendarChanges {
         mutableCreated.tryEmit(entry)
     }
 
-    private companion object {
-        const val CREATED_BUFFER = 16
+    private val mutableEdits = MutableSharedFlow<CalendarItemEditStep>(extraBufferCapacity = BUFFER)
+
+    /** Each step of the changes made from now on to an item outside the calendar, as each is made and answered. */
+    val edits: SharedFlow<CalendarItemEditStep> = mutableEdits.asSharedFlow()
+
+    fun edited(step: CalendarItemEditStep) {
+        mutableEdits.tryEmit(step)
     }
+
+    private companion object {
+        const val BUFFER = 16
+    }
+}
+
+/**
+ * A change of the title, the place or the times of the item [itemId] made outside the calendar, as the item editor
+ * makes it; [series] is the occurrence of a series the item is, as it was before the change. A `null` field is left as
+ * it is. [following] gives the change to the later occurrences of the series too.
+ */
+class CalendarItemEdit(
+    val itemId: String,
+    val series: SeriesPlace?,
+    val title: String? = null,
+    val place: String? = null,
+    val schedule: CalendarSchedule? = null,
+    val following: Boolean = false,
+)
+
+/** What became of a [CalendarItemEdit]. */
+sealed interface CalendarItemEditStep {
+    val edit: CalendarItemEdit
+
+    /** The change is made and its write is on its way. */
+    data class Made(override val edit: CalendarItemEdit) : CalendarItemEditStep
+
+    /**
+     * Its write ended, or nothing waits for it any more: what the server holds is read from now on. [seriesId] is the
+     * series that holds the occurrence afterwards, which a change for the later occurrences may have split off; `null`
+     * when it is not known.
+     */
+    data class Ended(override val edit: CalendarItemEdit, val seriesId: String?) : CalendarItemEditStep
+
+    /** Its write did not happen. */
+    data class Failed(override val edit: CalendarItemEdit) : CalendarItemEditStep
 }
 
 /**

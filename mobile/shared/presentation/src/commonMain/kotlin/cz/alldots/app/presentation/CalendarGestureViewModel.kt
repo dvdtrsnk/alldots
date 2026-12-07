@@ -130,8 +130,8 @@ abstract class CalendarGestureViewModel internal constructor(
      * when their turn comes, so the write names the version the earlier writes left. An item that is gone by then
      * is left alone. A refused write is made once more after the window is read again.
      *
-     * The move [placing] the write makes is drawn at once when the item is one of the window, and the drag that moved
-     * it ends; it goes back when the write does not happen. Any other write keeps the drag's preview until the window
+     * The move or the delete [placing] the write makes is drawn at once when the item is one of the window, and the
+     * drag that moved it ends; it goes back when the write does not happen. Any other write keeps the drag's preview until the window
      * read after it is shown.
      */
     internal fun queued(

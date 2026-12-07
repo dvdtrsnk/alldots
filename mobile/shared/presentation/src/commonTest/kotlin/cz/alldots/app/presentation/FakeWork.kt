@@ -6,6 +6,7 @@ import cz.alldots.app.core.ItemKind
 import cz.alldots.app.core.ProjectRef
 import cz.alldots.app.core.TaskStatus
 import cz.alldots.app.domain.AttendanceAnswer
+import cz.alldots.app.domain.CalendarChanges
 import cz.alldots.app.domain.CatalogRepository
 import cz.alldots.app.domain.EventAttendance
 import cz.alldots.app.domain.EventAttendanceRepository
@@ -47,8 +48,11 @@ fun aTask(
     flagged = flagged,
 )
 
-/** Scripted work repositories: every call runs the lambda of its operation, which a test replaces. */
-class FakeWork {
+/**
+ * Scripted work repositories: every call runs the lambda of its operation, which a test replaces. [calendarChanges] are
+ * those of the calendar of the window, which the sheet tells its changes.
+ */
+class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
     var onTasks: suspend (TaskScope) -> RepositoryResult<List<WorkItem>> = { RepositoryResult.Content(emptyList()) }
     var onCreate: suspend (
         NewTask
@@ -177,6 +181,7 @@ class FakeWork {
         changes,
         attendanceRepository,
         serverChanges,
+        calendarChanges,
     )
 }
 

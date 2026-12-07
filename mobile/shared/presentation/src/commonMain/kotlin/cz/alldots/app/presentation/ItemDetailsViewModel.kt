@@ -5,8 +5,14 @@ import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.ItemKind
 import cz.alldots.app.core.TaskRepeat
 import cz.alldots.app.core.TaskStatus
+import cz.alldots.app.domain.CalendarChanges
+import cz.alldots.app.domain.CalendarDay
+import cz.alldots.app.domain.CalendarItemEdit
+import cz.alldots.app.domain.CalendarItemEditStep
+import cz.alldots.app.domain.CalendarSchedule
 import cz.alldots.app.domain.CatalogRepository
 import cz.alldots.app.domain.Choices
+import cz.alldots.app.domain.ClockTime
 import cz.alldots.app.domain.EventAttendanceRepository
 import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.ItemChanges
@@ -26,7 +32,8 @@ import kotlinx.coroutines.sync.withLock
 
 /**
  * What the Podrobnosti sheet is made of: one item, the catalogs it picks from, the signal to the open lists, an
- * event's attendance, and [serverChanges], the server's reports that the calendar or the invitations changed.
+ * event's attendance, [serverChanges], the server's reports that the calendar or the invitations changed, and
+ * [calendar], through which the calendar of the window shows the sheet's changes before the server answers them.
  */
 internal class ItemDetailsDependencies(
     val items: ItemRepository,
@@ -34,6 +41,7 @@ internal class ItemDetailsDependencies(
     val changes: ItemChanges,
     val attendance: EventAttendanceRepository,
     val serverChanges: Flow<Unit>,
+    val calendar: CalendarChanges,
 )
 
 /**
@@ -41,7 +49,9 @@ internal class ItemDetailsDependencies(
  * the one before it produced; a write that fails shows a notice and loads the item again, so that the sheet shows what
  * the server holds. Text typed into a field arrives only when it is committed. A change of the title, the place or the
  * time of an occurrence of a repeating event first asks whether it is for this occurrence alone or for the later ones
- * too, and is written once it is answered; for the later ones, the series is split at the occurrence.
+ * too, and is written once it is answered; for the later ones, the series is split at the occurrence. A change of the
+ * title, the place or the time is told to the calendar ([CalendarChanges.edits]) as it is made and again when its write
+ * ended or failed, so the calendar shows it as the sheet does.
  *
  * The item is read again whenever the server reports a change of the calendar or the invitations, or the window
  * learns of a change made outside it ([ItemChanges.elsewhere]; the window's own writes, this sheet's included, are not
@@ -210,35 +220,45 @@ class ItemDetailsViewModel internal constructor(
         item = current.applied(change)
         publish(asking = asking)
         pendingWrites += 1
+        val shown = current.calendarEdit(change, following)
+        shown?.let { dependencies.calendar.edited(CalendarItemEditStep.Made(it)) }
         viewModelScope.launch {
-            // The answer is applied before the next write starts, so that the next write names the version of this one.
-            writes.withLock {
-                val latest = item ?: current
-                // A split moves the later occurrences by as far as the change moves this one, so it is measured from
-                // the occurrence as it was before the change, under the identity the writes before it left.
-                val target = if (following) current.copy(id = latest.id, version = latest.version) else latest
-                val first = dependencies.items.guardedUpdate(target, change, following)
-                // Refused, most often because the item changed elsewhere since it was read: the change the person
-                // just made is made once more against the item as the server holds it now. A split of a series is
-                // not made again, since its refusal does not come from a version.
-                val refused = first is RepositoryResult.Failure && first.kind == FailureKind.REJECTED
-                val result = if (!following && refused) {
-                    when (val fresh = guardedLoad()) {
-                        is RepositoryResult.Content -> dependencies.items.guardedUpdate(fresh.value, change)
-                        is RepositoryResult.Failure -> first
+            var told = false
+            try {
+                // The answer is applied before the next write starts, so the next write names the version of this one.
+                writes.withLock {
+                    val latest = item ?: current
+                    // A split moves the later occurrences by as far as the change moves this one, so it is measured
+                    // from the occurrence as it was before the change, under the identity the writes before it left.
+                    val target = if (following) current.copy(id = latest.id, version = latest.version) else latest
+                    val first = dependencies.items.guardedUpdate(target, change, following)
+                    // Refused, most often because the item changed elsewhere since it was read: the change the person
+                    // just made is made once more against the item as the server holds it now. A split of a series
+                    // is not made again, since its refusal does not come from a version.
+                    val refused = first is RepositoryResult.Failure && first.kind == FailureKind.REJECTED
+                    val result = if (!following && refused) {
+                        when (val fresh = guardedLoad()) {
+                            is RepositoryResult.Content -> dependencies.items.guardedUpdate(fresh.value, change)
+                            is RepositoryResult.Failure -> first
+                        }
+                    } else {
+                        first
                     }
-                } else {
-                    first
-                }
-                ensureActive()
-                pendingWrites -= 1
-                when (result) {
-                    is RepositoryResult.Content -> accept(result.value)
-                    is RepositoryResult.Failure -> {
-                        update { it.copy(notice = result.kind) }
-                        load(silent = true)
+                    ensureActive()
+                    pendingWrites -= 1
+                    told = true
+                    dependencies.calendar.ended(shown, result)
+                    when (result) {
+                        is RepositoryResult.Content -> accept(result.value)
+                        is RepositoryResult.Failure -> {
+                            update { it.copy(notice = result.kind) }
+                            load(silent = true)
+                        }
                     }
                 }
+            } finally {
+                // A sheet closed while its write is on its way leaves the calendar to read what the server holds.
+                if (!told) dependencies.calendar.ended(shown, null)
             }
         }
     }
@@ -362,6 +382,44 @@ private fun WorkItem.applied(change: ItemChange): WorkItem = when (change) {
     )
     is ItemChange.SeriesEnd -> copy(seriesEnd = change.date, repeatRule = repeatRule?.copy(until = change.date))
     else -> this
+}
+
+/**
+ * What the calendar shows of [change] of this item, `null` for a change it does not draw; [following] for the later
+ * occurrences of its series too.
+ */
+private fun WorkItem.calendarEdit(change: ItemChange, following: Boolean): CalendarItemEdit? = when (change) {
+    is ItemChange.Title -> CalendarItemEdit(id, series, title = change.text, following = following)
+    is ItemChange.Place -> CalendarItemEdit(id, series, place = change.text, following = following)
+    is ItemChange.Reschedule -> change.schedule.toCalendarSchedule()?.let {
+        CalendarItemEdit(id, series, schedule = it, following = following)
+    }
+    else -> null
+}
+
+/** The schedule as the calendar draws it; `null` without a day, or with a value that is not a day or a time. */
+private fun Schedule.toCalendarSchedule(): CalendarSchedule? {
+    val day = date?.let(CalendarDay::parse)
+    val start = timeFrom?.let(ClockTime::parse)
+    val end = timeTo?.let(ClockTime::parse)
+    val last = endDate?.let(CalendarDay::parse)
+    val read = listOf(timeFrom to start, timeTo to end, endDate to last)
+        .all { (text, value) -> text == null || value != null }
+    return if (day != null && read) CalendarSchedule(day, last, start, end) else null
+}
+
+/**
+ * Tells the calendar how the write of [edit] ended: as [result] says, or, without one, that nothing waits for it any
+ * more. A change the calendar does not draw tells nothing.
+ */
+private fun CalendarChanges.ended(edit: CalendarItemEdit?, result: RepositoryResult<WorkItem>?) {
+    if (edit == null) return
+    val step = when (result) {
+        is RepositoryResult.Content -> CalendarItemEditStep.Ended(edit, result.value.series?.seriesId)
+        is RepositoryResult.Failure -> CalendarItemEditStep.Failed(edit)
+        null -> CalendarItemEditStep.Ended(edit, null)
+    }
+    edited(step)
 }
 
 /** Whether [change] of this occurrence of a repeating event asks if the later occurrences take it too. */

@@ -125,6 +125,66 @@ class CalendarSavesShownTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `a delete from the menu takes its occurrences away at once and the read after it shows the server`() =
+        runTest(dispatcher) {
+            data class Case(val action: CalendarAction.Edit, val left: Set<Int>)
+            val cases = listOf(
+                Case(CalendarAction.Edit.Delete("series@2026-10-16"), left = setOf(15, 17, 18)),
+                Case(CalendarAction.Edit.DeleteFollowing("series@2026-10-16"), left = setOf(15)),
+                // The very first occurrence takes the whole series away.
+                Case(CalendarAction.Edit.DeleteFollowing("series@2026-10-15"), left = emptySet()),
+            )
+            for (case in cases) {
+                val all = (15..18).map { standup(it) }
+                serve(*all.toTypedArray(), OTHER_SERIES)
+                val vm = loaded()
+                act(vm, CalendarAction.Gesture.Select(all[1].id))
+                val gate = CompletableDeferred<Unit>()
+                repository.writeGate = gate
+
+                act(vm, case.action)
+
+                val expected = case.left.map { "series@2026-10-$it" }.toSet() + OTHER_SERIES.id
+                assertEquals(expected, vm.titles(), "${case.action}: gone before the server answers")
+                assertNull(vm.state.value.selectedItemId, "${case.action}")
+                assertFalse(vm.state.value.problem, "${case.action}")
+
+                // A change reported elsewhere is read while the delete waits; the server still holds the occurrences.
+                repository.changes.changed()
+                runCurrent()
+                assertEquals(expected, vm.titles(), "${case.action}: a read made before the write answered")
+
+                serve(*all.filter { it.date.day in case.left }.toTypedArray(), OTHER_SERIES)
+                gate.complete(Unit)
+                runCurrent()
+                assertEquals(expected, vm.titles(), "${case.action}: the read after the delete")
+                assertFalse(vm.state.value.busy, "${case.action}")
+                repository.writeGate = null
+                vm.close()
+            }
+        }
+
+    @Test fun `a delete the server refuses puts the occurrences back and says why`() = runTest(dispatcher) {
+        for (action in listOf(
+            CalendarAction.Edit.Delete("series@2026-10-16"),
+            CalendarAction.Edit.DeleteFollowing("series@2026-10-16"),
+        )) {
+            serve(standup(15), standup(16), standup(17))
+            val vm = loaded()
+            repository.writeResult = RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+            act(vm, action)
+            assertEquals(
+                setOf("series@2026-10-15", "series@2026-10-16", "series@2026-10-17"),
+                vm.titles(),
+                "$action",
+            )
+            assertTrue(vm.state.value.problem, "$action")
+            assertEquals(FailureKind.UNAVAILABLE, vm.state.value.problemFailure, "$action")
+            repository.writeResult = RepositoryResult.Content(Unit)
+            vm.close()
+        }
+    }
+
     @Test fun `changes reported while the window is read show that read instead of starting it over`() =
         runTest(dispatcher) {
             serve(entry("meeting"))
