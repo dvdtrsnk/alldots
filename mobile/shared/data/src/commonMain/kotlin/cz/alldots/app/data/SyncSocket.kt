@@ -49,9 +49,9 @@ internal fun nextReconnectDelayMillis(attempt: Int, random: () -> Double): Long 
  * server refused, by closing it as revoked or by refusing the handshake with `401`, does not reconnect
  * ([AuthenticatedApi.openSocket] signs the window out), and nor does one started while nobody is signed in. [start] and [stop] are called on one thread, the main thread of the app.
  *
- * With [offline], every connect and every text frame tells the offline layer that what it keeps may have changed
- * (docs/adr/2026-11-23-mobile-answers-from-the-device-at-once-and-reads-again-behind.md). A frame that a page changed raises its item
- * on [pages], so an open note reads it again
+ * With [offline], every connect and every text frame tells the offline layer that what it keeps may have changed and
+ * that the server is reached (docs/adr/2026-12-07-mobile-a-sync-frame-ends-the-offline-state.md), before the frame
+ * raises anything. A frame that a page changed raises its item on [pages], so an open note reads it again
  * (docs/adr/2026-11-23-note-edits-merge-three-ways-and-wait-on-the-device.md).
  */
 class SyncSocket internal constructor(

@@ -419,6 +419,17 @@ class OfflineLayerTest {
         assertEquals(answered("b"), layer.read(server))
     }
 
+    @Test fun `a socket frame ends the offline state and tells every window`() = runTest {
+        val server = ScriptedServer(answered("a"))
+        val layer = layer()
+        val emitted = emissions(layer)
+        offlineWithKept(layer, server)
+        layer.frameArrived()
+        assertEquals(1, emitted())
+        server.next(answered("b"))
+        assertEquals(answered("b"), layer.read(server))
+    }
+
     @Test fun `a socket connect while online tells nobody`() = runTest {
         val layer = layer()
         val emitted = emissions(layer)
