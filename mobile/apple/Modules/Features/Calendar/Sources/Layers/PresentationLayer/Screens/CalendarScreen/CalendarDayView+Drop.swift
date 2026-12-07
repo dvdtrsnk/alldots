@@ -202,6 +202,7 @@ extension CalendarDayView {
         frames.carryLocation = dropped.location
         sendMove()
         releaseCarry()
+        frames.menuHeldBackFor = item.id
         viewModel.gesture(.endDrag(commit: true))
     }
 
