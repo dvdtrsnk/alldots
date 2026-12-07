@@ -166,6 +166,62 @@ final class LoginViewModelTests: XCTestCase {
     }
 
     @MainActor
+    func testReleasingTheViewModelClosesTheShownSheet() async throws {
+        let sheet = Recorder()
+        let model = ScriptedLoginScreenModel(state: .editing(resetRequested: false))
+        var viewModel: LoginViewModel? = LoginViewModel(model: model)
+        let observer = Task { [viewModel] in await viewModel?.observe() }
+        viewModel?.signIn(server: "s", with: .google, providers: providers(browser: { url in
+            sheet.values.append("shown")
+            do {
+                try await Task.sleep(for: .seconds(60))
+            } catch {
+                sheet.values.append("closed")
+                throw error
+            }
+            return url
+        }))
+        model.emit(.openBrowser(url: "https://accounts.example/auth"))
+        try await eventually { sheet.values == ["shown"] }
+        observer.cancel()
+        await observer.value
+        viewModel = nil
+        try await eventually { sheet.values == ["shown", "closed"] }
+        XCTAssertEqual(model.actions, [.signInWith(server: "s", provider: .google)])
+    }
+
+    @MainActor
+    func testOnlyTheSheetOfTheLastAskIsReported() async throws {
+        let callback = try XCTUnwrap(URL(string: "alldots://sign-in?handoff=code"))
+        let asks = Recorder()
+        let model = ScriptedLoginScreenModel(state: .editing(resetRequested: false))
+        let viewModel = LoginViewModel(model: model)
+        let observer = Task { await viewModel.observe() }
+        defer { observer.cancel() }
+        viewModel.signIn(server: "s", with: .google, providers: providers(browser: { url in
+            asks.values.append(url.absoluteString)
+            if url.absoluteString.hasSuffix("first") {
+                do {
+                    try await Task.sleep(for: .seconds(60))
+                } catch {
+                    asks.values.append("closed")
+                    throw error
+                }
+            }
+            return callback
+        }))
+        model.emit(.openBrowser(url: "https://accounts.example/first"))
+        try await eventually { asks.values.count == 1 }
+        model.emit(.openBrowser(url: "https://accounts.example/second"))
+        try await eventually { asks.values.contains("closed") && model.actions.count == 2 }
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(
+            model.actions,
+            [.signInWith(server: "s", provider: .google), .browserReturned(callbackUrl: callback.absoluteString)]
+        )
+    }
+
+    @MainActor
     func testABrowserAddressThatIsNoURLFailsWithoutOpening() async {
         let opened = Recorder()
         let providers = providers(browser: { url in

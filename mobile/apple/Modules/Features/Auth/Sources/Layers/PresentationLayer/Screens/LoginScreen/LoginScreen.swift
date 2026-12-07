@@ -161,6 +161,8 @@ private extension LoginScreen {
                 VStack { Divider() }
             }
             .accessibilityHidden(true)
+            // A macOS Debug build is signed without the Sign in with Apple entitlement, so its Apple sheet fails and
+            // the screen shows a failed sign-in; every other build can show it.
             ForEach(LoginProvider.allCases, id: \.self) { provider in
                 providerButton(provider)
             }
@@ -181,7 +183,11 @@ private extension LoginScreen {
                 } else {
                     ProviderMark(provider: provider)
                 }
-                Text(String(format: String(localized: "login.provider.continue", bundle: .module), provider.name))
+                Text(String(
+                    format: String(localized: "login.provider.continue", bundle: .module),
+                    locale: .current,
+                    provider.name
+                ))
                     .font(.headline)
             }
             .foregroundStyle(Theme.Colors.brand)

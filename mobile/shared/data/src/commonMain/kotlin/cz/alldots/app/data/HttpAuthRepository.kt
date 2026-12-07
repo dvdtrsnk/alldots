@@ -188,7 +188,7 @@ class HttpAuthRepository(
         )
         // A refusal is a `400` naming its code; any other failure stays its kind.
         val refusal = (response as? ApiResponse.Failure)
-            ?.takeIf { it.status == BAD_REQUEST }
+            ?.takeIf { it.status == HTTP_BAD_REQUEST }
             ?.errorCode()
             ?.takeIf { it.startsWith(EXTERNAL_CODE_PREFIX) }
         if (refusal != null) return RepositoryResult.Content(ExternalSignInOutcome.Refused(refusalOf(refusal)))
@@ -298,7 +298,7 @@ class HttpAuthRepository(
      * of the new password (too short). Any other answer is `null` and stays its [FailureKind].
      */
     private fun ApiResponse.Failure.resetRefusal(): PasswordResetRefusal? {
-        val error = body?.takeIf { status == BAD_REQUEST }?.let(::readResetError) ?: return null
+        val error = body?.takeIf { status == HTTP_BAD_REQUEST }?.let(::readResetError) ?: return null
         return when (error.code) {
             "password_reset_token_invalid" -> PasswordResetRefusal.TOKEN_INVALID
             "password_reset_token_expired" -> PasswordResetRefusal.TOKEN_EXPIRED
@@ -331,7 +331,6 @@ class HttpAuthRepository(
         const val APP_CALLBACK_SCHEME = "alldots"
         const val APP_SIGN_IN_HOST = "sign-in"
         const val EXTERNAL_CODE_PREFIX = "external_"
-        const val BAD_REQUEST = 400
     }
 }
 

@@ -12,6 +12,8 @@ final class LoginViewModel: ObservableObject {
     private let model: any LoginScreenModel
     /// The sheets of the last provider sign-in that was started; the shared ViewModel asks to show one of them.
     private var providers: ProviderSignIn?
+    /// The sheet shown for the waiting sign-in; it is cancelled when another one is asked for or this model goes away.
+    private var shownProvider: Task<Void, Never>?
 
     // MARK: - Published Properties
     @Published private(set) var state: LoginState
@@ -20,6 +22,10 @@ final class LoginViewModel: ObservableObject {
     init(model: any LoginScreenModel) {
         self.model = model
         state = model.state
+    }
+
+    deinit {
+        shownProvider?.cancel()
     }
 
     // MARK: - Methods
@@ -58,15 +64,18 @@ private extension LoginViewModel {
             model.send(.providerFailed)
             return
         }
+        shownProvider?.cancel()
         switch effect {
         case .openBrowser(let url):
-            Task { [weak self] in
+            shownProvider = Task { [weak self] in
                 let outcome = await providers.openBrowser(url)
+                guard !Task.isCancelled else { return }
                 self?.report(outcome)
             }
         case .askApple(let nonce):
-            Task { [weak self] in
+            shownProvider = Task { [weak self] in
                 let outcome = await providers.askApple(nonce: nonce)
+                guard !Task.isCancelled else { return }
                 self?.report(outcome)
             }
         }
