@@ -15,7 +15,7 @@ interface AuthRepository {
 
     /**
      * Starts a browser sign-in with [provider] at [serverUrl] for this device's platform. A provider the server has
-     * not set up answers as a server error, [cz.alldots.app.core.FailureKind.UNAVAILABLE].
+     * not set up is [cz.alldots.app.core.FailureKind.UNAVAILABLE].
      */
     suspend fun startExternalSignIn(
         serverUrl: String,
@@ -33,7 +33,7 @@ interface AuthRepository {
         callbackUrl: String,
     ): RepositoryResult<ExternalSignInOutcome>
 
-    /** Starts a Sign in with Apple at [serverUrl] for the app's own sheet. */
+    /** Starts a Sign in with Apple at [serverUrl] for the app's own sheet; one not set up there is `UNAVAILABLE`. */
     suspend fun startAppleSignIn(serverUrl: String): RepositoryResult<AppleSignInStart>
 
     /** Sends what Apple's sheet answered for [start]; a session it signs in is kept on this device. */

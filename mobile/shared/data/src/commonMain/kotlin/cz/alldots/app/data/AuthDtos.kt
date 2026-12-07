@@ -95,3 +95,7 @@ internal data class AppleNativeSignInRequest(
     val appVersion: String,
     val fullName: AppleFullNameDto? = null,
 )
+
+/** A refusal of the shared error handler, `{ "error": message, "code" }`; only the code is read. */
+@Serializable
+internal data class RefusalCodeDto(val code: String? = null)

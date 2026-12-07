@@ -118,6 +118,7 @@ class HttpAuthRepository(
             handoffChallenge = handoffChallenge(verifier),
         )
         val response = client.send(serverUrl, HttpMethod.Post, START_PATH, body = ApiJson.encodeToString(request))
+            .unavailableProvider()
         return when (val started = response.decode<ExternalSignInStartResponse>()) {
             is RepositoryResult.Failure -> started
             is RepositoryResult.Content ->
@@ -151,6 +152,7 @@ class HttpAuthRepository(
             flow = NATIVE_FLOW,
         )
         val response = client.send(serverUrl, HttpMethod.Post, START_PATH, body = ApiJson.encodeToString(request))
+            .unavailableProvider()
         return when (val started = response.decode<AppleSignInStartResponse>()) {
             is RepositoryResult.Failure -> started
             is RepositoryResult.Content -> RepositoryResult.Content(
@@ -339,3 +341,23 @@ private fun refusalOf(code: String): ExternalSignInRefusal = when (code) {
     "external_sign_in_refused" -> ExternalSignInRefusal.NOT_LINKED
     else -> ExternalSignInRefusal.FAILED
 }
+
+/**
+ * A provider the server has not set up answers its start with `400 external_provider_unavailable`; that is the
+ * server's state, not a malformed request, so it reads as [FailureKind.UNAVAILABLE].
+ */
+private fun ApiResponse.unavailableProvider(): ApiResponse {
+    val refused = this as? ApiResponse.Failure ?: return this
+    val code = refused.body?.takeIf { refused.status == HTTP_BAD_REQUEST }?.let(::refusalCode)
+    return if (code == "external_provider_unavailable") refused.copy(kind = FailureKind.UNAVAILABLE) else this
+}
+
+private fun refusalCode(text: String): String? = try {
+    ApiJson.decodeFromString(RefusalCodeDto.serializer(), text).code
+} catch (_: SerializationException) {
+    null
+} catch (_: IllegalArgumentException) {
+    null
+}
+
+private const val HTTP_BAD_REQUEST = 400

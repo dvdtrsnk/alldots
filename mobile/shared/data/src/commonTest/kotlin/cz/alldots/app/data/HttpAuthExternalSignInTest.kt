@@ -103,6 +103,27 @@ class HttpAuthExternalSignInTest {
     }
 
     @Test
+    fun aProviderTheServerHasNotSetUpIsUnavailableForBothStarts() = runTest {
+        val repository = repository {
+            json(
+                """{"error":"This sign-in provider is not available","code":"external_provider_unavailable"}""",
+                HttpStatusCode.BadRequest,
+            )
+        }
+        val browser = repository.startExternalSignIn(SERVER, ExternalSignInProvider.GOOGLE)
+        val apple = repository.startAppleSignIn(SERVER)
+        assertEquals(FailureKind.UNAVAILABLE, assertIs<RepositoryResult.Failure>(browser).kind)
+        assertEquals(FailureKind.UNAVAILABLE, assertIs<RepositoryResult.Failure>(apple).kind)
+    }
+
+    @Test
+    fun anotherRefusedStartStaysRejected() = runTest {
+        val result = repository { json("""{"error":"bad","code":"validation_failed"}""", HttpStatusCode.BadRequest) }
+            .startExternalSignIn(SERVER, ExternalSignInProvider.GOOGLE)
+        assertEquals(FailureKind.REJECTED, assertIs<RepositoryResult.Failure>(result).kind)
+    }
+
+    @Test
     fun aReturnedHandoffIsExchangedWithTheVerifierAndSignsIn() = runTest {
         val repository = repository { json("""{"token":"tok","user":$USER_JSON}""") }
 

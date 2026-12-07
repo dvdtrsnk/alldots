@@ -63,7 +63,7 @@ Rejected:
   session status). A refusal the server names is a screen state: `external_sign_in_refused` (an identity linked to no
   account) is `NOT_LINKED`, `external_sign_in_cancelled` returns to the form without a notice, every other code and a
   `401` of the handoff are `FAILED`; a start the server cannot serve, including a provider it has not configured
-  (`500`), is `UNAVAILABLE`.
+  (`400 external_provider_unavailable`), is `UNAVAILABLE`.
 
 ## Consequences
 
