@@ -20,8 +20,6 @@ struct CalendarDayView: View {
     // MARK: - State
     /// Where the shown day's timeline is, read by gestures and followed by the header's backdrop.
     @State var frames = CalendarDayFrames()
-    @State var eventFrames: [String: CGRect] = [:]
-    @State var itemFrames: [String: CGRect] = [:]
     /// Where the selected block is, which its menu is placed by.
     @State var selectedFrame: CGRect?
     @State var menuSize = CGSize(width: 280, height: 44)
@@ -47,8 +45,6 @@ struct CalendarDayView: View {
     @State var droppedItem: CalendarDroppedItem?
     /// The item a drag carried out of the day, carried on should it come back.
     @State var reentry: CalendarReentry?
-    /// Where each task row inside an event block is drawn.
-    @State var taskRowFrames: [String: CalendarTaskRowFrame] = [:]
     /// The task a drag lifted out of its event, until it is dropped.
     @State var rowDrag: CalendarTaskRowFrame?
     /// Where the finger carrying that task is, read only by its preview.
@@ -165,9 +161,11 @@ struct CalendarDayView: View {
         .sensoryFeedback(.impact(weight: .medium), trigger: holdsNewEvent) { _, held in held }
         .sensoryFeedback(.selection, trigger: newEvent?.startMinutes) { old, new in old != nil && new != nil }
         .modifier(CalendarScopeQuestion(state: state, viewModel: viewModel))
-        .onPreferenceChange(CalendarEventFramesKey.self) { eventFrames = $0 }
-        .onPreferenceChange(CalendarItemFramesKey.self) { itemFrames = $0 }
-        .onPreferenceChange(CalendarTaskRowFramesKey.self) { taskRowFrames = $0 }
+        // The items' frames are kept outside the view's state: they move in every frame of a scroll or a move of the
+        // pages, which would otherwise draw the whole day again in each.
+        .onPreferenceChange(CalendarEventFramesKey.self) { [frames] in frames.events = $0 }
+        .onPreferenceChange(CalendarItemFramesKey.self) { [frames] in frames.items = $0 }
+        .onPreferenceChange(CalendarTaskRowFramesKey.self) { [frames] in frames.taskRows = $0 }
         .onPreferenceChange(CalendarSelectedFrameKey.self) { selectedFrame = $0 }
         // The held item's movement is read here, on the view that stays while the day turns under the finger.
         #if os(iOS)

@@ -47,6 +47,31 @@ final class CalendarDayScrollTests: XCTestCase {
         )
     }
 
+    func testWhileTwoAreasOfTheSameHeightAreInViewTheEdgeIsTheRestingOne() {
+        let scroll = CalendarDayScroll()
+        scroll.measure(allDay: 40, of: "2026-12-07")
+        scroll.measure(allDay: 40, of: "2026-12-08")
+        scroll.update(leading: "2026-12-07", trailing: "2026-12-08", progress: 0.3)
+        XCTAssertTrue(scroll.isMoving)
+        XCTAssertEqual(
+            scroll.visibleAllDayHeights(resting: "2026-12-07"), CalendarAllDayEdge(first: 40, second: 40, split: 1)
+        )
+    }
+
+    func testAMeasureDuringAMoveMovesTheEdge() {
+        let scroll = CalendarDayScroll()
+        scroll.update(leading: "2026-12-07", trailing: "2026-12-08", progress: 0.5)
+        scroll.measure(allDay: 30, of: "2026-12-08")
+        XCTAssertEqual(
+            scroll.visibleAllDayHeights(resting: "2026-12-07"), CalendarAllDayEdge(first: 0, second: 30, split: 0.5)
+        )
+        scroll.update(leading: "2026-12-07", trailing: "2026-12-08", progress: 0)
+        XCTAssertFalse(scroll.isMoving)
+        XCTAssertEqual(
+            scroll.visibleAllDayHeights(resting: "2026-12-07"), CalendarAllDayEdge(first: 0, second: 0, split: 1)
+        )
+    }
+
     func testAMeasureReplacesTheDaysHeight() {
         let scroll = CalendarDayScroll()
         scroll.measure(allDay: 40, of: "2026-12-07")

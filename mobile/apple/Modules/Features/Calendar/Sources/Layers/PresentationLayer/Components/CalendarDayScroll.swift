@@ -9,22 +9,36 @@ import SwiftUI
 final class CalendarDayScroll {
 
     // MARK: - Properties
+    // Each value is set only when it changes, and what is worked out from the place is kept apart from it: a view
+    // that reads only the days in view, whether the pages move, the day most in view or the header's edge then
+    // redraws when that changes, not in every frame of a move.
     private(set) var leading: String?
     private(set) var trailing: String?
     private(set) var progress: CGFloat = 0
+    /// Whether the second page has come into view, so that the pages are not at rest.
+    private(set) var isMoving = false
     /// The height of each measured day's all-day area, divider included; zero on a day without one.
     private(set) var allDayHeights: [String: CGFloat] = [:]
+    /// The header's lower edge once the pages reported where they are.
+    private var edge: CalendarAllDayEdge?
+    /// The day most of whose page is in view, once the pages reported where they are.
+    private var mostInView: String?
 
     // MARK: - Methods
     func update(leading: String, trailing: String, progress: CGFloat) {
-        self.leading = leading
-        self.trailing = trailing
-        self.progress = progress
+        if self.leading != leading { self.leading = leading }
+        if self.trailing != trailing { self.trailing = trailing }
+        if self.progress != progress { self.progress = progress }
+        if isMoving != (progress > 0) { isMoving = progress > 0 }
+        let mostInView = progress > 0.5 ? trailing : leading
+        if self.mostInView != mostInView { self.mostInView = mostInView }
+        updateEdge()
     }
 
     func measure(allDay height: CGFloat, of day: String) {
         guard allDayHeights[day] != height else { return }
         allDayHeights[day] = height
+        updateEdge()
     }
 
     /// The height of `day`'s all-day area, or none before it was measured.
@@ -34,16 +48,16 @@ final class CalendarDayScroll {
 
     /// How tall the all-day areas in view are, as the header's lower edge: the first page's, the second's, and the
     /// share of the width where the second page starts. At rest both are the shown page's and the second starts at the
-    /// right edge.
+    /// right edge, as it does while two areas of the same height are in view, where it would draw the same edge.
     func visibleAllDayHeights(resting day: String) -> CalendarAllDayEdge {
-        let first = allDayHeight(of: leading ?? day)
-        guard let trailing, progress > 0 else { return CalendarAllDayEdge(first: first, second: first, split: 1) }
-        return CalendarAllDayEdge(first: first, second: allDayHeight(of: trailing), split: 1 - progress)
+        if let edge { return edge }
+        let height = allDayHeight(of: day)
+        return CalendarAllDayEdge(first: height, second: height, split: 1)
     }
 
     /// The day most of whose page is in view.
     func visibleDay(resting day: String) -> String {
-        (progress > 0.5 ? trailing : leading) ?? day
+        mostInView ?? day
     }
 
     /// Where the page of `day` lies across the view, as a share of its width: 0 in place, negative to the left; `nil`
@@ -52,6 +66,18 @@ final class CalendarDayScroll {
         if day == leading { return -progress }
         if day == trailing, progress > 0 { return 1 - progress }
         return nil
+    }
+}
+
+// MARK: - Private
+private extension CalendarDayScroll {
+
+    func updateEdge() {
+        guard let leading else { return }
+        let first = allDayHeight(of: leading)
+        let second = isMoving ? trailing.map { allDayHeight(of: $0) } ?? first : first
+        let edge = CalendarAllDayEdge(first: first, second: second, split: second == first ? 1 : 1 - progress)
+        if self.edge != edge { self.edge = edge }
     }
 }
 
