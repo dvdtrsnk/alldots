@@ -95,6 +95,8 @@ struct CalendarDayView: View {
     /// Where the day pages are, which only the parts of the header that ride with them read, and how tall each day's
     /// all-day area is.
     @State var dayScroll = CalendarDayScroll()
+    /// Where the all-day areas start in the header, below the strip and the date line.
+    @State var allDayTop: CGFloat = 0
 
     // MARK: - Body
     var body: some View {
@@ -196,6 +198,9 @@ struct CalendarDayView: View {
 // MARK: - Subviews
 extension CalendarDayView {
 
+    /// The coordinate space of the header, in which the all-day areas' top is measured.
+    static var headerSpace: String { "calendarHeader" }
+
     /// The item that is selected on the shown day.
     var selectedItem: CalendarItem? {
         guard let id = state.selectedItemId else { return nil }
@@ -267,7 +272,11 @@ extension CalendarDayView {
                     handlers: handlers(day: key)
                 )
             }
+            .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .named(Self.headerSpace)).minY }, action: {
+                allDayTop = $0
+            })
         }
+        .coordinateSpace(.named(Self.headerSpace))
         // The header keeps its shape at the largest text sizes, as the system Calendar's: a week still fits a line.
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         // In a change to or from a month, the header rides on the month's row of the selected day, the strip as wide.
@@ -298,8 +307,9 @@ extension CalendarDayView {
             hourHeight: hourHeight,
             pinchY: pinchY,
             startId: CalendarGeometry.hourId(startHour(day: key), day: key),
-            // Each day's timeline starts below its own all-day area, as each page of the system Calendar does.
-            topInset: headerHeight - dayScroll.allDayHeight(of: shownDay) + dayScroll.allDayHeight(of: key),
+            // Each day's timeline starts below its own all-day area. It is measured from where the areas start, which
+            // stays put as the shown day changes, so no timeline moves while the header takes the new day's height.
+            topInset: allDayTop + dayScroll.allDayHeight(of: key),
             // Today brings today's timeline back to the current time.
             startRequests: key == state.today ? todayRequests : 0,
             // Only the shown day's timeline moves the haze; the pages beside it are laid out but not looked at.
