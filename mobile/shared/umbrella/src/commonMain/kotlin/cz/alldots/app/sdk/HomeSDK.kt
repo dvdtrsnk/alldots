@@ -29,6 +29,7 @@ import cz.alldots.app.data.OfflineLayer
 import cz.alldots.app.data.OfflineWarmup
 import cz.alldots.app.data.SyncSocket
 import cz.alldots.app.data.WorkData
+import cz.alldots.app.domain.CalendarChanges
 import cz.alldots.app.domain.InMemoryRecentSearches
 import cz.alldots.app.domain.ItemChanges
 import cz.alldots.app.domain.LoadOverview
@@ -179,6 +180,9 @@ class HomeSDK(
         auth.api.changes.events,
     )
 
+    // The calendar data changes of the window, which its calendar and its Podrobnosti sheets share.
+    private val calendarChanges = CalendarChanges()
+
     // The task lists and the Podrobnosti sheet; any write of the window reaches the open lists of the same window.
     private val work = WorkData(auth.api)
     private val workViewModels = WorkViewModelFactory(
@@ -188,6 +192,7 @@ class HomeSDK(
         auth.api.changes,
         work.attendance,
         merge(syncChanges.changes(SyncTopic.CALENDAR), syncChanges.changes(SyncTopic.INVITATIONS)),
+        calendarChanges,
     )
 
     /** The Tasks screen. [today] is `yyyy-MM-dd`, asked again whenever the screen groups its tasks. */
@@ -246,7 +251,7 @@ class HomeSDK(
     fun debugAlarmViewModel(): DebugAlarmViewModel = debugViewModels.debugAlarmViewModel()
 
     /** The calendar, its calendars list, its invitations and the new item form. */
-    val calendar: CalendarSDK = CalendarSDK(auth.api, syncChanges)
+    val calendar: CalendarSDK = CalendarSDK(auth.api, syncChanges, calendarChanges)
 
     /** The assistant: the chat and its history, the status of Semp, runs, approvals, a project's agent and the bubble. */
     val semp: SempSDK = SempSDK(auth.api)

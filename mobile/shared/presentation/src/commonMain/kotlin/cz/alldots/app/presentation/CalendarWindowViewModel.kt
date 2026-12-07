@@ -5,6 +5,7 @@ import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.CalendarChanges
 import cz.alldots.app.domain.CalendarDay
 import cz.alldots.app.domain.CalendarEntry
+import cz.alldots.app.domain.CalendarItemEditStep
 import cz.alldots.app.domain.CalendarWindow
 import cz.alldots.app.domain.LoadCalendarWindow
 import cz.alldots.app.domain.RepositoryResult
@@ -51,7 +52,9 @@ internal fun initialCalendarState(initialDay: String): CalendarState {
  *
  * A move written from the calendar is shown at once ([writesShown]) and stays shown, over every read of the window,
  * until a read made after its write answered shows it as the server holds it. An entry created elsewhere
- * ([CalendarChanges.created]) is shown at once too, until a read made after its creation is shown.
+ * ([CalendarChanges.created]) is shown at once too, until a read made after its creation is shown, and so is a change
+ * made to an item elsewhere ([CalendarChanges.edits]), until a read made after its write ended is shown; one that is
+ * not written goes back at once.
  *
  * Once the server has named today, an answer that names another day means the date changed while the calendar stayed
  * open (the app came back to the front on a later day): the day view then shows the new today, whatever day it showed;
@@ -84,6 +87,14 @@ abstract class CalendarWindowViewModel internal constructor(
         viewModelScope.launch {
             changes.created.collect { entry ->
                 writesShown.created(entry)?.let { days -> update { it.copy(days = days) } }
+            }
+        }
+        viewModelScope.launch {
+            changes.edits.collect { step ->
+                writesShown.edited(step)?.let { days -> update { it.copy(days = days) } }
+                // A write of this calendar under way reads the window once it is done, and a drag is not cut short.
+                val idle = !state.value.busy && state.value.drag == null && state.value.sleepDrag == null
+                if (step is CalendarItemEditStep.Ended && idle) reload()
             }
         }
         viewModelScope.launch {

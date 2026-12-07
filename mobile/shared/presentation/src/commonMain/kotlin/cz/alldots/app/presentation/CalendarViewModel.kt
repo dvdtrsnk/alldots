@@ -64,9 +64,13 @@ class CalendarViewModel internal constructor(
         }
     }
 
-    /** Nothing is dragged or written, so the window can be read again without losing what the person does. */
+    /**
+     * Nothing is dragged or written, so the window can be read again without losing what the person does. A change
+     * made elsewhere that waits for its write is read once it ended, not in the middle of it.
+     */
     private val idle: Boolean
-        get() = state.value.drag == null && state.value.sleepDrag == null && !state.value.busy
+        get() = state.value.drag == null && state.value.sleepDrag == null && !state.value.busy &&
+            !writesShown.editing
 
     private fun gesture(action: CalendarAction.Gesture) {
         when (action) {
@@ -168,11 +172,18 @@ class CalendarViewModel internal constructor(
         }
     }
 
-    /** Deletes at once and closes the item's menu; an item the person cannot edit stays. */
+    /**
+     * Deletes at once and closes the item's menu; an item the person cannot edit stays. The item is gone from the
+     * window before the server answers, and comes back with the problem shown when the delete does not happen.
+     */
     private fun delete(itemId: String) {
         val entry = entryOf(itemId)
         update { it.copy(selectedItemId = null) }
-        if (entry != null && entry.isEditable) write { edit.delete(entry) }
+        if (entry != null && entry.isEditable) {
+            queued(entry.id, null, CalendarPlacing(entry.id, schedule = null, following = false)) { current, _ ->
+                edit.delete(current)
+            }
+        }
     }
 }
 
