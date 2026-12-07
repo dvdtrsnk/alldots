@@ -232,9 +232,16 @@ class HttpAuthExternalSignInTest {
 
     @Test
     fun anAppleRefusalIsTheRefusalItNames() = runTest {
-        val result = repository { json("""{"error":{"code":"external_sign_in_refused"}}""", HttpStatusCode.BadRequest) }
-            .finishAppleSignIn(appleStart, credential)
-        assertEquals(RepositoryResult.Content(ExternalSignInOutcome.Refused(ExternalSignInRefusal.NOT_LINKED)), result)
+        val refusals = listOf(
+            "external_sign_in_refused" to ExternalSignInRefusal.NOT_LINKED,
+            "external_sign_in_cancelled" to ExternalSignInRefusal.CANCELLED,
+            "external_sign_in_failed" to ExternalSignInRefusal.FAILED,
+        )
+        for ((code, refusal) in refusals) {
+            val result = repository { json("""{"error":{"code":"$code"}}""", HttpStatusCode.BadRequest) }
+                .finishAppleSignIn(appleStart, credential)
+            assertEquals(RepositoryResult.Content(ExternalSignInOutcome.Refused(refusal)), result, code)
+        }
         assertNull(storage.load())
     }
 

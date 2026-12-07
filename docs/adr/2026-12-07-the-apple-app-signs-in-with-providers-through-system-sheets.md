@@ -67,6 +67,10 @@ Rejected:
 
 ## Consequences
 
+- The Apple app now has three external entry points, not the two that
+  [[2026-11-28-the-apple-app-opens-one-universal-link-for-password-resets]] counts: the OAuth callback
+  `alldots://oauth`, the password-reset universal link and `alldots://sign-in`. That record's decision about the
+  password-reset link still holds; this record only adds to its inventory of entry points.
 - Sign-in with a provider works only for an identity already linked to an account; the app has no way to link one
   yet, and no way to accept an invitation with a provider.
 - The Android app has no sign-in screen, so it renders none of this; the shared types already carry the flow when it
