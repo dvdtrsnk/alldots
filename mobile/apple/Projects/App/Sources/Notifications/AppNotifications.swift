@@ -1,6 +1,7 @@
 import Combine
 import CoreKit
 import Foundation
+import SleepFeature
 import UserNotifications
 
 /// The notification centre of the process: the permission, this device's push registration, the reminders it schedules
@@ -64,6 +65,8 @@ final class AppNotifications {
     /// What listens for changes of the kept data and of the device's clock, once `watchForChanges()` started it.
     private var watchers: [Task<Void, Never>] = []
     private var clockChanges: AnyCancellable?
+    /// What listens for the person's changes of the shortcut triggers.
+    private var triggerChanges: AnyCancellable?
     /// The wait after the last change of the kept data.
     private var pendingChange: Task<Void, Never>?
 
@@ -116,6 +119,11 @@ final class AppNotifications {
         let center = NotificationCenter.default
         clockChanges = center.publisher(for: .NSSystemTimeZoneDidChange)
             .merge(with: center.publisher(for: .NSSystemClockDidChange))
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                MainActor.assumeIsolated { _ = self?.reconcile() }
+            }
+        triggerChanges = center.publisher(for: SleepTriggerStore.didChange)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 MainActor.assumeIsolated { _ = self?.reconcile() }
@@ -193,7 +201,8 @@ final class AppNotifications {
     /// Nobody is signed in: the reminders, the number and the sleep alarms of the person who was are removed.
     func signedOut() async {
         askedForToken = false
-        center.removePending(await scheduledReminders().map(\.identifier))
+        let held = await scheduledReminders() + scheduledTriggers()
+        center.removePending(held.map(\.identifier))
         await center.setBadge(0)
         await alarms.removeSleepAlarms()
     }
@@ -260,6 +269,7 @@ private extension AppNotifications {
                 registerForRemoteNotifications?()
             }
             planned = await resyncReminders()
+            await resyncTriggers()
             await updateBadge()
         }
         await alarms.syncSleepAlarms()
@@ -288,6 +298,36 @@ private extension AppNotifications {
             await center.schedule(notification)
         }
         return true
+    }
+
+    /// Posts a notification for each night of each shortcut trigger the person set up, so an Apple Shortcut with a
+    /// Notification trigger can react to its code; keeps the ones it holds when the nights could not be read.
+    func resyncTriggers() async {
+        let start = now()
+        let triggers = SleepTriggerStore.standard.load()
+        var planned: [LocalNotification] = []
+        if !triggers.isEmpty {
+            guard let moments = await service.sleepMoments(from: start) else { return }
+            planned = SleepTriggerPlan.fires(of: triggers, for: moments, after: start).map { fire in
+                LocalNotification(
+                    identifier: fire.identifier,
+                    title: SleepTriggerText.notificationTitle,
+                    body: SleepTriggerText.body(of: fire.trigger),
+                    userInfo: [:],
+                    date: fire.date
+                )
+            }
+        }
+        let held = await scheduledTriggers()
+        let stale = held.filter { !planned.contains($0) }.map(\.identifier)
+        if !stale.isEmpty { center.removePending(stale) }
+        for notification in planned where !held.contains(notification) {
+            await center.schedule(notification)
+        }
+    }
+
+    func scheduledTriggers() async -> [LocalNotification] {
+        await center.pending().filter { $0.identifier.hasPrefix(SleepTriggerPlan.identifierPrefix) }
     }
 
     func updateBadge() async {

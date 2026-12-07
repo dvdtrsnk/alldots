@@ -62,6 +62,14 @@ extension SharedDeviceNotifications: DeviceNotificationService {
         return read.compactMap(Self.reminder)
     }
 
+    public func sleepMoments(from date: Date) async -> [SleepMoment]? {
+        guard let read = try? await notifications.sleepMoments(from: Self.instant(date)) else { return nil }
+        return read.compactMap { moment in
+            guard let bedAt = Self.date(moment.bedAt), let wakeAt = Self.date(moment.wakeAt) else { return nil }
+            return SleepMoment(night: moment.night, bedAt: bedAt, wakeAt: wakeAt, alarm: moment.alarm)
+        }
+    }
+
     public func dataChanges() -> AsyncStream<Void> {
         relay(notifications.changes, buffering: .bufferingNewest(1)) { _ in () }
     }

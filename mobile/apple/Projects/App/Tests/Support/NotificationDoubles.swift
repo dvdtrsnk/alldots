@@ -38,6 +38,10 @@ final class ServiceSpy: DeviceNotificationService, SleepAlarmService {
         return reminders
     }
 
+    var moments: [SleepMoment]? = []
+
+    func sleepMoments(from date: Date) async -> [SleepMoment]? { moments }
+
     func dataChanges() -> AsyncStream<Void> { changes.stream }
 
     // MARK: - Methods

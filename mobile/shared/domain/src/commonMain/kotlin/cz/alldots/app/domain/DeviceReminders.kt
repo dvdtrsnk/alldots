@@ -147,6 +147,32 @@ object PlanDeviceReminders {
     private const val MINUTES_PER_HOUR = 60
 }
 
+/**
+ * One planned night as the device holds it: it goes to bed at [bedAt] and wakes at [wakeAt], and [alarm] says whether
+ * the plan rings at [wakeAt]. [night] is the date of its evening.
+ */
+data class SleepMoment(val night: CalendarDay, val bedAt: Instant, val wakeAt: Instant, val alarm: Boolean)
+
+/**
+ * The nights the device plans around from [now] on: the resolved nights from the evening before [today] through
+ * [PlanDeviceReminders.HORIZON_DAYS] days after it, read in [zone], whose wake time is not before [now]. While the sleep
+ * plan is off the answer is empty.
+ */
+class LoadSleepMoments(private val sleep: SleepRepository) {
+    suspend operator fun invoke(now: Instant, today: CalendarDay, zone: TimeZone): RepositoryResult<List<SleepMoment>> =
+        sleep.overview(null).then { overview ->
+            if (!overview.settings.enabled) {
+                RepositoryResult.Content(emptyList())
+            } else {
+                sleep.nights(today.plusDays(-1), today.plusDays(PlanDeviceReminders.HORIZON_DAYS)).map { nights ->
+                    nights.mapNotNull { night ->
+                        night.window(zone)?.let { (bedAt, wakeAt) -> SleepMoment(night.night, bedAt, wakeAt, night.alarm) }
+                    }.filter { it.wakeAt >= now }.sortedBy { it.bedAt }
+                }
+            }
+        }
+}
+
 /** The night from its bedtime to its wake time, or `null` when it does not wake after it goes to bed. */
 private fun SleepNight.window(zone: TimeZone): Pair<Instant, Instant>? {
     val bedAt = bedAt(zone)

@@ -10,6 +10,7 @@ struct SleepMainPage: View {
     let state: SleepState
     let send: (SleepAction) -> Void
     let openWakeSettings: () -> Void
+    @Binding var triggerEditing: SleepTriggerEditing?
 
     // MARK: - Body
     var body: some View {
@@ -18,6 +19,7 @@ struct SleepMainPage: View {
             SleepScheduleSections(state: state, send: send)
             preparationSection
             alarmSection
+            SleepTriggersSection(editing: $triggerEditing)
             calendarSection
         }
         .formStyle(.grouped)
@@ -140,5 +142,5 @@ private extension SleepMainPage {
 
 // MARK: - Preview
 #Preview("Overview") {
-    SleepMainPage(state: .previewReady, send: { _ in }, openWakeSettings: {})
+    SleepMainPage(state: .previewReady, send: { _ in }, openWakeSettings: {}, triggerEditing: .constant(nil))
 }

@@ -17,6 +17,8 @@ struct SleepScreen: View {
     @State private var rootPage: SleepPage = .main
     /// Whether the wake settings are pushed over the overview.
     @State private var wakeSettingsShown = false
+    /// The shortcut trigger whose editor sheet shows.
+    @State private var triggerEditing: SleepTriggerEditing?
     /// The editor the sheet showed last, so that the sheet keeps its content while it slides away after the shared
     /// state closed the editor.
     @State private var shownEditor: SleepDraft?
@@ -41,6 +43,9 @@ struct SleepScreen: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(SleepIdentifiers.screen)
         .sheet(isPresented: presentation.editor) { editorSheet }
+        .sheet(item: $triggerEditing) { editing in
+            SleepTriggerEditor(trigger: editing.trigger, isNew: editing.isNew, store: .standard)
+        }
         .alert(
             Text("sleep.save.failed", bundle: .module),
             isPresented: presentation.overviewFailure,
@@ -107,7 +112,9 @@ private extension SleepScreen {
     @ViewBuilder
     func page(_ page: SleepPage) -> some View {
         switch page {
-        case .main: SleepMainPage(state: state, send: send, openWakeSettings: { wakeSettingsShown = true })
+        case .main: SleepMainPage(state: state, send: send, openWakeSettings: { wakeSettingsShown = true },
+            triggerEditing: $triggerEditing
+        )
         case .night: SleepNightPage(state: state, send: send)
         case .remind, .sound, .goal: SleepPickerPage(state: state, send: send)
         }
