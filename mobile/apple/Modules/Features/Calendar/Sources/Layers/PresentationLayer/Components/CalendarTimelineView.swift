@@ -52,10 +52,15 @@ struct CalendarTimelineView: View {
                 }
                 ghost(width: width)
                 newEventBlock(width: width)
-                snapLabel
                 if let carried = carriedItem {
                     block(carried, width: width, interactive: false)
                 }
+                // A held block carried over the gutter passes under the hour labels and the label of its quarter
+                // hour, as in the system Calendar.
+                if showsSnapLabel {
+                    hourLabels.zIndex(101)
+                }
+                snapLabel.zIndex(102)
                 if isToday {
                     nowLine(width: width)
                 }
@@ -177,16 +182,23 @@ private extension CalendarTimelineView {
         }
     }
 
-    /// The quarter hour the held block will snap to, in the gutter at its place, as the system Calendar shows it.
+    /// Whether a block is held on this day's timeline, at a time of it.
+    var showsSnapLabel: Bool {
+        guard let drag else { return false }
+        return drag.date == day.date && !drag.allDay && drag.intoEventId == nil && drag.startMinutes != nil
+    }
+
+    /// The quarter hour the held block will snap to, in the gutter at its place, as the system Calendar shows it:
+    /// only its minutes, `:15`, beside the hour labels; on the full hour the hour's own label says it.
     @ViewBuilder var snapLabel: some View {
-        if let drag, drag.date == day.date, !drag.allDay, drag.intoEventId == nil, let start = drag.startMinutes,
-            start % 60 != 0 {
-            Text(CalendarDates.clock(minutes: start))
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(.tint)
+        if showsSnapLabel, let start = drag?.startMinutes, start % 60 != 0 {
+            Text(CalendarDates.minuteLabel(minutes: start))
+                .font(.caption2.weight(.semibold).monospacedDigit())
+                .foregroundStyle(.primary)
                 .frame(width: CalendarGeometry.gutter - 6, alignment: .trailing)
                 .offset(y: geometry.y(minutes: start) - 7)
                 .allowsHitTesting(false)
+                .accessibilityHidden(true)
         }
     }
 
@@ -237,21 +249,38 @@ private extension CalendarTimelineView {
         VStack(spacing: 0) {
             ForEach(0..<24, id: \.self) { hour in
                 HStack(alignment: .top, spacing: 6) {
-                    Text(CalendarDates.hourLabel(hour))
-                        .font(.caption2)
-                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
-                        .foregroundStyle(.secondary)
-                        .frame(width: CalendarGeometry.gutter - 6, alignment: .trailing)
-                        .offset(y: -7)
-                        .opacity(isCoveredByNow(hour) ? 0 : 1)
+                    hourLabel(hour)
                     Rectangle().fill(Color.secondary.opacity(0.25)).frame(height: 0.5)
                 }
                 .frame(height: geometry.hourHeight, alignment: .top)
                 .id(CalendarGeometry.hourId(hour, day: day.date))
             }
         }
+    }
+
+    /// The hour labels alone, laid over a held block that is carried across the gutter.
+    var hourLabels: some View {
+        VStack(spacing: 0) {
+            ForEach(0..<24, id: \.self) { hour in
+                hourLabel(hour)
+                    .frame(height: geometry.hourHeight, alignment: .top)
+            }
+        }
+        .frame(width: CalendarGeometry.gutter - 6, alignment: .topTrailing)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    func hourLabel(_ hour: Int) -> some View {
+        Text(CalendarDates.hourLabel(hour))
+            .font(.caption2)
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+            .foregroundStyle(.secondary)
+            .frame(width: CalendarGeometry.gutter - 6, alignment: .trailing)
+            .offset(y: -7)
+            .opacity(isCoveredByNow(hour) ? 0 : 1)
     }
 
     /// Whether the current time's capsule sits over this hour's label, which then gives way to it.

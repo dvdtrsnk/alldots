@@ -5,11 +5,12 @@ import SwiftUI
 extension CalendarDayView {
 
     /// The menu of the selected item, a capsule beside it that comes out of it; it is there while the item is held and
-    /// not being dragged.
+    /// not being dragged, and not after a drop, which leaves the item held without it.
     @ViewBuilder var editMenu: some View {
         ZStack(alignment: .topLeading) {
             // A trace of a past day can be moved in time, but is not cut, copied, duplicated or deleted.
-            if let item = selectedItem, item.kind != .trace, let anchor = selectedFrame, state.drag == nil {
+            if let item = selectedItem, item.kind != .trace, let anchor = selectedFrame, state.drag == nil,
+                frames.menuHeldBackFor != item.id {
                 let origin = CalendarMenuPlacement.origin(
                     menu: menuSize,
                     anchor: anchor,
@@ -42,5 +43,11 @@ extension CalendarDayView {
         .animation(.spring(duration: 0.3, bounce: 0.2), value: state.selectedItemId)
         .animation(.spring(duration: 0.3, bounce: 0.2), value: state.drag == nil)
         .zIndex(10)
+    }
+
+    /// A long press takes hold of `item` and shows its menu, also on an item a drop left held without it.
+    func holdWithMenu(_ item: CalendarItem) {
+        frames.menuHeldBackFor = nil
+        viewModel.gesture(.select(itemId: item.id))
     }
 }

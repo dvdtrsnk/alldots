@@ -28,7 +28,7 @@ extension CalendarDayView {
                 if let until = tapsHeldBackUntil, Date() < until { return }
                 open(item)
             },
-            hold: { viewModel.gesture(.select(itemId: $0.id)) },
+            hold: { holdWithMenu($0) },
             slide: { item, value in slide(item, value) },
             slideEnd: { letGo() },
             transfer: { CalendarItemTransfer($0, timezone: state.timezone) },
@@ -167,8 +167,8 @@ extension CalendarDayView {
     }
 
     /// Moves the carried item's finger to `location`: past the first few points it starts to move the item, and at a
-    /// side of the screen it turns the day. The block follows the finger at once; the shared layer is told of the
-    /// place when it is another quarter hour, day, row or event.
+    /// side of the screen it turns the day. The block follows the finger at once, up and down and sideways; the
+    /// shared layer is told of the place when it is another quarter hour, day, row or event.
     func moveCarry(to location: CGPoint) {
         guard let current = carry else { return }
         frames.carryLocation = location
@@ -186,7 +186,7 @@ extension CalendarDayView {
         guard carry?.moved == true else { return }
         let grab = current.grab
         let free = min(max(minutes(at: location.y) - grab, 0), CalendarGeometry.minutesPerDay)
-        if dragFollower.freeStart != free { dragFollower.freeStart = free }
+        dragFollower.follow(start: free, shiftX: location.x - current.start.x)
         sendMove()
         restEdge(edge(ofFingerAt: location.x))
     }
@@ -196,7 +196,7 @@ extension CalendarDayView {
         carry = nil
         frames.carryLocation = nil
         frames.sentMove = nil
-        dragFollower.freeStart = nil
+        dragFollower.stop()
     }
 
     /// Takes hold of `item` under a finger at `location`.
@@ -244,7 +244,9 @@ extension CalendarDayView {
         autoScrollSpeed = 0
         restEdge(0)
         releaseCarry()
-        if carry.moved { viewModel.gesture(.endDrag(commit: true)) }
+        guard carry.moved else { return }
+        frames.menuHeldBackFor = carry.item.id
+        viewModel.gesture(.endDrag(commit: true))
     }
 
     /// How fast the day scrolls under a sliding finger, in points a second (down is positive): not at all in the

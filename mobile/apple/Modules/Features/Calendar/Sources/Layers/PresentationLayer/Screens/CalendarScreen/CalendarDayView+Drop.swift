@@ -100,10 +100,6 @@ extension CalendarDayView {
     /// How far above and below its words a task row of an event can be held.
     static var taskRowSlack: CGFloat { 6 }
 
-    func rowFrame(of taskId: String) -> CGRect? {
-        taskRowFrames.values.first { $0.taskId == taskId }?.frame
-    }
-
     /// An item lifts into a drag under a finger at `location`: it is held, selected with its menu, and the drag that
     /// comes over the day carries it with the finger where it took hold.
     func noteLift(of item: CalendarItem, at location: CGPoint?) {
@@ -115,6 +111,7 @@ extension CalendarDayView {
             return
         }
         rowDrag = nil
+        frames.menuHeldBackFor = nil
         lifted = CalendarLift(itemId: item.id, time: Date(), location: location)
         tapsHeldBackUntil = .distantFuture
         viewModel.gesture(.select(itemId: item.id))
@@ -174,6 +171,7 @@ extension CalendarDayView {
         }
         moveCarry(to: location)
         releaseCarry()
+        frames.menuHeldBackFor = carry.item.id
         viewModel.gesture(.endDrag(commit: true))
     }
 
@@ -204,6 +202,7 @@ extension CalendarDayView {
         frames.carryLocation = dropped.location
         sendMove()
         releaseCarry()
+        frames.menuHeldBackFor = item.id
         viewModel.gesture(.endDrag(commit: true))
     }
 
@@ -321,8 +320,6 @@ extension CalendarDayView {
                     item.kind == .event || item.kind == .task || item.kind == .trace else { return nil }
                 return item
             },
-            // A task lifted out of its event lifts from its row there, even when the day also shows it on its own.
-            frame: { id in rowDrag?.taskId == id ? rowDrag?.frame : itemFrames[id] ?? rowFrame(of: id) },
             transfer: { CalendarItemTransfer($0, timezone: state.timezone) },
             isOverDay: { location in
                 location.y >= allDayZoneTop && location.y <= frames.viewport.maxY && location.x >= 0
