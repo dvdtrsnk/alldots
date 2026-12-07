@@ -148,26 +148,114 @@ class CalendarSavesShownTest : MainDispatcherTest() {
             vm.close()
         }
 
-    @Test fun `a new item saved in its sheet keeps its place held until the read after it shows it`() =
+    @Test fun `a new event saved in its sheet is drawn with its title at once and stays one item once read`() =
         runTest(dispatcher) {
             serve(entry("meeting"))
-            val vm = loaded()
-            act(vm, CalendarAction.Open.NewItemClosed)
-            assertFalse(vm.state.value.awaitsWrite, "A sheet closed without a write holds nothing")
-
+            val factory = CalendarViewModelFactory(
+                repository,
+                FakeCatalogRepository(),
+                FakeInvitationRepository(),
+                repository.changes,
+                ScriptedInternetAccountRepository(),
+                dataChanges,
+            )
+            val vm = factory.calendarViewModel("2026-10-16").also { runCurrent() }
+            val read = CompletableDeferred<Unit>()
             repository.onWindow = { _, _ ->
-                delay(500)
-                RepositoryResult.Content(window(listOf(entry("meeting"), entry("new1"))))
+                read.await()
+                RepositoryResult.Content(window(listOf(entry("meeting"), entry("new1", schedule = lunch))))
             }
-            repository.changes.changed()
+            val sheet = factory.newCalendarItemViewModel("2026-10-16")
             runCurrent()
-            act(vm, CalendarAction.Open.NewItemClosed)
-            assertTrue(vm.state.value.awaitsWrite)
-            assertFalse("new1" in vm.titles())
 
-            advanceTimeBy(600)
-            assertFalse(vm.state.value.awaitsWrite)
-            assertTrue("new1" in vm.titles())
+            sheet.onAction(
+                NewItemAction.Create(NewItemKind.EVENT, "Lunch", "2026-10-16", true, 12 * 60, true, 13 * 60, "", ""),
+            )
+            runCurrent()
+
+            val drawn = vm.item("new1")
+            assertEquals("Lunch" to (720 to 780), drawn.title to (drawn.startMinutes to drawn.endMinutes))
+            read.complete(Unit)
+            runCurrent()
+            assertEquals(1, vm.day("2026-10-16").items.count { it.id == "new1" })
+            assertEquals(drawn.key, vm.item("new1").key)
+            sheet.close()
             vm.close()
         }
+
+    @Test fun `a dropped repeating event is shown where it was dropped while the question is asked`() =
+        runTest(dispatcher) {
+            serve(standup(16), entry("review", schedule = schedule("09:00", "09:30")))
+            val vm = loaded()
+            act(vm, CalendarAction.Gesture.DragMove("series@2026-10-16", "2026-10-16", 8 * 60, false, null))
+            act(vm, CalendarAction.Gesture.EndDrag(true))
+
+            assertEquals("series@2026-10-16", vm.state.value.askingScope)
+            assertNull(vm.state.value.drag, "No preview and no trace of the old place under the question")
+            assertEquals(480, vm.start("series@2026-10-16"))
+            assertEquals(1, vm.item("series@2026-10-16").columns, "Laid out at the drop, beside nothing")
+
+            act(vm, CalendarAction.Gesture.CancelScope)
+            assertNull(vm.state.value.askingScope)
+            assertEquals(540, vm.start("series@2026-10-16"), "Cancel puts it back")
+            assertTrue(repository.calls.none { it.startsWith("reschedule") })
+            vm.close()
+        }
+
+    @Test fun `the answer keeps the dropped event where it is drawn and writes it`() = runTest(dispatcher) {
+        for (scope in CalendarChangeScope.entries) {
+            serve(standup(16))
+            repository.calls.clear()
+            val vm = loaded()
+            repository.writeGate = CompletableDeferred()
+            act(vm, CalendarAction.Gesture.DragMove("series@2026-10-16", "2026-10-16", 8 * 60, false, null))
+            act(vm, CalendarAction.Gesture.EndDrag(true))
+            val asked = vm.state.value.days
+
+            act(vm, CalendarAction.Gesture.ApplyScope(scope))
+
+            assertEquals(asked, vm.state.value.days, "$scope")
+            assertEquals(1, repository.calls.count { it.startsWith("reschedule") }, "$scope")
+            repository.writeGate?.complete(Unit)
+            runCurrent()
+            vm.close()
+        }
+    }
+
+    @Test fun `an occurrence its move stores or moves into a new series keeps the key it was drawn under`() =
+        runTest(dispatcher) {
+            data class Case(val scope: CalendarChangeScope, val stored: CalendarEntry, val split: String?)
+            val cases = listOf(
+                Case(
+                    CalendarChangeScope.THIS_EVENT,
+                    entry("stored1", schedule = schedule("08:00", "08:30"), seriesId = "series"),
+                    split = null,
+                ),
+                Case(
+                    CalendarChangeScope.FUTURE_EVENTS,
+                    entry(
+                        "series2@2026-10-16",
+                        schedule = schedule("08:00", "08:30"),
+                        readOnly = true,
+                        seriesId = "series2",
+                    ),
+                    split = "series2",
+                ),
+            )
+            for (case in cases) {
+                serve(standup(16))
+                val vm = loaded()
+                val before = vm.item("series@2026-10-16").key
+                repository.splitSeriesId = case.split
+                serve(case.stored)
+                moveStandup(vm, case.scope)
+                runCurrent()
+
+                assertEquals(setOf(case.stored.id), vm.titles(), "${case.scope}")
+                assertEquals(before, vm.item(case.stored.id).key, "${case.scope}")
+                vm.close()
+            }
+        }
 }
+
+private val lunch = schedule("12:00", "13:00")

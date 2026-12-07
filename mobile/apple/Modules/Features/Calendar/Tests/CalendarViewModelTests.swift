@@ -107,13 +107,13 @@ final class CalendarViewModelTests: XCTestCase {
         try await eventually { router.calls.count == 1 }
         XCTAssertEqual(router.calls, ["newItem 2026-10-16 540"])
         router.closeNewItem?()
-        XCTAssertNil(viewModel.newEvent, "Nothing the sheet wrote is awaited, so the new event goes with it")
-        XCTAssertEqual(model.actions.last, .open(.newItemClosed))
+        XCTAssertNil(viewModel.newEvent, "The new event goes with its sheet")
+        XCTAssertEqual(model.actions, [.open(.newItem(day: "2026-10-16", startMinutes: 540))])
         observer.cancel()
     }
 
     @MainActor
-    func testANewEventSavedInItsSheetStaysDrawnUntilTheDaysShownHoldIt() async throws {
+    func testANewEventSavedInItsSheetIsNotDrawnAsANewEventOnceTheSheetCloses() async throws {
         let model = ScriptedCalendarScreenModel(state: loading)
         let router = CalendarRouterSpy()
         let viewModel = CalendarViewModel(model: model, router: router)
@@ -122,46 +122,21 @@ final class CalendarViewModelTests: XCTestCase {
         viewModel.openNewEvent()
         model.emit(.openNewItem(day: "2026-10-16", startMinutes: 540))
         try await eventually { router.closeNewItem != nil }
-        var awaiting = CalendarState(phase: .content, selectedDay: "2026-10-16", today: "2026-10-16")
-        awaiting.awaitsWrite = true
-        model.publish(awaiting)
-        try await eventually { viewModel.state.awaitsWrite }
+        let saved = CalendarItem(
+            id: "new1", kind: .event, title: "Lunch", color: "#007AFF", date: "2026-10-16", allDay: false,
+            startMinutes: 540, endMinutes: 600
+        )
+        model.publish(CalendarState(
+            phase: .content, selectedDay: "2026-10-16", today: "2026-10-16",
+            days: [CalendarDayState(date: "2026-10-16", items: [saved])]
+        ))
+        try await eventually { !viewModel.state.days.isEmpty }
 
         router.closeNewItem?()
-        XCTAssertEqual(model.actions.last, .open(.newItemClosed))
-        XCTAssertEqual(viewModel.newEvent?.startMinutes, 540, "Its place is not left empty while the write is read")
 
-        awaiting.awaitsWrite = false
-        model.publish(awaiting)
-        try await eventually { viewModel.newEvent == nil }
-        XCTAssertFalse(viewModel.state.awaitsWrite)
-        observer.cancel()
-    }
-
-    @MainActor
-    func testHoldingTheSamePlaceWhileTheSavedEventIsReadReplacesItWithAFreshHold() async throws {
-        let model = ScriptedCalendarScreenModel(state: loading)
-        let router = CalendarRouterSpy()
-        let viewModel = CalendarViewModel(model: model, router: router)
-        let observer = Task { await viewModel.observe() }
+        XCTAssertNil(viewModel.newEvent, "Only the saved event is drawn at its place, never the new event over it")
         viewModel.holdNewEvent(day: "2026-10-16", startMinutes: 540)
-        viewModel.openNewEvent()
-        model.emit(.openNewItem(day: "2026-10-16", startMinutes: 540))
-        try await eventually { router.closeNewItem != nil }
-        var awaiting = CalendarState(phase: .content, selectedDay: "2026-10-16", today: "2026-10-16")
-        awaiting.awaitsWrite = true
-        model.publish(awaiting)
-        try await eventually { viewModel.state.awaitsWrite }
-        router.closeNewItem?()
-        XCTAssertEqual(viewModel.newEvent?.opened, true)
-
-        viewModel.holdNewEvent(day: "2026-10-16", startMinutes: 540)
-        XCTAssertEqual(viewModel.newEvent?.opened, false, "The place is held again, not skipped as already held")
-
-        awaiting.awaitsWrite = false
-        model.publish(awaiting)
-        try await eventually { !viewModel.state.awaitsWrite }
-        XCTAssertEqual(viewModel.newEvent?.opened, false, "A later read does not drop the new hold")
+        XCTAssertEqual(viewModel.newEvent?.opened, false, "The place can be held again at once")
         observer.cancel()
     }
 

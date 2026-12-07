@@ -7,6 +7,7 @@ enum CalendarKotlin {
     // MARK: - Builders
     static func item(
         id: String = "e1",
+        key: String = "series@2026-10-16",
         kind: SharedSDK.CalendarItemKind = .event,
         allDay: Bool = false,
         start: Int32? = 600,
@@ -17,6 +18,7 @@ enum CalendarKotlin {
     ) -> SharedSDK.CalendarItem {
         SharedSDK.CalendarItem(
             id: id,
+            key: key,
             kind: kind,
             title: "Meeting",
             color: "#007AFF",
@@ -92,8 +94,7 @@ enum CalendarKotlin {
         sleepDrag: SharedSDK.CalendarSleepDrag? = nil,
         clipboard: SharedSDK.CalendarClipboard? = nil,
         problemFailure: SharedSDK.FailureKind? = nil,
-        askingScope: String? = nil,
-        awaitsWrite: Bool = false
+        askingScope: String? = nil
     ) -> SharedSDK.CalendarState {
         SharedSDK.CalendarState(
             phase: phase,
@@ -114,8 +115,7 @@ enum CalendarKotlin {
             busy: true,
             problem: true,
             problemFailure: problemFailure,
-            askingScope: askingScope,
-            awaitsWrite: awaitsWrite
+            askingScope: askingScope
         )
     }
 

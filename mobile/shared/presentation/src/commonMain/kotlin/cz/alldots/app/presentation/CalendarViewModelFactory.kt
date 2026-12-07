@@ -70,5 +70,5 @@ class CalendarViewModelFactory(
 
     /** [day] is the day the sheet was opened for, `YYYY-MM-DD`. */
     fun newCalendarItemViewModel(day: String): NewCalendarItemViewModel =
-        NewCalendarItemViewModel(day, catalog, CreateCalendarItem(calendar))
+        NewCalendarItemViewModel(day, catalog, CreateCalendarItem(calendar, changes))
 }

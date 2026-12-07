@@ -129,6 +129,16 @@ class OfflinePagesTest {
         assertEquals(listOf("GET p1"), server.sent)
     }
 
+    @Test fun `a frame after a request without an answer reads the changed page from the server`() = runTest {
+        val layer = layer()
+        layer.pages.read("p1")
+        layer.observed(NO_PAGE_ANSWER)
+        server.put("p1", "# Plan\n\nChanged elsewhere")
+        layer.frameArrived()
+        assertEquals("# Plan\n\nChanged elsewhere", layer.pages.read("p1").content().markdown)
+        assertEquals(listOf("GET p1", "GET p1"), server.sent)
+    }
+
     @Test fun `a kept page the server cannot answer for is read from the device`() = runTest {
         val layer = layer()
         layer.pages.read("p1")

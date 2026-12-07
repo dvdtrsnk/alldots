@@ -11,13 +11,14 @@ internal fun CalendarGestureViewModel.deleteFollowing(itemId: String) {
 }
 
 /**
- * The occurrence a drop of [target] at [schedule] must ask about first: a move of a repeating event itself, not of a task
- * into one, to a place it is not already at. `null` when the drop is written without a question.
+ * The move of one occurrence a drop of [target] at [schedule] must ask about first: a move of a repeating event itself,
+ * not of a task into one, to a place it is not already at. `null` when the drop is written without a question.
  */
 internal fun CalendarGestureViewModel.scopeQuestion(
     target: Pair<String, String?>?,
     schedule: CalendarSchedule?,
-): String? {
+): CalendarPlacing? {
     val entry = target?.takeIf { it.second == null }?.let { entryOf(it.first) } ?: return null
-    return entry.id.takeIf { entry.isRepeatingEvent && schedule != null && schedule != entry.schedule }
+    return schedule?.takeIf { entry.isRepeatingEvent && it != entry.schedule }
+        ?.let { CalendarPlacing(entry.id, it, following = false) }
 }

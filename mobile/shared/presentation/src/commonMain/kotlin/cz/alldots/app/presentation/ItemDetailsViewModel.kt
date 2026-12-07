@@ -132,17 +132,17 @@ class ItemDetailsViewModel internal constructor(
 
     /**
      * Writes the change that asked for [scope]; without one (cancelled) the change is dropped and the sheet shows the
-     * item as it was before it.
+     * item as it was before it. The question ends in the same state that shows the answer, so no state in between
+     * shows the item without the change.
      */
     private fun answerScope(scope: CalendarChangeScope?) {
         val change = scoped
         val current = item
         scoped = null
-        update { it.copy(askingScope = false) }
         when {
-            change == null || current == null -> Unit
-            scope == null -> publish()
-            else -> write(current, change, following = scope == CalendarChangeScope.FUTURE_EVENTS)
+            change == null || current == null -> update { it.copy(askingScope = false) }
+            scope == null -> publish(asking = false)
+            else -> write(current, change, following = scope == CalendarChangeScope.FUTURE_EVENTS, asking = false)
         }
     }
 
@@ -197,10 +197,18 @@ class ItemDetailsViewModel internal constructor(
         }
     }
 
-    /** Writes [change] to [current]; [following] writes it to the later occurrences of its series too. */
-    private fun write(current: WorkItem, change: ItemChange, following: Boolean = false) {
+    /**
+     * Writes [change] to [current]; [following] writes it to the later occurrences of its series too. [asking] is
+     * whether a question is still shown once the change is.
+     */
+    private fun write(
+        current: WorkItem,
+        change: ItemChange,
+        following: Boolean = false,
+        asking: Boolean = state.value.askingScope,
+    ) {
         item = current.applied(change)
-        publish()
+        publish(asking = asking)
         pendingWrites += 1
         viewModelScope.launch {
             // The answer is applied before the next write starts, so that the next write names the version of this one.
@@ -305,11 +313,13 @@ class ItemDetailsViewModel internal constructor(
         }
     }
 
-    private fun publish(choicesFailed: Boolean = false) {
+    /** Shows the item; [asking] is whether the question of [ItemDetailsState.askingScope] is shown with it. */
+    private fun publish(choicesFailed: Boolean = false, asking: Boolean = state.value.askingScope) {
         val current = item ?: return
         val picked = choices
         update { previous ->
             current.toState(previous).copy(
+                askingScope = asking,
                 choices = when {
                     picked != null -> ChoicesPhase.READY
                     choicesFailed -> ChoicesPhase.ERROR

@@ -127,9 +127,9 @@ internal class RecordingCalendarRepository(
     override suspend fun rescheduleFollowing(
         entry: CalendarEntry,
         schedule: CalendarSchedule,
-    ): RepositoryResult<Unit> {
+    ): RepositoryResult<String> {
         calls += "reschedule following ${entry.id} ${schedule.date} ${schedule.timeFrom}"
-        return RepositoryResult.Content(Unit)
+        return RepositoryResult.Content("split")
     }
 
     override suspend fun create(draft: NewCalendarItem): RepositoryResult<String> {
@@ -178,6 +178,21 @@ class CalendarUseCasesTest {
                 it.id
             }
         )
+    }
+
+    @Test fun `an entry created without a calendar is put on the default one or on that of tasks`() {
+        val tasks = calendar("t").copy(systemKey = "tasks")
+        val default = calendar("d", isDefault = true)
+        val calendars = listOf(tasks, default)
+        val cases = listOf(
+            Triple(entry(kind = CalendarEntryKind.EVENT, calendarId = null), calendars, "d"),
+            Triple(entry(kind = CalendarEntryKind.TASK, calendarId = null), calendars, "t"),
+            Triple(entry(kind = CalendarEntryKind.EVENT, calendarId = "work"), calendars, "work"),
+        )
+        for ((created, known, expected) in cases) {
+            assertEquals(expected, created.onCalendarOf(known).calendarId, created.kind.name)
+        }
+        assertEquals(null, entry(calendarId = null).onCalendarOf(emptyList()).calendarId)
     }
 
     @Test fun `a range longer than the server serves is refused without a request`() = runTest {
@@ -400,7 +415,7 @@ class CalendarUseCasesTest {
             val expected: RepositoryResult<Unit> =
                 if (case.reaches) RepositoryResult.Content(Unit) else RepositoryResult.Failure(FailureKind.REJECTED)
             assertEquals(expected, edit.delete(case.entry, following = true), case.name)
-            assertEquals(expected, edit.reschedule(case.entry, moved, following = true), case.name)
+            assertEquals(expected, edit.rescheduleFollowing(case.entry, moved).map { }, case.name)
             val written = listOf(
                 "delete following ${case.entry.id}",
                 "reschedule following ${case.entry.id} ${moved.date} ${moved.timeFrom}",
@@ -412,8 +427,8 @@ class CalendarUseCasesTest {
     @Test fun `moving the later occurrences to where they already are writes nothing and is no error`() = runTest {
         val repository = RecordingCalendarRepository()
         val occurrence = entry(id = "s@d", seriesId = "s", occurrenceDate = DAY)
-        val result = EditCalendarEntry(repository).reschedule(occurrence, occurrence.schedule, following = true)
-        assertEquals(RepositoryResult.Content(Unit), result)
+        val result = EditCalendarEntry(repository).rescheduleFollowing(occurrence, occurrence.schedule)
+        assertEquals(RepositoryResult.Content("s"), result)
         assertTrue(repository.calls.isEmpty())
     }
 

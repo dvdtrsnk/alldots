@@ -111,12 +111,10 @@ class CalendarViewModel internal constructor(
             CalendarAction.Open.Calendars -> CalendarEffect.OpenCalendars
             CalendarAction.Open.Invitations -> CalendarEffect.OpenInvitations
             is CalendarAction.Open.NewItem -> CalendarEffect.OpenNewItem(action.day, action.startMinutes)
-            // A new item saved in the sheet stays where it was held until the window read after it shows it.
-            CalendarAction.Open.NewItemClosed -> null
             is CalendarAction.Open.Sleep -> CalendarEffect.OpenSleep(action.night)
             is CalendarAction.Open.Agenda -> CalendarEffect.OpenAgenda(action.day)
         }
-        if (effect != null) emit(effect) else update { it.copy(awaitsWrite = writesShown.awaitWrites()) }
+        emit(effect)
     }
 
     private fun moveToDay(itemId: String, day: String) {

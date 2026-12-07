@@ -25,8 +25,9 @@ extension CalendarItem {
         title.split(whereSeparator: \.isNewline).joined(separator: " ")
     }
 
-    /// The identity of the item on one day: a multi-day event is drawn on every day it spans.
-    var identity: String { "\(id)@\(date)" }
+    /// The identity of the item on one day: a multi-day event is drawn on every day it spans. It follows the item's
+    /// key, not its id, so an occurrence a write stores under another id stays the same view.
+    var identity: String { "\(key)@\(date)" }
 
     /// Whether the item is only a mark of a day that is over: a trace of a carried-over task, or a missed task.
     var isGhost: Bool { kind == .trace || missed }

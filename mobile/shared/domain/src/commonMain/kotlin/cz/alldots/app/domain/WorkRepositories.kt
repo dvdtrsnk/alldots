@@ -55,7 +55,7 @@ interface CatalogRepository {
  * (docs/adr/2026-11-16-open-mobile-screens-reload-after-any-write-of-their-window.md). Every window has its own
  * instance. [elsewhere] are the changes the window learns of from outside itself: the offline layer every window of
  * the process shares emits when the connection came back
- * (docs/adr/2026-11-23-mobile-answers-from-the-device-at-once-and-reads-again-behind.md), and the sync socket tells of
+ * (docs/adr/2026-12-07-mobile-a-sync-frame-ends-the-offline-state.md), and the sync socket tells of
  * every item, page or summary written on the server; [events] adds the window's own writes to them.
  */
 class ItemChanges(val elsewhere: Flow<Unit> = emptyFlow()) {

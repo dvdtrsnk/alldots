@@ -146,7 +146,7 @@ extension CalendarItem {
 
     init(_ item: SharedSDK.CalendarItem) {
         self.init(
-            id: item.id,
+            id: item.id, key: item.key,
             kind: CalendarItemKind(item.kind),
             title: item.title,
             color: item.color,

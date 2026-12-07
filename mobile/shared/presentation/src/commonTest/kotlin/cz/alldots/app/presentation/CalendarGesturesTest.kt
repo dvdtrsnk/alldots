@@ -257,10 +257,8 @@ class CalendarGesturesTest : MainDispatcherTest() {
             act(vm, CalendarAction.Gesture.EndDrag(true))
             assertEquals(STANDUP.id, vm.state.value.askingScope)
             assertNull(vm.state.value.selectedItemId)
-            assertEquals(
-                CalendarDrag(STANDUP.id, "2026-10-16", false, 8 * 60, 8 * 60 + 30, null, false),
-                vm.state.value.drag,
-            )
+            assertNull(vm.state.value.drag)
+            assertEquals(8 * 60 to 8 * 60 + 30, vm.item(STANDUP.id).let { it.startMinutes to it.endMinutes })
             assertEquals(listOf("window"), repository.calls)
             vm.close()
         }
@@ -361,6 +359,22 @@ class CalendarGesturesTest : MainDispatcherTest() {
         assertEquals(9 * 60, vm.item(STANDUP.id).startMinutes)
         assertEquals(9 * 60, vm.item(later.id).startMinutes)
         assertEquals(FailureKind.REJECTED, vm.state.value.problemFailure)
+        vm.close()
+    }
+
+    @Test fun `a read while the question is open ends it and shows the event where it was`() = runTest(dispatcher) {
+        serve(STANDUP)
+        val vm = loaded()
+        act(vm, CalendarAction.Gesture.DragMove(STANDUP.id, "2026-10-16", 8 * 60, false, null))
+        act(vm, CalendarAction.Gesture.EndDrag(true))
+        assertEquals(STANDUP.id, vm.state.value.askingScope)
+        assertEquals(8 * 60, vm.item(STANDUP.id).startMinutes, "The question shows the move")
+
+        repository.changes.changed()
+        runCurrent()
+        assertNull(vm.state.value.askingScope, "A read ends the question")
+        assertEquals(9 * 60, vm.item(STANDUP.id).startMinutes, "and the move it showed goes with it")
+        assertTrue(repository.calls.none { it.startsWith("reschedule") })
         vm.close()
     }
 

@@ -73,7 +73,7 @@ internal data class ApiRequest(
 
 /**
  * Answers the reads of the offline set ([OfflineRoutes]) from what the device keeps in [store], keeps what the server
- * answers (docs/adr/2026-11-23-mobile-answers-from-the-device-at-once-and-reads-again-behind.md), and queues the writes of the offline
+ * answers (docs/adr/2026-12-07-mobile-a-sync-frame-ends-the-offline-state.md), and queues the writes of the offline
  * set made without a connection ([writes], docs/adr/2026-11-23-mobile-writes-wait-in-an-ordered-queue-without-a-
  * connection.md). Every window of the process shares the layer of its directory ([shared]); [AuthenticatedApi] hands
  * it each such request.
@@ -83,15 +83,16 @@ internal data class ApiRequest(
  * succeeded ([wrote]), the sync socket connecting ([connected]), every frame it receives ([frameArrived]) and every
  * queued write that reached the server or was dropped. A kept answer that is not fresh is still returned at once,
  * its request going out behind it, unless a write went to the server after it was asked for
- * (docs/adr/2026-11-23-mobile-answers-from-the-device-at-once-and-reads-again-behind.md). Any other read goes out: a
+ * (docs/adr/2026-12-07-mobile-a-sync-frame-ends-the-offline-state.md). Any other read goes out: a
  * success is kept and returned, `404` removes the kept answer, and a request that got no answer, a `5xx` or a `429`
  * returns the kept answer when there is one; an item's own read (`GET /api/items/:id`) without one returns the newest
  * copy of the item that another kept answer holds, when one holds it with its `databaseId`.
  *
- * A request that got no answer makes the process offline until a request gets one or the socket connects. Offline,
- * a read with a kept answer returns it at once, and at most once every [OFFLINE_PROBE_EVERY] one of them goes out in
- * [scope] to check the connection. When an answer ends the offline state, every kept answer turns stale, [changes]
- * emits, so the screens of every window read again, and the queue is replayed.
+ * A request that got no answer makes the process offline until a request gets one, the socket connects or the socket
+ * receives a frame. Offline, a read with a kept answer returns it at once, and at most once every
+ * [OFFLINE_PROBE_EVERY] one of them goes out in [scope] to check the connection. When an answer or a frame ends the
+ * offline state, every kept answer turns stale, [changes] emits, so the screens of every window read again, and the
+ * queue is replayed.
  *
  * After every replay that finished, the note pages that wait are written ([pages]) and, when one is due, the window
  * that registered last ([warmUpWith]) reads the offline set ahead of its screens ([OfflineWarmupSchedule]). The Inbox
@@ -226,9 +227,13 @@ class OfflineLayer internal constructor(
      */
     suspend fun capturesWait(): Boolean = captures.waits()
 
-    /** The sync socket of a window received a frame: something the server keeps changed. */
+    /**
+     * The sync socket of a window received a frame: something the server keeps changed, and the server is reached, so
+     * an offline state ends as it does for an answer.
+     */
     internal suspend fun frameArrived() {
         state.locked { state.freshness.changed() }
+        state.reached()
         state.signal()
     }
 

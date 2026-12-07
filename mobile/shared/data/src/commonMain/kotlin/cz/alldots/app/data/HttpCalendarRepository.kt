@@ -12,6 +12,7 @@ import cz.alldots.app.domain.CalendarTimeline
 import cz.alldots.app.domain.CalendarWindow
 import cz.alldots.app.domain.NewCalendarItem
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.map
 import io.ktor.http.HttpMethod
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -187,9 +188,13 @@ class HttpCalendarRepository(
     /**
      * Splits the series at the occurrence's rule day (`POST /api/events/series/:seriesId/split`), the part from it on
      * starting on [schedule]'s day, and then gives that series [schedule]'s times, against the version the split
-     * answered. A split of the first occurrence answers the series itself, which then moves as a whole.
+     * answered. A split of the first occurrence answers the series itself, which then moves as a whole. Answers the
+     * series the split answered.
      */
-    override suspend fun rescheduleFollowing(entry: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<Unit> {
+    override suspend fun rescheduleFollowing(
+        entry: CalendarEntry,
+        schedule: CalendarSchedule,
+    ): RepositoryResult<String> {
         val series = entry.seriesId
         val occurrence = entry.occurrenceDate
         if (!entry.isRepeatingEvent || series == null || occurrence == null) {
@@ -208,6 +213,7 @@ class HttpCalendarRepository(
                     CalendarPatchRequest(schedule.toProperties(CalendarEntryKind.EVENT), split.value.version),
                 )
                 api.send(HttpMethod.Patch, "/api/items/${split.value.id}", body = patch).ignoreBody().alsoChanged()
+                    .map { split.value.id }
             }
         }
     }

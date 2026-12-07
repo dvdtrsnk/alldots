@@ -1,9 +1,9 @@
 ---
-status: accepted
+status: superseded
 date: 2026-11-23
 area: [mobile]
 supersedes: [2026-11-23-mobile-keeps-the-answers-of-the-offline-set]
-superseded-by: null
+superseded-by: 2026-12-07-mobile-a-sync-frame-ends-the-offline-state
 ---
 
 # The mobile apps answer from the device at once and read the server again behind the answer
