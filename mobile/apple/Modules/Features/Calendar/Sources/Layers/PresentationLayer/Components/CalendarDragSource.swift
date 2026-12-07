@@ -97,14 +97,14 @@ final class CalendarDragCoordinator: NSObject, UIDragInteractionDelegate {
         return [dragItem]
     }
 
-    /// The item's own block lifts out of the day. Without a preview the system would lift the whole view the drag is
-    /// set up on, a picture of the entire screen, so when the item's block cannot be pictured nothing is shown to lift,
-    /// and the item's own block or row follows the finger as in any drag over the day.
+    /// The item's own block lifts out of the day. The system lifts the whole view the drag is set up on, a picture of
+    /// the entire screen, unless this answers a preview, so when the item's block cannot be pictured nothing is shown
+    /// to lift, and the item's own block or row follows the finger as in any drag over the day.
     func dragInteraction(
         _ interaction: UIDragInteraction,
         previewForLifting item: UIDragItem,
         session: UIDragSession
-    ) -> UITargetedPreview? {
+    ) -> UITargetedDragPreview? {
         guard let anchor else { return nil }
         guard let id = item.localObject as? String, let frame = model.frame(id),
             let snapshot = anchor.window?.resizableSnapshotView(
@@ -112,10 +112,10 @@ final class CalendarDragCoordinator: NSObject, UIDragInteractionDelegate {
                 afterScreenUpdates: false,
                 withCapInsets: .zero
             ) else { return Self.hiddenLift(in: anchor, at: session.location(in: anchor)) }
-        let parameters = UIPreviewParameters()
+        let parameters = UIDragPreviewParameters()
         parameters.visiblePath = UIBezierPath(roundedRect: snapshot.bounds, cornerRadius: 6)
-        let target = UIPreviewTarget(container: anchor, center: CGPoint(x: frame.midX, y: frame.midY))
-        return UITargetedPreview(view: snapshot, parameters: parameters, target: target)
+        let target = UIDragPreviewTarget(container: anchor, center: CGPoint(x: frame.midX, y: frame.midY))
+        return UITargetedDragPreview(view: snapshot, parameters: parameters, target: target)
     }
 
     func dragInteraction(_ interaction: UIDragInteraction, sessionDidMove session: UIDragSession) {
@@ -154,8 +154,8 @@ final class CalendarDragCoordinator: NSObject, UIDragInteractionDelegate {
     func dragInteraction(
         _ interaction: UIDragInteraction,
         previewForCancelling item: UIDragItem,
-        withDefault defaultPreview: UITargetedPreview
-    ) -> UITargetedPreview? {
+        withDefault defaultPreview: UITargetedDragPreview
+    ) -> UITargetedDragPreview? {
         nil
     }
 
@@ -189,14 +189,14 @@ final class CalendarDragCoordinator: NSObject, UIDragInteractionDelegate {
     }
 
     /// A lift that shows nothing, under the finger at `location` of `anchor`.
-    static func hiddenLift(in anchor: UIView, at location: CGPoint) -> UITargetedPreview {
+    static func hiddenLift(in anchor: UIView, at location: CGPoint) -> UITargetedDragPreview {
         let view = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
-        let parameters = UIPreviewParameters()
+        let parameters = UIDragPreviewParameters()
         parameters.backgroundColor = .clear
         parameters.shadowPath = UIBezierPath()
         parameters.visiblePath = UIBezierPath(rect: view.bounds)
-        let target = UIPreviewTarget(container: anchor, center: location)
-        return UITargetedPreview(view: view, parameters: parameters, target: target)
+        let target = UIDragPreviewTarget(container: anchor, center: location)
+        return UITargetedDragPreview(view: view, parameters: parameters, target: target)
     }
 }
 #endif
