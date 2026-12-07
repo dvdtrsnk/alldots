@@ -15,6 +15,8 @@ enum CalendarIdentifiers {
     static let monthGrid = "calendar.monthGrid"
     static let yearGrid = "calendar.yearGrid"
     static let menu = "calendar.menu"
+    /// Delete in the menu of the selected item.
+    static let menuDelete = "calendar.menu.delete"
     static let clipboard = "calendar.clipboard"
     static let agenda = "calendar.agenda"
     static let agendaList = "calendar.agenda.list"

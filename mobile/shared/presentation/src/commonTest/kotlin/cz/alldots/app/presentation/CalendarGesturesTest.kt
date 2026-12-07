@@ -205,6 +205,7 @@ class CalendarGesturesTest : MainDispatcherTest() {
         assertFalse(vm.state.value.busy)
         assertTrue(vm.state.value.problem)
         assertEquals(FailureKind.REJECTED, vm.state.value.problemFailure)
+        assertEquals("meeting", vm.state.value.selectedItemId, "Still held, so the drag can be tried again")
         vm.close()
     }
 
@@ -224,6 +225,7 @@ class CalendarGesturesTest : MainDispatcherTest() {
         runCurrent()
         assertEquals(before, vm.item("meeting").let { it.startMinutes to it.endMinutes })
         assertEquals(FailureKind.REJECTED, vm.state.value.problemFailure)
+        assertEquals("meeting", vm.state.value.selectedItemId, "Held back at the place it was dragged from")
         vm.close()
     }
 

@@ -71,6 +71,7 @@ private extension CalendarEditMenu {
     var taskBar: some View {
         HStack(spacing: 0) {
             barButton("calendar.menu.delete", role: .destructive) { onAction(.delete) }
+                .accessibilityIdentifier(CalendarIdentifiers.menuDelete)
             divider
             barButton(doneTitle) { onAction(.toggleDone) }
             divider
@@ -105,6 +106,7 @@ private extension CalendarEditMenu {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityIdentifier(CalendarIdentifiers.menuDelete)
             Divider().padding(.horizontal, 18).padding(.bottom, 4)
             cardRow(doneTitle) { onAction(.toggleDone) }
             cardRow("calendar.menu.showDetails") { onAction(.showDetails) }
@@ -130,6 +132,7 @@ private extension CalendarEditMenu {
         barButton("calendar.menu.delete", role: .destructive) {
             if item.repeating { confirmingDelete = true } else { onAction(.delete) }
         }
+        .accessibilityIdentifier(CalendarIdentifiers.menuDelete)
         .confirmationDialog(
             Text("calendar.delete.repeating", bundle: .module),
             isPresented: $confirmingDelete,

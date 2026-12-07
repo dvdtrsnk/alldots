@@ -113,8 +113,9 @@ abstract class CalendarGestureViewModel internal constructor(
         }
         val (itemId, hostId) = target
         val following = scope == CalendarChangeScope.FUTURE_EVENTS
-        // A drop that moves the item itself leaves it held where it landed, as the system Calendar does; one that
-        // puts a task into an event, or that answered which occurrences it is for, lets go of it.
+        // A drop that moves the item itself leaves it held where it landed, as the system Calendar does, and still
+        // held at its old place when the write is refused; one that puts a task into an event, or that answered which
+        // occurrences it is for, lets go of it.
         val stillHeld = itemId.takeIf { hostId == null && action is CalendarAction.Gesture.EndDrag }
         update { it.copy(drag = it.drag?.copy(committing = true), selectedItemId = stillHeld, askingScope = null) }
         queued(itemId, hostId, CalendarPlacing(itemId, schedule, following).takeIf { hostId == null }) { item, host ->
