@@ -14,7 +14,7 @@ updatedAt: "2026-12-06T21:57:22.518Z"
 closedAt: "2026-12-06T21:57:22.518Z"
 source: null
 approval: {"specSha256":"dfc0d80b97ec79b9c758fca896297ece695a37362c6e91955639b68d55c06dba","source":"repository","actor":"dvdtrsnk (owner) in thr_tggfygynv7: approved the external sign-in plan, 2026-12-06","at":"2026-12-06T17:49:02.532Z"}
-resolution: {"pullRequests":[],"commit":"5b049d881cf9d2b04a8d5eca672644891dbdf1db","at":"2026-12-06T21:57:22.518Z"}
+resolution: {"pullRequests":[],"commit":"47b1e84681194cf7c2397e60716a4b63c054dd07","at":"2026-12-06T21:57:22.518Z"}
 ---
 **Blocked by:** sp-883cdfb2-8448-457e-8d5f-62675f34f273
 
