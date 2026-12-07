@@ -352,8 +352,9 @@ tenant by earliest, first or `LIMIT 1`.
   identity's `last_used_at` is written in that transaction by an `UPDATE` matching its row, so an
   identity unlinked before that write rolls the session back.
 - `POST /api/auth/external/start` needs, for a `link` or a `reauthenticate`, a session of the body's
-  `platform` (a web cookie session, or an iOS or macOS Bearer session), whose user and session id
-  the state stores, and none for a `signIn` or an `acceptInvitation`. An `acceptInvitation` is also
+  `platform` (a web cookie session, or an app's Bearer session), whose user and session id the state
+  stores, and none for a `signIn` or an `acceptInvitation`. The purpose is validated first, so a
+  missing or unknown one answers 400 before a session is asked for. An `acceptInvitation` is also
   counted under `invitationAccept` (one limiter shared with `POST /api/invitations/accept`), refuses
   an unusable invitation with the same 404 and stores the invitation id and the normalized display
   name in the state. The start writes one
@@ -636,9 +637,30 @@ tenant by earliest, first or `LIMIT 1`.
 
 - `beginTenantDeletion` moves the tenant to `deleting`, revokes its sessions and push subscriptions,
   deletes its `tenant_keys` row and publishes deactivation. A tenant whose users' identities hold an
-  Apple refresh token keeps its key until the purge has revoked them
-  ([ADR](../adr/2026-12-06-apple-refresh-tokens-defer-the-tenant-key-shred-until-revoked.md)); the
-  check runs after the status change, which waits for a link holding the tenant row `FOR SHARE`.
+  Apple refresh token keeps its key until the purge has revoked them (below); the check runs after
+  the status change, which waits for a link holding the tenant row `FOR SHARE`.
+- Apple refresh tokens defer the shred. Apple requires an app that offers Sign in with Apple and
+  account deletion to revoke the person's Apple tokens when the account is deleted, and revoking
+  needs the refresh token, which is sealed under the tenant data key like every other tenant secret.
+  The revocation is a network call that can fail, so it runs in the purge, which retries, not in the
+  deletion request's transaction; the purge can open the tokens only while the key exists.
+  - `beginTenantDeletion` deletes `tenant_keys` only when no identity of the tenant's users holds an
+    Apple refresh token (`user_external_identities.refresh_token_ciphertext IS NOT NULL`); otherwise
+    the key stays and the tenant is `deleting` as usual, its sessions revoked and every route
+    refusing it.
+  - A token is stored only while the tenant is active, under the tenant row lock that the deletion's
+    status change waits for (`lockUserTenantBinding` takes `tenants` `FOR SHARE`;
+    `transitionTenantStatus` `UPDATE`s it). So a token committed before the deletion is seen by the
+    deletion's check, which runs after its status change, and none is stored once the tenant is
+    `deleting`.
+  - A tenant with an Apple identity therefore keeps its data key from the deletion request until the
+    purge has revoked its tokens: normally the next purge run, longer while Apple cannot be reached.
+    Its secrets stay readable by the processes that hold the master key during that time; nothing
+    serves the tenant any more. A tenant without Apple tokens is shredded at deletion start.
+  - Another secret that must be used during the purge follows the same rule: it defers the shred
+    while it is stored, and the purge clears it before deleting the key. Revoking inside the deletion
+    request (a network call in the transaction, no retry) and sealing the tokens under a key that
+    survives the shred (a second key hierarchy for one value) were rejected.
 - `tenantPurge` (`tenancy/tenantPurgeJob.ts`, cron every minute) erases `deleting` tenants. It runs in
   system scope and deliberately works outside the choke point, because nobody can observe the tenant
   any more.

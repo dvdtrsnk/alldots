@@ -150,7 +150,7 @@ function refreshTokenAssociatedData(tenantId: string, identityId: string): Buffe
  * Stores the refresh token on the user's Apple identity, sealed under the tenant data key (created if the tenant has
  * none). Runs in the tenant's scope, the only one that reaches `tenant_keys`, inside a transaction that holds the user
  * and tenant rows (`lockUserTenantBinding`) with the tenant active: a deletion's status change waits for its commit
- * (see docs/adr/2026-12-06-apple-refresh-tokens-defer-the-tenant-key-shred-until-revoked.md). `false` when the
+ * (see docs/architecture/tenancy-and-security.md, "Account deletion and purge"). `false` when the
  * identity is no longer the user's Apple identity.
  */
 export async function storeAppleRefreshToken(

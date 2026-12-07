@@ -136,8 +136,10 @@ export const AUTH_ROUTES: RouteMatrixEntry[] = [
     method: "POST",
     path: "/api/auth/external/start",
     surface: "api",
-    public: false,
-    tenancy: "account",
+    public: true,
+    tenancy: "anonymous",
+    publicReason:
+      "Issue sp-545873d1-ac08-40b5-8757-cb863de0799d: a person signs in, or accepts an invitation (issue sp-fd760416-6965-46e2-ab87-cf774e8a8b66), with an external identity before they have a session, so a start with the purpose signIn or acceptInvitation needs none. It reads no account; it stores a single-use state bound to an httpOnly browser cookie or to the app's handoff challenge, and an acceptance first requires a usable invitation token. A start with the purpose link or reauthenticate authenticates the caller and answers 401 without a session; the purpose is validated first, so a body without one answers 400. Every start counts under the externalSignInStart throttle.",
   },
   {
     name: "external sign-in callback",

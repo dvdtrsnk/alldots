@@ -525,8 +525,8 @@ export function createAuthRequestListener(pool: Pool, options: AuthRequestListen
         return;
       }
 
-      // A `signIn` and an `acceptInvitation` start without a session; every other purpose (`link`, `reauthenticate`)
-      // needs one, checked before the rest of the body is validated.
+      // A `signIn` and an `acceptInvitation` start without a session; a `link` and a `reauthenticate` need one, checked
+      // after the purpose and before the rest of the body is validated.
       if (req.method === "POST" && url.pathname === EXTERNAL_SIGN_IN_START_PATH) {
         const ip = clientIpFromRequest(req, { trustProxy: options.trustProxy ?? false });
         if (!acquireOrRefuse(res, "externalSignInStart", ip)) return;
@@ -541,9 +541,10 @@ export function createAuthRequestListener(pool: Pool, options: AuthRequestListen
         try {
           let owner: ExternalSignInStartOwner;
           let sessionPlatform: SessionPlatform | null = null;
-          if (body.purpose === "signIn") {
+          const purpose = requireKnownField(body, "purpose", EXTERNAL_SIGN_IN_PURPOSES);
+          if (purpose === "signIn") {
             owner = { purpose: "signIn" };
-          } else if (body.purpose === "acceptInvitation") {
+          } else if (purpose === "acceptInvitation") {
             owner = {
               purpose: "acceptInvitation",
               displayName: normalizeDisplayName(body.displayName),
@@ -551,10 +552,8 @@ export function createAuthRequestListener(pool: Pool, options: AuthRequestListen
             };
           } else {
             const identity = await authenticateRequest(pool, req);
-            // An unknown purpose is refused here; `signIn` and `acceptInvitation` were taken above.
-            const purpose = requireKnownField(body, "purpose", EXTERNAL_SIGN_IN_PURPOSES);
             owner = {
-              purpose: purpose === "reauthenticate" ? "reauthenticate" : "link",
+              purpose,
               userId: identity.user.id,
               sessionId: identity.session.id,
             };

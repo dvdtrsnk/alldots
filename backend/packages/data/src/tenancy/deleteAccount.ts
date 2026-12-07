@@ -59,7 +59,7 @@ const USER_ROLES: readonly UserRole[] = ["admin", "member"];
  * revoked, `tenant_keys` deleted (crypto-shred of tenant-sealed credentials), deactivation published. Must
  * run inside `runInTenant(tenantId, …)`, the only scope that reaches `tenant_keys`. A tenant whose users' identities
  * hold Apple refresh tokens keeps its key until the purge has revoked them
- * (docs/adr/2026-12-06-apple-refresh-tokens-defer-the-tenant-key-shred-until-revoked.md); the check runs after the
+ * (docs/architecture/tenancy-and-security.md, "Account deletion and purge"); the check runs after the
  * status change, which waited for any link holding the tenant row.
  */
 export async function beginTenantDeletion(client: PoolClient, tenantId: string): Promise<void> {

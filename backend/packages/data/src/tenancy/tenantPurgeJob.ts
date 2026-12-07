@@ -324,7 +324,7 @@ async function finalise(ctx: PurgeContext): Promise<void> {
 
 /**
  * Each step is idempotent and resumable after a crash. Apple refresh tokens are revoked first, while the data key that
- * seals them still exists (docs/adr/2026-12-06-apple-refresh-tokens-defer-the-tenant-key-shred-until-revoked.md).
+ * seals them still exists (docs/architecture/tenancy-and-security.md, "Account deletion and purge").
  */
 async function purgeTenant(ctx: PurgeContext): Promise<void> {
   const { tenantId } = ctx;

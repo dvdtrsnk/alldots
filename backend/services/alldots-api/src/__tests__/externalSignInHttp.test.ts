@@ -311,9 +311,15 @@ describe("external sign-in: linking a Google or Microsoft identity on the web", 
       expect(await stateCount()).toBe(0);
     });
 
-    it("answers 401 for a body without a purpose and without a session", async () => {
-      const res = await api.start({}, {});
-      expect(res.status).toBe(401);
+    // The purpose decides whether a session is needed, so it is validated before one is asked for.
+    it.each([
+      ["without a purpose", {}],
+      ["with an unknown purpose", { ...LINK_BODY, purpose: "merge" }],
+    ])("answers 400 validation_failed for a body %s and without a session", async (_name, body) => {
+      const res = await api.start({}, body);
+      expect(res.status).toBe(400);
+      const refused = z.object({ code: z.string(), details: z.object({ field: z.string() }) }).parse(await res.json());
+      expect(refused).toEqual({ code: "validation_failed", details: { field: "purpose" } });
       expect(await stateCount()).toBe(0);
     });
 

@@ -96,7 +96,7 @@ export const CORE_TASK_NAMES = {
   // not retried.
   MCP_SERVER_SYNC: "mcpServerSync",
   MAIL_OAUTH_STATES_SWEEP: "mailOauthStatesSweep",
-  // Deletes Google and Microsoft sign-in states expired for over an hour.
+  // Deletes external sign-in states and app handoff codes expired for over an hour.
   EXTERNAL_SIGN_IN_STATES_SWEEP: "externalSignInStatesSweep",
   // Deletes the bodies of older messages fetched on demand once their seven days are over.
   MAIL_CONTENT_CACHE_SWEEP: "mailContentCacheSweep",
