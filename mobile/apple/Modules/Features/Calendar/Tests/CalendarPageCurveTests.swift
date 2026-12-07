@@ -42,10 +42,10 @@ final class CalendarPageCurveTests: XCTestCase {
     // MARK: - Settle
     func testASlowLiftSettlesWithoutAVisibleOvershoot() {
         let settle = CalendarPageSettle(distance: 150, speed: 100)
-        let values = stride(from: 0.0, to: CalendarPageSlide.cutoff, by: 0.01).compactMap { settle.progress(at: $0) }
+        let values = stride(from: 0.0, to: CalendarPageSettle.cutoff, by: 0.01).compactMap { settle.progress(at: $0) }
         // Its spring crosses its place just before the cutoff, by less than a tenth of a point here.
         XCTAssertLessThan(values.max() ?? 0, 1 + 0.1 / 150)
-        XCTAssertNil(settle.progress(at: CalendarPageSlide.cutoff))
+        XCTAssertNil(settle.progress(at: CalendarPageSettle.cutoff))
     }
 
     func testAFlickSettlesStifferAndOvershoots() {
@@ -53,7 +53,7 @@ final class CalendarPageCurveTests: XCTestCase {
         let flick = CalendarPageSettle(distance: 350, speed: 3500)
         XCTAssertGreaterThan(flick.omega, slow.omega)
         XCTAssertLessThan(flick.zeta, slow.zeta)
-        let times = stride(from: 0.0, to: CalendarPageSlide.cutoff, by: 0.005)
+        let times = stride(from: 0.0, to: CalendarPageSettle.cutoff, by: 0.005)
         let peak = times.compactMap { flick.progress(at: $0) }.max()
         XCTAssertGreaterThan(peak ?? 0, 1, "Past its place and back")
     }

@@ -13,6 +13,10 @@ struct CalendarPageSettle: CalendarPageCurve {
     /// The page's speed towards its place as the settling begins, in shares of the way a second.
     let initialVelocity: Double
 
+    /// When the settling ends, measured on the system Calendar's settling after a lift. It equals the cutoff of
+    /// `CalendarPageSlide` because the system ends both after the same time, not because one follows from the other.
+    static let cutoff: TimeInterval = 0.455
+
     // MARK: - Init
     /// The settling of a page `distance` points from its place, which the finger left moving towards it at `speed`
     /// points a second (negative when moving away from it).
@@ -28,7 +32,7 @@ struct CalendarPageSettle: CalendarPageCurve {
 
     // MARK: - CalendarPageCurve
     func progress(at time: TimeInterval) -> Double? {
-        guard time < CalendarPageSlide.cutoff else { return nil }
+        guard time < Self.cutoff else { return nil }
         let time = max(time, 0)
         let damped = omega * (1 - zeta * zeta).squareRoot()
         let decay = exp(-zeta * omega * time)

@@ -310,7 +310,9 @@ private extension CalendarPager {
 
     /// Lays the pages out around `key` and shows it at once.
     func place(on key: String) {
+        // The page is shown at once: whatever slide or settling ran is over, and its move, replaced here, never ends.
         slide = nil
+        isSettling = false
         anchor = key
         if pageWidth > 0 {
             moveScroll(to: CGFloat(Self.pagesAround) * pageWidth, along: nil, then: .nothing)
