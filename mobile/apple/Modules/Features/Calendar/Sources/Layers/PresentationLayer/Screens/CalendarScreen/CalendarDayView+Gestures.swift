@@ -28,7 +28,7 @@ extension CalendarDayView {
                 if let until = tapsHeldBackUntil, Date() < until { return }
                 open(item)
             },
-            hold: { viewModel.gesture(.select(itemId: $0.id)) },
+            hold: { holdWithMenu($0) },
             slide: { item, value in slide(item, value) },
             slideEnd: { letGo() },
             transfer: { CalendarItemTransfer($0, timezone: state.timezone) },
@@ -244,7 +244,9 @@ extension CalendarDayView {
         autoScrollSpeed = 0
         restEdge(0)
         releaseCarry()
-        if carry.moved { viewModel.gesture(.endDrag(commit: true)) }
+        guard carry.moved else { return }
+        frames.menuHeldBackFor = carry.item.id
+        viewModel.gesture(.endDrag(commit: true))
     }
 
     /// How fast the day scrolls under a sliding finger, in points a second (down is positive): not at all in the

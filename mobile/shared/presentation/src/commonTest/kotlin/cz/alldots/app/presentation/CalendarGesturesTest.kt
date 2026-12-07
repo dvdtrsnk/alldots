@@ -150,13 +150,14 @@ class CalendarGesturesTest : MainDispatcherTest() {
     @Test fun `dropping a drag writes the previewed schedule and shows the new data`() = runTest(dispatcher) {
         serve(MEETING)
         val vm = loaded()
+        act(vm, CalendarAction.Gesture.Select("meeting"))
         act(vm, CalendarAction.Gesture.DragMove("meeting", "2026-10-17", 15 * 60, false, null))
         serve(MEETING.copy(date = DAY_ZERO.plusDays(1)))
         act(vm, CalendarAction.Gesture.EndDrag(true))
         assertEquals(listOf("window", "reschedule meeting", "window"), repository.calls)
         assertEquals(schedule("15:00", "16:30", DAY_ZERO.plusDays(1)), repository.lastSchedule)
         assertNull(vm.state.value.drag)
-        assertNull(vm.state.value.selectedItemId)
+        assertEquals("meeting", vm.state.value.selectedItemId, "Still held where it landed, as in the system Calendar")
         assertFalse(vm.state.value.busy)
         assertTrue(vm.day("2026-10-17").items.any { it.id == "meeting" })
         vm.close()
@@ -240,10 +241,12 @@ class CalendarGesturesTest : MainDispatcherTest() {
     @Test fun `dropping a task on an event puts it into the event`() = runTest(dispatcher) {
         serve(MEETING, INVOICE)
         val vm = loaded()
+        act(vm, CalendarAction.Gesture.Select("invoice"))
         act(vm, CalendarAction.Gesture.DragMove("invoice", "2026-10-16", 10 * 60, false, "meeting"))
         act(vm, CalendarAction.Gesture.EndDrag(true))
         assertTrue("host invoice meeting" in repository.calls)
         assertTrue(repository.calls.none { it.startsWith("reschedule") })
+        assertNull(vm.state.value.selectedItemId, "A task put into an event is no longer held on its own")
         vm.close()
     }
 
@@ -330,6 +333,7 @@ class CalendarGesturesTest : MainDispatcherTest() {
             runCurrent()
             assertEquals(8 * 60, vm.item(STANDUP.id).startMinutes)
             assertEquals(9 * 60, vm.item(later.id).startMinutes)
+            assertNull(vm.state.value.selectedItemId, "Answering the question lets go of the event")
 
             gate.complete(Unit)
             runCurrent()

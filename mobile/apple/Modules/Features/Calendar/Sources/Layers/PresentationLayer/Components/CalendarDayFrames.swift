@@ -21,6 +21,9 @@ final class CalendarDayFrames {
     @ObservationIgnored var sentMove: CalendarSentMove?
     /// The top of the content.
     private(set) var contentTop: CGFloat = 0
+    /// An item just dropped, which stays held where it landed without its menu, as in the system Calendar, until a
+    /// long press takes hold of it again.
+    var menuHeldBackFor: String?
 
     // MARK: - Methods
     func update(content frame: CGRect) {

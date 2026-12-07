@@ -111,6 +111,7 @@ extension CalendarDayView {
             return
         }
         rowDrag = nil
+        frames.menuHeldBackFor = nil
         lifted = CalendarLift(itemId: item.id, time: Date(), location: location)
         tapsHeldBackUntil = .distantFuture
         viewModel.gesture(.select(itemId: item.id))
@@ -170,6 +171,7 @@ extension CalendarDayView {
         }
         moveCarry(to: location)
         releaseCarry()
+        frames.menuHeldBackFor = carry.item.id
         viewModel.gesture(.endDrag(commit: true))
     }
 
