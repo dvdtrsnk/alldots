@@ -66,6 +66,8 @@ describe("route matrix (issue #143)", () => {
     it(`${route.public ? "leaves public" : "rejects unauthenticated access to"} ${route.name} (${route.method} ${route.path})`, async () => {
       const res = await fetch(`${baseUrl}${route.path}`, {
         method: route.method,
+        // A public route may answer a redirect into the app; its status is what this checks.
+        redirect: "manual",
         headers: route.method === "GET" ? undefined : { "Content-Type": "application/json" },
         body: route.method === "GET" ? undefined : JSON.stringify({}),
       });

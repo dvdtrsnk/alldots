@@ -2,6 +2,11 @@ import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { escapeIdentifier, type Pool, type PoolClient } from "pg";
 import { runAsSystem, runInTenant } from "@alldots/shared";
+import {
+  revokeTenantAppleRefreshTokens,
+  unconfiguredAppleTokenRevoker,
+  type AppleTokenRevoker,
+} from "../auth/appleTokenRevocation.js";
 import { normalizeEmail } from "../auth/emailNormalization.js";
 import { requireAffectedRows, requireSingleRow, withTransaction } from "../db/pool.js";
 import { LocalFsBlobStorageWriter } from "../mail/blobStorage.js";
@@ -48,6 +53,7 @@ interface PurgeContext {
   tenantId: string;
   roots: string[];
   signal: AbortSignal | undefined;
+  appleTokenRevoker: AppleTokenRevoker;
 }
 
 /** Called only between committed units of work, never inside a transaction. */
@@ -246,22 +252,54 @@ async function finalise(ctx: PurgeContext): Promise<void> {
     );
     for (const user of users) {
       const email = normalizeEmail(user.email);
-      // Zero rows is valid: a user may have no sessions, tokens, attempts or invites.
-      const pushSubscriptions = await client.query("DELETE FROM push_subscriptions WHERE user_id = $1", [user.id]);
-      const sessions = await client.query("DELETE FROM sessions WHERE user_id = $1", [user.id]);
-      const resetTokens = await client.query("DELETE FROM password_reset_tokens WHERE user_id = $1", [user.id]);
-      const loginAttempts = await client.query("DELETE FROM login_attempts WHERE email = $1", [email]);
-      const invites = await client.query("DELETE FROM invites WHERE email = $1", [email]);
+      // Zero rows is valid: a user may have no sessions, tokens, attempts or invites. Each count is read where it is
+      // deleted.
+      const { rowCount: pushSubscriptions } = await client.query("DELETE FROM push_subscriptions WHERE user_id = $1", [
+        user.id,
+      ]);
+      // Before the identities: a handoff references the identity that signed in.
+      const { rowCount: externalSignInHandoffs } = await client.query(
+        "DELETE FROM external_sign_in_handoffs WHERE user_id = $1",
+        [user.id],
+      );
+      const { rowCount: externalIdentities } = await client.query(
+        "DELETE FROM user_external_identities WHERE user_id = $1",
+        [user.id],
+      );
+      // Before the sessions: a state references the session that started it.
+      const { rowCount: externalSignInStates } = await client.query(
+        "DELETE FROM external_sign_in_states WHERE user_id = $1",
+        [user.id],
+      );
+      const { rowCount: sessions } = await client.query("DELETE FROM sessions WHERE user_id = $1", [user.id]);
+      const { rowCount: resetTokens } = await client.query("DELETE FROM password_reset_tokens WHERE user_id = $1", [
+        user.id,
+      ]);
+      const { rowCount: emailChangeTokens } = await client.query("DELETE FROM email_change_tokens WHERE user_id = $1", [
+        user.id,
+      ]);
+      const { rowCount: loginAttempts } = await client.query("DELETE FROM login_attempts WHERE email = $1", [email]);
+      // Before the invitations: a state of an invitation being accepted references it.
+      const { rowCount: invitationSignInStates } = await client.query(
+        "DELETE FROM external_sign_in_states WHERE invite_id IN (SELECT id FROM invites WHERE email = $1)",
+        [email],
+      );
+      const { rowCount: invites } = await client.query("DELETE FROM invites WHERE email = $1", [email]);
       logger.info(
         {
           tenantId: ctx.tenantId,
           step: "identity",
           counts: {
-            pushSubscriptions: pushSubscriptions.rowCount ?? 0,
-            sessions: sessions.rowCount ?? 0,
-            resetTokens: resetTokens.rowCount ?? 0,
-            loginAttempts: loginAttempts.rowCount ?? 0,
-            invites: invites.rowCount ?? 0,
+            pushSubscriptions: pushSubscriptions ?? 0,
+            externalIdentities: externalIdentities ?? 0,
+            externalSignInStates: externalSignInStates ?? 0,
+            externalSignInHandoffs: externalSignInHandoffs ?? 0,
+            invitationSignInStates: invitationSignInStates ?? 0,
+            sessions: sessions ?? 0,
+            resetTokens: resetTokens ?? 0,
+            emailChangeTokens: emailChangeTokens ?? 0,
+            loginAttempts: loginAttempts ?? 0,
+            invites: invites ?? 0,
           },
         },
         "tenant_purge_step",
@@ -284,10 +322,16 @@ async function finalise(ctx: PurgeContext): Promise<void> {
   });
 }
 
-/** Each step is idempotent and resumable after a crash. */
+/**
+ * Each step is idempotent and resumable after a crash. Apple refresh tokens are revoked first, while the data key that
+ * seals them still exists (docs/architecture/tenancy-and-security.md, "Account deletion and purge").
+ */
 async function purgeTenant(ctx: PurgeContext): Promise<void> {
   const { tenantId } = ctx;
   await runInTenant(tenantId, async () => {
+    const appleTokens = await revokeTenantAppleRefreshTokens(ctx.pool, tenantId, ctx.appleTokenRevoker);
+    logger.info({ tenantId, step: "appleTokens", count: appleTokens }, "tenant_purge_step");
+    checkpoint(ctx);
     const keys = await ctx.pool.query("DELETE FROM tenant_keys WHERE tenant_id = $1", [tenantId]);
     logger.info({ tenantId, step: "keys", count: keys.rowCount ?? 0 }, "tenant_purge_step");
     logger.info({ tenantId, step: "jobs", count: await purgeQueuedJobs(ctx) }, "tenant_purge_step");
@@ -306,6 +350,7 @@ async function purgeUnderLock(
   dirs: TenantPurgeDirs,
   tenantId: string,
   signal: AbortSignal | undefined,
+  appleTokenRevoker: AppleTokenRevoker,
 ): Promise<boolean> {
   // A dedicated connection, not `withTransaction`: the session-level lock must span the many transactions
   // `purgeTenant` commits. The `finally` unlocks and releases on every path.
@@ -325,7 +370,7 @@ async function purgeUnderLock(
     ]);
     if (current.length === 0) return false;
 
-    await purgeTenant({ pool, tenantId, roots: [dirs.files, dirs.mailAttachments], signal });
+    await purgeTenant({ pool, tenantId, roots: [dirs.files, dirs.mailAttachments], signal, appleTokenRevoker });
     return true;
   } finally {
     if (locked) {
@@ -345,12 +390,14 @@ async function purgeUnderLock(
 
 /**
  * Oldest request first; locked tenants are skipped. Failures are logged by class only (messages can carry
- * tenant content) and rethrown as one `AggregateError`. On abort it stops between chunks and returns.
+ * tenant content) and rethrown as one `AggregateError`. On abort it stops between chunks and returns. Without
+ * `appleTokenRevoker`, a tenant that holds Apple refresh tokens fails until one is configured.
  */
 export async function handleTenantPurgeTask(
   pool: Pool,
   dirs: TenantPurgeDirs,
   helpers: TenantPurgeHelpers = {},
+  appleTokenRevoker: AppleTokenRevoker = unconfiguredAppleTokenRevoker,
 ): Promise<void> {
   await runAsSystem("tenant-purge", async () => {
     const { rows } = await pool.query<{ id: string }>(
@@ -360,7 +407,7 @@ export async function handleTenantPurgeTask(
     for (const row of rows) {
       if (helpers.abortSignal?.aborted) break;
       try {
-        await purgeUnderLock(pool, dirs, row.id, helpers.abortSignal);
+        await purgeUnderLock(pool, dirs, row.id, helpers.abortSignal, appleTokenRevoker);
       } catch (err) {
         if (err instanceof TenantPurgeInterruptedError) break;
         logger.error({ errorName: errorName(err), tenantId: row.id }, "tenant_purge_failed");

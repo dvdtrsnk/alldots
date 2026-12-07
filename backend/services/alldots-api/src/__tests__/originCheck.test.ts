@@ -145,6 +145,28 @@ describe("same-origin check on unsafe requests (issue #1044)", () => {
       expect(await countItems(db.id)).toBe(1);
     });
 
+    it("refuses a form post to Apple's path from any origin but Apple's", async () => {
+      const res = await fetch(`${baseUrl}/api/auth/external/callback/apple`, {
+        method: "POST",
+        redirect: "manual",
+        headers: { "Content-Type": "application/x-www-form-urlencoded", Origin: FOREIGN },
+        body: "state=some-state&code=some-code",
+      });
+      expect(res.status).toBe(403);
+      const body: unknown = await res.json();
+      expect(body).toEqual({ error: { code: "origin_not_allowed" } });
+    });
+
+    it("refuses a POST from Apple's origin to any other path, leaving the session intact", async () => {
+      const logout = await fetch(`${baseUrl}/api/auth/logout`, {
+        method: "POST",
+        headers: { Cookie: cookie, Origin: "https://appleid.apple.com" },
+      });
+      expect(logout.status).toBe(403);
+      const stillThere = await fetch(`${baseUrl}/api/auth/session`, { headers: { Cookie: cookie } });
+      expect(stillThere.status).toBe(200);
+    });
+
     it("logs exactly one origin_not_allowed warning with method and path, and no origin or header value", async () => {
       const db = await makeMoviesDb();
       const warn = vi.spyOn(logger, "warn");
@@ -185,6 +207,17 @@ describe("same-origin check on unsafe requests (issue #1044)", () => {
         body: JSON.stringify({ properties: { title: "Arrival" } }),
       });
       expect(res.status).toBe(201);
+    });
+
+    it("accepts Apple's form post from https://appleid.apple.com to its own path", async () => {
+      const res = await fetch(`${baseUrl}/api/auth/external/callback/apple`, {
+        method: "POST",
+        redirect: "manual",
+        headers: { "Content-Type": "application/x-www-form-urlencoded", Origin: "https://appleid.apple.com" },
+        body: "state=some-state&code=some-code",
+      });
+      expect(res.status).toBe(303);
+      expect(new URL(res.headers.get("location") ?? "").pathname).toBe("/api/auth/external/callback");
     });
 
     it("does not refuse a GET carrying a foreign Origin", async () => {

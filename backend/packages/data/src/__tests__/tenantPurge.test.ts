@@ -14,6 +14,9 @@ import { createAgentRun } from "../agentRuns/agentRunsStore.js";
 import { insertAgentRunEvent } from "../agentRuns/agentRunEventsStore.js";
 import { recordLoginAttempt } from "../auth/loginAttemptsStore.js";
 import { createPasswordResetToken } from "../auth/passwordResetStore.js";
+import { findExternalIdentity, insertExternalIdentity } from "../auth/externalIdentitiesStore.js";
+import { createExternalSignInHandoff } from "../auth/externalSignInHandoffsStore.js";
+import { createExternalSignInState } from "../auth/externalSignInStatesStore.js";
 import { createSession } from "../auth/sessionsStore.js";
 import { createUser } from "../auth/usersStore.js";
 import { ingestUploadedFile } from "../blobs/fileUploadStore.js";
@@ -62,6 +65,8 @@ let mailStorage: LocalFsBlobStorageWriter;
 const countSchema = z.object({ n: z.coerce.number() });
 
 interface SeededTenant {
+  /** The user's own invitation, which an external sign-in state references. */
+  inviteId: string;
   tenantId: string;
   userId: string;
   email: string;
@@ -95,12 +100,12 @@ async function seedTenant(tenantId: string): Promise<SeededTenant> {
     passwordHash: "unused",
     tenantId: await createTestTenant(adminPool),
   });
-  await adminPool.query("INSERT INTO invites (email, token_hash, invited_by, expires_at) VALUES ($1, $2, $3, $4)", [
-    email,
-    `hash-${randomUUID()}`,
-    placeholder.id,
-    new Date(Date.now() + 86_400_000),
-  ]);
+  const { rows: invites } = await adminPool.query<{ id: string }>(
+    "INSERT INTO invites (email, token_hash, invited_by, expires_at) VALUES ($1, $2, $3, $4) RETURNING id",
+    [email, `hash-${randomUUID()}`, placeholder.id, new Date(Date.now() + 86_400_000)],
+  );
+  const inviteId = invites[0]?.id;
+  if (!inviteId) throw new Error("expected the seeded invitation");
   const user = await createUser(adminPool, { email, passwordHash: `hash-${randomUUID()}`, tenantId });
   const session = await createSession(adminPool, {
     userId: user.id,
@@ -121,6 +126,45 @@ async function seedTenant(tenantId: string): Promise<SeededTenant> {
     userId: user.id,
     tokenHash: `hash-${randomUUID()}`,
     expiresAt: new Date(Date.now() + 3_600_000),
+  });
+  // A pending email change. Inserted directly: the fixture also seeds a suspended tenant, whose user can hold a token
+  // requested before the suspension but cannot request one any more.
+  await adminPool.query(
+    "INSERT INTO email_change_tokens (user_id, new_email, token_hash, expires_at) VALUES ($1, $2, $3, $4)",
+    [user.id, `${randomUUID()}@example.com`, `hash-${randomUUID()}`, new Date(Date.now() + 1_800_000)],
+  );
+  await withTransaction(adminPool, async (client) => {
+    await createExternalSignInState(client, {
+      purpose: "link",
+      provider: "google",
+      platform: "web",
+      userId: user.id,
+      sessionId: session.id,
+    });
+    // An acceptance of the user's own invitation in flight: it holds no user, only the invitation.
+    await createExternalSignInState(client, {
+      purpose: "acceptInvitation",
+      inviteId,
+      displayName: null,
+      provider: "google",
+      platform: "web",
+    });
+    const subject = randomUUID();
+    await insertExternalIdentity(client, {
+      userId: user.id,
+      provider: "google",
+      issuer: "https://accounts.google.com",
+      subject,
+      emailAtProvider: email,
+    });
+    const identity = await findExternalIdentity(client, { issuer: "https://accounts.google.com", subject });
+    if (!identity) throw new Error("expected the identity just linked");
+    const code = await createExternalSignInHandoff(client, {
+      identity,
+      platform: "ios",
+      handoffChallenge: "A".repeat(43),
+    });
+    if (code === null) throw new Error("expected a handoff for the identity just linked");
   });
   await recordLoginAttempt(adminPool, { email, ip: "10.1.2.3", succeeded: true });
   await recordLoginAttempt(adminPool, { email, ip: "10.1.2.4", succeeded: false });
@@ -261,6 +305,7 @@ async function seedTenant(tenantId: string): Promise<SeededTenant> {
   return {
     tenantId,
     userId: user.id,
+    inviteId,
     email,
     databaseIds,
     filePaths,
@@ -556,6 +601,21 @@ describe("tenant purge (issue #1055)", () => {
     for (const path of b.filePaths) expect(existsSync(path)).toBe(true);
     expect(b.filePaths).toHaveLength(3);
 
+    const identityRows = async (
+      table:
+        "user_external_identities" | "external_sign_in_states" | "external_sign_in_handoffs" | "email_change_tokens",
+    ) => {
+      const { rows } = await adminPool.query<Record<string, unknown>>(
+        `SELECT count(*) AS n FROM ${escapeIdentifier(table)} WHERE user_id = $1`,
+        [b.userId],
+      );
+      return countSchema.parse(rows[0]).n;
+    };
+    expect(await identityRows("user_external_identities")).toBe(1);
+    expect(await identityRows("external_sign_in_states")).toBe(1);
+    expect(await identityRows("external_sign_in_handoffs")).toBe(1);
+    expect(await identityRows("email_change_tokens")).toBe(1);
+
     await purge();
 
     expect(await nonEmptyTables(tenantB)).toEqual([]);
@@ -569,6 +629,11 @@ describe("tenant purge (issue #1055)", () => {
       ["sessions", "user_id", b.userId],
       ["push_subscriptions", "user_id", b.userId],
       ["password_reset_tokens", "user_id", b.userId],
+      ["email_change_tokens", "user_id", b.userId],
+      ["user_external_identities", "user_id", b.userId],
+      ["external_sign_in_states", "user_id", b.userId],
+      ["external_sign_in_handoffs", "user_id", b.userId],
+      ["external_sign_in_states", "invite_id", b.inviteId],
       ["login_attempts", "email", b.email],
       ["invites", "email", b.email],
       ["tenant_ai_budgets", "tenant_id", tenantB],

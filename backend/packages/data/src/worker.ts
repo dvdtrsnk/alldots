@@ -70,6 +70,7 @@ import { handleBlobsUnreferencedSweepTask } from "./blobs/unreferencedBlobSweep.
 import { handleItemTrashPurgeSweepTask } from "./trash/purgeExpiredTrash.js";
 import { handleObservabilityCheckSystemTask } from "./observability/observabilityCheckSystem.js";
 import { handleMailOauthStatesSweepTask } from "./mail/mailOauthStatesSweep.js";
+import { handleExternalSignInStatesSweepTask } from "./auth/externalSignInStatesStore.js";
 import { handleMailContentCacheSweepTask } from "./mail/mailContentCacheSweep.js";
 import { handleMcpRunCredentialExpirySweepTask } from "./mcp/mcpRunCredentialExpiry.js";
 import { handleMcpServerSyncTask } from "./mcp/mcpSync.js";
@@ -79,6 +80,7 @@ import { handleAgentRunEventsRetentionTask } from "./agentRuns/agentRunEventsRet
 import { handleQueueFailedJobsPruneTask } from "./observability/queueFailedJobsPrune.js";
 import { handleTenantExportExpirySweepTask, handleTenantExportTask } from "./tenancy/tenantExportJob.js";
 import { handleTenantPurgeTask, type TenantPurgeDirs } from "./tenancy/tenantPurgeJob.js";
+import type { AppleTokenRevoker } from "./auth/appleTokenRevocation.js";
 import { handlePeopleLastContactRecomputeTask, handlePeopleLastContactSweep } from "./people/lastContact.js";
 import { handleDerivedValuesInvalidateTask } from "./derived/projectDerivedValueInvalidation.js";
 
@@ -119,6 +121,7 @@ export const CORE_CRONTAB = `* * * * * ${CORE_TASK_NAMES.HEARTBEAT_SWEEP}
 30 4 * * * ${CORE_TASK_NAMES.SEMP_PROBLEMS_PRUNE}
 10 * * * * ${CORE_TASK_NAMES.MCP_RUN_CREDENTIAL_EXPIRY_SWEEP}
 */10 * * * * ${CORE_TASK_NAMES.MAIL_OAUTH_STATES_SWEEP}
+*/10 * * * * ${CORE_TASK_NAMES.EXTERNAL_SIGN_IN_STATES_SWEEP}
 55 3 * * * ${CORE_TASK_NAMES.MAIL_CONTENT_CACHE_SWEEP}
 40 4 * * * ${CORE_TASK_NAMES.TENANT_EXPORT_EXPIRY_SWEEP}
 50 4 * * * ${CORE_TASK_NAMES.BLOBS_UNREFERENCED_SWEEP}
@@ -138,6 +141,7 @@ export const CORE_CRONTAB = `* * * * * ${CORE_TASK_NAMES.HEARTBEAT_SWEEP}
  *   captured when the list is built.
  * - Without `mailSendTransports`, an approved agent mail send ends without sending.
  * - Without `aiGateway`, Semp thread titles and MCP tool labels are skipped.
+ * - Without `appleTokenRevoker`, the purge of a tenant holding Apple refresh tokens fails until one is supplied.
  */
 export function createCoreTaskList(
   pool: Pool,
@@ -155,6 +159,7 @@ export function createCoreTaskList(
   },
   aiGateway?: AiGatewayClientPort,
   mailSendTransports?: MailTransportFactory,
+  appleTokenRevoker?: AppleTokenRevoker,
 ): TaskList {
   const handlers: TaskList = {
     [CORE_TASK_NAMES.VALUE_LINKS_PROPAGATE]: async (payload) => handleLinkPropagation(pool, payload),
@@ -359,6 +364,9 @@ export function createCoreTaskList(
     [CORE_TASK_NAMES.MAIL_OAUTH_STATES_SWEEP]: async () => {
       await handleMailOauthStatesSweepTask(pool);
     },
+    [CORE_TASK_NAMES.EXTERNAL_SIGN_IN_STATES_SWEEP]: async () => {
+      await handleExternalSignInStatesSweepTask(pool);
+    },
     [CORE_TASK_NAMES.MAIL_CONTENT_CACHE_SWEEP]: async () => {
       await handleMailContentCacheSweepTask(pool);
     },
@@ -388,7 +396,7 @@ export function createCoreTaskList(
     },
     // Enumerates `deleting` tenants itself, so it is a system task.
     [CORE_TASK_NAMES.TENANT_PURGE]: async (_payload, helpers) => {
-      await handleTenantPurgeTask(pool, tenantBlobStorageDirs, helpers);
+      await handleTenantPurgeTask(pool, tenantBlobStorageDirs, helpers, appleTokenRevoker);
     },
     // Nothing enqueues this yet; the no-op keeps the `api` runtime's handlers matching its affinity set exactly,
     // which startup validates.

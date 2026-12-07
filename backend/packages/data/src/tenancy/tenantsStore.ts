@@ -66,7 +66,7 @@ export async function getUserByEmailWithTenantStatus(
     id: string;
     email: string;
     display_name: string | null;
-    password_hash: string;
+    password_hash: string | null;
     locale: string;
     created_at: Date;
     tenant_status: unknown;

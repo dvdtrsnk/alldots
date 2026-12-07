@@ -19,9 +19,12 @@ import {
   withTransaction,
   insertValueLink,
   setInvalidationHook,
+  createSession,
   createUser,
+  generateOpaqueToken,
   hashPassword,
   isSessionActive,
+  markSessionReauthenticated,
   listPushSubscriptionsForUser,
   LOCKOUT_THRESHOLD,
   setAgentRunEventHook,
@@ -289,7 +292,7 @@ describe("createAuthRequestListener", () => {
   afterEach(() => server.close());
 
   describe("POST /api/auth/login", () => {
-    it.each(["web", "ios"] as const)(
+    it.each(["web", "ios", "android"] as const)(
       "logs a %s client in with its credential kind and a body with the user's public fields",
       async (platform) => {
         const user = await makeUser();
@@ -310,6 +313,19 @@ describe("createAuthRequestListener", () => {
         }
       },
     );
+
+    it("stores an android login as an android session that authenticates through its Bearer token", async () => {
+      const user = await makeUser();
+      const token = await api.nativeToken(user.email, { platform: "android" });
+
+      const sessions = await pool.query<{ platform: string }>("SELECT platform FROM sessions WHERE user_id = $1", [
+        user.id,
+      ]);
+      expect(sessions.rows).toEqual([{ platform: "android" }]);
+      const res = await api.session(bearer(token));
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ user: { email: user.email } });
+    });
 
     it("returns the stored displayName and an admin's role at login and through the session", async () => {
       const user = await makeUser("admin@example.com", "admin");
@@ -334,7 +350,7 @@ describe("createAuthRequestListener", () => {
       expect(wrongPassword.status).toBe(401);
       expect(unknownEmail.status).toBe(401);
       expect(await wrongPassword.json()).toEqual(await unknownEmail.json());
-      expect((await api.login(user.email, { platform: "android" })).status).toBe(400);
+      expect((await api.login(user.email, { platform: "windows" })).status).toBe(400);
     });
 
     it("locks out the correct password after LOCKOUT_THRESHOLD failures, recording every failed attempt", async () => {
@@ -421,6 +437,16 @@ describe("createAuthRequestListener", () => {
           expected: { ...noDevice, device_kind: "mac" },
         },
         {
+          name: "accepts an android login with deviceKind androidPhone",
+          fields: { platform: "android", deviceKind: "androidPhone", osVersion: "16", appVersion: "1.0.0" },
+          expected: { ...noDevice, device_kind: "androidPhone", os_version: "16", app_version: "1.0.0" },
+        },
+        {
+          name: "accepts an android login with deviceKind androidTablet",
+          fields: { platform: "android", deviceKind: "androidTablet" },
+          expected: { ...noDevice, device_kind: "androidTablet" },
+        },
+        {
           name: "leaves the device columns NULL when a native login sends none",
           fields: { platform: "ios" },
           expected: noDevice,
@@ -459,6 +485,9 @@ describe("createAuthRequestListener", () => {
         ["an unknown deviceKind", { platform: "ios", deviceKind: "phone" }, "deviceKind"],
         ["a mac deviceKind on ios", { platform: "ios", deviceKind: "mac" }, "deviceKind"],
         ["an iphone deviceKind on macos", { platform: "macos", deviceKind: "iphone" }, "deviceKind"],
+        ["an iphone deviceKind on android", { platform: "android", deviceKind: "iphone" }, "deviceKind"],
+        ["an androidPhone deviceKind on ios", { platform: "ios", deviceKind: "androidPhone" }, "deviceKind"],
+        ["an androidTablet deviceKind on macos", { platform: "macos", deviceKind: "androidTablet" }, "deviceKind"],
         ["a non-UUID deviceId", { platform: "ios", deviceId: "not-a-uuid" }, "deviceId"],
         ["a non-string deviceId", { platform: "ios", deviceId: 7 }, "deviceId"],
         ["a null deviceId", { platform: "ios", deviceId: null }, "deviceId"],
@@ -623,6 +652,10 @@ describe("createAuthRequestListener", () => {
       [
         "a macos session's token presented as a cookie",
         async () => cookie(await api.nativeToken((await makeUser()).email, { platform: "macos" })),
+      ],
+      [
+        "an android session's token presented as a cookie",
+        async () => cookie(await api.nativeToken((await makeUser()).email, { platform: "android" })),
       ],
     ])("answers 401 to %s", async (_name, headers) => {
       expect((await api.session(await headers())).status).toBe(401);
@@ -1637,5 +1670,119 @@ describe("POST /api/auth/password-change", () => {
     expect(await passwordHashOf(user.id)).toBe(hashBefore);
     expect(await failedAttempts(user.email)).toEqual([]);
     expect(await api.sessionStatus(calling.token)).toBe(401);
+  });
+});
+
+describe("POST /api/auth/password-set", () => {
+  // The auth listener runs on a pool as `alldots_data`, the API's role; fixtures go through the superuser `pool`.
+  let runtime: Pool;
+  let server: Listening;
+  const api = createApi(() => server.url);
+
+  beforeAll(async () => {
+    runtime = await createRuntimeRolePool(pool, "alldots_data");
+  });
+
+  beforeEach(async () => {
+    await resetDatabase(pool);
+    server = await listen(authListener(runtime));
+  });
+
+  afterEach(() => server.close());
+
+  afterAll(async () => {
+    await runtime.end();
+  });
+
+  const postSet = (headers: Record<string, string>, body: unknown) => api.post("/api/auth/password-set", body, headers);
+
+  /** An account created by an external identity: no password, signed in on iOS. */
+  async function passwordlessCaller(): Promise<{ user: UserRow; token: string; sessionId: string }> {
+    const user = await createUser(pool, {
+      email: "person@example.com",
+      passwordHash: null,
+      tenantId: await tenantForNextTestUser(pool),
+    });
+    const { token, tokenHash } = generateOpaqueToken();
+    const session = await createSession(pool, {
+      userId: user.id,
+      tokenHash,
+      platform: "ios",
+      expiresAt: new Date(Date.now() + 86_400_000),
+    });
+    return { user, token, sessionId: session.id };
+  }
+
+  /** The write the external sign-in callback makes for a re-authentication. */
+  async function markReauthenticated(userId: string, sessionId: string): Promise<void> {
+    const marked = await runAsSystem("authHandler.test", () =>
+      withTransaction(pool, (client) => markSessionReauthenticated(client, { userId, sessionId })),
+    );
+    expect(marked).toBe(true);
+  }
+
+  async function passwordHashOf(userId: string): Promise<string | null> {
+    const { rows } = await pool.query<{ password_hash: string | null }>(
+      "SELECT password_hash FROM users WHERE id = $1",
+      [userId],
+    );
+    if (!rows[0]) throw new Error("user not found");
+    return rows[0].password_hash;
+  }
+
+  it("sets the first password of a re-authenticated session's account, which then signs in with it", async () => {
+    const caller = await passwordlessCaller();
+    await markReauthenticated(caller.user.id, caller.sessionId);
+
+    const res = await postSet(bearer(caller.token), { newPassword: NEW_PASSWORD });
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true });
+    expect((await api.login(caller.user.email, { password: NEW_PASSWORD })).status).toBe(200);
+    expect(await api.sessionStatus(caller.token)).toBe(200);
+  });
+
+  it("answers 403 reauthentication_required without a recent re-authentication and sets nothing", async () => {
+    const caller = await passwordlessCaller();
+
+    const res = await postSet(bearer(caller.token), { newPassword: NEW_PASSWORD });
+
+    expect(res.status).toBe(403);
+    expect(errorBody.parse(await res.json()).code).toBe("reauthentication_required");
+    expect(await passwordHashOf(caller.user.id)).toBeNull();
+  });
+
+  it("answers 409 password_already_set for an account with a password and keeps its hash", async () => {
+    const user = await makeUser();
+    const calling = await api.signIn(user.email);
+    await markReauthenticated(user.id, calling.sessionId);
+    const hashBefore = await passwordHashOf(user.id);
+
+    const res = await postSet(bearer(calling.token), { newPassword: NEW_PASSWORD });
+
+    expect(res.status).toBe(409);
+    expect(errorBody.parse(await res.json()).code).toBe("password_already_set");
+    expect(await passwordHashOf(user.id)).toBe(hashBefore);
+  });
+
+  it.each([
+    ["a too-short password", { newPassword: "short" }],
+    ["a missing password", {}],
+    ["a password that is not a string", { newPassword: 42 }],
+  ])("answers 400 validation_failed for %s and sets nothing", async (_name, body) => {
+    const caller = await passwordlessCaller();
+    await markReauthenticated(caller.user.id, caller.sessionId);
+
+    const res = await postSet(bearer(caller.token), body);
+
+    expect(res.status).toBe(400);
+    expect(errorBody.parse(await res.json())).toEqual({ code: "validation_failed", details: { field: "newPassword" } });
+    expect(await passwordHashOf(caller.user.id)).toBeNull();
+  });
+
+  it("answers 401 without a session", async () => {
+    const res = await postSet({}, { newPassword: NEW_PASSWORD });
+
+    expect(res.status).toBe(401);
   });
 });

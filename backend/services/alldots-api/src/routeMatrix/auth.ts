@@ -107,4 +107,78 @@ export const AUTH_ROUTES: RouteMatrixEntry[] = [
     public: false,
     tenancy: "account",
   },
+  {
+    name: "set first password",
+    method: "POST",
+    path: "/api/auth/password-set",
+    surface: "api",
+    public: false,
+    tenancy: "account",
+  },
+  {
+    name: "sign-in methods",
+    method: "GET",
+    path: "/api/auth/methods",
+    surface: "api",
+    public: false,
+    tenancy: "account",
+  },
+  {
+    name: "unlink external identity",
+    method: "POST",
+    path: `/api/auth/external/identities/${EXAMPLE_ID}/unlink`,
+    surface: "api",
+    public: false,
+    tenancy: "account",
+  },
+  {
+    name: "start external sign-in",
+    method: "POST",
+    path: "/api/auth/external/start",
+    surface: "api",
+    public: true,
+    tenancy: "anonymous",
+    publicReason:
+      "Issue sp-545873d1-ac08-40b5-8757-cb863de0799d: a person signs in, or accepts an invitation (issue sp-fd760416-6965-46e2-ab87-cf774e8a8b66), with an external identity before they have a session, so a start with the purpose signIn or acceptInvitation needs none. It reads no account; it stores a single-use state bound to an httpOnly browser cookie or to the app's handoff challenge, and an acceptance first requires a usable invitation token. A start with the purpose link or reauthenticate authenticates the caller and answers 401 without a session; the purpose is validated first, so a body without one answers 400. Every start counts under the externalSignInStart throttle.",
+  },
+  {
+    name: "external sign-in callback",
+    method: "GET",
+    path: "/api/auth/external/callback?code=example-code&state=example-state",
+    surface: "api",
+    public: true,
+    tenancy: "anonymous",
+    publicReason:
+      "Issue sp-5cd1455c-f99e-4e8f-84a1-83074c815f21: Google or Microsoft redirects the browser here, and a cookie is not a credential this route trusts. The single-use state, presented together with the httpOnly binding cookie set by the authenticated start route, is the credential; the link is written for the state's own user and session, both re-checked as active, and every unusable state ends as external_sign_in_failed.",
+  },
+  {
+    name: "Apple sign-in form post",
+    method: "POST",
+    path: "/api/auth/external/callback/apple",
+    surface: "api",
+    public: true,
+    tenancy: "anonymous",
+    publicReason:
+      "Issue sp-ce1bbdac-e93d-4b33-8a2d-5929cc5ac7d8: Sign in with Apple posts its answer here as a cross-site form from https://appleid.apple.com, which carries no cookie. The route trusts nothing it receives: it only stores the posted name on the open Apple state the posted state names, then redirects the browser with the same state and code to the shared callback, where the state together with its httpOnly binding cookie is the credential.",
+  },
+  {
+    name: "Apple native sign-in",
+    method: "POST",
+    path: "/api/auth/external/apple/native",
+    surface: "api",
+    public: true,
+    tenancy: "anonymous",
+    publicReason:
+      "Issue sp-184bc12f-dd18-4eab-90c5-4d11a67ca9e0: an iOS or macOS app completes its own Sign in with Apple sheet here, before it has a session. The open native Apple state is the credential, used only together with the verifier whose S256 challenge the app sent when it started, for the platform it started on; the identity token must be signed by Apple for the app's bundle id and carry that state's nonce, and Apple must redeem the sheet's code for the same person. A link or re-authentication is written for the state's own user and session; every refusal answers 400 with the shared callback's codes.",
+  },
+  {
+    name: "external sign-in handoff",
+    method: "POST",
+    path: "/api/auth/external/handoff",
+    surface: "api",
+    public: true,
+    tenancy: "anonymous",
+    publicReason:
+      "Issue sp-49d45a89-b99c-4874-a5e6-d95ee2f0da71: an iOS or macOS app has no session yet; this is how it obtains one after a Google or Microsoft sign-in. The one-time handoff code the callback sent through alldots://sign-in is the credential, valid for two minutes and redeemed only together with the verifier whose S256 challenge the app sent when it started, for the platform it started on; every refusal answers the same 401.",
+  },
 ];

@@ -1,7 +1,10 @@
+import { createPrivateKey } from "node:crypto";
 import { createServer } from "node:http";
 import {
   assertRuntimeRole,
   bindMailboxServiceLiveSyncStop,
+  createAppleTokenRevoker,
+  createExternalIdentityProviderRegistry,
   createMailLiveSyncRoot,
   createPool,
   LocalFsBlobStorageWriter,
@@ -18,7 +21,10 @@ import {
   startTenantDeactivationListener,
   verifyCalDavServer,
   verifyMailCredentials,
+  type AppleSignInClient,
   type InviteMailer,
+  type EmailChangeMailer,
+  type ExternalIdentityNoticeMailer,
   type PasswordResetMailer,
 } from "@alldots/data";
 import { createTransport, type Transporter } from "nodemailer";
@@ -80,6 +86,38 @@ function optionalOAuthClient(idKey: string, secretKey: string): CustomRouteOAuth
   return "missingEnv" in client ? undefined : client;
 }
 
+/**
+ * Sign in with Apple. Any of the four values unset or empty leaves Apple unavailable. The private key is the `.p8`
+ * PEM; a value written on one line with `\n` escapes is unescaped. A key that does not parse stops the startup.
+ * `APPLE_SIGN_IN_BUNDLE_ID` unset or empty leaves only the app's own sheet (the native flow) unavailable.
+ */
+function optionalAppleSignInClient(): AppleSignInClient | undefined {
+  const teamId = process.env.APPLE_SIGN_IN_TEAM_ID;
+  const keyId = process.env.APPLE_SIGN_IN_KEY_ID;
+  const servicesId = process.env.APPLE_SIGN_IN_SERVICES_ID;
+  const pem = process.env.APPLE_SIGN_IN_PRIVATE_KEY;
+  if (!teamId || !keyId || !servicesId || !pem) return undefined;
+  return {
+    teamId,
+    keyId,
+    servicesId,
+    bundleId: process.env.APPLE_SIGN_IN_BUNDLE_ID || null,
+    privateKey: createPrivateKey(pem.replaceAll("\\n", "\n")),
+  };
+}
+
+/**
+ * Google, Microsoft and Apple sign-in. An unset or empty client leaves that provider unavailable; its start route
+ * answers `external_provider_unavailable`.
+ */
+const externalIdentityProviders = createExternalIdentityProviderRegistry({
+  clients: {
+    google: optionalOAuthClient("GOOGLE_SIGN_IN_CLIENT_ID", "GOOGLE_SIGN_IN_CLIENT_SECRET"),
+    microsoft: optionalOAuthClient("MICROSOFT_SIGN_IN_CLIENT_ID", "MICROSOFT_SIGN_IN_CLIENT_SECRET"),
+    apple: optionalAppleSignInClient(),
+  },
+});
+
 // The live-sync root is created after the dispatcher and bound to this control there. A restart or
 // stop through it also closes the account's kept IMAP sync session.
 const mailLiveSyncControl = createMailLiveSyncControl(sharedImapSessionPool);
@@ -124,7 +162,8 @@ function buildSmtpTransport(): { transporter: Transporter; from: string } | null
 }
 
 const smtp = buildSmtpTransport();
-const passwordResetMailer: PasswordResetMailer = smtp
+// Also sends the notices of a linked or unlinked external identity and the mails of an email change.
+const passwordResetMailer: PasswordResetMailer & ExternalIdentityNoticeMailer & EmailChangeMailer = smtp
   ? new NodemailerPasswordResetMailer(smtp.transporter, smtp.from)
   : noopPasswordResetMailer;
 // Absent means no invitation mail is sent; the invite and its link still work.
@@ -159,6 +198,8 @@ startProcessHeartbeat(
 const moduleRegistry = await loadFullModuleRegistry();
 const dispatch = await createDispatcher(pool, {
   passwordResetMailer,
+  externalIdentityNoticeMailer: passwordResetMailer,
+  emailChangeMailer: passwordResetMailer,
   inviteMailer,
   appBaseUrl,
   setupToken,
@@ -168,6 +209,7 @@ const dispatch = await createDispatcher(pool, {
   speechGateway: { port: Number(process.env.AI_GATEWAY_PORT ?? "3002"), token: speechGatewayToken },
   maxFileSizeBytes,
   trustProxy,
+  externalIdentityProviders,
   customRouteDependencies,
 });
 const syncServer = await createSyncUpgradeHandler(pool);
@@ -181,7 +223,10 @@ const voiceServer = createVoiceChannel(pool, {
 });
 
 // The queue root that installs `CORE_CRONTAB` and hosts every `queueAffinity: 'api'` handler.
-const queueRuntime = await createApiQueueRuntime(pool, moduleRegistry);
+// The tenant purge revokes Apple refresh tokens through the same Apple clients the sign-in uses.
+const queueRuntime = await createApiQueueRuntime(pool, moduleRegistry, {
+  appleTokenRevoker: createAppleTokenRevoker(externalIdentityProviders),
+});
 
 // This process hosts the one mail live-sync root, which discovers each active tenant's Mailboxes
 // database itself. IMAP accounts get the IDLE lifecycle, Gmail the watch lifecycle and Graph the

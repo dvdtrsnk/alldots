@@ -4,5 +4,17 @@
   "mail.passwordReset.html": "<p>Use the link below to reset your password. This link expires in 30 minutes and can only be used once.</p><p><a href=\"{url}\">{url}</a></p><p>If you didn't request this, you can safely ignore this email.</p>",
   "mail.invite.subject": "You have been invited to Alldots",
   "mail.invite.text": "You have been invited to Alldots. Open this link to create your account:\n\n{url}\n\nThis link expires in 7 days and can only be used once.",
-  "mail.invite.html": "<p>You have been invited to Alldots. Open the link below to create your account. This link expires in 7 days and can only be used once.</p><p><a href=\"{url}\">{url}</a></p>"
+  "mail.invite.html": "<p>You have been invited to Alldots. Open the link below to create your account. This link expires in 7 days and can only be used once.</p><p><a href=\"{url}\">{url}</a></p>",
+  "mail.externalIdentityLinked.subject": "Sign-in with {provider} was added to your account",
+  "mail.externalIdentityLinked.text": "Sign-in with {provider} was just added to your Alldots account, so it can now be used to sign in.\n\nIf you didn't do this, change your password right away and review your sign-in methods in your account settings.",
+  "mail.externalIdentityLinked.html": "<p>Sign-in with {provider} was just added to your Alldots account, so it can now be used to sign in.</p><p>If you didn't do this, change your password right away and review your sign-in methods in your account settings.</p>",
+  "mail.externalIdentityUnlinked.subject": "Sign-in with {provider} was removed from your account",
+  "mail.externalIdentityUnlinked.text": "Sign-in with {provider} was just removed from your Alldots account and can no longer be used to sign in.\n\nIf you didn't do this, change your password right away and review your sign-in methods in your account settings.",
+  "mail.externalIdentityUnlinked.html": "<p>Sign-in with {provider} was just removed from your Alldots account and can no longer be used to sign in.</p><p>If you didn't do this, change your password right away and review your sign-in methods in your account settings.</p>",
+  "mail.emailChangeConfirm.subject": "Confirm your new email address",
+  "mail.emailChangeConfirm.text": "Use this link to make this address the email of your Alldots account:\n\n{url}\n\nThis link expires in 30 minutes and can only be used once. If you didn't request this, you can safely ignore this email.",
+  "mail.emailChangeConfirm.html": "<p>Use the link below to make this address the email of your Alldots account. This link expires in 30 minutes and can only be used once.</p><p><a href=\"{url}\">{url}</a></p><p>If you didn't request this, you can safely ignore this email.</p>",
+  "mail.emailChanged.subject": "The email of your account was changed",
+  "mail.emailChanged.text": "The email address of your Alldots account was just changed. Password sign-in, password resets and notices now use the new address.\n\nIf you didn't do this, contact the administrator of your Alldots server right away.",
+  "mail.emailChanged.html": "<p>The email address of your Alldots account was just changed. Password sign-in, password resets and notices now use the new address.</p><p>If you didn't do this, contact the administrator of your Alldots server right away.</p>"
 }

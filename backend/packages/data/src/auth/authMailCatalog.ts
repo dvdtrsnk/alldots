@@ -1,7 +1,13 @@
 import { loadModuleCatalogs, resolveCatalogLabel, type ModuleCatalogs } from "@alldots/module-registry";
 import { toManifestLocale } from "../manifest/catalogResolution.js";
 
-export type AuthMailKind = "passwordReset" | "invite";
+export type AuthMailKind =
+  | "passwordReset"
+  | "invite"
+  | "externalIdentityLinked"
+  | "externalIdentityUnlinked"
+  | "emailChangeConfirm"
+  | "emailChanged";
 
 export interface RenderedAuthMail {
   subject: string;
@@ -20,21 +26,29 @@ function getCatalogs(): Promise<ModuleCatalogs> {
   return catalogsPromise;
 }
 
-/** `locale` is untrusted: anything but `cs` renders English. The URL is escaped in the html part only. */
+/**
+ * `locale` is untrusted: anything but `cs` renders English. Each `{name}` in a template is replaced by `values[name]`
+ * in one pass, so a value is never searched for further placeholders; a name without a value stays as written. The
+ * values are escaped in the html part only.
+ */
 export async function renderAuthMail(
   kind: AuthMailKind,
   locale: string,
-  url: string,
+  values: Readonly<Record<string, string>>,
   escapeHtml: (value: string) => string,
 ): Promise<RenderedAuthMail> {
   const catalogs = await getCatalogs();
   const resolve = (part: "subject" | "text" | "html"): string =>
     resolveCatalogLabel(null, catalogs[toManifestLocale(locale)], catalogs.en, `mail.${kind}.${part}`);
-  // A replacer function keeps `$` sequences in the URL literal.
-  const fill = (template: string, value: string): string => template.replaceAll("{url}", () => value);
+  // A replacer function keeps `$` sequences in a value literal.
+  const fill = (template: string, escape: (value: string) => string): string =>
+    template.replace(/\{(\w+)\}/g, (placeholder: string, name: string) => {
+      const value = Object.hasOwn(values, name) ? values[name] : undefined;
+      return value === undefined ? placeholder : escape(value);
+    });
   return {
-    subject: resolve("subject"),
-    text: fill(resolve("text"), url),
-    html: fill(resolve("html"), escapeHtml(url)),
+    subject: fill(resolve("subject"), (value) => value),
+    text: fill(resolve("text"), (value) => value),
+    html: fill(resolve("html"), escapeHtml),
   };
 }

@@ -4,7 +4,7 @@ import { normalizeEmail } from "../auth/emailNormalization.js";
 import { getFailureStreak, recordLoginAttempt } from "../auth/loginAttemptsStore.js";
 import { lockoutDurationSeconds } from "../auth/loginLockout.js";
 import { verifyPassword } from "../auth/passwordHash.js";
-import { revokeAllSessionsForUser } from "../auth/sessionsStore.js";
+import { isRecentlyReauthenticated, revokeAllSessionsForUser } from "../auth/sessionsStore.js";
 import { getUserById } from "../auth/usersStore.js";
 import type { UserRole } from "../auth/types.js";
 import { assertKnownValue } from "../dbRowValidation.js";
@@ -33,6 +33,17 @@ export class ReauthenticationFailedError extends ChokePointError {
   }
 }
 
+/**
+ * A sensitive write confirmed by the calling session instead of a password, whose session was not re-authenticated with
+ * a linked identity recently enough (`isRecentlyReauthenticated`).
+ */
+export class ReauthenticationRequiredError extends ChokePointError {
+  constructor() {
+    super(403, "reauthentication_required", "Confirm it is you again before this change");
+    this.name = "ReauthenticationRequiredError";
+  }
+}
+
 /** Raised when an admin tries to delete their own account through the admin route. */
 export class SelfDeletionRequiresReauthenticationError extends ChokePointError {
   constructor() {
@@ -46,7 +57,10 @@ const USER_ROLES: readonly UserRole[] = ["admin", "member"];
 /**
  * Starts a tenant's deletion in the caller's transaction: `deleting`, sessions and push registrations
  * revoked, `tenant_keys` deleted (crypto-shred of tenant-sealed credentials), deactivation published. Must
- * run inside `runInTenant(tenantId, …)`, the only scope that reaches `tenant_keys`.
+ * run inside `runInTenant(tenantId, …)`, the only scope that reaches `tenant_keys`. A tenant whose users' identities
+ * hold Apple refresh tokens keeps its key until the purge has revoked them
+ * (docs/architecture/tenancy-and-security.md, "Account deletion and purge"); the check runs after the
+ * status change, which waited for any link holding the tenant row.
  */
 export async function beginTenantDeletion(client: PoolClient, tenantId: string): Promise<void> {
   const scope = currentTenantScope();
@@ -61,8 +75,17 @@ export async function beginTenantDeletion(client: PoolClient, tenantId: string):
     await revokeAllSessionsForUser(client, user.id);
     await revokeAllPushSubscriptionsForUser(client, user.id);
   }
-  // Zero rows is legitimate: a tenant that never stored a credential has no key.
-  const shredded = await client.query("DELETE FROM tenant_keys WHERE tenant_id = $1", [tenantId]);
+  // Zero rows is legitimate: a tenant that never stored a credential has no key, and one holding Apple refresh tokens
+  // keeps it for the purge.
+  const shredded = await client.query(
+    `DELETE FROM tenant_keys
+      WHERE tenant_id = $1
+        AND NOT EXISTS (
+          SELECT 1 FROM user_external_identities i JOIN users u ON u.id = i.user_id
+           WHERE u.tenant_id = $1 AND i.refresh_token_ciphertext IS NOT NULL
+        )`,
+    [tenantId],
+  );
   logger.info({ tenantId, keyDeleted: (shredded.rowCount ?? 0) > 0 }, "tenant_deletion_begun");
   await publishTenantDeactivated(client, tenantId);
 }
@@ -71,9 +94,14 @@ export async function beginTenantDeletion(client: PoolClient, tenantId: string):
 async function lockUserAndGuardLastAdmin(
   client: PoolClient,
   userId: string,
-): Promise<{ tenantId: string; passwordHash: string }> {
+): Promise<{ tenantId: string; passwordHash: string | null }> {
   await lockAdminMembership(client);
-  const { rows } = await client.query<{ tenant_id: string; role: string; status: string; password_hash: string }>(
+  const { rows } = await client.query<{
+    tenant_id: string;
+    role: string;
+    status: string;
+    password_hash: string | null;
+  }>(
     `SELECT t.id AS tenant_id, u.role, t.status, u.password_hash
        FROM users u
        JOIN tenants t ON t.id = u.tenant_id
@@ -89,20 +117,38 @@ async function lockUserAndGuardLastAdmin(
   return { tenantId: row.tenant_id, passwordHash: row.password_hash };
 }
 
-export interface DeleteOwnAccountInput {
-  userId: string;
-  tenantId: string;
-  password: string;
-  ip: string;
-}
+/** Confirmed by the current password, or without one by the calling session's recent re-authentication. */
+export type DeleteOwnAccountInput = { userId: string; tenantId: string } & (
+  { password: string; ip: string } | { password?: undefined; sessionId: string }
+);
 
 /**
- * Password re-entry with `login`'s lockout and timing-safe check; a failure records an auto-committed attempt.
+ * With a password: re-entry with `login`'s lockout and timing-safe check; a failure records an auto-committed attempt.
  * Then one transaction refuses the last active admin, rejects a hash changed since, and begins deletion.
+ *
+ * Without one: one transaction locks the user and refuses the last active admin, then requires the calling session to
+ * be recently re-authenticated (`ReauthenticationRequiredError`), and begins deletion.
  */
 export async function deleteOwnAccount(pool: Pool, input: DeleteOwnAccountInput): Promise<void> {
+  if (input.password === undefined) {
+    const { sessionId } = input;
+    await runInTenant(input.tenantId, () =>
+      withTransaction(pool, async (client) => {
+        const locked = await lockUserAndGuardLastAdmin(client, input.userId);
+        if (!(await isRecentlyReauthenticated(client, { userId: input.userId, sessionId }))) {
+          throw new ReauthenticationRequiredError();
+        }
+        await beginTenantDeletion(client, locked.tenantId);
+      }),
+    );
+    return;
+  }
+  const { password } = input;
   const user = await getUserById(pool, input.userId);
   if (!user) throw new NotFoundError("Account not found", { userId: input.userId });
+  // No password to re-enter: not a guess at one, so no attempt is recorded.
+  const currentHash = user.passwordHash;
+  if (currentHash === null) throw new ReauthenticationFailedError();
   const email = normalizeEmail(user.email);
 
   const streak = await getFailureStreak(pool, email, input.ip);
@@ -112,7 +158,7 @@ export async function deleteOwnAccount(pool: Pool, input: DeleteOwnAccountInput)
     locked = Date.now() < lockedUntil;
   }
   // A locked pair skips verification, exactly as `login` does.
-  const passwordOk = !locked && (await verifyPassword(user.passwordHash, input.password));
+  const passwordOk = !locked && (await verifyPassword(currentHash, password));
   if (locked || !passwordOk) {
     await recordLoginAttempt(pool, { email, ip: input.ip, succeeded: false });
     throw new ReauthenticationFailedError();
@@ -122,7 +168,7 @@ export async function deleteOwnAccount(pool: Pool, input: DeleteOwnAccountInput)
     withTransaction(pool, async (client) => {
       const locked = await lockUserAndGuardLastAdmin(client, input.userId);
       // A password change committed since verification replaced the hash, so the verified credential is stale.
-      if (locked.passwordHash !== user.passwordHash) throw new ReauthenticationFailedError();
+      if (locked.passwordHash !== currentHash) throw new ReauthenticationFailedError();
       await beginTenantDeletion(client, locked.tenantId);
     }),
   );

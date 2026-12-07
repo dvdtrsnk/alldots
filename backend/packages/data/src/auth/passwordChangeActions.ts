@@ -14,13 +14,20 @@ import {
 } from "./passwordResetStore.js";
 import { getUserById, updateUserPasswordHash } from "./usersStore.js";
 
-/** `null` when the row is gone. */
-async function lockPasswordHash(client: PoolClient, userId: string): Promise<string | null> {
-  const { rows } = await client.query<{ password_hash: string }>(
+/**
+ * Locks the user row `FOR UPDATE` and reads its hash; `null` when the row is gone, `passwordHash` `null` for an account
+ * without a password.
+ */
+export async function lockPasswordHash(
+  client: PoolClient,
+  userId: string,
+): Promise<{ passwordHash: string | null } | null> {
+  const { rows } = await client.query<{ password_hash: string | null }>(
     "SELECT password_hash FROM users WHERE id = $1 FOR UPDATE",
     [userId],
   );
-  return rows[0]?.password_hash ?? null;
+  const row = rows[0];
+  return row ? { passwordHash: row.password_hash } : null;
 }
 
 export interface ChangePasswordInput {
@@ -57,7 +64,9 @@ export async function changePassword(pool: Pool, input: ChangePasswordInput): Pr
     const lockedUntil = new Date(streak.lastFailedAt).getTime() + lockoutDurationSeconds(streak.count) * 1000;
     locked = Date.now() < lockedUntil;
   }
-  const passwordOk = !locked && (await verifyPassword(user.passwordHash, input.currentPassword));
+  // An account without a password has no current password to confirm: refused like a wrong one.
+  const currentHash = user.passwordHash;
+  const passwordOk = !locked && currentHash !== null && (await verifyPassword(currentHash, input.currentPassword));
   if (locked || !passwordOk) {
     await recordLoginAttempt(pool, { email, ip: input.ip, succeeded: false });
     throw new ReauthenticationFailedError();
@@ -74,7 +83,7 @@ export async function changePassword(pool: Pool, input: ChangePasswordInput): Pr
     const binding = await lockUserTenantBinding(client, input.userId);
     if (binding?.status !== "active") throw new UnauthorizedError();
     // A change or reset committed since verification: the verified credential is stale.
-    if (lockedHash !== user.passwordHash) throw new ReauthenticationFailedError();
+    if (lockedHash.passwordHash !== currentHash) throw new ReauthenticationFailedError();
     // No reset can commit a token while the user row is held. A leftover token is locked by another
     // transaction and would become usable again if that one rolled back, so refuse.
     const tokens = await consumeUnlockedPasswordResetTokensForUser(client, input.userId);

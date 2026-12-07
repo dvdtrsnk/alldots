@@ -3,6 +3,7 @@ import {
   bindMailAgentRemoteSearch,
   createCollectionMetadataResolver,
   createMailTransportFactory,
+  noopPasswordResetMailer,
   resolveModuleRuleKinds,
   type CollectionMetadataResolver,
   type HeartbeatRuleKindRegistry,
@@ -11,7 +12,15 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Pool } from "pg";
 import { CAPABILITY_IDS, withTraceContext, type GenericApplicationPort } from "@alldots/shared";
 import { createGenericApplicationService, createGenericOperationGateway } from "@alldots/application";
-import type { BlobStorageWriter, InviteMailer, PasswordResetMailer, loadFullModuleRegistry } from "@alldots/data";
+import type {
+  BlobStorageWriter,
+  ExternalIdentityProviderRegistry,
+  InviteMailer,
+  PasswordResetMailer,
+  ExternalIdentityNoticeMailer,
+  EmailChangeMailer,
+  loadFullModuleRegistry,
+} from "@alldots/data";
 import { createMcpRequestListener } from "./mcp/mcpHandler.js";
 import {
   createCustomRouteDependencies,
@@ -22,7 +31,13 @@ import { mountRoutes, type RouteDefinition } from "./adapter/routeTable.js";
 import { createSempThreadRoutes } from "./sempThreadsHandler.js";
 import { createSempSpeechRequestListener, isMessageSpeechPath } from "./sempSpeechHandler.js";
 import type { HttpAiGatewayClientConfig } from "@alldots/ai-gateway-client";
-import { createAccountExportDownloadListener, createAccountRoutes } from "./accountHandler.js";
+import {
+  createAccountExportDownloadListener,
+  createAccountRoutes,
+  createEmailChangeRequestListener,
+  EMAIL_CHANGE_CONFIRM_PATH,
+  EMAIL_CHANGE_REQUEST_PATH,
+} from "./accountHandler.js";
 import { createAdminRoutes } from "./adminHandler.js";
 import { createDatabaseRoutes } from "./databasesHandler.js";
 import { createItemRoutes } from "./itemsHandler.js";
@@ -61,7 +76,7 @@ import { createMailOauthCallbackRequestListener, MAIL_OAUTH_CALLBACK_PATH } from
 import { sendJson } from "./adapter/http.js";
 import { createClientIpThrottle } from "./clientIpThrottle.js";
 import { createMailContentProviders } from "./mailSyncAdapters.js";
-import { isAllowedOrigin } from "./originCheck.js";
+import { isAllowedOrigin, isAppleSignInFormPost } from "./originCheck.js";
 import { logger } from "./logger.js";
 
 /** Methods a browser sends without a same-origin check: they cannot change state. */
@@ -69,6 +84,16 @@ const SAFE_METHODS: ReadonlySet<string> = new Set(["GET", "HEAD", "OPTIONS"]);
 
 export interface AppOptions {
   passwordResetMailer: PasswordResetMailer;
+  /**
+   * The notices of a linked or unlinked external identity; `serve.ts` passes the password reset's mailer. Absent: every
+   * notice fails and is logged (see `AuthRequestListenerOptions`).
+   */
+  externalIdentityNoticeMailer?: ExternalIdentityNoticeMailer;
+  /**
+   * The confirmation link and the notice of an email change; `serve.ts` passes the password reset's mailer. Absent:
+   * `noopPasswordResetMailer`, whose every send fails and is logged.
+   */
+  emailChangeMailer?: EmailChangeMailer;
   /** Absent when SMTP is not configured: invitations are still issued, but no mail is sent. */
   inviteMailer?: InviteMailer;
   appBaseUrl: string;
@@ -82,6 +107,8 @@ export interface AppOptions {
   maxFileSizeBytes: number;
   /** Login throttling keys on the last `X-Forwarded-For` hop. */
   trustProxy?: boolean;
+  /** Google and Microsoft sign-in; absent means neither provider is available. */
+  externalIdentityProviders?: ExternalIdentityProviderRegistry;
   /**
    * Absent means the empty container. `createDispatcher` adds its registry provider, and a
    * `throttle` when the container carries none.
@@ -213,14 +240,23 @@ export async function createDispatcher(
   const mcpAgentPageListener = createMcpAgentPageRequestListener(pool, routeDependencies.aiGateway);
   const approvalRequestsListener = createApprovalRequestsRequestListener(pool);
   const agentRunListener = createAgentRunRequestListener(pool, options.moduleRegistry);
+  // Shared, so an invitation accepted with an external identity and one accepted with a password count against one
+  // `invitationAccept` budget per address.
+  const authAndInvitationThrottle = createClientIpThrottle();
   const authListener = createAuthRequestListener(pool, {
     passwordResetMailer: options.passwordResetMailer,
     appBaseUrl: options.appBaseUrl,
     trustProxy: options.trustProxy,
+    externalIdentityProviders: options.externalIdentityProviders,
+    externalIdentityNoticeMailer: options.externalIdentityNoticeMailer,
+    clientIpThrottle: authAndInvitationThrottle,
   });
   const notificationsListener = createNotificationsRequestListener(pool);
   const setupListener = createSetupRequestListener(pool, { setupToken: options.setupToken });
-  const invitationListener = createInvitationRequestListener(pool, { trustProxy: options.trustProxy ?? false });
+  const invitationListener = createInvitationRequestListener(pool, {
+    trustProxy: options.trustProxy ?? false,
+    clientIpThrottle: authAndInvitationThrottle,
+  });
   const healthzListener = createHealthzRequestListener(pool);
   const serverInfoListener = createServerInfoRequestListener();
   const schemaListener = createSchemaRequestListener(pool, options.moduleRegistry);
@@ -254,13 +290,18 @@ export async function createDispatcher(
     trustProxy: options.trustProxy ?? false,
   });
   const accountExportDownloadListener = createAccountExportDownloadListener(pool, { storage: options.blobStorage });
+  const emailChangeListener = createEmailChangeRequestListener(pool, {
+    mailer: options.emailChangeMailer ?? noopPasswordResetMailer,
+    appBaseUrl: options.appBaseUrl,
+    trustProxy: options.trustProxy ?? false,
+  });
 
   // Every request mints its own trace id; `AsyncLocalStorage` carries it through the promise chains
   // the matched route starts.
   function dispatch(req: IncomingMessage, res: ServerResponse): void {
     // A page on another origin can send an unsafe request with the session cookie attached, so
-    // every such request is checked before routing.
-    if (!SAFE_METHODS.has(req.method ?? "") && !isAllowedOrigin(req)) {
+    // every such request is checked before routing. Apple's form post is the one exemption.
+    if (!SAFE_METHODS.has(req.method ?? "") && !isAllowedOrigin(req) && !isAppleSignInFormPost(req)) {
       const pathname = new URL(req.url ?? "/", "http://localhost").pathname;
       logger.warn({ method: req.method, path: pathname }, "origin_not_allowed");
       sendJson(res, 403, { error: { code: "origin_not_allowed" } });
@@ -344,6 +385,10 @@ export async function createDispatcher(
     }
     if (pathname.startsWith("/api/blobs/") && req.method === "GET") {
       void blobsListener(req, res);
+      return;
+    }
+    if (pathname === EMAIL_CHANGE_REQUEST_PATH || pathname === EMAIL_CHANGE_CONFIRM_PATH) {
+      void emailChangeListener(req, res);
       return;
     }
     if (pathname.startsWith("/api/account/exports/") && pathname.endsWith("/download") && req.method === "GET") {

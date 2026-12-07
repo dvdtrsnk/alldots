@@ -1,7 +1,7 @@
 import { createServer, type Server } from "node:http";
 import { WebSocket } from "ws";
 import { z } from "zod";
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -56,6 +56,7 @@ import {
   createPasswordResetToken,
   createRelationWithClient,
   createPendingApprovalRequest,
+  createSession,
   claimSempMessage,
   createSempChatThread,
   createUser,
@@ -82,6 +83,7 @@ import {
   insertValueLink,
   listPushSubscriptionsForUser,
   loadFullModuleRegistry,
+  markSessionReauthenticated,
   retryHeartbeatFireJobKey,
   listAgentRunsByHeartbeat,
   LocalFsBlobStorageWriter,
@@ -106,13 +108,15 @@ import {
   writeNotification,
   upsertMailServerSettings,
   type PasswordResetMailer,
+  createExternalIdentityProviderRegistry,
 } from "@alldots/data";
+import { startTestOidcProvider, type TestOidcProvider } from "@alldots/data/testSupport/testOidcProvider";
 import { AGENT_TASK_NAMES, CORE_TASK_NAMES, enqueueJob, runOnce, runWorker, type TaskList } from "@alldots/queue";
 import { createDispatcher } from "../app.js";
 import { createChatRun, playReply, type ReplySetup } from "./agentRunReplyFixtures.js";
 import type { CustomRouteDependencies } from "../adapter/customRouteMount.js";
 import { createVoiceChannel, type VoiceIdentity } from "../voiceChannel.js";
-import { SESSION_COOKIE_NAME } from "../authHandler.js";
+import { EXTERNAL_SIGN_IN_COOKIE_NAME, SESSION_COOKIE_NAME } from "../authHandler.js";
 import { ROUTE_MATRIX, ROUTE_TENANCIES, type RouteMatrixEntry } from "../routeMatrix.js";
 
 /**
@@ -207,6 +211,7 @@ let adminPool: Pool;
 let pool: Pool;
 let server: Server;
 let baseUrl: string;
+let identityProvider: TestOidcProvider | undefined;
 const originalScopeMode = process.env.ALLDOTS_TENANT_SCOPE;
 
 interface Caller {
@@ -415,6 +420,95 @@ function revokedInvitationToken(invitedBy: string): Promise<string> {
   );
 }
 
+function startExternalLink(session: Member): Promise<Answer> {
+  return send(session, POST("/api/auth/external/start", { provider: "google", purpose: "link", platform: "web" }));
+}
+
+/**
+ * Links a Google identity to `tenant`'s member through the web flow, then signs in on iOS with it and returns the
+ * handoff code the callback sends to the app, unredeemed.
+ */
+/**
+ * The subject of the member's Google identity, linked through the web link flow by the first case that needs one: an
+ * account links at most one identity per provider, and the cases share the fixture.
+ */
+async function linkExternalIdentity(tenant: TenantFixture): Promise<string> {
+  const provider = identityProvider;
+  if (!provider) throw new Error("the test identity provider is not running");
+  const [existing] = await externalIdentitiesOf(tenant.member.userId);
+  if (existing) return existing.subject;
+  const subject = `isolation-${randomUUID()}`;
+  const linkStart = await startExternalLink(tenant.webSession);
+  provider.setNextIdToken({ sub: subject });
+  const linkRedirect = await provider.authorize(readString(linkStart.text, "authorizeUrl"));
+  const linked = await send(null, {
+    ...GET(`/api/auth/external/callback${linkRedirect.search}`),
+    headers: { Cookie: `${EXTERNAL_SIGN_IN_COOKIE_NAME}=${bindingOf(linkStart)}` },
+  });
+  expect(linked.headers.location).toBe("https://app.example.test/?page=external-sign-in&result=linked");
+  return subject;
+}
+
+/** The member's linked identities, a global identity table read as the superuser. */
+async function externalIdentitiesOf(userId: string): Promise<{ id: string; subject: string }[]> {
+  const { rows } = await adminPool.query<{ id: string; subject: string }>(
+    "SELECT id, subject FROM user_external_identities WHERE user_id = $1 ORDER BY created_at, id",
+    [userId],
+  );
+  return rows;
+}
+
+async function externalHandoffFor(tenant: TenantFixture, verifier: string): Promise<string> {
+  const provider = identityProvider;
+  if (!provider) throw new Error("the test identity provider is not running");
+  const subject = await linkExternalIdentity(tenant);
+  const signInStart = await send(
+    null,
+    POST("/api/auth/external/start", {
+      provider: "google",
+      purpose: "signIn",
+      platform: "ios",
+      handoffChallenge: createHash("sha256").update(verifier).digest("base64url"),
+    }),
+  );
+  provider.setNextIdToken({ sub: subject });
+  const signInRedirect = await provider.authorize(readString(signInStart.text, "authorizeUrl"));
+  const handedOff = await send(null, GET(`/api/auth/external/callback${signInRedirect.search}`));
+  const code = new URL(handedOff.headers.location ?? "alldots://sign-in").searchParams.get("handoff");
+  if (!code) throw new Error(`expected a handoff code: ${handedOff.status} ${handedOff.headers.location}`);
+  return code;
+}
+
+/** A global identity table, read as the superuser. */
+async function externalSignInHandoffsOf(userId: string): Promise<{ used: boolean }[]> {
+  const { rows } = await adminPool.query<{ used: boolean }>(
+    "SELECT used_at IS NOT NULL AS used FROM external_sign_in_handoffs WHERE user_id = $1 ORDER BY created_at",
+    [userId],
+  );
+  return rows;
+}
+
+function bindingOf(started: Answer): string {
+  const match = started.headers["set-cookie"]?.match(new RegExp(`${EXTERNAL_SIGN_IN_COOKIE_NAME}=([^;]+)`));
+  if (!match?.[1]) throw new Error(`expected a binding cookie: ${started.status} ${started.text}`);
+  return match[1];
+}
+
+function startedState(started: Answer): string {
+  const state = new URL(readString(started.text, "authorizeUrl")).searchParams.get("state");
+  if (!state) throw new Error(`expected a state in ${started.text}`);
+  return state;
+}
+
+/** A global identity table, read as the superuser. */
+async function externalSignInStatesOf(userId: string): Promise<{ session_id: string | null; used: boolean }[]> {
+  const { rows } = await adminPool.query<{ session_id: string | null; used: boolean }>(
+    "SELECT session_id, used_at IS NOT NULL AS used FROM external_sign_in_states WHERE user_id = $1 ORDER BY created_at",
+    [userId],
+  );
+  return rows;
+}
+
 /** Read as the superuser so the count sees every tenant. */
 async function tenantCount(): Promise<number> {
   const { rows } = await adminPool.query<{ n: number }>("SELECT count(*)::int AS n FROM tenants");
@@ -429,7 +523,8 @@ async function send(caller: Caller | null, request: Request): Promise<Answer> {
     body =
       typeof request.body === "string" || Buffer.isBuffer(request.body) ? request.body : JSON.stringify(request.body);
   }
-  const res = await fetch(`${baseUrl}${request.path}`, { method: request.method, headers, body });
+  // A redirect is part of the answer compared, never followed.
+  const res = await fetch(`${baseUrl}${request.path}`, { method: request.method, headers, body, redirect: "manual" });
   const responseHeaders: Record<string, string> = {};
   res.headers.forEach((value, name) => {
     if (!IGNORED_HEADERS.has(name)) responseHeaders[name] = value;
@@ -610,6 +705,21 @@ async function expectAAccountActive(): Promise<void> {
   expect(current && { revokedAt: current.revokedAt, userId: current.userId }).toEqual({
     revokedAt: null,
     userId: a.member.userId,
+  });
+}
+
+/** A user's address and email change tokens, oldest first; global identity tables read in the system scope. */
+async function emailChangeStateOf(
+  userId: string,
+): Promise<{ email: string; tokens: Array<{ newEmail: string; open: boolean }> }> {
+  return runAsSystem("isolation test email change read", async () => {
+    const user = await getUserById(pool, userId);
+    if (!user) throw new Error(`no user ${userId}`);
+    const { rows } = await pool.query<{ new_email: string; open: boolean }>(
+      `SELECT new_email, consumed_at IS NULL AS open FROM email_change_tokens WHERE user_id = $1 ORDER BY created_at, id`,
+      [userId],
+    );
+    return { email: user.email, tokens: rows.map((row) => ({ newEmail: row.new_email, open: row.open })) };
   });
 }
 
@@ -2235,6 +2345,18 @@ const ROUTE_CASES: Record<string, RouteCase> = {
       );
     });
   },
+  "confirm email change": async () => {
+    // A's session token and user id stand in for a foreign credential: each answers like a random token.
+    await leavesAUnchanged(async () => {
+      for (const foreign of [a.member.token, a.member.userId]) {
+        const answer = await expectForeignLikeRandom(null, [foreign], ([token]) =>
+          POST("/api/account/email-change/confirm", { token }),
+        );
+        expect(answer.status).toBe(400);
+      }
+    });
+    expect(await emailChangeStateOf(a.member.userId)).toEqual({ email: a.member.email, tokens: [] });
+  },
   "first-account setup (API)": () =>
     expectAEmailLikeUnknown((email) => ({
       ...POST("/api/setup", { email, password: "setup-password" }),
@@ -2341,7 +2463,7 @@ const ROUTE_CASES: Record<string, RouteCase> = {
     const caller = await signUp(await createTestTenant(adminPool), "member");
     const second = await signIn(caller.email, caller.password, "ios");
     // Global identity tables, read in the system scope the route uses.
-    const passwordHashOf = async (userId: string): Promise<string> => {
+    const passwordHashOf = async (userId: string): Promise<string | null> => {
       const user = await runAsSystem("isolation test user read", () => getUserById(pool, userId));
       if (!user) throw new Error(`no user ${userId}`);
       return user.passwordHash;
@@ -2386,6 +2508,110 @@ const ROUTE_CASES: Record<string, RouteCase> = {
       userId: a.member.userId,
       consumedAt: null,
     });
+  },
+  // B lists its own sign-in methods: none of A's identities appear.
+  "sign-in methods": async () => {
+    await linkExternalIdentity(a);
+    await linkExternalIdentity(b);
+    const identitiesOfA = await externalIdentitiesOf(a.member.userId);
+    const identitiesOfB = await externalIdentitiesOf(b.member.userId);
+    await leavesAUnchanged(async () => {
+      const answer = await send(b.member, GET("/api/auth/methods"));
+      expect(answer.status, answer.text).toBe(200);
+      expectNoneOf(answer.text, [...a.ids, ...identitiesOfA.map((identity) => identity.id)], "sign-in methods");
+      const listed = z.object({ identities: z.array(z.object({ id: z.string() })) }).parse(JSON.parse(answer.text));
+      expect(listed.identities.map((identity) => identity.id)).toEqual(identitiesOfB.map((identity) => identity.id));
+    });
+  },
+  // B, re-authenticated, presenting A's identity id answers exactly like a random id, and A keeps its identity.
+  "unlink external identity": async () => {
+    await linkExternalIdentity(a);
+    const identitiesOfA = await externalIdentitiesOf(a.member.userId);
+    // The write the external sign-in callback makes for a re-authentication of B's session.
+    await runAsSystem("test-fixture-reauthenticate", () =>
+      withTransaction(adminPool, (client) =>
+        markSessionReauthenticated(client, { userId: b.member.userId, sessionId: b.member.sessionId }),
+      ),
+    );
+    await leavesAUnchanged(async () => {
+      await expectForeign404(b.member, [identitiesOfA[0]!.id], ([id]) =>
+        POST(entryPath("unlink external identity", id!), {}),
+      );
+    });
+    expect(await externalIdentitiesOf(a.member.userId)).toEqual(identitiesOfA);
+  },
+  "set first password": async () => {
+    // A third tenant's account without a password, re-authenticated: its own write must reach nobody else.
+    const email = `${randomUUID()}@example.test`;
+    const tenantId = await createTestTenant(adminPool);
+    const user = await runAsSystem("test-fixture-create-user", () =>
+      createUser(adminPool, { email, passwordHash: null, tenantId }),
+    );
+    const { token, tokenHash } = generateOpaqueToken();
+    const session = await runAsSystem("test-fixture-create-session", () =>
+      createSession(adminPool, {
+        userId: user.id,
+        tokenHash,
+        platform: "ios",
+        expiresAt: new Date(Date.now() + 86_400_000),
+      }),
+    );
+    // The write the external sign-in callback makes for a re-authentication.
+    await runAsSystem("test-fixture-reauthenticate", () =>
+      withTransaction(adminPool, (client) =>
+        markSessionReauthenticated(client, { userId: user.id, sessionId: session.id }),
+      ),
+    );
+    const passwordHashOf = async (userId: string): Promise<string | null> => {
+      const found = await runAsSystem("isolation test user read", () => getUserById(pool, userId));
+      if (!found) throw new Error(`no user ${userId}`);
+      return found.passwordHash;
+    };
+    const hashesBefore = { a: await passwordHashOf(a.member.userId), b: await passwordHashOf(b.member.userId) };
+    const newPassword = `pw-${randomUUID()}`;
+    const setRequest = POST("/api/auth/password-set", { newPassword });
+
+    const answer = await send({ headers: { Authorization: `Bearer ${token}` } }, setRequest);
+    expect(answer.status, answer.text).toBe(200);
+    expect(answer.text).toBe(JSON.stringify({ ok: true }));
+    expectNoneOf(answer.text, a.ids, "set first password");
+    expect((await passwordHashOf(user.id)) === null).toBe(false);
+    // B has a password: refused, and nothing of A's or B's changes.
+    expect((await send(b.member, setRequest)).status).toBe(409);
+
+    await expectAAccountActive();
+    expect({ a: await passwordHashOf(a.member.userId), b: await passwordHashOf(b.member.userId) }).toEqual(
+      hashesBefore,
+    );
+  },
+  "request email change": async () => {
+    // A member of a third tenant calls it: B's account is a fixture the cases after this one use.
+    const caller = await signUp(await createTestTenant(adminPool), "member");
+    const request = (newEmail: string, currentPassword: string): Request =>
+      POST("/api/account/email-change/request", { newEmail, currentPassword });
+
+    // A's real password is a wrong current password for the caller.
+    const refused = await expectForeignLikeRandom(caller, [a.member.password], ([password]) =>
+      request(`${randomUUID()}@example.test`, password!),
+    );
+    expect(refused.status).toBe(403);
+    // A's address answers exactly like an unused one; the token it stores is the caller's own.
+    const unused = `${randomUUID()}@example.test`;
+    const named = await send(caller, request(a.member.email, caller.password));
+    const other = await send(caller, request(unused, caller.password));
+    expect(masked(named, [a.member.email])).toEqual(masked(other, [unused]));
+    expect(named.status, named.text).toBe(200);
+    expectNoneOf(named.text, a.ids, "request email change");
+
+    expect(await emailChangeStateOf(caller.userId)).toEqual({
+      email: caller.email,
+      tokens: [
+        { newEmail: a.member.email, open: false },
+        { newEmail: unused, open: true },
+      ],
+    });
+    expect(await emailChangeStateOf(a.member.userId)).toEqual({ email: a.member.email, tokens: [] });
+    await expectAAccountActive();
   },
   "register push subscription": async () => {
     const register = (deviceToken: string): Request =>
@@ -3233,6 +3459,138 @@ const ROUTE_CASES: Record<string, RouteCase> = {
     const afterOwn = await mailOauthStates(a, stateOfA);
     expect(afterOwn).toHaveLength(1);
     expect(afterOwn[0]?.used_at).not.toBeNull();
+  },
+  // The state is global and written for the starting session's own user and session only.
+  "start external sign-in": async () => {
+    const statesOfA = await externalSignInStatesOf(a.member.userId);
+    const statesOfB = await externalSignInStatesOf(b.member.userId);
+    await leavesAUnchanged(async () => {
+      const started = await startExternalLink(b.webSession);
+      expect(started.status).toBe(200);
+    });
+    expect(await externalSignInStatesOf(a.member.userId)).toEqual(statesOfA);
+    expect(await externalSignInStatesOf(b.member.userId)).toEqual([
+      ...statesOfB,
+      { session_id: b.webSession.sessionId, used: false },
+    ]);
+  },
+  // Presenting A's state with another browser's binding answers exactly like a random state, and A's state stays
+  // usable: the state and its binding are consumed together or not at all.
+  "external sign-in callback": async () => {
+    const statesOfA = await externalSignInStatesOf(a.member.userId);
+    const identityCount = async () => {
+      const { rows } = await adminPool.query<{ n: number }>("SELECT count(*)::int AS n FROM user_external_identities");
+      return rows[0]?.n ?? -1;
+    };
+    const identitiesBefore = await identityCount();
+    const stateOfA = startedState(await startExternalLink(a.webSession));
+    const bindingOfB = bindingOf(await startExternalLink(b.webSession));
+    await leavesAUnchanged(async () => {
+      const answer = await expectForeignLikeRandom(null, [stateOfA], ([state]) => ({
+        ...GET(`/api/auth/external/callback?code=isolation-code&state=${state}`),
+        headers: { Cookie: `${EXTERNAL_SIGN_IN_COOKIE_NAME}=${bindingOfB}` },
+      }));
+      expect(answer.status).toBe(303);
+      expect(answer.headers.location).toBe(
+        "https://app.example.test/?page=external-sign-in&result=external_sign_in_failed",
+      );
+    });
+    expect(await externalSignInStatesOf(a.member.userId)).toEqual([
+      ...statesOfA,
+      { session_id: a.webSession.sessionId, used: false },
+    ]);
+    expect(await identityCount()).toBe(identitiesBefore);
+  },
+  // An anonymous form post naming A's Google state answers exactly like one naming a random state: the same redirect
+  // to the shared callback, no name stored on A's state, which stays unused (only the shared callback with A's
+  // binding cookie can use it).
+  "Apple sign-in form post": async () => {
+    const statesOfA = await externalSignInStatesOf(a.member.userId);
+    const stateOfA = startedState(await startExternalLink(a.webSession));
+    const formPost = (state: string): Request => ({
+      method: "POST",
+      path: "/api/auth/external/callback/apple",
+      headers: { "Content-Type": "application/x-www-form-urlencoded", Origin: "https://appleid.apple.com" },
+      body: new URLSearchParams({ state, code: "isolation-code", user: '{"name":{"firstName":"Mallory"}}' }).toString(),
+    });
+    await leavesAUnchanged(async () => {
+      for (const state of [stateOfA, randomBytes(32).toString("base64url")]) {
+        const answer = await send(null, formPost(state));
+        expect(answer.status).toBe(303);
+        expect(answer.headers.location).toBe(
+          `https://app.example.test/api/auth/external/callback?state=${encodeURIComponent(state)}&code=isolation-code`,
+        );
+      }
+    });
+    expect(await externalSignInStatesOf(a.member.userId)).toEqual([
+      ...statesOfA,
+      { session_id: a.webSession.sessionId, used: false },
+    ]);
+    const { rows } = await adminPool.query<{ n: number }>(
+      "SELECT count(*)::int AS n FROM external_sign_in_states WHERE provider_name IS NOT NULL",
+    );
+    expect(rows).toEqual([{ n: 0 }]);
+  },
+  // A's native Apple state presented with another app's verifier answers exactly like a random state, reaches no
+  // identity token check, and stays unused for A's app.
+  "Apple native sign-in": async () => {
+    const challengeOfA = createHash("sha256").update(randomBytes(32).toString("base64url")).digest("base64url");
+    const started = await send(
+      null,
+      POST("/api/auth/external/start", {
+        provider: "apple",
+        purpose: "signIn",
+        platform: "ios",
+        flow: "native",
+        handoffChallenge: challengeOfA,
+      }),
+    );
+    expect(started.status).toBe(200);
+    const stateOfA = readString(started.text, "state");
+    const verifierOfB = randomBytes(32).toString("base64url");
+    await leavesAUnchanged(async () => {
+      const answer = await expectForeignLikeRandom(null, [stateOfA], ([state]) =>
+        POST("/api/auth/external/apple/native", {
+          state,
+          handoffVerifier: verifierOfB,
+          identityToken: "header.payload.signature",
+          authorizationCode: "isolation-code",
+          platform: "ios",
+        }),
+      );
+      expect({ status: answer.status, body: answer.text }).toEqual({
+        status: 400,
+        body: JSON.stringify({ error: { code: "external_sign_in_failed" } }),
+      });
+    });
+    const { rows } = await adminPool.query<{ used: boolean }>(
+      "SELECT used_at IS NOT NULL AS used FROM external_sign_in_states WHERE handoff_challenge = $1",
+      [challengeOfA],
+    );
+    expect(rows).toEqual([{ used: false }]);
+  },
+  // A's handoff code presented with another app's verifier answers exactly like a random code, issues no session,
+  // and stays redeemable by A's app only.
+  "external sign-in handoff": async () => {
+    const verifierOfA = randomBytes(32).toString("base64url");
+    const handoffOfA = await externalHandoffFor(a, verifierOfA);
+    const verifierOfB = randomBytes(32).toString("base64url");
+    const sessionsOfA = async () => {
+      const { rows } = await adminPool.query<{ n: number }>(
+        "SELECT count(*)::int AS n FROM sessions WHERE user_id = $1",
+        [a.member.userId],
+      );
+      return rows[0]?.n ?? -1;
+    };
+    const sessionsBefore = await sessionsOfA();
+    await leavesAUnchanged(async () => {
+      const answer = await expectForeignLikeRandom(null, [handoffOfA], ([handoff]) =>
+        POST("/api/auth/external/handoff", { handoff, handoffVerifier: verifierOfB, platform: "ios" }),
+      );
+      expect(answer.status).toBe(401);
+    });
+    expect(await sessionsOfA()).toBe(sessionsBefore);
+    expect(await externalSignInHandoffsOf(a.member.userId)).toEqual([{ used: false }]);
   },
   // The public callback only reads the redirect target of an open state, and A's state names none,
   // so it is handed on like a random value and stays unused.
@@ -6939,6 +7297,7 @@ describe("two-tenant isolation over every REST route and MCP operation (issue #1
       ),
     );
     expect(role.rows).toEqual([{ role_name: "alldots_data", rolsuper: false, rolbypassrls: false }]);
+    identityProvider = await startTestOidcProvider({ clientId: "isolation-client", clientSecret: "isolation-secret" });
     const dispatch = await createDispatcher(pool, {
       passwordResetMailer: noopMailer,
       appBaseUrl: "https://app.example.test",
@@ -6946,6 +7305,21 @@ describe("two-tenant isolation over every REST route and MCP operation (issue #1
       moduleRegistry,
       blobStorage: filesStorage,
       maxFileSizeBytes: 10 * 1024 * 1024,
+      externalIdentityProviders: createExternalIdentityProviderRegistry({
+        clients: {
+          google: { clientId: "isolation-client", clientSecret: "isolation-secret" },
+          // Only for the native Apple state; no case reaches Apple itself.
+          apple: {
+            teamId: "TEAM123456",
+            keyId: "KEY1234567",
+            servicesId: "isolation-services-id",
+            bundleId: "isolation-bundle-id",
+            privateKey: generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey,
+          },
+        },
+        issuers: { google: identityProvider.issuer, apple: identityProvider.issuer },
+        execute: identityProvider.execute,
+      }),
       customRouteDependencies: {
         ...MAIL_OAUTH_DEPENDENCIES,
         ...MAILBOX_PASSWORD_DEPENDENCIES,
@@ -6974,6 +7348,7 @@ describe("two-tenant isolation over every REST route and MCP operation (issue #1
 
   afterAll(async () => {
     await new Promise<void>((resolve) => server?.close(() => resolve()));
+    await identityProvider?.stop();
     await pool?.end();
     await adminPool?.end();
     if (originalScopeMode === undefined) delete process.env.ALLDOTS_TENANT_SCOPE;

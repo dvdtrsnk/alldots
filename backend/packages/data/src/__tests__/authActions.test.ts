@@ -392,7 +392,7 @@ describe("auth actions (issue #140)", () => {
   describe("sliding session expiry (issue #1512)", () => {
     const DAY_MS = 24 * 60 * 60 * 1000;
 
-    async function loginAs(platform: "web" | "ios" | "macos") {
+    async function loginAs(platform: "web" | "ios" | "macos" | "android") {
       const user = await makeUser(`${platform}-slide@example.com`);
       return login(pool, { email: user.email, password: "s3cret-password", platform, ip: "1.1.1.1" });
     }
@@ -416,6 +416,7 @@ describe("auth actions (issue #140)", () => {
     it.each([
       ["ios", 90],
       ["macos", 90],
+      ["android", 90],
       ["web", 30],
     ] as const)("pushes a %s session expiry to about %i days ahead", async (platform, days) => {
       const { token, session } = await loginAs(platform);

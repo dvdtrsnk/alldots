@@ -3,7 +3,9 @@ import { pipeline } from "node:stream";
 import type { Pool } from "pg";
 import {
   ChokePointError,
+  confirmEmailChange,
   deleteOwnAccount,
+  EmailChangeTokenInvalidError,
   enqueueTenantSearchReindex,
   getDownloadableTenantExport,
   getProfileAccountSummary,
@@ -12,19 +14,23 @@ import {
   isSupportedLocale,
   listTenantExports,
   NotFoundError,
+  RateLimitedError,
+  requestEmailChange,
   requestTenantExport,
   SUPPORTED_LOCALES,
   updateUserLocale,
   ValidationError,
   withTransaction,
   type BlobStorageWriter,
+  type EmailChangeMailer,
 } from "@alldots/data";
-import { runInTenant } from "@alldots/shared";
+import { runAsSystem, runInTenant } from "@alldots/shared";
 import { authenticateRequest } from "./authHandler.js";
 import { statusForError, toErrorResponseBody } from "./adapter/errorContract.js";
-import { NO_STORE, sendJson } from "./adapter/http.js";
-import { assertUuid, requireJsonObjectBody } from "./adapter/requestValidation.js";
+import { NO_STORE, PayloadTooLargeError, readJsonBody, sendJson } from "./adapter/http.js";
+import { assertUuid, requireJsonObjectBody, requireStringField } from "./adapter/requestValidation.js";
 import { clientIpFromRequest } from "./clientIp.js";
+import { createClientIpThrottle, type ClientIpThrottle } from "./clientIpThrottle.js";
 import type { RouteDefinition } from "./adapter/routeTable.js";
 import type { AppOptions } from "./app.js";
 import { logger } from "./logger.js";
@@ -64,12 +70,17 @@ export function createAccountRoutes(pool: Pool, options: AppOptions): RouteDefin
       handler: async (ctx) => {
         const body = requireJsonObjectBody(ctx.body);
         const password = body.password;
+        const account = { userId: ctx.identity.user.id, tenantId: ctx.identity.tenantId };
+        // Without a password the calling session's recent re-authentication confirms the deletion.
+        if (password === undefined) {
+          await deleteOwnAccount(pool, { ...account, sessionId: ctx.identity.session.id });
+          return { status: 202, body: { status: "deleting" } };
+        }
         if (typeof password !== "string" || password.length === 0) {
           throw new ValidationError("'password' must be a non-empty string", { field: "password" });
         }
         await deleteOwnAccount(pool, {
-          userId: ctx.identity.user.id,
-          tenantId: ctx.identity.tenantId,
+          ...account,
           password,
           ip: clientIpFromRequest(ctx.req, { trustProxy: options.trustProxy ?? false }),
         });
@@ -174,6 +185,108 @@ export function createAccountExportDownloadListener(pool: Pool, options: Account
   return function handleRequestSafely(req: IncomingMessage, res: ServerResponse): void {
     handleRequest(req, res).catch((err: unknown) => {
       logger.error({ errorName: errorName(err) }, "Unhandled error in the request listener");
+      if (res.headersSent) {
+        res.end();
+        return;
+      }
+      sendJson(res, 500, { error: { code: "internal_error" } });
+    });
+  };
+}
+
+export const EMAIL_CHANGE_REQUEST_PATH = "/api/account/email-change/request";
+export const EMAIL_CHANGE_CONFIRM_PATH = "/api/account/email-change/confirm";
+
+const EMAIL_CHANGE_MAX_BODY_BYTES = 64 * 1024;
+
+export interface EmailChangeRequestListenerOptions {
+  mailer: EmailChangeMailer;
+  appBaseUrl: string;
+  /** Read the client address from the last `X-Forwarded-For` hop. */
+  trustProxy: boolean;
+  /** Defaults to one fresh limiter per listener. */
+  clientIpThrottle?: ClientIpThrottle;
+}
+
+/**
+ * A bespoke listener because the confirmation is public: the mailed token is its credential.
+ *
+ * - `POST /api/account/email-change/request` authenticates first, then counts the request for the user under
+ *   `emailChangeRequest` (429 `rate_limited` over the limit) before the body is read. Body `{ newEmail }` with
+ *   `currentPassword`, or without it for a session recently re-authenticated. Answers `{ ok: true }` whether or not
+ *   another account uses the address.
+ * - `POST /api/account/email-change/confirm` counts the client address under `emailChangeConfirm` before the body is
+ *   read. Body `{ token }`; answers `{ ok: true }`. Only a refused token stays counted, as for a password reset.
+ *
+ * Errors answer `{ error: { code } }` as the other account routes do.
+ */
+export function createEmailChangeRequestListener(pool: Pool, options: EmailChangeRequestListenerOptions) {
+  const clientIpThrottle = options.clientIpThrottle ?? createClientIpThrottle();
+
+  async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const url = new URL(req.url ?? "/", "http://localhost");
+    try {
+      if (req.method === "POST" && url.pathname === EMAIL_CHANGE_REQUEST_PATH) {
+        const identity = await authenticateRequest(pool, req);
+        const acquisition = clientIpThrottle.tryAcquire("emailChangeRequest", identity.user.id);
+        if (!acquisition.granted) throw new RateLimitedError(acquisition.retryAfterSeconds);
+        const body = requireJsonObjectBody(await readJsonBody(req, { maxBytes: EMAIL_CHANGE_MAX_BODY_BYTES }));
+        const newEmail = requireStringField(body, "newEmail");
+        const request = { userId: identity.user.id, newEmail, appBaseUrl: options.appBaseUrl };
+        if (body.currentPassword === undefined) {
+          await requestEmailChange(pool, options.mailer, { ...request, sessionId: identity.session.id });
+        } else {
+          await requestEmailChange(pool, options.mailer, {
+            ...request,
+            currentPassword: requireStringField(body, "currentPassword"),
+            ip: clientIpFromRequest(req, { trustProxy: options.trustProxy }),
+          });
+        }
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
+      if (req.method === "POST" && url.pathname === EMAIL_CHANGE_CONFIRM_PATH) {
+        const ip = clientIpFromRequest(req, { trustProxy: options.trustProxy });
+        const acquisition = clientIpThrottle.tryAcquire("emailChangeConfirm", ip);
+        if (!acquisition.granted) throw new RateLimitedError(acquisition.retryAfterSeconds);
+        const { reservation } = acquisition;
+        try {
+          const body = requireJsonObjectBody(await readJsonBody(req, { maxBytes: EMAIL_CHANGE_MAX_BODY_BYTES }));
+          await confirmEmailChange(pool, options.mailer, { token: requireStringField(body, "token") });
+        } catch (err) {
+          if (!(err instanceof EmailChangeTokenInvalidError)) reservation.release();
+          throw err;
+        }
+        reservation.release();
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
+      sendJson(res, 404, { error: { code: "not_found" } });
+    } catch (err) {
+      if (err instanceof PayloadTooLargeError) {
+        sendJson(res, 413, { error: { code: "payload_too_large" } });
+        return;
+      }
+      if (err instanceof ChokePointError) {
+        const headers = err instanceof RateLimitedError ? { "Retry-After": String(err.retryAfterSeconds) } : undefined;
+        sendJson(res, statusForError(err), toErrorResponseBody(err), headers);
+        return;
+      }
+      // The error's name only: its message can carry user content, such as an address or a token.
+      logger.error(
+        { errorName: errorName(err), method: req.method, path: url.pathname },
+        "Unexpected error handling request",
+      );
+      sendJson(res, 500, { error: { code: "internal_error" } });
+    }
+  }
+
+  return function handleRequestSafely(req: IncomingMessage, res: ServerResponse): void {
+    // Both routes read and write global identity tables only (users, sessions, tokens), as system work like `/api/auth`.
+    runAsSystem("account-email-change", () => handleRequest(req, res)).catch((err: unknown) => {
+      logger.error({ errorName: errorName(err) }, "Unhandled error in the email change request listener");
       if (res.headersSent) {
         res.end();
         return;

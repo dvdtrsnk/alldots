@@ -3,17 +3,25 @@ import { isIPv4, isIPv6 } from "node:net";
 /**
  * `mailboxCredentialVerification` (the password mailbox connect login check), `mailContentFetch` (a message body or an
  * attachment fetched from the mail provider on demand), `mailRemoteSearch` (a mail search that asks the providers),
- * `mailHistoryUpload` (a native client's claim or upload of IMAP history) and `mailSignalPreview` (a project's mail
- * signals matched against the whole mail index) are counted per user; the others are
- * public actions reachable without a session, counted per client address. `mailOauthCallback` is the provider's OAuth
+ * `mailHistoryUpload` (a native client's claim or upload of IMAP history), `mailSignalPreview` (a project's mail
+ * signals matched against the whole mail index) and `emailChangeRequest` (a request to change the account's email,
+ * which mails a link) are counted per user; the others are public actions reachable without a session, counted per
+ * client address. `mailOauthCallback` is the provider's OAuth
  * redirect target, `calendarWebhook` a Google or Microsoft Graph calendar change notification and `mailWebhook` a
- * Microsoft Graph mail change notification.
+ * Microsoft Graph mail change notification. `externalSignInStart` starts a Google or Microsoft sign-in,
+ * `externalSignInCallback` is that provider's redirect target and `externalSignInHandoff` an app's redemption of the
+ * code that callback handed it. `emailChangeConfirm` is the confirmation of an email change by its mailed link.
  */
 export type ThrottledAction =
   | "login"
   | "passwordResetRequest"
   | "passwordResetConsume"
   | "invitationAccept"
+  | "externalSignInStart"
+  | "externalSignInCallback"
+  | "externalSignInHandoff"
+  | "emailChangeRequest"
+  | "emailChangeConfirm"
   | "mailboxCredentialVerification"
   | "mailContentFetch"
   | "mailRemoteSearch"
@@ -34,6 +42,11 @@ export const CLIENT_IP_THROTTLE_LIMITS: Record<ThrottledAction, ClientIpThrottle
   passwordResetRequest: { maxEvents: 10, windowSeconds: 60 * 60 },
   passwordResetConsume: { maxEvents: 10, windowSeconds: 60 * 60 },
   invitationAccept: { maxEvents: 10, windowSeconds: 60 * 60 },
+  externalSignInStart: { maxEvents: 30, windowSeconds: 15 * 60 },
+  externalSignInCallback: { maxEvents: 30, windowSeconds: 15 * 60 },
+  externalSignInHandoff: { maxEvents: 30, windowSeconds: 15 * 60 },
+  emailChangeRequest: { maxEvents: 5, windowSeconds: 60 * 60 },
+  emailChangeConfirm: { maxEvents: 10, windowSeconds: 60 * 60 },
   mailboxCredentialVerification: { maxEvents: 10, windowSeconds: 15 * 60 },
   mailContentFetch: { maxEvents: 120, windowSeconds: 15 * 60 },
   mailRemoteSearch: { maxEvents: 30, windowSeconds: 15 * 60 },
@@ -106,6 +119,7 @@ export function throttleKeyForIp(ip: string): string {
 
 /** The actions keyed by the user id as is; every other action by client address via `throttleKeyForIp`. */
 const PER_USER_ACTIONS: ReadonlySet<ThrottledAction> = new Set([
+  "emailChangeRequest",
   "mailboxCredentialVerification",
   "mailContentFetch",
   "mailRemoteSearch",

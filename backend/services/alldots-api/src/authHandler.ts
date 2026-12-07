@@ -6,6 +6,8 @@ import {
   ChokePointError,
   ValidationError,
   UnauthorizedError,
+  NotFoundError,
+  normalizeDisplayName,
   PasswordResetTokenError,
   login,
   logout,
@@ -16,6 +18,22 @@ import {
   requestPasswordReset,
   resetPassword,
   changePassword,
+  getSignInMethods,
+  setPassword,
+  unlinkExternalIdentity,
+  startExternalSignIn,
+  completeExternalSignIn,
+  exchangeExternalSignInHandoff,
+  startAppleNativeSignIn,
+  completeAppleNativeSignIn,
+  appleNativeFullName,
+  recordExternalSignInProviderName,
+  createExternalIdentityProviderRegistry,
+  EXTERNAL_SIGN_IN_PROVIDERS,
+  EXTERNAL_SIGN_IN_PURPOSES,
+  EXTERNAL_SIGN_IN_PLATFORMS,
+  NATIVE_EXTERNAL_SIGN_IN_PLATFORMS,
+  APPLE_NATIVE_SIGN_IN_PLATFORMS,
   SESSION_MAX_LIFETIME_SECONDS,
   SESSION_PLATFORMS,
   SESSION_DELIVERY_CHANNEL_BY_PLATFORM,
@@ -26,12 +44,19 @@ import {
   type SessionDeliveryChannel,
   type AuthenticatedIdentity,
   type PasswordResetMailer,
+  type ExternalIdentityNoticeMailer,
+  noopPasswordResetMailer,
+  type ExternalIdentityProviderRegistry,
+  type ExternalSignInCompletion,
+  type ExternalSignInOutcome,
+  type ExternalSignInStartOwner,
+  type ExternalSignInStateClient,
 } from "@alldots/data";
 import { runAsSystem, runInTenant } from "@alldots/shared";
 import type { Pool } from "pg";
 import { toPublicErrorBody } from "./adapter/errorContract.js";
 import { assertUuid, requireJsonObjectBody, requireStringField } from "./adapter/requestValidation.js";
-import { PayloadTooLargeError, readJsonBody, sendJson } from "./adapter/http.js";
+import { NO_STORE, PayloadTooLargeError, readJsonBody, readRawBody, sendJson } from "./adapter/http.js";
 import { clientIpFromRequest } from "./clientIp.js";
 import {
   createClientIpThrottle,
@@ -40,6 +65,7 @@ import {
   type ThrottleReservation,
 } from "./clientIpThrottle.js";
 import { logger } from "./logger.js";
+import { APPLE_SIGN_IN_FORM_POST_PATH } from "./originCheck.js";
 
 export const SESSION_COOKIE_NAME = "alldots_session";
 
@@ -82,6 +108,164 @@ function sessionCookieHeader(token: string, maxAgeSeconds: number): string {
 
 const CLEAR_SESSION_COOKIE = `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`;
 
+/** Binds a Google or Microsoft sign-in to the browser that started it; only the external sign-in routes see it. */
+export const EXTERNAL_SIGN_IN_COOKIE_NAME = "alldots_external_sign_in";
+const EXTERNAL_SIGN_IN_COOKIE_ATTRIBUTES = "Path=/api/auth/external; HttpOnly; Secure; SameSite=Lax";
+/** The lifetime of the stored state. */
+const EXTERNAL_SIGN_IN_COOKIE_MAX_AGE_SECONDS = 600;
+const CLEAR_EXTERNAL_SIGN_IN_COOKIE = `${EXTERNAL_SIGN_IN_COOKIE_NAME}=; ${EXTERNAL_SIGN_IN_COOKIE_ATTRIBUTES}; Max-Age=0`;
+
+const EXTERNAL_SIGN_IN_START_PATH = "/api/auth/external/start";
+const EXTERNAL_SIGN_IN_CALLBACK_PATH = "/api/auth/external/callback";
+const EXTERNAL_SIGN_IN_HANDOFF_PATH = "/api/auth/external/handoff";
+/** Where an app completes its own Sign in with Apple sheet. */
+const APPLE_NATIVE_SIGN_IN_PATH = "/api/auth/external/apple/native";
+/** Far above an Apple identity token (about 1 KiB) and authorization code. */
+const MAX_APPLE_IDENTITY_TOKEN_LENGTH = 8 * 1024;
+const MAX_APPLE_AUTHORIZATION_CODE_LENGTH = 1024;
+const EXTERNAL_SIGN_IN_FLOWS = ["native"] as const;
+/** Where the callback sends an iOS or macOS app's system browser sheet back to. */
+const APP_SIGN_IN_URL = "alldots://sign-in";
+/** Apple's form post: a state, a code or an error, and on a first authorization the `user` JSON. */
+const APPLE_FORM_POST_MAX_BYTES = 16 * 1024;
+/** A PKCE S256 challenge: 32 bytes of SHA-256, base64url without padding. */
+const HANDOFF_CHALLENGE_PATTERN = /^[A-Za-z0-9_-]{43}$/;
+/** Longer than any code or verifier this API issues or accepts (RFC 7636 caps a verifier at 128 characters). */
+const MAX_HANDOFF_FIELD_LENGTH = 128;
+
+interface AppleFormPost {
+  state: string;
+  answer: { code: string } | { error: string };
+  /** `firstName` and `lastName` of the `user` field, joined, when they make a usable display name. */
+  name: string | null;
+}
+
+function singleFormField(form: URLSearchParams, name: string): string | null {
+  const values = form.getAll(name);
+  if (values.length > 1) throw new ValidationError(`'${name}' must be sent once`, { field: name });
+  const value = values[0];
+  if (value === undefined) return null;
+  if (value.length === 0) throw new ValidationError(`'${name}' must not be empty`, { field: name });
+  return value;
+}
+
+function optionalNamePart(name: Record<string, unknown>, part: "firstName" | "lastName"): string | null {
+  const value = name[part];
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "string") throw new ValidationError(`'user.name.${part}' must be a string`, { field: "user" });
+  return value.trim() || null;
+}
+
+/**
+ * The name Apple sends only on a person's first authorization. A name that is no usable display name (too long, a NUL)
+ * is dropped rather than failing the sign-in; a `user` that is not the documented shape is a malformed form.
+ */
+function appleUserName(raw: string | null): string | null {
+  if (raw === null) return null;
+  let user: unknown;
+  try {
+    user = JSON.parse(raw);
+  } catch {
+    throw new ValidationError("'user' is not valid JSON", { field: "user" });
+  }
+  if (typeof user !== "object" || user === null || Array.isArray(user)) {
+    throw new ValidationError("'user' must be a JSON object", { field: "user" });
+  }
+  const name: unknown = "name" in user ? user.name : undefined;
+  if (name === undefined || name === null) return null;
+  if (typeof name !== "object" || Array.isArray(name)) {
+    throw new ValidationError("'user.name' must be an object", { field: "user" });
+  }
+  const record: Record<string, unknown> = { ...name };
+  const joined = [optionalNamePart(record, "firstName"), optionalNamePart(record, "lastName")]
+    .filter((part): part is string => part !== null)
+    .join(" ");
+  try {
+    return normalizeDisplayName(joined === "" ? undefined : joined);
+  } catch (err) {
+    if (err instanceof ValidationError) return null;
+    throw err;
+  }
+}
+
+function parseAppleFormPost(contentType: string | undefined, body: Buffer): AppleFormPost {
+  if (contentType?.split(";")[0]?.trim().toLowerCase() !== "application/x-www-form-urlencoded") {
+    throw new ValidationError("The form post must be application/x-www-form-urlencoded");
+  }
+  const form = new URLSearchParams(body.toString("utf8"));
+  const state = singleFormField(form, "state");
+  if (state === null) throw new ValidationError("'state' is required", { field: "state" });
+  const code = singleFormField(form, "code");
+  const error = singleFormField(form, "error");
+  let answer: AppleFormPost["answer"];
+  if (code !== null && error === null) answer = { code };
+  else if (error !== null && code === null) answer = { error };
+  else throw new ValidationError("Exactly one of 'code' and 'error' is required", { field: "code" });
+  return { state, answer, name: appleUserName(singleFormField(form, "user")) };
+}
+
+function externalSignInCookieHeader(binding: string): string {
+  return `${EXTERNAL_SIGN_IN_COOKIE_NAME}=${encodeURIComponent(binding)}; ${EXTERNAL_SIGN_IN_COOKIE_ATTRIBUTES}; Max-Age=${EXTERNAL_SIGN_IN_COOKIE_MAX_AGE_SECONDS}`;
+}
+
+function readExternalSignInCookie(req: IncomingMessage): string | null {
+  const cookieHeader = req.headers.cookie;
+  if (!cookieHeader) return null;
+  return parseCookieHeader(cookieHeader)[EXTERNAL_SIGN_IN_COOKIE_NAME] ?? null;
+}
+
+function requireHandoffChallenge(body: Record<string, unknown>): string {
+  const value = body.handoffChallenge;
+  if (typeof value !== "string" || !HANDOFF_CHALLENGE_PATTERN.test(value)) {
+    throw new ValidationError("'handoffChallenge' must be a base64url S256 challenge of 43 characters", {
+      field: "handoffChallenge",
+    });
+  }
+  return value;
+}
+
+function requireHandoffField(body: Record<string, unknown>, field: string): string {
+  const value = body[field];
+  if (typeof value !== "string" || value.length === 0 || value.length > MAX_HANDOFF_FIELD_LENGTH) {
+    throw new ValidationError(`'${field}' must be a string of 1-${MAX_HANDOFF_FIELD_LENGTH} characters`, { field });
+  }
+  return value;
+}
+
+function requireBoundedStringField(body: Record<string, unknown>, field: string, maxLength: number): string {
+  const value = body[field];
+  if (typeof value !== "string" || value.length === 0 || value.length > maxLength) {
+    throw new ValidationError(`'${field}' must be a string of 1-${maxLength} characters`, { field });
+  }
+  return value;
+}
+
+function optionalNamePartField(name: Record<string, unknown>, part: "givenName" | "familyName"): string | null {
+  const value = name[part];
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "string")
+    throw new ValidationError(`'fullName.${part}' must be a string`, { field: "fullName" });
+  return value;
+}
+
+/** The sheet's `fullName` (`{ givenName, familyName }`, both optional), joined; dropped when no usable display name. */
+function nativeFullName(value: unknown): string | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "object" || Array.isArray(value)) {
+    throw new ValidationError("'fullName' must be an object", { field: "fullName" });
+  }
+  const name: Record<string, unknown> = { ...value };
+  return appleNativeFullName(optionalNamePartField(name, "givenName"), optionalNamePartField(name, "familyName"));
+}
+
+function requireKnownField<T extends string>(body: Record<string, unknown>, field: string, allowed: readonly T[]): T {
+  const value = allowed.find((candidate) => candidate === body[field]);
+  if (value === undefined) {
+    throw new ValidationError(`'${field}' must be one of: ${allowed.join(", ")}`, { field });
+  }
+  return value;
+}
+
 /**
  * Throws `UnauthorizedError` for a missing, invalid, expired or revoked token, or one presented
  * over the wrong channel for its platform; callers let it propagate to a generic 401.
@@ -99,9 +283,10 @@ export async function authenticateRequest(pool: Pool, req: IncomingMessage): Pro
   return identity;
 }
 
-const NATIVE_DEVICE_KINDS: Record<"ios" | "macos", readonly SessionDeviceKind[]> = {
+const NATIVE_DEVICE_KINDS: Record<Exclude<SessionPlatform, "web">, readonly SessionDeviceKind[]> = {
   ios: ["iphone", "ipad"],
   macos: ["mac"],
+  android: ["androidPhone", "androidTablet"],
 };
 
 /** An absent field yields `null`. */
@@ -167,6 +352,7 @@ const MAX_BODY_BYTES = 64 * 1024;
 const REVOKE_SESSION_PATH = /^\/api\/auth\/sessions\/([^/]+)\/revoke$/;
 /** Keeps the calling session. */
 const REVOKE_OTHER_SESSIONS_PATH = "/api/auth/sessions/revoke-others";
+const UNLINK_EXTERNAL_IDENTITY_PATH = /^\/api\/auth\/external\/identities\/([^/]+)\/unlink$/;
 
 export interface AuthRequestListenerOptions {
   passwordResetMailer: PasswordResetMailer;
@@ -179,6 +365,13 @@ export interface AuthRequestListenerOptions {
   trustProxy?: boolean;
   /** Defaults to one fresh limiter per listener. */
   clientIpThrottle?: ClientIpThrottle;
+  /** Google and Microsoft sign-in; defaults to a registry with no provider available. */
+  externalIdentityProviders?: ExternalIdentityProviderRegistry;
+  /**
+   * Tells the account's address about a linked or unlinked identity; production passes the password reset's mailer.
+   * Defaults to `noopPasswordResetMailer`, whose every notice fails and is logged.
+   */
+  externalIdentityNoticeMailer?: ExternalIdentityNoticeMailer;
 }
 
 /**
@@ -192,6 +385,58 @@ export interface AuthRequestListenerOptions {
  */
 export function createAuthRequestListener(pool: Pool, options: AuthRequestListenerOptions) {
   const clientIpThrottle = options.clientIpThrottle ?? createClientIpThrottle();
+  const externalIdentityProviders =
+    options.externalIdentityProviders ?? createExternalIdentityProviderRegistry({ clients: {} });
+  const externalIdentityNoticeMailer = options.externalIdentityNoticeMailer ?? noopPasswordResetMailer;
+  const externalSignInRedirectUri = new URL(EXTERNAL_SIGN_IN_CALLBACK_PATH, options.appBaseUrl).toString();
+  const appleSignInRedirectUri = new URL(APPLE_SIGN_IN_FORM_POST_PATH, options.appBaseUrl).toString();
+
+  /**
+   * Every browser's callback ends here: the binding cookie is cleared and the browser goes back to the web app with
+   * the result.
+   * `no-referrer` keeps the code and state of this request's URL out of the app's `Referer`.
+   */
+  function redirectExternalSignInResult(res: ServerResponse, outcome: ExternalSignInOutcome): void {
+    const location = new URL("/", options.appBaseUrl);
+    location.searchParams.set("page", "external-sign-in");
+    location.searchParams.set("result", outcome.result);
+    const cookies = [CLEAR_EXTERNAL_SIGN_IN_COOKIE];
+    // The same cookie `POST /api/auth/login` sets for a web session.
+    if (outcome.result === "signedIn" || outcome.result === "invitationAccepted") {
+      cookies.push(sessionCookieHeader(outcome.token, SESSION_MAX_LIFETIME_SECONDS));
+    }
+    res.writeHead(303, {
+      Location: location.toString(),
+      "Set-Cookie": cookies,
+      "Referrer-Policy": "no-referrer",
+      "Cache-Control": NO_STORE,
+    });
+    res.end();
+  }
+
+  /**
+   * An app's callback sets and clears no cookie: the app gets `handoff=<code>` for a sign-in, `result=linked` for a
+   * link, `result=reauthenticated` for a re-authentication, or `error=<code>` with the web callback's codes.
+   */
+  function redirectExternalSignInToApp(res: ServerResponse, outcome: ExternalSignInOutcome): void {
+    const location = new URL(APP_SIGN_IN_URL);
+    switch (outcome.result) {
+      case "handoff":
+        location.searchParams.set("handoff", outcome.code);
+        break;
+      case "linked":
+      case "reauthenticated":
+        location.searchParams.set("result", outcome.result);
+        break;
+      case "signedIn":
+      case "invitationAccepted":
+        throw new Error("A web session token is never sent to an app");
+      default:
+        location.searchParams.set("error", outcome.result);
+    }
+    res.writeHead(302, { Location: location.toString(), "Referrer-Policy": "no-referrer", "Cache-Control": NO_STORE });
+    res.end();
+  }
 
   /**
    * Answers 429 and returns `null` when over the limit; callers return before reading the body.
@@ -280,6 +525,212 @@ export function createAuthRequestListener(pool: Pool, options: AuthRequestListen
         return;
       }
 
+      // A `signIn` and an `acceptInvitation` start without a session; a `link` and a `reauthenticate` need one, checked
+      // after the purpose and before the rest of the body is validated.
+      if (req.method === "POST" && url.pathname === EXTERNAL_SIGN_IN_START_PATH) {
+        const ip = clientIpFromRequest(req, { trustProxy: options.trustProxy ?? false });
+        if (!acquireOrRefuse(res, "externalSignInStart", ip)) return;
+        const body = requireJsonObjectBody(await readJsonBody(req, { maxBytes: MAX_BODY_BYTES }));
+        // An acceptance is also counted against the budget `POST /api/invitations/accept` uses.
+        let invitationReservation: ThrottleReservation | null = null;
+        if (body.purpose === "acceptInvitation") {
+          invitationReservation = acquireOrRefuse(res, "invitationAccept", ip);
+          if (!invitationReservation) return;
+        }
+        let started: { body: unknown; headers?: Record<string, string> };
+        try {
+          let owner: ExternalSignInStartOwner;
+          let sessionPlatform: SessionPlatform | null = null;
+          const purpose = requireKnownField(body, "purpose", EXTERNAL_SIGN_IN_PURPOSES);
+          if (purpose === "signIn") {
+            owner = { purpose: "signIn" };
+          } else if (purpose === "acceptInvitation") {
+            owner = {
+              purpose: "acceptInvitation",
+              displayName: normalizeDisplayName(body.displayName),
+              invitationToken: requireStringField(body, "invitationToken"),
+            };
+          } else {
+            const identity = await authenticateRequest(pool, req);
+            owner = {
+              purpose,
+              userId: identity.user.id,
+              sessionId: identity.session.id,
+            };
+            sessionPlatform = identity.session.platform;
+          }
+          const platform = requireKnownField(body, "platform", EXTERNAL_SIGN_IN_PLATFORMS);
+          // A browser's link or re-authentication is bound by a cookie only a browser session carries; an app's uses
+          // its own Bearer session.
+          if (sessionPlatform !== null && sessionPlatform !== platform) throw new UnauthorizedError();
+          let client: ExternalSignInStateClient;
+          if (platform === "web") {
+            if (body.handoffChallenge !== undefined) {
+              throw new ValidationError("'handoffChallenge' is only sent by an app", { field: "handoffChallenge" });
+            }
+            client = { platform };
+          } else {
+            client = { platform, handoffChallenge: requireHandoffChallenge(body) };
+          }
+          const provider = requireKnownField(body, "provider", EXTERNAL_SIGN_IN_PROVIDERS);
+          if (body.flow === undefined) {
+            const redirect = await startExternalSignIn(pool, externalIdentityProviders, {
+              ...owner,
+              ...client,
+              provider,
+              redirectUri: externalSignInRedirectUri,
+              formPostRedirectUri: appleSignInRedirectUri,
+            });
+            started = {
+              body: { authorizeUrl: redirect.authorizeUrl },
+              headers:
+                redirect.browserBinding === null
+                  ? undefined
+                  : { "Set-Cookie": externalSignInCookieHeader(redirect.browserBinding) },
+            };
+          } else {
+            // An app's own Sign in with Apple sheet: the app gets the state and the nonce to give the sheet.
+            requireKnownField(body, "flow", EXTERNAL_SIGN_IN_FLOWS);
+            if (provider !== "apple") {
+              throw new ValidationError("Only Sign in with Apple has a native flow", { field: "provider" });
+            }
+            // Only iOS and macOS have Apple's sheet; Android signs in with Apple through the redirect.
+            const sheetPlatform = APPLE_NATIVE_SIGN_IN_PLATFORMS.find((candidate) => candidate === client.platform);
+            if (sheetPlatform === undefined || client.platform === "web") {
+              throw new ValidationError("The native flow is for the iOS and macOS apps", { field: "platform" });
+            }
+            started = {
+              body: await startAppleNativeSignIn(pool, externalIdentityProviders, {
+                ...owner,
+                platform: sheetPlatform,
+                handoffChallenge: client.handoffChallenge,
+              }),
+            };
+          }
+        } catch (err) {
+          // As `POST /api/invitations/accept`: only an unusable invitation stays counted.
+          if (!(err instanceof NotFoundError)) invitationReservation?.release();
+          throw err;
+        }
+        invitationReservation?.release();
+        sendJson(res, 200, started.body, started.headers);
+        return;
+      }
+
+      // Public: Apple's cross-site form post (exempt from the same-origin check, see `isAppleSignInFormPost`). It carries
+      // no binding cookie, so it only keeps the name Apple sent on the open state and sends the browser on to the shared
+      // callback with a same-site `GET`, which does. Counted before the body is read.
+      if (req.method === "POST" && url.pathname === APPLE_SIGN_IN_FORM_POST_PATH) {
+        const ip = clientIpFromRequest(req, { trustProxy: options.trustProxy ?? false });
+        if (!acquireOrRefuse(res, "externalSignInCallback", ip)) return;
+        const posted = parseAppleFormPost(
+          req.headers["content-type"],
+          await readRawBody(req, { maxBytes: APPLE_FORM_POST_MAX_BYTES }),
+        );
+        const name = posted.name;
+        if (name !== null) {
+          // An unknown, used or expired state takes no name; the shared callback refuses it anyway.
+          await withTransaction(pool, (client) =>
+            recordExternalSignInProviderName(client, { state: posted.state, name }),
+          );
+        }
+        const location = new URL(externalSignInRedirectUri);
+        location.searchParams.set("state", posted.state);
+        if ("code" in posted.answer) location.searchParams.set("code", posted.answer.code);
+        else location.searchParams.set("error", posted.answer.error);
+        res.writeHead(303, {
+          Location: location.toString(),
+          "Referrer-Policy": "no-referrer",
+          "Cache-Control": NO_STORE,
+        });
+        res.end();
+        return;
+      }
+
+      // Public: the provider sends the browser here. Counted before any database read.
+      if (req.method === "GET" && url.pathname === EXTERNAL_SIGN_IN_CALLBACK_PATH) {
+        const ip = clientIpFromRequest(req, { trustProxy: options.trustProxy ?? false });
+        if (!acquireOrRefuse(res, "externalSignInCallback", ip)) return;
+        const callbackUrl = new URL(externalSignInRedirectUri);
+        callbackUrl.search = url.search;
+        let completion: ExternalSignInCompletion;
+        try {
+          const userAgentHeader = req.headers["user-agent"];
+          const userAgent = typeof userAgentHeader === "string" ? userAgentHeader : null;
+          completion = await completeExternalSignIn(pool, externalIdentityProviders, externalIdentityNoticeMailer, {
+            callbackUrl,
+            formPostRedirectUri: appleSignInRedirectUri,
+            browserBinding: readExternalSignInCookie(req),
+            userAgent,
+            // As `POST /api/auth/login` derives a browser's device.
+            device: parseLoginDevice({}, "web", userAgent),
+          });
+        } catch (err) {
+          // The browser still has to be sent back and its cookie cleared. Only the error's name is logged: this
+          // request's URL and the provider's answers carry the code and state.
+          // The platform is not known here, so the answer goes to the web app.
+          logger.error({ errorName: err instanceof Error ? err.name : typeof err }, "external_sign_in_callback_failed");
+          completion = { platform: "web", outcome: { result: "external_sign_in_failed" } };
+        }
+        if (completion.platform === "web") redirectExternalSignInResult(res, completion.outcome);
+        else redirectExternalSignInToApp(res, completion.outcome);
+        return;
+      }
+
+      // Public: an app completes its own Sign in with Apple sheet. The state is used only with the app's verifier, and the
+      // identity token only with the state's nonce. Counted before the body is read.
+      if (req.method === "POST" && url.pathname === APPLE_NATIVE_SIGN_IN_PATH) {
+        const ip = clientIpFromRequest(req, { trustProxy: options.trustProxy ?? false });
+        if (!acquireOrRefuse(res, "externalSignInCallback", ip)) return;
+        const body = requireJsonObjectBody(await readJsonBody(req, { maxBytes: MAX_BODY_BYTES }));
+        const platform = requireKnownField(body, "platform", APPLE_NATIVE_SIGN_IN_PLATFORMS);
+        const userAgentHeader = req.headers["user-agent"];
+        const userAgent = typeof userAgentHeader === "string" ? userAgentHeader : null;
+        const outcome = await completeAppleNativeSignIn(pool, externalIdentityProviders, externalIdentityNoticeMailer, {
+          state: requireHandoffField(body, "state"),
+          handoffVerifier: requireHandoffField(body, "handoffVerifier"),
+          identityToken: requireBoundedStringField(body, "identityToken", MAX_APPLE_IDENTITY_TOKEN_LENGTH),
+          authorizationCode: requireBoundedStringField(body, "authorizationCode", MAX_APPLE_AUTHORIZATION_CODE_LENGTH),
+          platform,
+          fullName: nativeFullName(body.fullName),
+          userAgent,
+          // The same device fields `POST /api/auth/login` accepts for this platform.
+          device: parseLoginDevice(body, platform, userAgent),
+        });
+        if (outcome.result === "signedIn") {
+          // As the native password login answers: the token for the Keychain, no cookie.
+          sendJson(res, 200, { token: outcome.token, user: { ...outcome.user, role: outcome.role } });
+        } else if (outcome.result === "linked" || outcome.result === "reauthenticated") {
+          sendJson(res, 200, { ok: true });
+        } else {
+          sendJson(res, 400, { error: { code: outcome.result } });
+        }
+        return;
+      }
+
+      // Public: an app redeems the code its callback handed it. Counted before the body is read.
+      if (req.method === "POST" && url.pathname === EXTERNAL_SIGN_IN_HANDOFF_PATH) {
+        const ip = clientIpFromRequest(req, { trustProxy: options.trustProxy ?? false });
+        if (!acquireOrRefuse(res, "externalSignInHandoff", ip)) return;
+        const body = requireJsonObjectBody(await readJsonBody(req, { maxBytes: MAX_BODY_BYTES }));
+        const platform = requireKnownField(body, "platform", NATIVE_EXTERNAL_SIGN_IN_PLATFORMS);
+        const handoff = requireHandoffField(body, "handoff");
+        const handoffVerifier = requireHandoffField(body, "handoffVerifier");
+        const userAgentHeader = req.headers["user-agent"];
+        const userAgent = typeof userAgentHeader === "string" ? userAgentHeader : null;
+        const result = await exchangeExternalSignInHandoff(pool, {
+          handoff,
+          handoffVerifier,
+          platform,
+          userAgent,
+          // The same device fields `POST /api/auth/login` accepts for this platform.
+          device: parseLoginDevice(body, platform, userAgent),
+        });
+        // As the native password login answers: the token for the Keychain, no cookie.
+        sendJson(res, 200, { token: result.token, user: { ...result.user, role: result.role } });
+        return;
+      }
+
       if (req.method === "POST" && url.pathname === "/api/auth/password-reset/request") {
         const ip = clientIpFromRequest(req, { trustProxy: options.trustProxy ?? false });
         const reservation = acquireOrRefuse(res, "passwordResetRequest", ip);
@@ -347,6 +798,36 @@ export function createAuthRequestListener(pool: Pool, options: AuthRequestListen
           // The same key `login` uses, so both count toward one (email, IP) streak.
           ip: clientIpFromRequest(req, { trustProxy: options.trustProxy ?? false }),
         });
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
+      if (req.method === "GET" && url.pathname === "/api/auth/methods") {
+        const identity = await authenticateRequest(pool, req);
+        sendJson(res, 200, await getSignInMethods(pool, identity.user.id));
+        return;
+      }
+
+      const unlinkMatch = url.pathname.match(UNLINK_EXTERNAL_IDENTITY_PATH);
+      if (req.method === "POST" && unlinkMatch) {
+        const identity = await authenticateRequest(pool, req);
+        // Group 1 of UNLINK_EXTERNAL_IDENTITY_PATH is not optional.
+        const identityId = assertUuid(unlinkMatch[1]!, "id");
+        await unlinkExternalIdentity(pool, externalIdentityNoticeMailer, {
+          userId: identity.user.id,
+          sessionId: identity.session.id,
+          identityId,
+        });
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
+      // A first password for an account without one, confirmed by the session's re-authentication.
+      if (req.method === "POST" && url.pathname === "/api/auth/password-set") {
+        const identity = await authenticateRequest(pool, req);
+        const body = requireJsonObjectBody(await readJsonBody(req, { maxBytes: MAX_BODY_BYTES }));
+        const newPassword = requireStringField(body, "newPassword");
+        await setPassword(pool, { userId: identity.user.id, sessionId: identity.session.id, newPassword });
         sendJson(res, 200, { ok: true });
         return;
       }

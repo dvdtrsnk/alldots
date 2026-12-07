@@ -7,7 +7,7 @@ import { PassThrough, type Readable } from "node:stream";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Pool } from "pg";
 import { z } from "zod";
-import { runInTenant } from "@alldots/shared";
+import { runAsSystem, runInTenant } from "@alldots/shared";
 import { CORE_TASK_NAMES, runOnce, type TaskList } from "@alldots/queue";
 import { readJobPayloadsByIdentifier } from "@alldots/queue/testSupport";
 import {
@@ -27,6 +27,7 @@ import {
   loadFullModuleRegistry,
   LocalFsBlobStorageWriter,
   login,
+  markSessionReauthenticated,
   provisionTenant,
   raiseProblem,
   recordTokenGatewayCall,
@@ -454,9 +455,49 @@ describe("account deletion route (issue #1049)", () => {
     expect(await res.json()).toMatchObject({ error: { code: "last_admin" } });
   });
 
-  it("answers 400 with field password for a missing, empty or non-string password and for a non-object body", async () => {
+  async function sessionIdOf(headers: { Authorization: string }): Promise<string> {
+    const res = await fetch(`${baseUrl}/api/auth/session`, { headers });
+    return z.object({ session: z.object({ id: z.string() }) }).parse(await res.json()).session.id;
+  }
+
+  /** The write the external sign-in callback makes for a re-authentication of this session. */
+  async function markReauthenticated(userId: string, sessionId: string): Promise<void> {
+    const marked = await runAsSystem("accountHandler.test", () =>
+      withTransaction(pool, (client) => markSessionReauthenticated(client, { userId, sessionId })),
+    );
+    expect(marked).toBe(true);
+  }
+
+  it("answers 202 deleting without a password for a session re-authenticated within five minutes", async () => {
+    const tenantB = await createTestTenant(adminPool);
+    const b = await signUp(tenantB, "member");
+    await markReauthenticated(b.id, await sessionIdOf(b.headers));
+
+    const res = await postDelete(b.headers, {});
+
+    expect(res.status).toBe(202);
+    expect(await res.json()).toEqual({ status: "deleting" });
+    expect(await tenantStatus(tenantB)).toBe("deleting");
+  });
+
+  it("answers 403 reauthentication_required without a password when only another session was re-authenticated", async () => {
+    const tenantB = await createTestTenant(adminPool);
+    const b = await signUp(tenantB, "member");
+    const other = await signUp(await createTestTenant(adminPool), "member");
+    const { token } = await login(adminPool, { email: b.email, password: PASSWORD, platform: "ios", ip: "127.0.0.1" });
+    await markReauthenticated(b.id, await sessionIdOf({ Authorization: `Bearer ${token}` }));
+    await markReauthenticated(other.id, await sessionIdOf(other.headers));
+
+    const res = await postDelete(b.headers, {});
+
+    expect(res.status).toBe(403);
+    expect(await res.json()).toMatchObject({ error: { code: "reauthentication_required" } });
+    expect(await tenantStatus(tenantB)).toBe("active");
+  });
+
+  it("answers 400 with field password for an empty or non-string password and for a non-object body", async () => {
     const b = await signUp(await createTestTenant(adminPool), "member");
-    for (const body of [{}, { password: "" }, { password: 42 }]) {
+    for (const body of [{ password: "" }, { password: 42 }, { password: null }]) {
       const res = await postDelete(b.headers, body);
       expect(res.status).toBe(400);
       expect(await res.json()).toMatchObject({ error: { code: "validation_failed", details: { field: "password" } } });

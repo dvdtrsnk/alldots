@@ -1283,6 +1283,34 @@ CREATE UNIQUE INDEX docs_tenant_item_id_uq ON public.docs USING btree (tenant_id
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.docs TO alldots_side;
 
 -- ----------------------------------------------------------------------------------------------------
+-- email_change_tokens
+-- ----------------------------------------------------------------------------------------------------
+
+-- A requested change of an account's email: `new_email` becomes the account's address once the link mailed to it is
+-- confirmed. Only the token's hash is stored; a token is open while unconsumed and unexpired.
+CREATE TABLE public.email_change_tokens (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    user_id uuid NOT NULL,
+    new_email text NOT NULL,
+    token_hash text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    consumed_at timestamp with time zone
+);
+
+COMMENT ON TABLE public.email_change_tokens IS 'alldots:tenancy=global';
+
+ALTER TABLE ONLY public.email_change_tokens
+    ADD CONSTRAINT email_change_tokens_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY public.email_change_tokens
+    ADD CONSTRAINT email_change_tokens_token_hash_key UNIQUE (token_hash);
+
+CREATE INDEX email_change_tokens_user_id_idx ON public.email_change_tokens USING btree (user_id);
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.email_change_tokens TO alldots_data;
+
+-- ----------------------------------------------------------------------------------------------------
 -- event_remote_state
 -- ----------------------------------------------------------------------------------------------------
 
@@ -1331,6 +1359,84 @@ ALTER TABLE ONLY public.external_credentials
     ADD CONSTRAINT external_credentials_pkey PRIMARY KEY (item_id);
 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.external_credentials TO alldots_side;
+
+-- ----------------------------------------------------------------------------------------------------
+-- external_sign_in_states
+-- ----------------------------------------------------------------------------------------------------
+
+CREATE TABLE public.external_sign_in_states (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    purpose text NOT NULL,
+    provider text NOT NULL,
+    platform text NOT NULL,
+    state_hash text NOT NULL,
+    nonce text NOT NULL,
+    code_verifier text NOT NULL,
+    browser_binding_hash text,
+    user_id uuid,
+    session_id uuid,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    expires_at timestamp with time zone DEFAULT (now() + '00:10:00'::interval) NOT NULL,
+    used_at timestamp with time zone,
+    handoff_challenge text,
+    invite_id uuid,
+    display_name text,
+    provider_name text,
+    CONSTRAINT external_sign_in_states_purpose_check CHECK ((purpose = ANY (ARRAY['link'::text, 'signIn'::text, 'acceptInvitation'::text, 'reauthenticate'::text]))),
+    CONSTRAINT external_sign_in_states_provider_check CHECK ((provider = ANY (ARRAY['google'::text, 'microsoft'::text, 'apple'::text]))),
+    CONSTRAINT external_sign_in_states_platform_check CHECK ((platform = ANY (ARRAY['web'::text, 'ios'::text, 'macos'::text, 'android'::text]))),
+    CONSTRAINT external_sign_in_states_binding_check CHECK ((((platform = 'web'::text) AND (browser_binding_hash IS NOT NULL) AND (handoff_challenge IS NULL)) OR ((platform <> 'web'::text) AND (browser_binding_hash IS NULL) AND (handoff_challenge IS NOT NULL))))
+);
+
+COMMENT ON TABLE public.external_sign_in_states IS 'alldots:tenancy=global';
+
+ALTER TABLE ONLY public.external_sign_in_states
+    ADD CONSTRAINT external_sign_in_states_pkey PRIMARY KEY (id);
+
+CREATE UNIQUE INDEX external_sign_in_states_state_hash_key ON public.external_sign_in_states USING btree (state_hash);
+
+CREATE INDEX external_sign_in_states_expires_idx ON public.external_sign_in_states USING btree (expires_at);
+
+CREATE INDEX external_sign_in_states_user_id_idx ON public.external_sign_in_states USING btree (user_id) WHERE (user_id IS NOT NULL);
+
+CREATE INDEX external_sign_in_states_session_id_idx ON public.external_sign_in_states USING btree (session_id) WHERE (session_id IS NOT NULL);
+
+CREATE INDEX external_sign_in_states_invite_id_idx ON public.external_sign_in_states USING btree (invite_id) WHERE (invite_id IS NOT NULL);
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.external_sign_in_states TO alldots_data;
+
+-- ----------------------------------------------------------------------------------------------------
+-- external_sign_in_handoffs
+-- ----------------------------------------------------------------------------------------------------
+
+CREATE TABLE public.external_sign_in_handoffs (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    code_hash text NOT NULL,
+    handoff_challenge text NOT NULL,
+    platform text NOT NULL,
+    user_id uuid NOT NULL,
+    identity_id uuid NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    expires_at timestamp with time zone DEFAULT (now() + '00:02:00'::interval) NOT NULL,
+    used_at timestamp with time zone,
+    CONSTRAINT external_sign_in_handoffs_platform_check CHECK ((platform = ANY (ARRAY['ios'::text, 'macos'::text, 'android'::text])))
+);
+
+COMMENT ON TABLE public.external_sign_in_handoffs IS 'alldots:tenancy=global';
+
+ALTER TABLE ONLY public.external_sign_in_handoffs
+    ADD CONSTRAINT external_sign_in_handoffs_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY public.external_sign_in_handoffs
+    ADD CONSTRAINT external_sign_in_handoffs_code_hash_key UNIQUE (code_hash);
+
+CREATE INDEX external_sign_in_handoffs_expires_idx ON public.external_sign_in_handoffs USING btree (expires_at);
+
+CREATE INDEX external_sign_in_handoffs_user_id_idx ON public.external_sign_in_handoffs USING btree (user_id);
+
+CREATE INDEX external_sign_in_handoffs_identity_id_idx ON public.external_sign_in_handoffs USING btree (identity_id);
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.external_sign_in_handoffs TO alldots_data;
 
 -- ----------------------------------------------------------------------------------------------------
 -- heartbeat_occurrences
@@ -2987,8 +3093,9 @@ CREATE TABLE public.sessions (
     device_kind text,
     os_version text,
     app_version text,
-    CONSTRAINT sessions_device_kind_check CHECK ((device_kind = ANY (ARRAY['iphone'::text, 'ipad'::text, 'mac'::text, 'browser'::text]))),
-    CONSTRAINT sessions_platform_check CHECK ((platform = ANY (ARRAY['web'::text, 'ios'::text, 'macos'::text])))
+    reauthenticated_at timestamp with time zone,
+    CONSTRAINT sessions_device_kind_check CHECK ((device_kind = ANY (ARRAY['iphone'::text, 'ipad'::text, 'mac'::text, 'browser'::text, 'androidPhone'::text, 'androidTablet'::text]))),
+    CONSTRAINT sessions_platform_check CHECK ((platform = ANY (ARRAY['web'::text, 'ios'::text, 'macos'::text, 'android'::text])))
 );
 
 COMMENT ON TABLE public.sessions IS 'alldots:tenancy=global';
@@ -3196,6 +3303,37 @@ GRANT SELECT ON TABLE public.transcript_action_item_states TO alldots_side;
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.transcript_action_item_states TO alldots_data;
 
 -- ----------------------------------------------------------------------------------------------------
+-- user_external_identities
+-- ----------------------------------------------------------------------------------------------------
+
+CREATE TABLE public.user_external_identities (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    user_id uuid NOT NULL,
+    provider text NOT NULL,
+    issuer text NOT NULL,
+    subject text NOT NULL,
+    email_at_provider text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    last_used_at timestamp with time zone,
+    refresh_token_ciphertext bytea,
+    refresh_token_nonce bytea,
+    refresh_token_client_id text,
+    CONSTRAINT user_external_identities_provider_check CHECK ((provider = ANY (ARRAY['google'::text, 'microsoft'::text, 'apple'::text]))),
+    CONSTRAINT user_external_identities_refresh_token_check CHECK ((((refresh_token_ciphertext IS NULL) = (refresh_token_nonce IS NULL)) AND ((refresh_token_ciphertext IS NULL) = (refresh_token_client_id IS NULL)) AND ((refresh_token_ciphertext IS NULL) OR (provider = 'apple'::text))))
+);
+
+COMMENT ON TABLE public.user_external_identities IS 'alldots:tenancy=global';
+
+ALTER TABLE ONLY public.user_external_identities
+    ADD CONSTRAINT user_external_identities_pkey PRIMARY KEY (id);
+
+CREATE UNIQUE INDEX user_external_identities_issuer_subject_key ON public.user_external_identities USING btree (issuer, subject);
+
+CREATE UNIQUE INDEX user_external_identities_user_provider_key ON public.user_external_identities USING btree (user_id, provider);
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.user_external_identities TO alldots_data;
+
+-- ----------------------------------------------------------------------------------------------------
 -- users
 -- ----------------------------------------------------------------------------------------------------
 
@@ -3203,7 +3341,7 @@ CREATE TABLE public.users (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     email text NOT NULL,
-    password_hash text NOT NULL,
+    password_hash text,
     locale text DEFAULT 'cs'::text NOT NULL,
     tenant_id uuid NOT NULL,
     role text DEFAULT 'member'::text NOT NULL,
@@ -3510,6 +3648,24 @@ ALTER TABLE ONLY public.docs
 
 ALTER TABLE ONLY public.external_credentials
     ADD CONSTRAINT external_credentials_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
+
+ALTER TABLE ONLY public.email_change_tokens
+    ADD CONSTRAINT email_change_tokens_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id);
+
+ALTER TABLE ONLY public.external_sign_in_handoffs
+    ADD CONSTRAINT external_sign_in_handoffs_identity_id_fkey FOREIGN KEY (identity_id) REFERENCES public.user_external_identities(id);
+
+ALTER TABLE ONLY public.external_sign_in_handoffs
+    ADD CONSTRAINT external_sign_in_handoffs_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id);
+
+ALTER TABLE ONLY public.external_sign_in_states
+    ADD CONSTRAINT external_sign_in_states_invite_id_fkey FOREIGN KEY (invite_id) REFERENCES public.invites(id);
+
+ALTER TABLE ONLY public.external_sign_in_states
+    ADD CONSTRAINT external_sign_in_states_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id);
+
+ALTER TABLE ONLY public.external_sign_in_states
+    ADD CONSTRAINT external_sign_in_states_session_id_fkey FOREIGN KEY (session_id) REFERENCES public.sessions(id);
 
 ALTER TABLE ONLY public.heartbeat_occurrences
     ADD CONSTRAINT heartbeat_occurrences_heartbeat_id_fkey FOREIGN KEY (heartbeat_id) REFERENCES public.project_heartbeats(id) ON DELETE CASCADE;
@@ -3852,6 +4008,9 @@ ALTER TABLE ONLY public.tenant_observability_checks
 
 ALTER TABLE ONLY public.transcript_action_item_states
     ADD CONSTRAINT transcript_action_item_states_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
+
+ALTER TABLE ONLY public.user_external_identities
+    ADD CONSTRAINT user_external_identities_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id);
 
 ALTER TABLE ONLY public.users
     ADD CONSTRAINT users_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);

@@ -32,6 +32,7 @@ Related documents:
   - the PERMISSIVE policy `tenant_rows USING (true) WITH CHECK (true)`.
 
   The isolation policy is restrictive, so no later permissive policy can widen it.
+
 - `FORCE ROW LEVEL SECURITY` is not used. The migrating superuser owns the tables and bypasses RLS
   anyway. What protects the data is that no runtime role is a superuser, has `BYPASSRLS` or owns a
   table. Every service checks this at startup (`backend/packages/data/src/db/runtimeRoleAssertion.ts`).
@@ -120,12 +121,12 @@ The rules:
 
 `backend/packages/shared/src/tenantScope.ts` keeps the scope in an `AsyncLocalStorage`:
 
-| Current scope | `runInTenant(T)`             | `runAsSystem(r)`             |
-| ------------- | ---------------------------- | ---------------------------- |
-| none          | enters T                     | enters system `r`            |
-| system        | enters T                     | system, inner reason wins    |
-| tenant T      | runs `fn`                    | `TenantScopeConflictError`   |
-| tenant U      | `TenantScopeConflictError`   | `TenantScopeConflictError`   |
+| Current scope | `runInTenant(T)`           | `runAsSystem(r)`           |
+| ------------- | -------------------------- | -------------------------- |
+| none          | enters T                   | enters system `r`          |
+| system        | enters T                   | system, inner reason wins  |
+| tenant T      | runs `fn`                  | `TenantScopeConflictError` |
+| tenant U      | `TenantScopeConflictError` | `TenantScopeConflictError` |
 
 - `runInTenant` accepts only a canonical UUID. Postgres sees a system scope as no tenant.
 - `runDetachedAsSystem` starts a fresh system scope whatever the current one is. It is used only to
@@ -203,6 +204,7 @@ tenant by earliest, first or `LIMIT 1`.
   `ensureQueueSchema` (`backend/packages/queue/src/index.ts`) pre-registers the three identifiers, so
   the flush never inserts task rows. These rules keep search enqueues from deadlocking against each
   other.
+
 - Two-key advisory lock classes in use: 2331 (seed), 2332/2333 (search flush), 2334 (session device),
   2335 (queue schema grants).
   A new two-key lock takes an unused class.
@@ -213,6 +215,8 @@ tenant by earliest, first or `LIMIT 1`.
   (`backend/packages/credentials/src/index.ts`) under a per-tenant 32-byte data key. The associated
   data is `"${tenantId}:${itemId}"`, so a ciphertext copied to another row or tenant does not open.
   Only the `tenant` scheme exists.
+- The one exception is an Apple identity's refresh token, sealed under the same key on its
+  `user_external_identities` row (see [External identities](#external-identities)).
 - The tenant data key lives in `tenant_keys`, wrapped under `CREDENTIALS_MASTER_KEY` with the
   associated data `alldots:tenant-key:v1:<tenantId>`. `master_key_version` records which master key
   wrapped it. The key store is `backend/packages/data/src/credentials/tenantKeysStore.ts`.
@@ -229,11 +233,17 @@ tenant by earliest, first or `LIMIT 1`.
 - Browser sessions use the cookie `Path=/; HttpOnly; Secure; SameSite=Lax`. Native clients send the
   session token as `Authorization: Bearer` (preferred over the cookie, `authHandler.ts`). MCP clients
   on `/mcp` send a bearer token too.
+- A session's `platform` is `web`, `ios`, `macos` or `android`. Only `web` gets the cookie; the three
+  apps get the token in the body and authenticate only through `Authorization: Bearer`. The idle
+  lifetime is 30 days for `web` and 90 days for the apps. A `deviceKind` must belong to the platform:
+  `iphone`/`ipad` on `ios`, `mac` on `macos`, `androidPhone`/`androidTablet` on `android`; another
+  is 400 `validation_failed`.
 - `verifySessionToken` reads the session and tenant status without locking and writes only
   `last_seen_at`. A suspension stops the next request, not one that is already authenticated.
 - `login` reads the tenant binding without locking for every known user before `verifyPassword`, so
   a refusal for a non-active tenant costs the same as a wrong password.
-- On success, `login` creates the session in one transaction that:
+- On success, `login` creates the session through `issueSession` (`auth/sessionIssuance.ts`) in one
+  transaction that:
   1. re-reads the binding with `lockUserTenantBinding` (user row `FOR KEY SHARE`, then tenant row
      `FOR SHARE`);
   2. takes the installation lock `lockSessionDevice`, which is
@@ -242,6 +252,13 @@ tenant by earliest, first or `LIMIT 1`.
      (`sessionsStore.revokeSessionsForDevice`), together with their push subscriptions.
 
   A login without a `deviceId` revokes nothing. The mechanism relies on READ COMMITTED.
+
+- An account may have no password (`users.password_hash` is `NULL`): one created by accepting an
+  invitation with an external identity. `login` verifies such an account against the same dummy
+  hash an unknown email uses and answers like a wrong password; `changePassword`, and
+  `deleteOwnAccount` given a password, refuse it with `reauthentication_failed`. It deletes itself
+  after a [re-authentication](#re-authentication). A password-reset mail to its address, or
+  `POST /api/auth/password-set` after a re-authentication, sets its first password.
 - A failed `login_attempts` row is auto-committed on the `Pool` so that the operation's rollback
   cannot erase it (see [edges-io-and-errors.md](edges-io-and-errors.md#records-that-must-survive-a-failure)).
   The per-(email, address) lockout reads these rows.
@@ -271,18 +288,249 @@ tenant by earliest, first or `LIMIT 1`.
 
   It must not raise its isolation level.
 
+- `setPassword` (`auth/passwordSetActions.ts`, `POST /api/auth/password-set`) gives an account
+  without a password its first one, hashed before the transaction. It runs in one READ COMMITTED
+  transaction in `changePassword`'s order:
+  1. mark every unconsumed token (`consumeAllPasswordResetTokensForUser`);
+  2. lock the user row `FOR UPDATE`;
+  3. `lockUserTenantBinding` (an inactive tenant is 401);
+  4. refuse a hash that is already set with 409 `password_already_set`;
+  5. require the calling session to be recently re-authenticated (`isRecentlyReauthenticated`, which
+     takes the tenant row and then the session row), else 403 `reauthentication_required`;
+  6. mark the unlocked tokens again and refuse with `password_already_set` if a reset still holds one;
+  7. write the hash. Other sessions stay signed in.
+
+  Of two concurrent calls the second waits on the user row and then finds the password set.
+
+### Email change
+
+- An account's email changes only through a link mailed to the new address
+  (`auth/emailChangeActions.ts`, `accountHandler.ts`). The token's SHA-256 is stored in
+  `email_change_tokens` (global) with the normalized new address; a token is valid 30 minutes, once.
+- `POST /api/account/email-change/request` (session) takes `{ newEmail }` with `currentPassword`
+  (verified with `login`'s lockout rules; a failure is 403 `reauthentication_failed` and records an
+  attempt), or without it for a session recently re-authenticated (else 403
+  `reauthentication_required`). An invalid address or the account's own is 400 `validation_failed`.
+  One transaction locks the user row `FOR UPDATE`, then the tenant row (an inactive tenant is 401),
+  rejects a hash changed since the verification, marks the user's open tokens consumed (superseded),
+  stores the new token and mails the link after the commit. It answers `{ ok: true }` without
+  looking at whether another account uses the address.
+- `POST /api/account/email-change/confirm` is public: the token is the credential. One READ
+  COMMITTED transaction:
+  1. read the token's user (an unknown token is refused);
+  2. mark the user's password-reset tokens (`consumeAllPasswordResetTokensForUser`);
+  3. lock the user row `FOR UPDATE`, then `lockUserTenantBinding`;
+  4. consume the token in one guarded `UPDATE` (the user's, unused, unexpired);
+  5. mark the unlocked reset tokens again, and refuse with 409 `password_reset_in_progress` if a reset
+     still holds one;
+  6. set `users.email`; the unique index `users_email_key` decides an address another account took
+     (409 `email_taken`).
+
+  Every unusable token (unknown, used, superseded, expired, or of an inactive tenant) is 400
+  `email_change_token_invalid`. A refusal rolls everything back, the token included. After the commit
+  the previous address gets a notice. Sessions stay signed in.
+- Both paths lock the user row before any `email_change_tokens` row: the request supersedes token
+  rows while it holds the user row, so a confirmation that consumed its token first and then waited
+  for the user row would deadlock with it.
+
+### External identities
+
+- An account links at most one Google, one Microsoft and one Apple identity (`user_external_identities`,
+  global). An identity is the pair (`iss`, `sub`) of an ID token that `openid-client` validated
+  (signature through the provider's JWKS, `iss`, `aud`, `exp`, `nonce`); unique indexes on
+  (`issuer`, `subject`) and (`user_id`, `provider`) decide a conflicting link. An email address never
+  identifies, links or merges an identity: the provider's `email` claim is kept only for display.
+  Microsoft is discovered at its `common` endpoint, so `openid-client` expects each token's issuer to
+  be `https://login.microsoftonline.com/<tid>/v2.0` for the token's own `tid`; nothing else
+  re-implements that check.
+- An external sign-in never matches an account by email: only an identity somebody linked signs in,
+  into its own user. An external identity creates an account only by accepting an invitation
+  (`purpose: "acceptInvitation"`), and that account's email is the invitation's address, which the
+  invitation mail proved, never the provider's `email` claim. An unknown identity and an inactive tenant get the same
+  `external_sign_in_refused`. The session is created by `issueSession` (`auth/sessionIssuance.ts`),
+  the same locked issuance `login` uses (see [Sessions and login](#sessions-and-login)); the
+  identity's `last_used_at` is written in that transaction by an `UPDATE` matching its row, so an
+  identity unlinked before that write rolls the session back.
+- `POST /api/auth/external/start` needs, for a `link` or a `reauthenticate`, a session of the body's
+  `platform` (a web cookie session, or an app's Bearer session), whose user and session id the state
+  stores, and none for a `signIn` or an `acceptInvitation`. The purpose is validated first, so a
+  missing or unknown one answers 400 before a session is asked for. An `acceptInvitation` is also
+  counted under `invitationAccept` (one limiter shared with `POST /api/invitations/accept`), refuses
+  an unusable invitation with the same 404 and stores the invitation id and the normalized display
+  name in the state. The start writes one
+  `external_sign_in_states` row (global): the SHA-256 hash of `state`, the `nonce` and the PKCE
+  verifier, valid for 10 minutes, and the client's binding. The verifier is stored unsealed: the
+  master key only wraps tenant data keys, and the verifier is single use and useless without the code
+  the provider sends to the browser.
+  - A browser (`web`) is bound by a random value whose SHA-256 is stored and which goes to the browser
+    as the cookie `alldots_external_sign_in`
+    (`Path=/api/auth/external; HttpOnly; Secure; SameSite=Lax`).
+  - An app (`ios`, `macos`, `android`) runs the flow in a system browser sheet (on Android a Custom
+    Tab) and is bound by the S256
+    `handoffChallenge` of a verifier only it holds; no cookie is set. A check on the table requires a
+    binding hash and no challenge for `web`, and the reverse for an app.
+- `GET /api/auth/external/callback` consumes the state in one guarded `UPDATE` and commits it, so a
+  state is used at most once whatever follows. A `web` state is consumed only together with its
+  binding cookie; an app's state by `state` alone, because what the callback hands back is useless
+  without the app's verifier. It redeems the code outside any transaction, then runs the purpose's
+  write in its own transaction. A link re-reads the binding with `lockUserTenantBinding` and requires
+  the state's session to be unrevoked and unexpired (`FOR SHARE`); a re-authentication marks that
+  session (see [Re-authentication](#re-authentication)); a web sign-in also sets the session cookie.
+  An invitation acceptance runs `acceptInvitation`'s own steps (`tenancy/acceptInvitation.ts`,
+  shared rather than copied): the invitation locked usable `FOR UPDATE` (a refused one is
+  `external_sign_in_failed`), the tenant and the `member` account with no password and the state's
+  display name (else the token's `name` claim), the identity, the invitation marked accepted, all in
+  one transaction; an identity already linked anywhere is refused by its unique index
+  (`external_identity_in_use`) and nothing is kept. After the commit the tenant is provisioned and the
+  system project guidance seeded, then the session is issued as for a sign-in: the cookie and
+  `result=invitationAccepted` on the web, a handoff for an app.
+  - A `web` state's callback always clears the cookie and answers `303` to
+    `/?page=external-sign-in&result=<result>`.
+  - An app's callback sets no cookie and answers `302` to `alldots://sign-in` with `result=linked`,
+    `result=reauthenticated`, `handoff=<code>` for a sign-in, or `error=<code>` with the web codes.
+  - A state that cannot be used is answered on the platform that started it; an unknown state on the
+    web. Every answer carries `Referrer-Policy: no-referrer`. Log lines carry a failure reason or
+    error name, never a code, state, nonce, verifier, handoff, token or the binding.
+- An app's sign-in gets no session from the callback, because any app can claim the
+  `alldots://` scheme. The callback checks the identity and the tenant as for a browser and writes an
+  `external_sign_in_handoffs` row (global): the SHA-256 of a one-time 32-byte code, the state's
+  challenge, the platform, the user and the identity, valid for 2 minutes. The insert reads the
+  identity `FOR KEY SHARE` after the user and tenant locks, so an identity unlinked in between is
+  refused. `POST /api/auth/external/handoff` (public, throttled as `externalSignInHandoff` before the
+  body is read) redeems `{ handoff, handoffVerifier, platform }` in one transaction:
+  1. the code's user row and tenant row are locked (`lockUserTenantBinding`) before the handoff row,
+     the order an unlink uses (see [Sign-in methods](#sign-in-methods));
+  2. one guarded `UPDATE` matches the code hash, the platform and the S256 of the verifier on an
+     unused, unexpired row;
+  3. `issueSession` creates the session for that platform with the device fields `login` accepts;
+  4. the identity's `last_used_at` is written. The handoff's foreign key keeps the identity while the
+     code exists.
+
+  It answers `{ token, user }` like the native password login. Every refusal (unknown, used, expired,
+  wrong verifier or platform, inactive tenant) is the same 401 `unauthorized`.
+
+- Sign in with Apple (`provider: "apple"`) runs the same states and callback, with three differences:
+  - The client secret is not stored. For each token request the registry signs a JWT with the team's
+    `.p8` key (`ES256`, `kid` the key id, `iss` the team id, `sub` the services id, `aud`
+    `https://appleid.apple.com`, valid for five minutes; `auth/externalIdentityProviders.ts`), so
+    nothing has to be rotated by hand. Any of `APPLE_SIGN_IN_TEAM_ID`, `APPLE_SIGN_IN_KEY_ID`,
+    `APPLE_SIGN_IN_PRIVATE_KEY` and `APPLE_SIGN_IN_SERVICES_ID` unset leaves Apple unavailable.
+  - The authorization request asks for `openid name email` with `response_mode=form_post` to
+    `/api/auth/external/callback/apple` and no `prompt`. Apple cannot be asked to re-authenticate, so
+    a browser `reauthenticate` with Apple is refused at the start (400 `validation_failed` on
+    `provider`); the app's sheet below reports `auth_time` instead.
+  - Apple answers with a cross-site form `POST` from `https://appleid.apple.com`, which carries no
+    `SameSite=Lax` binding cookie. `POST /api/auth/external/callback/apple` (public, throttled as
+    `externalSignInCallback` before the body is read; at most 16 KiB of
+    `application/x-www-form-urlencoded`, else 413 or 400 `validation_failed`) trusts nothing it
+    receives: it stores the `firstName` and `lastName` of the optional `user` field, joined and
+    normalized as a display name, as `provider_name` on the open Apple state the posted `state` names
+    (an unknown, used, expired or other provider's state stores it nowhere), then answers `303` to
+    `/api/auth/external/callback` with the same `state` and `code` (or `error`). The browser's
+    same-site `GET` carries the binding cookie, and the shared callback finishes the flow. The grant
+    presents the form post URL as `redirect_uri`, as the authorization request named it.
+  - Apple sends the person's name only on the first authorization and never in the ID token. An
+    account created by an invitation takes the state's display name, else that `provider_name`, else
+    the token's `name` claim.
+  - The refresh token of Apple's code exchange (browser or app) is kept on the identity, to revoke at
+    account deletion (see [Account deletion and purge](#account-deletion-and-purge)):
+    `refresh_token_ciphertext` and `refresh_token_nonce`, sealed under the tenant data key with the
+    associated data `alldots:external-identity-refresh-token:v1:<tenantId>:<identityId>`, and
+    `refresh_token_client_id`, the client it was issued to (the services id, or the bundle id for the
+    app's sheet). A check keeps the three set together and only on an Apple identity. A link seals it
+    in its own transaction, which runs in the user's tenant scope; an invitation's account stores it
+    in a second transaction in the new tenant's scope once the tenant is provisioned, under the user
+    and tenant row locks, and stores nothing once the tenant is no longer active. Google and
+    Microsoft keep none.
+- On iOS and macOS the app uses its own Sign in with Apple sheet (`ASAuthorizationController`), which
+  answers the app directly with an identity token and an authorization code, no redirect:
+  - `POST /api/auth/external/start` with `provider: "apple"`, an `ios` or `macos` platform, the app's
+    `handoffChallenge` and `flow: "native"` stores the same state as an app's redirect flow (any
+    purpose, a `reauthenticate` included) and answers `{ state, nonce }`; the app gives the sheet the
+    nonce. `flow: "native"` with another provider or the `web` or `android` platform is 400
+    `validation_failed`: the Android app signs in with Apple through the redirect flow.
+    Without `APPLE_SIGN_IN_BUNDLE_ID` (the app's bundle id) it is 400 `external_provider_unavailable`.
+  - `POST /api/auth/external/apple/native` (public, throttled as `externalSignInCallback` before the
+    body is read) takes `{ state, identityToken, authorizationCode, handoffVerifier, platform }`, the
+    native device fields and an optional `fullName` (`{ givenName, familyName }`). One guarded
+    `UPDATE` consumes the open Apple state of that platform whose challenge is the S256 of the
+    verifier; a wrong verifier or platform leaves it unused. Outside any transaction the identity
+    token is verified with `jose` against the JWKS of Apple's discovery document
+    (`https://appleid.apple.com/auth/keys`): `ES256` or `RS256` only, `iss` Apple, `aud` the bundle
+    id, unexpired, `nonce` the state's, and for a `reauthenticate` an `auth_time` at most five minutes
+    old. The code is then redeemed with the bundle id as the client and a client secret signed as
+    above with `sub` the bundle id; the ID token Apple answers must name the same `sub`
+    (`auth/appleNativeSignIn.ts`).
+  - The state's purpose completes as in the shared callback. A `signIn` and an `acceptInvitation`
+    (named by the start's display name, else the sheet's `fullName`) answer `{ token, user }` of a new
+    session of the request's platform, like the native password login; a `link` and a
+    `reauthenticate` answer `{ ok: true }`. A refusal is 400 `{ error: { code } }` with the shared
+    callback's codes. Neither the token nor the code is ever logged.
+- `externalSignInStatesSweep` deletes states and handoffs expired for over an hour; the tenant purge
+  deletes a user's handoffs, identities and states with the user.
+
+### Sign-in methods
+
+- `GET /api/auth/methods` answers the calling user's `{ password, identities }`: whether the account
+  has a password, and its own identities (`id`, `provider`, `emailAtProvider`, `createdAt`,
+  `lastUsedAt`), oldest first.
+- `POST /api/auth/external/identities/:id/unlink` (`unlinkExternalIdentity`,
+  `auth/signInMethodsActions.ts`) runs in one transaction: the user row `FOR UPDATE`, the tenant
+  binding (`lockUserTenantBinding`), the calling session's [re-authentication](#re-authentication)
+  (else 403 `reauthentication_required`), the identity among the user's own (else 404 `not_found`,
+  the same for another account's identity), then the last-method rule, then the identity's
+  handoffs and the identity are deleted.
+- Last-method rule: an account without a password keeps its last identity (409
+  `last_sign_in_method`). It is decided under the user row lock, which a link, a first password and
+  every other unlink also take, so two concurrent unlinks of an account's two identities leave one.
+- An exchange of a handoff locks the user row before the handoff row, so it never holds a handoff
+  an unlink waits to delete while it waits for that unlink's user row.
+- Every link and unlink tells the account's address (`auth/externalIdentityNoticeMail.ts`): after the
+  write commits, the password reset's mailer sends `externalIdentityLinked` or
+  `externalIdentityUnlinked` in the user's locale, naming the provider and telling the reader to
+  change their password and review their sign-in methods if they did not do this. A refused or
+  rolled-back write sends nothing, and an identity created by accepting an invitation sends nothing.
+  The send is not awaited: a failure is logged with the user id and `describeMailFailure` and does
+  not change the answer.
+
+### Re-authentication
+
+- A signed-in person confirms a sensitive change without a password by signing in again with an
+  identity linked to their own account: `POST /api/auth/external/start` with
+  `purpose: "reauthenticate"`. The authorization request adds `prompt=login` and `max_age=300`, and
+  the callback requires the ID token's `auth_time` to be at most 300 seconds old.
+- The callback requires the token's (`iss`, `sub`) to be an identity of the state's user; any other
+  identity, an old or missing `auth_time`, an inactive tenant and a session revoked or expired since
+  the start answer `external_sign_in_failed` and mark nothing. In one transaction it re-reads the
+  binding with `lockUserTenantBinding`, sets `sessions.reauthenticated_at = now()` on the state's
+  active session only, and writes the identity's `last_used_at` by an `UPDATE` matching its row, so an
+  identity unlinked in between rolls the mark back. It answers `result=reauthenticated`.
+- The mark confirms a write for 300 seconds (`REAUTHENTICATION_WINDOW_SECONDS`). Only
+  `isRecentlyReauthenticated` (`auth/sessionsStore.ts`) decides it, in the transaction of the write
+  that requires it, reading the session row under a lock. `POST /api/account/delete` without
+  `password`, `POST /api/auth/password-set` and an unlink require it of the calling session (else 403
+  `reauthentication_required`); a deletion with a password runs the password check as before.
+- Lock order: the user row, the tenant row, then the session row. The mark takes them through
+  `lockUserTenantBinding` and its `UPDATE`; `isRecentlyReauthenticated` through
+  `lockUserTenantBinding` and `FOR SHARE`. Account deletion locks the user row `FOR UPDATE` before
+  either.
+
 ### Public auth throttles
 
 - The routes reachable without a session (login, password-reset request and consume, invitation
-  acceptance, the mail OAuth callback, the Google and Graph calendar webhooks, the Graph mail
-  webhook) are throttled per
+  acceptance, the email change confirmation (`emailChangeConfirm`), the external sign-in callback (`externalSignInCallback`) and handoff
+  (`externalSignInHandoff`), the mail OAuth callback, the
+  Google and Graph calendar webhooks, the Graph mail webhook) are throttled per
   client address in process memory (`createClientIpThrottle` in
   `backend/services/alldots-api/src/clientIpThrottle.ts`, limits in `CLIENT_IP_THROTTLE_LIMITS`). The
-  same throttle counts five signed-in actions per user id: mailbox credential verification, a mail
+  same throttle counts six signed-in actions per user id: an email change request, which mails a link
+  (`emailChangeRequest`), mailbox credential verification, a mail
   provider fetch on demand (`mailContentFetch`), a mail search that asks the providers
   (`mailRemoteSearch`), a native client's IMAP history claim or upload (`mailHistoryUpload`) and a
   project mail signals preview, which scans the tenant's whole mail index (`mailSignalPreview`).
-- The mail OAuth callback (`mailOauthCallback`), both calendar webhooks (`calendarWebhook`, one
+  Starting an external sign-in (`externalSignInStart`) is counted per client address like the public
+  routes.
+- The external sign-in callback, the mail OAuth callback (`mailOauthCallback`), both calendar webhooks (`calendarWebhook`, one
   budget shared by the two) and the Graph mail webhook (`mailWebhook`, its own budget) count every
   request before any database read; a refused one gets `429` with `Retry-After` (an empty body on
   the webhooks). A Graph calendar or mail batch looks each distinct `(subscriptionId, clientState)`
@@ -303,6 +551,13 @@ tenant by earliest, first or `LIMIT 1`.
   URL whose host (lowercase, with port) equals the `Host` header. Forwarding headers are never read.
 - `dispatch` (`alldots-api/src/app.ts`, check in `src/originCheck.ts`) answers any method other than
   `GET`/`HEAD`/`OPTIONS` that fails the check with `403 origin_not_allowed` before routing.
+- One exemption (`isAppleSignInFormPost`): a `POST` to exactly `/api/auth/external/callback/apple`
+  whose `Origin` is `https://appleid.apple.com` (or absent, which passes anyway). Sign in with Apple
+  delivers its answer as a form post from that origin, and the route cannot be reached any other way.
+  It is safe to exempt because the route authenticates nobody and reads no cookie: it only stores a
+  name on the open Apple state the posted value names and redirects to the shared callback, where the
+  state together with its binding cookie is the credential. Any other origin, method or path is still
+  checked, including other routes posted from Apple's origin.
 - The `WS /api/sync` upgrade refuses a foreign `Origin` with a raw `403` before authentication
   (`src/syncHandler.ts`).
 - The check trusts `Host`, so a proxy in front of the API must pass `Host` through.
@@ -311,8 +566,9 @@ tenant by earliest, first or `LIMIT 1`.
 
 - A link that carries a secret token puts it in the URL fragment: `/?page=password-reset#token=…`
   (`buildPasswordResetUrl`, `auth/passwordResetActions.ts`) and `/?page=invite#token=…`
-  (`tenancy/invites.ts`). The page that reads the fragment clears it with `history.replaceState` on
-  mount.
+  (`tenancy/invites.ts`) and `/?page=email-change#token=…` (`buildEmailChangeUrl`,
+  `auth/emailChangeActions.ts`). The page that reads the fragment clears it with
+  `history.replaceState` on mount.
 - Tokens are base64url (`auth/token.ts`), single use and expiring. Compare them in constant time.
 - The setup wizard's bootstrap `?token=` is the one query-string token.
 
@@ -380,13 +636,45 @@ tenant by earliest, first or `LIMIT 1`.
 ### Account deletion and purge
 
 - `beginTenantDeletion` moves the tenant to `deleting`, revokes its sessions and push subscriptions,
-  deletes its `tenant_keys` row and publishes deactivation.
+  deletes its `tenant_keys` row and publishes deactivation. A tenant whose users' identities hold an
+  Apple refresh token keeps its key until the purge has revoked them (below); the check runs after
+  the status change, which waits for a link holding the tenant row `FOR SHARE`.
+- Apple refresh tokens defer the shred. Apple requires an app that offers Sign in with Apple and
+  account deletion to revoke the person's Apple tokens when the account is deleted, and revoking
+  needs the refresh token, which is sealed under the tenant data key like every other tenant secret.
+  The revocation is a network call that can fail, so it runs in the purge, which retries, not in the
+  deletion request's transaction; the purge can open the tokens only while the key exists.
+  - `beginTenantDeletion` deletes `tenant_keys` only when no identity of the tenant's users holds an
+    Apple refresh token (`user_external_identities.refresh_token_ciphertext IS NOT NULL`); otherwise
+    the key stays and the tenant is `deleting` as usual, its sessions revoked and every route
+    refusing it.
+  - A token is stored only while the tenant is active, under the tenant row lock that the deletion's
+    status change waits for (`lockUserTenantBinding` takes `tenants` `FOR SHARE`;
+    `transitionTenantStatus` `UPDATE`s it). So a token committed before the deletion is seen by the
+    deletion's check, which runs after its status change, and none is stored once the tenant is
+    `deleting`.
+  - A tenant with an Apple identity therefore keeps its data key from the deletion request until the
+    purge has revoked its tokens: normally the next purge run, longer while Apple cannot be reached.
+    Its secrets stay readable by the processes that hold the master key during that time; nothing
+    serves the tenant any more. A tenant without Apple tokens is shredded at deletion start.
+  - Another secret that must be used during the purge follows the same rule: it defers the shred
+    while it is stored, and the purge clears it before deleting the key. Revoking inside the deletion
+    request (a network call in the transaction, no retry) and sealing the tokens under a key that
+    survives the shred (a second key hierarchy for one value) were rejected.
 - `tenantPurge` (`tenancy/tenantPurgeJob.ts`, cron every minute) erases `deleting` tenants. It runs in
   system scope and deliberately works outside the choke point, because nobody can observe the tenant
   any more.
   - It takes a per-tenant session try-lock
     (`pg_try_advisory_lock(hashtextextended('alldots_tenant_purge:' || id, 0))`) on a dedicated
     connection, then re-reads the tenant.
+  - Apple tokens are revoked before the data key is erased (`auth/appleTokenRevocation.ts`): in the
+    tenant's scope it opens every Apple refresh token of the tenant's users and, one at a time,
+    `POST`s it to Apple's `revocation_endpoint` (`https://appleid.apple.com/auth/revoke`) with the
+    client id it was issued to, that client's signed client secret, `token` and
+    `token_type_hint=refresh_token` (15-second timeout), then clears it from its identity. Apple's
+    `invalid_grant` counts as revoked. Any other answer, a network failure, a token without its key
+    or no configured Apple client for its client id fails the step, and the next run revokes what is
+    still stored. Only then is `tenant_keys` deleted. No log line carries a token.
   - Bytes are removed before rows: blob keys from both roots, export files, and the `<root>/<tenantId>`
     directories, again just before finalisation. A failed file deletion blocks finalisation.
   - It purges every table commented `alldots:tenancy=tenant`, children before parents in the
@@ -404,6 +692,7 @@ tenant by earliest, first or `LIMIT 1`.
        timeout, delete the tenant's idle `_private_job_queues` rows and check that none remain.
 
     The purge is the only writer of that queue table outside graphile-worker.
+
   - It checks `helpers.abortSignal` between chunks. When one tenant fails, the purge goes on with the
     others and rethrows the failures together.
 
