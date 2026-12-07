@@ -58,12 +58,74 @@ final class SharedMappingTests: XCTestCase {
             SharedLoginScreenModel.state(loginState(.editing, resetRequested: true)),
             .editing(resetRequested: true)
         )
-        XCTAssertEqual(SharedLoginScreenModel.state(loginState(.signingIn)), .signingIn)
+        XCTAssertEqual(SharedLoginScreenModel.state(loginState(.signingIn)), .signingIn(provider: nil))
         XCTAssertEqual(
             SharedLoginScreenModel.state(loginState(.failed, failure: .unauthorized)),
             .failed(.unauthorized)
         )
         XCTAssertEqual(SharedLoginScreenModel.state(loginState(.failed)), .failed(nil))
+    }
+
+    @MainActor
+    func testLoginMapsEveryProviderAndProviderFailure() {
+        let providers: [(SharedSDK.LoginProvider, CoreKit.LoginProvider)] =
+            [(.apple, .apple), (.google, .google), (.microsoft, .microsoft)]
+        for (shared, provider) in providers {
+            XCTAssertEqual(
+                SharedLoginScreenModel.state(loginState(.signingIn, provider: shared)),
+                .signingIn(provider: provider)
+            )
+        }
+        let failures: [(SharedSDK.ProviderSignInFailure, CoreKit.ProviderSignInFailure)] =
+            [(.noServer, .noServer), (.notLinked, .notLinked), (.unavailable, .unavailable), (.failed, .failed)]
+        for (shared, failure) in failures {
+            XCTAssertEqual(
+                SharedLoginScreenModel.state(loginState(.failed, provider: .google, providerFailure: shared)),
+                .providerFailed(.google, failure)
+            )
+        }
+        XCTAssertEqual(
+            SharedLoginScreenModel.state(loginState(.failed, provider: .apple)),
+            .providerFailed(.apple, .failed)
+        )
+    }
+
+    @MainActor
+    func testLoginMapsEveryProviderAction() throws {
+        let providers: [(CoreKit.LoginProvider, SharedSDK.LoginProvider)] =
+            [(.apple, .apple), (.google, .google), (.microsoft, .microsoft)]
+        for (provider, shared) in providers {
+            let start = try XCTUnwrap(
+                SharedLoginScreenModel.action(.signInWith(server: "s", provider: provider))
+                    as? SharedSDK.LoginActionSignInWith
+            )
+            XCTAssertEqual(start.server, "s")
+            XCTAssertEqual(start.provider, shared)
+        }
+        let returned = try XCTUnwrap(
+            SharedLoginScreenModel.action(.browserReturned(callbackUrl: "alldots://sign-in?handoff=c"))
+                as? SharedSDK.LoginActionBrowserReturned
+        )
+        XCTAssertEqual(returned.callbackUrl, "alldots://sign-in?handoff=c")
+        let authorized = try XCTUnwrap(
+            SharedLoginScreenModel.action(
+                .appleAuthorized(identityToken: "t", authorizationCode: "c", givenName: "Jan", familyName: nil)
+            ) as? SharedSDK.LoginActionAppleAuthorized
+        )
+        XCTAssertEqual([authorized.identityToken, authorized.authorizationCode], ["t", "c"])
+        XCTAssertEqual(authorized.givenName, "Jan")
+        XCTAssertNil(authorized.familyName)
+        XCTAssertTrue(SharedLoginScreenModel.action(.providerCancelled) is SharedSDK.LoginActionProviderCancelled)
+        XCTAssertTrue(SharedLoginScreenModel.action(.providerFailed) is SharedSDK.LoginActionProviderFailed)
+    }
+
+    @MainActor
+    func testLoginMapsEveryEffect() {
+        XCTAssertEqual(
+            SharedLoginScreenModel.effect(SharedSDK.LoginEffectOpenBrowser(url: "https://p.example")),
+            .openBrowser(url: "https://p.example")
+        )
+        XCTAssertEqual(SharedLoginScreenModel.effect(SharedSDK.LoginEffectAskApple(nonce: "n")), .askApple(nonce: "n"))
     }
 
     @MainActor
@@ -94,8 +156,16 @@ final class SharedMappingTests: XCTestCase {
     func loginState(
         _ phase: SharedSDK.LoginPhase,
         failure: SharedSDK.FailureKind? = nil,
-        resetRequested: Bool = false
+        resetRequested: Bool = false,
+        provider: SharedSDK.LoginProvider? = nil,
+        providerFailure: SharedSDK.ProviderSignInFailure? = nil
     ) -> SharedSDK.LoginState {
-        SharedSDK.LoginState(phase: phase, failure: failure, resetRequested: resetRequested)
+        SharedSDK.LoginState(
+            phase: phase,
+            failure: failure,
+            resetRequested: resetRequested,
+            provider: provider,
+            providerFailure: providerFailure
+        )
     }
 }

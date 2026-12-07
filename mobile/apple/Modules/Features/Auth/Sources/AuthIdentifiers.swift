@@ -8,6 +8,9 @@ enum AuthIdentifiers {
     static let signIn = "login.signIn"
     static let forgot = "login.forgot"
     static let message = "login.message"
+    static let providerApple = "login.provider.apple"
+    static let providerGoogle = "login.provider.google"
+    static let providerMicrosoft = "login.provider.microsoft"
 
     static let passwordResetScreen = "passwordReset.screen"
     static let passwordResetNewPassword = "passwordReset.newPassword"
