@@ -14,7 +14,6 @@ final class CalendarDragSourceTests: XCTestCase {
     private func coordinator() -> CalendarDragCoordinator {
         CalendarDragCoordinator(model: CalendarDragSourceModel(
             item: { _ in nil },
-            frame: { _ in nil },
             transfer: { CalendarItemTransfer($0, timezone: "Europe/Prague") },
             isOverDay: { _ in true },
             lifted: { _, _ in },
@@ -35,7 +34,7 @@ final class CalendarDragSourceTests: XCTestCase {
         XCTAssertTrue(coordinator().responds(to: cancel))
     }
 
-    func testAnItemThatCannotBePicturedLiftsNothingVisibleUnderTheFinger() {
+    func testAHeldItemLiftsNothingVisibleUnderTheFinger() {
         // A lift is only asked for on screen, and its target needs a container in a window.
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 800))
         let anchor = UIView(frame: window.bounds)

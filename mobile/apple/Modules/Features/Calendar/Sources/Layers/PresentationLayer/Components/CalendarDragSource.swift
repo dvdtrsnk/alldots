@@ -2,13 +2,12 @@
 import CoreKit
 import SwiftUI
 
-/// What the day view tells the drag source: the item at a place of the day, where an item is drawn, and what happens
-/// as one lifts and as its drag ends. Places are in the day view's coordinates.
+/// What the day view tells the drag source: the item at a place of the day, and what happens as one lifts and as its
+/// drag ends. Places are in the day view's coordinates.
 struct CalendarDragSourceModel {
 
     /// The event or task that lifts under a finger at a place, if any may.
     let item: (CGPoint) -> CalendarItem?
-    let frame: (String) -> CGRect?
     let transfer: (CalendarItem) -> CalendarItemTransfer
     /// Whether a place is over the day, where the item's own block follows the finger and the drag shows no card.
     let isOverDay: (CGPoint) -> Bool
@@ -16,12 +15,12 @@ struct CalendarDragSourceModel {
     let ended: () -> Void
 }
 
-/// The source of the system's drag of the day's items on iOS, as the system Calendar's: a held event or task lifts
-/// out of the day, and while its finger is over the day only its own block moves with it; the card of the drag shows
-/// once the finger leaves the day, for the rest of the screen and for other apps, and goes when it comes back. SwiftUI
-/// draws the card of its own drags for the whole drag, so the drag is the system's own, set up on the view that holds
-/// the day view, and the card changes with the system's preview provider of the drag item. It sits behind the day view,
-/// takes no touches itself and fills it, so its places are the day view's.
+/// The source of the system's drag of the day's items on iOS, as the system Calendar's: a held event or task is taken
+/// without a picture lifting out of the day, and while its finger is over the day only its own block moves with it;
+/// the card of the drag shows once the finger leaves the day, for the rest of the screen and for other apps, and goes
+/// when it comes back. SwiftUI draws the card of its own drags for the whole drag, so the drag is the system's own, set
+/// up on the view that holds the day view, and the card changes with the system's preview provider of the drag item.
+/// It sits behind the day view, takes no touches itself and fills it, so its places are the day view's.
 struct CalendarDragSource: UIViewRepresentable {
 
     // MARK: - Dependencies
@@ -97,25 +96,17 @@ final class CalendarDragCoordinator: NSObject, UIDragInteractionDelegate {
         return [dragItem]
     }
 
-    /// The item's own block lifts out of the day. The system lifts the whole view the drag is set up on, a picture of
-    /// the entire screen, unless this answers a preview, so when the item's block cannot be pictured nothing is shown
-    /// to lift, and the item's own block or row follows the finger as in any drag over the day.
+    /// Nothing lifts out of the day: as in the system Calendar, the held item's own block turns to its full colour and
+    /// follows the finger, with no picture of it raised over the screen. Without an answer the system would lift the
+    /// whole view the drag is set up on, a picture of the entire screen, and a picture of the block would grow and
+    /// cast a shadow before it moved, so the lift is an invisible point under the finger.
     func dragInteraction(
         _ interaction: UIDragInteraction,
         previewForLifting item: UIDragItem,
         session: UIDragSession
     ) -> UITargetedDragPreview? {
         guard let anchor else { return nil }
-        guard let id = item.localObject as? String, let frame = model.frame(id),
-            let snapshot = anchor.window?.resizableSnapshotView(
-                from: anchor.convert(frame, to: anchor.window),
-                afterScreenUpdates: false,
-                withCapInsets: .zero
-            ) else { return Self.hiddenLift(in: anchor, at: session.location(in: anchor)) }
-        let parameters = UIDragPreviewParameters()
-        parameters.visiblePath = UIBezierPath(roundedRect: snapshot.bounds, cornerRadius: 6)
-        let target = UIDragPreviewTarget(container: anchor, center: CGPoint(x: frame.midX, y: frame.midY))
-        return UITargetedDragPreview(view: snapshot, parameters: parameters, target: target)
+        return Self.hiddenLift(in: anchor, at: session.location(in: anchor))
     }
 
     func dragInteraction(_ interaction: UIDragInteraction, sessionDidMove session: UIDragSession) {

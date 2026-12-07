@@ -71,6 +71,13 @@ final class CalendarDatesTests: XCTestCase {
         XCTAssertEqual(CalendarDates.hourLabel(14), two)
     }
 
+    func testTheQuarterHourOfAHeldBlockIsLabelledByItsMinutesAlone() {
+        XCTAssertEqual(CalendarDates.minuteLabel(minutes: 6 * 60 + 15), ":15")
+        XCTAssertEqual(CalendarDates.minuteLabel(minutes: 13 * 60 + 45), ":45")
+        XCTAssertEqual(CalendarDates.minuteLabel(minutes: 9 * 60 + 5), ":05")
+        XCTAssertEqual(CalendarDates.minuteLabel(minutes: 1440 + 30), ":30")
+    }
+
     func testRangeJoinsTwoClocksWithAnEnDash() {
         let expected = "\(CalendarDates.clock(minutes: 840))–\(CalendarDates.clock(minutes: 930))"
         XCTAssertEqual(CalendarDates.range(from: 840, to: 930), expected)

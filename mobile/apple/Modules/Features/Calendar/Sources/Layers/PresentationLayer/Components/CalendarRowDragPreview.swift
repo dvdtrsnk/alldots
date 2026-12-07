@@ -117,7 +117,7 @@ private extension CalendarRowDragPreview {
 
     var tint: Color { host?.tint ?? CalendarItem.fallbackTint }
 
-    /// The task as the block it would become, the time it would start at in the gutter beside it.
+    /// The task as the block it would become, the minutes it would start at in the gutter beside it.
     func block(start: Int) -> some View {
         let end = start + CalendarRowDragPreview.shortBlockMinutes
         let height = geometry.blockHeight(start: start, end: end)
@@ -127,11 +127,14 @@ private extension CalendarRowDragPreview {
             allDay: false, startMinutes: start, endMinutes: end, done: row.done
         )
         return ZStack(alignment: .topLeading) {
-            Text(CalendarDates.clock(minutes: start))
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(tint)
-                .frame(width: CalendarGeometry.gutter - 6, alignment: .trailing)
-                .offset(y: top - 7)
+            // Only the minutes, as the system Calendar labels a held block; on the full hour its own label says it.
+            if start % 60 != 0 {
+                Text(CalendarDates.minuteLabel(minutes: start))
+                    .font(.caption2.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(.primary)
+                    .frame(width: CalendarGeometry.gutter - 6, alignment: .trailing)
+                    .offset(y: top - 7)
+            }
             CalendarTimedItemView(
                 item: item, selected: true, dropTarget: false, dragging: true, range: (start, end), height: height,
                 onToggle: { _, _ in }, onSkip: { _, _ in }, onOpenTask: { _ in }

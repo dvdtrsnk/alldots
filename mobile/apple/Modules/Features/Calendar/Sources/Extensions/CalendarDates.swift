@@ -180,6 +180,11 @@ enum CalendarDates {
         return written
     }
 
+    /// The minutes of a time alone, `:15`, as the system Calendar labels the quarter hour a held block snaps to.
+    static func minuteLabel(minutes: Int) -> String {
+        String(format: ":%02d", (minutes % minutesPerDay) % 60)
+    }
+
     /// The label of an hour line in the gutter: `14:00` where the region writes 24 hours, `2 PM` where it writes 12.
     static func hourLabel(_ hour: Int) -> String {
         guard uses12Hours else { return clock(minutes: hour * 60) }
