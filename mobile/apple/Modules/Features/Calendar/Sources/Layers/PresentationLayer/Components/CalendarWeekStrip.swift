@@ -3,8 +3,8 @@ import SwiftUI
 
 /// The weeks as pages, Monday first, on the week of the selected day. A swipe moves the weeks with the finger;
 /// when it lifts past half the strip, or after a short fast flick, the strip turns to the neighbouring week, never
-/// further, and shows the same weekday there. A tap shows that day. The selected day's circle shrinks away from the
-/// old day, gone by half its shrinking, and grows on the new one the same way in reverse.
+/// further, and shows the same weekday there. A tap shows that day. The selected day's capsule shrinks away from the
+/// old day as it grows on the new one.
 struct CalendarWeekStrip: View {
 
     // MARK: - Dependencies
@@ -26,6 +26,7 @@ struct CalendarWeekStrip: View {
             current: CalendarDates.monday(of: selectedDay),
             neighbour: { CalendarDates.shifted($0, by: $1 * 7) },
             isEnabled: true,
+            settling: .week,
             onTurn: { onPage($0 * 7) },
             page: week
         )
@@ -63,7 +64,7 @@ private extension CalendarWeekStrip {
             }
         }
         .padding(.horizontal, Self.inset)
-        .animation(.easeInOut(duration: Self.duration), value: selectedDay)
+        .animation(.easeOut(duration: Self.growing), value: selectedDay)
     }
 }
 
@@ -83,8 +84,6 @@ extension CalendarWeekStrip {
 // MARK: - Private
 private extension CalendarWeekStrip {
 
-    static let duration = 0.25
-
     func numberStyle(_ day: String) -> AnyShapeStyle {
         // The selected day's capsule carries white digits; today is in the app's gold.
         if day == selectedDay { return AnyShapeStyle(Color.white) }
@@ -93,25 +92,25 @@ private extension CalendarWeekStrip {
     }
 
     /// The capsule behind a day's number, in the app's selection colour: whole on the selected day, shrunk and hidden
-    /// on the others. It fades out over the first half of the shrinking and in over the second half of the growing,
-    /// so it is gone while still half its size.
+    /// on the others. As in the system Calendar, both start at once: the old day's capsule shrinks to half and fades
+    /// quickly, while the new day's grows from half and fades in over a little longer.
     func capsule(_ day: String) -> some View {
         let isSelected = day == selectedDay
         return Capsule()
             .fill(Theme.Colors.selection)
             .scaleEffect(isSelected ? 1 : Self.shrunk)
-            .animation(.easeInOut(duration: Self.duration), value: isSelected)
             .opacity(isSelected ? 1 : 0)
             .animation(
-                isSelected
-                    ? .easeOut(duration: Self.duration / 2).delay(Self.duration / 2)
-                    : .easeIn(duration: Self.duration / 2),
+                isSelected ? .easeOut(duration: Self.growing) : .easeIn(duration: Self.shrinking),
                 value: isSelected
             )
     }
 
     /// How small an unselected day's capsule is: a capsule shrinks to it and grows from it.
-    static let shrunk = 0.2
+    static let shrunk = 0.5
+    /// How long the old day's capsule takes to shrink away and the new one's to grow, measured on the system Calendar.
+    static let shrinking = 0.09
+    static let growing = 0.17
     /// The height of the selected day's capsule and the room between its number and its ends.
     static let capsuleHeight: CGFloat = 34
     static let capsulePadding: CGFloat = 12

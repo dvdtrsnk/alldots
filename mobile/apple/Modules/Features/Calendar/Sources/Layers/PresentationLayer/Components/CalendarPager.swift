@@ -2,9 +2,11 @@ import SwiftUI
 
 /// Pages side by side, the current one in view, that follow a horizontal drag of the finger. The moment the finger
 /// lifts decides the turn: past half the width, or a short fast flick, turns to the neighbouring page and never
-/// further; anything less springs back. `onTurn` is called right then; the scroll stops coasting and the page slides
-/// into place in a short animation of its own. A `current` set from outside slides in from its side. Being a scroll
-/// view, a drag sideways cancels the taps and presses of what the finger started on.
+/// further; anything less springs back. `onTurn` is called right then, and the page settles into place as `settling`
+/// says. A `current` set from outside slides in from its side by one page, as the system Calendar's day view does, even
+/// when it lies further away: the page beside the one in view shows it for the slide, and the pager moves onto its own
+/// page once the slide ends. Being a scroll view, a drag sideways cancels the taps and presses of what the finger
+/// started on.
 struct CalendarPager<Page: View>: View {
 
     // MARK: - Dependencies
@@ -12,26 +14,38 @@ struct CalendarPager<Page: View>: View {
     /// The key `steps` pages away from `key`.
     let neighbour: (_ key: String, _ steps: Int) -> String
     let isEnabled: Bool
+    /// How a page settles once the finger lifts.
+    let settling: Settling
     let onTurn: (_ steps: Int) -> Void
+    /// Told, as the pages move, which shown pages lie at the leading and the trailing side of the pager's middle and
+    /// how far the trailing one has come into view, from 0 to 1.
+    let onScroll: ((_ leading: String, _ trailing: String, _ progress: CGFloat) -> Void)?
     @ViewBuilder let page: (String) -> Page
 
     @Environment(\.calendarLayerVisibility)
     private var visibility
 
     // MARK: - State
-    /// The key the pages are laid out around; moved when the pager nears either end.
+    /// The key the pages are laid out around; moved when the pager rests near either end.
     @State private var anchor: String?
     /// The pages around the anchor, worked out again only when the anchor moves.
     @State private var cache = CalendarKeyCache()
-    @State private var position = ScrollPosition(idType: String.self)
+    /// The latest move of the scroll asked for.
+    @State private var move: CalendarPagerMove?
+    /// What the latest move does once it ends.
+    @State private var moveEnd = MoveEnd.nothing
     /// The page a turn decided on, until `current` arrives at it.
     @State private var turnedTo: String?
     @State private var tracker = CalendarPagerTracker()
     @State private var pageWidth: CGFloat = 0
     /// Set while a finger's drag has not been decided yet; only such a drag may turn the page when the scroll rests.
     @State private var isUndecidedDrag = false
+    /// Set from the lift of a finger until the page it decided on settles.
+    @State private var isSettling = false
     /// Set once the pager first rests on `current`.
     @State private var isPlaced = false
+    /// The slide to a `current` set from outside, while it runs.
+    @State private var slide: Slide?
 
     // MARK: - Init
     /// The pager is laid out around `current` from the start.
@@ -39,81 +53,138 @@ struct CalendarPager<Page: View>: View {
         current: String,
         neighbour: @escaping (_ key: String, _ steps: Int) -> String,
         isEnabled: Bool,
+        settling: Settling,
         onTurn: @escaping (_ steps: Int) -> Void,
+        onScroll: ((_ leading: String, _ trailing: String, _ progress: CGFloat) -> Void)? = nil,
         @ViewBuilder page: @escaping (String) -> Page
     ) {
         self.current = current
         self.neighbour = neighbour
         self.isEnabled = isEnabled
+        self.settling = settling
         self.onTurn = onTurn
+        self.onScroll = onScroll
         self.page = page
         _anchor = State(initialValue: current)
     }
 
     // MARK: - Body
     var body: some View {
-        ScrollView(.horizontal) {
-            LazyHStack(spacing: 0) {
-                ForEach(keys, id: \.self) { key in
-                    page(key)
-                        .containerRelativeFrame(.horizontal)
+        CalendarPagerScroll(
+            move: move,
+            // A slide through a stand-in runs to its end; the stand-in is no page a finger could turn from.
+            isEnabled: isEnabled && slide?.standIn == nil,
+            tracker: tracker,
+            onLift: { decide(page: $0, speed: $1) },
+            onPhase: { phase in
+                if phase == .interacting {
+                    tracker.isDragging = true
+                    isUndecidedDrag = true
                 }
-            }
-            .scrollTargetLayout()
-        }
-        .scrollTargetBehavior(OnePagePaging(tracker: tracker) { decide(page: $0) })
-        .scrollIndicators(.hidden)
-        .scrollPosition($position)
-        .scrollDisabled(!isEnabled)
-        .onScrollPhaseChange { _, phase in
-            if phase == .interacting {
-                tracker.isDragging = true
-                isUndecidedDrag = true
-            }
-            if phase == .idle {
-                tracker.isDragging = false
-                settleOnRest()
-            }
-        }
+                if phase == .idle {
+                    tracker.isDragging = false
+                    settleOnRest()
+                }
+            },
+            onOffset: { _ in
+                placeIfResting()
+                reportScroll()
+            },
+            onWidth: { width in
+                pageWidth = width
+                placeIfResting()
+            },
+            onMoveEnd: { ended, isCaught in moveEnded(ended, isCaught: isCaught) },
+            content: pages
+        )
         // Hidden until it rests on `current`: the scroll opens on its first page and is moved to `current` once its
         // width is known, which would otherwise show another week or day for a frame.
         .opacity(isPlaced ? 1 : 0)
-        .onScrollGeometryChange(for: CGFloat.self, of: { $0.contentOffset.x }, action: { _, new in
-            tracker.offset = new
-            placeIfResting()
-        })
-        .onScrollGeometryChange(for: CGFloat.self, of: { $0.containerSize.width }, action: { _, new in
-            pageWidth = new
-            placeIfResting()
-        })
         // Shown all the same should it never report resting there.
         .task {
             try? await Task.sleep(for: .seconds(1))
             isPlaced = true
         }
-        .onChange(of: current) { _, new in
+        .onChange(of: current) { old, new in
             if new == turnedTo {
                 turnedTo = nil
                 return
             }
             turnedTo = nil
             isUndecidedDrag = false
-            recenterIfNeeded(on: new)
-            if visibility.isShown {
-                withAnimation(Self.slide) { position.scrollTo(id: new) }
-            } else {
-                position.scrollTo(id: new)
+            guard visibility.isShown, isPlaced, pageWidth > 0 else {
+                place(on: new)
+                return
+            }
+            slideIn(to: new, from: old)
+        }
+        // The pages in view change with the layout as well as with the scroll.
+        .onChange(of: anchor) { reportScroll() }
+        .onChange(of: slide?.count) { reportScroll() }
+    }
+}
+
+// MARK: - Settling
+extension CalendarPager {
+
+    /// How a page settles once the finger lifts.
+    enum Settling {
+        /// As the system Calendar's day view: a spring that sets off nearly at rest and, after a flick, overshoots.
+        case day
+        /// As the system Calendar's week strip: the paging of a system scroll view.
+        case week
+    }
+}
+
+// MARK: - Subviews
+private extension CalendarPager {
+
+    var pages: some View {
+        LazyHStack(spacing: 0) {
+            ForEach(keys, id: \.self) { key in
+                slot(key)
+                    .containerRelativeFrame(.horizontal)
             }
         }
+        .scrollTargetLayout()
+    }
+
+    /// The page laid out at `key`: during a slide through a stand-in, the stand-in shows the page slid to, and that
+    /// page's own place, should it be laid out, stays empty, so that the page is shown once. The stand-in is a view of
+    /// its own, with the page's own state, which the page's own place takes over when the slide ends.
+    @ViewBuilder
+    func slot(_ key: String) -> some View {
+        if let slide, slide.standIn != nil, key == slide.target {
+            Color.clear
+        } else {
+            let shown = shownKey(at: key)
+            page(shown)
+                .id(shown)
+        }
+    }
+
+    func shownKey(at key: String) -> String {
+        guard let slide, key == slide.standIn else { return key }
+        return slide.target
     }
 }
 
 // MARK: - Private
 private extension CalendarPager {
 
-    static var slide: Animation { .easeOut(duration: 0.3) }
-    /// Pages on each side of the anchor; the pager recenters before a swipe can reach the last one.
+    /// What a move does once it ends.
+    enum MoveEnd {
+        case nothing
+        /// The settling of a finger's turn is over.
+        case settle
+        /// The slide with this count is over.
+        case slide(Int)
+    }
+
+    /// Pages on each side of the anchor; the pager recenters when it rests too near the last one.
     static var pagesAround: Int { 30 }
+    /// How near either end the pager may rest before it recenters.
+    static var recenterMargin: Int { 8 }
 
     var keys: [String] {
         cache.keys(around: anchor ?? current) { center in
@@ -121,39 +192,133 @@ private extension CalendarPager {
         }
     }
 
-    /// The finger lifted and the turn settles on `page`, counted from the first laid-out page.
-    func decide(page index: Int) {
+    /// Asks the scroll to move to `target`, an offset in points, along `curve`, or at once without one.
+    func moveScroll(to target: CGFloat, along curve: (any CalendarPageCurve)?, then end: MoveEnd) {
+        move = CalendarPagerMove(id: (move?.id ?? 0) + 1, target: target, curve: curve)
+        moveEnd = end
+    }
+
+    func moveEnded(_ ended: CalendarPagerMove, isCaught: Bool) {
+        guard ended.id == move?.id else { return }
+        let end = moveEnd
+        moveEnd = .nothing
+        switch end {
+        case .nothing:
+            break
+        case .settle:
+            isSettling = false
+        case .slide(let count):
+            if count == slide?.count { endSlide() }
+        }
+        // A move that ran to its end leaves the pages resting at its target, which the scroll reports only later.
+        if !isCaught, ended.curve != nil { recenterIfResting(at: ended.target) }
+    }
+
+    /// The finger lifted and the turn settles on `page`, counted from the first laid-out page, the finger having
+    /// moved the pages at `speed` points a second.
+    func decide(page index: Int, speed: CGFloat) {
+        tracker.isLiftPending = false
         isUndecidedDrag = false
         let keys = keys
-        guard keys.indices.contains(index) else { return }
+        guard keys.indices.contains(index), pageWidth > 0 else { return }
         let target = keys[index]
         let base = turnedTo ?? current
         if target != base, let from = keys.firstIndex(of: base) {
             turnedTo = target
             onTurn(index - from)
         }
-        withAnimation(Self.slide) { position.scrollTo(id: target) }
-        recenterIfNeeded(on: target)
+        let goal = CGFloat(index) * pageWidth
+        let distance = goal - tracker.offset
+        // The speed counts towards the page: positive when the pages already move towards it.
+        let towards = distance < 0 ? -speed : speed
+        let curve: any CalendarPageCurve = switch settling {
+        case .day: CalendarPageSettle(distance: distance, speed: towards)
+        case .week: CalendarWeekSettle(distance: distance)
+        }
+        isSettling = true
+        moveScroll(to: goal, along: curve, then: .settle)
     }
 
     /// When the scroll comes to rest: an undecided drag that left another page in view turns to it; otherwise a
     /// scroll that stopped off the chosen page, cut short by another, slides back onto it.
     func settleOnRest() {
         defer { isUndecidedDrag = false }
+        guard slide == nil, !isSettling, !tracker.isLiftPending, pageWidth > 0 else { return }
         let keys = keys
-        guard pageWidth > 0 else { return }
         let index = Int((tracker.offset / pageWidth).rounded())
         let base = turnedTo ?? current
         guard keys.indices.contains(index), let from = keys.firstIndex(of: base) else { return }
         if isUndecidedDrag, index != from {
-            let resting = keys[index]
-            turnedTo = resting
+            turnedTo = keys[index]
             onTurn(index - from)
-            recenterIfNeeded(on: resting)
-            withAnimation(Self.slide) { position.scrollTo(id: resting) }
+            moveScroll(to: CGFloat(index) * pageWidth, along: CalendarPageSlide(), then: .nothing)
         } else if abs(tracker.offset - CGFloat(from) * pageWidth) > 0.5 {
-            withAnimation(Self.slide) { position.scrollTo(id: base) }
+            moveScroll(to: CGFloat(from) * pageWidth, along: CalendarPageSlide(), then: .nothing)
+        } else {
+            recenterIfResting(at: tracker.offset)
         }
+    }
+
+    /// Slides from the page `old` to the page `new`, set from outside, by one page whichever way it lies: a page not
+    /// beside the one the slide sets off from is shown for the slide by its neighbour on that side. A slide that
+    /// starts while another runs sets off from where the pages are, towards the same side of the page the first one
+    /// set off from.
+    func slideIn(to new: String, from old: String) {
+        let start = slide?.start ?? old
+        let keys = keys
+        guard let from = keys.firstIndex(of: start), pageWidth > 0 else {
+            place(on: new)
+            return
+        }
+        var standIn: String?
+        var index = from
+        if new != start {
+            if let next = keys.firstIndex(of: new), abs(next - from) == 1 {
+                index = next
+            } else {
+                index = from + (new > start ? 1 : -1)
+                guard keys.indices.contains(index) else {
+                    place(on: new)
+                    return
+                }
+                standIn = keys[index]
+            }
+        }
+        let count = (slide?.count ?? 0) + 1
+        slide = Slide(start: start, target: new, standIn: standIn, count: count)
+        isSettling = false
+        moveScroll(to: CGFloat(index) * pageWidth, along: CalendarPageSlide(), then: .slide(count))
+    }
+
+    /// Ends the slide: the pager moves from the stand-in onto the page's own place, which shows the same.
+    func endSlide() {
+        guard let ended = slide else { return }
+        slide = nil
+        // The target takes the stand-in's place, the pages laid out around it so, and the scroll stays where it is: a
+        // jump of the scroll as the target's page moves would leave the scroll reporting the place it jumped from.
+        if let standIn = ended.standIn, let index = keys.firstIndex(of: standIn) {
+            anchor = neighbour(ended.target, Self.pagesAround - index)
+        }
+    }
+
+    /// Lays the pages out around `key` and shows it at once.
+    func place(on key: String) {
+        slide = nil
+        anchor = key
+        if pageWidth > 0 {
+            moveScroll(to: CGFloat(Self.pagesAround) * pageWidth, along: nil, then: .nothing)
+        }
+    }
+
+    /// Lays the pages out again around the page the pager rests on at `offset`, when it rests near either end, so that
+    /// a swipe always finds a page beyond. The scroll moves by as many pages as the pages do, so nothing moves in view.
+    func recenterIfResting(at offset: CGFloat) {
+        guard isPlaced, slide == nil, !isSettling, !tracker.isDragging, pageWidth > 0 else { return }
+        let keys = keys
+        let index = Int((offset / pageWidth).rounded())
+        guard keys.indices.contains(index), abs(offset - CGFloat(index) * pageWidth) < 0.5,
+            abs(index - Self.pagesAround) > Self.pagesAround - Self.recenterMargin else { return }
+        place(on: keys[index])
     }
 
     /// Moves the pager onto `current` once its width is known, by the offset every page of that width lies at (a lazy
@@ -163,40 +328,28 @@ private extension CalendarPager {
         let target = CGFloat(index) * pageWidth
         if abs(tracker.offset - target) < 1 {
             isPlaced = true
-        } else {
-            position.scrollTo(x: target)
+        } else if move?.target != target {
+            moveScroll(to: target, along: nil, then: .nothing)
         }
     }
 
-    func recenterIfNeeded(on key: String) {
-        guard let index = keys.firstIndex(of: key) else {
-            anchor = key
-            return
-        }
-        if abs(index - Self.pagesAround) > Self.pagesAround - 8 { anchor = key }
+    /// Tells `onScroll` which shown pages lie about the middle of the pager.
+    func reportScroll() {
+        guard let onScroll, pageWidth > 0 else { return }
+        let keys = keys
+        let place = tracker.offset / pageWidth
+        let index = Int(place.rounded(.down))
+        guard keys.indices.contains(index), keys.indices.contains(index + 1) else { return }
+        onScroll(shownKey(at: keys[index]), shownKey(at: keys[index + 1]), place - CGFloat(index))
     }
 }
 
-/// Paging that settles at most one page away from where the swipe started: the page the swipe would come to rest
-/// on, rounded, and clamped to the neighbouring pages. When a finger lifts, the scroll stops where it is and the page
-/// is reported at once, for the pager to slide to; a scroll the pager makes itself settles on its page as usual.
-private struct OnePagePaging: ScrollTargetBehavior {
+/// A slide to a `current` set from outside: the page it set off from, the page it goes to, the page beside the first
+/// that shows the second for the slide when the second lies further away, and which slide it is.
+private struct Slide {
 
-    let tracker: CalendarPagerTracker
-    let onTarget: @MainActor @Sendable (Int) -> Void
-
-    func updateTarget(_ target: inout ScrollTarget, context: TargetContext) {
-        let width = context.containerSize.width
-        guard width > 0 else { return }
-        let start = (context.originalTarget.rect.minX / width).rounded()
-        let proposed = target.rect.minX / width
-        let isProgrammatic = context.velocity == .zero && abs(proposed - start) > 1.5
-        let page = isProgrammatic ? proposed.rounded() : start + min(max((proposed - start).rounded(), -1), 1)
-        target.rect.origin.x = page * width
-        // The scroll also asks as a drag begins, before anything moved; only a lift decides.
-        let hasMoved = context.velocity != .zero || proposed != start
-        guard hasMoved, tracker.takeDrag() else { return }
-        let report = onTarget
-        Task { @MainActor in report(Int(page)) }
-    }
+    let start: String
+    let target: String
+    let standIn: String?
+    let count: Int
 }

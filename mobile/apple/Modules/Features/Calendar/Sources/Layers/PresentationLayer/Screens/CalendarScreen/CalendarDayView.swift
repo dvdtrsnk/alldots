@@ -92,6 +92,8 @@ struct CalendarDayView: View {
     @State var dayOrigin: CGPoint = .zero
     /// How many minutes below the new event's start the finger holds it.
     @State var newEventGrab: Int?
+    /// Where the day pages are, which only the day's title reads.
+    @State var titleScroll = CalendarDayTitle.Scroll()
 
     // MARK: - Body
     var body: some View {
@@ -103,12 +105,14 @@ struct CalendarDayView: View {
                 // under it, which the system's drag would otherwise do at the edge, many days at once.
                 isEnabled: carry == nil && state.drag == nil && state.selectedItemId == nil && state.sleepDrag == nil
                     && nightHold == nil,
+                settling: .day,
                 onTurn: { steps in
                     let day = CalendarDates.shifted(shownDay, by: steps)
                     tick(for: day)
                     chosenDay = day
                     viewModel.navigate(.page(steps: steps))
                 },
+                onScroll: { [titleScroll] in titleScroll.update(leading: $0, trailing: $1, progress: $2) },
                 page: { timeline(day: $0) }
             )
             .environment(\.calendarCarriedTaskRow, rowCarry.row)
@@ -246,18 +250,12 @@ extension CalendarDayView {
             .padding(.top, 4)
             .padding(.bottom, 6)
             headerDivider
-            Text(CalendarDates.dayTitle(shownDay))
-                .font(.subheadline.weight(.semibold))
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
-                .frame(maxWidth: .infinity)
-                .overlay(alignment: .leading) { weekNumber(shownDay) }
-                .padding(.horizontal, 16)
+            // The title rides with the day's page.
+            CalendarDayTitle(day: shownDay, scroll: titleScroll)
                 .padding(.vertical, 8)
                 .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .calendarDay).minY }, action: {
                     allDayZoneTop = $0
                 })
-                .accessibilityAddTraits(.isHeader)
             CalendarAllDayRow(
                 items: allDayItems(shownDay),
                 selectedItemId: state.selectedItemId,
@@ -311,14 +309,6 @@ extension CalendarDayView {
         Rectangle()
             .fill(.separator)
             .frame(height: 0.5)
-    }
-
-    /// The week the day is in, quietly at the start of the date line.
-    func weekNumber(_ key: String) -> some View {
-        let format = String(localized: "calendar.weekNumber", bundle: .module)
-        return Text(String(format: format, locale: .current, CalendarDates.isoWeek(key)))
-            .font(.subheadline)
-            .foregroundStyle(.secondary)
     }
 
     /// The items without a time, and the item that is held over the all-day row.
