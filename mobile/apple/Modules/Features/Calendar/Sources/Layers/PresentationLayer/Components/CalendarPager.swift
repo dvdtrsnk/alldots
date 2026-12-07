@@ -139,10 +139,15 @@ extension CalendarPager {
 // MARK: - Subviews
 private extension CalendarPager {
 
+    /// The places are identified by their position rather than by their keys: when the pages are laid out around
+    /// another anchor, the place in view keeps its view, and the page it shows keeps its own by its key. Places
+    /// identified by keys would all change at once, and the lazy stack could go on showing the view it last laid out
+    /// there, which no longer takes any change.
     var pages: some View {
-        LazyHStack(spacing: 0) {
-            ForEach(keys, id: \.self) { key in
-                slot(key)
+        let keys = keys
+        return LazyHStack(spacing: 0) {
+            ForEach(keys.indices, id: \.self) { index in
+                slot(keys[index])
                     .containerRelativeFrame(.horizontal)
             }
         }
@@ -150,8 +155,8 @@ private extension CalendarPager {
     }
 
     /// The page laid out at `key`: during a slide through a stand-in, the stand-in shows the page slid to, and that
-    /// page's own place, should it be laid out, stays empty, so that the page is shown once. The stand-in is a view of
-    /// its own, with the page's own state, which the page's own place takes over when the slide ends.
+    /// page's own place, should it be laid out, stays empty, so that the page is shown once. When the slide ends, the
+    /// pages are laid out so that the stand-in's place is the page's own, and the page keeps its view and its state.
     @ViewBuilder
     func slot(_ key: String) -> some View {
         if let slide, slide.standIn != nil, key == slide.target {
@@ -181,8 +186,10 @@ private extension CalendarPager {
         case slide(Int)
     }
 
-    /// Pages on each side of the anchor; the pager recenters when it rests too near the last one.
-    static var pagesAround: Int { 30 }
+    /// Pages on each side of the anchor; the pager recenters when it rests too near the last one. So many that a person
+    /// practically never swipes that far: a recenter lays every page out again under a scroll the system keeps where
+    /// it was, which a swipe that follows at once would read in the old layout.
+    static var pagesAround: Int { 1000 }
     /// How near either end the pager may rest before it recenters.
     static var recenterMargin: Int { 8 }
 
