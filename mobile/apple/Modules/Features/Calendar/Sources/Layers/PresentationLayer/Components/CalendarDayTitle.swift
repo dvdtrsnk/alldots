@@ -15,11 +15,14 @@ struct CalendarDayTitle: View {
     // MARK: - Body
     var body: some View {
         ZStack {
-            title(scroll.leading ?? day)
-                .offset(x: -scroll.progress * width)
-            if let trailing = scroll.trailing, scroll.progress > 0 {
-                title(trailing)
-                    .offset(x: (1 - scroll.progress) * width)
+            // Before the pages report where they are, the shown day's title is in place.
+            CalendarPageRide(day: scroll.leading ?? day, scroll: scroll, width: width, placeOutOfView: 0) {
+                title(scroll.leading ?? day)
+            }
+            if let trailing = scroll.trailing, scroll.isMoving {
+                CalendarPageRide(day: trailing, scroll: scroll, width: width, placeOutOfView: 1) {
+                    title(trailing)
+                }
             }
         }
         .frame(maxWidth: .infinity)

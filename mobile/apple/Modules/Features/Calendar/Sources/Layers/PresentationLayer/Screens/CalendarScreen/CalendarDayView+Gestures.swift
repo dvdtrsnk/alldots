@@ -122,7 +122,7 @@ extension CalendarDayView {
     }
 
     func eventId(at location: CGPoint, excluding id: String) -> String? {
-        eventFrames.first { $0.key != id && $0.value.contains(location) }?.key
+        frames.events.first { $0.key != id && $0.value.contains(location) }?.key
     }
 
     /// The hour a day opens at: two hours before now on today, seven in the morning otherwise.
@@ -216,7 +216,7 @@ extension CalendarDayView {
     /// without a time is held at its top.
     func grab(of item: CalendarItem, at location: CGPoint) -> Int {
         guard let start = item.startMinutes else { return 0 }
-        if let frame = itemFrames[item.id], !frame.contains(location) {
+        if let frame = frames.items[item.id], !frame.contains(location) {
             return ((item.endMinutes ?? start) - start) / 2
         }
         return minutes(at: location.y) - start
@@ -357,7 +357,7 @@ extension CalendarDayView {
             newEvent == nil else { return false }
         guard location.y > headerHeight, location.y < frames.viewport.maxY, location.x >= 0, location.x <= dayWidth
         else { return false }
-        if itemFrames.values.contains(where: { $0.contains(location) }) { return false }
+        if frames.items.values.contains(where: { $0.contains(location) }) { return false }
         let minute = minutes(at: location.y)
         return !dayState(shownDay).sleepParts.contains { part in
             if case .band(_, let band, _) = part { return band.contains(minute) }

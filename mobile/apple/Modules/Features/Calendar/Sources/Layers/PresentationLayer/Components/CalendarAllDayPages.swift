@@ -43,7 +43,7 @@ private extension CalendarAllDayPages {
 
     /// The day whose area takes touches: the one in view once the pages rest.
     var restingDay: String? {
-        scroll.progress == 0 ? scroll.leading ?? day : nil
+        scroll.isMoving ? nil : scroll.leading ?? day
     }
 
     var areas: some View {
@@ -60,22 +60,24 @@ private extension CalendarAllDayPages {
     }
 
     func area(_ key: String) -> some View {
-        // Before the pages report where they are, the shown day's area is in place.
-        let place = scroll.place(of: key) ?? (scroll.leading == nil && key == day ? 0 : nil)
         let isResting = key == restingDay
-        return VStack(spacing: 0) {
-            row(key)
-            // The line that ends the header, which a day without an area keeps under its title.
-            Rectangle()
-                .fill(.separator)
-                .frame(height: Self.divider)
+        // Before the pages report where they are, the shown day's area is in place; a page out of view lies a width
+        // beyond the right edge, where the mask hides it.
+        return CalendarPageRide(
+            day: key, scroll: scroll, width: width, placeOutOfView: scroll.leading == nil && key == day ? 0 : 2
+        ) {
+            VStack(spacing: 0) {
+                row(key)
+                // The line that ends the header, which a day without an area keeps under its title.
+                Rectangle()
+                    .fill(.separator)
+                    .frame(height: Self.divider)
+            }
+            .frame(maxWidth: .infinity)
+            .onGeometryChange(for: CGFloat.self, of: { $0.size.height }, action: { height in
+                scroll.measure(allDay: height, of: key)
+            })
         }
-        .frame(maxWidth: .infinity)
-        .onGeometryChange(for: CGFloat.self, of: { $0.size.height }, action: { height in
-            scroll.measure(allDay: height, of: key)
-        })
-        // A page out of view lies a width beyond the right edge, where the mask hides it.
-        .offset(x: (place ?? 2) * width)
         .allowsHitTesting(isResting)
         .accessibilityHidden(!isResting)
         .transition(.identity)

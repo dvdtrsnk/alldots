@@ -83,7 +83,7 @@ extension CalendarDayView {
 
     /// The item drawn at `location`: of overlapping blocks, the one that starts later, which lies over the other.
     func itemId(at location: CGPoint) -> String? {
-        itemFrames.filter { $0.value.contains(location) }.max { $0.value.minY < $1.value.minY }?.key
+        frames.items.filter { $0.value.contains(location) }.max { $0.value.minY < $1.value.minY }?.key
     }
 
     /// How long after an item reports its lift the drag can still be taken as the one that lifted it, in seconds.
@@ -92,7 +92,7 @@ extension CalendarDayView {
     /// The task row of an event under a finger at `location`, if any: a row reaches a little above and below its
     /// words, so it is easy to hold, and where two reach over each other the nearer one is taken.
     func taskRow(at location: CGPoint) -> CalendarTaskRowFrame? {
-        taskRowFrames.values
+        frames.taskRows.values
             .filter { $0.frame.insetBy(dx: 0, dy: -Self.taskRowSlack).contains(location) }
             .min { abs($0.frame.midY - location.y) < abs($1.frame.midY - location.y) }
     }
@@ -248,7 +248,7 @@ extension CalendarDayView {
                 timelineTop: { frames.contentTop },
                 width: dayWidth,
                 landing: { rowLanding(of: row, at: $0) },
-                eventFrame: { eventFrames[$0] }
+                eventFrame: { frames.events[$0] }
             )
         }
     }
