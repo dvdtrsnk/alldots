@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// Where the shown day's timeline is in the day view. Gestures read the frames when they need them, outside SwiftUI's
-/// state, so a scroll does not redraw the day view; only a view that follows `contentTop` redraws as the day moves.
+/// Where the shown day's timeline is in the day view, and what the day view's gestures keep between their events.
+/// Gestures read the frames when they need them, outside SwiftUI's state, so a scroll does not redraw the day view;
+/// only a view that follows `contentTop` or `menuHeldBackFor` redraws when it changes.
 @MainActor
 @Observable
 final class CalendarDayFrames {
