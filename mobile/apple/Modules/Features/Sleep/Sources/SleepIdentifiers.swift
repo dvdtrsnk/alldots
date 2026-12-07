@@ -4,7 +4,6 @@ enum SleepIdentifiers {
     static let screen = "sleep.screen"
     static let close = "sleep.closeButton"
     static let done = "sleep.doneButton"
-    static let back = "sleep.backButton"
     static let enabled = "sleep.enabled"
     /// Followed by the plan id, e.g. `sleep.plan.3f2a`.
     static let planPrefix = "sleep.plan."

@@ -81,22 +81,6 @@
         }
       }
     },
-    "sleep.back" : {
-      "localizations" : {
-        "cs" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Zpět"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Back"
-          }
-        }
-      }
-    },
     "sleep.calendar.show" : {
       "localizations" : {
         "cs" : {

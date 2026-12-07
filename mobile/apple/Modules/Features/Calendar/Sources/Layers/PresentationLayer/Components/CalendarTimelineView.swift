@@ -343,6 +343,7 @@ private extension CalendarTimelineView {
             labelHidden: isLabelCovered(top: labelTop, width: width),
             handlers: sleepHandlers
         )
+        .itemZoomSource(sleepZoomSource(sleep), cornerRadius: 6)
     }
 
     func prepMarker(_ sleep: CalendarSleep, minutes: Int, width: CGFloat) -> some View {
@@ -364,6 +365,12 @@ private extension CalendarTimelineView {
         }
         .buttonStyle(.plain)
         .offset(x: CalendarGeometry.gutter, y: geometry.y(minutes: minutes) - 9)
+        .itemZoomSource(sleepZoomSource(sleep), cornerRadius: 6)
+    }
+
+    /// The id the sleep sheet of a night grows out of the band under, on the shown day only.
+    func sleepZoomSource(_ sleep: CalendarSleep) -> String? {
+        zoomable ? ItemZoomID.sleep(night: sleep.night) : nil
     }
 
     /// Whether a block of an item lies where a label at the leading edge of the sleep band would be written, so the

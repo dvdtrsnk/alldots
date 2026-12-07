@@ -1,7 +1,7 @@
 import Foundation
 
 /// The views of the sleep sheet: the overview, one night, and the three pickers of the overview.
-public enum SleepPage: Equatable, Sendable {
+public enum SleepPage: Hashable, Sendable {
 
     case main
     case night
