@@ -92,8 +92,9 @@ struct CalendarDayView: View {
     @State var dayOrigin: CGPoint = .zero
     /// How many minutes below the new event's start the finger holds it.
     @State var newEventGrab: Int?
-    /// Where the day pages are, which only the day's title reads.
-    @State var titleScroll = CalendarDayTitle.Scroll()
+    /// Where the day pages are, which only the parts of the header that ride with them read, and how tall each day's
+    /// all-day area is.
+    @State var dayScroll = CalendarDayScroll()
 
     // MARK: - Body
     var body: some View {
@@ -112,7 +113,7 @@ struct CalendarDayView: View {
                     chosenDay = day
                     viewModel.navigate(.page(steps: steps))
                 },
-                onScroll: { [titleScroll] in titleScroll.update(leading: $0, trailing: $1, progress: $2) },
+                onScroll: { [dayScroll] in dayScroll.update(leading: $0, trailing: $1, progress: $2) },
                 page: { timeline(day: $0) }
             )
             .environment(\.calendarCarriedTaskRow, rowCarry.row)
@@ -251,57 +252,27 @@ extension CalendarDayView {
             .padding(.bottom, 6)
             headerDivider
             // The title rides with the day's page.
-            CalendarDayTitle(day: shownDay, scroll: titleScroll)
+            CalendarDayTitle(day: shownDay, scroll: dayScroll)
                 .padding(.vertical, 8)
                 .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .calendarDay).minY }, action: {
                     allDayZoneTop = $0
                 })
-            CalendarAllDayRow(
-                items: allDayItems(shownDay),
-                selectedItemId: state.selectedItemId,
-                highlightedItemId: highlightedItemId,
-                drag: state.drag,
-                handlers: handlers(day: shownDay)
-            )
-            // Ends the header: below it is the timeline itself.
-            headerDivider
+            // Each day's all-day area rides with its page and ends the header: below it is the timeline itself.
+            CalendarAllDayPages(day: shownDay, scroll: dayScroll) { key in
+                CalendarAllDayRow(
+                    items: allDayItems(key),
+                    selectedItemId: state.selectedItemId,
+                    highlightedItemId: highlightedItemId,
+                    drag: state.drag,
+                    handlers: handlers(day: key)
+                )
+            }
         }
         // The header keeps its shape at the largest text sizes, as the system Calendar's: a week still fits a line.
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         // In a change to or from a month, the header rides on the month's row of the selected day, the strip as wide.
         .offset(y: zoomStripShift)
     }
-
-    /// The colours of the shown day's timeline that lie under the header and the bars above it, blurred until only the
-    /// colours remain, made a little more vivid and veiled a little, so the header glows with the items it covers
-    /// without showing their shapes, on white in light mode and on black in dark mode. Only the follower inside it
-    /// redraws as the day scrolls. It is a picture only and takes no touches.
-    var headerBackdrop: some View {
-        CalendarTimelineFollower(
-            frames: frames,
-            base: topBarsHeight,
-            content: CalendarTimelineColors(
-                day: dayState(shownDay),
-                geometry: CalendarGeometry(hourHeight: CGFloat(hourHeight))
-            )
-        )
-        .frame(height: topBarsHeight + headerHeight + Self.backdropBleed, alignment: .top)
-        // On the paper the page shows, so the header glows with its haze as with the items it covers.
-        .background(alignment: .top) { CalendarPaperHaze(paper: paper, pageHeight: topBarsHeight + dayHeight) }
-        .clipped()
-        .blur(radius: 24, opaque: true)
-        .saturation(1.8)
-        .overlay(.background.opacity(0.12))
-        .frame(height: topBarsHeight + headerHeight, alignment: .top)
-        .clipped()
-        // It covers the bars above the day view too, so the glass looks the same from the top of the screen down.
-        .offset(y: -topBarsHeight)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-    }
-
-    /// How far below the header the backdrop still takes colour from, so its lower edge does not fade to nothing.
-    static var backdropBleed: CGFloat { 48 }
 
     /// A line of the header, half a point thick (one and a half pixels on a three-times screen), a little stronger
     /// than a system divider so it reads over the coloured backdrop.
@@ -327,7 +298,8 @@ extension CalendarDayView {
             hourHeight: hourHeight,
             pinchY: pinchY,
             startId: CalendarGeometry.hourId(startHour(day: key), day: key),
-            topInset: headerHeight,
+            // Each day's timeline starts below its own all-day area, as each page of the system Calendar does.
+            topInset: headerHeight - dayScroll.allDayHeight(of: shownDay) + dayScroll.allDayHeight(of: key),
             // Today brings today's timeline back to the current time.
             startRequests: key == state.today ? todayRequests : 0,
             // Only the shown day's timeline moves the haze; the pages beside it are laid out but not looked at.
@@ -374,17 +346,5 @@ extension CalendarDayView {
         .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .calendarDay) }, action: { frame in
             if key == shownDay { frames.viewport = frame }
         })
-    }
-}
-
-/// The paper under the day's header, where the page's haze is: a view of its own, so only it redraws as the haze moves.
-private struct CalendarPaperHaze: View {
-
-    let paper: PaperScroll
-    let pageHeight: CGFloat
-
-    var body: some View {
-        PaperPattern(scrolled: paper.offset, pageHeight: pageHeight)
-            .frame(height: pageHeight, alignment: .top)
     }
 }

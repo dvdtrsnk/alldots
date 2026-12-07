@@ -1,14 +1,13 @@
 import SwiftUI
 
 /// The title of the shown day with its week number, which rides with the day's page as the system Calendar's does:
-/// while the pages move, the title of each day in view moves with its page, clipped to the width of the view. Only
-/// this view reads where the pages are, so a frame of their move redraws the title and nothing else of the day view.
+/// while the pages move, the title of each day in view moves with its page, clipped to the width of the view.
 struct CalendarDayTitle: View {
 
     // MARK: - Dependencies
     /// The day shown while the pages have not reported where they are.
     let day: String
-    let scroll: Scroll
+    let scroll: CalendarDayScroll
 
     // MARK: - State
     @State private var width: CGFloat = 0
@@ -32,32 +31,11 @@ struct CalendarDayTitle: View {
     }
 }
 
-// MARK: - Scroll
-extension CalendarDayTitle {
-
-    /// Where the day pages are: the days of the two pages in view and how far the second has come in, as a share of
-    /// the width.
-    @Observable
-    @MainActor
-    final class Scroll {
-        var leading: String?
-        var trailing: String?
-        var progress: CGFloat = 0
-
-        func update(leading: String, trailing: String, progress: CGFloat) {
-            self.leading = leading
-            self.trailing = trailing
-            self.progress = progress
-        }
-    }
-}
-
 // MARK: - Private
 private extension CalendarDayTitle {
 
-    /// The day most of whose page is in view.
     var shownDay: String {
-        (scroll.progress > 0.5 ? scroll.trailing : scroll.leading) ?? day
+        scroll.visibleDay(resting: day)
     }
 
     func title(_ day: String) -> some View {
