@@ -394,7 +394,20 @@ private fun WorkItem.calendarEdit(change: ItemChange, following: Boolean): Calen
     is ItemChange.Reschedule -> change.schedule.toCalendarSchedule()?.let {
         CalendarItemEdit(id, series, schedule = it, following = following)
     }
-    else -> null
+    is ItemChange.Done,
+    ItemChange.WontDo,
+    is ItemChange.Description,
+    is ItemChange.Flagged,
+    is ItemChange.Repeat,
+    is ItemChange.SeriesEnd,
+    ItemChange.SkipOccurrence,
+    is ItemChange.Project,
+    is ItemChange.AddPerson,
+    is ItemChange.RemovePerson,
+    is ItemChange.RemoveFile,
+    is ItemChange.Unlink,
+    is ItemChange.Relink,
+    -> null
 }
 
 /** The schedule as the calendar draws it; `null` without a day, or with a value that is not a day or a time. */
