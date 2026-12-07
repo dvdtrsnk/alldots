@@ -1,3 +1,4 @@
+import AuthenticationServices
 import CoreKit
 import XCTest
 
@@ -17,8 +18,8 @@ final class LoginViewModelTests: XCTestCase {
             ended.fulfill()
         }
         defer { observer.cancel() }
-        model.publish(.signingIn)
-        try await eventually { viewModel.state == .signingIn }
+        model.publish(.signingIn(provider: nil))
+        try await eventually { viewModel.state == .signingIn(provider: nil) }
         model.publish(.failed(.unauthorized))
         try await eventually { viewModel.state == .failed(.unauthorized) }
         XCTAssertEqual(viewModel.state, .failed(.unauthorized))
@@ -48,7 +49,7 @@ final class LoginViewModelTests: XCTestCase {
         weak var weakModel: ScriptedLoginScreenModel?
         var viewModel: LoginViewModel?
         do {
-            let model = ScriptedLoginScreenModel(state: .signingIn)
+            let model = ScriptedLoginScreenModel(state: .signingIn(provider: nil))
             weakModel = model
             viewModel = LoginViewModel(model: model)
         }
@@ -61,18 +62,130 @@ final class LoginViewModelTests: XCTestCase {
     @MainActor
     func testMessagesFollowTheState() {
         XCTAssertNil(LoginState.editing(resetRequested: false).message)
-        XCTAssertNil(LoginState.signingIn.message)
+        XCTAssertNil(LoginState.signingIn(provider: nil).message)
+        XCTAssertNil(LoginState.signingIn(provider: .google).message)
         XCTAssertNotNil(LoginState.editing(resetRequested: true).message)
         let failures: [FailureKind?] = [.rejected, .unauthorized, .unavailable, .invalidData, .notFound, nil]
         let messages = Set(failures.compactMap { LoginState.failed($0).message })
         // Each typed failure the form can meet has its own text; the rest share the unexpected one.
         XCTAssertEqual(messages.count, 4)
         XCTAssertTrue(LoginState.failed(nil).isFailure)
-        XCTAssertFalse(LoginState.signingIn.isFailure)
-        XCTAssertTrue(LoginState.signingIn.isSigningIn)
+        XCTAssertFalse(LoginState.signingIn(provider: nil).isFailure)
+        XCTAssertTrue(LoginState.signingIn(provider: nil).isSigningIn)
+        XCTAssertTrue(LoginState.signingIn(provider: .apple).isSigningIn)
+        XCTAssertFalse(LoginState.editing(resetRequested: false).isSigningIn)
+    }
+
+    @MainActor
+    func testEachProviderFailureHasItsOwnTextNamingTheProvider() throws {
+        let texts = try ProviderSignInFailure.allCases.map { failure in
+            try XCTUnwrap(LoginState.providerFailed(.microsoft, failure).message)
+        }
+        XCTAssertEqual(Set(texts).count, ProviderSignInFailure.allCases.count)
+        texts.forEach { XCTAssertTrue($0.contains("Microsoft"), $0) }
+        XCTAssertTrue(LoginState.providerFailed(.apple, .failed).isFailure)
+    }
+
+    @MainActor
+    func testOnlyTheRunningProviderIsSigningIn() {
+        XCTAssertEqual(LoginState.signingIn(provider: .google).signingInProvider, .google)
+        XCTAssertNil(LoginState.signingIn(provider: nil).signingInProvider)
+        XCTAssertNil(LoginState.providerFailed(.google, .failed).signingInProvider)
+        XCTAssertEqual(Set(LoginProvider.allCases.map(\.identifier)).count, LoginProvider.allCases.count)
+    }
+
+    @MainActor
+    func testAProviderSignInIsForwardedWithTheServer() {
+        let model = ScriptedLoginScreenModel(state: .editing(resetRequested: false))
+        let viewModel = LoginViewModel(model: model)
+        viewModel.signIn(server: "s.example", with: .google, providers: providers())
+        XCTAssertEqual(model.actions, [.signInWith(server: "s.example", provider: .google)])
+    }
+
+    @MainActor
+    func testEachBrowserOutcomeIsReportedToTheModel() async throws {
+        let callback = try XCTUnwrap(URL(string: "alldots://sign-in?handoff=code"))
+        let outcomes: [(ProviderSignIn, LoginAction)] = [
+            (providers(browser: { _ in callback }), .browserReturned(callbackUrl: callback.absoluteString)),
+            (providers(browser: { _ in throw ASWebAuthenticationSessionError(.canceledLogin) }), .providerCancelled),
+            (providers(browser: { _ in throw ASWebAuthenticationSessionError(.presentationContextInvalid) }),
+             .providerFailed)
+        ]
+        for (providers, expected) in outcomes {
+            let model = ScriptedLoginScreenModel(state: .editing(resetRequested: false))
+            let viewModel = LoginViewModel(model: model)
+            let observer = Task { await viewModel.observe() }
+            defer { observer.cancel() }
+            viewModel.signIn(server: "s", with: .google, providers: providers)
+            model.emit(.openBrowser(url: "https://accounts.example/auth"))
+            try await eventually { model.actions.last == expected }
+        }
+    }
+
+    @MainActor
+    func testEachAppleOutcomeIsReportedWithTheNonce() async throws {
+        let nonces = Recorder()
+        let authorized = ProviderSignIn.AppleOutcome.authorized(
+            identityToken: "t",
+            authorizationCode: "c",
+            givenName: "Jan",
+            familyName: nil
+        )
+        let outcomes: [(ProviderSignIn, LoginAction)] = [
+            (
+                providers(apple: { nonce in
+                    nonces.values.append(nonce)
+                    return authorized
+                }),
+                .appleAuthorized(identityToken: "t", authorizationCode: "c", givenName: "Jan", familyName: nil)
+            ),
+            (providers(apple: { _ in throw ASAuthorizationError(.canceled) }), .providerCancelled),
+            (providers(apple: { _ in throw ASAuthorizationError(.failed) }), .providerFailed),
+            (providers(apple: { _ in .failed }), .providerFailed)
+        ]
+        for (providers, expected) in outcomes {
+            let model = ScriptedLoginScreenModel(state: .editing(resetRequested: false))
+            let viewModel = LoginViewModel(model: model)
+            let observer = Task { await viewModel.observe() }
+            defer { observer.cancel() }
+            viewModel.signIn(server: "s", with: .apple, providers: providers)
+            model.emit(.askApple(nonce: "the-nonce"))
+            try await eventually { model.actions.last == expected }
+        }
+        XCTAssertEqual(nonces.values, ["the-nonce"])
+    }
+
+    @MainActor
+    func testAnAskBeforeAnyProviderSignInFails() async throws {
+        let model = ScriptedLoginScreenModel(state: .editing(resetRequested: false))
+        let viewModel = LoginViewModel(model: model)
+        let observer = Task { await viewModel.observe() }
+        defer { observer.cancel() }
+        model.emit(.openBrowser(url: "https://accounts.example/auth"))
+        try await eventually { model.actions == [.providerFailed] }
+    }
+
+    @MainActor
+    func testABrowserAddressThatIsNoURLFailsWithoutOpening() async {
+        let opened = Recorder()
+        let providers = providers(browser: { url in
+            opened.values.append(url.absoluteString)
+            return url
+        })
+        let outcome = await providers.openBrowser("")
+        XCTAssertEqual(outcome, .failed)
+        XCTAssertEqual(opened.values, [])
     }
 
     // MARK: - Helpers
+    @MainActor
+    private func providers(
+        browser: @escaping @MainActor (URL) async throws -> URL = { $0 },
+        apple: @escaping @MainActor (String) async throws -> ProviderSignIn.AppleOutcome = { _ in .cancelled }
+    ) -> ProviderSignIn {
+        ProviderSignIn(authenticate: browser, authorize: apple)
+    }
+
     @MainActor
     private func eventually(_ condition: @MainActor () -> Bool) async throws {
         for _ in 0..<200 {
@@ -81,4 +194,11 @@ final class LoginViewModelTests: XCTestCase {
         }
         XCTFail("The condition did not hold in time")
     }
+}
+
+/// What a stubbed sheet was handed, read back on the main actor.
+@MainActor
+private final class Recorder {
+
+    var values: [String] = []
 }

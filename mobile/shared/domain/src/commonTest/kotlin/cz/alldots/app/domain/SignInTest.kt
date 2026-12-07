@@ -22,6 +22,32 @@ internal class RecordingAuth(
         signIns += Triple(serverUrl, email, password)
         return RepositoryResult.Content(Session(serverUrl, SessionUser("u", email, "cs", "member")))
     }
+    val externalStarts = mutableListOf<Pair<String, ExternalSignInProvider>>()
+    val appleStarts = mutableListOf<String>()
+    val appleFinishes = mutableListOf<AppleSignInCredential>()
+    override suspend fun startExternalSignIn(
+        serverUrl: String,
+        provider: ExternalSignInProvider,
+    ): RepositoryResult<ExternalSignInStart> {
+        externalStarts += serverUrl to provider
+        return RepositoryResult.Content(ExternalSignInStart(serverUrl, "https://provider.example", "v"))
+    }
+    override suspend fun finishExternalSignIn(
+        start: ExternalSignInStart,
+        callbackUrl: String,
+    ): RepositoryResult<ExternalSignInOutcome> =
+        RepositoryResult.Content(ExternalSignInOutcome.Refused(ExternalSignInRefusal.CANCELLED))
+    override suspend fun startAppleSignIn(serverUrl: String): RepositoryResult<AppleSignInStart> {
+        appleStarts += serverUrl
+        return RepositoryResult.Content(AppleSignInStart(serverUrl, "state", "nonce", "v"))
+    }
+    override suspend fun finishAppleSignIn(
+        start: AppleSignInStart,
+        credential: AppleSignInCredential,
+    ): RepositoryResult<ExternalSignInOutcome> {
+        appleFinishes += credential
+        return RepositoryResult.Content(ExternalSignInOutcome.Refused(ExternalSignInRefusal.CANCELLED))
+    }
     override suspend fun requestPasswordReset(serverUrl: String, email: String): RepositoryResult<Unit> {
         resets += serverUrl to email
         return RepositoryResult.Content(Unit)

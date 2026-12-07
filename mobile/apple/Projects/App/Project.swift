@@ -26,8 +26,9 @@ let project = Project(
                 "CFBundleName": "$(PRODUCT_NAME)",
                 "CFBundlePackageType": "$(PRODUCT_BUNDLE_PACKAGE_TYPE)",
                 "CFBundleShortVersionString": "$(MARKETING_VERSION)",
-                // The scheme a browser sign-in returns to (`alldots://oauth`), caught by the sign-in's own session;
-                // the only URL the scene reads is a password-reset link of alldots.app (`PasswordResetLink`).
+                // The scheme a browser sign-in returns to (`alldots://oauth` for a mail account, `alldots://sign-in`
+                // for signing in), caught by the sign-in's own session; the only URL the scene reads is a
+                // password-reset link of alldots.app (`PasswordResetLink`).
                 "CFBundleURLTypes": [
                     [
                         "CFBundleURLName": "$(PRODUCT_BUNDLE_IDENTIFIER).oauth",
@@ -109,8 +110,9 @@ let project = Project(
             ],
             // A Debug build is signed for the APNs sandbox, a Release build (App Store, TestFlight, Ad Hoc) for
             // production; `aps-environment` of the iOS entitlements and `AlldotsApnsEnvironment` follow it.
-            // The macOS app claims alldots.app (Associated Domains) only in Release: on macOS that entitlement needs a
-            // provisioning profile, and the Debug build and its tests are signed ad hoc without one.
+            // The macOS app claims alldots.app (Associated Domains) and Sign in with Apple only in Release: on macOS
+            // those entitlements need a provisioning profile, and the Debug build and its tests are signed ad hoc
+            // without one.
             settings: .settings(
                 base: AlldotsProject.kotlinFrameworkScriptSettings
                     .merging([
