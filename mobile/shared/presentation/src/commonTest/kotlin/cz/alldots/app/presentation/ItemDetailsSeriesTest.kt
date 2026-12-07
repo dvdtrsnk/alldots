@@ -11,6 +11,8 @@ import cz.alldots.app.domain.Schedule
 import cz.alldots.app.domain.SeriesPlace
 import cz.alldots.app.domain.WorkItem
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -201,4 +203,32 @@ class ItemDetailsSeriesTest : MainDispatcherTest() {
         assertTrue(fake.updates.isEmpty())
         vm.close()
     }
+
+    @Test fun `the answer to whom a change is for never shows the occurrence without the change`() =
+        runTest(dispatcher) {
+            val occurrence = meeting.copy(id = "s1@$WORK_TODAY", series = SeriesPlace("s1", WORK_TODAY))
+            // The split answers the occurrence of the new series, which has the change.
+            fake.onUpdateFollowing = { item, _ -> RepositoryResult.Content(item.copy(title = "Porada")) }
+            for (scope in CalendarChangeScope.entries) {
+                task(occurrence)
+                val vm = sheet(ItemKind.EVENT, occurrence.id)
+                runCurrent()
+                vm.onAction(ItemDetailsAction.SetTitle("Porada"))
+                runCurrent()
+                // Every state the sheet passes through, as a collector that sees each one would show it.
+                val shown = mutableListOf<ItemDetailsState>()
+                val watching = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                    vm.state.collect { shown += it }
+                }
+
+                vm.onAction(ItemDetailsAction.ApplyScope(scope))
+                runCurrent()
+
+                val answered = shown.filterNot { it.askingScope }
+                assertTrue(answered.isNotEmpty(), "$scope")
+                assertEquals(listOf("Porada"), answered.map { it.title }.distinct(), "$scope")
+                watching.cancel()
+                vm.close()
+            }
+        }
 }
