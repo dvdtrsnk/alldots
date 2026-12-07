@@ -50,19 +50,10 @@ val CalendarEntry.isEditable: Boolean
  * The writes of the calendar, each guarded by the rule that decides whether it applies: only a stored event or task
  * can be moved, finished, copied or removed, only a task can be done, and only a task can be put into an event.
  */
-class EditCalendarEntry(private val repository: CalendarRepository) {
-    /**
-     * Gives [entry] [schedule]; with [following], an occurrence of a repeating event takes it together with every later
-     * occurrence of its series.
-     */
-    suspend fun reschedule(
-        entry: CalendarEntry,
-        schedule: CalendarSchedule,
-        following: Boolean = false,
-    ): RepositoryResult<Unit> = when {
-        following && !entry.isRepeatingEvent -> refused(false)
+class EditCalendarEntry(internal val repository: CalendarRepository) {
+    /** Gives [entry] [schedule]; [rescheduleFollowing] moves the later occurrences of a repeating event with it. */
+    suspend fun reschedule(entry: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<Unit> = when {
         !entry.isEditable || schedule == entry.schedule -> refused(entry.isEditable)
-        following -> repository.rescheduleFollowing(entry, schedule)
         // A trace is a past day of a task's chain: only its time changes, the day stays.
         entry.kind == CalendarEntryKind.TRACE ->
             if (schedule.date == entry.date) repository.setTraceDayTime(entry, schedule) else refused(true)
@@ -154,6 +145,19 @@ class EditCalendarEntry(private val repository: CalendarRepository) {
 }
 
 /** A move to a place the entry already is changes nothing and is not an error. */
+/**
+ * Gives [entry], an occurrence of a repeating event, and every later occurrence of its series [schedule]. Answers the id
+ * of the series that holds them afterwards.
+ */
+suspend fun EditCalendarEntry.rescheduleFollowing(
+    entry: CalendarEntry,
+    schedule: CalendarSchedule,
+): RepositoryResult<String> = when {
+    !entry.isRepeatingEvent || !entry.isEditable -> RepositoryResult.Failure(FailureKind.REJECTED)
+    schedule == entry.schedule -> RepositoryResult.Content(entry.seriesId.orEmpty())
+    else -> repository.rescheduleFollowing(entry, schedule)
+}
+
 private fun refused(editable: Boolean): RepositoryResult<Unit> =
     if (editable) RepositoryResult.Content(Unit) else RepositoryResult.Failure(FailureKind.REJECTED)
 
@@ -166,7 +170,10 @@ sealed interface NewCalendarItemOutcome {
 }
 
 /** Creates a new event or task after the checks that need no server: a title and a schedule that fits its kind. */
-class CreateCalendarItem(private val repository: CalendarRepository) {
+class CreateCalendarItem(
+    private val repository: CalendarRepository,
+    private val changes: CalendarChanges? = null,
+) {
     suspend operator fun invoke(draft: NewCalendarItem): RepositoryResult<NewCalendarItemOutcome> {
         val kindFits = draft.kind == CalendarEntryKind.EVENT || draft.kind == CalendarEntryKind.TASK
         val title = singleLineTitle(draft.title)
@@ -181,9 +188,40 @@ class CreateCalendarItem(private val repository: CalendarRepository) {
         )
         return when (val created = repository.create(trimmed)) {
             is RepositoryResult.Failure -> created
-            is RepositoryResult.Content -> RepositoryResult.Content(NewCalendarItemOutcome.Created(created.value))
+            is RepositoryResult.Content -> {
+                changes?.created(trimmed.asEntry(created.value))
+                RepositoryResult.Content(NewCalendarItemOutcome.Created(created.value))
+            }
         }
     }
+}
+
+/**
+ * The entry the new item [id] made of this draft is, as the timeline shows it: a repeating event by its first
+ * occurrence, a task open. An event without a calendar is on the default one, which the draft does not name.
+ */
+internal fun NewCalendarItem.asEntry(id: String): CalendarEntry {
+    val repeats = kind == CalendarEntryKind.EVENT && repeat != CalendarRepeat.NEVER
+    return CalendarEntry(
+        id = id,
+        kind = kind,
+        title = title,
+        calendarId = calendarId,
+        date = schedule.date,
+        endDate = schedule.endDate,
+        timeFrom = schedule.timeFrom,
+        timeTo = schedule.timeTo,
+        effectiveTo = schedule.timeTo ?: schedule.timeFrom,
+        allDay = schedule.allDay,
+        status = CalendarEntry.STATUS_OPEN.takeIf { kind == CalendarEntryKind.TASK },
+        place = place,
+        readOnly = false,
+        version = null,
+        seriesId = id.takeIf { repeats },
+        occurrenceDate = schedule.date.takeIf { repeats },
+        alertMinutes = alertMinutes,
+        travelMinutes = travelMinutes,
+    )
 }
 
 /**

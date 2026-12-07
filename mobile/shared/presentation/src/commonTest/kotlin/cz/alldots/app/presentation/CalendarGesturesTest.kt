@@ -257,10 +257,8 @@ class CalendarGesturesTest : MainDispatcherTest() {
             act(vm, CalendarAction.Gesture.EndDrag(true))
             assertEquals(STANDUP.id, vm.state.value.askingScope)
             assertNull(vm.state.value.selectedItemId)
-            assertEquals(
-                CalendarDrag(STANDUP.id, "2026-10-16", false, 8 * 60, 8 * 60 + 30, null, false),
-                vm.state.value.drag,
-            )
+            assertNull(vm.state.value.drag)
+            assertEquals(8 * 60 to 8 * 60 + 30, vm.item(STANDUP.id).let { it.startMinutes to it.endMinutes })
             assertEquals(listOf("window"), repository.calls)
             vm.close()
         }

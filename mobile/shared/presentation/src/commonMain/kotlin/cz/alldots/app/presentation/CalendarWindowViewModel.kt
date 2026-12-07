@@ -50,7 +50,8 @@ internal fun initialCalendarState(initialDay: String): CalendarState {
  * cannot hold back what the calendar shows.
  *
  * A move written from the calendar is shown at once ([writesShown]) and stays shown, over every read of the window,
- * until a read made after its write answered shows it as the server holds it.
+ * until a read made after its write answered shows it as the server holds it. An entry created elsewhere
+ * ([CalendarChanges.created]) is shown at once too, until a read made after its creation is shown.
  *
  * Once the server has named today, an answer that names another day means the date changed while the calendar stayed
  * open (the app came back to the front on a later day): the day view then shows the new today, whatever day it showed;
@@ -71,7 +72,7 @@ abstract class CalendarWindowViewModel internal constructor(
     private var serverToday: CalendarDay? = null
 
     /** The writes of this calendar shown before the read of the window after them. */
-    internal val writesShown = CalendarWritesShown(changes)
+    internal val writesShown = CalendarWritesShown()
 
     /** The window of the read under way, and whether a change reported meanwhile asks for one more read after it. */
     private var reading: Pair<CalendarDay, CalendarDay>? = null
@@ -80,6 +81,11 @@ abstract class CalendarWindowViewModel internal constructor(
 
     internal fun start() {
         load(showLoading = true)
+        viewModelScope.launch {
+            changes.created.collect { entry ->
+                writesShown.created(entry)?.let { days -> update { it.copy(days = days) } }
+            }
+        }
         viewModelScope.launch {
             changes.revision.collect { revision ->
                 if (revision != seenRevision) {
@@ -153,7 +159,7 @@ abstract class CalendarWindowViewModel internal constructor(
             ensureActive()
             reading = null
             when (result) {
-                is RepositoryResult.Content -> show(result.value, Read(day, from, to, number, revision))
+                is RepositoryResult.Content -> show(result.value, Read(day, from, to, number))
                 is RepositoryResult.Failure -> failed(result.kind)
                 null -> failed(null)
             }
@@ -167,7 +173,7 @@ abstract class CalendarWindowViewModel internal constructor(
         entries = timeline.entries.associateBy { it.id }
         hosted = hostedTasks(timeline.entries).filterKeys { it !in entries }
         loadedMonth = day.year to day.month
-        val days = writesShown.shown(window, from, to, read.number, read.revision)
+        val days = writesShown.shown(window, from, to, read.number)
         update {
             it.copy(
                 phase = CalendarPhase.CONTENT,
@@ -182,7 +188,6 @@ abstract class CalendarWindowViewModel internal constructor(
                 sleepDrag = null,
                 busy = false,
                 askingScope = null,
-                awaitsWrite = writesShown.awaitsWrite,
             )
         }
         val dayChanged = serverToday != null && serverToday != timeline.today
@@ -191,22 +196,20 @@ abstract class CalendarWindowViewModel internal constructor(
     }
 
     private fun failed(kind: FailureKind?) {
-        writesShown.failed()
         update {
             if (it.days.isEmpty()) {
                 it.copy(phase = CalendarPhase.ERROR, failure = kind, busy = false, drag = null, sleepDrag = null)
             } else {
                 it.copy(problem = true, problemFailure = kind, busy = false, drag = null, sleepDrag = null)
-            }.copy(awaitsWrite = false)
+            }
         }
     }
 
-    /** A read of the window: the day it was made for, the days it covers, its number and the revision it began at. */
+    /** A read of the window: the day it was made for, the days it covers and its number. */
     private data class Read(
         val day: CalendarDay,
         val from: CalendarDay,
         val to: CalendarDay,
         val number: Int,
-        val revision: Int,
     )
 }

@@ -12,6 +12,8 @@ import cz.alldots.app.domain.LoadCalendarWindow
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.ScheduleEditing
 import cz.alldots.app.domain.isEditable
+import cz.alldots.app.domain.map
+import cz.alldots.app.domain.rescheduleFollowing
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
@@ -83,7 +85,9 @@ abstract class CalendarGestureViewModel internal constructor(
     /**
      * The end of a drag: a drop ([CalendarAction.Gesture.EndDrag]), or the answer to the question a dropped move of a
      * repeating event asks ([CalendarAction.Gesture.ApplyScope], [CalendarAction.Gesture.CancelScope]). A drop that moves
-     * a repeating event asks first which occurrences it is for and keeps its preview until it is answered.
+     * a repeating event asks first which occurrences it is for, and shows the event where it was dropped until it is
+     * answered: the answer is given as the question goes away, so the screen under it already shows the move. Cancel
+     * puts the event back.
      */
     internal fun endDrag(action: CalendarAction.Gesture) {
         val scope = (action as? CalendarAction.Gesture.ApplyScope)?.scope
@@ -92,7 +96,8 @@ abstract class CalendarGestureViewModel internal constructor(
         val dropped = action is CalendarAction.Gesture.EndDrag && action.commit
         val asked = if (dropped) scopeQuestion(target, schedule) else null
         if (asked != null) {
-            update { it.copy(askingScope = asked, selectedItemId = null) }
+            val days = writesShown.ask(asked)
+            update { it.copy(askingScope = asked.itemId, selectedItemId = null).movedTo(days) }
             return
         }
         // An answer that no question is waiting for, a reload having cleared it, writes nothing.
@@ -100,8 +105,10 @@ abstract class CalendarGestureViewModel internal constructor(
         val commit = (action as? CalendarAction.Gesture.EndDrag)?.commit ?: answered
         dragTarget = null
         dragSchedule = null
+        // The move shown while asking makes way for the one written, which the write draws in the same state.
+        val back = writesShown.unask()
         if (target == null || schedule == null || !commit) {
-            update { it.copy(drag = null, askingScope = null) }
+            update { it.copy(drag = null, askingScope = null).movedTo(back) }
             return
         }
         val (itemId, hostId) = target
@@ -110,7 +117,10 @@ abstract class CalendarGestureViewModel internal constructor(
         queued(itemId, hostId, CalendarPlacing(itemId, schedule, following).takeIf { hostId == null }) { item, host ->
             when {
                 host != null -> edit.putTaskInEvent(item, host)
-                else -> edit.reschedule(item, schedule, following)
+                following -> edit.rescheduleFollowing(item, schedule).map { series ->
+                    writesShown.moved(item, series, schedule.date)
+                }
+                else -> edit.reschedule(item, schedule)
             }
         }
     }

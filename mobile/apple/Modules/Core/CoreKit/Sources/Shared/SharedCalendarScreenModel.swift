@@ -64,8 +64,7 @@ extension SharedCalendarScreenModel {
             busy: state.busy,
             problem: state.problem,
             problemFailure: state.problemFailure.map(FailureKind.init),
-            askingScope: state.askingScope,
-            awaitsWrite: state.awaitsWrite
+            askingScope: state.askingScope
         )
     }
 
@@ -157,7 +156,6 @@ private extension SharedCalendarScreenModel {
         case .invitations: SharedSDK.CalendarActionOpenInvitations.shared
         case .newItem(let day, let startMinutes):
             SharedSDK.CalendarActionOpenNewItem(day: day, startMinutes: startMinutes.map { KotlinInt(int: Int32($0)) })
-        case .newItemClosed: SharedSDK.CalendarActionOpenNewItemClosed.shared
         case .sleep(let night): SharedSDK.CalendarActionOpenSleep(night: night)
         case .agenda(let day): SharedSDK.CalendarActionOpenAgenda(day: day)
         }

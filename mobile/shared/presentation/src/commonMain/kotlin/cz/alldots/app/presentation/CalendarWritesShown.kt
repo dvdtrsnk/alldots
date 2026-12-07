@@ -1,9 +1,9 @@
 package cz.alldots.app.presentation
 
-import cz.alldots.app.domain.CalendarChanges
 import cz.alldots.app.domain.CalendarDay
 import cz.alldots.app.domain.CalendarEntry
 import cz.alldots.app.domain.CalendarEntryKind
+import cz.alldots.app.domain.CalendarInfo
 import cz.alldots.app.domain.CalendarSchedule
 import cz.alldots.app.domain.CalendarWindow
 import cz.alldots.app.domain.ScheduleEditing
@@ -21,21 +21,25 @@ internal class CalendarPlacing(
     var shownFromRead: Int? = null
 }
 
+/** An entry created elsewhere, shown until the read [shownFromRead] of the window, which was begun after its write. */
+private class CalendarCreation(val entry: CalendarEntry, val shownFromRead: Int)
+
 /**
  * What the calendar shows of its writes before the window read after them is shown: the moves drawn ahead of the
- * server ([place]) over every read of the window until a read made after their write answered, and whether a closed
- * sheet waits for the read after its write ([awaitWrites]). Reads of the window are numbered by [nextRead] and reported
- * by [shown].
+ * server ([place]) over every read of the window until a read made after their write answered, the move of a dropped
+ * repeating event while the person is asked which occurrences it is for ([ask]), and the entries just created
+ * ([created]) until a read shows them. Reads of the window are numbered by [nextRead] and reported by [shown].
+ *
+ * Every item is drawn under a key that stays when a write gives it another id ([moved]), so the item read after the
+ * write takes the place of the one drawn before it rather than fading in beside it.
  */
-internal class CalendarWritesShown(private val changes: CalendarChanges) {
+internal class CalendarWritesShown {
     private var placings: List<CalendarPlacing> = emptyList()
+    private var asked: CalendarPlacing? = null
+    private var creations: List<CalendarCreation> = emptyList()
+    private val keys = mutableMapOf<String, String>()
     private var window: Triple<CalendarWindow, CalendarDay, CalendarDay>? = null
     private var reads = 0
-    private var shownRevision = -1
-    private var awaitedRevision: Int? = null
-
-    /** Whether a closed sheet waits for a read of the window made after its write. */
-    val awaitsWrite: Boolean get() = awaitedRevision != null
 
     /** The number of a read of the window that starts now. */
     fun nextRead(): Int = ++reads
@@ -45,8 +49,7 @@ internal class CalendarWritesShown(private val changes: CalendarChanges) {
      * when it is not drawn.
      */
     fun place(placing: CalendarPlacing?): List<CalendarDayState>? {
-        val shown = window?.first?.timeline?.entries.orEmpty()
-        if (placing == null || shown.none { it.id == placing.itemId }) return null
+        if (placing == null || !window.holds(placing.itemId)) return null
         placings = placings + placing
         return days()
     }
@@ -63,41 +66,79 @@ internal class CalendarWritesShown(private val changes: CalendarChanges) {
         return days().takeIf { placings.size != before.size }
     }
 
-    /** A sheet that may have written closed: whether the window shown was read before the last write. */
-    fun awaitWrites(): Boolean {
-        awaitedRevision = changes.revision.value.takeIf { shownRevision < it }
-        return awaitsWrite
+    /**
+     * Draws the dropped move [placing] of one occurrence while the person is asked which occurrences it is for: the
+     * days with it, `null` when its item is not one of the window.
+     */
+    fun ask(placing: CalendarPlacing): List<CalendarDayState>? {
+        if (!window.holds(placing.itemId)) return null
+        asked = placing
+        return days()
+    }
+
+    /** The question was answered or dropped: the days without the move it showed, `null` when it showed none. */
+    fun unask(): List<CalendarDayState>? {
+        if (asked == null) return null
+        asked = null
+        return days()
+    }
+
+    /** [entry] was created and its write answered: the days with it, until a read made from now on is shown. */
+    fun created(entry: CalendarEntry): List<CalendarDayState>? {
+        creations = creations + CalendarCreation(entry, reads + 1)
+        return days()
     }
 
     /**
-     * The read [number] of [shownWindow], covering [from] to [to] and begun at [revision], is shown: the moves it
-     * holds are no longer drawn ahead. Returns its days with the moves still drawn.
+     * A write moved the occurrence [before] into the series [series], which gives it another id: from now on the
+     * occurrence of that series on [day] is drawn under the key [before] was.
      */
-    fun shown(
-        shownWindow: CalendarWindow,
-        from: CalendarDay,
-        to: CalendarDay,
-        number: Int,
-        revision: Int,
-    ): List<CalendarDayState> {
+    fun moved(before: CalendarEntry, series: String, day: CalendarDay) {
+        val after = "$series@$day"
+        val key = keyOf(before)
+        if (after != key && before.date == day) keys[after] = key
+    }
+
+    /**
+     * The read [number] of [shownWindow], covering [from] to [to], is shown: the moves and the entries it holds are no
+     * longer drawn ahead, and a question it ends no longer shows its move. Returns its days with the rest still drawn.
+     */
+    fun shown(shownWindow: CalendarWindow, from: CalendarDay, to: CalendarDay, number: Int): List<CalendarDayState> {
         window = Triple(shownWindow, from, to)
         placings = placings.filterNot { placing -> placing.shownFromRead?.let { number >= it } == true }
-        shownRevision = revision
-        if (awaitedRevision?.let { revision >= it } == true) awaitedRevision = null
-        return daysOf(shownWindow, from, to)
+        creations = creations.filterNot { number >= it.shownFromRead }
+        asked = null
+        return days().orEmpty()
     }
 
-    /** A read of the window failed: nothing is awaited any more, as no read is coming. */
-    fun failed() {
-        awaitedRevision = null
+    private val keyOf: (CalendarEntry) -> String = { entry -> entry.occurrenceKey.let { keys[it] ?: it } }
+
+    /** The days of the window shown with everything still drawn ahead of it, `null` before a window is shown. */
+    private fun days(): List<CalendarDayState>? {
+        val (shownWindow, from, to) = window ?: return null
+        val read = shownWindow.timeline.entries
+        val readKeys = read.map(keyOf).toSet()
+        val created = creations.map { it.entry.onCalendarOf(shownWindow.calendars) }.filter { keyOf(it) !in readKeys }
+        val entries = (read + created).placedBy(listOfNotNull(asked).let { placings + it })
+        return dayStatesOf(entries, from, to, CalendarColors(shownWindow.calendars), keyOf)
     }
-
-    private fun days(): List<CalendarDayState>? =
-        window?.let { (shownWindow, from, to) -> daysOf(shownWindow, from, to) }
-
-    private fun daysOf(shownWindow: CalendarWindow, from: CalendarDay, to: CalendarDay): List<CalendarDayState> =
-        dayStatesOf(shownWindow.timeline.entries.placedBy(placings), from, to, CalendarColors(shownWindow.calendars))
 }
+
+/** Whether the window shown holds the item [itemId]. */
+private fun Triple<CalendarWindow, CalendarDay, CalendarDay>?.holds(itemId: String): Boolean =
+    this?.first?.timeline?.entries.orEmpty().any { it.id == itemId }
+
+/** An entry created without a calendar named is on the one the server puts it on: the default, or that of tasks. */
+private fun CalendarEntry.onCalendarOf(calendars: List<CalendarInfo>): CalendarEntry {
+    if (calendarId != null) return this
+    val calendar = when (kind) {
+        CalendarEntryKind.TASK -> calendars.firstOrNull { it.systemKey == SYSTEM_TASKS }
+        else -> calendars.firstOrNull { it.isDefault }
+    }
+    return copy(calendarId = calendar?.id)
+}
+
+private const val SYSTEM_TASKS = "tasks"
 
 /** The entries with [placings] applied in order; a move of an item the entries do not hold changes nothing. */
 internal fun List<CalendarEntry>.placedBy(placings: List<CalendarPlacing>): List<CalendarEntry> =

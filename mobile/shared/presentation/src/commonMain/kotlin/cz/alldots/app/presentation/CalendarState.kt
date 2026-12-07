@@ -81,10 +81,12 @@ data class CalendarSleepDrag(
  * (drawn over it). [color] is the colour of its calendar, `#RRGGBB`. [editable] tells whether it can be
  * moved, finished or removed. [timeFrom] and [timeTo] are its own start and end as times of day, whichever day it is
  * drawn on: the stored ones, [timeTo] the end the server decides for an event without a stored end; both are `null`
- * for an item without a time.
+ * for an item without a time. [key] tells an item drawn before a write from the same item read after it, when the
+ * write gave it another [id]: an occurrence of a series stored as an item of its own, or moved into a new series.
  */
 data class CalendarItem(
     val id: String,
+    val key: String = id,
     val kind: CalendarItemKind,
     val title: String,
     val color: String,
@@ -172,14 +174,8 @@ data class CalendarState(
     val problem: Boolean,
     val problemFailure: FailureKind?,
     /**
-     * The repeating event whose dropped move waits for the person to say which occurrences it is for; its [drag]
-     * stays shown meanwhile. `null` while nothing asks.
+     * The repeating event whose dropped move waits for the person to say which occurrences it is for; the event is
+     * shown where it was dropped meanwhile. `null` while nothing asks.
      */
     val askingScope: String? = null,
-    /**
-     * `true` after a sheet that may have written to the calendar closed ([CalendarAction.Open.NewItemClosed]) while the
-     * window shown was read before that write: what the sheet held, such as the place of a new event, stays drawn until
-     * a read made after the write is shown.
-     */
-    val awaitsWrite: Boolean = false,
 )

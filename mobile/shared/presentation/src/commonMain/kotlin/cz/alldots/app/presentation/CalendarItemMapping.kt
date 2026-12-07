@@ -12,11 +12,17 @@ import cz.alldots.app.domain.TimelineLane
 import cz.alldots.app.domain.TraceOutcome
 import cz.alldots.app.domain.isEditable
 
-internal fun CalendarEntry.toItem(day: CalendarDay, color: String, lane: TimelineLane?): CalendarItem {
+internal fun CalendarEntry.toItem(
+    day: CalendarDay,
+    color: String,
+    lane: TimelineLane?,
+    key: String = occurrenceKey,
+): CalendarItem {
     val range = timedRange(day)
     val timedHere = range != null
     return CalendarItem(
         id = id,
+        key = key,
         kind = kind.toItemKind(),
         title = title,
         color = color,

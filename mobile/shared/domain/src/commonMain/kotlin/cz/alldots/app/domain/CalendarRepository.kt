@@ -1,21 +1,38 @@
 package cz.alldots.app.domain
 
 import cz.alldots.app.core.FailureKind
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
 /**
  * A counter every write of the calendar data raises, so a screen that shows data another screen changes (the
- * calendars sheet hides a calendar, an invitation is accepted) reloads without the two knowing each other.
+ * calendars sheet hides a calendar, an invitation is accepted) reloads without the two knowing each other. The
+ * entries created are told as well ([created]), as they will look once read, so a screen can show one at once.
  */
 class CalendarChanges {
     private val mutableRevision = MutableStateFlow(0)
     val revision: StateFlow<Int> = mutableRevision.asStateFlow()
+    private val mutableCreated = MutableSharedFlow<CalendarEntry>(extraBufferCapacity = CREATED_BUFFER)
+
+    /** Each entry created from now on, told once its write answered. */
+    val created: SharedFlow<CalendarEntry> = mutableCreated.asSharedFlow()
 
     fun changed() {
         mutableRevision.update { it + 1 }
+    }
+
+    /** [entry] was created; it is shown the way the next read will show it. */
+    fun created(entry: CalendarEntry) {
+        mutableCreated.tryEmit(entry)
+    }
+
+    private companion object {
+        const val CREATED_BUFFER = 16
     }
 }
 
@@ -133,9 +150,11 @@ interface CalendarRepository : EventTaskRepository {
 
     /**
      * Gives [entry], an occurrence of a repeating event, and every later occurrence of its series [schedule]: the
-     * later ones move by as many days and to the same times. A repository that cannot split a series refuses.
+     * later ones move by as many days and to the same times. Answers the id of the series that holds them afterwards:
+     * a new one, or the series itself when its first occurrence moved it as a whole. A repository that cannot split a
+     * series refuses.
      */
-    suspend fun rescheduleFollowing(entry: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<Unit> =
+    suspend fun rescheduleFollowing(entry: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<String> =
         RepositoryResult.Failure(FailureKind.REJECTED)
 
     /** Creates an event or a task; answers its id. */

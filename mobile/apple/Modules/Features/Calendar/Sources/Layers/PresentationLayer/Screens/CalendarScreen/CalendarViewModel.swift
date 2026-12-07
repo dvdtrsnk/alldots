@@ -17,8 +17,6 @@ final class CalendarViewModel: ObservableObject {
     @Published private(set) var newEvent: CalendarNewEvent?
     /// Whether the list the shared model opens next starts searching.
     private var searchesAgenda = false
-    /// Whether `newEvent` stays drawn after its sheet closed, until the days shown hold what the sheet saved.
-    private var newEventAwaitsWrite = false
 
     // MARK: - Init
     init(model: any CalendarScreenModel, router: any CalendarRouting) {
@@ -59,9 +57,9 @@ final class CalendarViewModel: ObservableObject {
     /// A long press on an empty place of `day` holds a new event starting at `startMinutes`, or moves the one held.
     func holdNewEvent(day: String, startMinutes: Int) {
         let start = min(max(startMinutes, 0), CalendarNewEvent.latestStart)
-        if newEvent?.day == day, newEvent?.startMinutes == start, !newEventAwaitsWrite { return }
-        newEventAwaitsWrite = false
-        newEvent = CalendarNewEvent(day: day, startMinutes: start, opened: false)
+        let held = CalendarNewEvent(day: day, startMinutes: start, opened: false)
+        if newEvent == held { return }
+        newEvent = held
     }
 
     /// Opens the calendar as a list with the cursor in its search, as the search button of the system Calendar does.
@@ -89,21 +87,12 @@ private extension CalendarViewModel {
 
     func apply(_ newState: CalendarState) {
         state = newState
-        if newEventAwaitsWrite, !newState.awaitsWrite {
-            newEventAwaitsWrite = false
-            newEvent = nil
-        }
     }
 
-    /// The sheet of the new event closed: an event it saved is drawn in its place until the days shown hold it, so its
-    /// place is never empty in between.
+    /// The sheet of the new event closed. An event it saved is already among the days shown, drawn by the shared model
+    /// from the moment its write answered, so the place the sheet held goes with the sheet.
     func newItemClosed() {
-        open(.newItemClosed)
-        if model.state.awaitsWrite, newEvent != nil {
-            newEventAwaitsWrite = true
-        } else {
-            newEvent = nil
-        }
+        newEvent = nil
     }
 
     func route(_ effect: CalendarEffect) {

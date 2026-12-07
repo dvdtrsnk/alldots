@@ -38,8 +38,6 @@ final class SharedCalendarMappingTests: XCTestCase {
         XCTAssertTrue(state.problem)
         XCTAssertEqual(state.problemFailure, .rejected)
         XCTAssertNil(SharedCalendarScreenModel.state(CalendarKotlin.state(.content)).problemFailure)
-        XCTAssertFalse(state.awaitsWrite)
-        XCTAssertTrue(SharedCalendarScreenModel.state(CalendarKotlin.state(.content, awaitsWrite: true)).awaitsWrite)
     }
 
     // MARK: - Days and items
@@ -62,6 +60,8 @@ final class SharedCalendarMappingTests: XCTestCase {
         XCTAssertEqual(mapped?.sleepEvening?.prepMinutes, 1350)
         XCTAssertNil(mapped?.sleepMorning)
         let item = mapped?.items.first
+        XCTAssertEqual(item?.id, "e1")
+        XCTAssertEqual(item?.key, "series@2026-10-16")
         XCTAssertEqual(item?.title, "Meeting")
         XCTAssertEqual(item?.color, "#007AFF")
         XCTAssertEqual(item?.endDate, "2026-10-18")
@@ -256,7 +256,6 @@ final class SharedCalendarMappingTests: XCTestCase {
         XCTAssertTrue(Model.action(.open(.calendars)) is SharedSDK.CalendarActionOpenCalendars)
         XCTAssertTrue(Model.action(.open(.invitations)) is SharedSDK.CalendarActionOpenInvitations)
         XCTAssertEqual((Model.action(.open(.newItem(day: "d"))) as? SharedSDK.CalendarActionOpenNewItem)?.day, "d")
-        XCTAssertTrue(Model.action(.open(.newItemClosed)) is SharedSDK.CalendarActionOpenNewItemClosed)
         XCTAssertEqual((Model.action(.open(.sleep(night: "n"))) as? SharedSDK.CalendarActionOpenSleep)?.night, "n")
         XCTAssertEqual((Model.action(.open(.agenda(day: "d"))) as? SharedSDK.CalendarActionOpenAgenda)?.day, "d")
     }

@@ -394,7 +394,7 @@ class HttpCalendarRepositoryTest {
             }
         }
 
-        assertEquals(RepositoryResult.Content(Unit), repo.rescheduleFollowing(occurrence, schedule))
+        assertEquals(RepositoryResult.Content("split1"), repo.rescheduleFollowing(occurrence, schedule))
 
         assertEquals(
             listOf(HttpMethod.Post to "/api/events/series/series1/split", HttpMethod.Patch to "/api/items/split1"),

@@ -136,6 +136,8 @@ class FakeCalendarRepository(val changes: CalendarChanges = CalendarChanges()) :
     var lastSchedule: CalendarSchedule? = null
     var lastRescheduled: CalendarEntry? = null
     var lastDraft: NewCalendarItem? = null
+    /** The series a move of the later occurrences answers; `null` answers the moved entry's own series. */
+    var splitSeriesId: String? = null
 
     /** When set, every write waits for it before it answers. */
     var writeGate: CompletableDeferred<Unit>? = null
@@ -202,11 +204,17 @@ class FakeCalendarRepository(val changes: CalendarChanges = CalendarChanges()) :
         return write()
     }
 
-    override suspend fun rescheduleFollowing(entry: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<Unit> {
+    override suspend fun rescheduleFollowing(
+        entry: CalendarEntry,
+        schedule: CalendarSchedule,
+    ): RepositoryResult<String> {
         calls += "reschedule following ${entry.id}"
         lastSchedule = schedule
         lastRescheduled = entry
-        return write()
+        return when (val written = write()) {
+            is RepositoryResult.Content -> RepositoryResult.Content(splitSeriesId ?: entry.seriesId.orEmpty())
+            is RepositoryResult.Failure -> written
+        }
     }
 
     override suspend fun create(draft: NewCalendarItem): RepositoryResult<String> {

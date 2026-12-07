@@ -94,6 +94,8 @@ public struct CalendarEventTask: Equatable, Sendable, Identifiable {
 public struct CalendarItem: Equatable, Sendable {
 
     public let id: String
+    /// Tells the item drawn before a write from the same item read after it, when the write gave it another `id`.
+    public let key: String
     public let kind: CalendarItemKind
     public let title: String
     /// The colour of its calendar, `#RRGGBB`.
@@ -126,6 +128,7 @@ public struct CalendarItem: Equatable, Sendable {
 
     public init(
         id: String,
+        key: String? = nil,
         kind: CalendarItemKind,
         title: String,
         color: String,
@@ -154,6 +157,7 @@ public struct CalendarItem: Equatable, Sendable {
         repeating: Bool = false
     ) {
         self.id = id
+        self.key = key ?? id
         self.kind = kind
         self.title = title
         self.color = color
@@ -289,12 +293,9 @@ public struct CalendarState: Equatable, Sendable {
     public var busy: Bool
     public var problem: Bool
     public var problemFailure: FailureKind?
-    /// The repeating event whose dropped move waits for the person to say which occurrences it is for; its `drag`
-    /// stays shown meanwhile.
+    /// The repeating event whose dropped move waits for the person to say which occurrences it is for; the event is
+    /// shown where it was dropped meanwhile.
     public var askingScope: String?
-    /// True after the new item sheet closed while the days shown were read before what it may have written: what the
-    /// sheet held, such as the place of a new event, stays drawn until a read made after that write is shown.
-    public var awaitsWrite: Bool
 
     public init(
         phase: CalendarPhase,
@@ -314,8 +315,7 @@ public struct CalendarState: Equatable, Sendable {
         busy: Bool = false,
         problem: Bool = false,
         problemFailure: FailureKind? = nil,
-        askingScope: String? = nil,
-        awaitsWrite: Bool = false
+        askingScope: String? = nil
     ) {
         self.phase = phase
         self.zoom = zoom
@@ -335,6 +335,5 @@ public struct CalendarState: Equatable, Sendable {
         self.problem = problem
         self.problemFailure = problemFailure
         self.askingScope = askingScope
-        self.awaitsWrite = awaitsWrite
     }
 }

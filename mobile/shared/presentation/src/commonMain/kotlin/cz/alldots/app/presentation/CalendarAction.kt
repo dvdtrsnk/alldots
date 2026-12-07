@@ -126,9 +126,6 @@ sealed interface CalendarAction {
         /** A new item on [day], starting at [startMinutes] of the day when it is given. */
         data class NewItem(val day: String, val startMinutes: Int? = null) : Open
 
-        /** The new item sheet closed, saved or cancelled. */
-        data object NewItemClosed : Open
-
         data class Sleep(val night: String) : Open
 
         /** The calendar as a list from [day] (`YYYY-MM-DD`) on. */

@@ -59,6 +59,20 @@ final class CalendarItemCopyTests: XCTestCase {
         XCTAssertEqual(item().identity, "t1@2026-10-16")
     }
 
+    /// An occurrence a write stores under another id keeps its key, so it stays the same view on the timeline.
+    func testTheIdentityFollowsTheKeyNotTheId() {
+        let stored = CalendarItem(
+            id: "stored1", key: "series@2026-10-16", kind: .event, title: "Lunch", color: "#007AFF",
+            date: "2026-10-16", allDay: false, startMinutes: 720, endMinutes: 780
+        )
+        let virtual = CalendarItem(
+            id: "series@2026-10-16", kind: .event, title: "Lunch", color: "#007AFF",
+            date: "2026-10-16", allDay: false, startMinutes: 720, endMinutes: 780
+        )
+
+        XCTAssertEqual(stored.identity, virtual.identity)
+    }
+
     // MARK: - Copy
     func testTheTimeTextShowsTheRangeOrJustTheStart() {
         XCTAssertEqual(item().timeText, CalendarDates.range(from: 840, to: 930))

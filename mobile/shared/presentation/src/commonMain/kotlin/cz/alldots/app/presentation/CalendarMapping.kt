@@ -47,6 +47,7 @@ internal fun dayStatesOf(
     from: CalendarDay,
     to: CalendarDay,
     colors: CalendarColors,
+    keyOf: (CalendarEntry) -> String = { it.occurrenceKey },
 ): List<CalendarDayState> {
     val nights = entries.mapNotNull { entry -> entry.sleep?.let { it.night to it } }.toMap()
     val days = generateSequence(from) { if (it < to) it.plusDays(1) else null }.toList()
@@ -54,7 +55,7 @@ internal fun dayStatesOf(
         val items = entries.filter { it.kind != CalendarEntryKind.SLEEP && it.occursOn(day) }
         CalendarDayState(
             date = day.toString(),
-            items = items.laidOut(day, colors),
+            items = items.laidOut(day, colors, keyOf),
             sleepEvening = nights[day]?.toState(day),
             sleepMorning = nights[day.plusDays(-1)]?.toState(day),
         )
@@ -71,12 +72,27 @@ private fun CalendarEntry.spansDays(): Boolean {
     return kind == CalendarEntryKind.EVENT && last != null && last > date
 }
 
-private fun List<CalendarEntry>.laidOut(day: CalendarDay, colors: CalendarColors): List<CalendarItem> {
+private fun List<CalendarEntry>.laidOut(
+    day: CalendarDay,
+    colors: CalendarColors,
+    keyOf: (CalendarEntry) -> String,
+): List<CalendarItem> {
     val timed = mapNotNull { entry -> entry.timedRange(day)?.let { entry to it } }
     val lanes = layoutTimeline(timed.map { it.second })
     val laneOf = timed.zip(lanes).associate { (timedEntry, lane) -> timedEntry.first.id to lane }
-    return map { entry -> entry.toItem(day, colors.of(entry), laneOf[entry.id]) }
+    return map { entry -> entry.toItem(day, colors.of(entry), laneOf[entry.id], keyOf(entry)) }
 }
+
+/**
+ * What stays the same of an entry while it is written: an occurrence of a series is the same occurrence whether it
+ * is computed from the series or stored as an item of its own, which gives it another id; any other entry is its id.
+ */
+internal val CalendarEntry.occurrenceKey: String
+    get() {
+        val series = seriesId
+        val occurrence = occurrenceDate
+        return if (series != null && occurrence != null) "$series@$occurrence" else id
+    }
 
 /**
  * Where an entry is drawn on [day], in minutes of the day, or `null` when it is not a block of that day's timeline: an
