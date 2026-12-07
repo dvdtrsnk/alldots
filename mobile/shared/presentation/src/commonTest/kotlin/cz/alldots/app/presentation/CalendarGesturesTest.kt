@@ -362,6 +362,22 @@ class CalendarGesturesTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `a read while the question is open ends it and shows the event where it was`() = runTest(dispatcher) {
+        serve(STANDUP)
+        val vm = loaded()
+        act(vm, CalendarAction.Gesture.DragMove(STANDUP.id, "2026-10-16", 8 * 60, false, null))
+        act(vm, CalendarAction.Gesture.EndDrag(true))
+        assertEquals(STANDUP.id, vm.state.value.askingScope)
+        assertEquals(8 * 60, vm.item(STANDUP.id).startMinutes, "The question shows the move")
+
+        repository.changes.changed()
+        runCurrent()
+        assertNull(vm.state.value.askingScope, "A read ends the question")
+        assertEquals(9 * 60, vm.item(STANDUP.id).startMinutes, "and the move it showed goes with it")
+        assertTrue(repository.calls.none { it.startsWith("reschedule") })
+        vm.close()
+    }
+
     @Test fun `cancelling the question puts the event back and writes nothing`() = runTest(dispatcher) {
         serve(STANDUP)
         val vm = loaded()
