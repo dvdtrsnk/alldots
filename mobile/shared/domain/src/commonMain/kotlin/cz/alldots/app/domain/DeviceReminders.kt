@@ -166,7 +166,9 @@ class LoadSleepMoments(private val sleep: SleepRepository) {
             } else {
                 sleep.nights(today.plusDays(-1), today.plusDays(PlanDeviceReminders.HORIZON_DAYS)).map { nights ->
                     nights.mapNotNull { night ->
-                        night.window(zone)?.let { (bedAt, wakeAt) -> SleepMoment(night.night, bedAt, wakeAt, night.alarm) }
+                        night.window(zone)?.let { (bedAt, wakeAt) ->
+                            SleepMoment(night.night, bedAt, wakeAt, night.alarm)
+                        }
                     }.filter { it.wakeAt >= now }.sortedBy { it.bedAt }
                 }
             }

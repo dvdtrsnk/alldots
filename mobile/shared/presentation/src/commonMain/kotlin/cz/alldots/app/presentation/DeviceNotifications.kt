@@ -84,13 +84,15 @@ class DeviceNotifications internal constructor(
      * instant, so what was scheduled from them stays.
      */
     suspend fun sleepMoments(from: String): List<DeviceSleepMoment>? {
-        val load = loadSleepMoments ?: return null
-        val now = parseInstant(from) ?: return null
+        val load = loadSleepMoments
+        val now = parseInstant(from)
+        if (load == null || now == null) return null
         val zone = zone()
         val today = now.toLocalDateTime(zone).date.let { CalendarDay(it.year, it.monthNumber, it.dayOfMonth) }
         return when (val read = guarded { load(now, today, zone) }) {
-            is RepositoryResult.Content ->
-                read.value.map { DeviceSleepMoment(it.night.toString(), it.bedAt.toString(), it.wakeAt.toString(), it.alarm) }
+            is RepositoryResult.Content -> read.value.map {
+                DeviceSleepMoment(it.night.toString(), it.bedAt.toString(), it.wakeAt.toString(), it.alarm)
+            }
             is RepositoryResult.Failure, null -> null
         }
     }

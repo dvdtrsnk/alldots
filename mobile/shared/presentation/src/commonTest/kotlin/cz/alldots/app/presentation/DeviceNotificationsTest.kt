@@ -212,7 +212,13 @@ class DeviceNotificationsTest {
 
         val moment = notifications(withNight).sleepMoments("${night.night}T00:00:00Z").orEmpty().single()
 
-        assertEquals(DeviceSleepMoment("${night.night}", "${night.night}T23:00:00Z", "${night.night.plusDays(1)}T06:45:00Z", true), moment)
+        val expected = DeviceSleepMoment(
+            "${night.night}",
+            "${night.night}T23:00:00Z",
+            "${night.night.plusDays(1)}T06:45:00Z",
+            true,
+        )
+        assertEquals(expected, moment)
         assertEquals(emptyList(), notifications(off).sleepMoments("${night.night}T00:00:00Z"))
         assertNull(notifications(withNight).sleepMoments("later"))
         assertNull(notifications().sleepMoments("${night.night}T00:00:00Z"))
