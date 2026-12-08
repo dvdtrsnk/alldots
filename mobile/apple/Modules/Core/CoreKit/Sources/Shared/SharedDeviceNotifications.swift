@@ -64,10 +64,7 @@ extension SharedDeviceNotifications: DeviceNotificationService {
 
     public func sleepMoments(from date: Date) async -> [SleepMoment]? {
         guard let read = try? await notifications.sleepMoments(from: Self.instant(date)) else { return nil }
-        return read.compactMap { moment in
-            guard let bedAt = Self.date(moment.bedAt), let wakeAt = Self.date(moment.wakeAt) else { return nil }
-            return SleepMoment(night: moment.night, bedAt: bedAt, wakeAt: wakeAt, alarm: moment.alarm)
-        }
+        return read.compactMap(Self.sleepMoment)
     }
 
     public func dataChanges() -> AsyncStream<Void> {
@@ -178,6 +175,12 @@ extension SharedDeviceNotifications {
             fireAt: fireAt,
             startsAt: startsAt
         )
+    }
+
+    /// A night whose instants cannot be read is left out.
+    static func sleepMoment(_ moment: SharedSDK.DeviceSleepMoment) -> SleepMoment? {
+        guard let bedAt = date(moment.bedAt), let wakeAt = date(moment.wakeAt) else { return nil }
+        return SleepMoment(night: moment.night, bedAt: bedAt, wakeAt: wakeAt, alarm: moment.alarm)
     }
 
     static func kind(_ kind: SharedSDK.DeviceReminderKind) -> DeviceReminderKind {

@@ -226,6 +226,7 @@ class DeviceNotificationsTest {
         assertEquals(emptyList(), notifications(off).sleepMoments("${night.night}T00:00:00Z"))
         assertNull(notifications(withNight).sleepMoments("later"))
         assertNull(notifications(failing).sleepMoments("${night.night}T00:00:00Z"))
+        assertEquals(emptyList(), notifications(withNight).sleepMoments("${night.night.plusDays(1)}T12:00:00Z"))
         assertNull(notifications().sleepMoments("${night.night}T00:00:00Z"))
     }
 }

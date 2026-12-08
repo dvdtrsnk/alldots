@@ -89,6 +89,8 @@ public enum SleepTriggerPlan {
 }
 
 /// The triggers of this device, kept in its defaults: a notification is a device's own, so they are not synced.
+/// A change reads, alters and writes the stored value under `lock`, so two changes from different threads do not lose
+/// one another; reads of one stored value need none. The class holds nothing else that changes.
 public final class SleepTriggerStore: @unchecked Sendable {
 
     public static let standard = SleepTriggerStore()
@@ -96,6 +98,7 @@ public final class SleepTriggerStore: @unchecked Sendable {
     public static let didChange = Notification.Name("SleepTriggerStore.didChange")
 
     private let defaults: UserDefaults
+    private let lock = NSLock()
     private let key = "sleepShortcutTriggers"
     private let skipsKey = "sleepShortcutTriggerSkips"
     /// How many of the latest nights keep their skips, so the list does not grow for ever.
@@ -112,22 +115,26 @@ public final class SleepTriggerStore: @unchecked Sendable {
 
     /// Adds `trigger`, or replaces the one with its id.
     public func save(_ trigger: SleepShortcutTrigger) {
-        var all = load()
-        if let index = all.firstIndex(where: { $0.id == trigger.id }) {
-            all[index] = trigger
-        } else {
-            all.append(trigger)
+        change {
+            var all = load()
+            if let index = all.firstIndex(where: { $0.id == trigger.id }) {
+                all[index] = trigger
+            } else {
+                all.append(trigger)
+            }
+            write(all)
         }
-        write(all)
     }
 
     public func remove(id: String) {
-        write(load().filter { $0.id != id })
-        let kept = skips().compactMapValues { ids -> Set<String>? in
-            let rest = ids.subtracting([id])
-            return rest.isEmpty ? nil : rest
+        change {
+            write(load().filter { $0.id != id })
+            let kept = skips().compactMapValues { ids -> Set<String>? in
+                let rest = ids.subtracting([id])
+                return rest.isEmpty ? nil : rest
+            }
+            writeSkips(kept)
         }
-        writeSkips(kept)
     }
 
     /// The ids of the triggers the person turned off, by night.
@@ -139,22 +146,28 @@ public final class SleepTriggerStore: @unchecked Sendable {
 
     /// Turns the trigger `id` off for `night` only, or on again.
     public func setSkipped(_ skipped: Bool, id: String, night: String) {
-        var all = skips()
-        var ids = all[night] ?? []
-        if skipped { ids.insert(id) } else { ids.remove(id) }
-        all[night] = ids.isEmpty ? nil : ids
-        writeSkips(all)
+        change {
+            var all = skips()
+            var ids = all[night] ?? []
+            if skipped { ids.insert(id) } else { ids.remove(id) }
+            all[night] = ids.isEmpty ? nil : ids
+            writeSkips(all)
+        }
+    }
+
+    /// Runs one read-alter-write under the lock and announces it after the lock is free.
+    private func change(_ body: () -> Void) {
+        lock.withLock(body)
+        NotificationCenter.default.post(name: Self.didChange, object: nil)
     }
 
     private func writeSkips(_ skips: [String: Set<String>]) {
         let latest = skips.keys.sorted().suffix(keptSkippedNights)
         let kept = skips.filter { latest.contains($0.key) }.mapValues { $0.sorted() }
         defaults.set(try? JSONEncoder().encode(kept), forKey: skipsKey)
-        NotificationCenter.default.post(name: Self.didChange, object: nil)
     }
 
     private func write(_ triggers: [SleepShortcutTrigger]) {
         defaults.set(try? JSONEncoder().encode(triggers), forKey: key)
-        NotificationCenter.default.post(name: Self.didChange, object: nil)
     }
 }
