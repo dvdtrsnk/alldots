@@ -2800,6 +2800,38 @@
           }
         }
       }
+    },
+    "sleep.night.triggers" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple Shortcuts"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple Shortcuts"
+          }
+        }
+      }
+    },
+    "sleep.night.triggers.footer" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Turn a shortcut off to skip it for this night only. It stays on for the other nights."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vypni zkratku, aby tuto noc neproběhla. Ostatní noci zůstane zapnutá."
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

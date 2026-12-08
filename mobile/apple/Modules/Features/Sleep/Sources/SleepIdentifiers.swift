@@ -39,6 +39,7 @@ enum SleepIdentifiers {
     static let triggerShortcut = "sleep.trigger.shortcut"
     static let triggerSave = "sleep.trigger.save"
     static let triggerDelete = "sleep.trigger.delete"
+    static let nightTriggerPrefix = "sleep.night.trigger."
     static let triggerGuide = "sleep.trigger.guide"
     static let triggerGuideHold = "sleep.trigger.guide.hold"
     static let triggerGuideDone = "sleep.trigger.guide.done"

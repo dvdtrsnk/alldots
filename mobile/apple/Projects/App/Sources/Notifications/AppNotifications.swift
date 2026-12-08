@@ -308,7 +308,12 @@ private extension AppNotifications {
         var planned: [LocalNotification] = []
         if !triggers.isEmpty {
             guard let moments = await service.sleepMoments(from: start) else { return }
-            planned = SleepTriggerPlan.fires(of: triggers, for: moments, after: start).map { fire in
+            planned = SleepTriggerPlan.fires(
+                of: triggers,
+                for: moments,
+                after: start,
+                skipped: SleepTriggerStore.standard.skips()
+            ).map { fire in
                 LocalNotification(
                     identifier: fire.identifier,
                     title: SleepTriggerText.notificationTitle,

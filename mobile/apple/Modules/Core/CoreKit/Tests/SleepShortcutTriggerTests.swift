@@ -43,4 +43,32 @@ final class SleepShortcutTriggerTests: XCTestCase {
         XCTAssertEqual(SleepTriggerPlan.newCode(avoiding: ["7G"], among: available), "4Z")
         XCTAssertNil(SleepTriggerPlan.newCode(avoiding: Set(available), among: available))
     }
+
+    func testATriggerTurnedOffForANightDoesNotFireThatNightOnly() {
+        let trigger = SleepShortcutTrigger(id: "a", anchor: .alarm, offsetMinutes: -15, code: "7G")
+        let other = SleepShortcutTrigger(id: "b", anchor: .alarm, offsetMinutes: -30, code: "4Z")
+        let moments = [moment("2026-12-07", alarm: true), moment("2026-12-08", alarm: true)]
+        let fires = SleepTriggerPlan.fires(
+            of: [trigger, other],
+            for: moments,
+            after: bed.addingTimeInterval(-3600),
+            skipped: ["2026-12-07": ["a"]]
+        )
+        XCTAssertEqual(
+            fires.map(\.identifier).sorted(),
+            ["trigger.a.2026-12-08", "trigger.b.2026-12-07", "trigger.b.2026-12-08"]
+        )
+    }
+
+    func testTheStoreKeepsTheSkipsPerNightAndForgetsThemWithTheTrigger() throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "SleepShortcutTriggerTests.\(UUID().uuidString)"))
+        let store = SleepTriggerStore(defaults: defaults)
+        store.save(SleepShortcutTrigger(id: "a", anchor: .alarm, offsetMinutes: -15, code: "7G"))
+        store.setSkipped(true, id: "a", night: "2026-12-07")
+        store.setSkipped(true, id: "a", night: "2026-12-08")
+        store.setSkipped(false, id: "a", night: "2026-12-08")
+        XCTAssertEqual(store.skips(), ["2026-12-07": ["a"]])
+        store.remove(id: "a")
+        XCTAssertTrue(store.skips().isEmpty)
+    }
 }

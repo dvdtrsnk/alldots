@@ -55,16 +55,19 @@ public enum SleepTriggerPlan {
     public static let identifierPrefix = "trigger."
 
     /// The notifications `triggers` post for `moments` after `now`, soonest first. A trigger on the alarm skips a
-    /// night whose alarm is off. Whole seconds, as the system's calendar trigger holds them.
+    /// night whose alarm is off, and none posts on a night the person turned it off (`skipped`: the ids of the
+    /// triggers, by night). Whole seconds, as the system's calendar trigger holds them.
     public static func fires(
         of triggers: [SleepShortcutTrigger],
         for moments: [SleepMoment],
-        after now: Date
+        after now: Date,
+        skipped: [String: Set<String>] = [:]
     ) -> [SleepTriggerFire] {
         var fires: [SleepTriggerFire] = []
         for trigger in triggers {
             for moment in moments {
                 if trigger.anchor == .alarm && !moment.alarm { continue }
+                if skipped[moment.night]?.contains(trigger.id) == true { continue }
                 let anchor = trigger.anchor == .bedtime ? moment.bedAt : moment.wakeAt
                 let shifted = anchor.timeIntervalSince1970 + Double(trigger.offsetMinutes * 60)
                 let date = Date(timeIntervalSince1970: shifted.rounded(.down))
@@ -94,6 +97,9 @@ public final class SleepTriggerStore: @unchecked Sendable {
 
     private let defaults: UserDefaults
     private let key = "sleepShortcutTriggers"
+    private let skipsKey = "sleepShortcutTriggerSkips"
+    /// How many of the latest nights keep their skips, so the list does not grow for ever.
+    private let keptSkippedNights = 60
 
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -117,6 +123,34 @@ public final class SleepTriggerStore: @unchecked Sendable {
 
     public func remove(id: String) {
         write(load().filter { $0.id != id })
+        let kept = skips().compactMapValues { ids -> Set<String>? in
+            let rest = ids.subtracting([id])
+            return rest.isEmpty ? nil : rest
+        }
+        writeSkips(kept)
+    }
+
+    /// The ids of the triggers the person turned off, by night.
+    public func skips() -> [String: Set<String>] {
+        guard let data = defaults.data(forKey: skipsKey) else { return [:] }
+        let stored = (try? JSONDecoder().decode([String: [String]].self, from: data)) ?? [:]
+        return stored.mapValues(Set.init)
+    }
+
+    /// Turns the trigger `id` off for `night` only, or on again.
+    public func setSkipped(_ skipped: Bool, id: String, night: String) {
+        var all = skips()
+        var ids = all[night] ?? []
+        if skipped { ids.insert(id) } else { ids.remove(id) }
+        all[night] = ids.isEmpty ? nil : ids
+        writeSkips(all)
+    }
+
+    private func writeSkips(_ skips: [String: Set<String>]) {
+        let latest = skips.keys.sorted().suffix(keptSkippedNights)
+        let kept = skips.filter { latest.contains($0.key) }.mapValues { $0.sorted() }
+        defaults.set(try? JSONEncoder().encode(kept), forKey: skipsKey)
+        NotificationCenter.default.post(name: Self.didChange, object: nil)
     }
 
     private func write(_ triggers: [SleepShortcutTrigger]) {
