@@ -8,7 +8,6 @@ import cz.alldots.app.domain.applyTo
 internal fun SleepSession.setSwitch(target: SleepSwitch, on: Boolean) {
     val change = when (target) {
         SleepSwitch.ENABLED -> SleepSettingsChange(enabled = on)
-        SleepSwitch.SHOW_IN_CALENDAR -> SleepSettingsChange(showInCalendar = on)
         SleepSwitch.MUTE_SEMP -> SleepSettingsChange(muteSemp = on)
         SleepSwitch.ALARM_SNOOZE -> SleepSettingsChange(alarmSnooze = on)
         SleepSwitch.PREP_REMINDER -> SleepSettingsChange(prepReminder = on)

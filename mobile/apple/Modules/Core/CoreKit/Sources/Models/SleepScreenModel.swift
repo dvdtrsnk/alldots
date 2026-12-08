@@ -22,7 +22,6 @@ public enum SleepAlarmSound: CaseIterable, Equatable, Sendable {
 public enum SleepSwitch: Equatable, Sendable {
 
     case enabled
-    case showInCalendar
     case muteSemp
     case alarmSnooze
     case prepReminder
@@ -173,7 +172,6 @@ public struct SleepState: Equatable, Sendable {
     /// True on the view the sheet opens on: it closes the sheet instead of going back.
     public var isRoot: Bool
     public var enabled: Bool
-    public var showInCalendar: Bool
     public var muteSemp: Bool
     public var alarmSound: SleepAlarmSound
     public var alarmSnooze: Bool
@@ -198,7 +196,6 @@ public struct SleepState: Equatable, Sendable {
         page: SleepPage = .main,
         isRoot: Bool = true,
         enabled: Bool = true,
-        showInCalendar: Bool = true,
         muteSemp: Bool = true,
         alarmSound: SleepAlarmSound = .morning,
         alarmSnooze: Bool = true,
@@ -219,7 +216,6 @@ public struct SleepState: Equatable, Sendable {
         self.page = page
         self.isRoot = isRoot
         self.enabled = enabled
-        self.showInCalendar = showInCalendar
         self.muteSemp = muteSemp
         self.alarmSound = alarmSound
         self.alarmSnooze = alarmSnooze

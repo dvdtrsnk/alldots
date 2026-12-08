@@ -143,17 +143,17 @@ class SleepViewModelTest : MainDispatcherTest() {
     }
 
     @Test fun `a switch shows at once is written and the overview is read again`() = runTest(dispatcher) {
-        val after = sleepContent(sleepOverview(settings = sleepSettings().copy(showInCalendar = false)))
+        val after = sleepContent(sleepOverview(settings = sleepSettings().copy(muteSemp = false)))
         val repository = FakeSleepRepository(sleepContent(), after)
         val vm = sleep(repository)
         runCurrent()
-        vm.onAction(SleepAction.SetSwitch(SleepSwitch.SHOW_IN_CALENDAR, on = false))
-        assertFalse(vm.state.value.showInCalendar)
+        vm.onAction(SleepAction.SetSwitch(SleepSwitch.MUTE_SEMP, on = false))
+        assertFalse(vm.state.value.muteSemp)
         assertTrue(vm.state.value.saving)
         runCurrent()
         assertFalse(vm.state.value.saving)
-        assertFalse(vm.state.value.showInCalendar)
-        assertTrue(repository.writes.single().contains("showInCalendar=false"))
+        assertFalse(vm.state.value.muteSemp)
+        assertTrue(repository.writes.single().contains("muteSemp=false"))
         assertEquals(2, repository.overviewCalls)
         vm.close()
     }
@@ -161,7 +161,6 @@ class SleepViewModelTest : MainDispatcherTest() {
     @Test fun `every switch of the overview writes its own setting`() = runTest(dispatcher) {
         val expected = mapOf(
             SleepSwitch.ENABLED to "enabled=false",
-            SleepSwitch.SHOW_IN_CALENDAR to "showInCalendar=false",
             SleepSwitch.MUTE_SEMP to "muteSemp=false",
             SleepSwitch.ALARM_SNOOZE to "alarmSnooze=false",
             SleepSwitch.PREP_REMINDER to "prepReminder=false",
@@ -297,7 +296,7 @@ class SleepViewModelTest : MainDispatcherTest() {
         val vm = sleep(repository)
         runCurrent()
         repository.gate = gate
-        vm.onAction(SleepAction.SetSwitch(SleepSwitch.SHOW_IN_CALENDAR, on = false))
+        vm.onAction(SleepAction.SetSwitch(SleepSwitch.MUTE_SEMP, on = false))
         runCurrent()
         vm.close()
         gate.complete(Unit)

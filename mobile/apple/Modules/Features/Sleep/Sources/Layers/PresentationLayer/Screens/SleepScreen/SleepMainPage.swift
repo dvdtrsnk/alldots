@@ -20,7 +20,6 @@ struct SleepMainPage: View {
             preparationSection
             alarmSection
             SleepTriggersSection(editing: $triggerEditing)
-            calendarSection
         }
         .formStyle(.grouped)
         .clearsFloatingControls()
@@ -122,20 +121,6 @@ private extension SleepMainPage {
             Text("sleep.alarm.header", bundle: .module)
         } footer: {
             Text("sleep.alarm.footer", bundle: .module)
-        }
-    }
-
-    var calendarSection: some View {
-        Section {
-            Toggle(isOn: SleepBindings.isOn(state.showInCalendar) { send(.setSwitch(.showInCalendar, isOn: $0)) }) {
-                SleepRow(
-                    symbol: "calendar",
-                    tint: .red,
-                    title: Text("sleep.calendar.show", bundle: .module),
-                    subtitle: Text("sleep.calendar.show.sub", bundle: .module)
-                )
-            }
-            .accessibilityIdentifier(SleepIdentifiers.showInCalendar)
         }
     }
 }

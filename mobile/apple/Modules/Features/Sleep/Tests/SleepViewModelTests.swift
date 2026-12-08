@@ -35,7 +35,7 @@ final class SleepViewModelTests: XCTestCase {
 
         viewModel.retry()
         viewModel.send(.open(.night))
-        viewModel.send(.setSwitch(.showInCalendar, isOn: false))
+        viewModel.send(.setSwitch(.muteSemp, isOn: false))
         viewModel.send(.pickMinutes(.goal, minutes: 450))
         viewModel.send(.pickSound(.birds))
         viewModel.send(.draft(.editPlan(planID: "weekdays")))
@@ -54,7 +54,7 @@ final class SleepViewModelTests: XCTestCase {
         XCTAssertEqual(
             model.actions,
             [
-                .retry, .open(.night), .setSwitch(.showInCalendar, isOn: false), .pickMinutes(.goal, minutes: 450),
+                .retry, .open(.night), .setSwitch(.muteSemp, isOn: false), .pickMinutes(.goal, minutes: 450),
                 .pickSound(.birds), .draft(.editPlan(planID: "weekdays")), .draft(.editPlan(planID: nil)),
                 .draft(.moveDial(.whole, minutes: 1_320)), .draft(.toggleDay(6)), .draft(.setAlarm(isOn: false)),
                 .draft(.confirm(newPlanName: "Other days")), .draft(.deletePlan), .draft(.discard),

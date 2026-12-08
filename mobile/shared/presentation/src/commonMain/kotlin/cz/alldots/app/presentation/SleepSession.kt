@@ -209,7 +209,6 @@ private fun SleepState.withData(data: SleepOverview, editing: SleepDraftEdit?, n
     val goal = settings.goalMinutes
     return copy(
         enabled = settings.enabled,
-        showInCalendar = settings.showInCalendar,
         muteSemp = settings.muteSemp,
         alarmSound = settings.alarmSound.toPresentation(),
         alarmSnooze = settings.alarmSnooze,

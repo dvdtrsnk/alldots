@@ -81,38 +81,6 @@
         }
       }
     },
-    "sleep.calendar.show" : {
-      "localizations" : {
-        "cs" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Zobrazit v kalendáři"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Show in calendar"
-          }
-        }
-      }
-    },
-    "sleep.calendar.show.sub" : {
-      "localizations" : {
-        "cs" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Pruh spánku a čas přípravy v kalendáři"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sleep band and preparation time in the calendar"
-          }
-        }
-      }
-    },
     "sleep.close" : {
       "localizations" : {
         "cs" : {

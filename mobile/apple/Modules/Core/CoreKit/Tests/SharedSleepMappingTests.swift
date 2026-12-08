@@ -121,7 +121,6 @@ final class SharedSleepMappingTests: XCTestCase {
             XCTAssertEqual(CoreKit.SleepAlarmSound(sound.shared), sound)
         }
         XCTAssertEqual(CoreKit.SleepSwitch.enabled.shared, .enabled)
-        XCTAssertEqual(CoreKit.SleepSwitch.showInCalendar.shared, .showInCalendar)
         XCTAssertEqual(CoreKit.SleepSwitch.muteSemp.shared, .muteSemp)
         XCTAssertEqual(CoreKit.SleepSwitch.alarmSnooze.shared, .alarmSnooze)
         XCTAssertEqual(CoreKit.SleepSwitch.prepReminder.shared, .prepReminder)

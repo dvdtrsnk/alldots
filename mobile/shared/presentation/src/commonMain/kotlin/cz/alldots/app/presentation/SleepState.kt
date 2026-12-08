@@ -72,7 +72,6 @@ data class SleepState(
     val screen: SleepScreen = SleepScreen.MAIN,
     val isRoot: Boolean = true,
     val enabled: Boolean = true,
-    val showInCalendar: Boolean = true,
     val muteSemp: Boolean = true,
     val alarmSound: SleepAlarmSound = SleepAlarmSound.MORNING,
     val alarmSnooze: Boolean = true,

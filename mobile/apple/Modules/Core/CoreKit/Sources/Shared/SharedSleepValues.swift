@@ -52,7 +52,6 @@ extension SleepSwitch {
     var shared: SharedSDK.SleepSwitch {
         switch self {
         case .enabled: .enabled
-        case .showInCalendar: .showInCalendar
         case .muteSemp: .muteSemp
         case .alarmSnooze: .alarmSnooze
         case .prepReminder: .prepReminder

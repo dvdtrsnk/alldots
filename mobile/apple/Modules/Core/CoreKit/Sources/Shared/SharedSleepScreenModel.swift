@@ -50,7 +50,6 @@ extension SharedSleepScreenModel {
             page: SleepPage(state.screen),
             isRoot: state.isRoot,
             enabled: state.enabled,
-            showInCalendar: state.showInCalendar,
             muteSemp: state.muteSemp,
             alarmSound: SleepAlarmSound(state.alarmSound),
             alarmSnooze: state.alarmSnooze,

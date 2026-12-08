@@ -1,7 +1,7 @@
 package cz.alldots.app.presentation
 
 /** The switches of the overview. The alarm of a plan or a night is a switch of its draft ([SleepAction.SetDraftAlarm]). */
-enum class SleepSwitch { ENABLED, SHOW_IN_CALENDAR, MUTE_SEMP, ALARM_SNOOZE, PREP_REMINDER }
+enum class SleepSwitch { ENABLED, MUTE_SEMP, ALARM_SNOOZE, PREP_REMINDER }
 
 /** The part of the snake on the sleep dial that a finger holds: one end of the night, or the whole of it. */
 enum class SleepDialHandle { BED, WAKE, WHOLE }

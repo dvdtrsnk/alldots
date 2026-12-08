@@ -28,6 +28,15 @@ struct SleepTriggersSection: View {
                 }
                 .listRowButton()
                 .accessibilityIdentifier(SleepIdentifiers.triggerPrefix + trigger.code)
+                .swipeActions(edge: .trailing) {
+                    Button(role: .destructive) {
+                        store.remove(id: trigger.id)
+                        reload()
+                    } label: {
+                        Label { Text("sleep.trigger.delete", bundle: .module) } icon: { Image(systemName: "trash") }
+                    }
+                    .tint(.red)
+                }
             }
             Button {
                 if let trigger = newTrigger() { editing = SleepTriggerEditing(trigger: trigger, isNew: true) }

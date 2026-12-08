@@ -18,7 +18,8 @@ public enum CameraState: Equatable, Sendable {
 /// that no UIKit or AppKit view is needed, and hands over each code the camera reads, repeated only after
 /// `CodeRepeatFilter.interval` while the camera keeps seeing it. It decides nothing about a code: the shared guard
 /// says whether it is one of the mission's. The capture queue yields into two streams directly, with no task per
-/// frame.
+/// frame. Every run makes its own streams, because a stream ends for good when the task reading it is cancelled, and
+/// a run starts again each time its surrounding task does.
 @MainActor
 public final class DeviceCodeScanner: ObservableObject {
 
@@ -28,24 +29,13 @@ public final class DeviceCodeScanner: ObservableObject {
     @Published public private(set) var state: CameraState = .starting
 
     // MARK: - Properties
-    private let codes: AsyncStream<String>
-    private let frames: AsyncStream<CGImage>
-    private let codeContinuation: AsyncStream<String>.Continuation
-    private let frameContinuation: AsyncStream<CGImage>.Continuation
     private let session = AVCaptureSession()
     private let queue = DispatchQueue(label: "cz.alldots.app.codeScanner")
-    private var isConfigured = false
+    private var metadata: AVCaptureMetadataOutput?
+    private var video: AVCaptureVideoDataOutput?
 
     // MARK: - Init
-    public init() {
-        (codes, codeContinuation) = AsyncStream.makeStream(of: String.self, bufferingPolicy: .bufferingNewest(8))
-        (frames, frameContinuation) = AsyncStream.makeStream(of: CGImage.self, bufferingPolicy: .bufferingNewest(1))
-    }
-
-    deinit {
-        codeContinuation.finish()
-        frameContinuation.finish()
-    }
+    public init() {}
 
     // MARK: - Methods
     /// Asks for the camera the first time, runs it and hands over each code it reads, until the surrounding task is
@@ -56,16 +46,27 @@ public final class DeviceCodeScanner: ObservableObject {
             state = .denied
             return
         }
+        // The answer to the permission prompt arrives after the scene went inactive and cancelled this task; the next
+        // run starts the camera.
+        guard !Task.isCancelled else { return }
         guard configureOnce() else {
             state = .unavailable
             return
         }
+        let (codes, codeContinuation) = AsyncStream.makeStream(of: String.self, bufferingPolicy: .bufferingNewest(8))
+        let (frames, frameContinuation) = AsyncStream.makeStream(of: CGImage.self, bufferingPolicy: .bufferingNewest(1))
+        let output = CameraOutput(codes: codeContinuation, frames: frameContinuation)
+        attach(output)
         let session = session
         queue.async { session.startRunning() }
         state = .running
-        async let publishing: Void = publishFrames()
-        async let delivering: Void = deliverCodes(to: onCode)
+        async let publishing: Void = publishFrames(frames)
+        async let delivering: Void = deliverCodes(codes, to: onCode)
         _ = await (publishing, delivering)
+        // The outputs hold their delegate weakly, so it lives until the run ends.
+        withExtendedLifetime(output) {}
+        codeContinuation.finish()
+        frameContinuation.finish()
         queue.async { session.stopRunning() }
     }
 }
@@ -73,12 +74,17 @@ public final class DeviceCodeScanner: ObservableObject {
 // MARK: - Private
 private extension DeviceCodeScanner {
 
-    func publishFrames() async {
+    func publishFrames(_ frames: AsyncStream<CGImage>) async {
         for await image in frames { frame = image }
     }
 
-    func deliverCodes(to onCode: @MainActor @Sendable (String) -> Void) async {
+    func deliverCodes(_ codes: AsyncStream<String>, to onCode: @MainActor @Sendable (String) -> Void) async {
         for await code in codes { onCode(code) }
+    }
+
+    func attach(_ output: CameraOutput) {
+        metadata?.setMetadataObjectsDelegate(output, queue: queue)
+        video?.setSampleBufferDelegate(output, queue: queue)
     }
 
     static let codeTypes: [AVMetadataObject.ObjectType] = [
@@ -87,42 +93,40 @@ private extension DeviceCodeScanner {
 
     /// Adds the camera, the code reader and the frame output once; answers whether the camera is there.
     func configureOnce() -> Bool {
-        guard !isConfigured else { return true }
+        guard metadata == nil else { return true }
         guard
             let camera = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)
                 ?? AVCaptureDevice.default(for: .video),
             let input = try? AVCaptureDeviceInput(device: camera),
             session.canAddInput(input)
         else { return false }
-        let output = CameraOutput(codes: codeContinuation, frames: frameContinuation)
         session.beginConfiguration()
         if session.canSetSessionPreset(.hd1280x720) { session.sessionPreset = .hd1280x720 }
         session.addInput(input)
-        let metadata = AVCaptureMetadataOutput()
+        let metadataOutput = AVCaptureMetadataOutput()
         // A preview that reads no code is no scanner, so a camera that cannot be given the reader is unavailable.
-        guard session.canAddOutput(metadata) else {
+        guard session.canAddOutput(metadataOutput) else {
             session.removeInput(input)
             session.commitConfiguration()
             return false
         }
-        session.addOutput(metadata)
-        metadata.setMetadataObjectsDelegate(output, queue: queue)
-        metadata.metadataObjectTypes = Self.codeTypes.filter(metadata.availableMetadataObjectTypes.contains)
-        let video = AVCaptureVideoDataOutput()
-        video.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
-        video.alwaysDiscardsLateVideoFrames = true
-        if session.canAddOutput(video) {
-            session.addOutput(video)
-            video.setSampleBufferDelegate(output, queue: queue)
+        session.addOutput(metadataOutput)
+        metadataOutput.metadataObjectTypes = Self.codeTypes.filter(metadataOutput.availableMetadataObjectTypes.contains)
+        let videoOutput = AVCaptureVideoDataOutput()
+        videoOutput.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
+        videoOutput.alwaysDiscardsLateVideoFrames = true
+        if session.canAddOutput(videoOutput) {
+            session.addOutput(videoOutput)
+            video = videoOutput
             #if os(iOS)
             // Portrait frames, as the phone is held while scanning.
-            if let connection = video.connection(with: .video), connection.isVideoRotationAngleSupported(90) {
+            if let connection = videoOutput.connection(with: .video), connection.isVideoRotationAngleSupported(90) {
                 connection.videoRotationAngle = 90
             }
             #endif
         }
         session.commitConfiguration()
-        isConfigured = true
+        metadata = metadataOutput
         return true
     }
 }

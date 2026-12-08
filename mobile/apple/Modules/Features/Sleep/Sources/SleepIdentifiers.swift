@@ -19,7 +19,6 @@ enum SleepIdentifiers {
     static let muteSemp = "sleep.muteSemp"
     static let sound = "sleep.sound"
     static let snooze = "sleep.snooze"
-    static let showInCalendar = "sleep.showInCalendar"
     static let goal = "sleep.goal"
     /// Followed by the picked value, e.g. `sleep.option.450` or `sleep.option.piano`.
     static let optionPrefix = "sleep.option."
