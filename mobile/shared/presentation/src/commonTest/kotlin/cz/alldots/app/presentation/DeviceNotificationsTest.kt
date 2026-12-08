@@ -201,6 +201,10 @@ class DeviceNotificationsTest {
             nightsAnswer = RepositoryResult.Content(listOf(night)),
         )
         val off = FakeSleepRepository(sleepContent(sleepOverview(settings = sleepSettings().copy(enabled = false))))
+        val failing = FakeSleepRepository(
+            sleepContent(sleepOverview()),
+            nightsAnswer = RepositoryResult.Failure(FailureKind.UNAVAILABLE),
+        )
         fun notifications(sleep: FakeSleepRepository) = DeviceNotifications(
             RegisterPushSubscription(ScriptedPush(), storage),
             LoadDeviceReminders(FakeCalendarRepository(), sleep, StoredPrefs),
@@ -221,6 +225,7 @@ class DeviceNotificationsTest {
         assertEquals(expected, moment)
         assertEquals(emptyList(), notifications(off).sleepMoments("${night.night}T00:00:00Z"))
         assertNull(notifications(withNight).sleepMoments("later"))
+        assertNull(notifications(failing).sleepMoments("${night.night}T00:00:00Z"))
         assertNull(notifications().sleepMoments("${night.night}T00:00:00Z"))
     }
 }

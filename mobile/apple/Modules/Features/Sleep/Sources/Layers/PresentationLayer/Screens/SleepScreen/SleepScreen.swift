@@ -134,7 +134,7 @@ private extension SleepScreen {
                 let pushed = SleepStep.pages(to: state.page, from: rootPage).count
                 let remaining = steps.filter { $0 != .wakeSettings }.count
                 if wakeSettingsShown, !steps.contains(.wakeSettings) { wakeSettingsShown = false }
-                for _ in remaining..<max(pushed, remaining) { viewModel.send(.back) }
+                for _ in 0..<SleepStep.backs(pushed: pushed, remaining: remaining) { viewModel.send(.back) }
             }
         )
     }
@@ -211,6 +211,11 @@ enum SleepStep: Hashable {
         case .main, .night: return [.main]
         case .remind, .sound, .goal: return root == .night ? [.main, page] : [page]
         }
+    }
+
+    /// The `.back` intents a change of the stack to `remaining` pages sends when `pushed` pages were on it.
+    static func backs(pushed: Int, remaining: Int) -> Int {
+        max(pushed - remaining, 0)
     }
 }
 

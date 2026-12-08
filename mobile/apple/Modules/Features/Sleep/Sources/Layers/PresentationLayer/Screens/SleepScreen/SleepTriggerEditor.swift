@@ -91,11 +91,7 @@ struct SleepTriggerEditor: View {
                     .listRowButton()
                     .accessibilityIdentifier(SleepIdentifiers.triggerShortcut)
                 } footer: {
-                    Text(String(
-                        format: String(localized: "sleep.trigger.shortcut.footer", bundle: .module),
-                        locale: .current,
-                        SleepTriggerText.shortcutName(of: trigger)
-                    ))
+                    Text("sleep.trigger.shortcut.footer", bundle: .module)
                 }
                 if !isNew {
                     Section {

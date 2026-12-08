@@ -1924,6 +1924,7 @@
         "sleep.trigger.save",
         "sleep.trigger.shortcut.add",
         "sleep.trigger.shortcut.footer",
+        "sleep.trigger.shortcut.name %@ %@",
         "sleep.trigger.text.after.alarm %lld",
         "sleep.trigger.text.after.bedtime %lld",
         "sleep.trigger.text.at.alarm",

@@ -2800,6 +2800,22 @@
           }
         }
       }
+    },
+    "sleep.trigger.shortcut.name %@ %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alldots – %1$@ (%2$@)"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alldots – %1$@ (%2$@)"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

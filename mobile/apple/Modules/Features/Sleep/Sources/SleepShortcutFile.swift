@@ -26,7 +26,8 @@ public enum SleepShortcutFile {
     /// "Alldots – 15 minutes before the alarm (7G)": what the person sees in Shortcuts. The code keeps two
     /// triggers' shortcuts apart, so none is imported over another with the same name.
     public static func name(of trigger: SleepShortcutTrigger) -> String {
-        "Alldots – \(SleepTriggerText.shortcutName(of: trigger)) (\(trigger.code))"
+        let name = SleepTriggerText.shortcutName(of: trigger)
+        return String(localized: "sleep.trigger.shortcut.name \(name) \(trigger.code)", bundle: .module)
     }
 
     /// Copies the shortcut of `trigger` under its display name to a temporary folder, as Shortcuts names an imported

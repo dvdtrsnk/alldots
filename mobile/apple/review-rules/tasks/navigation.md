@@ -40,5 +40,8 @@ tab's NavigatorUI stack or sheet → the view `AppScene` provides for the
 
 Not findings: a feature ViewModel calling its injected router; a
 `NavigationStack` that a presented screen uses only for its own title and
-toolbar, as `AboutScreen` does; platform-native sheets and back gestures, and
+toolbar, as `AboutScreen` does; a presented sheet's own `NavigationStack`
+whose path only mirrors a page its shared ViewModel keeps (`SleepScreen`: a pop
+sends the model's back intent), with no NavigatorUI controller and no app
+router involved; platform-native sheets and back gestures, and
 the Android app's different back affordances.

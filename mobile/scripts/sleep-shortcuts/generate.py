@@ -26,7 +26,7 @@ DEFAULT_OUTPUT = Path(__file__).resolve().parents[2] / "apple/Modules/Features/S
 
 
 def codes() -> list[str]:
-    """The codes of the bundle: a digit and a letter such as `7G`, every one of them."""
+    """The codes of the bundle: a digit and a letter such as `2G`, the first `COUNT` of them."""
     return sorted(digit + letter for digit in DIGITS for letter in LETTERS)[:COUNT]
 
 
