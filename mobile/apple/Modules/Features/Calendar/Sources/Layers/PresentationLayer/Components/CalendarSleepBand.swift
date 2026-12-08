@@ -34,6 +34,8 @@ struct CalendarSleepBand: View {
     let selected: Bool
     let labelHidden: Bool
     let handlers: CalendarSleepHandlers
+    /// The id the sleep sheet of the night grows out of this band under; nil for none.
+    let zoomId: String?
 
     // MARK: - State
     /// Whether a finger presses the night; one still on it after the hold's time holds it.
@@ -64,6 +66,8 @@ struct CalendarSleepBand: View {
             }
             .overlay(alignment: evening ? .top : .bottom) { if selected { handle } }
             .animation(.snappy(duration: 0.2), value: selected)
+            // Before the offset, which moves the drawing but not the frame a source is taken from.
+            .itemZoomSource(zoomId, cornerRadius: 6)
             .offset(x: CalendarGeometry.gutter, y: geometry.y(minutes: startMinutes))
             .accessibilityElement(children: .combine)
             .accessibilityLabel(Text("calendar.sleep.title", bundle: .module))

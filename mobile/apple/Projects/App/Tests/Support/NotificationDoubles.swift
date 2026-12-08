@@ -21,6 +21,7 @@ final class ServiceSpy: DeviceNotificationService, SleepAlarmService {
     private let changes = AsyncStream<Void>.makeStream()
     var alarmResult: SleepAlarmSyncResult? = .synced
     private(set) var alarmRuns: [AlarmRun] = []
+    var alarmRunCount: Int { alarmRuns.filter { $0 == .sync }.count }
     private(set) var registrations: [Registration] = []
     private(set) var reminderReads = 0
 
@@ -37,6 +38,10 @@ final class ServiceSpy: DeviceNotificationService, SleepAlarmService {
         }
         return reminders
     }
+
+    var moments: [SleepMoment]? = []
+
+    func sleepMoments(from date: Date) async -> [SleepMoment]? { moments }
 
     func dataChanges() -> AsyncStream<Void> { changes.stream }
 

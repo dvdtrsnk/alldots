@@ -10,6 +10,7 @@ struct SleepMainPage: View {
     let state: SleepState
     let send: (SleepAction) -> Void
     let openWakeSettings: () -> Void
+    @Binding var triggerEditing: SleepTriggerEditing?
 
     // MARK: - Body
     var body: some View {
@@ -18,7 +19,7 @@ struct SleepMainPage: View {
             SleepScheduleSections(state: state, send: send)
             preparationSection
             alarmSection
-            calendarSection
+            SleepTriggersSection(editing: $triggerEditing)
         }
         .formStyle(.grouped)
         .clearsFloatingControls()
@@ -122,23 +123,9 @@ private extension SleepMainPage {
             Text("sleep.alarm.footer", bundle: .module)
         }
     }
-
-    var calendarSection: some View {
-        Section {
-            Toggle(isOn: SleepBindings.isOn(state.showInCalendar) { send(.setSwitch(.showInCalendar, isOn: $0)) }) {
-                SleepRow(
-                    symbol: "calendar",
-                    tint: .red,
-                    title: Text("sleep.calendar.show", bundle: .module),
-                    subtitle: Text("sleep.calendar.show.sub", bundle: .module)
-                )
-            }
-            .accessibilityIdentifier(SleepIdentifiers.showInCalendar)
-        }
-    }
 }
 
 // MARK: - Preview
 #Preview("Overview") {
-    SleepMainPage(state: .previewReady, send: { _ in }, openWakeSettings: {})
+    SleepMainPage(state: .previewReady, send: { _ in }, openWakeSettings: {}, triggerEditing: .constant(nil))
 }

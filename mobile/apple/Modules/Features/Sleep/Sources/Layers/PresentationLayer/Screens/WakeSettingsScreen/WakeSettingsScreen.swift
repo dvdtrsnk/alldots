@@ -5,10 +5,13 @@ import SwiftUI
 /// How the sleep plan's alarms wake the person on this device: whether only a scanned code stops them, and the codes,
 /// typed or scanned. Each change is kept at once and the alarms follow it. Scanning replaces the form with the camera
 /// inside this one sheet, because a sheet opened from a row of a form inside a sheet closes that sheet with it.
+/// Standalone it is a sheet of its own; `pushed` it is a page on the stack of the sleep sheet, which supplies the
+/// navigation bar and the way back.
 struct WakeSettingsScreen: View {
 
     // MARK: - Dependencies
     @StateObject private var viewModel: WakeSettingsViewModel
+    private let pushed: Bool
     @Environment(\.dismiss)
     private var dismiss
 
@@ -17,27 +20,38 @@ struct WakeSettingsScreen: View {
     @State private var scanning = false
 
     // MARK: - Init
-    init(viewModel: @autoclosure @escaping () -> WakeSettingsViewModel) {
+    init(viewModel: @autoclosure @escaping () -> WakeSettingsViewModel, pushed: Bool = false) {
         _viewModel = StateObject(wrappedValue: viewModel())
+        self.pushed = pushed
     }
 
     // MARK: - Body
     var body: some View {
-        NavigationStack {
-            Group {
-                if scanning {
-                    WakeCodeCapture { code in
-                        viewModel.send(.addCode(code))
-                        scanning = false
-                    }
-                } else {
-                    form
-                }
-            }
-            .navigationTitle(Text(scanning ? "sleep.wake.capture.title" : "sleep.wake.title", bundle: .module))
-            .inlineNavigationTitle()
-            .toolbar { toolbar }
+        if pushed {
+            screen
+        } else {
+            NavigationStack { screen }
         }
+    }
+}
+
+// MARK: - Screen
+private extension WakeSettingsScreen {
+
+    var screen: some View {
+        Group {
+            if scanning {
+                WakeCodeCapture { code in
+                    viewModel.send(.addCode(code))
+                    scanning = false
+                }
+            } else {
+                form
+            }
+        }
+        .navigationTitle(Text(scanning ? "sleep.wake.capture.title" : "sleep.wake.title", bundle: .module))
+        .inlineNavigationTitle()
+        .toolbar { toolbar }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(SleepIdentifiers.wakeScreen)
         .task { await viewModel.observe() }
@@ -140,7 +154,7 @@ private extension WakeSettingsScreen {
             ToolbarItem(placement: .cancellationAction) {
                 Button { scanning = false } label: { Text("sleep.wake.capture.cancel", bundle: .module) }
             }
-        } else {
+        } else if !pushed {
             ToolbarItem(placement: .confirmationAction) {
                 Button { dismiss() } label: { Text("sleep.done", bundle: .module) }
                     .accessibilityIdentifier(SleepIdentifiers.wakeDone)

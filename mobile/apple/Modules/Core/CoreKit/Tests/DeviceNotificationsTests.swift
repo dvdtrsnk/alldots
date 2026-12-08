@@ -77,6 +77,39 @@ final class DeviceNotificationsTests: XCTestCase {
         XCTAssertNil(SharedDeviceNotifications.reminder(unreadable))
     }
 
+    @MainActor
+    func testANightKeepsItsValuesAndOneWithAnUnreadableInstantIsLeftOut() {
+        let shared = SharedSDK.DeviceSleepMoment(
+            night: "2025-11-21",
+            bedAt: "2025-11-21T22:30:00.000Z",
+            wakeAt: "2025-11-22T06:45:00Z",
+            alarm: true
+        )
+        XCTAssertEqual(
+            SharedDeviceNotifications.sleepMoment(shared),
+            SleepMoment(
+                night: "2025-11-21",
+                bedAt: Date(timeIntervalSince1970: 1_763_764_200),
+                wakeAt: Date(timeIntervalSince1970: 1_763_793_900),
+                alarm: true
+            )
+        )
+        let unreadableBed = SharedSDK.DeviceSleepMoment(
+            night: "2025-11-21",
+            bedAt: "late",
+            wakeAt: "2025-11-22T06:45:00Z",
+            alarm: false
+        )
+        let unreadableWake = SharedSDK.DeviceSleepMoment(
+            night: "2025-11-21",
+            bedAt: "2025-11-21T22:30:00.000Z",
+            wakeAt: "morning",
+            alarm: false
+        )
+        XCTAssertNil(SharedDeviceNotifications.sleepMoment(unreadableBed))
+        XCTAssertNil(SharedDeviceNotifications.sleepMoment(unreadableWake))
+    }
+
     func testThePayloadKeepsOnlyStringKeysWithStringValues() {
         let userInfo: [AnyHashable: Any] = [
             "aps": ["alert": ["title": "Family"]],

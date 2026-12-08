@@ -179,8 +179,8 @@ describe("ARCH-APPLE", () => {
 
   it("fails an import of a module that is neither a system module, a target nor an external module", () => {
     const root = copyOfTree();
-    replace(root, "apple/Modules/Core/DesignSystem/Sources/StatusView.swift", "import SwiftUI\n", "import SwiftUI\nimport UIKit\n");
-    assertViolations(root, ["ARCH-APPLE"], /DesignSystem imports UIKit, which is no system module, target or external module/);
+    replace(root, "apple/Modules/Core/DesignSystem/Sources/StatusView.swift", "import SwiftUI\n", "import SwiftUI\nimport CoreBluetooth\n");
+    assertViolations(root, ["ARCH-APPLE"], /DesignSystem imports CoreBluetooth, which is no system module, target or external module/);
   });
 
   it("fails a project dependency the policy does not allow", () => {

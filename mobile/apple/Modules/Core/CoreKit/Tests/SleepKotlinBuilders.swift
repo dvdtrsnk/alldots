@@ -59,7 +59,6 @@ enum SleepKotlin {
             screen: screen,
             isRoot: true,
             enabled: true,
-            showInCalendar: false,
             muteSemp: true,
             alarmSound: .piano,
             alarmSnooze: true,

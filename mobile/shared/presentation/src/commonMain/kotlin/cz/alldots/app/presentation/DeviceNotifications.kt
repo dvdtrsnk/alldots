@@ -5,6 +5,7 @@ import cz.alldots.app.core.AppPlatform
 import cz.alldots.app.domain.CalendarDay
 import cz.alldots.app.domain.LoadAppBadge
 import cz.alldots.app.domain.LoadDeviceReminders
+import cz.alldots.app.domain.LoadSleepMoments
 import cz.alldots.app.domain.RegisterPushSubscription
 import cz.alldots.app.domain.ReminderKind
 import cz.alldots.app.domain.RepositoryResult
@@ -30,6 +31,9 @@ data class DeviceReminder(
     val startsAt: String,
 )
 
+/** One planned night: [bedAt] and [wakeAt] are ISO 8601 instants, [alarm] says whether the plan rings at [wakeAt]. */
+data class DeviceSleepMoment(val night: String, val bedAt: String, val wakeAt: String, val alarm: Boolean)
+
 /** What a silent push asks the device to read again. */
 enum class DeviceResync { REMINDERS, SLEEP_ALARMS }
 
@@ -54,6 +58,7 @@ class DeviceNotifications internal constructor(
     private val loadBadge: LoadAppBadge,
     val changes: Flow<Unit>,
     private val zone: () -> TimeZone = { TimeZone.currentSystemDefault() },
+    private val loadSleepMoments: LoadSleepMoments? = null,
 ) {
     /** Uploads [deviceToken] (the token's bytes in lower-case hex); answers whether the server registered it. */
     suspend fun register(deviceToken: String, environment: ApnsEnvironment, platform: AppPlatform): Boolean =
@@ -69,6 +74,25 @@ class DeviceNotifications internal constructor(
         val today = now.toLocalDateTime(zone()).date.let { CalendarDay(it.year, it.monthNumber, it.dayOfMonth) }
         return when (val read = guarded { loadReminders(now, today) }) {
             is RepositoryResult.Content -> read.value.map { it.toDeviceReminder() }
+            is RepositoryResult.Failure, null -> null
+        }
+    }
+
+    /**
+     * The nights the device plans around, from the one whose wake time is not before [from] (an ISO 8601 instant) for
+     * a week, soonest first; empty while the sleep plan is off. `null` when they could not be read or [from] is no
+     * instant, so what was scheduled from them stays.
+     */
+    suspend fun sleepMoments(from: String): List<DeviceSleepMoment>? {
+        val load = loadSleepMoments
+        val now = parseInstant(from)
+        if (load == null || now == null) return null
+        val zone = zone()
+        val today = now.toLocalDateTime(zone).date.let { CalendarDay(it.year, it.monthNumber, it.dayOfMonth) }
+        return when (val read = guarded { load(now, today, zone) }) {
+            is RepositoryResult.Content -> read.value.map {
+                DeviceSleepMoment(it.night.toString(), it.bedAt.toString(), it.wakeAt.toString(), it.alarm)
+            }
             is RepositoryResult.Failure, null -> null
         }
     }

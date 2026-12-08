@@ -5,6 +5,7 @@ import cz.alldots.app.domain.AccountNotificationRepository
 import cz.alldots.app.domain.CalendarRepository
 import cz.alldots.app.domain.LoadAppBadge
 import cz.alldots.app.domain.LoadDeviceReminders
+import cz.alldots.app.domain.LoadSleepMoments
 import cz.alldots.app.domain.PushRepository
 import cz.alldots.app.domain.RegisterPushSubscription
 import cz.alldots.app.domain.SleepRepository
@@ -32,5 +33,6 @@ class DeviceNotificationsFactory(
         LoadDeviceReminders(calendar, sleep, preferences),
         LoadAppBadge(push, preferences),
         changes,
+        loadSleepMoments = LoadSleepMoments(sleep),
     )
 }

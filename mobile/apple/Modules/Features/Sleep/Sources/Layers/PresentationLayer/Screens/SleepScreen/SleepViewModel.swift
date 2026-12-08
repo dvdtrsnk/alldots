@@ -3,22 +3,20 @@ import CoreKit
 import Foundation
 
 /// Thin adapter between the sleep sheet and its shared screen model: republishes the state and forwards intents. It
-/// owns the model; releasing it closes the shared ViewModel behind the model. The sheet has no effects; the wake
-/// settings row asks the injected router to open them.
+/// owns the model; releasing it closes the shared ViewModel behind the model. The sheet has no effects and routes
+/// nowhere: its pages and the wake settings are pushed on its own stack.
 @MainActor
 final class SleepViewModel: ObservableObject {
 
     // MARK: - Dependencies
     private let model: any SleepScreenModel
-    private let router: any SleepRouting
 
     // MARK: - Published Properties
     @Published private(set) var state: SleepState
 
     // MARK: - Init
-    init(model: any SleepScreenModel, router: any SleepRouting) {
+    init(model: any SleepScreenModel) {
         self.model = model
-        self.router = router
         state = model.state
     }
 
@@ -34,9 +32,5 @@ final class SleepViewModel: ObservableObject {
 
     func retry() {
         model.send(.retry)
-    }
-
-    func showWakeSettings() {
-        router.showWakeSettings()
     }
 }

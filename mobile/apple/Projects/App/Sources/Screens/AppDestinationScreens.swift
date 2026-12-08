@@ -1,5 +1,6 @@
 import CalendarFeature
 import CollectionsFeature
+import DesignSystem
 import InboxFeature
 import JournalFeature
 import NotesFeature
@@ -94,7 +95,8 @@ struct InboxDestination: View {
     }
 }
 
-/// The sleep sheets: the plan, one night, and the wake settings (`sleepPlan`, `sleepNight` and `sleepWakeSettings`).
+/// The sleep sheets: the plan and one night (`sleepPlan` and `sleepNight`). Their wake settings are a page pushed on
+/// the sheet's own stack. A night opened from the calendar grows out of its band there.
 struct SleepDestination: View {
 
     let destination: AppDestination
@@ -105,15 +107,14 @@ struct SleepDestination: View {
         case .sleepPlan(let night):
             SleepScreenFactory.plan(
                 makeModel: { composition.models.makeSleep(night: night, startOnNight: false) },
-                router: composition.sleepRouter
+                makeWakeSettings: { composition.models.makeWakeSettings() }
             )
         case .sleepNight(let night):
             SleepScreenFactory.night(
                 makeModel: { composition.models.makeSleep(night: night, startOnNight: true) },
-                router: composition.sleepRouter
+                makeWakeSettings: { composition.models.makeWakeSettings() }
             )
-        case .sleepWakeSettings:
-            SleepScreenFactory.wakeSettings { composition.models.makeWakeSettings() }
+            .itemZoomDestination(ItemZoomID.sleep(night: night))
         default:
             EmptyView()
         }

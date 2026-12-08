@@ -65,3 +65,13 @@ private struct ItemZoomDestination: ViewModifier {
         #endif
     }
 }
+
+// MARK: - Ids
+/// The ids of items a sheet grows out of that are not an item of the data: what a screen draws of other things.
+public enum ItemZoomID {
+
+    /// The band of the night of the evening `night` (`YYYY-MM-DD`) on the day view, and the sleep sheet of that night.
+    public static func sleep(night: String) -> String {
+        "sleep-\(night)"
+    }
+}

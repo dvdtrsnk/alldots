@@ -5,14 +5,11 @@ import XCTest
 
 final class SleepViewModelTests: XCTestCase {
 
-    // MARK: - Properties
-    private let router = RouterSpy()
-
     // MARK: - Tests
     @MainActor
     func testStartsFromTheCurrentStateAndRepublishesChanges() async throws {
         let model = ScriptedSleepScreenModel(state: SleepState())
-        let viewModel = SleepViewModel(model: model, router: router)
+        let viewModel = SleepViewModel(model: model)
         XCTAssertEqual(viewModel.state.phase, .loading)
         let ended = expectation(description: "The observation ended")
         let observer = Task {
@@ -34,11 +31,11 @@ final class SleepViewModelTests: XCTestCase {
     @MainActor
     func testEveryIntentIsForwardedToTheModel() {
         let model = ScriptedSleepScreenModel(state: .previewReady)
-        let viewModel = SleepViewModel(model: model, router: router)
+        let viewModel = SleepViewModel(model: model)
 
         viewModel.retry()
         viewModel.send(.open(.night))
-        viewModel.send(.setSwitch(.showInCalendar, isOn: false))
+        viewModel.send(.setSwitch(.muteSemp, isOn: false))
         viewModel.send(.pickMinutes(.goal, minutes: 450))
         viewModel.send(.pickSound(.birds))
         viewModel.send(.draft(.editPlan(planID: "weekdays")))
@@ -57,7 +54,7 @@ final class SleepViewModelTests: XCTestCase {
         XCTAssertEqual(
             model.actions,
             [
-                .retry, .open(.night), .setSwitch(.showInCalendar, isOn: false), .pickMinutes(.goal, minutes: 450),
+                .retry, .open(.night), .setSwitch(.muteSemp, isOn: false), .pickMinutes(.goal, minutes: 450),
                 .pickSound(.birds), .draft(.editPlan(planID: "weekdays")), .draft(.editPlan(planID: nil)),
                 .draft(.moveDial(.whole, minutes: 1_320)), .draft(.toggleDay(6)), .draft(.setAlarm(isOn: false)),
                 .draft(.confirm(newPlanName: "Other days")), .draft(.deletePlan), .draft(.discard),
@@ -67,21 +64,9 @@ final class SleepViewModelTests: XCTestCase {
     }
 
     @MainActor
-    func testTheWakeSettingsAreOpenedThroughTheRouterAndNeverThroughTheModel() {
-        let model = ScriptedSleepScreenModel(state: .previewReady)
-        let viewModel = SleepViewModel(model: model, router: router)
-
-        viewModel.showWakeSettings()
-        viewModel.showWakeSettings()
-
-        XCTAssertEqual(router.wakeSettingsOpened, 2)
-        XCTAssertTrue(model.actions.isEmpty)
-    }
-
-    @MainActor
     func testTheEditorAndTheNightDraftAreRepublishedLikeAnyOtherState() async throws {
         let model = ScriptedSleepScreenModel(state: .previewReady)
-        let viewModel = SleepViewModel(model: model, router: router)
+        let viewModel = SleepViewModel(model: model)
         let observer = Task { await viewModel.observe() }
 
         model.publish(.previewReady.editing(.previewWeekdays))
@@ -101,7 +86,7 @@ final class SleepViewModelTests: XCTestCase {
         autoreleasepool {
             let model = ScriptedSleepScreenModel(state: .previewReady)
             weakModel = model
-            let viewModel = SleepViewModel(model: model, router: router)
+            let viewModel = SleepViewModel(model: model)
             withExtendedLifetime(viewModel) {}
         }
         XCTAssertNil(weakModel, "The view model must own the only reference to its model")
@@ -111,16 +96,5 @@ final class SleepViewModelTests: XCTestCase {
     @MainActor
     private func eventually(_ condition: @MainActor () -> Bool) async throws {
         for _ in 0..<500 where !condition() { try await Task.sleep(for: .milliseconds(10)) }
-    }
-}
-
-// MARK: - Test doubles
-@MainActor
-private final class RouterSpy: SleepRouting {
-
-    private(set) var wakeSettingsOpened = 0
-
-    func showWakeSettings() {
-        wakeSettingsOpened += 1
     }
 }

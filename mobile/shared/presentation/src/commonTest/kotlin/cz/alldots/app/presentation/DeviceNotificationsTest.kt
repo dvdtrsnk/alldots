@@ -13,6 +13,7 @@ import cz.alldots.app.domain.CalendarDay
 import cz.alldots.app.domain.CalendarEntryKind
 import cz.alldots.app.domain.LoadAppBadge
 import cz.alldots.app.domain.LoadDeviceReminders
+import cz.alldots.app.domain.LoadSleepMoments
 import cz.alldots.app.domain.PushRepository
 import cz.alldots.app.domain.RegisterPushSubscription
 import cz.alldots.app.domain.RepositoryResult
@@ -191,5 +192,41 @@ class DeviceNotificationsTest {
         )
         val notifications = notifications()
         for ((payload, resync) in cases) assertEquals(resync, notifications.resync(payload), "$payload")
+    }
+
+    @Test fun `the planned nights come with their bedtime and wake time in the device's zone`() = runTest {
+        val night = sleepFridayNight()
+        val withNight = FakeSleepRepository(
+            sleepContent(sleepOverview()),
+            nightsAnswer = RepositoryResult.Content(listOf(night)),
+        )
+        val off = FakeSleepRepository(sleepContent(sleepOverview(settings = sleepSettings().copy(enabled = false))))
+        val failing = FakeSleepRepository(
+            sleepContent(sleepOverview()),
+            nightsAnswer = RepositoryResult.Failure(FailureKind.UNAVAILABLE),
+        )
+        fun notifications(sleep: FakeSleepRepository) = DeviceNotifications(
+            RegisterPushSubscription(ScriptedPush(), storage),
+            LoadDeviceReminders(FakeCalendarRepository(), sleep, StoredPrefs),
+            LoadAppBadge(ScriptedPush(), StoredPrefs),
+            emptyFlow(),
+            zone = { TimeZone.UTC },
+            loadSleepMoments = LoadSleepMoments(sleep),
+        )
+
+        val moment = notifications(withNight).sleepMoments("${night.night}T00:00:00Z").orEmpty().single()
+
+        val expected = DeviceSleepMoment(
+            "${night.night}",
+            "${night.night}T23:00:00Z",
+            "${night.night.plusDays(1)}T06:45:00Z",
+            true,
+        )
+        assertEquals(expected, moment)
+        assertEquals(emptyList(), notifications(off).sleepMoments("${night.night}T00:00:00Z"))
+        assertNull(notifications(withNight).sleepMoments("later"))
+        assertNull(notifications(failing).sleepMoments("${night.night}T00:00:00Z"))
+        assertEquals(emptyList(), notifications(withNight).sleepMoments("${night.night.plusDays(1)}T12:00:00Z"))
+        assertNull(notifications().sleepMoments("${night.night}T00:00:00Z"))
     }
 }

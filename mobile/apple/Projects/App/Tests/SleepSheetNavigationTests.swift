@@ -43,26 +43,6 @@ final class SleepSheetNavigationTests: XCTestCase {
         window.close()
     }
 
-    @MainActor
-    func testTheWakeSettingsAreAnotherSheetOfTheSameStackThatTakesThePlaceOfTheSleepSheet() async throws {
-        let window = try SceneWindow()
-        let scene = AppComposition(models: SignedInModels())
-        try await window.show(AppScene(composition: scene))
-        try await eventually { scene.navigation.stack(for: .overview) != nil }
-        let stack = try XCTUnwrap(scene.navigation.stack(for: .overview) as? NavigatorStackAdapter)
-        scene.navigation.presentSheet(.sleepPlan(night: nil), from: .overview)
-        try await eventually { window.presentsSheet }
-        scene.currentTab = .overview
-
-        scene.sleepRouter.showWakeSettings()
-
-        XCTAssertEqual(stack.navigator.presentingSheetOrCover as? AppDestination, .sleepWakeSettings)
-        XCTAssertEqual(stack.navigator.count, 0, "The wake settings must be presented, not pushed")
-        try await eventually { window.presentsSheet }
-        XCTAssertTrue(window.presentsSheet)
-        window.close()
-    }
-
     // MARK: - Wake guard
     @MainActor
     func testAWakeMissionThatStartsRingingClosesTheOpenSheet() async throws {
