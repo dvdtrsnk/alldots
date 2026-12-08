@@ -21,6 +21,7 @@ final class ServiceSpy: DeviceNotificationService, SleepAlarmService {
     private let changes = AsyncStream<Void>.makeStream()
     var alarmResult: SleepAlarmSyncResult? = .synced
     private(set) var alarmRuns: [AlarmRun] = []
+    var alarmRunCount: Int { alarmRuns.filter { $0 == .sync }.count }
     private(set) var registrations: [Registration] = []
     private(set) var reminderReads = 0
 
