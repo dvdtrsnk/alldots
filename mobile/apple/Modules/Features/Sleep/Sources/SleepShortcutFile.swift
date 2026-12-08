@@ -15,6 +15,14 @@ public enum SleepShortcutFile {
             .sorted()
     }
 
+    /// The code `trigger` filters on when the bundle holds a shortcut for it, otherwise the first free code of the
+    /// bundle: a trigger saved before the bundle existed carries a code no shortcut has. Nil when none is free.
+    public static func bundledCode(for trigger: SleepShortcutTrigger, others: Set<String>) -> String? {
+        let available = availableCodes
+        if available.contains(trigger.code) { return trigger.code }
+        return SleepTriggerPlan.newCode(avoiding: others, among: available)
+    }
+
     /// "Alldots – 15 minutes before the alarm (P8-4K)": what the person sees in Shortcuts. The code keeps two
     /// triggers' shortcuts apart, so none is imported over another with the same name.
     public static func name(of trigger: SleepShortcutTrigger) -> String {

@@ -28,4 +28,13 @@ final class SleepShortcutFileTests: XCTestCase {
         let trigger = SleepShortcutTrigger(anchor: .alarm, offsetMinutes: -15, code: "A1-1A")
         XCTAssertNil(SleepShortcutFile.staged(for: trigger))
     }
+
+    func testATriggerWithACodeOutsideTheBundleGetsAFreeBundledOne() throws {
+        let codes = SleepShortcutFile.availableCodes
+        let old = SleepShortcutTrigger(anchor: .alarm, offsetMinutes: -15, code: "A1-1A")
+        XCTAssertEqual(SleepShortcutFile.bundledCode(for: old, others: [codes[0]]), codes[1])
+        let kept = SleepShortcutTrigger(anchor: .alarm, offsetMinutes: -15, code: codes[2])
+        XCTAssertEqual(SleepShortcutFile.bundledCode(for: kept, others: [codes[0]]), codes[2])
+        XCTAssertNil(SleepShortcutFile.bundledCode(for: old, others: Set(codes)))
+    }
 }

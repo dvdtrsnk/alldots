@@ -29,7 +29,8 @@ struct SleepTriggerEditor: View {
         self.isNew = isNew
         self.store = store
         id = trigger.id
-        code = trigger.code
+        let others = Set(store.load().filter { $0.id != trigger.id }.map(\.code))
+        code = SleepShortcutFile.bundledCode(for: trigger, others: others) ?? trigger.code
         _anchor = State(initialValue: trigger.anchor)
         let offset = trigger.offsetMinutes
         _direction = State(initialValue: offset < 0 ? .before : offset > 0 ? .after : .exactly)
