@@ -23,7 +23,7 @@ public enum SleepShortcutFile {
         return SleepTriggerPlan.newCode(avoiding: others, among: available)
     }
 
-    /// "Alldots – 15 minutes before the alarm (P8-4K)": what the person sees in Shortcuts. The code keeps two
+    /// "Alldots – 15 minutes before the alarm (7G)": what the person sees in Shortcuts. The code keeps two
     /// triggers' shortcuts apart, so none is imported over another with the same name.
     public static func name(of trigger: SleepShortcutTrigger) -> String {
         "Alldots – \(SleepTriggerText.shortcutName(of: trigger)) (\(trigger.code))"

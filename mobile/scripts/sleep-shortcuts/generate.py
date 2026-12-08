@@ -2,13 +2,14 @@
 """Builds the Apple Shortcuts bundled with the sleep triggers: one per code, each carrying a Notification
 automation (app Alldots, message contains the code) and a comment where the person adds their own actions.
 
-Shortcuts accepts only files signed by Apple and a changed byte breaks the signature, so the codes are fixed here and
-the signed files are committed. Signing needs macOS 15 or later (`shortcuts sign`), no certificate of ours.
+The notification text ends with the code in brackets and the trigger filters on that, so a short code cannot
+match other text. Shortcuts accepts only files signed by Apple and a changed byte breaks the signature, so the
+codes are fixed here and the signed files are committed. Signing needs macOS 15 or later (`shortcuts sign`), no
+certificate of ours.
 
 Usage: generate.py [output directory]   (default: the Sleep feature's Resources/Shortcuts)
 """
 import plistlib
-import random
 import shutil
 import subprocess
 import sys
@@ -25,12 +26,8 @@ DEFAULT_OUTPUT = Path(__file__).resolve().parents[2] / "apple/Modules/Features/S
 
 
 def codes() -> list[str]:
-    """The codes of the bundle: `P8-4K` shaped, fixed by the seed so a rerun reproduces the same set."""
-    rng = random.Random(20261208)
-    result: set[str] = set()
-    while len(result) < COUNT:
-        result.add(rng.choice(LETTERS) + rng.choice(DIGITS) + "-" + rng.choice(DIGITS) + rng.choice(LETTERS))
-    return sorted(result)
+    """The codes of the bundle: a digit and a letter such as `7G`, every one of them."""
+    return sorted(digit + letter for digit in DIGITS for letter in LETTERS)[:COUNT]
 
 
 def workflow(code: str) -> dict:
@@ -42,7 +39,7 @@ def workflow(code: str) -> dict:
                 "Value": {
                     "WFActionParameterFilterPrefix": 1,
                     "WFActionParameterFilterTemplates": [
-                        {"Operator": 0, "Property": "Body", "Removable": True, "Values": {"Body": code}}
+                        {"Operator": 0, "Property": "Body", "Removable": True, "Values": {"Body": f"({code})"}}
                     ],
                     "WFContentPredicateBoundedDate": False,
                 },

@@ -9,7 +9,7 @@ final class SleepShortcutFileTests: XCTestCase {
         let codes = SleepShortcutFile.availableCodes
         XCTAssertFalse(codes.isEmpty)
         for code in codes {
-            XCTAssertNotNil(code.range(of: "^[A-Z][2-9]-[2-9][A-Z]$", options: .regularExpression), code)
+            XCTAssertNotNil(code.range(of: "^[2-9][A-Z]$", options: .regularExpression), code)
             let trigger = SleepShortcutTrigger(anchor: .alarm, offsetMinutes: -15, code: code)
             XCTAssertNotNil(SleepShortcutFile.staged(for: trigger), code)
         }
@@ -25,13 +25,13 @@ final class SleepShortcutFileTests: XCTestCase {
     }
 
     func testACodeTheBundleDoesNotHoldHasNoShortcut() {
-        let trigger = SleepShortcutTrigger(anchor: .alarm, offsetMinutes: -15, code: "A1-1A")
+        let trigger = SleepShortcutTrigger(anchor: .alarm, offsetMinutes: -15, code: "AA")
         XCTAssertNil(SleepShortcutFile.staged(for: trigger))
     }
 
     func testATriggerWithACodeOutsideTheBundleGetsAFreeBundledOne() throws {
         let codes = SleepShortcutFile.availableCodes
-        let old = SleepShortcutTrigger(anchor: .alarm, offsetMinutes: -15, code: "A1-1A")
+        let old = SleepShortcutTrigger(anchor: .alarm, offsetMinutes: -15, code: "AA")
         XCTAssertEqual(SleepShortcutFile.bundledCode(for: old, others: [codes[0]]), codes[1])
         let kept = SleepShortcutTrigger(anchor: .alarm, offsetMinutes: -15, code: codes[2])
         XCTAssertEqual(SleepShortcutFile.bundledCode(for: kept, others: [codes[0]]), codes[2])

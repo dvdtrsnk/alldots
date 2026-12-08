@@ -17,8 +17,8 @@ final class SleepShortcutTriggerTests: XCTestCase {
     }
 
     func testATriggerFiresRelativeToItsAnchorOnEachFutureNight() {
-        let before = SleepShortcutTrigger(id: "a", anchor: .alarm, offsetMinutes: -15, code: "P8-4K")
-        let after = SleepShortcutTrigger(id: "b", anchor: .bedtime, offsetMinutes: 30, code: "Q2-3Z")
+        let before = SleepShortcutTrigger(id: "a", anchor: .alarm, offsetMinutes: -15, code: "7G")
+        let after = SleepShortcutTrigger(id: "b", anchor: .bedtime, offsetMinutes: 30, code: "4Z")
         let fires = SleepTriggerPlan.fires(
             of: [before, after],
             for: [moment("2026-12-07"), moment("2026-12-08", shift: 86_400)],
@@ -32,15 +32,15 @@ final class SleepShortcutTriggerTests: XCTestCase {
     }
 
     func testPastFiresAndAlarmTriggersOnNightsWithoutAnAlarmAreSkipped() {
-        let alarm = SleepShortcutTrigger(id: "a", anchor: .alarm, offsetMinutes: -15, code: "P8-4K")
-        let bedtime = SleepShortcutTrigger(id: "b", anchor: .bedtime, offsetMinutes: -30, code: "Q2-3Z")
+        let alarm = SleepShortcutTrigger(id: "a", anchor: .alarm, offsetMinutes: -15, code: "7G")
+        let bedtime = SleepShortcutTrigger(id: "b", anchor: .bedtime, offsetMinutes: -30, code: "4Z")
         let fires = SleepTriggerPlan.fires(of: [alarm, bedtime], for: [moment("2026-12-07", alarm: false)], after: bed)
         XCTAssertTrue(fires.isEmpty)
     }
 
     func testANewCodeIsTheFirstAvailableOneNobodyTakes() {
-        let available = ["P8-4K", "Q2-3Z", "R5-6M"]
-        XCTAssertEqual(SleepTriggerPlan.newCode(avoiding: ["P8-4K"], among: available), "Q2-3Z")
+        let available = ["7G", "4Z", "5M"]
+        XCTAssertEqual(SleepTriggerPlan.newCode(avoiding: ["7G"], among: available), "4Z")
         XCTAssertNil(SleepTriggerPlan.newCode(avoiding: Set(available), among: available))
     }
 }
