@@ -22,8 +22,7 @@ struct SleepTriggerEditor: View {
     @State private var minutes: Int
     @Environment(\.dismiss)
     private var dismiss
-    @Environment(\.openURL)
-    private var openURL
+    @State private var showsGuide = false
 
     // MARK: - Init
     init(trigger: SleepShortcutTrigger, isNew: Bool, store: SleepTriggerStore) {
@@ -32,7 +31,8 @@ struct SleepTriggerEditor: View {
         id = trigger.id
         code = trigger.code
         _anchor = State(initialValue: trigger.anchor)
-        _direction = State(initialValue: trigger.offsetMinutes < 0 ? .before : trigger.offsetMinutes > 0 ? .after : .exactly)
+        let offset = trigger.offsetMinutes
+        _direction = State(initialValue: offset < 0 ? .before : offset > 0 ? .after : .exactly)
         _minutes = State(initialValue: trigger.offsetMinutes == 0 ? 15 : abs(trigger.offsetMinutes))
     }
 
@@ -50,7 +50,7 @@ struct SleepTriggerEditor: View {
                     .accessibilityIdentifier(SleepIdentifiers.triggerAnchor)
                     Picker(selection: $direction) {
                         Text("sleep.trigger.when.before", bundle: .module).tag(Direction.before)
-                        Text("sleep.trigger.when.exactly", bundle: .module).tag(Direction.exactly)
+                        Text("sleep.trigger.when.at", bundle: .module).tag(Direction.exactly)
                         Text("sleep.trigger.when.after", bundle: .module).tag(Direction.after)
                     } label: {
                         Text("sleep.trigger.when", bundle: .module)
@@ -110,6 +110,10 @@ struct SleepTriggerEditor: View {
                 }
             }
             .formStyle(.grouped)
+            .sheet(isPresented: $showsGuide) {
+                SleepShortcutGuide(trigger: trigger)
+                    .presentationDetents([.large])
+            }
             .navigationTitle(Text("sleep.trigger.title", bundle: .module))
             .inlineNavigationTitle()
             .toolbar {
@@ -139,8 +143,8 @@ struct SleepTriggerEditor: View {
         return SleepShortcutTrigger(id: id, anchor: anchor, offsetMinutes: offset, code: code)
     }
 
-    /// Saves the trigger so the app posts its notifications, puts the code on the pasteboard for the shortcut's filter
-    /// and opens a new shortcut: Shortcuts offers no way to fill in its automation.
+    /// Saves the trigger so the app posts its notifications, puts its code on the pasteboard and shows the guide whose
+    /// button opens the bundled shortcut for that code in Shortcuts.
     private func addShortcut() {
         store.save(trigger)
         #if os(iOS)
@@ -149,6 +153,6 @@ struct SleepTriggerEditor: View {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(code, forType: .string)
         #endif
-        if let url = URL(string: "shortcuts://create-shortcut") { openURL(url) }
+        showsGuide = true
     }
 }

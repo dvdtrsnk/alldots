@@ -79,17 +79,9 @@ public enum SleepTriggerPlan {
         return fires.sorted { ($0.date, $0.identifier) < ($1.date, $1.identifier) }
     }
 
-    private static let codeLetters = Array("ABCDEFGHJKLMNPQRSTUVWXYZ")
-    private static let codeDigits = Array("23456789")
-
-    /// A short code such as `P8-4K` that no trigger in `taken` carries.
-    public static func newCode(avoiding taken: Set<String>) -> String {
-        while true {
-            guard let first = codeLetters.randomElement(), let second = codeDigits.randomElement(),
-                  let third = codeDigits.randomElement(), let fourth = codeLetters.randomElement() else { return "A1-1A" }
-            let code = String([first, second]) + "-" + String([third, fourth])
-            if !taken.contains(code) { return code }
-        }
+    /// The first of `available` that no trigger in `taken` carries, or nil when the person uses them all.
+    public static func newCode(avoiding taken: Set<String>, among available: [String]) -> String? {
+        available.first { !taken.contains($0) }
     }
 }
 

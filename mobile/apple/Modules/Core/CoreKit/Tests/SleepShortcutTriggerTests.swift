@@ -25,7 +25,7 @@ final class SleepShortcutTriggerTests: XCTestCase {
             after: bed
         )
         XCTAssertEqual(fires.map(\.identifier), [
-            "trigger.b.2026-12-07", "trigger.a.2026-12-07", "trigger.b.2026-12-08", "trigger.a.2026-12-08",
+            "trigger.b.2026-12-07", "trigger.a.2026-12-07", "trigger.b.2026-12-08", "trigger.a.2026-12-08"
         ])
         XCTAssertEqual(fires[0].date, bed.addingTimeInterval(30 * 60))
         XCTAssertEqual(fires[1].date, wake.addingTimeInterval(-15 * 60))
@@ -38,9 +38,9 @@ final class SleepShortcutTriggerTests: XCTestCase {
         XCTAssertTrue(fires.isEmpty)
     }
 
-    func testANewCodeHasTheShortShapeAndAvoidsTakenOnes() {
-        let code = SleepTriggerPlan.newCode(avoiding: ["P8-4K"])
-        XCTAssertNotEqual(code, "P8-4K")
-        XCTAssertNotNil(code.range(of: "^[A-Z][2-9]-[2-9][A-Z]$", options: .regularExpression))
+    func testANewCodeIsTheFirstAvailableOneNobodyTakes() {
+        let available = ["P8-4K", "Q2-3Z", "R5-6M"]
+        XCTAssertEqual(SleepTriggerPlan.newCode(avoiding: ["P8-4K"], among: available), "Q2-3Z")
+        XCTAssertNil(SleepTriggerPlan.newCode(avoiding: Set(available), among: available))
     }
 }

@@ -29,10 +29,13 @@ struct SleepTriggersSection: View {
                 .listRowButton()
                 .accessibilityIdentifier(SleepIdentifiers.triggerPrefix + trigger.code)
             }
-            Button { editing = SleepTriggerEditing(trigger: newTrigger(), isNew: true) } label: {
+            Button {
+                if let trigger = newTrigger() { editing = SleepTriggerEditing(trigger: trigger, isNew: true) }
+            } label: {
                 Label { Text("sleep.trigger.add", bundle: .module) } icon: { Image(systemName: "plus.circle.fill") }
             }
             .listRowButton()
+            .disabled(newTrigger() == nil)
             .accessibilityIdentifier(SleepIdentifiers.triggerAdd)
         } header: {
             Text("sleep.trigger.header", bundle: .module)
@@ -47,12 +50,12 @@ struct SleepTriggersSection: View {
         triggers = store.load()
     }
 
-    private func newTrigger() -> SleepShortcutTrigger {
-        SleepShortcutTrigger(
-            anchor: .alarm,
-            offsetMinutes: -15,
-            code: SleepTriggerPlan.newCode(avoiding: Set(triggers.map(\.code)))
-        )
+    private func newTrigger() -> SleepShortcutTrigger? {
+        guard let code = SleepTriggerPlan.newCode(
+            avoiding: Set(triggers.map(\.code)),
+            among: SleepShortcutFile.availableCodes
+        ) else { return nil }
+        return SleepShortcutTrigger(anchor: .alarm, offsetMinutes: -15, code: code)
     }
 }
 

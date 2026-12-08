@@ -2566,29 +2566,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Copies the code and opens a new shortcut in Shortcuts (iOS 27 or later). Add the Notification automation: app Alldots, the message contains the code. Name the shortcut “%@”."
+            "value" : "Opens a short guide, then adds a ready-made shortcut with this trigger to Shortcuts (iOS 27 or later)."
           }
         },
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Zkopíruje kód a otevře novou zkratku v Shortcuts (iOS 27 a novější). Přidej automatizaci Oznámení: appka Alldots, zpráva obsahuje kód. Zkratku pojmenuj „%@“."
-          }
-        }
-      }
-    },
-    "sleep.trigger.shortcut.name.copy" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Copy the name"
-          }
-        },
-        "cs" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Zkopírovat název"
+            "value" : "Otevře krátký návod a pak přidá do Zkratek hotovou zkratku s tímto triggerem (iOS 27 a novější)."
           }
         }
       }
@@ -2621,6 +2605,198 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Zapni plán spánku, aby oznámení chodila."
+          }
+        }
+      }
+    },
+    "sleep.trigger.guide.title" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add the shortcut"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Přidání zkratky"
+          }
+        }
+      }
+    },
+    "sleep.trigger.guide.intro %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alldots posts a notification (“%@”). The shortcut reacts to it and runs your actions at exactly that moment."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alldots pošle oznámení („%@“). Zkratka na něj zareaguje a přesně v ten okamžik spustí tvoje akce."
+          }
+        }
+      }
+    },
+    "sleep.trigger.guide.step.add" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add the shortcut"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Přidej zkratku"
+          }
+        }
+      }
+    },
+    "sleep.trigger.guide.step.add.detail %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tap Add Shortcut. It is already named “%@”, rename it if you like."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Klepni na Přidat zkratku. Už se jmenuje „%@“, můžeš ji přejmenovat."
+          }
+        }
+      }
+    },
+    "sleep.trigger.guide.step.on" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Turn the automation on"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zapni automatizaci"
+          }
+        }
+      }
+    },
+    "sleep.trigger.guide.step.on.detail" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Shortcuts adds it switched off. Open Shortcuts, Automation, and switch on “When I get a notification from Alldots”."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zkratky ji přidají vypnutou. Otevři Zkratky, Automatizace, a zapni „Když dostanu oznámení od Alldots“."
+          }
+        }
+      }
+    },
+    "sleep.trigger.guide.step.actions" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add your actions"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Přidej svoje akce"
+          }
+        }
+      }
+    },
+    "sleep.trigger.guide.step.actions.detail" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open the shortcut and put below its note whatever should happen: lights, a scene, a Focus, a sound."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otevři zkratku a pod poznámku dej, co se má stát: světla, scéna, Focus, zvuk."
+          }
+        }
+      }
+    },
+    "sleep.trigger.guide.code %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The code %@ is already in the shortcut’s filter and copied to your clipboard, in case you set the automation up by hand."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kód %@ už je ve filtru zkratky a zkopírovaný ve schránce, kdybys automatizaci nastavoval ručně."
+          }
+        }
+      }
+    },
+    "sleep.trigger.guide.hold" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hold to open Shortcuts"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Podrž pro otevření Zkratek"
+          }
+        }
+      }
+    },
+    "sleep.trigger.guide.hold.again" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keep holding"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Podrž déle"
+          }
+        }
+      }
+    },
+    "sleep.trigger.guide.done" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Done"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hotovo"
           }
         }
       }
