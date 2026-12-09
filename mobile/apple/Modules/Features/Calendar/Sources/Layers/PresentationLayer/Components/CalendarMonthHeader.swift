@@ -9,7 +9,6 @@ struct CalendarMonthHeader: View {
 
     // MARK: - Dependencies
     let title: String
-    var isCurrent = false
     /// Told where the name and the weekday initials lie, for the one header a change of zoom pictures.
     var onTitle: ((CGRect) -> Void)?
     var onLetters: ((CGRect) -> Void)?

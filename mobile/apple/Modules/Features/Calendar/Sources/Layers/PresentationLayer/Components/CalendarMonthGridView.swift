@@ -292,7 +292,7 @@ private extension CalendarMonthGridView {
     func recycle(_ row: Row, key: WeekKey) {
         rows[key] = nil
         row.isHidden = true
-        row.layer.removeAllAnimations()
+        Self.removeAnimations(row.layer)
         spareRows.append(row)
     }
 

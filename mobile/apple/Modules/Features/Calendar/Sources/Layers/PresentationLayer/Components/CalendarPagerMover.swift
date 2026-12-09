@@ -63,7 +63,7 @@ final class CalendarPagerMover {
         scrollView.contentOffset.x = target
         scrollView.layer.add(animation, forKey: Self.key)
         CATransaction.commit()
-        let link = CADisplayLink(target: Frame(mover: self), selector: #selector(Frame.tick))
+        let link = CADisplayLink(target: Frame(mover: self), selector: #selector(Frame.tick(_:)))
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
         link.add(to: .main, forMode: .common)
         self.link = link
@@ -142,9 +142,11 @@ private extension CalendarPagerMover {
             self.mover = mover
         }
 
+        /// Moves the pages on; a display link whose mover is gone takes itself off the run loop, which holds it.
         @objc
-        func tick() {
-            mover?.tick()
+        func tick(_ link: CADisplayLink) {
+            guard let mover else { return link.invalidate() }
+            mover.tick()
         }
     }
 

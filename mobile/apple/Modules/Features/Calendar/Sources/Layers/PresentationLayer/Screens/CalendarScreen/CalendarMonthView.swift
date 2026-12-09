@@ -75,7 +75,6 @@ struct CalendarMonthView: View {
         VStack(spacing: 0) {
             CalendarMonthHeader(
                 title: CalendarDates.monthName(topMonth ?? selectedMonth),
-                isCurrent: (topMonth ?? selectedMonth) == CalendarDates.firstOfMonth(state.today),
                 onTitle: { zoomMeasures?.monthTitle = $0 },
                 onLetters: { zoomMeasures?.monthLetters = $0 }
             )
@@ -268,10 +267,11 @@ extension CalendarMonthView {
         topMonth = month
         // The month, which the scroll knows before it lays out its weeks, lined up by the point of it that lies as far
         // below its top as the week's top lies below the top of the visible area, which reaches `labelHeight` above
-        // the scroll under the month's name the negative margin hides.
+        // the scroll under the month's name the negative margin hides. A month no taller than that area has no such
+        // point; it is shown whole from its top, today's week in it.
         let height = Self.labelHeight + CGFloat(weeks.count) * rowHeight
         let room = frames.viewport.height + Self.labelHeight
-        let point = abs(height - room) < 1 ? 0 : CGFloat(index) * rowHeight / (height - room)
+        let point = height - room < 1 ? 0 : CGFloat(index) * rowHeight / (height - room)
         withAnimation(.smooth(duration: 0.35)) { position.scrollTo(id: month, anchor: UnitPoint(x: 0.5, y: point)) }
         if selectedMonth != month { viewModel.navigate(.show(zoom: .month, day: today)) }
     }

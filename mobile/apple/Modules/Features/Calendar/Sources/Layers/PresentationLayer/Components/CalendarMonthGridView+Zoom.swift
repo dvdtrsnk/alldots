@@ -90,6 +90,12 @@ extension CalendarMonthGridView {
         onRowHeight?(end)
     }
 
+    /// Takes every animation off `layer` and the layers under it.
+    static func removeAnimations(_ layer: CALayer) {
+        layer.removeAllAnimations()
+        for sublayer in layer.sublayers ?? [] { removeAnimations(sublayer) }
+    }
+
     // MARK: - Today
     /// Where today's week lies on the screen, in window coordinates, when it is laid out.
     func todayWeekFrame() -> CGRect? {
@@ -158,11 +164,6 @@ private extension CalendarMonthGridView {
         layer.removeAllAnimations()
         for view in subviews { Self.removeAnimations(view.layer) }
         layOutVisible()
-    }
-
-    static func removeAnimations(_ layer: CALayer) {
-        layer.removeAllAnimations()
-        for sublayer in layer.sublayers ?? [] { removeAnimations(sublayer) }
     }
 }
 #endif
