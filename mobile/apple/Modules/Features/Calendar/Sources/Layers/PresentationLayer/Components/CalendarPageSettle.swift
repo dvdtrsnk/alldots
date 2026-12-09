@@ -26,7 +26,7 @@ struct CalendarPageSettle: CalendarPageCurve {
         // overshoots further the faster the flick.
         let stiffening = min(max((pointsPerMillisecond - 0.5) / 1.6, 0), 1)
         omega = 12.5 + 7 * stiffening
-        zeta = max(0.6, 0.88 - 0.12 * max(pointsPerMillisecond - 1.6, 0))
+        zeta = max(0.53, 0.88 - 0.16 * max(pointsPerMillisecond - 1.6, 0))
         initialVelocity = abs(distance) > 1 ? 0.1 * Double(speed) / Double(abs(distance)) : 0
     }
 

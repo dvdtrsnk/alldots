@@ -52,7 +52,7 @@ final class CalendarZoomStageTests: XCTestCase {
         XCTAssertGreaterThan(month.order, year.order)
     }
 
-    func testFinishingTheLastRevealRemovesTheViewsThatWentOut() {
+    func testFinishingTheLastRevealParksTheViewsThatWentOut() {
         var stage = CalendarZoomStage()
         stage.start(at: .year)
         _ = stage.mount(.month, hidden: Self.hiddenLook)
@@ -60,7 +60,13 @@ final class CalendarZoomStageTests: XCTestCase {
 
         stage.finish(stage.generation)
 
-        XCTAssertEqual(phases(of: stage), ["month": .shown])
+        XCTAssertEqual(phases(of: stage), ["month": .shown, "year": .parked])
+        XCTAssertEqual(stage.layers.first { $0.zoom == .year }?.hidden, CalendarZoomEffect(isParked: true))
+        XCTAssertEqual(
+            stage.mount(.year, hidden: Self.hiddenLook),
+            .needsLook,
+            "A change straight back finds the view laid out"
+        )
     }
 
     func testAnEarlierRevealFinishingDuringALaterChangeRemovesNothing() {
@@ -77,12 +83,12 @@ final class CalendarZoomStageTests: XCTestCase {
         XCTAssertEqual(
             phases(of: stage),
             ["year": .leaving, "month": .leaving, "day": .shown],
-            "The first change's end must not take away a view the second one is still moving"
+            "The first change's end must not hide a view the second one is still moving"
         )
 
         stage.finish(stage.generation)
 
-        XCTAssertEqual(phases(of: stage), ["day": .shown])
+        XCTAssertEqual(phases(of: stage), ["year": .parked, "month": .parked, "day": .shown])
     }
 
     func testAViewThatNeverGotShownIsDroppedWhenAnotherChangeFollows() {
@@ -146,7 +152,7 @@ final class CalendarZoomStageTests: XCTestCase {
         XCTAssertEqual(phases(of: stage), ["month": .leaving, "day": .shown])
     }
 
-    func testAChangeKeepsTheParkedViewOfTheThirdZoomAndFinishingTheChangeRemovesOnlyTheOneGoingOut() {
+    func testAChangeKeepsTheParkedViewOfTheThirdZoomAndFinishingTheChangeParksTheOneGoingOut() {
         var stage = CalendarZoomStage()
         stage.start(at: .month)
         stage.park(.day)
@@ -156,8 +162,8 @@ final class CalendarZoomStageTests: XCTestCase {
 
         stage.finish(stage.generation)
 
-        XCTAssertEqual(phases(of: stage), ["day": .shown, "year": .parked])
-        XCTAssertEqual(stage.unmounted, [.month])
+        XCTAssertEqual(phases(of: stage), ["month": .parked, "day": .shown, "year": .parked])
+        XCTAssertEqual(stage.unmounted, [])
     }
 
     func testAParkedViewIsNotTakenAwayWhenAnotherViewIsMountedForAChange() {

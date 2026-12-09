@@ -82,7 +82,7 @@ private extension CalendarStripDay {
     /// quickly, while the new day's grows from half and fades in over a little longer.
     func capsule(isSelected: Bool) -> some View {
         Capsule()
-            .fill(Theme.Colors.selection)
+            .fill(day == selection.today ? Theme.Colors.today : Theme.Colors.selection)
             .scaleEffect(isSelected ? 1 : Self.shrunk)
             .opacity(isSelected ? 1 : 0)
             .animation(

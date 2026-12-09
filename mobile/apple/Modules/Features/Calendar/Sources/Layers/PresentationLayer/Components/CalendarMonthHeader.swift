@@ -1,7 +1,7 @@
 import DesignSystem
 import SwiftUI
 
-/// The top of the month view: the month's large name (in today's gold for the current month), the weekday initials
+/// The top of the month view: the month's large name, the weekday initials
 /// and a line under them. Its parts fade in
 /// a change to or from a day. The calendar also lays out a hidden copy, so it knows the height before a month was
 /// ever shown.
@@ -9,20 +9,24 @@ struct CalendarMonthHeader: View {
 
     // MARK: - Dependencies
     let title: String
-    var isCurrent = false
+    /// Told where the name and the weekday initials lie, for the one header a change of zoom pictures.
+    var onTitle: ((CGRect) -> Void)?
+    var onLetters: ((CGRect) -> Void)?
 
     // MARK: - Body
     var body: some View {
         VStack(spacing: 0) {
             Text(title)
                 .font(.largeTitle.bold())
-                .foregroundStyle(isCurrent ? Theme.Colors.today : .primary)
+                .foregroundStyle(.primary)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 16)
                 .padding(.bottom, 4)
                 .accessibilityAddTraits(.isHeader)
+                .measuresZoomFrame(if: onTitle != nil) { onTitle?($0) }
                 .modifier(CalendarZoomFade())
             weekdays
+                .measuresZoomFrame(if: onLetters != nil) { onLetters?($0) }
                 .modifier(CalendarZoomFade())
             Divider()
                 .modifier(CalendarZoomFade())

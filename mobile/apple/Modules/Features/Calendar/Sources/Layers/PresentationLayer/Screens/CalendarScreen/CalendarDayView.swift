@@ -82,8 +82,12 @@ struct CalendarDayView: View {
     var visibility
     @Environment(\.calendarZoomStripShift)
     var zoomStripShift
+    @Environment(\.calendarZoomMeasures)
+    var zoomMeasures
     /// The item a tap is opening, drawn in its full colour for a moment before its sheet comes.
     @State var highlightedItemId: String?
+    /// The night a tap is opening, drawn in its full colour for a moment before its sheet comes.
+    @State var highlightedNight: String?
     /// Where the day view is on the screen, which turns the global places of the new event's finger into its own.
     @State var dayOrigin: CGPoint = .zero
     /// How many minutes below the new event's start the finger holds it.
@@ -117,7 +121,11 @@ struct CalendarDayView: View {
             .environment(\.calendarCarriedTaskRow, rowCarry.row)
             // A task held in its event lifts with the tap of a held item.
             .sensoryFeedback(.impact(weight: .medium), trigger: rowCarry.row?.key) { _, new in new != nil }
-            .modifier(CalendarVerticalPinch(hourHeight: $hourHeight, pinchY: $pinchY))
+            .modifier(CalendarVerticalPinch(
+                hourHeight: $hourHeight,
+                pinchY: $pinchY,
+                isActive: { [visibility] in visibility.isShown }
+            ))
             // A night held on a day moves with the finger that holds it. Attached to the pager, a scroll view, rather
             // than to the night inside it, it never takes the touches of the scroll; and as it begins only once the
             // finger moves, it leaves a still finger to the system's lift of an event or a task.
@@ -126,9 +134,12 @@ struct CalendarDayView: View {
                     .onChanged { followNight($0) }
                     .onEnded { _ in letGoOfNight() }
             )
+            .modifier(CalendarDayPart(role: .timeline))
             headerBackdrop
+                .modifier(CalendarDayPart(role: .backdrop))
             header
                 .onGeometryChange(for: CGFloat.self, of: { $0.size.height }, action: { headerHeight = $0 })
+                .modifier(CalendarDayPart(role: .header))
             rowDragPreview
             editMenu
         }
@@ -144,6 +155,7 @@ struct CalendarDayView: View {
         }
         .task(id: sideEdge) { await countEdgeMoments() }
         .task(id: highlightedItemId) { await openHighlighted() }
+        .task(id: highlightedNight) { await openHighlightedNight() }
         .onChange(of: edgeMoments) {
             guard carry?.moved == true, sideEdge != 0 else { return }
             turnDay(sideEdge)
@@ -250,6 +262,7 @@ extension CalendarDayView {
                     viewModel.navigate(.page(steps: steps))
                 }
             )
+            .measuresZoomFrame(if: true) { zoomMeasures?.dayStrip = $0.offsetBy(dx: 0, dy: -zoomStripShift) }
             .scaleEffect(x: zoomStripShift == 0 ? 1 : CalendarWeekStrip.widening(in: dayWidth), y: 1)
             .padding(.top, 4)
             .padding(.bottom, 6)
@@ -275,6 +288,7 @@ extension CalendarDayView {
             })
         }
         .coordinateSpace(.named(Self.headerSpace))
+        .measuresZoomFrame(if: true) { zoomMeasures?.dayHeader = $0.offsetBy(dx: 0, dy: -zoomStripShift) }
         // The header keeps its shape at the largest text sizes, as the system Calendar's: a week still fits a line.
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         // In a change to or from a month, the header rides on the month's row of the selected day, the strip as wide.
@@ -335,6 +349,7 @@ extension CalendarDayView {
                 onResize: resize,
                 onResizeEnd: { viewModel.gesture(.endDrag(commit: true)) },
                 selectedNight: selectedNight,
+                highlightedNight: highlightedNight,
                 sleepDrag: state.sleepDrag,
                 sleepHandlers: sleepHandlers,
                 onPaste: state.clipboard == nil ? nil : { location in

@@ -48,7 +48,7 @@ extension CalendarDayView {
                 if selectedNight == night {
                     selectedNight = nil
                 } else {
-                    viewModel.open(.sleep(night: night))
+                    highlightedNight = night
                 }
             },
             hold: { night in
@@ -73,22 +73,6 @@ extension CalendarDayView {
         }
         highlightedItemId = item.id
     }
-
-    /// Opens the item a tap highlighted once its colour has shown, then lets the colour go once the sheet covers it.
-    /// It runs as the day view's task for that item, so a day view that goes away first opens nothing.
-    func openHighlighted() async {
-        guard let id = highlightedItemId,
-              (try? await Task.sleep(for: .milliseconds(Self.highlightMilliseconds))) != nil else { return }
-        viewModel.gesture(.tap(itemId: id))
-        guard (try? await Task.sleep(for: .milliseconds(Self.highlightHoldMilliseconds))) != nil else { return }
-        highlightedItemId = nil
-    }
-
-    /// How long a tapped item shows its full colour before its sheet comes.
-    static var highlightMilliseconds: Int { 120 }
-
-    /// How long the colour stays after the sheet was asked for: until the sheet covers the item.
-    static var highlightHoldMilliseconds: Int { 500 }
 
     /// An edge of a held block moved `travel` points: it follows the finger from where it was grabbed, rather than
     /// jumping to the finger.

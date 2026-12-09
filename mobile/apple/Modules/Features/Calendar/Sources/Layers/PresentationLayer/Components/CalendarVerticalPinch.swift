@@ -3,7 +3,9 @@ import SwiftUI
 /// Zooms the timeline with two fingers held one above the other: spreading them makes every hour, and every item on
 /// it, taller, closing them fits more of the day on the screen. The hour height follows the vertical distance of the
 /// fingers within the range `CalendarGeometry` allows. Fingers that come down side by side do not zoom. It goes on
-/// the day pager rather than on a day's own scroll, so it never holds back the sideways scroll between days.
+/// the day pager rather than on a day's own scroll, so it never holds back the sideways scroll between days. A zoom
+/// begins only while `isActive` says the day is the shown view: the recognizer reads the fingers of the whole
+/// screen, so a pinch of the month shown over a parked day would otherwise zoom the day too.
 ///
 /// On iOS the fingers are read by a recognizer of two touches (`CalendarPinchSource`): a SwiftUI gesture over the day
 /// would take every single touch too, which holds back the scroll of the day and the system's lift of a held item.
@@ -13,6 +15,7 @@ struct CalendarVerticalPinch: ViewModifier {
     @Binding var hourHeight: Double
     /// Where the fingers are, in global coordinates, while a zoom is under way.
     @Binding var pinchY: CGFloat?
+    let isActive: () -> Bool
 
     // MARK: - State
     @State private var start: Start?
@@ -52,7 +55,7 @@ private extension CalendarVerticalPinch {
         let (first, second) = (touches[0], touches[1])
         let distance = abs(first.y - second.y)
         if start == nil {
-            guard !isRejected, Self.isVertical(first, second), distance > 0 else {
+            guard !isRejected, isActive(), Self.isVertical(first, second), distance > 0 else {
                 isRejected = true
                 return
             }

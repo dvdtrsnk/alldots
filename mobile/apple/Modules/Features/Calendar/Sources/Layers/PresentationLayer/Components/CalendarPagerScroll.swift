@@ -1,5 +1,14 @@
 import SwiftUI
 
+/// The layout every pager shares.
+enum CalendarPagerLayout {
+
+    /// Pages on each side of the anchor; the pager recenters when it rests too near the last one. So many that a person
+    /// practically never swipes that far: a recenter lays every page out again under a scroll the system keeps where
+    /// it was, which a swipe that follows at once would read in the old layout.
+    static let pagesAround = 1000
+}
+
 /// The horizontal scroll of a `CalendarPager`, which owns where the scroll is. A move the pager asks for is played
 /// frame by frame along its curve, the scroll set to each frame's place, so the pages sit where they are drawn
 /// throughout; a finger that starts a drag during a move catches the pages where they are. The scroll's place lives
@@ -21,15 +30,25 @@ struct CalendarPagerScroll<Content: View>: View {
     let content: Content
 
     // MARK: - State
-    @State private var position = ScrollPosition()
+    /// Starts on the anchor's page: a scroll that starts at its first page and is moved to the anchor's once it has a
+    /// width is drawn at the first page for a frame, and the system may bring it back there.
+    @State private var position = ScrollPosition(id: CalendarPagerLayout.pagesAround, anchor: .leading)
     @State private var motion: Motion? {
         didSet { tracker.isPlaying = motion != nil }
     }
+    #if os(iOS)
+    /// Plays the moves with Core Animation once the scroll view is found.
+    @State private var mover = CalendarPagerMover()
+    #endif
 
     // MARK: - Body
     var body: some View {
         ScrollView(.horizontal) {
+            #if os(iOS)
+            content.background { CalendarPagerScrollFinder(mover: mover) }
+            #else
             content
+            #endif
         }
         .scrollTargetBehavior(OnePagePaging(tracker: tracker, onLift: onLift))
         .scrollIndicators(.hidden)
@@ -44,13 +63,14 @@ struct CalendarPagerScroll<Content: View>: View {
         }
         .onScrollGeometryChange(for: CGFloat.self, of: { $0.contentOffset.x }, action: { _, new in
             tracker.offset = new
-            onOffset(new)
+            // A move Core Animation plays tells where the pages are drawn itself, each frame.
+            if !isMoverPlaying { onOffset(new) }
         })
         .onScrollGeometryChange(for: CGFloat.self, of: { $0.containerSize.width }, action: { _, new in
             onWidth(new)
         })
         .background {
-            if motion != nil {
+            if motion != nil, !isMoverPlaying {
                 TimelineView(.animation) { context in
                     Color.clear
                         .onChange(of: context.date, initial: true) { _, date in step(at: date) }
@@ -58,6 +78,16 @@ struct CalendarPagerScroll<Content: View>: View {
             }
         }
         .onChange(of: move?.id, initial: true) { start(move) }
+        #if os(iOS)
+        .onAppear {
+            mover.onFrame = { onOffset($0) }
+            mover.onCatch = {
+                guard let caught = motion else { return }
+                motion = nil
+                onMoveEnd(caught.move, true)
+            }
+        }
+        #endif
     }
 }
 
@@ -69,20 +99,48 @@ private extension CalendarPagerScroll {
         let move: CalendarPagerMove
         let origin: CGFloat
         let start: Date
+        /// Played by Core Animation rather than frame by frame.
+        var isAnimated = false
     }
 
     func start(_ move: CalendarPagerMove?) {
         guard let move else { return }
+        // A move that replaces one Core Animation plays sets off from where the pages are drawn.
+        #if os(iOS)
+        let origin = mover.drawnOffset ?? tracker.offset
+        #else
+        let origin = tracker.offset
+        #endif
         if let replaced = motion, replaced.move.id != move.id {
             motion = nil
             onMoveEnd(replaced.move, true)
         }
-        guard move.curve != nil, abs(move.target - tracker.offset) > 0.25 else {
+        guard let curve = move.curve, abs(move.target - origin) > 0.25 else {
+            #if os(iOS)
+            mover.stop()
+            #endif
             position.scrollTo(x: move.target)
             onMoveEnd(move, false)
             return
         }
-        motion = Motion(move: move, origin: tracker.offset, start: .now)
+        motion = Motion(move: move, origin: origin, start: .now)
+        #if os(iOS)
+        if mover.isAttached {
+            motion?.isAnimated = true
+            // The scroll's place is set where the move ends, for SwiftUI to keep, and the layer is carried there.
+            position.scrollTo(x: move.target)
+            mover.play(from: origin, to: move.target, along: curve) {
+                guard motion?.move.id == move.id else { return }
+                motion = nil
+                onMoveEnd(move, false)
+            }
+        }
+        #endif
+    }
+
+    /// Whether Core Animation plays the move under way, rather than the frames of a timeline.
+    var isMoverPlaying: Bool {
+        motion?.isAnimated == true
     }
 
     /// Sets the scroll to where the move has the pages at `date`, and ends the move once its curve is over.

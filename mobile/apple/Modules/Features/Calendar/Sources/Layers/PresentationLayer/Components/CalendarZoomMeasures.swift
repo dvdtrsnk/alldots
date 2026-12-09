@@ -14,6 +14,12 @@ final class CalendarZoomMeasures {
     /// Which week of its month `monthRow` is.
     var monthRowIndex = 0
     var monthFrames: [Int: CGRect] = [:]
+    /// The day's header and its week strip, which ride on the month's row in a change between them.
+    var dayHeader: CGRect?
+    var dayStrip: CGRect?
+    /// The month view's large name, and its row of weekday initials, which a change to or from a day moves apart.
+    var monthTitle: CGRect?
+    var monthLetters: CGRect?
     /// The height of the month view's header, known from a hidden copy before a month is first shown.
     var monthHeaderHeight: CGFloat?
 }
