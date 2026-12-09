@@ -45,7 +45,9 @@ finding of this task.
    the calendar's `CalendarDragSource.swift` (a drag whose preview changes while
    it is under way, which `draggable` cannot), `CalendarPinchSource.swift`
    (a gesture that begins only with two touches, which no SwiftUI gesture
-   waits for), DesignSystem's `PresentationLayer.swift` (which presentation
+   waits for), `CalendarLayerHost.swift` and `CalendarZoomAnimator.swift` (a
+   change between the calendar's zooms moved by Core Animation, which SwiftUI
+   gives a view no layer for), DesignSystem's `PresentationLayer.swift` (which presentation
    a drop target is on and which one is on top at a point, which SwiftUI does
    not say), DesignSystem's `DocumentScanner.swift` (the system document
    scanner, a view controller SwiftUI has no view for) and DesignSystem's

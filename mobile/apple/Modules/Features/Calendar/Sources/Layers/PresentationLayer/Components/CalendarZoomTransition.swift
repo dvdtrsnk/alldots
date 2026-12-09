@@ -23,8 +23,9 @@ struct CalendarZoomTransition: Equatable {
     let monthDay: CGRect?
 
     // MARK: - Methods
-    /// The animation of a change of zoom.
-    static let animation = Animation.smooth(duration: 0.42)
+    /// The animation of a change of zoom, and how long it takes.
+    static let duration: Double = 0.42
+    static let animation = Animation.smooth(duration: duration)
 
     /// How long a view that comes in may be laid out, hidden, before the animation starts at any rate: it starts as
     /// soon as the view has been laid out, and this only keeps a view that never reports its layout from waiting.
@@ -50,11 +51,8 @@ struct CalendarZoomTransition: Equatable {
     }
 }
 
-// MARK: - Private
-private extension CalendarZoomTransition {
-
-    /// A year shows three small months in a row, so a month is a third as wide there.
-    static let monthsAcross: CGFloat = 3
+// MARK: - Geometry
+extension CalendarZoomTransition {
 
     /// How far below the day's strip the month's row of the selected day lies, in a change between them.
     var weekShift: CGFloat? {
@@ -82,6 +80,14 @@ private extension CalendarZoomTransition {
             y: monthFrame.minY / (1 - scale) / space.height
         )
     }
+
+}
+
+// MARK: - Private
+private extension CalendarZoomTransition {
+
+    /// A year shows three small months in a row, so a month is a third as wide there.
+    static let monthsAcross: CGFloat = 3
 
     /// Where the month sits in the year's grid of three columns and four rows, below the year's title.
     var estimatedAnchor: UnitPoint {

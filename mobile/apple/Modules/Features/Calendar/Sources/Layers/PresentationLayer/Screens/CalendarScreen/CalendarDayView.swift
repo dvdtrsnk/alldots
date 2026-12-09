@@ -82,6 +82,8 @@ struct CalendarDayView: View {
     var visibility
     @Environment(\.calendarZoomStripShift)
     var zoomStripShift
+    @Environment(\.calendarZoomMeasures)
+    var zoomMeasures
     /// The item a tap is opening, drawn in its full colour for a moment before its sheet comes.
     @State var highlightedItemId: String?
     /// Where the day view is on the screen, which turns the global places of the new event's finger into its own.
@@ -130,9 +132,12 @@ struct CalendarDayView: View {
                     .onChanged { followNight($0) }
                     .onEnded { _ in letGoOfNight() }
             )
+            .modifier(CalendarDayPart(isHeader: false))
             headerBackdrop
+                .modifier(CalendarDayPart(isHeader: false))
             header
                 .onGeometryChange(for: CGFloat.self, of: { $0.size.height }, action: { headerHeight = $0 })
+                .modifier(CalendarDayPart(isHeader: true))
             rowDragPreview
             editMenu
         }
@@ -254,6 +259,7 @@ extension CalendarDayView {
                     viewModel.navigate(.page(steps: steps))
                 }
             )
+            .measuresZoomFrame(if: true) { zoomMeasures?.dayStrip = $0.offsetBy(dx: 0, dy: -zoomStripShift) }
             .scaleEffect(x: zoomStripShift == 0 ? 1 : CalendarWeekStrip.widening(in: dayWidth), y: 1)
             .padding(.top, 4)
             .padding(.bottom, 6)
@@ -279,6 +285,7 @@ extension CalendarDayView {
             })
         }
         .coordinateSpace(.named(Self.headerSpace))
+        .measuresZoomFrame(if: true) { zoomMeasures?.dayHeader = $0.offsetBy(dx: 0, dy: -zoomStripShift) }
         // The header keeps its shape at the largest text sizes, as the system Calendar's: a week still fits a line.
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         // In a change to or from a month, the header rides on the month's row of the selected day, the strip as wide.
