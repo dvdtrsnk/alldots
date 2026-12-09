@@ -6,12 +6,15 @@ import SwiftUI
 /// week, Monday first, with its short name above its first day, and the large title naming the month at the top. A
 /// month scrolled to the top becomes the selected one; a tap on a day opens it. Two fingers make the weeks taller or
 /// shorter as the system Calendar's month does (`CalendarMonthZoom`), and with that what each day shows of its items;
-/// the items are edited in the day.
+/// the items are edited in the day. Today opens today when it is on the screen and scrolls to it otherwise
+/// (`CalendarMonthToday`).
 struct CalendarMonthView: View {
 
     // MARK: - Dependencies
     let state: CalendarState
     let viewModel: CalendarViewModel
+    /// Changes with each tap on Today while the month is the shown view.
+    let todayRequests: Int
     /// The paper behind the calendar, whose haze goes up and down with this scroll.
     let paper: PaperScroll
 
@@ -49,9 +52,10 @@ struct CalendarMonthView: View {
     @State private var position: ScrollPosition
 
     // MARK: - Init
-    init(state: CalendarState, viewModel: CalendarViewModel, paper: PaperScroll) {
+    init(state: CalendarState, viewModel: CalendarViewModel, todayRequests: Int, paper: PaperScroll) {
         self.state = state
         self.viewModel = viewModel
+        self.todayRequests = todayRequests
         self.paper = paper
         let month = CalendarDates.firstOfMonth(state.selectedDay)
         _topMonth = State(initialValue: month)
@@ -80,6 +84,7 @@ struct CalendarMonthView: View {
                 .scrollTargetLayout()
             }
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frames.viewport = $0 }
+            .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { frames.bottomInset = $0 }
             .onGeometryChange(for: CGFloat.self) { $0.size.width / 7 } action: { dayWidth = $0 }
             .modifier(CalendarMonthPinch(isActive: { visibility.isShown }, onChange: zoom, onEnd: settle))
             .background {
@@ -105,6 +110,7 @@ struct CalendarMonthView: View {
                 if let month, months.contains(month) { topMonth = month }
             }
             .onChange(of: topMonth) { selectTopMonth(force: false) }
+            .onChange(of: todayRequests) { goToday() }
             .onChange(of: selectedMonth) { _, month in
                 guard month != topMonth else { return }
                 if abs(offset(of: month)) > Self.monthsAround - 4 { anchor = month }
@@ -136,10 +142,15 @@ private extension CalendarMonthView {
         let screenY: CGFloat
     }
 
-    /// Where the months and the scroll are on the screen; read only when a zoom begins, so it changes no view.
+    /// Where the months and the scroll are on the screen; read only when a zoom begins or Today is tapped, so it
+    /// changes no view.
     final class Frames {
         var months: [String: CGRect] = [:]
         var viewport: CGRect = .zero
+        /// How much of the scroll's bottom the bars over it cover.
+        var bottomInset: CGFloat = 0
+        /// Where today's week is while it is laid out.
+        var todayWeek: CGRect?
     }
 
     /// The height of a week: the one the fingers make while they zoom, the kept one otherwise.
@@ -322,6 +333,7 @@ private extension CalendarMonthView {
             }
         }
         .frame(height: rowHeight)
+        .modifier(CalendarTodayWeekFrame(isToday: dates.contains(state.today)) { [frames] in frames.todayWeek = $0 })
         // The row of the selected day turns into the day's week strip while the month changes to or from that day.
         .modifier(CalendarZoomFade(part: part))
         .measuresZoomFrame(if: isKept) { frame in
@@ -341,6 +353,32 @@ private extension CalendarMonthView {
             width: dayWidth,
             onOpen: { viewModel.navigate(.show(zoom: .day, day: date)) }
         )
+    }
+
+    /// Today, as `CalendarMonthToday` says: opens today or scrolls to its week.
+    func goToday() {
+        guard visibility.isShown, pinchedRowHeight == nil, settling == nil else { return }
+        let today = state.today
+        let isShown = CalendarMonthToday.isShown(
+            week: frames.todayWeek,
+            viewport: frames.viewport,
+            bottomInset: frames.bottomInset
+        )
+        if isShown { return viewModel.navigate(.show(zoom: .day, day: today)) }
+        let month = CalendarDates.firstOfMonth(today)
+        guard let index = CalendarDates.weeks(ofMonth: month).firstIndex(where: { $0.contains(today) }) else { return }
+        if abs(offset(of: month)) > Self.monthsAround - 4 { anchor = month }
+        topMonth = month
+        let room = frames.viewport.height - frames.bottomInset
+        let fits = CalendarMonthToday.fitsBelowMonthTop(index: index, rowHeight: rowHeight, room: room)
+        withAnimation(.smooth(duration: 0.35)) {
+            if fits {
+                position.scrollTo(id: month, anchor: .top)
+            } else {
+                position.scrollTo(id: Self.weekID(month, index), anchor: .center)
+            }
+        }
+        if selectedMonth != month { viewModel.navigate(.show(zoom: .month, day: today)) }
     }
 
     /// How many months `month` is from the anchor.

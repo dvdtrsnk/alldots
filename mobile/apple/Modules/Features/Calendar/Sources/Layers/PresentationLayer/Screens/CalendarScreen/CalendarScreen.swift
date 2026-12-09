@@ -57,7 +57,8 @@ struct CalendarScreen: View {
                         clipboard: viewModel.state.clipboard,
                         onToday: {
                             todayRequests += 1
-                            viewModel.navigate(.goToday)
+                            // The month answers Today itself, as only it knows whether today is on the screen.
+                            if viewModel.state.zoom != .month { viewModel.navigate(.goToday) }
                         },
                         onCalendars: { viewModel.open(.calendars) },
                         onInvitations: { viewModel.open(.invitations) }
@@ -277,7 +278,8 @@ private extension CalendarScreen {
                 paper: paperScroll
             )
         case .month:
-            CalendarMonthView(state: viewModel.state, viewModel: viewModel, paper: paperScroll)
+            CalendarMonthView(state: viewModel.state, viewModel: viewModel,
+                              todayRequests: todayRequests, paper: paperScroll)
         case .year:
             CalendarYearView(state: viewModel.state, viewModel: viewModel, paper: paperScroll)
         }
