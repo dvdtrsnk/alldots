@@ -7,7 +7,13 @@ match other text. Shortcuts accepts only files signed by Apple and a changed byt
 codes are fixed here and the signed files are committed. Signing needs macOS 15 or later (`shortcuts sign`), no
 certificate of ours.
 
-Usage: generate.py [output directory]   (default: the Sleep feature's Resources/Shortcuts)
+Two more shortcuts carry the Sleep mode: `ON` has the same Notification automation as a code, with the code `ON`,
+and turns the Sleep Focus on; `OFF` has no trigger, turns it off and opens the app, and the app runs it by its name
+when the alarm stops. Neither takes a place among the codes the person's triggers get.
+
+Usage: generate.py [--presets-only] [output directory]   (default: the Sleep feature's Resources/Shortcuts)
+`--presets-only` signs only `ON` and `OFF` and leaves the other files as they are, since a signature differs on each
+run and the committed files need not change.
 """
 import plistlib
 import shutil
@@ -30,7 +36,27 @@ def codes() -> list[str]:
     return sorted(digit + letter for digit in DIGITS for letter in LETTERS)[:COUNT]
 
 
-def workflow(code: str) -> dict:
+SLEEP_FOCUS = {"Identifier": "com.apple.sleep.sleep-mode", "DisplayString": "Sleep"}
+
+
+def set_sleep_focus(enabled: bool) -> dict:
+    return {
+        "WFWorkflowActionIdentifier": "is.workflow.actions.dnd.set",
+        "WFWorkflowActionParameters": {"Enabled": 1 if enabled else 0, "FocusModes": SLEEP_FOCUS},
+    }
+
+
+def open_app() -> dict:
+    return {
+        "WFWorkflowActionIdentifier": "is.workflow.actions.openapp",
+        "WFWorkflowActionParameters": {
+            "WFAppIdentifier": BUNDLE_ID,
+            "WFSelectedApp": {"BundleIdentifier": BUNDLE_ID, "Name": "Alldots", "TeamIdentifier": "None"},
+        },
+    }
+
+
+def workflow(code: str, actions: list[dict] | None = None) -> dict:
     trigger = {
         "WFTriggerIdentifier": "WFNotificationTrigger",
         "WFTriggerUUID": str(uuid.uuid5(uuid.NAMESPACE_URL, f"alldots-sleep-trigger-{code}")).upper(),
@@ -55,13 +81,26 @@ def workflow(code: str) -> dict:
         },
     }
     return {
-        "WFWorkflowActions": [comment],
+        "WFWorkflowActions": actions if actions is not None else [comment],
         "WFWorkflowClientVersion": "2900",
         "WFWorkflowMinimumClientVersion": 900,
         "WFWorkflowIcon": {"WFWorkflowIconGlyphNumber": 59511, "WFWorkflowIconStartColor": 4282601983},
         "WFWorkflowTypes": [],
         "WFWorkflowInputContentItemClasses": [],
         "WFWorkflowTriggers": [trigger],
+    }
+
+
+def sleep_mode_off() -> dict:
+    """The shortcut the app runs by name when the alarm stops: no trigger, turns the Focus off and opens the app."""
+    return {
+        "WFWorkflowActions": [set_sleep_focus(False), open_app()],
+        "WFWorkflowClientVersion": "2900",
+        "WFWorkflowMinimumClientVersion": 900,
+        "WFWorkflowIcon": {"WFWorkflowIconGlyphNumber": 59511, "WFWorkflowIconStartColor": 4282601983},
+        "WFWorkflowTypes": [],
+        "WFWorkflowInputContentItemClasses": [],
+        "WFWorkflowTriggers": [],
     }
 
 
@@ -81,19 +120,27 @@ def sign(unsigned: Path, signed: Path) -> None:
 
 
 def main() -> None:
-    output = Path(sys.argv[1]) if len(sys.argv) > 1 else DEFAULT_OUTPUT
+    args = [argument for argument in sys.argv[1:] if not argument.startswith("--")]
+    presets_only = "--presets-only" in sys.argv[1:]
+    output = Path(args[0]) if args else DEFAULT_OUTPUT
     output.mkdir(parents=True, exist_ok=True)
-    for stale in output.glob("*.shortcut"):
-        stale.unlink()
+    shortcuts = {
+        "ON": workflow("ON", [set_sleep_focus(True)]),
+        "OFF": sleep_mode_off(),
+    }
+    if not presets_only:
+        for stale in output.glob("*.shortcut"):
+            stale.unlink()
+        shortcuts.update({code: workflow(code) for code in codes()})
     with tempfile.TemporaryDirectory() as scratch:
-        for code in codes():
-            unsigned = Path(scratch) / f"{code}-unsigned.shortcut"
-            signed = Path(scratch) / f"{code}.shortcut"
+        for name, content in sorted(shortcuts.items()):
+            unsigned = Path(scratch) / f"{name}-unsigned.shortcut"
+            signed = Path(scratch) / f"{name}.shortcut"
             with unsigned.open("wb") as handle:
-                plistlib.dump(workflow(code), handle, fmt=plistlib.FMT_BINARY)
+                plistlib.dump(content, handle, fmt=plistlib.FMT_BINARY)
             sign(unsigned, signed)
-            shutil.copyfile(signed, output / f"{code}.shortcut")
-    print(f"{COUNT} shortcuts in {output}")
+            shutil.copyfile(signed, output / f"{name}.shortcut")
+    print(f"{len(shortcuts)} shortcuts in {output}")
 
 
 if __name__ == "__main__":

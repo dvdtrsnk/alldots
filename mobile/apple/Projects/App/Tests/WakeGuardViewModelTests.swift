@@ -64,4 +64,20 @@ final class WakeGuardViewModelTests: XCTestCase {
         }
         XCTAssertNil(weakModel, "The view model must own the only reference to its model")
     }
+
+    @MainActor
+    func testAMissionThatEndedTellsTheAlarmHasStopped() async throws {
+        let model = ScriptedWakeGuardScreenModel(state: WakeGuardState(), effects: [])
+        var ended = 0
+        let viewModel = WakeGuardViewModel(model: model, missionEnded: { ended += 1 })
+        let observer = Task { await viewModel.observe() }
+
+        model.emit(.codeRejected)
+        try await eventually { viewModel.rejections == 1 }
+        XCTAssertEqual(ended, 0)
+        model.emit(.finished)
+        try await eventually { viewModel.finishes == 1 }
+        XCTAssertEqual(ended, 1)
+        observer.cancel()
+    }
 }

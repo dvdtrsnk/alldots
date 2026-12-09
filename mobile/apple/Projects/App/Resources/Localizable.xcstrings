@@ -17,6 +17,22 @@
         }
       }
     },
+    "alarm.stop" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stop"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zastavit"
+          }
+        }
+      }
+    },
     "debug.alarm.cancel" : {
       "localizations" : {
         "cs" : {

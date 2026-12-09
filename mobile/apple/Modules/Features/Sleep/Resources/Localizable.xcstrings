@@ -2816,6 +2816,166 @@
           }
         }
       }
+    },
+    "sleep.trigger.name.sleepModeOn" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sleep mode on"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zapnutí režimu spánku"
+          }
+        }
+      }
+    },
+    "sleep.mode.header" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sleep mode"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Režim spánku"
+          }
+        }
+      }
+    },
+    "sleep.mode.footer" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "At bedtime a shortcut turns the Sleep Focus on in the background. When the alarm stops, the app opens a second shortcut that turns it off and returns to the app."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Při večerce zapne režim spánku zkratka na pozadí. Při vypnutí budíku appka otevře druhou zkratku, která ho vypne, a vrátí se zpět do appky."
+          }
+        }
+      }
+    },
+    "sleep.mode.on.title" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Turn on Sleep mode"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zapnout režim spánku"
+          }
+        }
+      }
+    },
+    "sleep.mode.on.add" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Turn on Sleep mode at bedtime"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zapnout režim spánku při večerce"
+          }
+        }
+      }
+    },
+    "sleep.mode.off.title" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Turn off Sleep mode"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vypnout režim spánku"
+          }
+        }
+      }
+    },
+    "sleep.mode.off.subtitle" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "When the alarm stops"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Při vypnutí budíku"
+          }
+        }
+      }
+    },
+    "sleep.mode.off.add" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add the shortcut that turns it off"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Přidat zkratku, která ho vypne"
+          }
+        }
+      }
+    },
+    "sleep.mode.guide.intro %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alldots posts a notification (“%@”). The shortcut turns the Sleep Focus on in the background, with no actions to add."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alldots pošle oznámení („%@“). Zkratka na pozadí zapne režim spánku, nemusíš přidávat žádné akce."
+          }
+        }
+      }
+    },
+    "sleep.mode.guide.step.on.detail" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Shortcuts adds it switched off. Open Shortcuts, Automation, switch on “When I get a notification from Alldots”, choose Run Immediately and turn off Notify When Run."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zkratky ji přidají vypnutou. Otevři Zkratky, Automatizace, zapni „Když dostanu oznámení od Alldots“, vyber Spustit ihned a vypni Upozornit při spuštění."
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

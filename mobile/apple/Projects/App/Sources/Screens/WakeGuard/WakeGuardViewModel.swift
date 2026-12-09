@@ -9,6 +9,8 @@ final class WakeGuardViewModel: ObservableObject {
 
     // MARK: - Dependencies
     private let model: any WakeGuardScreenModel
+    /// What follows a mission that ended: the alarm has stopped.
+    private let missionEnded: @MainActor () -> Void
 
     // MARK: - Published Properties
     @Published private(set) var state: WakeGuardState
@@ -18,8 +20,11 @@ final class WakeGuardViewModel: ObservableObject {
     @Published private(set) var finishes = 0
 
     // MARK: - Init
-    init(model: any WakeGuardScreenModel) {
+    init(model: any WakeGuardScreenModel, missionEnded: @escaping @MainActor () -> Void = {
+        SleepModeOffRunner.alarmStopped()
+    }) {
         self.model = model
+        self.missionEnded = missionEnded
         state = model.state
     }
 
@@ -43,7 +48,9 @@ private extension WakeGuardViewModel {
     func route(_ effect: WakeGuardEffect) {
         switch effect {
         case .codeRejected: rejections += 1
-        case .finished: finishes += 1
+        case .finished:
+            finishes += 1
+            missionEnded()
         }
     }
 }

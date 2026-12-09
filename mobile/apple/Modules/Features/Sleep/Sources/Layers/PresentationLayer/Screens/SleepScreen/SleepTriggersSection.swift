@@ -56,7 +56,7 @@ struct SleepTriggersSection: View {
     }
 
     private func reload() {
-        triggers = store.load()
+        triggers = store.load().filter { $0.kind == .custom }
     }
 
     private func newTrigger() -> SleepShortcutTrigger? {

@@ -147,6 +147,7 @@ private extension DeviceAlarmScheduler {
                 presentation: AlarmPresentation(alert: alert(opensWakeGuard: opensWakeGuard)),
                 tintColor: .accentColor
             ),
+            stopIntent: StopSleepAlarmIntent(),
             secondaryIntent: opensWakeGuard ? OpenWakeGuardIntent() : nil
         )
         do {

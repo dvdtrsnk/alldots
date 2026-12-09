@@ -15,6 +15,7 @@ struct SleepTriggerEditor: View {
     let store: SleepTriggerStore
     private let id: String
     private let code: String
+    private let kind: SleepTriggerKind
 
     // MARK: - State
     @State private var anchor: SleepTriggerAnchor
@@ -29,6 +30,7 @@ struct SleepTriggerEditor: View {
         self.isNew = isNew
         self.store = store
         id = trigger.id
+        kind = trigger.kind
         let others = Set(store.load().filter { $0.id != trigger.id }.map(\.code))
         code = SleepShortcutFile.bundledCode(for: trigger, others: others) ?? trigger.code
         _anchor = State(initialValue: trigger.anchor)
@@ -42,13 +44,15 @@ struct SleepTriggerEditor: View {
         NavigationStack {
             Form {
                 Section {
-                    Picker(selection: $anchor) {
-                        Text("sleep.trigger.anchor.alarm", bundle: .module).tag(SleepTriggerAnchor.alarm)
-                        Text("sleep.trigger.anchor.bedtime", bundle: .module).tag(SleepTriggerAnchor.bedtime)
-                    } label: {
-                        Text("sleep.trigger.anchor", bundle: .module)
+                    if kind == .custom {
+                        Picker(selection: $anchor) {
+                            Text("sleep.trigger.anchor.alarm", bundle: .module).tag(SleepTriggerAnchor.alarm)
+                            Text("sleep.trigger.anchor.bedtime", bundle: .module).tag(SleepTriggerAnchor.bedtime)
+                        } label: {
+                            Text("sleep.trigger.anchor", bundle: .module)
+                        }
+                        .accessibilityIdentifier(SleepIdentifiers.triggerAnchor)
                     }
-                    .accessibilityIdentifier(SleepIdentifiers.triggerAnchor)
                     Picker(selection: $direction) {
                         Text("sleep.trigger.when.before", bundle: .module).tag(Direction.before)
                         Text("sleep.trigger.when.at", bundle: .module).tag(Direction.exactly)
@@ -137,7 +141,7 @@ struct SleepTriggerEditor: View {
         case .exactly: 0
         case .after: minutes
         }
-        return SleepShortcutTrigger(id: id, anchor: anchor, offsetMinutes: offset, code: code)
+        return SleepShortcutTrigger(id: id, anchor: anchor, offsetMinutes: offset, code: code, kind: kind)
     }
 
     /// Saves the trigger so the app posts its notifications, puts its code on the pasteboard and shows the guide whose
