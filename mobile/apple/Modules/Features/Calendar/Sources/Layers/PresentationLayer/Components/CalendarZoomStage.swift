@@ -4,8 +4,8 @@ import CoreKit
 ///
 /// A view that comes in is mounted first, hidden, without an animation, so its first layout is done before any motion
 /// starts; only then is it revealed, in an animation that moves nothing but the views' own look. A view that goes out
-/// stays mounted until the last animation has finished. Each view keeps its place in the hierarchy (and so its scroll)
-/// from the moment it is mounted until it is removed, whichever role it has.
+/// is parked once the last animation has finished, so a change back to it finds it laid out. Each view keeps its place
+/// in the hierarchy (and so its scroll) from the moment it is mounted, whichever role it has.
 struct CalendarZoomStage: Equatable {
 
     // MARK: - Types
@@ -90,11 +90,14 @@ struct CalendarZoomStage: Equatable {
         generation += 1
     }
 
-    /// Removes the views that went out, when `generation` is the last reveal: an earlier one finishing while a later
-    /// change is under way must not take away a view that change is still moving.
+    /// Parks the views that went out, when `generation` is the last reveal: an earlier one finishing while a later
+    /// change is under way must not hide a view that change is still moving.
     mutating func finish(_ generation: Int) {
         guard generation == self.generation else { return }
-        layers.removeAll { $0.phase == .leaving }
+        for index in layers.indices where layers[index].phase == .leaving {
+            layers[index].phase = .parked
+            layers[index].hidden = CalendarZoomEffect(isParked: true)
+        }
     }
 
     /// The zooms that have no view mounted.
