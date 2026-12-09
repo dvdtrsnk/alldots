@@ -10,8 +10,7 @@ import SwiftUI
 /// lay the whole month out again in each frame. SwiftUI has no layout whose views Core Animation moves, which is why
 /// the grid is UIKit's.
 ///
-/// A month at the top starts with its first week, its name hidden under the month view's title, as the SwiftUI month
-/// shows it.
+/// A month at the top starts with its first week, its name hidden under the month view's title.
 @MainActor
 final class CalendarMonthGridView: UIScrollView, UIScrollViewDelegate {
 
@@ -63,8 +62,7 @@ final class CalendarMonthGridView: UIScrollView, UIScrollViewDelegate {
     var onFinger: ((Bool) -> Void)?
     /// The months moved by a finger, a coast or a scroll to a month, from one offset to another.
     var onScroll: ((_ old: CGFloat, _ new: CGFloat, _ height: CGFloat) -> Void)?
-    /// The places a change of zoom moves between, in this view's coordinates: the selected day's week, its index in
-    /// its month, and the selected day's number.
+    /// The selected day's week, its index in its month and the day's number, in this view's coordinates.
     var onMeasures: ((_ row: CGRect, _ index: Int, _ day: CGRect) -> Void)?
     /// The weeks settled at a new height.
     var onRowHeight: ((CGFloat) -> Void)?
@@ -327,8 +325,7 @@ private extension CalendarMonthGridView {
         onMeasures?(row, index, number)
     }
 
-    /// An item tapped shows its full colour for a moment before its details open, and stays so until they cover it, as
-    /// in the day view.
+    /// A tapped item shows its full colour before its details open, and keeps it until they cover it, as in the day.
     func open(item id: String, in cell: CalendarMonthDayCell) {
         cell.highlight(id)
         Task { @MainActor [weak self, weak cell] in

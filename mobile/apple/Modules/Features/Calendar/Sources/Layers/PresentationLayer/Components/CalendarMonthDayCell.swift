@@ -184,7 +184,7 @@ private extension CalendarMonthDayCell {
             return lines <= 3 && lines * font.lineHeight <= room
         }
 
-        /// The colours of the shape and its text: the calendar's tint at its strength, or the full tint with white text.
+        /// The colours of the shape and its text: the tint at its strength, or the full tint with white text.
         private func refreshColors() {
             let base = tint
             let fill = isHighlighted ? 1 : max(strength, 0)

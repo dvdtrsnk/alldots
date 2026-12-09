@@ -168,6 +168,18 @@ struct CalendarDayLayout {
     let moreY: CGFloat
     let arrangement: Arrangement
 
+    /// How many items of the `steps` they take each show in `room`, the count of those left out below them.
+    private static func fit(_ steps: [CGFloat], room: CGFloat) -> Int {
+        guard steps.reduce(0, +) > room else { return steps.count }
+        var shown = 0
+        var used: CGFloat = 0
+        while shown < steps.count, used + steps[shown] + CalendarDayMore.height <= room {
+            used += steps[shown]
+            shown += 1
+        }
+        return shown
+    }
+
     init(items: [CalendarItem], density: CalendarMonthZoom.Density, room: CGFloat, rowHeight: CGFloat,
          width: CGFloat) {
         switch density {
@@ -203,15 +215,7 @@ struct CalendarDayLayout {
             // An all-day item is a capsule on one line without a time; any other is a card with its title and its
             // start, always whole. As many as fit show, the rest counted below.
             let steps = items.map { ($0.allDay ? Self.lineHeight : Self.wholeHeight) + Self.pitch - Self.lineHeight }
-            var shown = items.count
-            if steps.reduce(0, +) > room {
-                shown = 0
-                var used: CGFloat = 0
-                while shown < items.count, used + steps[shown] + CalendarDayMore.height <= room {
-                    used += steps[shown]
-                    shown += 1
-                }
-            }
+            let shown = Self.fit(steps, room: room)
             var top: CGFloat = 0
             places = items.indices.map { index in
                 let isAllDay = items[index].allDay
@@ -223,7 +227,8 @@ struct CalendarDayLayout {
             }
             hidden = items.count - shown
             moreY = top
-            arrangement = Arrangement(density: density, shown: shown, whole: items.prefix(shown).filter { !$0.allDay }.count)
+            let whole = items.prefix(shown).filter { !$0.allDay }.count
+            arrangement = Arrangement(density: density, shown: shown, whole: whole)
         }
     }
 

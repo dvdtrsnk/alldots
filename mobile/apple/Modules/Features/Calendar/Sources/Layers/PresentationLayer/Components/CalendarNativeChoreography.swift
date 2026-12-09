@@ -22,7 +22,8 @@ enum CalendarNativeChoreography {
             let upper = points.firstIndex { $0.0 >= frame } ?? points.count - 1
             let (frame0, value0) = points[upper - 1]
             let (frame1, value1) = points[upper]
-            return frame1 == frame0 ? value1 : value0 + (value1 - value0) * Double(frame - frame0) / Double(frame1 - frame0)
+            guard frame1 != frame0 else { return value1 }
+            return value0 + (value1 - value0) * Double(frame - frame0) / Double(frame1 - frame0)
         }
     }
 

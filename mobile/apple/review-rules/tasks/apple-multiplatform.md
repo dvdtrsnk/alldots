@@ -45,8 +45,9 @@ finding of this task.
    the calendar's `CalendarDragSource.swift` (a drag whose preview changes while
    it is under way, which `draggable` cannot), `CalendarPinchSource.swift`
    (a gesture that begins only with two touches, which no SwiftUI gesture
-   waits for), `CalendarLayerHost.swift`, `CalendarZoomAnimator.swift` and
-   `CalendarNativeChoreography.swift` (a change between the calendar's zooms moved by
+   waits for), `CalendarLayerHost.swift`, `CalendarZoomAnimator.swift`,
+   `CalendarNativeChoreography.swift`, `CalendarZoomParts.swift` and
+   `CalendarZoomMotion.swift` (a change between the calendar's zooms moved by
    Core Animation, which SwiftUI gives a view no layer for), `CalendarPagerMover.swift` (a move of the day
    pager's scroll played by Core Animation, where SwiftUI sets a scroll's place
    frame by frame on the main thread), `CalendarMonthGrid.swift`,
