@@ -24,10 +24,4 @@ final class CalendarMonthTodayTests: XCTestCase {
             )
         }
     }
-
-    func testAWeekTheMonthTopLeavesOffTheScreenIsScrolledToItself() {
-        XCTAssertTrue(CalendarMonthToday.fitsBelowMonthTop(index: 4, rowHeight: 69, room: 587))
-        XCTAssertTrue(CalendarMonthToday.fitsBelowMonthTop(index: 1, rowHeight: 328, room: 587))
-        XCTAssertFalse(CalendarMonthToday.fitsBelowMonthTop(index: 2, rowHeight: 328, room: 587))
-    }
 }

@@ -355,7 +355,7 @@ private extension CalendarMonthView {
         )
     }
 
-    /// Today, as `CalendarMonthToday` says: opens today or scrolls to its week.
+    /// Today, as `CalendarMonthToday` says: opens today or scrolls its week to the top, under the title.
     func goToday() {
         guard visibility.isShown, pinchedRowHeight == nil, settling == nil else { return }
         let today = state.today
@@ -366,18 +366,17 @@ private extension CalendarMonthView {
         )
         if isShown { return viewModel.navigate(.show(zoom: .day, day: today)) }
         let month = CalendarDates.firstOfMonth(today)
-        guard let index = CalendarDates.weeks(ofMonth: month).firstIndex(where: { $0.contains(today) }) else { return }
+        let weeks = CalendarDates.weeks(ofMonth: month)
+        guard let index = weeks.firstIndex(where: { $0.contains(today) }) else { return }
         if abs(offset(of: month)) > Self.monthsAround - 4 { anchor = month }
         topMonth = month
-        let room = frames.viewport.height - frames.bottomInset
-        let fits = CalendarMonthToday.fitsBelowMonthTop(index: index, rowHeight: rowHeight, room: room)
-        withAnimation(.smooth(duration: 0.35)) {
-            if fits {
-                position.scrollTo(id: month, anchor: .top)
-            } else {
-                position.scrollTo(id: Self.weekID(month, index), anchor: .center)
-            }
-        }
+        // The month, which the scroll knows before it lays out its weeks, lined up by the point of it that lies as far
+        // below its top as the week's top lies below the top of the visible area, which reaches `labelHeight` above
+        // the scroll under the month's name the negative margin hides.
+        let height = Self.labelHeight + CGFloat(weeks.count) * rowHeight
+        let room = frames.viewport.height + Self.labelHeight
+        let point = abs(height - room) < 1 ? 0 : CGFloat(index) * rowHeight / (height - room)
+        withAnimation(.smooth(duration: 0.35)) { position.scrollTo(id: month, anchor: UnitPoint(x: 0.5, y: point)) }
         if selectedMonth != month { viewModel.navigate(.show(zoom: .month, day: today)) }
     }
 

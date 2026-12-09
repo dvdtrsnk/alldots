@@ -1,8 +1,7 @@
 import SwiftUI
 
-/// What Today does in the month view: opens today when its number is on the screen, and otherwise scrolls to
-/// today's week, with its month at the top when the week is then on the screen and in the middle of the screen
-/// otherwise, as a zoomed month may not show its later weeks.
+/// What Today does in the month view: opens today when its number is on the screen, and otherwise scrolls today's
+/// week to the top of the months, under the title.
 @MainActor
 enum CalendarMonthToday {
 
@@ -16,12 +15,6 @@ enum CalendarMonthToday {
     static func isShown(week: CGRect?, viewport: CGRect, bottomInset: CGFloat) -> Bool {
         guard let week else { return false }
         return week.minY >= viewport.minY - 1 && week.minY + numberHeight <= viewport.maxY - bottomInset
-    }
-
-    /// Whether week `index` of a month shows its numbers with the month at the top of a scroll whose visible part
-    /// is `room` tall.
-    static func fitsBelowMonthTop(index: Int, rowHeight: CGFloat, room: CGFloat) -> Bool {
-        CGFloat(index) * rowHeight + numberHeight <= room
     }
 }
 
