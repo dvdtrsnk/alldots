@@ -47,7 +47,13 @@ finding of this task.
    (a gesture that begins only with two touches, which no SwiftUI gesture
    waits for), `CalendarLayerHost.swift` and `CalendarZoomAnimator.swift` (a
    change between the calendar's zooms moved by Core Animation, which SwiftUI
-   gives a view no layer for), DesignSystem's `PresentationLayer.swift` (which presentation
+   gives a view no layer for), `CalendarPagerMover.swift` (a move of the day
+   pager's scroll played by Core Animation, where SwiftUI sets a scroll's place
+   frame by frame on the main thread), `CalendarMonthGrid.swift`,
+   `CalendarMonthGridView.swift`, `CalendarMonthGridView+Zoom.swift`,
+   `CalendarMonthDayCell.swift` and `CalendarLayerMorph.swift` (the month's
+   weeks laid out by hand and zoomed with Core Animation, where SwiftUI lays
+   every week out again in every frame of a pinch), DesignSystem's `PresentationLayer.swift` (which presentation
    a drop target is on and which one is on top at a point, which SwiftUI does
    not say), DesignSystem's `DocumentScanner.swift` (the system document
    scanner, a view controller SwiftUI has no view for) and DesignSystem's

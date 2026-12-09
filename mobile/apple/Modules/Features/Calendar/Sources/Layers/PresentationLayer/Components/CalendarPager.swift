@@ -86,9 +86,9 @@ struct CalendarPager<Page: View>: View {
                     settleOnRest()
                 }
             },
-            onOffset: { _ in
+            onOffset: { offset in
                 placeIfResting()
-                reportScroll()
+                reportScroll(at: offset)
             },
             onWidth: { width in
                 pageWidth = width
@@ -342,11 +342,11 @@ private extension CalendarPager {
         }
     }
 
-    /// Tells `onScroll` which shown pages lie about the middle of the pager.
-    func reportScroll() {
+    /// Tells `onScroll` which shown pages lie about the middle of the pager, the pages drawn at `offset`.
+    func reportScroll(at offset: CGFloat? = nil) {
         guard let onScroll, pageWidth > 0 else { return }
         let keys = keys
-        let place = tracker.offset / pageWidth
+        let place = (offset ?? tracker.offset) / pageWidth
         let index = Int(place.rounded(.down))
         guard keys.indices.contains(index), keys.indices.contains(index + 1) else { return }
         onScroll(shownKey(at: keys[index]), shownKey(at: keys[index + 1]), place - CGFloat(index))

@@ -30,6 +30,14 @@ struct CalendarMonthCell: View {
     /// Calendar's compact month.
     static let digitTop: CGFloat = 8
     static let digitSize: CGFloat = 39
+    /// The day's number, as the system Calendar's compact month sets it, and the room between it and the line.
+    static let digitFontSize: CGFloat = 19
+    static let lineGap: CGFloat = 7
+
+    /// The height below the day's number that the items of a week `rowHeight` tall have.
+    static func room(rowHeight: CGFloat) -> CGFloat {
+        max(rowHeight - digitTop - digitSize - lineGap, 0)
+    }
 
     // MARK: - Body
     var body: some View {
@@ -55,15 +63,6 @@ struct CalendarMonthCell: View {
 
 // MARK: - Private
 private extension CalendarMonthCell {
-
-    /// The day's number, as the system Calendar's compact month sets it, and the room between it and the line.
-    static let digitFontSize: CGFloat = 19
-    static let lineGap: CGFloat = 7
-
-    /// The height below the day's number that the items of a week `rowHeight` tall have.
-    static func room(rowHeight: CGFloat) -> CGFloat {
-        max(rowHeight - digitTop - digitSize - lineGap, 0)
-    }
 
     var visible: [CalendarItem] {
         items.filter { $0.kind != .trace && $0.kind != .sleep }

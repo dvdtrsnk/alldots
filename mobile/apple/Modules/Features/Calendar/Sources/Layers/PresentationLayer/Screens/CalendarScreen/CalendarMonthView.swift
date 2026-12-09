@@ -20,36 +20,40 @@ struct CalendarMonthView: View {
 
     /// Where a change of zoom finds the places it moves between.
     @Environment(\.calendarZoomMeasures)
-    private var zoomMeasures
+    var zoomMeasures
     @Environment(\.calendarLayerVisibility)
-    private var visibility
+    var visibility
 
     // MARK: - State
     /// The first day of the month at the top of the scroll.
-    @State private var topMonth: String?
+    @State var topMonth: String?
     /// The month the scroll's months are laid out around; moved when the scroll nears either end.
-    @State private var anchor: String
+    @State var anchor: String
     /// Set while a finger moves the scroll or it coasts after one; only then does the month at the top select itself.
-    @State private var isScrolledByFinger = false
-    @State private var cache = CalendarKeyCache()
+    @State var isScrolledByFinger = false
+    @State var cache = CalendarKeyCache()
     /// The height of a week the person zoomed the month to, kept for the next time.
     @AppStorage(CalendarMonthZoom.storageKey)
-    private var storedRowHeight = Double(CalendarMonthZoom.compactHeight)
+    var storedRowHeight = Double(CalendarMonthZoom.compactHeight)
     /// The height of a week while two fingers zoom it.
-    @State private var pinchedRowHeight: CGFloat?
+    @State var pinchedRowHeight: CGFloat?
     /// What stays in place while the fingers zoom.
-    @State private var pinchAnchor: PinchAnchor?
+    @State var pinchAnchor: PinchAnchor?
     /// How far the fingers of a zoom moved together since it began.
-    @State private var pinchShift: CGFloat = 0
+    @State var pinchShift: CGFloat = 0
     /// The weeks going to the height they rest at, after the fingers lifted.
-    @State private var settling: Settling?
+    @State var settling: Settling?
     /// The width of a day's column.
-    @State private var dayWidth: CGFloat = 0
+    @State var dayWidth: CGFloat = 0
     /// Where the months on the screen and the scroll are, in global coordinates, read when a zoom begins.
-    @State private var frames = Frames()
+    @State var frames = Frames()
     /// Where the scroll is: at the top of a month while it is scrolled or moved to a month, at a point while a zoom
     /// keeps its anchor in place.
-    @State private var position: ScrollPosition
+    @State var position: ScrollPosition
+    #if os(iOS)
+    /// The grid the months are drawn in on iOS.
+    @State var gridHolder: CalendarMonthGridHolder
+    #endif
 
     // MARK: - Init
     init(state: CalendarState, viewModel: CalendarViewModel, todayRequests: Int, paper: PaperScroll) {
@@ -61,6 +65,9 @@ struct CalendarMonthView: View {
         _topMonth = State(initialValue: month)
         _anchor = State(initialValue: month)
         _position = State(initialValue: ScrollPosition(id: month, anchor: .top))
+        #if os(iOS)
+        _gridHolder = State(initialValue: CalendarMonthGridHolder(month: month))
+        #endif
     }
 
     // MARK: - Body
@@ -72,6 +79,9 @@ struct CalendarMonthView: View {
             )
             let items = itemsByDate
             let rowHeight = rowHeight
+            #if os(iOS)
+            monthGrid(items: items)
+            #else
             ScrollView {
                 LazyVStack(spacing: 0) {
                     ForEach(months, id: \.self) { month in
@@ -109,155 +119,31 @@ struct CalendarMonthView: View {
                 // A zoom positions the scroll by a week, which names no month.
                 if let month, months.contains(month) { topMonth = month }
             }
-            .onChange(of: topMonth) { selectTopMonth(force: false) }
-            .onChange(of: todayRequests) { goToday() }
-            .onChange(of: selectedMonth) { _, month in
-                guard month != topMonth else { return }
-                if abs(offset(of: month)) > Self.monthsAround - 4 { anchor = month }
-                topMonth = month
-                if visibility.isShown {
-                    withAnimation(.smooth(duration: 0.35)) { position.scrollTo(id: month, anchor: .top) }
-                } else {
-                    position.scrollTo(id: month, anchor: .top)
-                }
+            #endif
+        }
+        .onChange(of: topMonth) { selectTopMonth(force: false) }
+        .onChange(of: todayRequests) { goToday() }
+        .onChange(of: selectedMonth) { _, month in
+            guard month != topMonth else { return }
+            topMonth = month
+            #if os(iOS)
+            show(month, animated: visibility.isShown)
+            #else
+            if abs(offset(of: month)) > Self.monthsAround - 4 { anchor = month }
+            if visibility.isShown {
+                withAnimation(.smooth(duration: 0.35)) { position.scrollTo(id: month, anchor: .top) }
+            } else {
+                position.scrollTo(id: month, anchor: .top)
             }
+            #endif
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(CalendarIdentifiers.monthGrid)
     }
 }
 
-// MARK: - Zoom
-private extension CalendarMonthView {
-
-    /// The point that stays where it is on the screen while the weeks change height: in week `week` of `month`,
-    /// `fraction` of the week's height below its top. A point in the month's name above its first week stays as far
-    /// above that week (`fraction` negative, in points, which do not grow).
-    struct PinchAnchor {
-        let month: String
-        let week: Int
-        let fraction: CGFloat
-        let startHeight: CGFloat
-        /// How far below the top of the scroll the point stays when the fingers have not moved together.
-        let screenY: CGFloat
-    }
-
-    /// Where the months and the scroll are on the screen; read only when a zoom begins or Today is tapped, so it
-    /// changes no view.
-    final class Frames {
-        var months: [String: CGRect] = [:]
-        var viewport: CGRect = .zero
-        /// How much of the scroll's bottom the bars over it cover.
-        var bottomInset: CGFloat = 0
-        /// Where today's week is while it is laid out.
-        var todayWeek: CGRect?
-    }
-
-    /// The height of a week: the one the fingers make while they zoom, the kept one otherwise.
-    var rowHeight: CGFloat {
-        pinchedRowHeight ?? CalendarMonthZoom.restored(storedRowHeight)
-    }
-
-    /// Makes the weeks as tall as the fingers say and scrolls so the anchor stays in place, or moves with the fingers
-    /// as far as they moved together.
-    func zoom(_ fingers: CalendarMonthPinch.Fingers) {
-        if settling != nil {
-            // Fingers that come back while the weeks settle zoom on from where the weeks are.
-            settling = nil
-            pinchAnchor = nil
-        }
-        let start = pinchAnchor ?? startAnchor(fingersY: fingers.startMiddle)
-        pinchAnchor = start
-        pinchShift = fingers.middle - fingers.startMiddle
-        let height = CalendarMonthZoom.pinched(
-            from: start?.startHeight ?? rowHeight,
-            startDistance: fingers.startDistance,
-            distance: fingers.distance
-        )
-        pinchedRowHeight = height
-        if let start { keep(start, rowHeight: height) }
-    }
-
-    /// The weeks going from the height the fingers left them at to the one they rest at.
-    struct Settling {
-        let startHeight: CGFloat
-        let endHeight: CGFloat
-        /// The first frame the settling drew, from which it is timed: the frames begin a little after the fingers
-        /// lift, and timed from the lift the first would already be far on.
-        var start: Date?
-    }
-
-    /// The fingers lifted: the weeks go to the height they rest at, frame by frame, the anchor kept in place in each.
-    /// An animation of the height would not do: the scroll would animate to where the anchor ends up from where it
-    /// laid the weeks out first, and the months would jump. The view keeps the month it named, as the system
-    /// Calendar's does, until the months are scrolled.
-    func settle() {
-        guard let height = pinchedRowHeight else { return }
-        settling = Settling(startHeight: height, endHeight: CalendarMonthZoom.resting(height))
-    }
-
-    /// One frame of the weeks settling.
-    func step(at date: Date) {
-        guard var settling else { return }
-        let start = settling.start ?? date
-        if settling.start == nil {
-            settling.start = date
-            self.settling = settling
-        }
-        let progress = CalendarMonthZoom.settled(after: date.timeIntervalSince(start))
-        let height = progress < 1 ? settling.startHeight + (settling.endHeight - settling.startHeight) * progress
-            : settling.endHeight
-        pinchedRowHeight = height
-        if let pinchAnchor { keep(pinchAnchor, rowHeight: height) }
-        guard progress >= 1 else { return }
-        storedRowHeight = Double(settling.endHeight)
-        pinchedRowHeight = nil
-        self.settling = nil
-        pinchAnchor = nil
-        pinchShift = 0
-    }
-
-    /// The point of the month that lies `CalendarMonthZoom.anchorLift(startHeight:)` above the middle of the
-    /// fingers, on the screen; nil when no month on the screen holds it.
-    func startAnchor(fingersY: CGFloat) -> PinchAnchor? {
-        let viewport = frames.viewport
-        guard viewport.height > 0 else { return nil }
-        let lift = CalendarMonthZoom.anchorLift(startHeight: rowHeight)
-        let point = min(max(fingersY - lift, viewport.minY), viewport.maxY)
-        guard let (month, frame) = frames.months.first(where: { $0.value.minY <= point && point < $0.value.maxY })
-        else { return nil }
-        let local = point - frame.minY - Self.labelHeight
-        let weeks = CalendarDates.weeks(ofMonth: month).count
-        let week = local < 0 ? 0 : min(Int(local / rowHeight), weeks - 1)
-        return PinchAnchor(
-            month: month,
-            week: week,
-            fraction: local < 0 ? local : (local - CGFloat(week) * rowHeight) / rowHeight,
-            startHeight: rowHeight,
-            screenY: point - viewport.minY
-        )
-    }
-
-    /// Scrolls so the anchor, with weeks `rowHeight` tall, lies where it lay when the zoom began, moved as far as the
-    /// fingers moved together. The scroll is positioned by the anchor's week, which it has laid out, rather than by a
-    /// distance from its top, which counts months above that it has only estimated. A week is lined up by a point of
-    /// it with the same point of the visible area, so that point is the fraction of the week whose place in the week
-    /// and in the area differ as the week's top and the area's do. The area reaches `labelHeight` above the scroll,
-    /// under the month's name the negative margin hides.
-    func keep(_ anchor: PinchAnchor, rowHeight: CGFloat) {
-        let inWeek = anchor.fraction < 0 ? anchor.fraction : anchor.fraction * rowHeight
-        let top = anchor.screenY + pinchShift - inWeek + Self.labelHeight
-        let room = frames.viewport.height + Self.labelHeight - rowHeight
-        guard room > 1 else { return }
-        position.scrollTo(id: Self.weekID(anchor.month, anchor.week), anchor: UnitPoint(x: 0.5, y: top / room))
-    }
-
-    /// The identity of week `index` of `month`, which a zoom scrolls to.
-    static func weekID(_ month: String, _ index: Int) -> String { "\(month)-week-\(index)" }
-}
-
 // MARK: - Subviews
-private extension CalendarMonthView {
+extension CalendarMonthView {
 
     /// Months laid out on each side of the anchor. The scroll measures every month before the one it shows, so the
     /// months are few and laid out again around the shown one when it nears either end.
@@ -357,6 +243,14 @@ private extension CalendarMonthView {
 
     /// Today, as `CalendarMonthToday` says: opens today or scrolls its week to the top, under the title.
     func goToday() {
+        #if os(iOS)
+        goTodayInGrid()
+        #else
+        goTodayInScroll()
+        #endif
+    }
+
+    func goTodayInScroll() {
         guard visibility.isShown, pinchedRowHeight == nil, settling == nil else { return }
         let today = state.today
         let isShown = CalendarMonthToday.isShown(

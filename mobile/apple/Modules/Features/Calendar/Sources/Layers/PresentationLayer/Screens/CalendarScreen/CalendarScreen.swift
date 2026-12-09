@@ -16,6 +16,8 @@ struct CalendarScreen: View {
     @State var hasAppeared = false
     /// Counts the taps on Today, so the day view drops a day it chose that the shared state has not reached.
     @State var todayRequests = 0
+    /// The Today taps made while the month was on screen, the only ones the month answers.
+    @State var monthTodayRequests = 0
     /// The views of the zoom that are mounted; the shown one follows the shared state inside the animation of a change.
     @State var stage = CalendarZoomStage()
     /// The change whose view is mounted and being laid out, hidden, before the animation of the change starts, and
@@ -63,7 +65,11 @@ struct CalendarScreen: View {
                         onToday: {
                             todayRequests += 1
                             // The month answers Today itself, as only it knows whether today is on the screen.
-                            if viewModel.state.zoom != .month { viewModel.navigate(.goToday) }
+                            if viewModel.state.zoom == .month {
+                                monthTodayRequests += 1
+                            } else {
+                                viewModel.navigate(.goToday)
+                            }
                         },
                         onCalendars: { viewModel.open(.calendars) },
                         onInvitations: { viewModel.open(.invitations) }
@@ -165,7 +171,7 @@ private extension CalendarScreen {
                             .id(back)
                             .transition(.blurReplace)
                     }
-                    .animation(CalendarZoomTransition.animation, value: back)
+                    .animation(.smooth(duration: 0.2), value: back)
                 }
                 .accessibilityLabel(Text(back))
                 .accessibilityIdentifier(CalendarIdentifiers.back)
@@ -301,7 +307,7 @@ private extension CalendarScreen {
             )
         case .month:
             CalendarMonthView(state: viewModel.state, viewModel: viewModel,
-                              todayRequests: todayRequests, paper: paperScroll)
+                              todayRequests: monthTodayRequests, paper: paperScroll)
         case .year:
             CalendarYearView(state: viewModel.state, viewModel: viewModel, paper: paperScroll)
         }
