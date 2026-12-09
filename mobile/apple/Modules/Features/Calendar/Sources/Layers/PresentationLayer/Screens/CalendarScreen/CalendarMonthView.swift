@@ -4,8 +4,9 @@ import SwiftUI
 
 /// Months one after another in a vertical scroll, as the system Calendar shows them: each month only its own days by
 /// week, Monday first, with its short name above its first day, and the large title naming the month at the top. A
-/// month scrolled to the top becomes the selected one; a tap on a day opens it. Each day shows only a line of what is
-/// on it; its items are edited in the day.
+/// month scrolled to the top becomes the selected one; a tap on a day opens it. Two fingers make the weeks taller or
+/// shorter as the system Calendar's month does (`CalendarMonthZoom`), and with that what each day shows of its items;
+/// the items are edited in the day.
 struct CalendarMonthView: View {
 
     // MARK: - Dependencies
@@ -28,6 +29,17 @@ struct CalendarMonthView: View {
     /// Set while a finger moves the scroll or it coasts after one; only then does the month at the top select itself.
     @State private var isScrolledByFinger = false
     @State private var cache = CalendarKeyCache()
+    /// The height of a week the person zoomed the month to, kept for the next time.
+    @AppStorage(CalendarMonthZoom.storageKey)
+    private var storedRowHeight = Double(CalendarMonthZoom.compactHeight)
+    /// The height of a week while two fingers zoom it.
+    @State private var pinchedRowHeight: CGFloat?
+    /// What stays in place while the fingers zoom.
+    @State private var pinchAnchor: PinchAnchor?
+    /// How far the fingers of a zoom moved together since it began.
+    @State private var pinchShift: CGFloat = 0
+    /// Where the months on the screen and the scroll are, in global coordinates, read when a zoom begins.
+    @State private var frames = Frames()
 
     // MARK: - Init
     init(state: CalendarState, viewModel: CalendarViewModel, paper: PaperScroll) {
@@ -47,13 +59,25 @@ struct CalendarMonthView: View {
                 isCurrent: (topMonth ?? selectedMonth) == CalendarDates.firstOfMonth(state.today)
             )
             let items = itemsByDate
-            ScrollView {
-                LazyVStack(spacing: 0) {
-                    ForEach(months, id: \.self) { month in
-                        section(month, rowHeight: Self.rowHeight, items: items)
+            let rowHeight = rowHeight
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(months, id: \.self) { month in
+                            section(month, rowHeight: rowHeight, items: items)
+                                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+                                    frames.months[month] = frame
+                                }
+                        }
                     }
+                    .scrollTargetLayout()
                 }
-                .scrollTargetLayout()
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frames.viewport = $0 }
+                .modifier(CalendarMonthPinch(
+                    isActive: { visibility.isShown },
+                    onChange: { zoom($0, proxy: proxy) },
+                    onEnd: { settle(proxy: proxy) }
+                ))
             }
             .scrollIndicators(.hidden)
             .paperScrollFollowing(paper)
@@ -80,12 +104,104 @@ struct CalendarMonthView: View {
     }
 }
 
-// MARK: - Layout
-extension CalendarMonthView {
+// MARK: - Zoom
+private extension CalendarMonthView {
 
-    /// The height of a week, as the system Calendar's compact month: the day's number and the line of what is on
-    /// it, the months going on below.
-    static let rowHeight: CGFloat = 69
+    /// The point that stays where it is on the screen while the weeks change height: in week `week` of `month`,
+    /// `fraction` of the week's height below its top. A point in the month's name above its first week stays as far
+    /// above that week (`fraction` negative, in points, which do not grow).
+    struct PinchAnchor {
+        let month: String
+        let week: Int
+        let fraction: CGFloat
+        let startHeight: CGFloat
+        /// How far below the top of the scroll the point stays.
+        let screenY: CGFloat
+
+        /// The same point, `distance` lower on the screen.
+        func moved(by distance: CGFloat) -> Self {
+            Self(month: month, week: week, fraction: fraction, startHeight: startHeight, screenY: screenY + distance)
+        }
+    }
+
+    /// Where the months and the scroll are on the screen; read only when a zoom begins, so it changes no view.
+    final class Frames {
+        var months: [String: CGRect] = [:]
+        var viewport: CGRect = .zero
+    }
+
+    /// The height of a week: the one the fingers make while they zoom, the kept one otherwise.
+    var rowHeight: CGFloat {
+        pinchedRowHeight ?? CalendarMonthZoom.restored(storedRowHeight)
+    }
+
+    /// Makes the weeks as tall as the fingers say and scrolls so the anchor stays in place, or moves with the fingers
+    /// as far as they moved together.
+    func zoom(_ fingers: CalendarMonthPinch.Fingers, proxy: ScrollViewProxy) {
+        let start = pinchAnchor ?? startAnchor(fingersY: fingers.startMiddle)
+        pinchAnchor = start
+        pinchShift = fingers.middle - fingers.startMiddle
+        let anchor = start?.moved(by: pinchShift)
+        let height = CalendarMonthZoom.pinched(
+            from: anchor?.startHeight ?? rowHeight,
+            startDistance: fingers.startDistance,
+            distance: fingers.distance
+        )
+        pinchedRowHeight = height
+        if let anchor { keep(anchor, rowHeight: height, proxy: proxy) }
+    }
+
+    /// The fingers lifted: the weeks take the height they rest at, the anchor kept in place.
+    func settle(proxy: ScrollViewProxy) {
+        guard let height = pinchedRowHeight else { return }
+        let resting = CalendarMonthZoom.resting(height)
+        let anchor = pinchAnchor?.moved(by: pinchShift)
+        withAnimation(.smooth(duration: 0.3)) {
+            storedRowHeight = Double(resting)
+            pinchedRowHeight = nil
+            if let anchor { keep(anchor, rowHeight: resting, proxy: proxy) }
+        }
+        pinchAnchor = nil
+        pinchShift = 0
+    }
+
+    /// The point of the month that lies `CalendarMonthZoom.anchorLift` above the middle of the fingers, on the
+    /// screen; nil when no month on the screen holds it.
+    func startAnchor(fingersY: CGFloat) -> PinchAnchor? {
+        let viewport = frames.viewport
+        guard viewport.height > 0 else { return nil }
+        let point = min(max(fingersY - CalendarMonthZoom.anchorLift, viewport.minY), viewport.maxY)
+        guard let (month, frame) = frames.months.first(where: { $0.value.minY <= point && point < $0.value.maxY })
+        else { return nil }
+        let local = point - frame.minY - Self.labelHeight
+        let weeks = CalendarDates.weeks(ofMonth: month).count
+        let week = local < 0 ? 0 : min(Int(local / rowHeight), weeks - 1)
+        return PinchAnchor(
+            month: month,
+            week: week,
+            fraction: local < 0 ? local : (local - CGFloat(week) * rowHeight) / rowHeight,
+            startHeight: rowHeight,
+            screenY: point - viewport.minY
+        )
+    }
+
+    /// Scrolls so the anchor, with weeks `rowHeight` tall, lies where it lay when the zoom began. The scroll lines up
+    /// a point of the anchor's week with the same point of its visible area, so that point is the fraction of the
+    /// week whose place in the week and in the area differ as the week's top and the area's do. The area reaches
+    /// `labelHeight` above the scroll, under the month's name the negative margin hides. The scroll is told after
+    /// the weeks took their new height: told at once, it would keep the month at the top where it was instead.
+    func keep(_ anchor: PinchAnchor, rowHeight: CGFloat, proxy: ScrollViewProxy) {
+        let inWeek = anchor.fraction < 0 ? anchor.fraction : anchor.fraction * rowHeight
+        let top = anchor.screenY - inWeek + Self.labelHeight
+        let room = frames.viewport.height + Self.labelHeight - rowHeight
+        guard room > 1 else { return }
+        let id = Self.weekID(anchor.month, anchor.week)
+        let point = UnitPoint(x: 0.5, y: top / room)
+        Task { @MainActor in proxy.scrollTo(id, anchor: point) }
+    }
+
+    /// The identity of week `index` of `month`, which a zoom scrolls to.
+    static func weekID(_ month: String, _ index: Int) -> String { "\(month)-week-\(index)" }
 }
 
 // MARK: - Subviews
@@ -145,6 +261,7 @@ private extension CalendarMonthView {
             .accessibilityHidden(true)
             ForEach(weeks.indices, id: \.self) { index in
                 week(weeks[index], index: index, rowHeight: rowHeight, items: items)
+                    .id(Self.weekID(month, index))
             }
         }
     }
@@ -179,6 +296,7 @@ private extension CalendarMonthView {
             today: state.today,
             selected: date == state.selectedDay,
             isWeekday: CalendarDates.isoWeekday(date) < 6,
+            rowHeight: rowHeight,
             onOpen: { viewModel.navigate(.show(zoom: .day, day: date)) }
         )
     }
