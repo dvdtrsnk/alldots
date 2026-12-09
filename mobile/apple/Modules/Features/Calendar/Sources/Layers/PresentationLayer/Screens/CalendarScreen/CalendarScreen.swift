@@ -166,10 +166,11 @@ private extension CalendarScreen {
                 Button { goBack() } label: {
                     HStack(spacing: 4) {
                         Image(systemName: "chevron.backward")
-                        // The name blurs into the next one, as a navigation back button's does.
+                        // The old name goes at once and the new one comes in a moment later, with a gap between, as the
+                        // system Calendar's does between a month and a day.
                         Text(back)
                             .id(back)
-                            .transition(.blurReplace)
+                            .transition(backTransition)
                     }
                     .animation(.smooth(duration: 0.2), value: back)
                 }
@@ -210,6 +211,20 @@ private extension CalendarScreen {
                 Label { Text("calendar.new", bundle: .module) } icon: { Image(systemName: "plus") }
             }
             .accessibilityIdentifier(CalendarIdentifiers.newItem)
+        }
+    }
+
+    /// How the back button's name changes: between a month and a day the old one fades out in two frames and the new
+    /// one fades in over eleven, later going back to a month than coming to a day (measured on the system Calendar).
+    var backTransition: AnyTransition {
+        let removal = AnyTransition.opacity.animation(.linear(duration: 0.04).delay(0.02))
+        switch viewModel.state.zoom {
+        case .day:
+            return .asymmetric(insertion: .opacity.animation(.linear(duration: 0.183).delay(0.133)), removal: removal)
+        case .month:
+            return .asymmetric(insertion: .opacity.animation(.linear(duration: 0.167).delay(0.183)), removal: removal)
+        case .year:
+            return AnyTransition(.blurReplace)
         }
     }
 

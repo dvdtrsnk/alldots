@@ -36,6 +36,11 @@ extension CalendarItem {
 // MARK: - Description
 extension CalendarItem {
 
+    /// The start of a timed item alone, as the month shows it.
+    @MainActor var startText: String? {
+        startMinutes.map { CalendarDates.clock(minutes: $0) }
+    }
+
     /// The time of a timed item, `10:00–11:30`, or just the start when it has no end of its own.
     @MainActor var timeText: String? {
         guard let startMinutes, let endMinutes else { return nil }

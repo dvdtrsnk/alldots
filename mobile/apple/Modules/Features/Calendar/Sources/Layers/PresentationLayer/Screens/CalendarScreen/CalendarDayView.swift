@@ -86,6 +86,8 @@ struct CalendarDayView: View {
     var zoomMeasures
     /// The item a tap is opening, drawn in its full colour for a moment before its sheet comes.
     @State var highlightedItemId: String?
+    /// The night a tap is opening, drawn in its full colour for a moment before its sheet comes.
+    @State var highlightedNight: String?
     /// Where the day view is on the screen, which turns the global places of the new event's finger into its own.
     @State var dayOrigin: CGPoint = .zero
     /// How many minutes below the new event's start the finger holds it.
@@ -132,12 +134,12 @@ struct CalendarDayView: View {
                     .onChanged { followNight($0) }
                     .onEnded { _ in letGoOfNight() }
             )
-            .modifier(CalendarDayPart(isHeader: false))
+            .modifier(CalendarDayPart(role: .timeline))
             headerBackdrop
-                .modifier(CalendarDayPart(isHeader: false))
+                .modifier(CalendarDayPart(role: .backdrop))
             header
                 .onGeometryChange(for: CGFloat.self, of: { $0.size.height }, action: { headerHeight = $0 })
-                .modifier(CalendarDayPart(isHeader: true))
+                .modifier(CalendarDayPart(role: .header))
             rowDragPreview
             editMenu
         }
@@ -153,6 +155,7 @@ struct CalendarDayView: View {
         }
         .task(id: sideEdge) { await countEdgeMoments() }
         .task(id: highlightedItemId) { await openHighlighted() }
+        .task(id: highlightedNight) { await openHighlightedNight() }
         .onChange(of: edgeMoments) {
             guard carry?.moved == true, sideEdge != 0 else { return }
             turnDay(sideEdge)
@@ -346,6 +349,7 @@ extension CalendarDayView {
                 onResize: resize,
                 onResizeEnd: { viewModel.gesture(.endDrag(commit: true)) },
                 selectedNight: selectedNight,
+                highlightedNight: highlightedNight,
                 sleepDrag: state.sleepDrag,
                 sleepHandlers: sleepHandlers,
                 onPaste: state.clipboard == nil ? nil : { location in

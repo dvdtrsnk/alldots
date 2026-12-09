@@ -14,6 +14,8 @@ struct CalendarWeekStrip: View {
 
     // MARK: - State
     @State private var selection: CalendarStripDay.Selection
+    @Environment(\.calendarLayerVisibility)
+    private var visibility
 
     // MARK: - Init
     init(selectedDay: String, today: String, onPick: @escaping (String) -> Void, onPage: @escaping (Int) -> Void) {
@@ -35,7 +37,13 @@ struct CalendarWeekStrip: View {
             page: week
         )
         .fixedSize(horizontal: false, vertical: true)
-        .onChange(of: selectedDay) { selection.day = selectedDay }
+        .onChange(of: selectedDay) {
+            // A strip that is not on screen takes its new day at once, so that a picture of it taken as it comes in
+            // shows the day it comes in on and not the capsule moving to it.
+            var transaction = Transaction()
+            transaction.disablesAnimations = !visibility.isShown
+            withTransaction(transaction) { selection.day = selectedDay }
+        }
         .onChange(of: today) { selection.today = today }
     }
 }
@@ -57,7 +65,7 @@ private extension CalendarWeekStrip {
 extension CalendarWeekStrip {
 
     /// The room the strip leaves at each side.
-    static let inset: CGFloat = 8
+    static let inset: CGFloat = 0
 
     /// How much wider a row of days filling `width` is than the strip's days inside its side insets.
     static func widening(in width: CGFloat) -> CGFloat {

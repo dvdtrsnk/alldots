@@ -29,6 +29,8 @@ struct CalendarTimelineView: View {
     let onResizeEnd: () -> Void
     /// The night held on this day, its moves, and the times a finger is moving one to.
     let selectedNight: String?
+    /// The night a tap is opening, shown in its full colour for a moment.
+    let highlightedNight: String?
     let sleepDrag: CalendarSleepDrag?
     let sleepHandlers: CalendarSleepHandlers
     let onPaste: ((CGPoint) -> Void)?
@@ -340,6 +342,7 @@ private extension CalendarTimelineView {
             geometry: geometry,
             width: width,
             selected: selectedNight == sleep.night || sleepDrag?.night == sleep.night,
+            highlighted: highlightedNight == sleep.night,
             labelHidden: isLabelCovered(top: labelTop, width: width),
             handlers: sleepHandlers,
             zoomId: sleepZoomSource(sleep)

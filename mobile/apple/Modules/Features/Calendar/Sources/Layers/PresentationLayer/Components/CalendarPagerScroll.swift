@@ -1,5 +1,14 @@
 import SwiftUI
 
+/// The layout every pager shares.
+enum CalendarPagerLayout {
+
+    /// Pages on each side of the anchor; the pager recenters when it rests too near the last one. So many that a person
+    /// practically never swipes that far: a recenter lays every page out again under a scroll the system keeps where
+    /// it was, which a swipe that follows at once would read in the old layout.
+    static let pagesAround = 1000
+}
+
 /// The horizontal scroll of a `CalendarPager`, which owns where the scroll is. A move the pager asks for is played
 /// frame by frame along its curve, the scroll set to each frame's place, so the pages sit where they are drawn
 /// throughout; a finger that starts a drag during a move catches the pages where they are. The scroll's place lives
@@ -21,7 +30,9 @@ struct CalendarPagerScroll<Content: View>: View {
     let content: Content
 
     // MARK: - State
-    @State private var position = ScrollPosition()
+    /// Starts on the anchor's page: a scroll that starts at its first page and is moved to the anchor's once it has a
+    /// width is drawn at the first page for a frame, and the system may bring it back there.
+    @State private var position = ScrollPosition(id: CalendarPagerLayout.pagesAround, anchor: .leading)
     @State private var motion: Motion? {
         didSet { tracker.isPlaying = motion != nil }
     }

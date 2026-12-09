@@ -75,7 +75,9 @@ struct CalendarMonthView: View {
         VStack(spacing: 0) {
             CalendarMonthHeader(
                 title: CalendarDates.monthName(topMonth ?? selectedMonth),
-                isCurrent: (topMonth ?? selectedMonth) == CalendarDates.firstOfMonth(state.today)
+                isCurrent: (topMonth ?? selectedMonth) == CalendarDates.firstOfMonth(state.today),
+                onTitle: { zoomMeasures?.monthTitle = $0 },
+                onLetters: { zoomMeasures?.monthLetters = $0 }
             )
             let items = itemsByDate
             let rowHeight = rowHeight

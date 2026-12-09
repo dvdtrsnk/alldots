@@ -79,9 +79,11 @@ final class CalendarZoomAnimator {
 // MARK: - Changes
 private extension CalendarZoomAnimator {
 
-    /// A month and a day: the month's parts above the selected day's row and the row fade, the rows below slide down
-    /// off the screen, and the whole month moves by `shift` so the row lands on the day's strip; the day's header rides
-    /// on the row, its strip as wide, while the day fades as a whole. The month lies above the day.
+    /// A month and a day, as the system Calendar moves them, each part on its own course (`CalendarNativeChoreography`).
+    /// The month's selected row is the day's week strip: it moves up, whole, and hands over to the strip's picture at
+    /// one frame. The rows above it and the month's name fade, the rows below slide down off the screen as they fade,
+    /// the weekday initials jump at once, and the day's timeline comes up from below, the date and the all-day row
+    /// after it. Going back, the same parts go the other way, but not as a mirror.
     func monthAndDay(
         _ change: CalendarZoomTransition,
         shift: CGFloat,
@@ -89,7 +91,8 @@ private extension CalendarZoomAnimator {
         canvas: UIView
     ) -> [Motion] {
         guard let month = views.hosts[.month], let day = views.hosts[.day], let row = geometry.monthRow,
-              let header = geometry.dayHeader, let strip = geometry.dayStrip
+              let header = geometry.dayHeader, let strip = geometry.dayStrip, let digits = geometry.dayDigits,
+              let title = geometry.monthTitle, let letters = geometry.monthLetters
         else { return crossFade(change, canvas: canvas) }
         let toDay = change.target == .day
         let origin = canvas.convert(CGPoint.zero, to: month)
@@ -99,76 +102,38 @@ private extension CalendarZoomAnimator {
         }
         // Picturing the day in parts renders it in between; what the screen showed stays over it meanwhile.
         let cover = cover(toDay ? month : day, in: canvas)
+        let dayPictures = dayPictures(day, header: header, strip: strip, digits: digits, origin: origin, band: band)
 
-        let (body, headerBands) = dayPictures(day, header: header, strip: strip, origin: origin, band: band)
-
-        // The month, in the parts that part ways: above the row, the row, below it.
         let rowTop = origin.y + row.minY
         let rowBottom = origin.y + row.maxY
-        let above = slice(month, band(0, rowTop))
-        let kept = slice(month, band(rowTop, rowBottom))
-        let below = slice(month, band(rowBottom, month.bounds.height))
+        let lettersBottom = origin.y + letters.maxY + 1
+        let monthPictures = (
+            title: slice(month, band(origin.y + title.minY, origin.y + title.maxY)),
+            letters: slice(month, band(origin.y + letters.minY, lettersBottom)),
+            above: slice(month, band(lettersBottom, rowTop)),
+            kept: slice(month, band(rowTop, rowBottom)),
+            below: slice(month, band(rowBottom, month.bounds.height))
+        )
 
         cover?.removeFromSuperview()
         let dayBox = box(over: day, in: canvas)
-        if let body { dayBox.addSubview(body) }
-        for (band, _) in headerBands { dayBox.addSubview(band) }
+        [dayPictures.body, dayPictures.backdrop, dayPictures.letters, dayPictures.digits, dayPictures.divider,
+         dayPictures.lower].compactMap { $0 }.forEach(dayBox.addSubview)
         let monthBox = box(over: month, in: canvas)
-        [above, kept, below].compactMap { $0 }.forEach(monthBox.addSubview)
+        [monthPictures.title, monthPictures.letters, monthPictures.above, monthPictures.kept, monthPictures.below]
+            .compactMap { $0 }.forEach(monthBox.addSubview)
         hide(month)
         hide(day)
 
-        let widening = CalendarWeekStrip.widening(in: day.bounds.width)
-        let drop = geometry.space.height + shift
-        func dayLook(shown: Bool) {
-            dayBox.layer.opacity = shown ? 1 : 0
-            for (band, isStrip) in headerBands {
-                var transform = CATransform3DMakeTranslation(0, shown ? 0 : shift, 0)
-                if isStrip, !shown { transform = CATransform3DScale(transform, widening, 1, 1) }
-                band.layer.transform = transform
+        let space = geometry.space.height
+        let off = max(space - row.maxY, 0) + 24
+        return [Motion(script: {
+            if toDay {
+                Self.playToDay(month: monthPictures, day: dayPictures, shift: shift, off: off)
+            } else {
+                Self.playToMonth(month: monthPictures, day: dayPictures, shift: shift, off: off)
             }
-        }
-        func monthLook(shown: Bool) {
-            monthBox.layer.transform = CATransform3DMakeTranslation(0, shown ? 0 : -shift, 0)
-            above?.layer.opacity = shown ? 1 : 0
-            kept?.layer.opacity = shown ? 1 : 0
-            below?.layer.transform = CATransform3DMakeTranslation(0, shown ? 0 : drop, 0)
-        }
-        dayLook(shown: !toDay)
-        monthLook(shown: toDay)
-        let layers = [dayBox, monthBox, above, kept, below].compactMap { $0 } + headerBands.map(\.0)
-        return [Motion(layers: layers.map(\.layer)) {
-            dayLook(shown: toDay)
-            monthLook(shown: !toDay)
-        }]
-    }
-
-    /// The day: its timeline and glass, and above them its header in three bands, `true` for the strip in the middle.
-    func dayPictures(
-        _ day: UIView,
-        header: CGRect,
-        strip: CGRect,
-        origin: CGPoint,
-        band: (CGFloat, CGFloat) -> CGRect
-    ) -> (body: UIView?, header: [(UIView, Bool)]) {
-        let parts = views.dayParts
-        parts.hidesHeader = true
-        refresh(day)
-        let body = picture(day, afterUpdate: true)
-        parts.hidesHeader = false
-        parts.showsOnlyHeader = true
-        refresh(day)
-        let stripTop = origin.y + strip.minY
-        let stripBottom = origin.y + strip.maxY
-        // The first picture draws the header on its own; the others are cut from what it drew.
-        let bands = [
-            slice(day, band(0, stripTop), afterUpdate: true).map { ($0, false) },
-            slice(day, band(stripTop, stripBottom)).map { ($0, true) },
-            slice(day, band(stripBottom, origin.y + header.maxY)).map { ($0, false) }
-        ].compactMap { $0 }
-        parts.showsOnlyHeader = false
-        refresh(day)
-        return (body, bands)
+        })]
     }
 
     /// A year and a month: the view zooms on the month's place in the year, the month growing out of its small month
@@ -216,6 +181,153 @@ private extension CalendarZoomAnimator {
             incoming?.layer.opacity = 1
             outgoing?.layer.opacity = 0
         }]
+    }
+}
+
+// MARK: - Parts
+/// The pictures of a month in the parts that move apart in a change to or from a day.
+private typealias MonthPictures = (title: UIView?, letters: UIView?, above: UIView?, kept: UIView?, below: UIView?)
+
+/// The pictures of a day in the parts that move apart: its timeline and glass, and its header from the top down.
+private struct DayPictures {
+    var body: UIView?
+    var backdrop: UIView?
+    var letters: UIView?
+    var digits: UIView?
+    var divider: UIView?
+    var lower: UIView?
+}
+
+private extension CalendarZoomAnimator {
+
+    /// The day, in parts: its timeline and glass without the header, and the header cut into the haze above its week
+    /// strip, the weekday initials, the numbers, the line under them, and the date with the all-day row.
+    func dayPictures(
+        _ day: UIView,
+        header: CGRect,
+        strip: CGRect,
+        digits: CGRect,
+        origin: CGPoint,
+        band: (CGFloat, CGFloat) -> CGRect
+    ) -> DayPictures {
+        let parts = views.dayParts
+        parts.hidesHeader = true
+        parts.hidesBackdrop = true
+        refresh(day)
+        let body = picture(day, afterUpdate: true)
+        parts.hidesHeader = false
+        parts.hidesBackdrop = false
+        parts.showsOnlyBackdrop = true
+        refresh(day)
+        let backdrop = slice(day, band(0, origin.y + header.maxY), afterUpdate: true)
+        parts.showsOnlyBackdrop = false
+        parts.showsOnlyHeader = true
+        refresh(day)
+        let stripTop = origin.y + strip.minY
+        let digitsTop = origin.y + digits.minY
+        let dividerTop = origin.y + strip.maxY + 6
+        let lowerTop = dividerTop + 1
+        // The first picture draws the header on its own; the others are cut from what it drew.
+        let pictures = DayPictures(
+            body: body,
+            backdrop: backdrop,
+            letters: slice(day, band(stripTop, digitsTop), afterUpdate: true),
+            digits: slice(day, band(digitsTop, dividerTop)),
+            divider: slice(day, band(dividerTop, lowerTop)),
+            lower: slice(day, band(lowerTop, origin.y + header.maxY))
+        )
+        parts.showsOnlyHeader = false
+        refresh(day)
+        return pictures
+    }
+
+    /// A month to a day.
+    static func playToDay(month: MonthPictures, day: DayPictures, shift: CGFloat, off: CGFloat) {
+        typealias Course = CalendarNativeChoreography
+        typealias Play = CalendarNativePlayback
+        let up = Course.rowToDay.map { -shift * CGFloat($0) }
+        let below = Self.scaled(Course.belowToDay, toReach: off)
+        let timeline = shift + 238
+        // The weekday initials and the line under them are the day's from the first frame.
+        month.letters.map { Play.opacity($0.layer, Course.constant(0)) }
+        day.letters.map { Play.opacity($0.layer, Course.constant(1)) }
+        day.divider.map { Play.opacity($0.layer, Course.constant(1)) }
+        day.backdrop.map { Play.opacity($0.layer, Course.backdropToDay) }
+
+        month.title.map { Play.opacity($0.layer, Course.titleToDay) }
+        month.above.map {
+            Play.translationY($0.layer, up.map { Double($0) })
+            Play.opacity($0.layer, Course.aboveToDayShare)
+        }
+        month.kept.map {
+            Play.translationY($0.layer, up.map { Double($0) })
+            Play.opacity($0.layer, Course.rowHandsOver)
+        }
+        day.digits.map {
+            Play.translationY($0.layer, Course.rowToDay.map { Double(shift) * (1 - $0) })
+            Play.opacity($0.layer, Course.stripTakesOver)
+        }
+        month.below.map {
+            Play.translationY($0.layer, below)
+            Play.opacity($0.layer, Course.belowToDayShare)
+        }
+        day.body.map {
+            Play.translationY($0.layer, Course.bodyToDay.map { Double(timeline) * $0 })
+            Play.opacity($0.layer, Course.bodyToDayShare)
+        }
+        day.lower.map {
+            Play.translationY($0.layer, Course.dateToDay.map { Double(timeline) * $0 })
+            Play.opacity($0.layer, Course.dateToDayShare)
+        }
+    }
+
+    /// A day to a month.
+    static func playToMonth(month: MonthPictures, day: DayPictures, shift: CGFloat, off: CGFloat) {
+        typealias Course = CalendarNativeChoreography
+        typealias Play = CalendarNativePlayback
+        let down = Course.rowToMonth.map { Double(shift) * $0 }
+        let below = Self.scaled(Course.belowToMonth, toStartAt: off)
+        day.letters.map { Play.opacity($0.layer, Course.constant(0)) }
+        day.divider.map { Play.opacity($0.layer, Course.constant(0)) }
+        month.letters.map { Play.opacity($0.layer, Course.constant(1)) }
+        day.backdrop.map { Play.opacity($0.layer, Course.backdropToMonth) }
+
+        month.title.map { Play.opacity($0.layer, Course.titleToMonth) }
+        day.digits.map {
+            Play.translationY($0.layer, down)
+            Play.opacity($0.layer, Course.stripHandsOver)
+        }
+        month.kept.map {
+            Play.translationY($0.layer, Course.rowToMonth.map { -Double(shift) * (1 - $0) })
+            Play.opacity($0.layer, Course.rowTakesOver)
+        }
+        month.above.map {
+            Play.translationY($0.layer, Course.aboveToMonth.map { -$0 })
+            Play.opacity($0.layer, Course.aboveToMonthShare)
+        }
+        month.below.map { Play.translationY($0.layer, below) }
+        day.body.map {
+            Play.translationY($0.layer, Course.bodyToMonth)
+            Play.opacity($0.layer, Course.bodyToMonthShare)
+        }
+        day.lower.map {
+            Play.translationY($0.layer, Course.bodyToMonth)
+            Play.opacity($0.layer, Course.dateToMonthShare)
+        }
+    }
+
+    /// `distance`, made longer when it does not reach `limit` by the end.
+    static func scaled(_ distance: [Double], toReach limit: CGFloat) -> [Double] {
+        let reach = distance.last ?? 0
+        let factor = reach > 0 ? max(1, Double(limit) / reach) : 1
+        return distance.map { $0 * factor }
+    }
+
+    /// `distance`, made longer when it starts nearer than `limit`.
+    static func scaled(_ distance: [Double], toStartAt limit: CGFloat) -> [Double] {
+        let start = distance.first ?? 0
+        let factor = start > 0 ? max(1, Double(limit) / start) : 1
+        return distance.map { $0 * factor }
     }
 }
 
@@ -268,8 +380,11 @@ private extension CalendarZoomAnimator {
 
     /// Lays `host` out and draws it again at once, for a picture of what SwiftUI changed in it a moment ago.
     func refresh(_ host: UIView) {
-        host.setNeedsLayout()
-        host.layoutIfNeeded()
+        // A change of the selected day reaches the strip's capsule in a few passes, each set off by the one before.
+        for _ in 0..<4 {
+            host.setNeedsLayout()
+            host.layoutIfNeeded()
+        }
     }
 
     func hide(_ host: UIView) {
@@ -286,8 +401,25 @@ private struct Motion {
 
     let layers: [CALayer]
     let change: () -> Void
+    /// A change whose parts each move on their own course, which plays them itself.
+    var script: (() -> Void)?
+
+    init(layers: [CALayer], change: @escaping () -> Void) {
+        self.layers = layers
+        self.change = change
+    }
+
+    init(script: @escaping () -> Void) {
+        layers = []
+        change = {}
+        self.script = script
+    }
 
     func run() {
+        if let script {
+            script()
+            return
+        }
         let before = layers.map { (opacity: $0.opacity, transform: $0.transform) }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -319,6 +451,10 @@ struct CalendarZoomGeometry {
     var monthRow: CGRect?
     var dayHeader: CGRect?
     var dayStrip: CGRect?
+    /// The selected day's number in the week strip, and where the month's title and weekday initials lie.
+    var dayDigits: CGRect?
+    var monthTitle: CGRect?
+    var monthLetters: CGRect?
     var space: CGSize
 }
 #endif

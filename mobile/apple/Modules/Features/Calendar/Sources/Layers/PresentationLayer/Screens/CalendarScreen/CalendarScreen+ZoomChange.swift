@@ -99,6 +99,9 @@ extension CalendarScreen {
                 monthRow: zoomMeasures.monthRow?.offsetBy(dx: 0, dy: rowMove),
                 dayHeader: zoomMeasures.dayHeader,
                 dayStrip: zoomMeasures.dayStrip,
+                dayDigits: zoomMeasures.stripDay,
+                monthTitle: zoomMeasures.monthTitle,
+                monthLetters: zoomMeasures.monthLetters,
                 space: zoomSpaceSize
             ),
             commit: {

@@ -1,15 +1,19 @@
 import CoreKit
 import SwiftUI
 
-/// Which parts of the day view show. Both are set only for the moment a change of zoom pictures the day.
+/// Which parts of the day view show. They are set only for the moment a change of zoom pictures the day in parts.
 @MainActor
 @Observable
 final class CalendarDayParts {
 
     /// The header hidden: the day's timeline and the glass behind the header.
     var hidesHeader = false
+    /// The glass behind the header hidden, so the timeline can be pictured on its own.
+    var hidesBackdrop = false
     /// Only the header: its strip, date and all-day row, without the glass and the timeline.
     var showsOnlyHeader = false
+    /// Only the glass behind the header, without the header and the timeline.
+    var showsOnlyBackdrop = false
 }
 
 // MARK: - Environment
@@ -19,16 +23,26 @@ extension EnvironmentValues {
     @Entry var calendarDayParts: CalendarDayParts?
 }
 
-/// Hides a part of the day view while a change of zoom pictures the others: the header, or everything else. Only this
-/// modifier reads the parts, so showing and hiding them draws the day again without evaluating it again.
+/// Hides a part of the day view while a change of zoom pictures the others. Only this modifier reads the parts, so
+/// showing and hiding them draws the day again without evaluating it again.
 struct CalendarDayPart: ViewModifier {
 
-    let isHeader: Bool
+    enum Role {
+        case timeline
+        case backdrop
+        case header
+    }
+
+    let role: Role
     @Environment(\.calendarDayParts)
     private var parts
 
     func body(content: Content) -> some View {
-        let isHidden = isHeader ? parts?.hidesHeader == true : parts?.showsOnlyHeader == true
+        let isHidden = switch role {
+        case .timeline: parts?.showsOnlyHeader == true || parts?.showsOnlyBackdrop == true
+        case .backdrop: parts?.showsOnlyHeader == true || parts?.hidesBackdrop == true
+        case .header: parts?.hidesHeader == true || parts?.showsOnlyBackdrop == true
+        }
         content.opacity(isHidden ? 0 : 1)
     }
 }

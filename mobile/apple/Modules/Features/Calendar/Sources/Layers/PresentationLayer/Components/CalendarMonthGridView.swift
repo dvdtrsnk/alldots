@@ -55,6 +55,8 @@ final class CalendarMonthGridView: UIScrollView, UIScrollViewDelegate {
 
     // MARK: - Callbacks
     var onOpen: ((String) -> Void)?
+    /// Told the id of an item a tap opened, in a week detailed enough to show items one by one.
+    var onOpenItem: ((String) -> Void)?
     /// The month at the top of the screen, whenever it changes.
     var onTopMonth: ((String) -> Void)?
     /// Whether a finger moves the months or they coast after one; `false` once they rest.
@@ -325,11 +327,29 @@ private extension CalendarMonthGridView {
         onMeasures?(row, index, number)
     }
 
+    /// An item tapped shows its full colour for a moment before its details open, and stays so until they cover it, as
+    /// in the day view.
+    func open(item id: String, in cell: CalendarMonthDayCell) {
+        cell.highlight(id)
+        Task { @MainActor [weak self, weak cell] in
+            try? await Task.sleep(for: .milliseconds(CalendarDayHighlight.showMilliseconds))
+            self?.onOpenItem?(id)
+            try? await Task.sleep(for: .milliseconds(CalendarDayHighlight.holdMilliseconds))
+            cell?.highlight(nil)
+        }
+    }
+
     @objc
     func tapped(_ recognizer: UITapGestureRecognizer) {
         let point = recognizer.location(in: self)
         for row in rows.values where !row.isHidden && row.frame.contains(point) {
-            if let date = row.date(at: convert(point, to: row)) { onOpen?(date) }
+            let local = convert(point, to: row)
+            // In a detailed week a tap on an item opens the item; anywhere else on the day opens the day.
+            if let (cell, id) = row.item(at: local) {
+                open(item: id, in: cell)
+            } else if let date = row.date(at: local) {
+                onOpen?(date)
+            }
             return
         }
     }
@@ -370,6 +390,13 @@ extension CalendarMonthGridView {
 
         func date(at point: CGPoint) -> String? {
             cells.first { !$0.isHidden && $0.frame.contains(point) }?.date
+        }
+
+        func item(at point: CGPoint) -> (CalendarMonthDayCell, String)? {
+            guard let cell = cells.first(where: { !$0.isHidden && $0.frame.contains(point) }),
+                  let id = cell.itemID(at: CGPoint(x: point.x - cell.frame.minX, y: point.y - cell.frame.minY))
+            else { return nil }
+            return (cell, id)
         }
     }
 }

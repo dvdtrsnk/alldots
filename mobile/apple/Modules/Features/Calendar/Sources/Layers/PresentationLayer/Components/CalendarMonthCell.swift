@@ -46,6 +46,8 @@ struct CalendarMonthCell: View {
                 .font(.system(size: Self.digitFontSize, weight: .semibold))
                 .foregroundStyle(numberStyle)
                 .frame(width: Self.digitSize, height: Self.digitSize)
+                // Today's number is white on a disc in today's colour, as the day view's week strip shows it.
+                .background { if date == today { Circle().fill(Theme.Colors.today) } }
                 .measuresZoomFrame(if: selected) { zoomMeasures?.monthDay = $0 }
             CalendarDayItems(items: visible, rowHeight: rowHeight, width: width)
         }
@@ -69,7 +71,7 @@ private extension CalendarMonthCell {
     }
 
     var numberStyle: AnyShapeStyle {
-        if date == today { return AnyShapeStyle(Theme.Colors.today) }
+        if date == today { return AnyShapeStyle(Color.white) }
         return isWeekday ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary)
     }
 }
@@ -107,7 +109,7 @@ struct CalendarDayItems: View {
             .fill(item.tint.opacity(place.strength))
             .overlay(alignment: .topLeading) {
                 if density == .details {
-                    label(item, isWhole: place.isWhole)
+                    label(item, isWhole: place.isWhole, inset: CalendarDayLayout.textInset(for: place))
                         .frame(width: place.frame.width, height: place.frame.height, alignment: .topLeading)
                         .clipped()
                         .transition(.opacity)
@@ -118,20 +120,22 @@ struct CalendarDayItems: View {
             .opacity(place.isShown ? 1 : 0)
     }
 
-    func label(_ item: CalendarItem, isWhole: Bool) -> some View {
+    func label(_ item: CalendarItem, isWhole: Bool, inset: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             Text(item.displayTitle)
-                .lineLimit(isWhole ? 2 : 1)
+                .lineLimit(isWhole ? 3 : 1)
+                .minimumScaleFactor(isWhole ? CalendarDayLayout.smallestFontSize / CalendarDayLayout.fontSize : 1)
                 .truncationMode(.tail)
-            if isWhole, let time = item.timeText {
+            if isWhole, let time = item.startText {
                 Text(time)
                     .opacity(0.7)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.6)
             }
         }
         .font(.system(size: CalendarDayLayout.fontSize, weight: .semibold))
         .foregroundStyle(item.tint)
-        .padding(.horizontal, 3)
+        .padding(.horizontal, inset)
         .padding(.top, 1)
         .fixedSize(horizontal: false, vertical: true)
     }
@@ -196,24 +200,30 @@ struct CalendarDayLayout {
             moreY = CGFloat(shown) * pitch
             arrangement = Arrangement(density: density, shown: shown, whole: 0)
         case .details:
-            let shown = CalendarDayFit.count(items.count, room: room, line: Self.pitch, more: CalendarDayMore.height)
-            let whole = CalendarDayFit.whole(
-                shown,
-                spare: room - CGFloat(shown) * Self.pitch - (shown < items.count ? CalendarDayMore.height : 0),
-                growth: Self.wholeHeight - Self.lineHeight
-            )
+            // An all-day item is a capsule on one line without a time; any other is a card with its title and its
+            // start, always whole. As many as fit show, the rest counted below.
+            let steps = items.map { ($0.allDay ? Self.lineHeight : Self.wholeHeight) + Self.pitch - Self.lineHeight }
+            var shown = items.count
+            if steps.reduce(0, +) > room {
+                shown = 0
+                var used: CGFloat = 0
+                while shown < items.count, used + steps[shown] + CalendarDayMore.height <= room {
+                    used += steps[shown]
+                    shown += 1
+                }
+            }
             var top: CGFloat = 0
             places = items.indices.map { index in
-                let isWhole = index < whole
-                let height = isWhole ? Self.wholeHeight : Self.lineHeight
-                defer { if index < shown { top += height + Self.pitch - Self.lineHeight } }
+                let isAllDay = items[index].allDay
+                let height = isAllDay ? Self.lineHeight : Self.wholeHeight
+                defer { if index < shown { top += steps[index] } }
                 return Place(frame: CGRect(x: 2, y: top, width: max(width - 4, 0), height: height),
-                             corners: .uniform(4), strength: 0.25, isShown: index < shown,
-                             isWhole: isWhole)
+                             corners: .uniform(isAllDay ? height / 2 : 4), strength: 0.25, isShown: index < shown,
+                             isWhole: !isAllDay)
             }
             hidden = items.count - shown
             moreY = top
-            arrangement = Arrangement(density: density, shown: shown, whole: whole)
+            arrangement = Arrangement(density: density, shown: shown, whole: items.prefix(shown).filter { !$0.allDay }.count)
         }
     }
 
@@ -234,9 +244,16 @@ struct CalendarDayLayout {
         }
     }
 
+    /// How far a title starts from the side of its shape: further in a capsule, whose end curves away.
+    static func textInset(for place: Place) -> CGFloat {
+        place.corners.topLeading > 5 ? 7 : 3
+    }
+
     /// How long the items take to move to their places when the week changes what it shows.
     static let changeDuration: Double = 0.2
     static let fontSize: CGFloat = 11
+    /// How small a whole card's title is made to show entire.
+    static let smallestFontSize: CGFloat = 8
     /// The height of an item on one line, and from its top to the next item's top.
     static let lineHeight: CGFloat = 17
     static let pitch: CGFloat = 19

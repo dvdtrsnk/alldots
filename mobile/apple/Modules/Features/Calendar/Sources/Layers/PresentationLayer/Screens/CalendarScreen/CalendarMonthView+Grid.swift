@@ -62,6 +62,7 @@ private extension CalendarMonthView {
     func connect(_ grid: CalendarMonthGridView) {
         let holder = gridHolder
         grid.onOpen = { viewModel.navigate(.show(zoom: .day, day: $0)) }
+        grid.onOpenItem = { viewModel.gesture(.tap(itemId: $0)) }
         grid.onTopMonth = { topMonth = $0 }
         grid.onFinger = { isFinger in
             isScrolledByFinger = isFinger

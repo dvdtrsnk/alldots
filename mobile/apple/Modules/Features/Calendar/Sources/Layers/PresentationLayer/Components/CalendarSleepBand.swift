@@ -32,6 +32,8 @@ struct CalendarSleepBand: View {
     let geometry: CalendarGeometry
     let width: CGFloat
     let selected: Bool
+    /// Tapped and about to open: drawn in a fuller colour for a moment.
+    let highlighted: Bool
     let labelHidden: Bool
     let handlers: CalendarSleepHandlers
     /// The id the sleep sheet of the night grows out of this band under; nil for none.
@@ -48,9 +50,9 @@ struct CalendarSleepBand: View {
             .opacity(labelHidden ? 0 : 1)
             .padding(6)
             .frame(width: width, height: height, alignment: evening ? .topLeading : .bottomLeading)
-            .background(tint.opacity(selected ? 0.22 : 0.1), in: RoundedRectangle(cornerRadius: 6))
+            .background(tint.opacity(selected ? 0.22 : highlighted ? 0.4 : 0.1), in: RoundedRectangle(cornerRadius: 6))
             .overlay {
-                if selected { RoundedRectangle(cornerRadius: 6).strokeBorder(tint, lineWidth: 1.5) }
+                if selected || highlighted { RoundedRectangle(cornerRadius: 6).strokeBorder(tint, lineWidth: 1.5) }
             }
             .contentShape(Rectangle())
             .onTapGesture { handlers.open(sleep.night) }
@@ -66,6 +68,7 @@ struct CalendarSleepBand: View {
             }
             .overlay(alignment: evening ? .top : .bottom) { if selected { handle } }
             .animation(.snappy(duration: 0.2), value: selected)
+            .animation(.snappy(duration: 0.12), value: highlighted)
             // Before the offset, which moves the drawing but not the frame a source is taken from.
             .itemZoomSource(zoomId, cornerRadius: 6)
             .offset(x: CalendarGeometry.gutter, y: geometry.y(minutes: startMinutes))

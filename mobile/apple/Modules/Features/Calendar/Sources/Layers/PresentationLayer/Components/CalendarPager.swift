@@ -186,10 +186,7 @@ private extension CalendarPager {
         case slide(Int)
     }
 
-    /// Pages on each side of the anchor; the pager recenters when it rests too near the last one. So many that a person
-    /// practically never swipes that far: a recenter lays every page out again under a scroll the system keeps where
-    /// it was, which a swipe that follows at once would read in the old layout.
-    static var pagesAround: Int { 1000 }
+    static var pagesAround: Int { CalendarPagerLayout.pagesAround }
     /// How near either end the pager may rest before it recenters.
     static var recenterMargin: Int { 8 }
 
@@ -250,7 +247,8 @@ private extension CalendarPager {
     /// scroll that stopped off the chosen page, cut short by another, slides back onto it.
     func settleOnRest() {
         defer { isUndecidedDrag = false }
-        guard slide == nil, !isSettling, !tracker.isLiftPending, pageWidth > 0 else { return }
+        // A pager not placed yet rests where it was laid out, which `placeIfResting` puts right at once.
+        guard isPlaced, slide == nil, !isSettling, !tracker.isLiftPending, pageWidth > 0 else { return }
         let keys = keys
         let index = Int((tracker.offset / pageWidth).rounded())
         let base = turnedTo ?? current

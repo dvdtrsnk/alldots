@@ -132,18 +132,19 @@ private extension CalendarAllDayRow {
         let held = selectedItemId == item.id && drag == nil
         let filled = held || highlightedItemId == item.id
         chipContent(item, held: filled)
-        .padding(.horizontal, 8)
+        .padding(.horizontal, 10)
         .padding(.vertical, 4)
         .frame(maxWidth: .infinity, alignment: .leading)
+        // A capsule, as the system Calendar draws an all-day item.
         .background(
             filled ? item.tint : item.tint.opacity(item.isTask ? 0.08 : 0.18),
-            in: RoundedRectangle(cornerRadius: 6)
+            in: Capsule()
         )
         .background(held ? AnyView(SelectedFrameReporter()) : AnyView(EmptyView()))
         .background(CalendarItemFrameReporter(id: item.id, isEvent: false))
         .overlay {
             if item.isGhost {
-                RoundedRectangle(cornerRadius: 6)
+                Capsule()
                     .strokeBorder(Color.orange, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
             }
         }
@@ -152,7 +153,7 @@ private extension CalendarAllDayRow {
         .opacity(dragged ? (drag?.allDay == false ? 0 : 0.4) : 1)
         .animation(.snappy(duration: 0.18), value: drag?.allDay)
         .animation(.easeOut(duration: 0.12), value: filled)
-        .itemZoomSource(item.id, cornerRadius: 6)
+        .itemZoomSource(item.id, cornerRadius: 13)
         .calendarItemGestures(item, enabled: item.editable, selected: selectedItemId == item.id, handlers: handlers)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier(CalendarIdentifiers.item(item.id))
