@@ -36,10 +36,25 @@ enum CalendarMonthZoom {
     /// The most a week grows to while the fingers are still on the screen.
     static let maximumHeight: CGFloat = 345
 
-    /// How far above the middle of the fingers the point lies that stays in place while the weeks grow or shrink.
-    static let anchorLift: CGFloat = 135
+    /// How far above the middle of the fingers the point lies that stays in place while the weeks grow or shrink, when
+    /// the zoom begins on a compact or stacked week, and on a detailed one.
+    static let anchorLift: CGFloat = 107
+    static let detailsAnchorLift: CGFloat = 134
+
+    /// How quickly a week settles when the fingers lift: the response of a spring without a bounce, as the system
+    /// Calendar's.
+    static let settleResponse: TimeInterval = 0.24
 
     // MARK: - Methods
+    /// How far a settling week has gone towards the height it rests at, `elapsed` seconds after the fingers lifted:
+    /// from 0 to 1, which it reaches once what is left is less than a hundredth of a point on the largest change.
+    static func settled(after elapsed: TimeInterval) -> CGFloat {
+        guard elapsed > 0 else { return 0 }
+        let phase = 2 * .pi / settleResponse * elapsed
+        let left = (1 + phase) * exp(-phase)
+        return left < 0.00005 ? 1 : CGFloat(1 - left)
+    }
+
     /// What a week of `height` shows.
     static func density(_ height: CGFloat) -> Density {
         if height < stackedHeight { return .compact }
@@ -53,6 +68,12 @@ enum CalendarMonthZoom {
     static func pinched(from height: CGFloat, startDistance: CGFloat, distance: CGFloat) -> CGFloat {
         guard startDistance > 0 else { return compactHeight }
         return min(max(height * distance / startDistance, compactHeight), maximumHeight)
+    }
+
+    /// How far above the middle of the fingers the point that stays in place lies, for a zoom that begins on weeks
+    /// `height` tall.
+    static func anchorLift(startHeight height: CGFloat) -> CGFloat {
+        density(height) == .details ? detailsAnchorLift : anchorLift
     }
 
     /// The height a week of `height` rests at when the fingers lift.

@@ -18,6 +18,8 @@ struct CalendarMonthCell: View {
     let isWeekday: Bool
     /// The height of the cell's week, which decides what the day shows and how much of it.
     let rowHeight: CGFloat
+    /// The width of a day's column.
+    let width: CGFloat
     let onOpen: () -> Void
 
     /// Where a change of zoom finds the places it moves between.
@@ -37,8 +39,7 @@ struct CalendarMonthCell: View {
                 .foregroundStyle(numberStyle)
                 .frame(width: Self.digitSize, height: Self.digitSize)
                 .measuresZoomFrame(if: selected) { zoomMeasures?.monthDay = $0 }
-            items(in: CalendarMonthZoom.density(rowHeight))
-            Spacer(minLength: 0)
+            CalendarDayItems(items: visible, rowHeight: rowHeight, width: width)
         }
         .padding(.top, Self.digitTop)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -52,33 +53,17 @@ struct CalendarMonthCell: View {
     }
 }
 
-// MARK: - Subviews
-private extension CalendarMonthCell {
-
-    @ViewBuilder
-    func items(in density: CalendarMonthZoom.Density) -> some View {
-        switch density {
-        case .compact:
-            CalendarDayLine(items: visible)
-        case .stacked:
-            CalendarDayBars(items: visible, room: room)
-        case .details:
-            CalendarDayDetails(items: visible, room: room)
-        }
-    }
-
-    /// The height below the day's number that the items have.
-    var room: CGFloat {
-        max(rowHeight - Self.digitTop - Self.digitSize - Self.lineGap, 0)
-    }
-}
-
 // MARK: - Private
 private extension CalendarMonthCell {
 
     /// The day's number, as the system Calendar's compact month sets it, and the room between it and the line.
     static let digitFontSize: CGFloat = 19
     static let lineGap: CGFloat = 7
+
+    /// The height below the day's number that the items of a week `rowHeight` tall have.
+    static func room(rowHeight: CGFloat) -> CGFloat {
+        max(rowHeight - digitTop - digitSize - lineGap, 0)
+    }
 
     var visible: [CalendarItem] {
         items.filter { $0.kind != .trace && $0.kind != .sleep }
@@ -90,43 +75,194 @@ private extension CalendarMonthCell {
     }
 }
 
-/// What is on a day, as the system Calendar's compact month draws it: a capsule 6 points tall that grows 6 points for
-/// every hour the day's items last (an item shorter than an hour, all-day or without a time counts as an hour, so one
-/// alone is a dot), each item a stretch of it in its calendar's colour at half strength. A day fuller than the cell is
-/// wide shows the same shares in the width there is. Nothing when the day is empty.
-struct CalendarDayLine: View {
+/// What is on a day, drawn as the system Calendar draws it at the height of its week, each item one shape that
+/// changes with the height: a stretch of a line in a compact week, a bar in a stacked one, a label with its title in
+/// a detailed one. When the week passes from one to another the shapes move and grow into their new places, the line
+/// parting into bars and the bars widening into labels as their titles fade in, as the system Calendar's do.
+struct CalendarDayItems: View {
 
     let items: [CalendarItem]
+    let rowHeight: CGFloat
+    let width: CGFloat
 
     var body: some View {
-        let hours = items.map(Self.hours)
-        let total = hours.reduce(0, +)
-        if total > 0 {
-            GeometryReader { proxy in
-                let widths = Self.widths(hours: hours, cellWidth: proxy.size.width)
-                HStack(spacing: 0) {
-                    ForEach(items.indices, id: \.self) { index in
-                        Rectangle()
-                            .fill(items[index].tint.opacity(Self.strength))
-                            .frame(width: widths[index])
-                    }
-                }
-                .frame(width: widths.reduce(0, +), height: Self.height)
-                .clipShape(.capsule)
-                .frame(maxWidth: .infinity)
+        let density = CalendarMonthZoom.density(rowHeight)
+        let room = CalendarMonthCell.room(rowHeight: rowHeight)
+        let layout = CalendarDayLayout(items: items, density: density, room: room, rowHeight: rowHeight, width: width)
+        ZStack(alignment: .topLeading) {
+            ForEach(items.indices, id: \.self) { index in
+                shape(items[index], place: layout.places[index], density: density)
             }
-            .frame(height: Self.height)
-            .accessibilityHidden(true)
+            CalendarDayMore(hidden: layout.hidden)
+                .frame(width: width)
+                .offset(y: layout.moreY)
+                .opacity(density == .compact ? 0 : 1)
+        }
+        .animation(.smooth(duration: CalendarDayLayout.changeDuration), value: layout.arrangement)
+        .frame(width: width, height: room, alignment: .topLeading)
+        .accessibilityHidden(true)
+    }
+
+    func shape(_ item: CalendarItem, place: CalendarDayLayout.Place, density: CalendarMonthZoom.Density) -> some View {
+        UnevenRoundedRectangle(cornerRadii: place.corners, style: .continuous)
+            .fill(item.tint.opacity(place.strength))
+            .overlay(alignment: .topLeading) {
+                if density == .details {
+                    label(item, isWhole: place.isWhole)
+                        .frame(width: place.frame.width, height: place.frame.height, alignment: .topLeading)
+                        .clipped()
+                        .transition(.opacity)
+                }
+            }
+            .frame(width: place.frame.width, height: place.frame.height)
+            .offset(x: place.frame.minX, y: place.frame.minY)
+            .opacity(place.isShown ? 1 : 0)
+    }
+
+    func label(_ item: CalendarItem, isWhole: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(item.displayTitle)
+                .lineLimit(isWhole ? 2 : 1)
+                .truncationMode(.tail)
+            if isWhole, let time = item.timeText {
+                Text(time)
+                    .opacity(0.7)
+                    .lineLimit(1)
+            }
+        }
+        .font(.system(size: CalendarDayLayout.fontSize, weight: .semibold))
+        .foregroundStyle(item.tint)
+        .padding(.horizontal, 3)
+        .padding(.top, 1)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// Where each item of a day lies under the day's number, and how it is drawn, at the height of its week.
+struct CalendarDayLayout {
+
+    /// One item's shape.
+    struct Place: Equatable {
+        var frame: CGRect
+        var corners: RectangleCornerRadii
+        /// How strongly the item's colour fills the shape.
+        var strength: Double
+        var isShown: Bool
+        /// The title on up to two lines and the time, rather than the title on one line.
+        var isWhole: Bool
+    }
+
+    /// What decides which item is where and drawn how, but not how large: a change of it is animated, a change of
+    /// the height alone follows the fingers.
+    struct Arrangement: Equatable {
+        let density: CalendarMonthZoom.Density
+        let shown: Int
+        let whole: Int
+    }
+
+    let places: [Place]
+    let hidden: Int
+    let moreY: CGFloat
+    let arrangement: Arrangement
+
+    init(items: [CalendarItem], density: CalendarMonthZoom.Density, room: CGFloat, rowHeight: CGFloat,
+         width: CGFloat) {
+        switch density {
+        case .compact:
+            let widths = CalendarDayLine.widths(hours: items.map(CalendarDayLine.hours), cellWidth: width,
+                                                rowHeight: rowHeight)
+            places = Self.line(widths, width: width)
+            hidden = 0
+            moreY = 0
+            arrangement = Arrangement(density: density, shown: items.count, whole: 0)
+        case .stacked:
+            // The bars thicken as the week grows, but as many show as at the height a stacked week rests at.
+            let shown = CalendarDayFit.count(
+                items.count,
+                room: CalendarMonthCell.room(rowHeight: CalendarMonthZoom.stackedHeight),
+                line: CalendarDayBars.pitch(rowHeight: CalendarMonthZoom.stackedHeight),
+                more: CalendarDayMore.height
+            )
+            let height = CalendarDayBars.height(rowHeight: rowHeight)
+            let pitch = height + CalendarDayBars.gap
+            let margin = CalendarDayLine.margin
+            places = items.indices.map { index in
+                // An item that does not fit lies under the last bar that does.
+                let row = CGFloat(min(index, max(shown - 1, 0)))
+                let frame = CGRect(x: margin, y: row * pitch, width: max(width - margin * 2, 0), height: height)
+                return Place(frame: frame, corners: .uniform(height / 2), strength: CalendarDayBars.strength,
+                             isShown: index < shown, isWhole: false)
+            }
+            hidden = items.count - shown
+            moreY = CGFloat(shown) * pitch
+            arrangement = Arrangement(density: density, shown: shown, whole: 0)
+        case .details:
+            let shown = CalendarDayFit.count(items.count, room: room, line: Self.pitch, more: CalendarDayMore.height)
+            let whole = CalendarDayFit.whole(
+                shown,
+                spare: room - CGFloat(shown) * Self.pitch - (shown < items.count ? CalendarDayMore.height : 0),
+                growth: Self.wholeHeight - Self.lineHeight
+            )
+            var top: CGFloat = 0
+            places = items.indices.map { index in
+                let isWhole = index < whole
+                let height = isWhole ? Self.wholeHeight : Self.lineHeight
+                defer { if index < shown { top += height + Self.pitch - Self.lineHeight } }
+                return Place(frame: CGRect(x: 2, y: top, width: max(width - 4, 0), height: height),
+                             corners: .uniform(4), strength: 0.25, isShown: index < shown,
+                             isWhole: isWhole)
+            }
+            hidden = items.count - shown
+            moreY = top
+            arrangement = Arrangement(density: density, shown: shown, whole: whole)
         }
     }
 
+    /// The stretches of a compact day's line, side by side in the middle of the day, rounded at its two ends.
+    static func line(_ widths: [CGFloat], width: CGFloat) -> [Place] {
+        var left = (width - widths.reduce(0, +)) / 2
+        let radius = CalendarDayLine.height / 2
+        return widths.indices.map { index in
+            let corners = RectangleCornerRadii(
+                topLeading: index == 0 ? radius : 0,
+                bottomLeading: index == 0 ? radius : 0,
+                bottomTrailing: index == widths.count - 1 ? radius : 0,
+                topTrailing: index == widths.count - 1 ? radius : 0
+            )
+            defer { left += widths[index] }
+            return Place(frame: CGRect(x: left, y: 0, width: widths[index], height: CalendarDayLine.height),
+                         corners: corners, strength: CalendarDayLine.strength, isShown: true, isWhole: false)
+        }
+    }
+
+    /// How long the items take to move to their places when the week changes what it shows.
+    static let changeDuration: Double = 0.2
+    static let fontSize: CGFloat = 11
+    /// The height of an item on one line, and from its top to the next item's top.
+    static let lineHeight: CGFloat = 17
+    static let pitch: CGFloat = 19
+    /// The height of an item with its title on two lines and its time.
+    static let wholeHeight: CGFloat = 44
+}
+
+/// What a compact week draws for a day: a capsule 6 points tall that grows 6 points for every hour the day's items
+/// last (an item shorter than an hour, all-day or without a time counts as an hour, so one alone is a dot), each item a
+/// stretch of it in its calendar's colour at half strength. A day fuller than the cell is wide shows the same shares in
+/// the width there is.
+enum CalendarDayLine {
+
     /// The width of each item's stretch: `pointsPerHour` for every hour, the whole line no wider than the cell without
-    /// its margins, the items keeping their shares when it is cut down. Nothing for a cell with no room.
-    static func widths(hours: [Double], cellWidth: CGFloat) -> [CGFloat] {
+    /// its margins, the items keeping their shares when it is cut down. As a compact week grows towards a stacked one
+    /// the line widens with it, to the whole cell at the stacked height, from where it parts into bars. Nothing for a
+    /// cell with no room.
+    static func widths(hours: [Double], cellWidth: CGFloat, rowHeight: CGFloat) -> [CGFloat] {
         let total = hours.reduce(0, +)
         let room = max(cellWidth - margin * 2, 0)
         guard total > 0 else { return hours.map { _ in 0 } }
-        let width = min(CGFloat(total) * pointsPerHour, room)
+        let compact = min(CGFloat(total) * pointsPerHour, room)
+        let growth = (rowHeight - CalendarMonthZoom.compactHeight)
+            / (CalendarMonthZoom.stackedHeight - CalendarMonthZoom.compactHeight)
+        let width = compact + (room - compact) * min(max(growth, 0), 1)
         return hours.map { width * CGFloat($0 / total) }
     }
 
@@ -143,84 +279,23 @@ struct CalendarDayLine: View {
     static let margin: CGFloat = 4
 }
 
-/// What is on a day of a stacked week, as the system Calendar draws it: a bar in its calendar's colour for each item
-/// that fits in `room`, one under another, and below them how many more there are.
-struct CalendarDayBars: View {
+/// The bars of a stacked week: 6 points tall at the height a stacked week rests at, a fifth of a point thicker for
+/// every point the week grows, 3 points apart, as the system Calendar draws them.
+enum CalendarDayBars {
 
-    let items: [CalendarItem]
-    let room: CGFloat
-
-    var body: some View {
-        let shown = CalendarDayFit.count(items.count, room: room, line: Self.pitch, more: CalendarDayMore.height)
-        VStack(spacing: Self.pitch - Self.height) {
-            ForEach(items.prefix(shown), id: \.identity) { item in
-                Capsule()
-                    .fill(item.tint.opacity(Self.strength))
-                    .frame(height: Self.height)
-                    .padding(.horizontal, CalendarDayLine.margin)
-            }
-            CalendarDayMore(hidden: items.count - shown)
-        }
-        .accessibilityHidden(true)
+    static func height(rowHeight: CGFloat) -> CGFloat {
+        baseHeight + (rowHeight - CalendarMonthZoom.stackedHeight) * growth
     }
 
-    static let height: CGFloat = 5
     /// From the top of a bar to the top of the next.
-    static let pitch: CGFloat = 9
+    static func pitch(rowHeight: CGFloat) -> CGFloat {
+        height(rowHeight: rowHeight) + gap
+    }
+
+    static let baseHeight: CGFloat = 6
+    static let growth: CGFloat = 0.2
+    static let gap: CGFloat = 3
     static let strength = 0.8
-}
-
-/// What is on a day of a detailed week, as the system Calendar sets it: as many items as fit in `room` on a line each,
-/// then, as long as the room allows, the first of them with the title on up to two lines and the time; below them
-/// how many more there are.
-struct CalendarDayDetails: View {
-
-    let items: [CalendarItem]
-    let room: CGFloat
-
-    var body: some View {
-        let shown = CalendarDayFit.count(items.count, room: room, line: Self.pitch, more: CalendarDayMore.height)
-        let whole = CalendarDayFit.whole(
-            shown,
-            spare: room - CGFloat(shown) * Self.pitch - (shown < items.count ? CalendarDayMore.height : 0),
-            growth: Self.wholeHeight - Self.lineHeight
-        )
-        VStack(spacing: Self.pitch - Self.lineHeight) {
-            ForEach(Array(items.prefix(shown).enumerated()), id: \.element.identity) { index, item in
-                label(item, isWhole: index < whole)
-            }
-            CalendarDayMore(hidden: items.count - shown)
-        }
-        .padding(.horizontal, 2)
-        .accessibilityHidden(true)
-    }
-
-    func label(_ item: CalendarItem, isWhole: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(item.displayTitle)
-                .lineLimit(isWhole ? 2 : 1)
-                .truncationMode(.tail)
-            if isWhole, let time = item.timeText {
-                Text(time)
-                    .opacity(0.7)
-                    .lineLimit(1)
-            }
-        }
-        .font(.system(size: Self.fontSize, weight: .semibold))
-        .foregroundStyle(item.tint)
-        .frame(maxWidth: .infinity, minHeight: Self.lineHeight, maxHeight: isWhole ? Self.wholeHeight : Self.lineHeight,
-               alignment: .topLeading)
-        .padding(.horizontal, 3)
-        .background(item.tint.opacity(0.25), in: .rect(cornerRadius: 4))
-        .clipped()
-    }
-
-    static let fontSize: CGFloat = 11
-    /// The height of an item on one line, and from its top to the next item's top.
-    static let lineHeight: CGFloat = 17
-    static let pitch: CGFloat = 19
-    /// The height of an item with its title on two lines and its time.
-    static let wholeHeight: CGFloat = 44
 }
 
 /// How many more items a day has than it shows, as `+3`; nothing when it shows them all.
@@ -256,5 +331,12 @@ enum CalendarDayFit {
     static func whole(_ shown: Int, spare: CGFloat, growth: CGFloat) -> Int {
         guard growth > 0, spare > 0 else { return 0 }
         return min(Int((spare / growth).rounded(.down)), shown)
+    }
+}
+
+private extension RectangleCornerRadii {
+
+    static func uniform(_ radius: CGFloat) -> Self {
+        Self(topLeading: radius, bottomLeading: radius, bottomTrailing: radius, topTrailing: radius)
     }
 }

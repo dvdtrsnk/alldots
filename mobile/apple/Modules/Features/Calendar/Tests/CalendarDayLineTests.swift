@@ -18,18 +18,24 @@ final class CalendarDayLineTests: XCTestCase {
 
     // MARK: - Widths
     func testEachHourTakesItsPointsAndTheItemsKeepTheirShares() {
-        XCTAssertEqual(CalendarDayLine.widths(hours: [1], cellWidth: 50), [6])
-        XCTAssertEqual(CalendarDayLine.widths(hours: [3, 1], cellWidth: 50), [18, 6])
+        XCTAssertEqual(CalendarDayLine.widths(hours: [1], cellWidth: 50, rowHeight: 69), [6])
+        XCTAssertEqual(CalendarDayLine.widths(hours: [3, 1], cellWidth: 50, rowHeight: 69), [18, 6])
     }
 
     func testAFullDayIsCutDownToTheCellAndKeepsTheShares() {
         // 20 hours would be 120 points; the cell has 50 - 2 × 4 = 42.
-        XCTAssertEqual(CalendarDayLine.widths(hours: [15, 5], cellWidth: 50), [31.5, 10.5])
+        XCTAssertEqual(CalendarDayLine.widths(hours: [15, 5], cellWidth: 50, rowHeight: 69), [31.5, 10.5])
+    }
+
+    func testTheLineWidensAsTheWeekGrowsTowardsAStackedOne() {
+        // One hour is 6 points compact; the whole cell without its margins is 42.
+        XCTAssertEqual(CalendarDayLine.widths(hours: [1], cellWidth: 50, rowHeight: 79), [24])
+        XCTAssertEqual(CalendarDayLine.widths(hours: [3, 1], cellWidth: 50, rowHeight: 89), [31.5, 10.5])
     }
 
     func testNoRoomOrNoHoursDrawNothing() {
-        XCTAssertEqual(CalendarDayLine.widths(hours: [2], cellWidth: 6), [0])
-        XCTAssertEqual(CalendarDayLine.widths(hours: [], cellWidth: 50), [])
+        XCTAssertEqual(CalendarDayLine.widths(hours: [2], cellWidth: 6, rowHeight: 69), [0])
+        XCTAssertEqual(CalendarDayLine.widths(hours: [], cellWidth: 50, rowHeight: 69), [])
     }
 
     // MARK: - Helpers

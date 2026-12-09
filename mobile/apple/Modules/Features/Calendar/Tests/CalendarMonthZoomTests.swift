@@ -30,6 +30,23 @@ final class CalendarMonthZoomTests: XCTestCase {
         XCTAssertEqual(CalendarMonthZoom.pinched(from: 252, startDistance: 0, distance: 40), 69)
     }
 
+    // MARK: - Anchor
+    func testTheAnchorLiesHigherAboveTheFingersOnADetailedWeek() {
+        XCTAssertEqual(CalendarMonthZoom.anchorLift(startHeight: 69), 107)
+        XCTAssertEqual(CalendarMonthZoom.anchorLift(startHeight: 89), 107)
+        XCTAssertEqual(CalendarMonthZoom.anchorLift(startHeight: 119), 134)
+        XCTAssertEqual(CalendarMonthZoom.anchorLift(startHeight: 328), 134)
+    }
+
+    // MARK: - Settling
+    func testASettlingWeekStartsSlowlyAndIsNearlyStillInAFifthOfASecond() {
+        XCTAssertEqual(CalendarMonthZoom.settled(after: 0), 0)
+        XCTAssertEqual(CalendarMonthZoom.settled(after: 1.0 / 60), 0.07, accuracy: 0.01)
+        XCTAssertEqual(CalendarMonthZoom.settled(after: 0.1), 0.74, accuracy: 0.01)
+        XCTAssertGreaterThan(CalendarMonthZoom.settled(after: 0.2), 0.96)
+        XCTAssertEqual(CalendarMonthZoom.settled(after: 0.5), 1, "It ends")
+    }
+
     // MARK: - Resting
     func testACompactOrStackedWeekRestsAtItsOneHeight() {
         XCTAssertEqual(CalendarMonthZoom.resting(72), 69)
