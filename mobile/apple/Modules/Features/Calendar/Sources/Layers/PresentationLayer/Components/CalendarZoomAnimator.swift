@@ -214,7 +214,8 @@ private extension CalendarZoomAnimator {
         parts.hidesHeader = true
         parts.hidesBackdrop = true
         refresh(day)
-        let body = picture(day, afterUpdate: true)
+        // Under the header only: the timeline's own top edge, behind the header, is a haze that must not show.
+        let body = slice(day, band(origin.y + header.maxY, day.bounds.height), afterUpdate: true)
         parts.hidesHeader = false
         parts.hidesBackdrop = false
         parts.showsOnlyBackdrop = true
