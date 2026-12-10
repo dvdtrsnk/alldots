@@ -1,6 +1,6 @@
 import "../domainWriteHooks.js";
-import { inspect } from "node:util";
 import { describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import { runAsSystem, runInTenant } from "@alldots/shared";
 import { CORE_TASK_NAMES, runOnce } from "@alldots/queue";
 import { createChokePoint } from "../chokePoint/chokePoint.js";
@@ -13,6 +13,34 @@ import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } f
 import { createCoreTaskList } from "../worker.js";
 import type { ItemRow } from "../types.js";
 import { fetchTmdb } from "../library/tmdbFetcher.js";
+
+const queueLogChunks = vi.hoisted(() => [] as string[]);
+vi.mock("@alldots/shared", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@alldots/shared")>();
+  return {
+    ...actual,
+    // Observes the pino destination of every logger, so a test can read what the queue logger wrote.
+    createLogger(name: string) {
+      const logger = actual.createLogger(name);
+      const symbol = Reflect.ownKeys(logger).find(
+        (key) => typeof key === "symbol" && key.description === "pino.stream",
+      );
+      if (typeof symbol !== "symbol") throw new Error("Pino logger destination is unavailable");
+      const stream: unknown = Reflect.get(logger, symbol);
+      if (typeof stream !== "object" || stream === null) throw new Error("Invalid Pino logger destination");
+      const original: unknown = Reflect.get(stream, "write");
+      if (typeof original !== "function") throw new Error("Invalid Pino destination writer");
+      if (
+        !Reflect.set(stream, "write", function (this: unknown, ...args: unknown[]) {
+          if (typeof args[0] === "string") queueLogChunks.push(args[0]);
+          return Reflect.apply(original, this, args);
+        })
+      )
+        throw new Error("Cannot observe Pino destination");
+      return logger;
+    },
+  };
+});
 
 const item: ItemRow = {
   id: "item",
@@ -174,17 +202,18 @@ describe("TMDB response mapping", () => {
         createLibraryMetadataFetcher({ fetch: fetcher, tmdbToken: token }),
       )[taskName];
       if (!task) throw new Error("Library task missing");
-      const errorLog = vi.spyOn(console, "error");
-      let captured: string;
-      try {
-        await runOnce({ pgPool: runtime, taskList: { [taskName]: task } });
-        captured = inspect(errorLog.mock.calls, { depth: 8 });
-      } finally {
-        errorLog.mockRestore();
-      }
+      queueLogChunks.length = 0;
+      await runOnce({ pgPool: runtime, taskList: { [taskName]: task } });
+      const queueFailures = queueLogChunks
+        .flatMap((chunk) => chunk.split("\n").filter(Boolean))
+        .map((line) => z.object({ msg: z.string() }).passthrough().parse(JSON.parse(line)))
+        .filter((record) => record.msg === "Queue job failed");
+      expect(queueFailures).toHaveLength(1);
+      expect(queueFailures[0]).toMatchObject({ name: "queue", attempt: 1 });
+      expect(queueFailures[0]).not.toHaveProperty("err");
+      const captured = queueFailures.map((record) => JSON.stringify(record)).join("\n");
       expect(fetcher).toHaveBeenCalledOnce();
       expect(fetcher.mock.calls[0]?.[1]).toMatchObject({ headers: { authorization: `Bearer ${token}` } });
-      expect(captured).toContain("Library metadata processing failed");
       expect(captured).not.toContain(token);
       expect(captured).not.toContain(responseSecret);
       const automation = await runInTenant(tenant, () =>

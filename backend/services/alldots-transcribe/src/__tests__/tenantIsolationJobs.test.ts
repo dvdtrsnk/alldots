@@ -63,7 +63,12 @@ import type {
   TranscribeRequest,
   TranscriptionResult,
 } from "../audioGatewayClient.js";
-import { FIXTURE_CREATION_TIME, generateImageFixture, generateMp4Fixture } from "./fixtures/mediaFixtures.js";
+import {
+  FIXTURE_CREATION_TIME,
+  generateImageFixture,
+  generateM4aFixture,
+  generateMp4Fixture,
+} from "./fixtures/mediaFixtures.js";
 
 /** Every `transcribe` task keeps its effects inside its tenant, under strict tenant-scope enforcement. */
 
@@ -106,6 +111,7 @@ let tenantTables: string[];
 let blobDir: string;
 let blobStorage: LocalFsBlobStorageWriter;
 let audioFixture: Buffer;
+let voiceNoteFixture: Buffer;
 let tenantA: Tenant;
 let tenantB: Tenant;
 let tenantZero: Tenant;
@@ -447,9 +453,9 @@ async function seedInboxPhotoAttachment(tenant: Tenant): Promise<Payload> {
   });
 }
 
-/** The bytes are placeholders: the fake gateway ignores them. */
+/** The recording is real audio of the recorded duration: the task decodes it before it reaches the (fake) gateway. */
 async function seedInboxVoiceNote(tenant: Tenant): Promise<Payload> {
-  const bytes = Buffer.from("voice note bytes");
+  const bytes = voiceNoteFixture;
   return runInTenant(tenant.tenantId, async () => {
     const inbox = await withTransaction(pool, (client) => getDatabaseByModuleId(client, "inbox"));
     if (!inbox) throw new Error("Inbox database was not seeded");
@@ -602,6 +608,7 @@ describe("background task isolation across two tenants: transcribe runtime (issu
     pool = await createRuntimeRolePool(adminPool, "alldots_data");
     tenantTables = await loadTenantTables();
     audioFixture = await generateMp4Fixture({ creationTime: FIXTURE_CREATION_TIME });
+    voiceNoteFixture = await generateM4aFixture(40);
     blobDir = await mkdtemp(join(tmpdir(), "alldots-transcribe-isolation-"));
     blobStorage = new LocalFsBlobStorageWriter(blobDir);
 

@@ -209,6 +209,7 @@ const MAIL_OAUTH_DEPENDENCIES: CustomRouteDependencies = {
 
 let adminPool: Pool;
 let pool: Pool;
+let speechGuardPool: Pool;
 let server: Server;
 let baseUrl: string;
 let identityProvider: TestOidcProvider | undefined;
@@ -7291,6 +7292,8 @@ describe("two-tenant isolation over every REST route and MCP operation (issue #1
     adminPool = getTestPool();
     await resetDatabase(adminPool);
     pool = await createRuntimeRolePool(adminPool, "alldots_data");
+    // The read-aloud guard sessions live on their own pool, as in serve.ts; the cached-speech case needs one.
+    speechGuardPool = await createRuntimeRolePool(adminPool, "alldots_data", { max: 4 });
     const role = await runAsSystem("test:verify-runtime-role", () =>
       pool.query<{ role_name: string; rolsuper: boolean; rolbypassrls: boolean }>(
         "SELECT current_user::text AS role_name, rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user",
@@ -7304,6 +7307,7 @@ describe("two-tenant isolation over every REST route and MCP operation (issue #1
       setupToken: SETUP_TOKEN,
       moduleRegistry,
       blobStorage: filesStorage,
+      speechGuardPool,
       maxFileSizeBytes: 10 * 1024 * 1024,
       externalIdentityProviders: createExternalIdentityProviderRegistry({
         clients: {
@@ -7349,6 +7353,7 @@ describe("two-tenant isolation over every REST route and MCP operation (issue #1
   afterAll(async () => {
     await new Promise<void>((resolve) => server?.close(() => resolve()));
     await identityProvider?.stop();
+    await speechGuardPool?.end();
     await pool?.end();
     await adminPool?.end();
     if (originalScopeMode === undefined) delete process.env.ALLDOTS_TENANT_SCOPE;
