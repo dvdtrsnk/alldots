@@ -31,6 +31,7 @@ class SyncChangesTest {
             SyncTopic.MAIL_ACCOUNTS to 1,
             SyncTopic.MAIL_THREADS to 0,
             SyncTopic.ITEMS to 0,
+            SyncTopic.APP_MODULES to 0,
         )
         assertEquals(raised, received)
         changes.raise(emptySet())

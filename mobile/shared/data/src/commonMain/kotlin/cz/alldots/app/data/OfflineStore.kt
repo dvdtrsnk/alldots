@@ -95,6 +95,17 @@ internal class OfflineStore(
         }
     }
 
+    /**
+     * Removes the answers kept for every account. The queue, the pages and the person stay, and the account in use goes
+     * on keeping answers.
+     */
+    suspend fun clearAnswers() = withContext(dispatcher) {
+        lock.withLock {
+            answers.reset()
+            listCacheDirectory(root).forEach { deleteCachePath("$root/$it/$ANSWERS") }
+        }
+    }
+
     /** Removes everything the device keeps for every account; the account in use keeps nothing afterwards. */
     suspend fun clear() = withContext(dispatcher) {
         lock.withLock {

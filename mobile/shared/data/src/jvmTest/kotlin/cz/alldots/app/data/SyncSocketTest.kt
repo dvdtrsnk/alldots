@@ -45,6 +45,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -62,6 +63,10 @@ private fun docFrame(itemId: String) =
     """{"type":"invalidate","scope":"doc","docId":"d-$itemId","itemId":"$itemId","databaseId":"db-notes",""" +
         """"lastEditedAt":"2026-11-23T10:00:00.000Z"}"""
 
+private const val SCHEMA_WITH_TASKS = """{"databases":[{"databaseId":"db-events","key":"events"},""" +
+    """{"databaseId":"db-tasks","key":"tasks"}]}"""
+private const val APP_MODULES_FRAME = """{"type":"invalidate","scope":"appModules"}"""
+
 private fun notificationFrame(kind: String) =
     """{"type":"notification","notification":{"id":"n1","userId":"u1","kind":"$kind"}}"""
 
@@ -77,6 +82,7 @@ private class FakeSyncServer(val port: Int) {
     val refusedHandshakes = Channel<Unit>(Channel.UNLIMITED)
     var handshakeStatus: HttpStatusCode? = null
     var sessionStatus: HttpStatusCode = HttpStatusCode.OK
+    @Volatile var schema = SCHEMA
     val schemaReads = AtomicInteger()
     private var server: EmbeddedServer<*, *>? = null
 
@@ -95,7 +101,7 @@ private class FakeSyncServer(val port: Int) {
             routing {
                 get("/api/schema") {
                     schemaReads.incrementAndGet()
-                    call.respondText(SCHEMA, ContentType.Application.Json)
+                    call.respondText(schema, ContentType.Application.Json)
                 }
                 get("/api/auth/session") { call.respondText("{}", ContentType.Application.Json, sessionStatus) }
                 webSocket("/api/sync") {
@@ -208,6 +214,54 @@ class SyncSocketTest {
     private suspend fun schemaReadsReach(count: Int) {
         withTimeout(WAIT_MILLIS) { while (server.schemaReads.get() < count) delay(10) }
         assertEquals(count, server.schemaReads.get())
+    }
+
+    private suspend fun AuthenticatedApi.schemaBody(): String =
+        assertIs<ApiResponse.Success>(send(HttpMethod.Get, "/api/schema")).body
+
+    @Test fun `a frame that an app module was switched removes the kept answers before it raises every topic`() =
+        runBlocking<Unit> {
+            val layer = OfflineLayer(OfflineStore(newTestDirectory()), scope)
+            val api = AuthenticatedApi(ApiClient(), storage, offline = layer) { rejected += 1 }
+            val offlineSocket = SyncSocket(api, changes, scope, { 50L }, 200L, layer)
+            server.start()
+            signIn()
+            offlineSocket.start()
+            val session = connection()
+            everyTopicRaised()
+            assertEquals(SCHEMA, api.schemaBody())
+            schemaReadsReach(1)
+            server.schema = SCHEMA_WITH_TASKS
+
+            session.send(Frame.Text(APP_MODULES_FRAME))
+            everyTopicRaised()
+
+            assertEquals(SCHEMA_WITH_TASKS, api.schemaBody())
+            schemaReadsReach(2)
+            assertEquals(SCHEMA_WITH_TASKS, api.schemaBody())
+            assertEquals(2, server.schemaReads.get())
+            SyncTopic.entries.forEach { topic -> assertEquals(0, pendingRaises(topic), topic.name) }
+            offlineSocket.stop()
+        }
+
+    @Test fun `a frame of another kind leaves the kept answers to be read again behind`() = runBlocking<Unit> {
+        val layer = OfflineLayer(OfflineStore(newTestDirectory()), scope)
+        val api = AuthenticatedApi(ApiClient(), storage, offline = layer) { rejected += 1 }
+        val offlineSocket = SyncSocket(api, changes, scope, { 50L }, 200L, layer)
+        server.start()
+        signIn()
+        offlineSocket.start()
+        val session = connection()
+        everyTopicRaised()
+        assertEquals(SCHEMA, api.schemaBody())
+        server.schema = SCHEMA_WITH_TASKS
+
+        session.send(Frame.Text(itemFrame("db-events")))
+        raised(SyncTopic.CALENDAR)
+
+        assertEquals(SCHEMA, api.schemaBody())
+        schemaReadsReach(2)
+        offlineSocket.stop()
     }
 
     @Test fun `a frame that a page changed raises its item and the items topic`() = runBlocking<Unit> {

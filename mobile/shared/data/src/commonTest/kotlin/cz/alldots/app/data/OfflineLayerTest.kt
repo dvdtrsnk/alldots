@@ -501,6 +501,47 @@ class OfflineLayerTest {
         assertEquals(answered("b"), layer().read(ScriptedServer(NO_ANSWER)))
     }
 
+    @Test fun `clearing the answers makes the next read wait for the server where a frame alone answers at once`() =
+        runTest {
+            val server = ScriptedServer(answered("a"))
+            val layer = layer()
+            layer.read(server)
+            server.next(answered("b"))
+            layer.frameArrived()
+            assertEquals(answered("a"), layer.read(server))
+            settleBackground()
+            server.next(answered("c"))
+            layer.frameArrived()
+
+            layer.store.clearAnswers()
+
+            assertEquals(answered("c"), layer.read(server))
+        }
+
+    @Test fun `clearing the answers leaves nothing to answer from while the device is offline`() = runTest {
+        val server = ScriptedServer(answered("a"))
+        val layer = layer()
+        offlineWithKept(layer, server)
+        assertEquals(answered("a"), layer.read(server))
+
+        layer.store.clearAnswers()
+
+        assertEquals(NO_ANSWER, layer.read(server))
+    }
+
+    @Test fun `after the answers were cleared the layer keeps answers again`() = runTest {
+        val server = ScriptedServer(answered("a"))
+        val layer = layer()
+        layer.read(server)
+        layer.store.clearAnswers()
+        server.next(answered("b"))
+
+        assertEquals(answered("b"), layer.read(server))
+        assertEquals(answered("b"), layer.read(server))
+        assertEquals(answered("b"), layer().read(ScriptedServer(NO_ANSWER)))
+        assertEquals(2, server.sent)
+    }
+
     @Test fun `clear removes everything kept and an answer of the ended session is not kept`() = runTest {
         val server = ScriptedServer(answered("a"))
         val layer = layer()
