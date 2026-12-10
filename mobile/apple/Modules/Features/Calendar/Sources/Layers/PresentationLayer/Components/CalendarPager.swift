@@ -46,6 +46,8 @@ struct CalendarPager<Page: View>: View {
     @State private var isPlaced = false
     /// The slide to a `current` set from outside, while it runs.
     @State private var slide: Slide?
+    /// The wait that follows the lift of a finger that caught a move; a later lift replaces it.
+    @State private var releaseTask: Task<Void, Never>?
 
     // MARK: - Init
     /// The pager is laid out around `current` from the start.
@@ -269,9 +271,10 @@ private extension CalendarPager {
     /// the scroll's rest settles it; one that only touched them left the pages where the move had them, between two
     /// pages, with nothing to move them on, so they slide to the page they were bound for.
     func settleAfterRelease() {
-        Task { @MainActor in
+        releaseTask?.cancel()
+        releaseTask = Task { @MainActor in
             // The lift of a drag reaches the pager on the next turn; whatever it left is settled by it.
-            try? await Task.sleep(for: .milliseconds(60))
+            do { try await Task.sleep(for: .milliseconds(60)) } catch { return }
             guard isPlaced, slide == nil, !isSettling, !isUndecidedDrag, !tracker.isDragging,
                 !tracker.isLiftPending, !tracker.isPlaying, pageWidth > 0 else { return }
             let keys = keys

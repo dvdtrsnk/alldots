@@ -41,6 +41,7 @@ final class CalendarPagerTracker: Sendable {
     #if os(iOS)
     /// Tells where the scroll view's own contents are, which the offset above, handed on by SwiftUI after the fact,
     /// may be a frame or more behind.
+    @MainActor
     func attach(_ scrollView: UIScrollView) {
         source.scrollView = scrollView
     }
