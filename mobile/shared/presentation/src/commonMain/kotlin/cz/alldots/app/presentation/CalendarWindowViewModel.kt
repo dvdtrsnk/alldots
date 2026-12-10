@@ -90,9 +90,9 @@ abstract class CalendarWindowViewModel internal constructor(
      * Reads the window and follows the changes. Each moment of [clock] on today as the server last named it, read in
      * the server's zone, becomes [CalendarState.nowMinutes], so the line of the present time moves while the calendar
      * stays open. Once the date there is past that today, the window is read again when [canRead] (nothing is dragged
-     * or written), as for a change reported elsewhere ([reload] without restart), and its answer names the new today. A device clock still on an earlier
-     * day than the server's, a moment before the server first answered, and a zone this device does not know leave
-     * the server's time shown.
+     * or written), as for a change reported elsewhere ([reload] without restart), and its answer names the new today.
+     * A device clock still on an earlier day than the server's, a moment before the server first answered, and a zone
+     * this device does not know leave the server's time shown.
      */
     internal fun start(clock: Flow<Instant>, canRead: () -> Boolean) {
         load(showLoading = true)
