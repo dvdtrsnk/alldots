@@ -45,7 +45,7 @@ const EVENT_COMPANY_RELATION_KEY = "company";
 export const EVENT_CALENDAR_RELATION_KEY = "calendar";
 
 /** `status` is `notDone`; times as in `taskTimes`. */
-const TASK_PROPERTY_KEYS = ["name", "flagged", "description", "notifications"] as const;
+const TASK_PROPERTY_KEYS = ["name", "flagged", "description", "notifications", "alarm"] as const;
 
 /** A key the database lacks is skipped. */
 const TASK_RELATION_KEYS = ["project", "people", "files"] as const;

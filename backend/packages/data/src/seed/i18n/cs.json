@@ -90,6 +90,7 @@
   "property.tasks.status.option.missed": "Nesplněno",
   "property.tasks.time.name": "Čas",
   "property.tasks.notifications.name": "Oznámení",
+  "property.tasks.alarm.name": "Budík",
   "property.tasks.project.name": "Projekt",
   "property.tasks.healthRecords.name": "Zdravotní záznamy",
 

@@ -213,7 +213,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   - subscribed events: stored rows of `subscribedEvents`, `readOnly: true`, told apart by `databaseId`.
 - A stored Event of a read-only account calendar is `readOnly: true`; one of a writable account calendar is not.
 - Every Event and Task entry carries the inputs of its reminder (`reminderInputs`, `calendar/timelineRead.ts`): an
-  Event its `alertMinutes` and `travelMinutes` and `notifications: false`, a Task `notifications` and `null` minutes; a
+  Event its `alertMinutes` and `travelMinutes`, `notifications: false` and `alarm: false`, a Task `notifications`,
+  `alarm` (its reminder rings as a system alarm on the phone) and `null` minutes; a
   virtual occurrence takes its series' values, and a subscribed event has none. The mobile apps plan their local
   reminders from them.
 - A companion Event (one with `subscribedEventKey`, see *Event pages*) is never a timeline entry: the subscribed
@@ -553,7 +554,7 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   read reaches past the requested window by the longest alert plus travel time the Events write rules allow, so an
   Event that far after the window still reminds within it.
 - Reminders hooks fire on a value change of `date`, `endDate`, `timeFrom`, `alertMinutes`, `travelMinutes`,
-  `notifications`, `status`, `timeZone`, `recurrenceRule`, `exceptionDates` on Events/Tasks (judged against the hook context's `previous`), on calendar `notify`, on
+  `notifications`, `alarm`, `status`, `timeZone`, `recurrenceRule`, `exceptionDates` on Events/Tasks (judged against the hook context's `previous`), on calendar `notify`, on
   tenant `timezone`, and on trash/restore. Defaults and transform-set `null`s on create are not changes.
 - Payload is `{ tenantId }` only; the handler checks it against the envelope tenant and sends a silent APNs push to
   active `ios` registrations, writing no `notifications` rows.

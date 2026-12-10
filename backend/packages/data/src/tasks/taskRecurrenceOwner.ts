@@ -107,6 +107,7 @@ export function templateOf(properties: Record<string, unknown>): TaskRecurrenceT
     timeFrom: text(properties.timeFrom),
     timeTo: text(properties.timeTo),
     notifications: properties.notifications === true,
+    alarm: properties.alarm === true,
     flagged: properties.flagged === true,
     description: text(properties.description),
   };

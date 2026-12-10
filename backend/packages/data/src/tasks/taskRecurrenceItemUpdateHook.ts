@@ -19,7 +19,7 @@ const ADVANCING_STATUSES: readonly unknown[] = ["done", "wontDo"];
  * a repeating task does in other task managers: the template takes the occurrence's new values, so the projection
  * and the next occurrence show them.
  */
-const TEMPLATE_KEYS = ["name", "timeFrom", "timeTo", "notifications", "flagged", "description"] as const;
+const TEMPLATE_KEYS = ["name", "timeFrom", "timeTo", "notifications", "alarm", "flagged", "description"] as const;
 
 /**
  * Setting a recurring occurrence to `done` or `wontDo` advances its series in the same transaction. The choke
@@ -66,6 +66,7 @@ function templateValues(properties: Record<string, unknown>): Partial<TaskRecurr
   if (text(properties.timeFrom)) values.timeFrom = properties.timeFrom;
   if (text(properties.timeTo)) values.timeTo = properties.timeTo;
   if (typeof properties.notifications === "boolean") values.notifications = properties.notifications;
+  if (typeof properties.alarm === "boolean") values.alarm = properties.alarm;
   if (typeof properties.flagged === "boolean") values.flagged = properties.flagged;
   if (text(properties.description)) values.description = properties.description;
   return values;

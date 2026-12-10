@@ -188,6 +188,7 @@ describe("batch 34 entry-point contracts", () => {
             timeFrom: null,
             timeTo: null,
             notifications: false,
+            alarm: false,
             flagged: false,
             description: null,
           },

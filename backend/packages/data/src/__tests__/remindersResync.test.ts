@@ -243,6 +243,7 @@ describe("enqueueRemindersResync and the reminders write hooks (issue gh-1879)",
     ["date", { date: "2027-11-21" }],
     ["timeFrom", { timeFrom: "09:30" }],
     ["notifications", { notifications: true }],
+    ["alarm", { alarm: true }],
     ["status", { status: "done" }],
   ])("enqueues the resync of the tenant when a Task's %s changes", async (_key, patch) => {
     const task = await chokePoint(tenant).create(TASKS_MODULE_ID, { name: "Call", date: "2027-11-20" });

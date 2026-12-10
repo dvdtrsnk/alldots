@@ -16,7 +16,10 @@ import {
 
 const REMINDER_ITEM_MODULE_IDS: readonly (string | null)[] = [EVENTS_MODULE_ID, TASKS_MODULE_ID];
 
-/** The inputs of `reminderFireTime.ts`, and the synced Event fields that move or add a reminder in the feed. */
+/**
+ * The inputs of `reminderFireTime.ts`, the synced Event fields that move or add a reminder in the feed, and a Task's
+ * `alarm`, which changes how the phone rings its reminder.
+ */
 const FIRE_TIME_KEYS: readonly string[] = [
   "date",
   "endDate",
@@ -24,6 +27,7 @@ const FIRE_TIME_KEYS: readonly string[] = [
   "alertMinutes",
   "travelMinutes",
   "notifications",
+  "alarm",
   "status",
   EVENT_TIME_ZONE_PROPERTY_KEY,
   EVENT_RECURRENCE_RULE_PROPERTY_KEY,

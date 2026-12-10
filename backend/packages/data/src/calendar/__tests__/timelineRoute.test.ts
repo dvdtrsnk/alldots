@@ -58,6 +58,7 @@ const fullBodySchema = z
           alertMinutes: z.number().nullable(),
           travelMinutes: z.number().nullable(),
           notifications: z.boolean(),
+          alarm: z.boolean(),
           project: z.object({ id: z.string(), name: z.string(), color: z.string().nullable() }).strict().nullable(),
           people: z.array(z.object({ id: z.string(), name: z.string() }).strict()),
           transcript: z.object({ id: z.string(), status: z.string().nullable() }).strict().nullable(),
