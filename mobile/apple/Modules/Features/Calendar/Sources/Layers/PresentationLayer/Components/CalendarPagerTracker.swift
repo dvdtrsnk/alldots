@@ -32,6 +32,20 @@ final class CalendarPagerTracker: Sendable {
         set { state.withLock { $0.isLiftPending = newValue } }
     }
 
+    /// Where the scroll view's own contents are, read on the main actor; set by what finds the scroll view. The offset
+    /// above, handed on by SwiftUI after the fact, may be a frame or more behind.
+    var liveOffsetSource: (@MainActor () -> CGFloat?)? {
+        get { state.withLock { $0.liveOffsetSource } }
+        set { state.withLock { $0.liveOffsetSource = newValue } }
+    }
+
+    /// The scroll view's own offset, read where it can be: on the main thread. The paging asks for its target there
+    /// as a finger lifts; elsewhere, or without a source, this is `nil`.
+    func liveOffset() -> CGFloat? {
+        guard Thread.isMainThread, let source = liveOffsetSource else { return nil }
+        return MainActor.assumeIsolated { source() }
+    }
+
     /// Ends the drag the first time a lift is decided and tells whether this call was that first time, in which case
     /// the lift is pending from then on.
     func takeDrag() -> Bool {
@@ -51,5 +65,6 @@ private extension CalendarPagerTracker {
         var offset: CGFloat = 0
         var isLiftPending = false
         var isPlaying = false
+        var liveOffsetSource: (@MainActor () -> CGFloat?)?
     }
 }
