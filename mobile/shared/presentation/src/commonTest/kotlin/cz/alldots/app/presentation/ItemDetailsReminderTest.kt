@@ -64,7 +64,7 @@ class ItemDetailsReminderTest : MainDispatcherTest() {
         vm.close()
     }
 
-    @Test fun `the same way to remind, an event and a task without a day write nothing`() = runTest(dispatcher) {
+    @Test fun `the same way to remind or an event or a task without a day writes nothing`() = runTest(dispatcher) {
         val cases = listOf(
             Triple(invoice.copy(reminder = TaskReminder.ALARM), ItemKind.TASK, "t1"),
             Triple(meeting, ItemKind.EVENT, "e1"),

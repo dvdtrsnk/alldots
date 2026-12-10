@@ -118,7 +118,7 @@ class TaskAlarmSyncTest : MainDispatcherTest() {
         assertEquals(listOf("d2"), ledger.load().values.toList())
     }
 
-    @Test fun `a task done, switched to a notification or with reminders turned off loses its alarm`() =
+    @Test fun `a task done or switched to a notification or with reminders turned off loses its alarm`() =
         runTest(dispatcher) {
             val changes = listOf<() -> Unit>(
                 { tasks = listOf(alarmTask(status = CalendarEntry.STATUS_DONE)) },
@@ -141,7 +141,7 @@ class TaskAlarmSyncTest : MainDispatcherTest() {
             }
         }
 
-    @Test fun `while no task rings and no task alarm is held, the device is not asked anything`() =
+    @Test fun `the device is not asked anything while no task rings and no task alarm is held`() =
         runTest(dispatcher) {
             tasks = listOf(alarmTask(alarm = false))
 
