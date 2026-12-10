@@ -175,14 +175,16 @@ export function createGenericApplicationService(
       return chokePoint.restoreDatabase(input.databaseId, actor.userId, externalClientReaderOf(actor));
     },
 
-    // The property, view and page operations below pass only the external-client reader, decided in the data layer
-    // inside the operation's transaction; an agent's project is not passed on these paths.
+    // The property and view reads below pass the reader of both agents' projects and external clients, decided in the
+    // data layer inside the operation's transaction: a database the reader may not read is refused, and a relation
+    // property into a closed app-module database does not exist for it. The writes in this block pass only the
+    // external-client reader; an agent's write is held for approval.
     async listProperties(actor, input) {
-      return chokePoint.listProperties(input.databaseId, externalClientReaderOf(actor));
+      return chokePoint.listProperties(input.databaseId, readerOf(actor));
     },
 
     async getProperty(actor, input) {
-      const property = await chokePoint.getProperty(input.propertyId, externalClientReaderOf(actor));
+      const property = await chokePoint.getProperty(input.propertyId, readerOf(actor));
       if (!property) {
         throw new NotFoundError(`Property ${input.propertyId} not found`, {
           resource: "property",
@@ -193,7 +195,7 @@ export function createGenericApplicationService(
     },
 
     async getPropertyByKey(actor, input) {
-      return chokePoint.findPropertiesByKey(input.databaseId, input.key, input.type, externalClientReaderOf(actor));
+      return chokePoint.findPropertiesByKey(input.databaseId, input.key, input.type, readerOf(actor));
     },
 
     async createProperty(actor, input) {
@@ -285,7 +287,7 @@ export function createGenericApplicationService(
     },
 
     async getView(actor, input) {
-      const view = await chokePoint.getView(input.viewId, externalClientReaderOf(actor));
+      const view = await chokePoint.getView(input.viewId, readerOf(actor));
       if (!view) throw new NotFoundError(`View ${input.viewId} not found`, { resource: "view", viewId: input.viewId });
       return view;
     },
@@ -480,7 +482,8 @@ export function createGenericApplicationService(
     /**
      * The choke point resolves each entry's database in the caller's tenant and applies its collection filter. An
      * external client or an agent run is refused the whole call when an entry names a database it may not read; an
-     * agent run is also refused an entry whose filter reaches a sensitive database its project may not read.
+     * agent run is also refused an entry whose filter reaches a sensitive database its project may not read, and
+     * both are refused an entry whose filter reaches a closed app-module database.
      */
     async countItems(actor, input) {
       const reader = readerOf(actor);
@@ -494,7 +497,7 @@ export function createGenericApplicationService(
     /**
      * Unstored labels follow the locale of the user the actor is or acts for. An external client or an agent run is
      * refused a database it may not read; an agent run is also refused a filter or facet reaching a sensitive database
-     * its project may not read.
+     * its project may not read, and both are refused one reaching a closed app-module database.
      */
     async getDatabaseFacets(actor, input) {
       const reader = readerOf(actor);
@@ -592,10 +595,11 @@ export function createGenericApplicationService(
 
     // Page access (`assertAgentPageAccess`, one resolver for both readers): an agent run is held to its project's grant
     // on the page's owner database (`resolvePageOwner`), plus the grant on a sensitive record's database when the host
-    // item is a file, transcript or Inbox entry linked to one; an external client on `/mcp` is refused a sensitive owner
-    // database. Each method passes `readerOf(actor)` to the document store, checked in the operation's transaction;
-    // `replacePage` passes it in its writer. `restorePageVersion` passes only an external client's reader, since an
-    // agent's call is held for approval and checked by its approval projection. A person and the system carry no reader.
+    // item is a file, transcript or Inbox entry linked to one; an external client on `/mcp` is refused a sensitive
+    // owner database. Both are refused the page of a closed app-module database. Each method passes `readerOf(actor)`
+    // to the document store, checked in the operation's transaction; `replacePage` passes it in its writer.
+    // `restorePageVersion` passes only an external client's reader, since an agent's call is held for approval and
+    // checked by its approval projection. A person and the system carry no reader.
     async getPage(actor, input) {
       const item = await requireItem(input.itemId);
       const reader = readerOf(actor);
@@ -775,9 +779,9 @@ function readerOf(actor: AuthenticatedActor): DatabaseReader | undefined {
 }
 
 /**
- * The reader for paths only an external client is checked on: property/view/page operations and
- * database schema writes. A run credential's project is deliberately not a reader
- * there. `undefined` for an agent and for a person.
+ * The reader for paths only an external client is checked on: the writes of databases, properties, views and view
+ * members, and the restore of a page version. An agent's write is held for approval and checked by its approval
+ * projection, so a run credential's project is not a reader there. `undefined` for an agent and for a person.
  */
 function externalClientReaderOf(actor: AuthenticatedActor): DatabaseReader | undefined {
   const reader = readerOf(actor);

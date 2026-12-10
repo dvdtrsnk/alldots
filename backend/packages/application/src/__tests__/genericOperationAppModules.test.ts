@@ -1,17 +1,12 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import type { Pool } from "pg";
-import {
-  createTenantZeroUser,
-  getTestPool,
-  inTenantZero,
-  resetDatabase,
-  setTestAppModules,
-} from "@alldots/data/testSupport";
+import { createTenantZeroUser, getTestPool, inTenantZero, resetDatabase } from "@alldots/data/testSupport";
 import {
   allowItemsForTurn,
   clearForRun,
   createAgentRun,
   createChokePoint,
+  createPatchAppModulesRouteHandler,
   createViewTypeRegistry,
   getDatabaseByModuleId,
   seedSystem,
@@ -21,6 +16,8 @@ import {
   type CollectionMetadataResolver,
   type DatabaseRow,
   type ItemRow,
+  type PropertyRow,
+  type ViewRow,
 } from "@alldots/data";
 import { CAPABILITY_IDS, type AuthenticatedActor } from "@alldots/shared";
 import { createGenericOperationGateway } from "../genericOperationGateway.js";
@@ -58,6 +55,9 @@ let agentRunId: string;
 let dune: ItemRow;
 let note: ItemRow;
 let leaf: ItemRow;
+let watchDatabase: DatabaseRow;
+let watchRelation: PropertyRow;
+let watchView: ViewRow;
 
 const gateway = () => createGenericOperationGateway(pool, metadataResolver);
 
@@ -65,8 +65,10 @@ const gateway = () => createGenericOperationGateway(pool, metadataResolver);
 const external = (): AuthenticatedActor => ({ userId, externalClient: true });
 
 /** The production write of the switches: `PATCH /api/app-modules`. */
-const setModules = (modules: Partial<Record<AppModuleKey, boolean>>): Promise<void> =>
-  inTenantZero(() => setTestAppModules(pool, modules));
+async function setModules(modules: Partial<Record<AppModuleKey, boolean>>): Promise<void> {
+  const answer = await inTenantZero(() => createPatchAppModulesRouteHandler(pool)({ body: { modules } }));
+  expect(answer.status).toBe(200);
+}
 
 async function newUserDatabase(name: string, parentItemId: string): Promise<DatabaseRow> {
   const database = await chokePoint.createInlineDatabase({ name, parentItemId });
@@ -100,6 +102,23 @@ beforeAll(async () => {
     note = await chokePoint.createItem({ databaseId: noteDatabase.id, properties: { name: "Open note" } });
     const leafDatabase = await newUserDatabase("Note details", note.id);
     leaf = await chokePoint.createItem({ databaseId: leafDatabase.id, properties: { name: "Open leaf" } });
+    // An open database with a relation property into Movies/TV and a view that filters on it.
+    watchDatabase = await newUserDatabase("Watch notes", leaf.id);
+    watchRelation = (
+      await chokePoint.createRelationProperty({
+        sourceDatabaseId: watchDatabase.id,
+        key: "movie",
+        name: "Movie",
+        targetDatabaseId: movies.id,
+        cardinality: "many_to_many",
+      })
+    ).property;
+    watchView = await chokePoint.createView({
+      databaseId: watchDatabase.id,
+      type: "table",
+      name: "Without a movie",
+      config: { filter: { type: "relation_is_empty", property: "movie" } },
+    });
   });
 }, SEEDING_TEST_TIMEOUT_MS);
 
@@ -164,6 +183,44 @@ describe.each([
 
       await setModules({ books: true });
       for (const [name, call] of Object.entries(calls)) await expect(call(), name).resolves.toBeDefined();
+    });
+  });
+
+  it("is told of no relation property into a closed database by property.list, property.get and property.getByKey, and is refused the properties of a closed database", async () => {
+    await inTenantZero(async () => {
+      const listed = async () =>
+        (await gateway().invoke("property.list", actor(), ALL_CAPABILITIES, { databaseId: watchDatabase.id })).map(
+          (property) => property.key,
+        );
+      const byId = () => gateway().invoke("property.get", actor(), ALL_CAPABILITIES, { propertyId: watchRelation.id });
+      const byKey = () =>
+        gateway().invoke("property.getByKey", actor(), ALL_CAPABILITIES, {
+          databaseId: watchDatabase.id,
+          key: "movie",
+        });
+      const ofBooks = () => gateway().invoke("property.list", actor(), ALL_CAPABILITIES, { databaseId: books.id });
+
+      expect(await listed()).toEqual(["name"]);
+      await expect(byId()).rejects.toMatchObject({ status: 404 });
+      expect(await byKey()).toEqual([]);
+      await expect(ofBooks()).rejects.toMatchObject(FORBIDDEN);
+
+      await setModules({ books: true, movies: true });
+      expect((await listed()).sort()).toEqual(["movie", "name"]);
+      expect((await byId()).key).toBe("movie");
+      expect((await byKey()).map((property) => property.id)).toEqual([watchRelation.id]);
+      expect((await ofBooks()).length).toBeGreaterThan(0);
+    });
+  });
+
+  it("is refused view.get of a stored view that filters on a relation into a closed database, and served it once its app module is on", async () => {
+    await inTenantZero(async () => {
+      const read = () => gateway().invoke("view.get", actor(), ALL_CAPABILITIES, { viewId: watchView.id });
+
+      await expect(read()).rejects.toMatchObject(FORBIDDEN);
+
+      await setModules({ movies: true });
+      expect((await read()).id).toBe(watchView.id);
     });
   });
 

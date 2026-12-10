@@ -12,6 +12,8 @@ import {
   type DatabaseReader,
 } from "../agentGrants/agentDatabaseAccess.js";
 import { setAgentDatabaseGrant } from "../agentGrants/agentDatabaseGrantsAdminStore.js";
+import { createPatchAppModulesRouteHandler } from "../appModules/appModulesRoutes.js";
+import type { AppModulesPatch } from "../appModules/appModulesStore.js";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { createRelationIfAbsentWithClient } from "../chokePoint/relationOps.js";
@@ -36,7 +38,6 @@ import {
   createTestTenant,
   getTestPool,
   resetDatabase,
-  setTestAppModules,
 } from "../testSupport/testDb.js";
 import type { DatabaseRow, ItemRow } from "../types.js";
 
@@ -57,6 +58,12 @@ function inTenant<T>(fn: () => Promise<T>): Promise<T> {
 
 function inTransaction<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
   return inTenant(() => withTransaction(dataPool, fn));
+}
+
+/** The production write of the switches: `PATCH /api/app-modules`. */
+async function setModules(modules: AppModulesPatch): Promise<void> {
+  const answer = await inTenant(() => createPatchAppModulesRouteHandler(dataPool)({ body: { modules } }));
+  expect(answer.status).toBe(200);
 }
 
 const externalWriter = (): WriterIdentity => ({
@@ -222,7 +229,7 @@ describe("an external client's access to databases (issue #1998)", () => {
     it("lists the sensitive databases as unreadable and no other", async () => {
       // A new tenant starts with every app module off, and a database of an app module that is off is unreadable too.
       const every = { books: true, movies: true, recipes: true };
-      await inTenant(() => setTestAppModules(dataPool, every));
+      await setModules(every);
       try {
         const open = await newUserDatabase("Open for the list");
         const unreadable = await inTransaction((client) => listUnreadableDatabaseIds(client, EXTERNAL));
@@ -233,7 +240,7 @@ describe("an external client's access to databases (issue #1998)", () => {
         expect(unreadable.has(open.id)).toBe(false);
         expect(unreadable.has(tasks.id)).toBe(false);
       } finally {
-        await inTenant(() => setTestAppModules(dataPool, { books: false, movies: false, recipes: false }));
+        await setModules({ books: false, movies: false, recipes: false });
       }
     });
   });

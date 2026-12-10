@@ -24,6 +24,7 @@ import {
   type DatabaseReader,
   type RequiredAgentDatabaseAccess,
 } from "../agentGrants/agentDatabaseAccess.js";
+import { listClosedAppModuleDatabaseIds, pointsIntoClosedDatabase } from "../appModules/closedAppModuleDatabases.js";
 import { assertReaderPropertyAccess } from "./readerObjectAccess.js";
 import {
   createCatalogResolver,
@@ -224,23 +225,42 @@ async function assertReaderPropertyPairAccess(
   if (pairedPropertyId) await assertReaderPropertyAccess(client, reader, pairedPropertyId, access);
 }
 
+/**
+ * What a `reader` sees of `properties`: a relation property whose target database is a closed app-module database does
+ * not exist for it. A person and the system (no reader) see every property.
+ */
+async function propertiesVisibleTo(
+  client: PoolClient,
+  reader: DatabaseReader | undefined,
+  properties: PropertyRow[],
+): Promise<PropertyRow[]> {
+  if (reader === undefined) return properties;
+  const closedDatabaseIds = await listClosedAppModuleDatabaseIds(client, { lock: "" });
+  return properties.filter((property) => !pointsIntoClosedDatabase(property, closedDatabaseIds));
+}
+
 export function createPropertyOps(deps: Pick<ChokePointDeps, "pool" | "computedKeyRegistry">) {
   const { pool, computedKeyRegistry } = deps;
   return {
     /**
      * Operations below that take a `reader` need `read` (reads) or `write` (writes) on the property's
-     * database, checked first in the operation's transaction.
+     * database, checked first in the operation's transaction. The reads (`listProperties`, `getProperty`,
+     * `findPropertiesByKey`) also leave out a relation property into a closed app-module database, so it answers
+     * as a property that does not exist.
      */
     async listProperties(databaseId: string, reader?: DatabaseReader): Promise<PropertyRow[]> {
       return withTransaction(pool, async (client) => {
         if (reader !== undefined) await assertReaderDatabaseAccess(client, reader, databaseId, "read");
-        return propertiesStore.listPropertiesByDatabase(client, databaseId);
+        return propertiesVisibleTo(client, reader, await propertiesStore.listPropertiesByDatabase(client, databaseId));
       });
     },
     async getProperty(id: string, reader?: DatabaseReader): Promise<PropertyRow | null> {
       return withTransaction(pool, async (client) => {
         if (reader !== undefined) await assertReaderPropertyAccess(client, reader, id, "read");
-        return propertiesStore.getProperty(client, id);
+        const property = await propertiesStore.getProperty(client, id);
+        if (!property) return null;
+        const [visible] = await propertiesVisibleTo(client, reader, [property]);
+        return visible ?? null;
       });
     },
 
@@ -258,7 +278,11 @@ export function createPropertyOps(deps: Pick<ChokePointDeps, "pool" | "computedK
     ): Promise<PropertyRow[]> {
       return withTransaction(pool, async (client) => {
         if (reader !== undefined) await assertReaderDatabaseAccess(client, reader, databaseId, "read");
-        return propertiesStore.findPropertiesByKey(client, databaseId, key, type);
+        return propertiesVisibleTo(
+          client,
+          reader,
+          await propertiesStore.findPropertiesByKey(client, databaseId, key, type),
+        );
       });
     },
 

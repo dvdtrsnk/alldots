@@ -28,6 +28,24 @@ export function appModuleClosedSql(databaseAlias: string, lock: AppModuleSwitchL
   return `(CASE ${branches.join("\n        ")} ELSE false END)`;
 }
 
+/**
+ * Locks `FOR SHARE`, in `module_key` order, every switch row of the tenant that owns `databaseId`, when an app module
+ * owns that database. `setAppModules` takes the rows it changes `FOR UPDATE` in the same order, so a transaction that
+ * checks the databases of several app modules one after the other, in whatever order the call names them, cannot wait
+ * on a `PATCH` that names several keys in a cycle. A database of no app module locks nothing. Catalog constants and
+ * one bound id only.
+ */
+export async function lockAppModuleSwitchesOfDatabase(client: PoolClient, databaseId: string): Promise<void> {
+  const ownerModuleIds = APP_MODULES.flatMap(({ databaseModuleIds }) => databaseModuleIds).map(sqlLiteral);
+  await client.query(
+    `SELECT m.module_key FROM tenant_app_modules m
+      WHERE m.tenant_id = (SELECT d.tenant_id FROM databases d
+                            WHERE d.id = $1 AND d.owner_module_id IN (${ownerModuleIds.join(", ")}))
+      ORDER BY m.module_key FOR SHARE`,
+    [databaseId],
+  );
+}
+
 interface DatabaseIdRow {
   id: string;
 }

@@ -4,10 +4,15 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import type { Pool, PoolClient } from "pg";
 import { ModuleRegistry } from "@alldots/module-registry";
 import { runInTenant } from "@alldots/shared";
-import { assertReaderDatabaseAccess, type DatabaseReader } from "../agentGrants/agentDatabaseAccess.js";
+import {
+  assertReaderDatabaseAccess,
+  listUnreadableDatabaseIds,
+  type DatabaseReader,
+} from "../agentGrants/agentDatabaseAccess.js";
 import { allowItemsForTurn, clearForRun } from "../agentGrants/agentRunReadAllowancesStore.js";
 import { createAgentRun } from "../agentRuns/agentRunsStore.js";
 import { APP_MODULES, type AppModuleKey } from "../appModules/appModuleCatalog.js";
+import { createPatchAppModulesRouteHandler } from "../appModules/appModulesRoutes.js";
 import type { AppModulesPatch } from "../appModules/appModulesStore.js";
 import { appModuleClosedSql, listClosedAppModuleDatabaseIds } from "../appModules/closedAppModuleDatabases.js";
 import { createUser } from "../auth/usersStore.js";
@@ -29,7 +34,6 @@ import {
   createTestTenant,
   getTestPool,
   resetDatabase,
-  setTestAppModules,
 } from "../testSupport/testDb.js";
 import type { DatabaseRow, ItemRow, PropertyRow } from "../types.js";
 
@@ -41,10 +45,11 @@ const FORBIDDEN = { status: 403, code: "forbidden" };
 const HIDDEN_ROLLUP = { value: null, hidden: true };
 const EXTERNAL: DatabaseReader = { externalClient: true };
 const ALL_OFF: Record<AppModuleKey, boolean> = { books: false, movies: false, recipes: false };
-/** How long a change that must wait for a lock is watched before the lock counts as held. */
-const WAIT_MS = 300;
+/** How long a change that must wait for a lock is given to show up as blocked in Postgres. */
+const LOCK_PATIENCE_MS = 10_000;
 /** How long a change that must not wait is given; a lock that is not meant to exist would block it for good. */
 const OPEN_WAIT_MS = 5_000;
+const POLL_MS = 20;
 
 const metadataResolver: CollectionMetadataResolver = {
   resolve: () => ({
@@ -92,7 +97,10 @@ function inTransaction<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
 }
 
 /** The production write of the switches: `PATCH /api/app-modules`. */
-const setModules = (modules: AppModulesPatch): Promise<void> => inTenant(() => setTestAppModules(dataPool, modules));
+async function setModules(modules: AppModulesPatch): Promise<void> {
+  const answer = await inTenant(() => createPatchAppModulesRouteHandler(dataPool)({ body: { modules } }));
+  expect(answer.status).toBe(200);
+}
 
 async function systemDatabase(moduleId: string): Promise<DatabaseRow> {
   const database = await inTransaction((client) => getDatabaseByModuleId(client, moduleId));
@@ -476,6 +484,113 @@ describe.each([
     });
   });
 
+  describe("property and view reads", () => {
+    const keysOf = (properties: PropertyRow[]) => properties.map((property) => property.key);
+    const booksProperty = async (): Promise<PropertyRow> => {
+      const [first] = await inTenant(() => cp.listProperties(books.id));
+      if (!first) throw new Error("Books has no property");
+      return first;
+    };
+
+    it("omits the relation property into a closed database from property.list, property.get and property.getByKey, and returns it once the app module is on", async () => {
+      const reader = get();
+      const list = async () => keysOf(await inTenant(() => cp.listProperties(people.id, reader)));
+      const getById = () => inTenant(() => cp.getProperty(watched.id, reader));
+      const getByKey = () => inTenant(() => cp.findPropertiesByKey(people.id, "watched", undefined, reader));
+
+      const closed = await list();
+      expect(closed).not.toContain("watched");
+      expect(closed).toEqual(expect.arrayContaining(["projects", "companies", "watchedCount", "records"]));
+      expect(await getById()).toBeNull();
+      expect(await getByKey()).toEqual([]);
+      expect(JSON.stringify(await inTenant(() => cp.listProperties(people.id, reader)))).not.toContain(movies.id);
+      // A relation into a sensitive database is not a closed one: it is listed, its targets are hidden on read.
+      expect(await inTenant(() => cp.getProperty(records.id, reader))).toMatchObject({ id: records.id });
+
+      await setModules({ movies: true });
+      expect(await list()).toContain("watched");
+      expect(await getById()).toMatchObject({ id: watched.id, key: "watched" });
+      expect(await getByKey()).toEqual([expect.objectContaining({ id: watched.id })]);
+    });
+
+    it("refuses the property reads of a closed database itself, and answers them once the app module is on", async () => {
+      const reader = get();
+      const property = await booksProperty();
+      const reads = [
+        () => inTenant(() => cp.listProperties(books.id, reader)),
+        () => inTenant(() => cp.getProperty(property.id, reader)),
+        () => inTenant(() => cp.findPropertiesByKey(books.id, property.key, undefined, reader)),
+      ];
+
+      for (const read of reads) await expect(read()).rejects.toMatchObject(FORBIDDEN);
+
+      await setModules({ books: true });
+      for (const read of reads) await expect(read()).resolves.toBeDefined();
+    });
+
+    it("refuses the property reads of a sensitive database the reader may not read", async () => {
+      const reader = get();
+      const [property] = await inTenant(() => cp.listProperties(health.id));
+      if (!property) throw new Error("Health records has no property");
+
+      await expect(inTenant(() => cp.listProperties(health.id, reader))).rejects.toMatchObject(FORBIDDEN);
+      await expect(inTenant(() => cp.getProperty(property.id, reader))).rejects.toMatchObject(FORBIDDEN);
+      await expect(
+        inTenant(() => cp.findPropertiesByKey(health.id, property.key, undefined, reader)),
+      ).rejects.toMatchObject(FORBIDDEN);
+    });
+
+    it("refuses view.get of a stored view whose filter reaches a closed database, names no item content, and answers it once the app module is on", async () => {
+      const reader = get();
+      const reaching = await inTenant(() =>
+        cp.createView({
+          databaseId: people.id,
+          type: "table",
+          name: "Watched Heat",
+          config: { filter: relationContains("watched", heat.id) },
+        }),
+      );
+      const sorted = await inTenant(() =>
+        cp.createView({
+          databaseId: people.id,
+          type: "table",
+          name: "By watched count",
+          config: { sort: [{ property: watchedCount.key, direction: "desc" }] },
+        }),
+      );
+
+      for (const view of [reaching, sorted]) {
+        const refusal = await refusalOf(() => inTenant(() => cp.getView(view.id, reader)));
+        expect(refusal).toMatchObject(FORBIDDEN);
+        expectNamesNoContent(refusal, ["Heat", heat.id, "Alice", alice.id]);
+      }
+
+      await setModules({ movies: true });
+      for (const view of [reaching, sorted]) {
+        await expect(inTenant(() => cp.getView(view.id, reader))).resolves.toMatchObject({ id: view.id });
+      }
+    });
+
+    it("reads a stored view that reaches nothing closed, and refuses the view of a closed database", async () => {
+      const reader = get();
+      const open = await inTenant(() =>
+        cp.createView({
+          databaseId: people.id,
+          type: "table",
+          name: "Without projects",
+          config: { filter: { type: "relation_is_empty", property: "projects" } },
+        }),
+      );
+      const ofBooks = await inTenant(() => cp.createView({ databaseId: books.id, type: "table", name: "Shelf" }));
+
+      await expect(inTenant(() => cp.getView(open.id, reader))).resolves.toMatchObject({ id: open.id });
+      await expect(inTenant(() => cp.getView(ofBooks.id, reader))).rejects.toMatchObject(FORBIDDEN);
+
+      await setModules({ books: true });
+      await expect(inTenant(() => cp.getView(ofBooks.id, reader))).resolves.toMatchObject({ id: ofBooks.id });
+    });
+  });
+
   describe("relation targets in a disabled app module", () => {
     const expansion = { relations: true as const, resolver: metadataResolver };
     const reads: { name: string; read: (reader: DatabaseReader) => Promise<Record<string, unknown>> }[] = [
@@ -672,6 +787,19 @@ describe.each([
       },
     );
 
+    it("words the refusal for any reader, naming neither an agent's project nor an external client", async () => {
+      const reader = get();
+
+      const refusal = await refusalOf(() =>
+        inTenant(() =>
+          cp.queryDatabaseItems(people.id, { filter: relationContains("watched", heat.id) }, undefined, reader),
+        ),
+      );
+
+      expect(refusal.message).toContain("watched");
+      expect(refusal.message).not.toMatch(/project|agent|external client/i);
+    });
+
     it("finds the people who watched a movie once its app module is on", async () => {
       const reader = get();
       await setModules({ movies: true });
@@ -760,42 +888,94 @@ describe("a per-turn read allowance", () => {
   });
 });
 
-describe("the switch row a guarded read holds", () => {
-  /**
-   * Runs `change` while a transaction that has done `read` is still open, and answers whether `change` finished
-   * before `patienceMs` ran out. The transaction ends afterwards either way, so a failing test cannot leave it open.
-   */
-  async function changeDuringRead(
-    read: (client: PoolClient) => Promise<unknown>,
-    change: () => Promise<void>,
-    patienceMs: number,
-  ): Promise<"finished" | "waiting"> {
-    let release: () => void = () => {};
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    let taken: () => void = () => {};
-    const held = new Promise<void>((resolve) => {
-      taken = resolve;
-    });
-    const reading = inTransaction(async (client) => {
-      await read(client);
-      taken();
-      await gate;
-    });
-    await Promise.race([held, reading]);
-    const changing = change();
-    try {
-      return await Promise.race([
-        changing.then(() => "finished" as const),
-        new Promise<"waiting">((resolve) => setTimeout(resolve, patienceMs, "waiting")),
-      ]);
-    } finally {
-      release();
-      await Promise.all([reading, changing]);
-    }
-  }
+/** Whether a backend is waiting for a lock that a transaction of the backend `blockerPid` holds. */
+async function someoneWaitsFor(blockerPid: number): Promise<boolean> {
+  const { rows } = await adminPool.query<{ waiting: boolean }>(
+    "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))) AS waiting",
+    [blockerPid],
+  );
+  return rows[0]?.waiting === true;
+}
 
+/** Polls until a backend waits for a lock of `blockerPid`; `false` once `patienceMs` ran out or `giveUp` is set. */
+async function waitUntilBlockedBy(blockerPid: number, patienceMs: number, giveUp: { set: boolean }): Promise<boolean> {
+  const deadline = Date.now() + patienceMs;
+  while (Date.now() < deadline && !giveUp.set) {
+    if (await someoneWaitsFor(blockerPid)) return true;
+    await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+  }
+  return false;
+}
+
+interface HeldRead {
+  /** The Postgres backend of the open transaction. */
+  pid: number;
+  /** Lets the transaction run `afterRelease` and commit. */
+  release: () => void;
+  /** Settles when the transaction ended. */
+  done: Promise<void>;
+}
+
+/**
+ * Opens a transaction in `tenant`, does `read` and keeps the transaction open until `release()`, then does
+ * `afterRelease` and commits.
+ */
+async function holdRead(
+  read: (client: PoolClient) => Promise<unknown>,
+  options: { afterRelease?: (client: PoolClient) => Promise<unknown>; tenant?: string } = {},
+): Promise<HeldRead> {
+  let release: () => void = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let hold: (pid: number) => void = () => {};
+  const held = new Promise<number>((resolve) => {
+    hold = resolve;
+  });
+  const done = runInTenant(options.tenant ?? tenantId, () =>
+    withTransaction(dataPool, async (client) => {
+      await read(client);
+      const { rows } = await client.query<{ pid: number }>("SELECT pg_backend_pid() AS pid");
+      hold(rows[0]?.pid ?? 0);
+      await gate;
+      await options.afterRelease?.(client);
+    }),
+  );
+  const pid = await Promise.race([held, done]);
+  if (typeof pid !== "number") throw new Error("The reading transaction ended before it could be held");
+  return { pid, release, done };
+}
+
+/**
+ * Runs `change` while a transaction that has done `read` is still open. Answers "waiting" once a backend waits for a
+ * lock that transaction holds, "finished" when `change` completed first and "neither" when `patienceMs` ran out. The
+ * transaction ends afterwards either way, so a failing test cannot leave it open. A change that is only slow is
+ * not "waiting": the wait is seen in Postgres, not inferred from a delay.
+ */
+async function changeDuringRead(
+  read: (client: PoolClient) => Promise<unknown>,
+  change: () => Promise<void>,
+  patienceMs: number,
+  tenant?: string,
+): Promise<"finished" | "waiting" | "neither"> {
+  const held = await holdRead(read, { tenant });
+  const changing = change();
+  const giveUp = { set: false };
+  try {
+    return await Promise.race([
+      changing.then(() => "finished" as const),
+      waitUntilBlockedBy(held.pid, patienceMs, giveUp).then((blocked) =>
+        blocked ? ("waiting" as const) : ("neither" as const),
+      ),
+    ]);
+  } finally {
+    giveUp.set = true;
+    held.release();
+    await Promise.all([held.done, changing]);
+  }
+}
+
+describe("the switch rows a guarded read holds", () => {
   it.each([
     {
       name: "an agent's point check",
@@ -812,7 +992,7 @@ describe("the switch row a guarded read holds", () => {
   ])("makes a PATCH disabling the app module wait for a transaction that passed $name", async ({ read }) => {
     await setModules({ books: true });
 
-    const outcome = await changeDuringRead(read, () => setModules({ books: false }), WAIT_MS);
+    const outcome = await changeDuringRead(read, () => setModules({ books: false }), LOCK_PATIENCE_MS);
 
     expect(outcome).toBe("waiting");
     await expect(inTenant(() => cp.findItem(dune.id, undefined, agentProject))).rejects.toMatchObject(FORBIDDEN);
@@ -822,16 +1002,151 @@ describe("the switch row a guarded read holds", () => {
     {
       name: "a transaction that read a database of no app module",
       read: (client: PoolClient) => assertReaderDatabaseAccess(client, agentProject, people.id, "read"),
-      change: { books: false },
     },
     {
-      name: "a transaction that read a database of another app module",
-      read: (client: PoolClient) => assertReaderDatabaseAccess(client, agentProject, books.id, "read"),
-      change: { movies: true },
+      // The listings and aggregation lists decide from the state they read; only the point check holds the switch.
+      name: "a transaction that read the list of closed databases without a lock",
+      read: (client: PoolClient) => listClosedAppModuleDatabaseIds(client, { lock: "" }),
     },
-  ])("does not make a PATCH wait for $name", async ({ read, change }) => {
+    {
+      name: "a transaction that listed the databases the project may not read",
+      read: (client: PoolClient) => listUnreadableDatabaseIds(client, agentProject),
+    },
+  ])("does not make a PATCH wait for $name", async ({ read }) => {
     await setModules({ books: true });
 
-    expect(await changeDuringRead(read, () => setModules(change), OPEN_WAIT_MS)).toBe("finished");
+    expect(await changeDuringRead(read, () => setModules({ books: false }), OPEN_WAIT_MS)).toBe("finished");
+  });
+
+  it("makes a PATCH wait for a transaction that checked a database of another app module, which holds every switch", async () => {
+    await setModules({ books: true });
+
+    const outcome = await changeDuringRead(
+      (client) => assertReaderDatabaseAccess(client, agentProject, books.id, "read"),
+      () => setModules({ movies: true }),
+      LOCK_PATIENCE_MS,
+    );
+
+    expect(outcome).toBe("waiting");
+  });
+
+  it("does not deadlock a PATCH naming two app modules with a transaction that checks their databases in the opposite order", async () => {
+    await setModules({ books: true, movies: true });
+    // The reader takes the databases in the order the PATCH takes its rows backwards: Movies/TV first, then Books.
+    const held = await holdRead((client) => assertReaderDatabaseAccess(client, agentProject, movies.id, "read"), {
+      afterRelease: (client) => assertReaderDatabaseAccess(client, agentProject, books.id, "read"),
+    });
+    const changing = setModules({ books: false, movies: false });
+    try {
+      expect(await waitUntilBlockedBy(held.pid, LOCK_PATIENCE_MS, { set: false })).toBe(true);
+    } finally {
+      held.release();
+      // A deadlock makes Postgres abort one of the two, and that one rejects here.
+      await Promise.all([held.done, changing]);
+    }
+
+    await expect(inTenant(() => cp.findItem(dune.id, undefined, agentProject))).rejects.toMatchObject(FORBIDDEN);
+    await expect(inTenant(() => cp.findItem(heat.id, undefined, agentProject))).rejects.toMatchObject(FORBIDDEN);
+  });
+});
+
+describe("the switches of two tenants", () => {
+  let tenantB: string;
+  let booksB: DatabaseRow;
+  let projectB: string;
+
+  const inTenantB = <T>(fn: () => Promise<T>): Promise<T> => runInTenant(tenantB, fn);
+  const checkIn = (tenant: string, reader: DatabaseReader, databaseId: string) =>
+    runInTenant(tenant, () =>
+      withTransaction(dataPool, (client) => assertReaderDatabaseAccess(client, reader, databaseId, "read")),
+    );
+  async function setModulesB(modules: AppModulesPatch): Promise<void> {
+    const answer = await inTenantB(() => createPatchAppModulesRouteHandler(dataPool)({ body: { modules } }));
+    expect(answer.status).toBe(200);
+  }
+
+  beforeAll(async () => {
+    tenantB = await createTestTenant(adminPool);
+    await createUser(adminPool, { tenantId: tenantB, email: `${randomUUID()}@example.test`, passwordHash: "unused" });
+    await inTenantB(() => seedSystem(dataPool, createViewTypeRegistry()));
+    const database = await inTenantB(() =>
+      withTransaction(dataPool, (client) => getDatabaseByModuleId(client, BOOKS_MODULE_ID)),
+    );
+    if (!database) throw new Error("The books database of the second tenant is missing");
+    booksB = database;
+    projectB = await inTenantB(() => createTestProjectItem(dataPool));
+  }, SEEDING_TEST_TIMEOUT_MS);
+
+  afterEach(async () => {
+    await setModulesB(ALL_OFF);
+  });
+
+  it("opens the databases of the tenant that switched an app module on, and no other tenant's", async () => {
+    await setModulesB({ books: true });
+
+    await expect(checkIn(tenantB, projectB, booksB.id)).resolves.toBeUndefined();
+    await expect(checkIn(tenantB, EXTERNAL, booksB.id)).resolves.toBeUndefined();
+    await expect(checkIn(tenantId, agentProject, books.id)).rejects.toMatchObject(FORBIDDEN);
+    await expect(checkIn(tenantId, EXTERNAL, books.id)).rejects.toMatchObject(FORBIDDEN);
+
+    await setModulesB(ALL_OFF);
+    await setModules({ books: true });
+    await expect(checkIn(tenantId, agentProject, books.id)).resolves.toBeUndefined();
+    await expect(checkIn(tenantB, projectB, booksB.id)).rejects.toMatchObject(FORBIDDEN);
+    await expect(checkIn(tenantB, EXTERNAL, booksB.id)).rejects.toMatchObject(FORBIDDEN);
+  });
+
+  it("lists the closed and the unreadable databases of each tenant by its own switches", async () => {
+    await setModulesB({ books: true });
+
+    const closed = (tenant: string) =>
+      runInTenant(tenant, () =>
+        withTransaction(dataPool, (client) => listClosedAppModuleDatabaseIds(client, { lock: "" })),
+      );
+    const unreadable = (tenant: string, reader: DatabaseReader) =>
+      runInTenant(tenant, () => withTransaction(dataPool, (client) => listUnreadableDatabaseIds(client, reader)));
+
+    const [closedA, closedB] = [await closed(tenantId), await closed(tenantB)];
+    expect(closedA.has(books.id)).toBe(true);
+    expect(closedB.has(booksB.id)).toBe(false);
+    expect(closedB.size).toBe(closedA.size - 1);
+    for (const database of [books, movies, recipes]) expect(closedB.has(database.id), database.key ?? "").toBe(false);
+
+    expect((await unreadable(tenantId, agentProject)).has(books.id)).toBe(true);
+    expect((await unreadable(tenantId, EXTERNAL)).has(books.id)).toBe(true);
+    expect((await unreadable(tenantB, projectB)).has(booksB.id)).toBe(false);
+    expect((await unreadable(tenantB, EXTERNAL)).has(booksB.id)).toBe(false);
+  });
+
+  it("reads each tenant's own switch for a pool that sees every tenant", async () => {
+    await setModulesB({ books: true });
+
+    // The superuser pool bypasses row-level security, so only the tenant correlation of the expression separates the
+    // two rows of `books`.
+    const { rows } = await adminPool.query<{ id: string; closed: boolean }>(
+      `SELECT d.id, ${appModuleClosedSql("d", "")} AS closed FROM databases d WHERE d.id = ANY($1::uuid[])`,
+      [[books.id, booksB.id]],
+    );
+
+    expect(Object.fromEntries(rows.map((row) => [row.id, row.closed]))).toEqual({
+      [books.id]: true,
+      [booksB.id]: false,
+    });
+  });
+
+  it("makes a PATCH of one tenant neither wait for a transaction of the other nor change the other's switch", async () => {
+    await setModulesB({ books: true });
+    await setModules({ books: true });
+
+    const outcome = await changeDuringRead(
+      (client) => assertReaderDatabaseAccess(client, projectB, booksB.id, "read"),
+      () => setModules({ books: false }),
+      OPEN_WAIT_MS,
+      tenantB,
+    );
+
+    expect(outcome).toBe("finished");
+    await expect(checkIn(tenantB, projectB, booksB.id)).resolves.toBeUndefined();
+    await expect(checkIn(tenantId, agentProject, books.id)).rejects.toMatchObject(FORBIDDEN);
   });
 });

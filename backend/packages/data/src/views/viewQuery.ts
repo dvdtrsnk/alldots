@@ -86,6 +86,26 @@ function buildSortSpecs(config: ViewConfig): SortSpec[] {
 }
 
 /**
+ * Refuses a stored view of a database whose filter reaches a database in `closedDatabaseIds` or whose sort (or
+ * grouping) is by a rollup over one, with the refusal `queryViewItems` would give, so reading the definition says no
+ * more than running it. A curated view has no filter.
+ */
+export async function assertStoredViewReachesNoClosedDatabase(
+  client: PoolClient,
+  view: ViewRow,
+  closedDatabaseIds: ReadonlySet<string>,
+): Promise<void> {
+  if (view.databaseId === null || closedDatabaseIds.size === 0) return;
+  const config = parseViewConfig(view.config);
+  await assertNoSortOverClosedRollup(client, view.databaseId, buildSortSpecs(config), closedDatabaseIds);
+  if (config.filter === undefined) return;
+  const properties = await buildFilterProperties(client, await listPropertiesByDatabase(client, view.databaseId));
+  const context = await resolveFilterCompileContext(client, config.filter);
+  // The statement is compiled only to meet the refusal; nothing runs it.
+  compileFilterNode(config.filter, properties, [], context, closedDatabaseIds);
+}
+
+/**
  * `base64url(JSON.stringify({ v, id }))`: `v` is the last row's value per sort key and `id` its item id, the full
  * tuple `compileSortKeyset` resumes after. A rollup value is read from `computed`.
  */

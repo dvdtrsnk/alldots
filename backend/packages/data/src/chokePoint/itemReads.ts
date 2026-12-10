@@ -67,9 +67,9 @@ export interface ListItemsInput extends itemsStore.ListItemsOptions {
   now?: Date;
   /**
    * Needs `read` on the database. For an agent's project the list also leaves out sensitivity-inheriting
-   * items (Files, Transcripts, Inbox) linked to a sensitive record it may not read, refuses a `filter`
-   * on a relation into, or a rollup over, a sensitive database it may not read, and reads such rollups
-   * as `{ value: null, hidden: true }`.
+   * items (Files, Transcripts, Inbox) linked to a sensitive record it may not read. For a reader it refuses a
+   * `filter` on a relation into, or a rollup over, a sensitive database it may not read (an agent's project)
+   * or a closed app-module database, and reads such rollups as `{ value: null, hidden: true }`.
    */
   reader?: DatabaseReader;
 }
@@ -227,7 +227,10 @@ export async function countItemsBatchWithClient(
 export function createItemReadOps(deps: Pick<ChokePointDeps, "pool">) {
   const { pool } = deps;
   return {
-    /** An agent reads a rollup over a sensitive database its project may not read as `{ value: null, hidden: true }`. */
+    /**
+     * A reader reads a rollup over a database it may not read (a sensitive one for an agent's project, a closed
+     * app-module database for an agent or an external client) as `{ value: null, hidden: true }`.
+     */
     async getItem(databaseId: string, itemId: string, expansion?: RelationExpansionOptions, reader?: DatabaseReader) {
       return withTransaction(pool, async (client) => {
         if (reader !== undefined) {
@@ -250,8 +253,9 @@ export function createItemReadOps(deps: Pick<ChokePointDeps, "pool">) {
      * Lookup by id alone, for URLs that carry no `databaseId`; a single-row point lookup.
      *
      * An agent needs `read` on the item's database or, with `agentRunId`, a per-turn read allowance for
-     * this item. An external client needs a non-sensitive database; no allowance applies to it. An
-     * agent's rollups over sensitive databases it may not read are `{ value: null, hidden: true }`.
+     * this item; the allowance never opens an item of a closed app-module database. An external client needs a
+     * database that is neither sensitive nor closed; no allowance applies to it. Rollups over databases the
+     * reader may not read are `{ value: null, hidden: true }`, as in `getItem`.
      */
     async findItem(itemId: string, expansion?: RelationExpansionOptions, reader?: DatabaseReader, agentRunId?: string) {
       return withTransaction(pool, async (client) => {

@@ -427,9 +427,12 @@ and its gates are in
   seed (`seedAppModules`, called by `seedSystem`) inserts every catalog key with `enabled = false`, so a new account
   starts with every app module off. A catalog key without a row counts as off.
 - **Store** (`data/appModules/appModulesStore.ts`) owns the table: other code calls its functions and writes no SQL
-  against it. `getAppModules` answers every catalog key in catalog order. `setAppModules` works in the caller's
-  transaction: it first inserts a named key that has no row (off), because `FOR UPDATE` locks only rows that exist and
-  the insert waits for a concurrent insert of the same key; it then locks the named rows `FOR UPDATE`, writes them
+  against it. The one exception is read-only: `appModules/closedAppModuleDatabases.ts` reads the switch rows
+  (`appModuleClosedSql` is spliced into the access expressions of `agentGrants/agentDatabaseAccess.ts` so one statement
+  decides and locks, `listClosedAppModuleDatabaseIds` and `lockAppModuleSwitchesOfDatabase`), and nothing there writes.
+  `getAppModules` answers every catalog key in catalog order. `setAppModules` works in the caller's transaction: it
+  first inserts a named key that has no row (off), because `FOR UPDATE` locks only rows that exist and the insert waits
+  for a concurrent insert of the same key; it then locks the named rows `FOR UPDATE` in `module_key` order, writes them
   and returns the state after the write. A value counts as changed when it differs from the locked row.
 - **API** (`data/appModules/appModulesRoutes.ts`). `GET /api/app-modules` answers `{ modules: [{ key, enabled }] }`.
   `PATCH /api/app-modules` takes `{ modules: { <key>: boolean, … } }`, refuses an unknown key, a non-boolean value, an

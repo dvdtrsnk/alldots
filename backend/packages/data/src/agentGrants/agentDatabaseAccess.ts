@@ -5,7 +5,11 @@ import { parseAgentDatabaseAccess, type AgentDatabaseAccess } from "./agentDatab
 import { isItemAllowed } from "./agentRunReadAllowancesStore.js";
 import { sensitiveSourceDatabaseIds } from "./inheritedSensitivity.js";
 import { SENSITIVITY_INHERITING_MODULE_IDS } from "../seed/sensitiveDatabaseKeys.js";
-import { appModuleClosedSql, type AppModuleSwitchLock } from "../appModules/closedAppModuleDatabases.js";
+import {
+  appModuleClosedSql,
+  lockAppModuleSwitchesOfDatabase,
+  type AppModuleSwitchLock,
+} from "../appModules/closedAppModuleDatabases.js";
 
 // Per-database access check for an agent (docs/architecture/agents-approvals-and-ai.md#per-database-grants).
 // It runs in the transaction of the read or write it guards; a gateway pre-check followed by a separate write
@@ -112,9 +116,10 @@ export interface AssertAgentDatabaseAccessInput {
 
 /**
  * Throws `ForbiddenError` when the project lacks `access`, `NotFoundError` when the database does not exist. The
- * stored decision row and the switch row of the database's app module are locked `FOR SHARE`, so a revoke or a
- * `PATCH` disabling the app module waits for the transaction that passed the check (a not-yet-existing decision
- * cannot be locked). Messages name no item content.
+ * stored decision row and the switch rows of the tenant's app modules (all of them when an app module owns the
+ * database, in `module_key` order) are locked `FOR SHARE`, so a revoke or a `PATCH` disabling the app module waits
+ * for the transaction that passed the check (a not-yet-existing decision cannot be locked). Messages name no item
+ * content.
  *
  * A `readAllowance` is looked up (and locked) only after the project's access refused, and opens one item for
  * reading only; it never opens an item of a closed app-module database. With an `itemId`, inherited sensitivity is
@@ -162,6 +167,8 @@ export async function assertReaderDatabaseAccess(
   readAllowance?: AssertAgentDatabaseAccessInput["readAllowance"],
   itemId?: string,
 ): Promise<void> {
+  // First, in one fixed order, so checks of the databases of several app modules cannot deadlock with a PATCH.
+  await lockAppModuleSwitchesOfDatabase(client, databaseId);
   const closed = appModuleClosedSql("d", " FOR SHARE");
   const { rows } =
     typeof reader === "string"

@@ -12,7 +12,7 @@ run. See also [data-model-and-writes.md](data-model-and-writes.md), [transaction
 | REST user session | `userId`, `restSession` | never | not checked |
 | Agent run (AgentTool) | `userId`, `runId`, `agentProjectItemId` | yes | yes, on the run's project |
 | `/mcp` restricted run credential | same as a run | yes | yes, on the run's project |
-| `/mcp` human token ("external client") | `userId`, `externalClient: true` | no | sensitive databases always refused |
+| `/mcp` human token ("external client") | `userId`, `externalClient: true` | no | sensitive databases and databases of disabled app modules always refused |
 | System | `SYSTEM_WRITER` | never | not checked |
 
 - The writer of a choke-point write is a `WriterIdentity` (`backend/packages/data/src/chokePoint/writerKind.ts`).
@@ -194,24 +194,33 @@ The project set on a mail thread never takes part in a send decision.
 - A closed database, one owned by a disabled app module (data-model-and-writes.md, *App modules*), is `none` for an
   agent project and for an external `/mcp` client, ahead of grants, defaults and the per-turn allowance:
   `appModuleClosedSql` is the first branch of the access expression of both readers. For these readers it is omitted
-  rather than hidden: no `{ id, hidden: true }` stands in for it, and nothing says it exists. The refusal of a point
-  check is the one an ungranted sensitive database gets, so it does not tell the two apart.
+  rather than hidden: on the guarded paths below no `{ id, hidden: true }` stands in for it and nothing says it exists.
+  The refusal of a point check is the one an ungranted sensitive database gets, so it does not tell the two apart.
 - `assertAgentDatabaseAccess` runs in the transaction of the guarded read or write, locking the decision row
   `FOR SHARE`, so a revoke of an existing row waits for passed checks. Never pre-check in the gateway. The same point
-  check reads the app-module switch row `FOR SHARE`, so a `PATCH /api/app-modules` that disables the module waits for
-  the transactions that passed it. Listings and aggregation lists (`listUnreadableDatabaseIds`,
-  `listClosedAppModuleDatabaseIds`) read without a lock.
+  check reads the app-module switch rows `FOR SHARE`, so a `PATCH /api/app-modules` that disables the module waits for
+  the transactions that passed it. When an app module owns the checked database, the check first locks every switch row
+  of the tenant in `module_key` order (`lockAppModuleSwitchesOfDatabase`), the order `setAppModules` locks the rows it
+  changes in, so a transaction that checks the databases of several app modules one after the other cannot deadlock
+  with a `PATCH` that names several keys. Only the point check holds a switch: the listings and aggregation lists
+  (`listUnreadableDatabaseIds`, `listClosedAppModuleDatabaseIds`) read without a lock, so a `PATCH` does not wait for a
+  transaction that has only read them, and such a transaction still answers from the state it read.
 - Guarded paths: item get/list/query/view query, `item.count` and `database.facets` (a call naming a database the
   project may not read is refused as a whole), relation list, item create/patch/delete/restore (cascade databases
   too), relation writes (both endpoint databases and, for an item of a sensitivity-inheriting database, the item
   itself), link unlink/relink, `database.get` (refused `forbidden`), `database.list` and the schema projection (omit),
-  curated views and global search (omit from page, cursor and count), page operations
-  (`assertAgentPageAccess`, owner resolved by `resolvePageOwnerDatabase`: an item's own database, or a subpage's root
-  host), transcript module tools. Relation targets and breadcrumb ancestors in unreadable databases come back as
-  `{ id, hidden: true }`, except those in a closed database, which are left out. The schema projection (the Semp
-  prompt's data schema) omits a closed database and every relation property of an open database that points into
-  one; so does relation expansion, where such a property has no key in `relations` and naming it is
-  `validation_failed` like an unknown key.
+  `property.list`, `property.get`, `property.getByKey` (refused `forbidden` for a database the reader may not read; a
+  relation property into a closed database is omitted, and a single get answers not found) and `view.get` (refused
+  `forbidden` for a view of a database the reader may not read, and for a stored view whose filter or sort reaches a
+  closed database, as `view.query` refuses it), curated views and global search (omit from page, cursor and count),
+  page operations (`assertAgentPageAccess`, owner resolved by `resolvePageOwnerDatabase`: an item's own database, or a
+  subpage's root host), transcript module tools. Relation targets and breadcrumb ancestors in unreadable databases come
+  back as `{ id, hidden: true }`, except those in a closed database, which are left out. The schema projection (the Semp
+  prompt's data schema) omits a closed database and every relation property of an open database that points into one;
+  so does relation expansion, where such a property has no key in `relations` and naming it is `validation_failed` like
+  an unknown key. A live Semp conversation keeps the prompt it was woken with, so the Semp message task adds the sorted
+  ids of the closed databases to the token `SempConversation.ensureFresh` compares: a switch pauses the idle
+  conversation and the next turn wakes it with a rebuilt schema.
 - A new path that exposes database content to an agent must call the check or the list of unreadable databases, or it
   is a leak.
 

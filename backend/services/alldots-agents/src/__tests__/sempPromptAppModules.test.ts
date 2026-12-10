@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import type { Pool } from "pg";
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai";
 import { closeIdleThreadSessions } from "@alldots/agent-runtime";
 import { runInTenant } from "@alldots/shared";
 import {
   createChokePoint,
+  createPatchAppModulesRouteHandler,
   createUser,
   getDatabaseByModuleId,
   loadFullModuleRegistry,
@@ -14,13 +15,7 @@ import {
   withTransaction,
   type DatabaseRow,
 } from "@alldots/data";
-import {
-  createRuntimeRolePool,
-  createTestTenant,
-  getTestPool,
-  resetDatabase,
-  setTestAppModules,
-} from "@alldots/data/testSupport";
+import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "@alldots/data/testSupport";
 import type { GatewayModel } from "../modelComposition.js";
 import { createSempMessageTask } from "../sempMessageTask.js";
 import { createInFlightAgentRuns } from "../inFlightAgentRuns.js";
@@ -44,6 +39,12 @@ let movies: DatabaseRow;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** The production write of the switches: `PATCH /api/app-modules`. */
+async function setModules(modules: Record<string, boolean>): Promise<void> {
+  const answer = await runInTenant(tenant, () => createPatchAppModulesRouteHandler(runtime)({ body: { modules } }));
+  expect(answer.status).toBe(200);
+}
 
 function dataSchemaOf(prompt: string): PromptDatabase[] {
   const line = prompt.split("\n").find((candidate) => candidate.startsWith("Data schema: "));
@@ -105,17 +106,25 @@ describe("the Data schema of a Semp prompt and the app modules", () => {
     );
   }, SEEDING_TEST_TIMEOUT_MS);
 
+  afterEach(async () => {
+    await setModules({ books: false, movies: false, recipes: false });
+  });
+
   afterAll(async () => {
     await closeIdleThreadSessions(runtime);
     await runtime?.end();
   });
 
-  it("leaves out the closed databases and the relation into them, and lists them once their app modules are on", async () => {
+  /**
+   * A Semp conversation on a faux model: `chat` sends one message (into `threadId`, or a new thread) and runs the task,
+   * and `prompts` collects the system prompt of every model call.
+   */
+  async function startConversation(turns: number) {
     const registry = await loadFullModuleRegistry();
     const faux = fauxProvider();
     const prompts: string[] = [];
     faux.setResponses(
-      Array.from({ length: 2 }, () => (context) => {
+      Array.from({ length: turns }, () => (context) => {
         prompts.push(systemPromptOf(context) ?? "");
         return fauxAssistantMessage("answer");
       }),
@@ -126,20 +135,29 @@ describe("the Data schema of a Semp prompt and the app modules", () => {
       isBudgetRefusal: () => false,
     };
     const task = createSempMessageTask(runtime, registry, gateway, createInFlightAgentRuns());
-    const chat = async (text: string) => {
+    const chat = async (text: string, threadId?: string): Promise<string> => {
       const sent = await runInTenant(tenant, () =>
-        withTransaction(runtime, (client) => sendSempMessage(client, { text, context: [], hasContext: false })),
+        withTransaction(runtime, (client) =>
+          sendSempMessage(client, { text, context: [], hasContext: false, ...(threadId ? { threadId } : {}) }),
+        ),
       );
       await runInTenant(tenant, () =>
         task({ threadId: sent.threadId, assistantMessageId: sent.assistantMessageId }, { job: { id: text } }),
       );
+      return sent.threadId;
     };
-    const keys = (schema: PromptDatabase[]) => schema.map((database) => database.key);
-    const peopleProperties = (schema: PromptDatabase[]) =>
-      schema.find((database) => database.key === "people")?.properties.map((property) => property.key);
+    return { prompts, chat };
+  }
+
+  const keys = (schema: PromptDatabase[]) => schema.map((database) => database.key);
+  const peopleProperties = (schema: PromptDatabase[]) =>
+    schema.find((database) => database.key === "people")?.properties.map((property) => property.key);
+
+  it("leaves out the closed databases and the relation into them, and lists them once their app modules are on", async () => {
+    const { prompts, chat } = await startConversation(2);
 
     await chat("with every app module off");
-    await runInTenant(tenant, () => setTestAppModules(runtime, { books: true, movies: true }));
+    await setModules({ books: true, movies: true });
     await chat("with books and movies on");
 
     expect(prompts).toHaveLength(2);
@@ -153,5 +171,23 @@ describe("the Data schema of a Semp prompt and the app modules", () => {
     expect(keys(open)).toEqual(expect.arrayContaining(["people", "books", "movies"]));
     expect(keys(open)).not.toContain("recipes");
     expect(peopleProperties(open)).toContain("watched");
+  });
+
+  it("rebuilds the prompt of a conversation that is still live when an app module is switched, and only then", async () => {
+    const { prompts, chat } = await startConversation(4);
+
+    const threadId = await chat("every app module is off");
+    await chat("nothing changed", threadId);
+    await setModules({ books: true, movies: true });
+    await chat("books and movies were switched on", threadId);
+    await setModules({ books: false });
+    await chat("books were switched off again", threadId);
+
+    // Every model call carries the prompt of the session it runs in: the second turn is the same session as the first.
+    expect(prompts).toHaveLength(4);
+    const schemas = prompts.map((prompt) => dataSchemaOf(prompt));
+    expect(schemas.map((schema) => keys(schema).includes("books"))).toEqual([false, false, true, false]);
+    expect(schemas.map((schema) => keys(schema).includes("movies"))).toEqual([false, false, true, true]);
+    expect(schemas.map((schema) => peopleProperties(schema)?.includes("watched"))).toEqual([false, false, true, true]);
   });
 });
