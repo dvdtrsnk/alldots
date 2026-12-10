@@ -58,10 +58,11 @@ export function parseInboundFrame(raw: string): InboundFrame | null {
  *   `relation` a link to refetch (a null property key means all incoming and outgoing links of the item).
  * - `sempThread`, `approvalRequest`, `mailThread`, `projectAgent` name only what changed; `agentRuns` names a run and
  *   its project (null when none); `inboxCards` names one card and the op (`created`, `updated`, `closed`).
- * - `sempStatus`, `overview`, `mcpServers`, `notificationPreferences`, `badgeCounts` and `account` carry nothing but
- * the scope. `notification` deliberately carries the complete row: its pre-rendered `title` has no second enforcement
- * layer. `agent:event` carries the durable row; `agent:delta` is an ephemeral typing update (`MailDraftBodyDelta` while
- * a run writes a mail draft). `doc:ack` goes only to the sender of a doc update with a client update id, once durable.
+ * - `sempStatus`, `overview`, `mcpServers`, `appModules`, `notificationPreferences`, `badgeCounts` and `account` carry
+ * nothing but the scope. `notification` deliberately carries the complete row: its pre-rendered `title` has no second
+ * enforcement layer. `agent:event` carries the durable row; `agent:delta` is an ephemeral typing update
+ * (`MailDraftBodyDelta` while a run writes a mail draft). `doc:ack` goes only to the sender of a doc update with a
+ * client update id, once durable.
  */
 export type OutboundFrame =
   | {
@@ -93,6 +94,7 @@ export type OutboundFrame =
   | { type: "invalidate"; scope: "account" }
   | { type: "invalidate"; scope: "overview" }
   | { type: "invalidate"; scope: "mcpServers" }
+  | { type: "invalidate"; scope: "appModules" }
   | { type: "invalidate"; scope: "inboxCards"; op: "created" | "updated" | "closed"; cardId: string }
   | { type: "notification"; notification: NotificationRow }
   | { type: "agent:event"; agentRunId: string; event: AgentRunEventRow }

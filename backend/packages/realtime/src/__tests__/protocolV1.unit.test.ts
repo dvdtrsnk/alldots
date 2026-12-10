@@ -307,6 +307,23 @@ describe("parseRealtimeMessage (issue #163)", () => {
     ])
       expect(parseRealtimeMessage({ type: "invalidation", ...malformed })).toBeNull();
   });
+  it("validates an appModules invalidation and keeps nothing but its scope", () => {
+    const valid = { type: "invalidation", scope: "appModules" };
+    expect(parseRealtimeMessage(valid)).toEqual(valid);
+    // The scope is tenant-wide and names no user or app module: what the message carries beyond it is not kept.
+    expect(parseRealtimeMessage({ ...valid, userId: RUN_ID, key: "books" })).toEqual(valid);
+  });
+  it("drops a message whose scope is not exactly appModules", () => {
+    for (const malformed of [
+      { scope: "AppModules" },
+      { scope: "appModule" },
+      { scope: "appModules " },
+      { scope: "" },
+      { scope: null },
+      { scope: undefined },
+    ])
+      expect(parseRealtimeMessage({ type: "invalidation", ...malformed })).toBeNull();
+  });
   it("validates a mailThread invalidation (issue #1816)", () => {
     const valid = { type: "invalidation", scope: "mailThread", threadId: DOC_ID, userId: RUN_ID };
     expect(parseRealtimeMessage(valid)).toEqual(valid);

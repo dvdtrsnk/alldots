@@ -51,6 +51,7 @@ export type RealtimeMessage =
   | { type: "invalidation"; scope: "account"; userId: string }
   | { type: "invalidation"; scope: "overview" }
   | { type: "invalidation"; scope: "mcpServers" }
+  | { type: "invalidation"; scope: "appModules" }
   | {
       type: "invalidation";
       scope: "inboxCards";
@@ -274,6 +275,9 @@ export function parseRealtimeMessage(raw: unknown): RealtimeMessage | null {
       }
       if (value.scope === "mcpServers") {
         return { type: "invalidation", scope: "mcpServers" };
+      }
+      if (value.scope === "appModules") {
+        return { type: "invalidation", scope: "appModules" };
       }
       if (value.scope === "notificationPreferences" || value.scope === "badgeCounts" || value.scope === "account") {
         // Per-user: no valid user means no socket it may go to, so it is malformed.
