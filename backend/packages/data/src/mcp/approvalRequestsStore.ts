@@ -7,6 +7,7 @@ import { assertKnownValue, assertShape } from "../dbRowValidation.js";
 import { ValidationError } from "../errors.js";
 import { enqueueBadgeRefresh } from "../push/badgeRefreshEnqueue.js";
 import { INBOX_MODULE_ID } from "../seed/inboxPipelineKeys.js";
+import { touchSempThreadActivityOfRun } from "../semp/sempThreadActivity.js";
 import type { ApprovalOutcomeKind } from "./approvalConflictReason.js";
 import { isMcpItemId, parseMcpInvokeFailure, type McpInvokeFailure } from "./mcpFailure.js";
 
@@ -401,13 +402,8 @@ export async function insertPendingApprovalRequest(
     };
   }
   const created = rowToApprovalRequest(requireSingleRow(rows, "approval_requests insert RETURNING"));
-  // Bumps the run's thread in the activity ordering inside the caller's transaction. GREATEST never lowers newer
-  // activity (`now()` is the transaction start). A replayed tool call is not new activity.
-  await client.query(
-    `UPDATE semp_threads SET last_activity_at = GREATEST(last_activity_at, now())
-      WHERE id = (SELECT thread_id FROM agent_runs WHERE id = $1)`,
-    [input.agentRunId],
-  );
+  // A replayed tool call is not new activity.
+  await touchSempThreadActivityOfRun(client, input.agentRunId);
   // The actor's pending badge changes.
   const actor = await client.query<{ actor_user_id: string }>("SELECT actor_user_id FROM agent_runs WHERE id = $1", [
     input.agentRunId,
