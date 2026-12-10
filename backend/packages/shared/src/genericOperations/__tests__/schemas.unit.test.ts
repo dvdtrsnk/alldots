@@ -84,6 +84,8 @@ const ALL_SCHEMAS = [
   SearchInputSchema,
 ];
 
+const VALID_ID = "11111111-1111-4111-8111-111111111111";
+
 describe("every generic-operation input schema", () => {
   it.each(["actor", "userId", "agentProjectItemId", "runId"])(
     "is a strict object that rejects a spoofed top-level '%s' field",
@@ -93,6 +95,83 @@ describe("every generic-operation input schema", () => {
       }
     },
   );
+});
+
+describe("ids stored in uuid columns", () => {
+  const cases = [
+    ["database.get", DatabaseGetInputSchema, { databaseId: VALID_ID }, "databaseId"],
+    ["database.patch", DatabasePatchInputSchema, { databaseId: VALID_ID, patch: { name: "x" } }, "databaseId"],
+    ["database.archive", DatabaseArchiveInputSchema, { databaseId: VALID_ID }, "databaseId"],
+    ["database.restore", DatabaseRestoreInputSchema, { databaseId: VALID_ID }, "databaseId"],
+    ["database.query", DatabaseQueryInputSchema, { databaseId: VALID_ID }, "databaseId"],
+    ["database.create", DatabaseCreateInputSchema, { name: "x", parentItemId: VALID_ID }, "parentItemId"],
+    ["property.list", PropertyListInputSchema, { databaseId: VALID_ID }, "databaseId"],
+    ["property.get", PropertyGetInputSchema, { propertyId: VALID_ID }, "propertyId"],
+    ["property.getByKey", PropertyGetByKeyInputSchema, { databaseId: VALID_ID, key: "k" }, "databaseId"],
+    [
+      "property.create",
+      PropertyCreateInputSchema,
+      { databaseId: VALID_ID, key: "k", name: "K", type: "text" },
+      "databaseId",
+    ],
+    [
+      "property.create relation",
+      PropertyCreateInputSchema,
+      {
+        databaseId: VALID_ID,
+        key: "k",
+        name: "K",
+        type: "relation",
+        targetDatabaseId: VALID_ID,
+        cardinality: "one_to_one",
+        locked: false,
+      },
+      "targetDatabaseId",
+    ],
+    ["property.patch", PropertyPatchInputSchema, { propertyId: VALID_ID, patch: { name: "x" } }, "propertyId"],
+    ["property.delete", PropertyDeleteInputSchema, { propertyId: VALID_ID }, "propertyId"],
+    ["view.get", ViewGetInputSchema, { viewId: VALID_ID }, "viewId"],
+    ["view.create", ViewCreateInputSchema, { databaseId: VALID_ID, type: "table", name: "x" }, "databaseId"],
+    ["view.patch", ViewPatchInputSchema, { viewId: VALID_ID, patch: { name: "x" } }, "viewId"],
+    ["view.delete", ViewDeleteInputSchema, { viewId: VALID_ID }, "viewId"],
+    ["view.query", ViewQueryInputSchema, { viewId: VALID_ID }, "viewId"],
+    ["viewItem.add", ViewItemAddInputSchema, { viewId: VALID_ID, itemId: VALID_ID }, "viewId"],
+    ["viewItem.add", ViewItemAddInputSchema, { viewId: VALID_ID, itemId: VALID_ID }, "itemId"],
+    ["viewItem.remove", ViewItemRemoveInputSchema, { viewId: VALID_ID, itemId: VALID_ID }, "itemId"],
+    ["viewItem.reorder", ViewItemReorderInputSchema, { viewId: VALID_ID, itemId: VALID_ID, position: 1 }, "itemId"],
+    ["item.get", ItemGetInputSchema, { itemId: VALID_ID }, "itemId"],
+    ["item.create", ItemCreateInputSchema, { databaseId: VALID_ID, properties: {} }, "databaseId"],
+    ["item.patch", ItemPatchInputSchema, { itemId: VALID_ID, properties: {}, ifVersion: "v" }, "itemId"],
+    ["item.delete", ItemDeleteInputSchema, { itemId: VALID_ID }, "itemId"],
+    ["item.restore", ItemRestoreInputSchema, { itemId: VALID_ID }, "itemId"],
+    [
+      "relation.put",
+      RelationPutInputSchema,
+      { relationPropertyId: VALID_ID, callerItemId: VALID_ID, targetItemId: VALID_ID },
+      "relationPropertyId",
+    ],
+    [
+      "relation.put",
+      RelationPutInputSchema,
+      { relationPropertyId: VALID_ID, callerItemId: VALID_ID, targetItemId: VALID_ID },
+      "callerItemId",
+    ],
+    [
+      "relation.delete",
+      RelationDeleteInputSchema,
+      { relationPropertyId: VALID_ID, callerItemId: VALID_ID, targetItemId: VALID_ID },
+      "targetItemId",
+    ],
+  ] as const;
+
+  for (const [operation, schema, valid, field] of cases) {
+    it(`${operation} refuses a malformed ${field} and names it`, () => {
+      expect(schema.safeParse(valid).success).toBe(true);
+      const parsed = schema.safeParse({ ...valid, [field]: "not-a-uuid" });
+      if (parsed.success) throw new Error("Expected a malformed id to be refused");
+      expect(validationIssueField(parsed.error.issues)).toBe(field);
+    });
+  }
 });
 
 describe("DatabaseCreateInputSchema", () => {
@@ -155,7 +234,7 @@ describe("DatabaseCreateInputSchema", () => {
 
 describe("database icon and color inputs", () => {
   it("rejects an empty database patch", () => {
-    const result = DatabasePatchInputSchema.safeParse({ databaseId: "d", patch: {} });
+    const result = DatabasePatchInputSchema.safeParse({ databaseId: VALID_ID, patch: {} });
     expect(result.success).toBe(false);
     if (!result.success) expect(result.error.issues[0]?.path).toEqual(["patch"]);
   });
@@ -172,11 +251,11 @@ describe("database icon and color inputs", () => {
   );
 
   it("accepts null to reset icon and color in a patch, and normalizes the color", () => {
-    expect(DatabasePatchInputSchema.parse({ databaseId: "d", patch: { icon: null, color: null } }).patch).toEqual({
+    expect(DatabasePatchInputSchema.parse({ databaseId: VALID_ID, patch: { icon: null, color: null } }).patch).toEqual({
       icon: null,
       color: null,
     });
-    expect(DatabasePatchInputSchema.parse({ databaseId: "d", patch: { color: "#007aff" } }).patch).toEqual({
+    expect(DatabasePatchInputSchema.parse({ databaseId: VALID_ID, patch: { color: "#007aff" } }).patch).toEqual({
       color: "#007AFF",
     });
   });
@@ -184,28 +263,28 @@ describe("database icon and color inputs", () => {
   it.each([{ color: "red" }, { color: "#12345" }, { icon: "my icon" }, { icon: "" }, { unknown: 1 }])(
     "rejects the patch %j",
     (patch) => {
-      expect(DatabasePatchInputSchema.safeParse({ databaseId: "d", patch }).success).toBe(false);
+      expect(DatabasePatchInputSchema.safeParse({ databaseId: VALID_ID, patch }).success).toBe(false);
     },
   );
 });
 
 describe("database overviewHidden patch input (issue #2002)", () => {
   it.each([true, false])("accepts overviewHidden %s as a patch of its own", (overviewHidden) => {
-    expect(DatabasePatchInputSchema.parse({ databaseId: "d", patch: { overviewHidden } }).patch).toEqual({
+    expect(DatabasePatchInputSchema.parse({ databaseId: VALID_ID, patch: { overviewHidden } }).patch).toEqual({
       overviewHidden,
     });
   });
 
   it("accepts overviewHidden beside the other patch fields", () => {
     expect(
-      DatabasePatchInputSchema.parse({ databaseId: "d", patch: { name: "Cookbook", overviewHidden: true } }).patch,
+      DatabasePatchInputSchema.parse({ databaseId: VALID_ID, patch: { name: "Cookbook", overviewHidden: true } }).patch,
     ).toEqual({ name: "Cookbook", overviewHidden: true });
   });
 
   it.each([["true"], ["false"], [1], [0], [null], [[]], [{}]])(
     "rejects the non-boolean overviewHidden %j and names the field",
     (overviewHidden) => {
-      const result = DatabasePatchInputSchema.safeParse({ databaseId: "d", patch: { overviewHidden } });
+      const result = DatabasePatchInputSchema.safeParse({ databaseId: VALID_ID, patch: { overviewHidden } });
       expect(result.success).toBe(false);
       if (!result.success) expect(validationIssueField(result.error.issues)).toBe("patch.overviewHidden");
     },
@@ -218,20 +297,20 @@ describe("database overviewHidden patch input (issue #2002)", () => {
 
 describe("PropertyGetByKeyInputSchema", () => {
   it("accepts a database id and key, with or without a type filter", () => {
-    expect(PropertyGetByKeyInputSchema.safeParse({ databaseId: "db1", key: "assignedTo" }).success).toBe(true);
+    expect(PropertyGetByKeyInputSchema.safeParse({ databaseId: VALID_ID, key: "assignedTo" }).success).toBe(true);
     expect(
-      PropertyGetByKeyInputSchema.safeParse({ databaseId: "db1", key: "assignedTo", type: "relation" }).success,
+      PropertyGetByKeyInputSchema.safeParse({ databaseId: VALID_ID, key: "assignedTo", type: "relation" }).success,
     ).toBe(true);
   });
 
   it("rejects a type outside the property-type enum", () => {
-    expect(PropertyGetByKeyInputSchema.safeParse({ databaseId: "db1", key: "k", type: "nonsense" }).success).toBe(
+    expect(PropertyGetByKeyInputSchema.safeParse({ databaseId: VALID_ID, key: "k", type: "nonsense" }).success).toBe(
       false,
     );
   });
 
   it.each(["databaseId", "key"])("requires '%s'", (field) => {
-    const input: Record<string, string> = { databaseId: "db1", key: "k" };
+    const input: Record<string, string> = { databaseId: VALID_ID, key: "k" };
     delete input[field];
     expect(PropertyGetByKeyInputSchema.safeParse(input).success).toBe(false);
   });
@@ -239,22 +318,24 @@ describe("PropertyGetByKeyInputSchema", () => {
 
 describe("PropertyPatchInputSchema", () => {
   it("rejects patching to relation", () => {
-    expect(PropertyPatchInputSchema.safeParse({ propertyId: "p1", patch: { type: "relation" } }).success).toBe(false);
+    expect(PropertyPatchInputSchema.safeParse({ propertyId: VALID_ID, patch: { type: "relation" } }).success).toBe(
+      false,
+    );
   });
 
   it.each(["locked", "owner", "ownerProcess", "createdBy"])("rejects the protected patch field '%s'", (field) => {
-    expect(PropertyPatchInputSchema.safeParse({ propertyId: "p1", patch: { [field]: "x" } }).success).toBe(false);
+    expect(PropertyPatchInputSchema.safeParse({ propertyId: VALID_ID, patch: { [field]: "x" } }).success).toBe(false);
   });
 });
 
 describe("PropertyCreateInputSchema relation branch", () => {
   it("requires source and inverse locked booleans", () => {
     const result = PropertyCreateInputSchema.safeParse({
-      databaseId: "db1",
+      databaseId: VALID_ID,
       key: "linkedTasks",
       name: "Linked Tasks",
       type: "relation",
-      targetDatabaseId: "db2",
+      targetDatabaseId: VALID_ID,
       cardinality: "many_to_many",
       locked: true,
       inverse: { key: "linkedFrom", name: "Linked From", locked: false },
@@ -264,11 +345,11 @@ describe("PropertyCreateInputSchema relation branch", () => {
 
   it("rejects a relation input missing the required source locked flag", () => {
     const result = PropertyCreateInputSchema.safeParse({
-      databaseId: "db1",
+      databaseId: VALID_ID,
       key: "linkedTasks",
       name: "Linked Tasks",
       type: "relation",
-      targetDatabaseId: "db2",
+      targetDatabaseId: VALID_ID,
       cardinality: "many_to_many",
     });
     expect(result.success).toBe(false);
@@ -277,20 +358,20 @@ describe("PropertyCreateInputSchema relation branch", () => {
 
 describe("ItemPatchInputSchema", () => {
   it("requires ifVersion", () => {
-    expect(ItemPatchInputSchema.safeParse({ itemId: "i1", properties: {} }).success).toBe(false);
+    expect(ItemPatchInputSchema.safeParse({ itemId: VALID_ID, properties: {} }).success).toBe(false);
   });
 
   it("accepts itemId/properties/ifVersion", () => {
-    expect(ItemPatchInputSchema.safeParse({ itemId: "i1", properties: { title: "x" }, ifVersion: "v1" }).success).toBe(
-      true,
-    );
+    expect(
+      ItemPatchInputSchema.safeParse({ itemId: VALID_ID, properties: { title: "x" }, ifVersion: "v1" }).success,
+    ).toBe(true);
   });
 });
 
 describe("q on the query inputs (issue #1857)", () => {
   it.each([
-    ["database.query", (q: unknown) => DatabaseQueryInputSchema.safeParse({ databaseId: "d1", q })],
-    ["view.query", (q: unknown) => ViewQueryInputSchema.safeParse({ viewId: "v1", q })],
+    ["database.query", (q: unknown) => DatabaseQueryInputSchema.safeParse({ databaseId: VALID_ID, q })],
+    ["view.query", (q: unknown) => ViewQueryInputSchema.safeParse({ viewId: VALID_ID, q })],
   ])(
     "%s accepts a q of 1 to 200 characters and refuses an empty, a longer and a non-string q on the field q",
     (_name, parse) => {
@@ -305,15 +386,15 @@ describe("q on the query inputs (issue #1857)", () => {
   );
 
   it("keeps q optional: a query without it parses to an input without the key", () => {
-    expect("q" in DatabaseQueryInputSchema.parse({ databaseId: "d1" })).toBe(false);
-    expect("q" in ViewQueryInputSchema.parse({ viewId: "v1" })).toBe(false);
+    expect("q" in DatabaseQueryInputSchema.parse({ databaseId: VALID_ID })).toBe(false);
+    expect("q" in ViewQueryInputSchema.parse({ viewId: VALID_ID })).toBe(false);
   });
 });
 
 describe("ViewQueryInputSchema", () => {
   it("accepts filter/sort/inTrash/cursor/limit alongside viewId", () => {
     const result = ViewQueryInputSchema.safeParse({
-      viewId: "v1",
+      viewId: VALID_ID,
       cursor: "c1",
       limit: 50,
       inTrash: true,
@@ -324,11 +405,11 @@ describe("ViewQueryInputSchema", () => {
   });
 
   it("rejects a limit above 200", () => {
-    expect(ViewQueryInputSchema.safeParse({ viewId: "v1", limit: 201 }).success).toBe(false);
+    expect(ViewQueryInputSchema.safeParse({ viewId: VALID_ID, limit: 201 }).success).toBe(false);
   });
 
   it("defaults limit to 50 when omitted", () => {
-    const result = ViewQueryInputSchema.safeParse({ viewId: "v1" });
+    const result = ViewQueryInputSchema.safeParse({ viewId: VALID_ID });
     expect(result.success).toBe(true);
     if (result.success) {
       expect(result.data.limit).toBe(50);
@@ -337,38 +418,46 @@ describe("ViewQueryInputSchema", () => {
 
   it("rejects a sort array beyond the max-length cap", () => {
     const tooManySortSpecs = Array.from({ length: 11 }, (_, i) => ({ property: `p${i}`, direction: "asc" as const }));
-    expect(ViewQueryInputSchema.safeParse({ viewId: "v1", sort: tooManySortSpecs }).success).toBe(false);
+    expect(ViewQueryInputSchema.safeParse({ viewId: VALID_ID, sort: tooManySortSpecs }).success).toBe(false);
   });
 
   it("accepts a sort array at the max-length cap", () => {
     const maxSortSpecs = Array.from({ length: 10 }, (_, i) => ({ property: `p${i}`, direction: "asc" as const }));
-    expect(ViewQueryInputSchema.safeParse({ viewId: "v1", sort: maxSortSpecs }).success).toBe(true);
+    expect(ViewQueryInputSchema.safeParse({ viewId: VALID_ID, sort: maxSortSpecs }).success).toBe(true);
   });
 });
 
 describe("ViewItemAddInputSchema / ViewItemReorderInputSchema position bound", () => {
   it("rejects a position beyond the Postgres int4 range", () => {
-    expect(ViewItemAddInputSchema.safeParse({ viewId: "v1", itemId: "i1", position: 2147483648 }).success).toBe(false);
-    expect(ViewItemReorderInputSchema.safeParse({ viewId: "v1", itemId: "i1", position: 2147483648 }).success).toBe(
+    expect(ViewItemAddInputSchema.safeParse({ viewId: VALID_ID, itemId: VALID_ID, position: 2147483648 }).success).toBe(
       false,
     );
+    expect(
+      ViewItemReorderInputSchema.safeParse({ viewId: VALID_ID, itemId: VALID_ID, position: 2147483648 }).success,
+    ).toBe(false);
   });
 
   it("accepts a position at the top of the int4 range", () => {
-    expect(ViewItemAddInputSchema.safeParse({ viewId: "v1", itemId: "i1", position: 2147483647 }).success).toBe(true);
+    expect(ViewItemAddInputSchema.safeParse({ viewId: VALID_ID, itemId: VALID_ID, position: 2147483647 }).success).toBe(
+      true,
+    );
   });
 });
 
 describe("RelationDeleteInputSchema", () => {
   it("has the same endpoint fields as RelationPutInputSchema, without metadata", () => {
     expect(
-      RelationDeleteInputSchema.safeParse({ relationPropertyId: "p1", callerItemId: "i1", targetItemId: "i2" }).success,
+      RelationDeleteInputSchema.safeParse({
+        relationPropertyId: VALID_ID,
+        callerItemId: VALID_ID,
+        targetItemId: VALID_ID,
+      }).success,
     ).toBe(true);
     expect(
       RelationDeleteInputSchema.safeParse({
-        relationPropertyId: "p1",
-        callerItemId: "i1",
-        targetItemId: "i2",
+        relationPropertyId: VALID_ID,
+        callerItemId: VALID_ID,
+        targetItemId: VALID_ID,
         metadata: {},
       }).success,
     ).toBe(false);
@@ -469,9 +558,9 @@ describe("PageRestoreVersionInputSchema (issue #1617)", () => {
 
 describe("include on item reads (issue #1403)", () => {
   it.each([
-    ["item.get", ItemGetInputSchema, { itemId: "i1" }],
-    ["database.query", DatabaseQueryInputSchema, { databaseId: "d1" }],
-    ["view.query", ViewQueryInputSchema, { viewId: "v1" }],
+    ["item.get", ItemGetInputSchema, { itemId: VALID_ID }],
+    ["database.query", DatabaseQueryInputSchema, { databaseId: VALID_ID }],
+    ["view.query", ViewQueryInputSchema, { viewId: VALID_ID }],
   ] as const)("%s accepts include links and rejects an unknown include value", (_name, schema, base) => {
     expect(schema.safeParse({ ...base, include: ["links"] }).success).toBe(true);
     expect(schema.safeParse(base).success).toBe(true);
@@ -481,9 +570,9 @@ describe("include on item reads (issue #1403)", () => {
 
 describe("relation expansion include contract", () => {
   for (const [schema, base] of [
-    [ItemGetInputSchema, { itemId: "i" }],
-    [DatabaseQueryInputSchema, { databaseId: "d" }],
-    [ViewQueryInputSchema, { viewId: "v" }],
+    [ItemGetInputSchema, { itemId: VALID_ID }],
+    [DatabaseQueryInputSchema, { databaseId: VALID_ID }],
+    [ViewQueryInputSchema, { viewId: VALID_ID }],
   ] as const) {
     it("accepts legacy links and combined object includes", () => {
       for (const include of [
@@ -516,7 +605,7 @@ it("names the offending relation include field in schema failures", () => {
     [Object.fromEntries(Array.from({ length: 6 }, (_, i) => [`r${i}`, []])), "include.relations"],
     [{ companies: Array(11).fill("name") }, "include.relations.companies"],
   ] as const) {
-    const parsed = ItemGetInputSchema.safeParse({ itemId: "id", include: { relations } });
+    const parsed = ItemGetInputSchema.safeParse({ itemId: VALID_ID, include: { relations } });
     if (parsed.success) throw new Error("Expected invalid relation include");
     expect(validationIssueField(parsed.error.issues)).toBe(field);
   }
