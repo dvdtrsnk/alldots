@@ -18,6 +18,13 @@ final class AppModuleKeyPresentationTests: XCTestCase {
         }
     }
 
+    func testEachSwitchHasTheIdentifierOfItsAppModule() {
+        XCTAssertEqual(
+            AppModuleKey.allCases.map { AccountIdentifiers.modulesSwitchPrefix + $0.identifier },
+            ["modules.switch.books", "modules.switch.movies", "modules.switch.recipes"]
+        )
+    }
+
     func testTheNamesAreThoseOfTheCollectionsTheyOwn() {
         XCTAssertEqual(AppModuleKey.allCases.map(\.name), ["Books", "Movies/TV", "Recipes"])
     }
