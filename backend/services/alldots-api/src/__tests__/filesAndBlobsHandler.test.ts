@@ -23,10 +23,13 @@ import {
   login,
   seedSystem,
   withTransaction,
+  type BlobStorageWriter,
   type PasswordResetMailer,
 } from "@alldots/data";
 import { createDispatcher } from "../app.js";
+import { logger } from "../logger.js";
 import { createApiActionRegistry } from "../actionRegistryComposition.js";
+import { loggedStrings } from "./loggedStrings.js";
 import { runTranscriptionFixture, withFixtureStorage } from "./transcriptionHttpFixture.js";
 
 const PASSWORD = "s3cret-password";
@@ -679,6 +682,146 @@ describe("files and blobs routes (issue #158)", () => {
       const disposition = res.headers.get("content-disposition")!;
       expect(disposition).not.toContain('"; filename="x');
       expect(disposition).toContain('filename="evil_.txt_; filename=_x"');
+    });
+  });
+
+  describe("storage failures", () => {
+    const FILE_NAME_TOKEN = "Confidential_Divorce_Agreement";
+    let failingServer: Server;
+    let failingUrl: string;
+
+    function fsFailure(code: string, syscall: string): NodeJS.ErrnoException {
+      const path = `${tmpBlobDir}/${getTenantZeroId()}/files/${randomUUID()}-${FILE_NAME_TOKEN}.pdf`;
+      return Object.assign(new Error(`${code}: i/o failure, ${syscall} '${path}'`), { code, syscall, path });
+    }
+
+    async function serveWith(storage: Partial<BlobStorageWriter>): Promise<void> {
+      const dispatch = await createDispatcher(pool, {
+        passwordResetMailer: noopMailer,
+        appBaseUrl: "http://localhost",
+        setupToken: "unused-setup-token",
+        moduleRegistry,
+        blobStorage: {
+          writeStream: async () => {
+            throw new Error("unexpected write");
+          },
+          delete: async () => undefined,
+          readStream: () => {
+            throw new Error("unexpected read");
+          },
+          ...storage,
+        },
+        maxFileSizeBytes: MAX_FILE_SIZE_BYTES,
+      });
+      failingServer = createServer(dispatch);
+      await new Promise<void>((resolve) => failingServer.listen(0, resolve));
+      const address = failingServer.address();
+      if (!address || typeof address === "string") throw new Error("expected a bound TCP address");
+      failingUrl = `http://127.0.0.1:${address.port}`;
+    }
+
+    afterEach(async () => {
+      vi.restoreAllMocks();
+      failingServer.closeAllConnections();
+      await new Promise<void>((resolve) => failingServer.close(() => resolve()));
+    });
+
+    async function uploadedBlobId(): Promise<string> {
+      const res = await uploadFile("hello world", { filename: `${FILE_NAME_TOKEN}.pdf` });
+      const body = (await res.json()) as ItemBody;
+      return (body.properties.file as { blobId: string }).blobId;
+    }
+
+    interface StorageFailureCase {
+      name: string;
+      message: string;
+      expectedFields: (blobId: string) => Record<string, string>;
+      run: (blobId: string) => Promise<void>;
+    }
+
+    const cases: StorageFailureCase[] = [
+      {
+        name: "a blob that cannot be opened for download",
+        message: "Unexpected error handling request",
+        expectedFields: (blobId) => ({
+          errorName: "Error",
+          errorCode: "EACCES",
+          method: "GET",
+          path: `/api/blobs/${blobId}`,
+        }),
+        run: async (blobId) => {
+          await serveWith({
+            readStream: () =>
+              new Readable({
+                read() {
+                  this.destroy(fsFailure("EACCES", "open"));
+                },
+              }),
+          });
+          const res = await fetch(`${failingUrl}/api/blobs/${blobId}`, { headers: await authHeader() });
+          expect(res.status).toBe(500);
+          expect(await res.json()).toEqual({ error: { code: "internal_error" } });
+        },
+      },
+      {
+        name: "a blob whose read fails mid-download",
+        message: "Error streaming blob",
+        expectedFields: (blobId) => ({ errorName: "Error", errorCode: "EIO", blobId }),
+        run: async (blobId) => {
+          await serveWith({
+            readStream: () => {
+              let sent = false;
+              const stream = new Readable({
+                read() {
+                  if (sent) return;
+                  sent = true;
+                  this.push("hello");
+                },
+              });
+              // The handler has opened the stream and piped it to the response by the time it flows.
+              stream.once("resume", () => setImmediate(() => stream.destroy(fsFailure("EIO", "read"))));
+              return stream;
+            },
+          });
+          const res = await fetch(`${failingUrl}/api/blobs/${blobId}`, { headers: await authHeader() });
+          await expect(res.text()).rejects.toThrow();
+        },
+      },
+      {
+        name: "an upload that cannot be written",
+        message: "Unexpected error handling request",
+        expectedFields: () => ({ errorName: "Error", errorCode: "EACCES", method: "POST", path: "/api/files" }),
+        run: async () => {
+          await serveWith({
+            writeStream: async (_storageKey, source) => {
+              source.resume();
+              throw fsFailure("EACCES", "open");
+            },
+          });
+          const res = await fetch(`${failingUrl}/api/files`, {
+            method: "POST",
+            headers: { ...(await authHeader()), "Content-Type": "text/plain", "X-Filename": `${FILE_NAME_TOKEN}.pdf` },
+            body: "hello world",
+            duplex: "half",
+          });
+          expect(res.status).toBe(500);
+          expect(await res.json()).toEqual({ error: { code: "internal_error" } });
+        },
+      },
+    ];
+
+    it.each(cases)("logs only the error name and code for $name", async ({ message, expectedFields, run }) => {
+      const blobId = await uploadedBlobId();
+      const errorSpy = vi.spyOn(logger, "error").mockImplementation(() => undefined);
+
+      await run(blobId);
+
+      await vi.waitFor(() => {
+        expect(errorSpy).toHaveBeenCalledWith(expect.anything(), message);
+      });
+      const [fields] = errorSpy.mock.calls.find((call) => call[1] === message) ?? [];
+      expect(fields).toEqual(expectedFields(blobId));
+      expect(errorSpy.mock.calls.flatMap(loggedStrings).some((text) => text.includes(FILE_NAME_TOKEN))).toBe(false);
     });
   });
 

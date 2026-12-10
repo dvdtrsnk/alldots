@@ -3,6 +3,7 @@ import type { Pool } from "pg";
 import { z } from "zod";
 import {
   ChokePointError,
+  describeModuleToolFailure,
   MaxBytesExceededError,
   ValidationError,
   withTransaction,
@@ -145,7 +146,10 @@ export function createFilesRequestListener(pool: Pool, options: FilesRequestList
         return;
       }
       const pathname = new URL(req.url ?? "/", "http://localhost").pathname;
-      logger.error({ err, method: req.method, path: pathname }, "Unexpected error handling request");
+      logger.error(
+        { ...describeModuleToolFailure(err), method: req.method, path: pathname },
+        "Unexpected error handling request",
+      );
       sendJson(res, 500, { error: { code: "internal_error" } });
     }
   }
@@ -154,7 +158,7 @@ export function createFilesRequestListener(pool: Pool, options: FilesRequestList
   // crash the process.
   return function handleRequestSafely(req: IncomingMessage, res: ServerResponse): void {
     handleRequest(req, res).catch((err: unknown) => {
-      logger.error({ err }, "Unhandled error in the request listener");
+      logger.error(describeModuleToolFailure(err), "Unhandled error in the request listener");
       if (res.headersSent) {
         res.end();
         return;
