@@ -1,4 +1,3 @@
-import { readFile } from "node:fs/promises";
 import type { Pool } from "pg";
 import {
   inboxVoiceNoteTranscribePayloadSchema,
@@ -10,7 +9,7 @@ import {
 } from "@alldots/data";
 import { createHttpAudioGatewayClient, type AudioGatewayClient } from "./audioGatewayClient.js";
 import { logger } from "./logger.js";
-import { downloadToTempFile, removeTempFile } from "./mediaNormalization.js";
+import { downloadToTempFile, extractAudioChunkBytes, removeTempFile } from "./mediaNormalization.js";
 
 /** Far past any sub-two-minute voice note; the API upload limit can be higher. A larger file is not transcribed. */
 export const MAX_VOICE_NOTE_BYTES = 32 * 1024 * 1024;
@@ -31,11 +30,11 @@ async function transcribeVoiceNote(
 ): Promise<string> {
   const tempPath = await downloadToTempFile(blobStorage, note.storageKey);
   try {
-    const audio = await readFile(tempPath);
+    const audio = await extractAudioChunkBytes(tempPath, 0, note.durationSeconds, { boundBySampleCount: true });
     const result = await gatewayClient.transcribe({
       audio,
-      filename: note.name ?? "voice-note",
-      mimeType: note.mimeType,
+      filename: "voice-note.opus",
+      mimeType: "audio/ogg",
       audioSeconds: note.durationSeconds,
     });
     return result.text.trim();
@@ -47,6 +46,7 @@ async function transcribeVoiceNote(
 /**
  * Writes the transcript of all of an Inbox item's `voiceNote` attachments into its system-owned
  * `transcribedText`; the person's `text` is never touched. Slow work runs outside any transaction.
+ * The gateway bills the stored duration, so each note is sent as Opus cut to that many samples.
  * Oversized notes are skipped; a gone or trashed item ends successfully. A gateway failure, or voice
  * notes that changed while transcribing, fails the job for retry with nothing written. Nothing about
  * the audio or text is logged.

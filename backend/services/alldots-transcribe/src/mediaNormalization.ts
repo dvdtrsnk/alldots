@@ -241,12 +241,18 @@ export async function probeNormalizedDuration(blobStorage: BlobStorageWriter, st
   }
 }
 
-/** `-ss` before `-i` seeks instead of decoding everything before the chunk. */
+/**
+ * `-ss` before `-i` seeks instead of decoding everything before the chunk. `boundBySampleCount` also
+ * cuts the output at `durationSeconds` of decoded samples, because a container's timestamps can claim
+ * less audio than its frames hold and the input-side `-t` follows those timestamps.
+ */
 export async function extractAudioChunkBytes(
   inputPath: string,
   startSeconds: number,
   durationSeconds: number,
+  options: { boundBySampleCount?: boolean } = {},
 ): Promise<Buffer> {
+  const duration = durationSeconds.toFixed(6);
   const child = spawn(
     "ffmpeg",
     [
@@ -256,9 +262,11 @@ export async function extractAudioChunkBytes(
       "-ss",
       startSeconds.toString(),
       "-t",
-      durationSeconds.toString(),
+      duration,
       "-i",
       inputPath,
+      "-vn",
+      ...(options.boundBySampleCount ? ["-af", `asetpts=N/SR/TB,atrim=end=${duration}`] : []),
       "-c:a",
       "libopus",
       "-f",

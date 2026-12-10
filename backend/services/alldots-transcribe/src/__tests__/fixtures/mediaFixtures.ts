@@ -319,6 +319,97 @@ export async function probeNormalizedAudio(
   return { codecName: stream.codec_name, channels: stream.channels, inputSampleRate: bytes.readUInt32LE(header + 12) };
 }
 
+/** A silent MP3 of `seconds` whose Xing/Info header counts every frame; ffmpeg writes that header only to a seekable file. */
+export async function generateSilentMp3Fixture(seconds: number): Promise<Buffer> {
+  const directory = await mkdtemp(join(tmpdir(), "alldots-mp3-fixture-"));
+  try {
+    const path = join(directory, "note.mp3");
+    await runToBuffer("ffmpeg", [
+      "-y",
+      "-loglevel",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      `anullsrc=r=8000:cl=mono:d=${seconds}`,
+      "-c:a",
+      "libmp3lame",
+      "-f",
+      "mp3",
+      path,
+    ]);
+    return await readFile(path);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}
+
+/** An MP3 with an embedded picture, which ffmpeg treats as a second, video stream. */
+export function generateMp3WithCoverArtFixture(seconds: number): Promise<Buffer> {
+  return runToBuffer("ffmpeg", [
+    "-y",
+    "-loglevel",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    `sine=frequency=440:duration=${seconds}`,
+    "-f",
+    "lavfi",
+    "-i",
+    "color=c=red:s=64x64:d=1:r=1",
+    "-map",
+    "0:a",
+    "-map",
+    "1:v",
+    "-c:a",
+    "libmp3lame",
+    "-c:v",
+    "mjpeg",
+    "-id3v2_version",
+    "3",
+    "-disposition:v",
+    "attached_pic",
+    "-f",
+    "mp3",
+    "pipe:1",
+  ]);
+}
+
+/** Rewrites the frame count of the MP3's Xing/Info header, which is what a player reports as its length. */
+export function forgeMp3FrameCount(mp3: Buffer, frameCount: number): Buffer {
+  const forged = Buffer.from(mp3);
+  const header = forged.indexOf("Info");
+  if (header === -1) throw new Error("The MP3 has no Xing/Info header");
+  forged.writeUInt32BE(frameCount, header + 8);
+  return forged;
+}
+
+/**
+ * Rewrites the sample timing of an M4A with the layout `generateM4aFixture` writes (two `stts` entries, the
+ * second a single sample), so every duration it reports says `claimedSeconds` while the frames stay.
+ */
+export function forgeM4aClaimedDuration(m4a: Buffer, claimedSeconds: number): Buffer {
+  const forged = Buffer.from(m4a);
+  const mdhd = forged.indexOf("mdhd");
+  const mvhd = forged.indexOf("mvhd");
+  const stts = forged.indexOf("stts");
+  if (mdhd === -1 || mvhd === -1 || stts === -1) throw new Error("The M4A has no mdhd, mvhd or stts box");
+  const mdhdBody = mdhd + 4;
+  const mvhdBody = mvhd + 4;
+  const sttsBody = stts + 4;
+  if (forged.readUInt32BE(sttsBody + 4) !== 2) throw new Error("The M4A does not have two stts entries");
+  const timescale = forged.readUInt32BE(mdhdBody + 12);
+  const firstCount = forged.readUInt32BE(sttsBody + 8);
+  const firstDelta = Math.max(1, Math.floor((claimedSeconds * timescale) / (firstCount + 1)));
+  forged.writeUInt32BE(firstDelta, sttsBody + 12);
+  forged.writeUInt32BE(1, sttsBody + 20);
+  const totalTicks = firstCount * firstDelta + 1;
+  forged.writeUInt32BE(totalTicks, mdhdBody + 16);
+  forged.writeUInt32BE(Math.floor((totalTicks * forged.readUInt32BE(mvhdBody + 12)) / timescale), mvhdBody + 16);
+  return forged;
+}
+
 /** A seekable M4A with an exact duration; silence at 8 kHz mono keeps long ones quick to encode. */
 export async function generateM4aFixture(seconds: number, options: { creationTime?: string } = {}): Promise<Buffer> {
   const directory = await mkdtemp(join(tmpdir(), "alldots-m4a-fixture-"));
