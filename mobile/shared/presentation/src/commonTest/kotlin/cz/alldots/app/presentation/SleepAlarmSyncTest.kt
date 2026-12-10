@@ -82,6 +82,14 @@ internal class ScriptedAlarms(
         if (gate == null) callback(answer) else gate.invokeOnCompletion { callback(answer) }
     }
 
+    /** The title each alarm of a task's reminder was rung with, in order. */
+    val reminderTitles = mutableListOf<String>()
+
+    override fun scheduleReminder(ringAtEpochSeconds: Long, title: String, callback: (DeviceAlarmScheduling) -> Unit) {
+        reminderTitles += title
+        schedule(ringAtEpochSeconds, opensWakeGuard = false, callback)
+    }
+
     override fun cancel(id: String): Boolean {
         cancelled += id
         if (id in failToCancel) return false

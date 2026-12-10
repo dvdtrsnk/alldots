@@ -373,6 +373,14 @@ process over `HttpPushRepository` (`shared/data`: `POST /api/push-subscriptions`
   `AppNotifications` runs it when a scene shows its tabs or becomes active
   (`SleepAlarmUpkeep`) and on the silent push `kind: sleepResync`, and removes the alarms
   on sign-out. A plan that cannot be read keeps the alarms the device holds.
+- Task alarms: a task whose reminder is set to Alarm on its details (`alarm` and
+  `notifications` on) rings a system alarm at its reminder's moment instead of a
+  notification. `PlanTaskAlarms` (`shared/domain`) picks the 20 soonest from the
+  device's reminder plan, and `TaskAlarmSync` (`shared/presentation`, on `DevicePushSDK`)
+  rings them through the same `DeviceAlarms`, ledger (keys `task:`) and lock as the
+  sleep alarms. Every reconcile of `AppNotifications` runs it first and leaves out the
+  notifications of reminders whose alarm the device holds; a moved or renamed task rings
+  anew (`docs/adr/2026-12-10-a-task-reminder-can-ring-as-an-alarm-on-the-device.md`).
 - Taps: `invitation_id` opens the invitations sheet, `event_id` the event's
   Podrobnosti sheet, `task_id` (a task's reminder) the task's, all over the Calendar
   stack. The target waits in `AppNotifications` until a signed-in scene takes it,

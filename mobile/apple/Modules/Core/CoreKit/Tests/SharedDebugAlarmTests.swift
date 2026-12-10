@@ -267,6 +267,14 @@ extension HeldAlarmsDevice: @preconcurrency SharedSDK.DeviceAlarms {
         callback(SharedSDK.DeviceAlarmSchedulingScheduled(id: "alarm-\(next)"))
     }
 
+    func scheduleReminder(
+        ringAtEpochSeconds: Int64,
+        title: String,
+        callback: @escaping (SharedSDK.DeviceAlarmScheduling) -> Void
+    ) {
+        schedule(ringAtEpochSeconds: ringAtEpochSeconds, opensWakeGuard: false, callback: callback)
+    }
+
     func cancel(id: String) -> Bool {
         alarms[id] = nil
         return true

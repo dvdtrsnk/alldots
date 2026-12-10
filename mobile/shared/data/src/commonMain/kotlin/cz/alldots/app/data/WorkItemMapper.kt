@@ -4,6 +4,7 @@ import cz.alldots.app.core.EntityRef
 import cz.alldots.app.core.ItemKind
 import cz.alldots.app.core.LinkState
 import cz.alldots.app.core.ProjectRef
+import cz.alldots.app.core.TaskReminder
 import cz.alldots.app.core.TaskRepeat
 import cz.alldots.app.core.TaskStatus
 import cz.alldots.app.core.ValueLink
@@ -58,6 +59,12 @@ internal fun ItemDto.toWorkItem(kind: ItemKind): WorkItem {
         status = STATUSES[properties.text(WorkKeys.STATUS)] ?: TaskStatus.NOT_DONE,
         effectiveDate = properties.text(WorkKeys.EFFECTIVE_DATE),
         flagged = properties.flag(WorkKeys.FLAGGED),
+        // A task's two switches as one: an alarm without notifications reminds of nothing; an event never reminds.
+        reminder = when {
+            kind != ItemKind.TASK || !properties.flag(WorkKeys.NOTIFICATIONS) -> TaskReminder.OFF
+            properties.flag(WorkKeys.ALARM) -> TaskReminder.ALARM
+            else -> TaskReminder.NOTIFICATION
+        },
         repeat = if (kind == ItemKind.EVENT && rule == null) TaskRepeat.NONE else properties.repeat(),
         repeatRule = rule,
         place = properties.text(WorkKeys.PLACE).orEmpty(),

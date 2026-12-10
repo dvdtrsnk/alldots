@@ -13,16 +13,20 @@ extension ItemDetailsScreen {
                 taskRows
             }
         } footer: {
-            if !isEvent, hasNoEnd || repeatLock != nil {
+            if !isEvent, hasNoEnd || repeatLock != nil || ringsAsAlarm {
                 VStack(alignment: .leading, spacing: Theme.Spacing.small) {
                     if hasNoEnd { Text("details.noEnd", bundle: .module) }
                     if let repeatLock { Text(LocalizedStringKey(repeatLock.hintKey), bundle: .module) }
+                    if ringsAsAlarm { Text("details.reminder.alarmHint", bundle: .module) }
                 }
             }
         }
     }
 
     private var hasNoEnd: Bool { state.timeFrom != nil && state.timeTo == nil }
+
+    /// Shown only while the Reminder row is, so the footer never explains a row that is not there.
+    private var ringsAsAlarm: Bool { state.date != nil && state.reminder == .alarm }
 
     /// Shown only while the Repeat row is, so the footer never explains a row that is not there.
     private var repeatLock: RepeatLock? { state.date != nil ? state.repeatLock : nil }
@@ -88,6 +92,27 @@ extension ItemDetailsScreen {
                 .listRowButton()
                 .accessibilityIdentifier(TasksIdentifiers.detailsSkipOccurrence)
             }
+            reminderRow
+        }
+    }
+
+    /// How the task reminds its person at its moment: not at all, with a notification, or with a system alarm.
+    private var reminderRow: some View {
+        Picker(selection: Binding(get: { state.reminder }, set: { viewModel.send(.setReminder($0)) })) {
+            ForEach(TaskReminder.allCases, id: \.self) { reminder in
+                Text(LocalizedStringKey(reminder.titleKey), bundle: .module).tag(reminder)
+            }
+        } label: {
+            rowLabel("details.reminder", symbol: reminderSymbol, tint: .orange)
+        }
+        .accessibilityIdentifier(TasksIdentifiers.detailsReminder)
+    }
+
+    private var reminderSymbol: String {
+        switch state.reminder {
+        case .off: "bell.slash"
+        case .notification: "bell"
+        case .alarm: "alarm"
         }
     }
 

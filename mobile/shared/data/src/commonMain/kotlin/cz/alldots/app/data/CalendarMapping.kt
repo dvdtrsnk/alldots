@@ -81,6 +81,7 @@ private fun TimelineEntryDto.toStored(entryKind: CalendarEntryKind): CalendarEnt
         alertMinutes = alertMinutes,
         travelMinutes = travelMinutes,
         notifications = notifications ?: false,
+        alarm = (alarm ?: false) && entryKind == CalendarEntryKind.TASK,
     )
 }
 

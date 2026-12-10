@@ -5,6 +5,7 @@ import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.ItemKind
 import cz.alldots.app.core.ProjectRef
 import cz.alldots.app.core.RepeatRule
+import cz.alldots.app.core.TaskReminder
 import cz.alldots.app.core.TaskRepeat
 import cz.alldots.app.core.ValueLink
 
@@ -45,6 +46,8 @@ data class ItemDetailsState(
     val description: String = "",
     val place: String = "",
     val flagged: Boolean = false,
+    /** How a task reminds of itself at its time (or at 9:00 without one); always [TaskReminder.OFF] for an event. */
+    val reminder: TaskReminder = TaskReminder.OFF,
     val date: String? = null,
     val endDate: String? = null,
     val timeFrom: String? = null,

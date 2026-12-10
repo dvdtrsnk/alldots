@@ -24,13 +24,15 @@ import cz.alldots.app.presentation.DeviceNotifications
 import cz.alldots.app.presentation.DeviceNotificationsFactory
 import cz.alldots.app.presentation.SleepAlarmSync
 import cz.alldots.app.presentation.SleepAlarmSyncFactory
+import cz.alldots.app.presentation.TaskAlarmSync
+import cz.alldots.app.presentation.TaskAlarmSyncFactory
 import cz.alldots.app.presentation.WakeMissions
 import kotlinx.coroutines.flow.emptyFlow
 
 /**
  * The notifications of the whole process rather than of one window: the APNs token, the reminders the device
- * schedules, the icon's number and the system alarms of the sleep plan, which [alarms] rings and [sleepAlarmLedger]
- * and [wakeStorage] keep track of. The app creates one per process. Its calls go out with the session in
+ * schedules, the icon's number and the system alarms of the sleep plan and of the task reminders, which [alarms]
+ * rings and [sleepAlarmLedger] and [wakeStorage] keep track of. The app creates one per process. Its calls go out with the session in
  * [sessionStorage], the same store every window's [HomeSDK] signs in to. A rejected session is left for the windows
  * to notice; this SDK signs no one out. [subscriptions] is shared with the windows' [HomeSDK], whose sign-out revokes
  * the subscription it holds.
@@ -58,11 +60,13 @@ class DevicePushSDK(
         onSessionRejected = {},
     )
     private val sleep = HttpSleepRepository(api)
+    private val preferences = HttpAccountNotificationRepository(api)
+    private val calendar = HttpCalendarRepository(api, CalendarChanges())
 
     val notifications: DeviceNotifications = DeviceNotificationsFactory(
         HttpPushRepository(api),
-        HttpAccountNotificationRepository(api),
-        HttpCalendarRepository(api, CalendarChanges()),
+        preferences,
+        calendar,
         sleep,
         subscriptions,
         offline?.keptMayHaveChanged ?: emptyFlow(),
@@ -73,6 +77,10 @@ class DevicePushSDK(
 
     val sleepAlarms: SleepAlarmSync = SleepAlarmSyncFactory(sleep, alarms, sleepAlarmLedger, wake)
         .sleepAlarmSync()
+
+    /** The alarms of the reminders of tasks that ring as an alarm, through the same [alarms], ledger and lock. */
+    val taskAlarms: TaskAlarmSync = TaskAlarmSyncFactory(calendar, sleep, preferences, alarms, sleepAlarmLedger, wake)
+        .taskAlarmSync()
 
     /** The alarms of the debug tool, which ring through the same [alarms], ledger and missions as the sleep alarms. */
     val debugAlarms: DebugAlarms = DebugAlarmsFactory(alarms, sleepAlarmLedger, wake).debugAlarms()

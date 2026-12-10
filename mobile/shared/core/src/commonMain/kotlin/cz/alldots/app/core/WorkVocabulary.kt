@@ -6,6 +6,13 @@ enum class ItemKind { TASK, EVENT }
 /** The state of a task. [MISSED] is set by the server when a repeating task was not done on its day. */
 enum class TaskStatus { NOT_DONE, DONE, WONT_DO, MISSED }
 
+/**
+ * How a task reminds of itself at its time: not at all, by a notification, or by a system alarm that rings through
+ * silent mode and a Focus. It is the task's `notifications` and `alarm` switches together; an alarm without
+ * notifications reminds of nothing.
+ */
+enum class TaskReminder { OFF, NOTIFICATION, ALARM }
+
 /** How a task repeats: one of the server's presets, or [CUSTOM], a rule the person composed (see [RepeatRule]). */
 enum class TaskRepeat { NONE, DAILY, WEEKDAYS, WEEKLY, MONTHLY, YEARLY, CUSTOM }
 

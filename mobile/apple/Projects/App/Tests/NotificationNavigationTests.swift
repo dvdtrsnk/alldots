@@ -55,6 +55,7 @@ final class NotificationNavigationTests: XCTestCase {
         let notifications = AppNotifications(
             service: shared,
             alarms: shared,
+            taskAlarms: shared,
             center: SystemNotificationCenter(),
             environment: .sandbox,
             deviceServices: shared.deviceServices

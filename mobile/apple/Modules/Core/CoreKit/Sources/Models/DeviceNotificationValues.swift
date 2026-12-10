@@ -69,6 +69,19 @@ public enum SleepAlarmSyncResult: Equatable, Sendable {
     case deviceFailed
 }
 
+/// How one run of the task alarms ended: `result` as for the sleep alarms, and `ringing`, the identifiers of the
+/// reminders (`DeviceReminder.identifier`) whose alarm the device holds, so their notification is not shown beside it.
+public struct TaskAlarmOutcome: Equatable, Sendable {
+
+    public let result: SleepAlarmSyncResult
+    public let ringing: Set<String>
+
+    public init(result: SleepAlarmSyncResult, ringing: Set<String>) {
+        self.result = result
+        self.ringing = ringing
+    }
+}
+
 /// Where a tapped notification leads.
 public enum NotificationTarget: Equatable, Sendable {
 

@@ -18,6 +18,8 @@ internal object WorkKeys {
     const val TIME_FROM = "timeFrom"
     const val TIME_TO = "timeTo"
     const val FLAGGED = "flagged"
+    const val NOTIFICATIONS = "notifications"
+    const val ALARM = "alarm"
     const val DESCRIPTION = "description"
     const val PLACE = "place"
     const val EFFECTIVE_DATE = "effectiveDate"

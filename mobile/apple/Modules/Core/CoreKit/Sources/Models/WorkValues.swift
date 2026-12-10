@@ -9,6 +9,15 @@ public enum ItemKind: Equatable, Hashable, Sendable {
     case event
 }
 
+/// How a task reminds of itself at its time: not at all, by a notification, or by a system alarm that rings through
+/// silent mode and a Focus.
+public enum TaskReminder: Equatable, Hashable, Sendable, CaseIterable {
+
+    case off
+    case notification
+    case alarm
+}
+
 /// How a task repeats: one of the server's presets, or `custom`, a rule the person composed (see `RepeatRule`).
 public enum TaskRepeat: Equatable, Hashable, Sendable, CaseIterable {
 

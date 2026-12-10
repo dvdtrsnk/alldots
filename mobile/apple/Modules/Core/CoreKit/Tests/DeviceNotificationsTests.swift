@@ -164,6 +164,23 @@ final class DeviceNotificationsTests: XCTestCase {
     }
 
     @MainActor
+    func testATaskAlarmOutcomeMapsItsResultAndTheRemindersThatRing() {
+        let outcome = SharedDeviceNotifications.outcome(
+            SharedSDK.TaskAlarmSyncOutcome(result: .notAuthorized, ringing: ["t1:a", "t2:b"])
+        )
+        XCTAssertEqual(outcome, TaskAlarmOutcome(result: .notAuthorized, ringing: ["t1:a", "t2:b"]))
+    }
+
+    @MainActor
+    func testADeviceWithoutAlarmsHasNoTaskAlarmsToKeepInStep() async {
+        let notifications = SharedDeviceNotifications(sessionStore: .memory)
+        let synced = await notifications.syncTaskAlarms()
+        let removed = await notifications.removeTaskAlarms()
+        XCTAssertEqual(synced, TaskAlarmOutcome(result: .unsupported, ringing: []))
+        XCTAssertEqual(removed, TaskAlarmOutcome(result: .unsupported, ringing: []))
+    }
+
+    @MainActor
     func testADeviceWithoutAlarmsHasNoSleepAlarmsToKeepInStep() async {
         let notifications = SharedDeviceNotifications(sessionStore: .memory)
         let synced = await notifications.syncSleepAlarms()

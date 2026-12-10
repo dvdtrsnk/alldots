@@ -15,7 +15,7 @@ enum class ReminderKind { EVENT, TASK, BEDTIME }
 /**
  * One reminder the device shows itself. [key] is the same for the same reminder at the same moment on every plan;
  * [itemId] is the event or task it reminds of (empty for a bedtime reminder), [startsAt] the moment the item starts
- * or the bedtime.
+ * or the bedtime. [alarm] is a task's reminder that rings as a system alarm (`PlanTaskAlarms`).
  */
 data class UpcomingReminder(
     val key: String,
@@ -24,6 +24,7 @@ data class UpcomingReminder(
     val title: String,
     val fireAt: Instant,
     val startsAt: Instant,
+    val alarm: Boolean = false,
 )
 
 /**
@@ -54,8 +55,9 @@ private const val NOON_MINUTES = 12 * 60
  * an all-day one its alert minutes before [ALL_DAY_HOUR] counted on the wall clock; an event without an alert and an
  * event of a muted calendar do not remind. A task reminds at its time, or at [ALL_DAY_HOUR] without one, while its
  * notifications are on and it is neither done nor given up; a task carried over from an earlier day does not, as its
- * time has passed. Wall-clock times are read in the tenant's zone: a time a daylight-saving change skips moves
- * forward, a repeated one takes its first occurrence.
+ * time has passed. A task's reminder is marked [UpcomingReminder.alarm] when the task rings as an alarm. Wall-clock
+ * times are read in the tenant's zone: a time a daylight-saving change skips moves forward, a repeated one takes its
+ * first occurrence.
  *
  * With the sleep plan on, a reminder of an event or a task that falls into a night (from its bedtime to its wake
  * time) moves to the wake time while the person mutes notifications in their sleep, and a bedtime reminder comes
@@ -97,7 +99,15 @@ object PlanDeviceReminders {
     private fun reminder(entry: CalendarEntry, sources: ReminderSources): UpcomingReminder? {
         val fireAt = fireAt(entry, sources) ?: return null
         val kind = if (entry.kind == CalendarEntryKind.EVENT) ReminderKind.EVENT else ReminderKind.TASK
-        return UpcomingReminder("${entry.id}:$fireAt", entry.id, kind, entry.title, fireAt, start(entry, sources.zone))
+        return UpcomingReminder(
+            key = "${entry.id}:$fireAt",
+            itemId = entry.id,
+            kind = kind,
+            title = entry.title,
+            fireAt = fireAt,
+            startsAt = start(entry, sources.zone),
+            alarm = kind == ReminderKind.TASK && entry.alarm,
+        )
     }
 
     private fun fireAt(entry: CalendarEntry, sources: ReminderSources): Instant? = when (entry.kind) {

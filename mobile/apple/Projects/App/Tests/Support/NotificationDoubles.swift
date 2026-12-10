@@ -10,7 +10,7 @@ struct Registration: Equatable {
 }
 
 @MainActor
-final class ServiceSpy: DeviceNotificationService, SleepAlarmService {
+final class ServiceSpy: DeviceNotificationService, SleepAlarmService, TaskAlarmService {
 
     // MARK: - Properties
     var reminders: [DeviceReminder]? = []
@@ -21,6 +21,9 @@ final class ServiceSpy: DeviceNotificationService, SleepAlarmService {
     private let changes = AsyncStream<Void>.makeStream()
     var alarmResult: SleepAlarmSyncResult? = .synced
     private(set) var alarmRuns: [AlarmRun] = []
+    /// What a run of the task alarms answers: the reminders whose alarm the device holds.
+    var taskAlarmOutcome: TaskAlarmOutcome? = TaskAlarmOutcome(result: .synced, ringing: [])
+    private(set) var taskAlarmRuns: [AlarmRun] = []
     var alarmRunCount: Int { alarmRuns.filter { $0 == .sync }.count }
     private(set) var registrations: [Registration] = []
     private(set) var reminderReads = 0
@@ -88,6 +91,16 @@ final class ServiceSpy: DeviceNotificationService, SleepAlarmService {
     func removeSleepAlarms() async -> SleepAlarmSyncResult? {
         alarmRuns.append(.removal)
         return alarmResult
+    }
+
+    func syncTaskAlarms() async -> TaskAlarmOutcome? {
+        taskAlarmRuns.append(.sync)
+        return taskAlarmOutcome
+    }
+
+    func removeTaskAlarms() async -> TaskAlarmOutcome? {
+        taskAlarmRuns.append(.removal)
+        return taskAlarmOutcome
     }
 }
 

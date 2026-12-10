@@ -48,6 +48,22 @@
           }
         }
       }
+    },
+    "alarm.task.title" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Připomínka úkolu"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Task reminder"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

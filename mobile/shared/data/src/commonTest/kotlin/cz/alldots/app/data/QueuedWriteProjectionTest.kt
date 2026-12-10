@@ -129,10 +129,11 @@ class QueuedWriteProjectionTest {
 
     @Test fun `a change sets the reminder inputs of the item's timeline entry`() {
         val timeline = okAnswer("""{"items":[{"kind":"event","id":"i1","title":"Meeting","date":"2026-11-23"}]}""")
-        val alerted = patchOf("i1", """{"alertMinutes":15,"travelMinutes":30,"notifications":true}""")
+        val alerted = patchOf("i1", """{"alertMinutes":15,"travelMinutes":30,"notifications":true,"alarm":true}""")
         val entry = project(timelineRead(), timeline, alerted).json().items().single()
-        val fields = listOf("alertMinutes", "travelMinutes", "notifications").map { entry.getValue(it).toString() }
-        assertEquals(listOf("15", "30", "true"), fields)
+        val fields = listOf("alertMinutes", "travelMinutes", "notifications", "alarm")
+            .map { entry.getValue(it).toString() }
+        assertEquals(listOf("15", "30", "true", "true"), fields)
     }
 
     @Test fun `a delete leaves out the item and its entries and occurrences and the relations to it`() {

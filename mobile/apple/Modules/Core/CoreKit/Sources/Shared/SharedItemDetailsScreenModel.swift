@@ -58,6 +58,7 @@ extension SharedItemDetailsScreenModel {
             description: state.description_,
             place: state.place,
             flagged: state.flagged,
+            reminder: TaskReminder(state.reminder),
             date: state.date,
             endDate: state.endDate,
             timeFrom: state.timeFrom,
@@ -108,7 +109,7 @@ extension SharedItemDetailsScreenModel {
             SharedSDK.ItemDetailsActionOpenPerson(personId: personId)
         case .setSeriesEnd, .applyScope, .cancelScope:
             seriesAction(action)
-        case .setTitle, .setDescription, .setPlace, .setFlagged, .setRepeat:
+        case .setTitle, .setDescription, .setPlace, .setFlagged, .setReminder, .setRepeat:
             fieldAction(action)
         case .setDate, .setTimed, .setEnded, .setTimeFrom, .setTimeTo, .setAllDay:
             scheduleAction(action)
@@ -141,6 +142,7 @@ extension SharedItemDetailsScreenModel {
         case .setDescription(let text): SharedSDK.ItemDetailsActionSetDescription(text: text)
         case .setPlace(let text): SharedSDK.ItemDetailsActionSetPlace(text: text)
         case .setFlagged(let flagged): SharedSDK.ItemDetailsActionSetFlagged(flagged: flagged)
+        case .setReminder(let reminder): SharedSDK.ItemDetailsActionSetReminder(reminder: reminder.shared)
         default: SharedSDK.ItemDetailsActionSetRepeat(repeat: repeatOf(action).shared)
         }
     }

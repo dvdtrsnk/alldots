@@ -1,16 +1,18 @@
 import Foundation
 @preconcurrency internal import SharedSDK
 
-/// The Kotlin `DeviceNotifications` and `SleepAlarmSync` of the process as a `DeviceNotificationService` and a
-/// `SleepAlarmService`. Their calls go out with the session the windows sign in to and read through the offline data
-/// the windows keep (`OfflineDirectory`), so reminders are planned without a connection too; it shares the stored push
-/// subscription with their screen model factories, whose sign-out revokes it.
+/// The Kotlin `DeviceNotifications`, `SleepAlarmSync` and `TaskAlarmSync` of the process as a
+/// `DeviceNotificationService`, a `SleepAlarmService` and a `TaskAlarmService`. Their calls go out with the session the
+/// windows sign in to and read through the offline data the windows keep (`OfflineDirectory`), so reminders are planned
+/// without a connection too; it shares the stored push subscription with their screen model factories, whose sign-out
+/// revokes it.
 @MainActor
 public final class SharedDeviceNotifications {
 
     // MARK: - Dependencies
     let notifications: SharedSDK.DeviceNotifications
     let sleepAlarms: SharedSDK.SleepAlarmSync
+    let taskAlarms: SharedSDK.TaskAlarmSync
     /// The wake missions and the sleep alarm sync, which the process's owner hands to every scene's model factory.
     public let deviceServices: DeviceServices
     private let platform: SharedSDK.AppPlatform
@@ -40,6 +42,7 @@ public final class SharedDeviceNotifications {
         }
         notifications = sdk.notifications
         sleepAlarms = sdk.sleepAlarms
+        taskAlarms = sdk.taskAlarms
         deviceServices = DeviceServices(wake: sdk.wake, sleepAlarms: sdk.sleepAlarms, debugAlarms: sdk.debugAlarms)
         platform = DeviceIdentity.current().platform
     }
@@ -109,6 +112,26 @@ extension SharedDeviceNotifications: SleepAlarmService {
     }
 }
 
+// MARK: - Protocol conformance
+extension SharedDeviceNotifications: TaskAlarmService {
+
+    public func syncTaskAlarms() async -> TaskAlarmOutcome? {
+        do {
+            return Self.outcome(try await taskAlarms.sync())
+        } catch {
+            return nil
+        }
+    }
+
+    public func removeTaskAlarms() async -> TaskAlarmOutcome? {
+        do {
+            return Self.outcome(try await taskAlarms.signedOut())
+        } catch {
+            return nil
+        }
+    }
+}
+
 // MARK: - Mapping
 // Pure functions between the Kotlin and the Swift values, internal so that CoreKitTests check every branch with
 // Kotlin values they build.
@@ -150,6 +173,10 @@ extension SharedDeviceNotifications {
         case .limitReached: .limitReached
         case .deviceFailed: .deviceFailed
         }
+    }
+
+    static func outcome(_ outcome: SharedSDK.TaskAlarmSyncOutcome) -> TaskAlarmOutcome {
+        TaskAlarmOutcome(result: result(outcome.result), ringing: Set(outcome.ringing))
     }
 
     static func instant(_ date: Date) -> String {

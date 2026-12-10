@@ -29,6 +29,7 @@ extension ItemDetailsState {
             title: "Odeslat fakturu",
             description: "Fakturu za září poslat Karlovi.",
             flagged: true,
+            reminder: .alarm,
             date: IsoDay.today(),
             timeFrom: "14:00",
             timeTo: "15:30",

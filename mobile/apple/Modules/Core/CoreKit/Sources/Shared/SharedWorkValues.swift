@@ -18,6 +18,26 @@ extension ItemKind {
     }
 }
 
+// MARK: - Reminder
+extension TaskReminder {
+
+    init(_ reminder: SharedSDK.TaskReminder) {
+        switch reminder {
+        case .off: self = .off
+        case .notification: self = .notification
+        case .alarm: self = .alarm
+        }
+    }
+
+    var shared: SharedSDK.TaskReminder {
+        switch self {
+        case .off: .off
+        case .notification: .notification
+        case .alarm: .alarm
+        }
+    }
+}
+
 // MARK: - Repeat
 extension TaskRepeat {
 

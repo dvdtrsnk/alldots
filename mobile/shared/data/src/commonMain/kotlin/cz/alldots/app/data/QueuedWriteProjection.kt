@@ -37,6 +37,7 @@ private val ENTRY_FIELDS = mapOf(
     "alertMinutes" to "alertMinutes",
     "travelMinutes" to "travelMinutes",
     "notifications" to "notifications",
+    "alarm" to "alarm",
 )
 
 /** A queued write as a projection reads it: its route, its request with the server ids known so far, its new id. */

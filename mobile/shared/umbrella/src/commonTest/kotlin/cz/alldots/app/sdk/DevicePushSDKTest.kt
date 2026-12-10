@@ -39,6 +39,9 @@ private class HoldingAlarms : DeviceAlarms {
     ) =
         callback(DeviceAlarmScheduling.Failed)
 
+    override fun scheduleReminder(ringAtEpochSeconds: Long, title: String, callback: (DeviceAlarmScheduling) -> Unit) =
+        callback(DeviceAlarmScheduling.Failed)
+
     override fun cancel(id: String): Boolean = cancelled.add(id)
 
     override fun held(callback: (List<HeldDeviceAlarm>?) -> Unit) =

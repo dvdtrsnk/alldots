@@ -119,7 +119,8 @@ class ItemDetailsViewModel internal constructor(
             is ItemDetailsAction.OpenPerson -> emit(ItemDetailsEffect.ShowPerson(action.personId))
             is ItemDetailsAction.SetTitle, ItemDetailsAction.ToggleDone, ItemDetailsAction.Skip,
             is ItemDetailsAction.SetDescription,
-            is ItemDetailsAction.SetPlace, is ItemDetailsAction.SetFlagged, is ItemDetailsAction.SetDate,
+            is ItemDetailsAction.SetPlace, is ItemDetailsAction.SetFlagged, is ItemDetailsAction.SetReminder,
+            is ItemDetailsAction.SetDate,
             is ItemDetailsAction.SetTimed, is ItemDetailsAction.SetEnded, is ItemDetailsAction.SetTimeFrom,
             is ItemDetailsAction.SetTimeTo, is ItemDetailsAction.SetAllDay, is ItemDetailsAction.SetRepeat,
             is ItemDetailsAction.SetRepeatRule, ItemDetailsAction.SkipOccurrence, is ItemDetailsAction.SetSeriesEnd,
@@ -375,7 +376,13 @@ private fun WorkItem.applied(change: ItemChange): WorkItem = when (change) {
     is ItemChange.Description -> copy(description = change.text)
     is ItemChange.Place -> copy(place = change.text)
     is ItemChange.Flagged -> copy(flagged = change.flagged)
+    is ItemChange.Reminder -> copy(reminder = change.reminder)
     is ItemChange.Reschedule -> copy(schedule = change.schedule)
+    is ItemChange.Repeat, is ItemChange.SeriesEnd -> appliedRepeat(change)
+    else -> this
+}
+
+private fun WorkItem.appliedRepeat(change: ItemChange): WorkItem = when (change) {
     is ItemChange.Repeat -> copy(
         repeat = change.repeat,
         repeatRule = if (change.repeat == TaskRepeat.NONE) null else change.rule ?: repeatRule,
@@ -398,6 +405,7 @@ private fun WorkItem.calendarEdit(change: ItemChange, following: Boolean): Calen
     ItemChange.WontDo,
     is ItemChange.Description,
     is ItemChange.Flagged,
+    is ItemChange.Reminder,
     is ItemChange.Repeat,
     is ItemChange.SeriesEnd,
     ItemChange.SkipOccurrence,
@@ -455,6 +463,7 @@ private fun WorkItem.toState(previous: ItemDetailsState): ItemDetailsState {
         description = description,
         place = place,
         flagged = flagged,
+        reminder = reminder,
         date = schedule.date,
         endDate = schedule.endDate,
         timeFrom = schedule.timeFrom,

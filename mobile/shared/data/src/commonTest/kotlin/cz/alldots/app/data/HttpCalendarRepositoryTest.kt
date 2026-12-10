@@ -51,7 +51,8 @@ private const val TIMELINE =
         """"calendarId":"cal-h"},""" +
         """{"kind":"event","id":"ev1","title":"Meeting","date":"2026-10-16","endDate":null,"timeFrom":"10:00",""" +
         """"timeTo":"11:30","effectiveTo":"11:30","hasEnd":true,"allDay":false,"calendarId":"cal-w","status":null,""" +
-        """"place":"Office","alertMinutes":15,"travelMinutes":30,"notifications":false,"readOnly":false,""" +
+        """"place":"Office","alertMinutes":15,"travelMinutes":30,"notifications":false,"alarm":true,""" +
+        """"readOnly":false,""" +
         """"updatedAt":"2026-10-16T08:00:00.000Z","version":"11",""" +
         """"attendance":"tentative",""" +
         """"tasks":[{"taskId":"t9","title":"Agenda","state":{"kind":"doneElsewhere","eventName":"Review"}},""" +
@@ -62,6 +63,7 @@ private const val TIMELINE =
         """"overridden":false},""" +
         """{"kind":"task","id":"t1","title":"Invoice","date":"2026-10-16","timeFrom":"14:00","timeTo":null,""" +
         """"effectiveTo":"14:00","allDay":false,"calendarId":"cal-t","status":"notDone","notifications":true,""" +
+        """"alarm":true,""" +
         """"readOnly":false,""" +
         """"version":"13","carriedFrom":"2026-10-14","hostEvent":{"id":"ev1","title":"Meeting"}},""" +
         """{"kind":"trace","id":"trace:t1:2026-10-14","taskId":"t1","day":"2026-10-14","firstDay":"2026-10-14",""" +
@@ -161,6 +163,8 @@ class HttpCalendarRepositoryTest {
         )
         val task = entries[3]
         assertEquals(true, task.notifications)
+        assertEquals(true, task.alarm)
+        assertEquals(false, event.alarm, "Only a task rings as an alarm")
         assertEquals(DAY.plusDays(-2), task.carriedFrom)
         assertEquals("Meeting", task.hostEventTitle)
         assertNull(task.timeTo)

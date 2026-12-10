@@ -14,7 +14,7 @@ private const val STATUS_NOT_DONE = "notDone"
 
 /** The properties of a new item that its timeline or agenda entry shows as they are. */
 private val ENTRY_COPIED =
-    listOf("date", "endDate", "timeFrom", "timeTo", "place", "alertMinutes", "travelMinutes", "notifications")
+    listOf("date", "endDate", "timeFrom", "timeTo", "place", "alertMinutes", "travelMinutes", "notifications", "alarm")
 
 /** The entry a timeline or an agenda would show for the item [made] of [kind] (`event` or `task`). */
 internal fun entryOf(made: JsonObject, kind: String): JsonObject {

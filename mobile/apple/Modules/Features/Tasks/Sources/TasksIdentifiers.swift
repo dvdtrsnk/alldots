@@ -28,6 +28,7 @@ enum TasksIdentifiers {
     static let detailsRepeat = "taskDetails.repeat"
     static let detailsRepeatEnd = "taskDetails.repeatEnd"
     static let detailsSkipOccurrence = "taskDetails.skipOccurrence"
+    static let detailsReminder = "taskDetails.reminder"
 
     static let repeatCustom = "taskDetails.repeat.custom"
     /// Followed by the preset's case name.

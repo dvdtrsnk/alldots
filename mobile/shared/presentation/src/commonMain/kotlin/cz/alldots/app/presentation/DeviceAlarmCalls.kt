@@ -10,8 +10,8 @@ import kotlinx.coroutines.withContext
 import kotlin.coroutines.resume
 
 /*
- * The calls of the device's alarms as suspending functions, for the two services that use them: the sleep alarm sync
- * and the debug alarm tool. Each device call and each of its answers is on the main thread, which `onDevice` is.
+ * The calls of the device's alarms as suspending functions, for the services that use them: the sleep alarm sync, the
+ * task alarm sync and the debug alarm tool. Each device call and each of its answers is on the main thread, which `onDevice` is.
  *
  * A call the device has taken cannot be recalled when its caller is cancelled: the continuation drops the late answer,
  * so an alarm rung meanwhile is one that neither the ledger nor the missions know. That is intended, and no handler
@@ -21,6 +21,10 @@ import kotlin.coroutines.resume
 /** Rings one alarm at [ringAtEpochSeconds] and answers what the device said. */
 internal suspend fun DeviceAlarms.ring(ringAtEpochSeconds: Long, opensWakeGuard: Boolean): DeviceAlarmScheduling =
     suspendCancellableCoroutine { answer -> schedule(ringAtEpochSeconds, opensWakeGuard) { answer.resume(it) } }
+
+/** Rings one alarm of a task's reminder at [ringAtEpochSeconds] with [title] and answers what the device said. */
+internal suspend fun DeviceAlarms.ringReminder(ringAtEpochSeconds: Long, title: String): DeviceAlarmScheduling =
+    suspendCancellableCoroutine { answer -> scheduleReminder(ringAtEpochSeconds, title) { answer.resume(it) } }
 
 /** The alarms the device holds, or `null` when it could not read them. */
 internal suspend fun DeviceAlarms.heldAlarms(): List<HeldDeviceAlarm>? =
