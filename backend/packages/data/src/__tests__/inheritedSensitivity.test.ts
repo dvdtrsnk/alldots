@@ -866,6 +866,60 @@ describe("sensitivity inherited through relation edges (issue #1999)", () => {
       expect((await inTenant(() => cp.findItem(file.id)))?.id).toBe(file.id);
     });
 
+    describe("an idempotent create replay", () => {
+      const create = (project: string, idempotencyKey: string, writer = agent(project)) =>
+        inTenant(() =>
+          cp.createItem(
+            { databaseId: files.id, properties: { name: "Replayed" }, idempotencyKey },
+            undefined,
+            undefined,
+            writer,
+          ),
+        );
+      const createWithRelations = (project: string, idempotencyKey: string) =>
+        inTenant(() =>
+          cp.createItemWithRelations(
+            { databaseId: files.id, properties: { name: "Replayed" }, idempotencyKey, relations: [] },
+            undefined,
+            undefined,
+            agent(project),
+          ),
+        );
+
+      it("returns a linked file to an agent only with a write grant on the record's database", async () => {
+        const [project, key] = [await newProject(), randomUUID()];
+        const file = await create(project, key);
+        await link(fileToHealth, file, await newRecord());
+
+        const replays = { createItem: create, createItemWithRelations: createWithRelations };
+        for (const [name, replay] of Object.entries(replays)) {
+          await expect(replay(project, key), name).rejects.toMatchObject(FORBIDDEN);
+        }
+        await setGrant(project, health.id, "read");
+        for (const [name, replay] of Object.entries(replays)) {
+          await expect(replay(project, key), name).rejects.toMatchObject(FORBIDDEN);
+        }
+
+        await setGrant(project, health.id, "write");
+        for (const [name, replay] of Object.entries(replays)) {
+          expect((await replay(project, key)).id, name).toBe(file.id);
+        }
+      });
+
+      it("returns an unlinked file to an agent without any grant, and a linked one to a human", async () => {
+        const [project, free, linked] = [await newProject(), randomUUID(), randomUUID()];
+        const freeFile = await create(project, free);
+        expect((await create(project, free)).id).toBe(freeFile.id);
+
+        const linkedFile = await create(project, linked);
+        await link(fileToHealth, linkedFile, await newRecord());
+        const byHuman = await inTenant(() =>
+          cp.createItem({ databaseId: files.id, properties: { name: "Replayed" }, idempotencyKey: linked }),
+        );
+        expect(byHuman.id).toBe(linkedFile.id);
+      });
+    });
+
     it("refuses the projection of a delete of a linked file at request time and projects it with a write grant", async () => {
       const [project, file] = [await newProject(), await newFile()];
       await link(fileToHealth, file, await newRecord());
