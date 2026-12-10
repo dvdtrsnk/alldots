@@ -2,8 +2,8 @@ import CoreKit
 import SwiftUI
 
 /// Runs the shortcut that turns the Sleep Focus off, which the Shortcuts URL scheme opens by name and which ends by
-/// opening the app. It runs when the alarm stopped and the person asked for it: from the wake guard, which stops the alarm
-/// in the app, or from the alarm's Stop button, whose request waits until a scene is active.
+/// opening the app. It runs when the alarm stopped and the person asked for it: from the wake guard, which stops the
+/// alarm in the app, or from the alarm's Stop button, whose request waits until a scene is active.
 @MainActor
 enum SleepModeOffRunner {
 

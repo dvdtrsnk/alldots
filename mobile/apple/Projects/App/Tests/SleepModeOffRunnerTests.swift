@@ -7,7 +7,8 @@ import XCTest
 final class SleepModeOffRunnerTests: XCTestCase {
 
     private func store(enabled: Bool) throws -> SleepModeOff {
-        let off = SleepModeOff(defaults: try XCTUnwrap(UserDefaults(suiteName: "SleepModeOffRunnerTests.\(UUID().uuidString)")))
+        let suite = "SleepModeOffRunnerTests.\(UUID().uuidString)"
+        let off = SleepModeOff(defaults: try XCTUnwrap(UserDefaults(suiteName: suite)))
         off.isEnabled = enabled
         return off
     }

@@ -41,11 +41,11 @@ final class SleepShortcutFileTests: XCTestCase {
     func testTheSleepModeShortcutsAreBundledButNeverHandedOutAsACustomCode() throws {
         XCTAssertFalse(SleepShortcutFile.availableCodes.contains("ON"))
         XCTAssertFalse(SleepShortcutFile.availableCodes.contains("OFF"))
-        let on = SleepShortcutTrigger.sleepModeOn()
-        XCTAssertEqual(SleepShortcutFile.bundledCode(for: on, others: Set(SleepShortcutFile.availableCodes)), "ON")
-        let stagedOn = try XCTUnwrap(SleepShortcutFile.staged(for: on))
+        let sleepOn = SleepShortcutTrigger.sleepModeOn()
+        XCTAssertEqual(SleepShortcutFile.bundledCode(for: sleepOn, others: Set(SleepShortcutFile.availableCodes)), "ON")
+        let stagedOn = try XCTUnwrap(SleepShortcutFile.staged(for: sleepOn))
         XCTAssertEqual(try Data(contentsOf: stagedOn).prefix(4), Data("AEA1".utf8))
-        XCTAssertTrue(SleepShortcutFile.name(of: on).hasSuffix("(ON)"))
+        XCTAssertTrue(SleepShortcutFile.name(of: sleepOn).hasSuffix("(ON)"))
     }
 
     func testTheShortcutThatTurnsSleepModeOffIsStagedUnderTheNameTheAppRunsItBy() throws {

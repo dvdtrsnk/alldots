@@ -1,9 +1,9 @@
 import Foundation
 
 /// Turning the Sleep Focus off when the alarm stops: the app opens a bundled shortcut by its name through the
-/// Shortcuts URL scheme. The shortcut turns the Focus off and ends by opening the app again. The request is kept in the device's defaults, because
-/// the alarm's Stop button runs in the app's process before its scene is on screen; the scene takes it when it becomes
-/// active.
+/// Shortcuts URL scheme. The shortcut turns the Focus off and ends by opening the app again. The request is kept in
+/// the device's defaults, because the alarm's Stop button runs in the app's process before its scene is on screen;
+/// the scene takes it when it becomes active.
 public final class SleepModeOff: @unchecked Sendable {
 
     /// The name of the bundled shortcut. It is not translated: the URL finds the shortcut by this exact name.
