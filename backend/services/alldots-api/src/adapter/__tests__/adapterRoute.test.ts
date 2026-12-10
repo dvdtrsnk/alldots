@@ -25,6 +25,7 @@ import {
 import { createAdapterRequestListener, type AdapterHandler } from "../adapterRoute.js";
 import { requireJsonObjectBody, requireStringField } from "../requestValidation.js";
 import { logger } from "../../logger.js";
+import { loggedStrings } from "../../__tests__/loggedStrings.js";
 
 function asVoid(
   listener: ReturnType<typeof createAdapterRequestListener>,
@@ -462,6 +463,44 @@ describe("adapter route (issue #238)", () => {
       expect(res.status).toBe(500);
       expect(await res.json()).toEqual({ error: { code: "internal_error" } });
     } finally {
+      await new Promise<void>((resolve) => failing.close(() => resolve()));
+    }
+  });
+
+  it("logs an unexpected handler error by name and code only, never its message or path", async () => {
+    const errors = vi.spyOn(logger, "error").mockImplementation(() => undefined);
+    const fileName = "Confidential_Divorce_Agreement.pdf";
+    const failing = createServer(
+      asVoid(
+        createAdapterRequestListener(pool, async () => {
+          const path = `/storage/tenant/files/${fileName}`;
+          throw Object.assign(new Error(`EACCES: permission denied, open '${path}'`), {
+            code: "EACCES",
+            syscall: "open",
+            path,
+          });
+        }),
+      ),
+    );
+    await new Promise<void>((resolve) => failing.listen(0, resolve));
+    const address = failing.address();
+    if (!address || typeof address === "string") throw new Error("expected a bound TCP address");
+    try {
+      const token = await tokenFor("filename-failure@example.com");
+      const res = await fetch(`http://127.0.0.1:${address.port}/mail/drafts`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({}),
+      });
+      expect(res.status).toBe(500);
+
+      expect(errors).toHaveBeenCalledWith(
+        { errorName: "Error", errorCode: "EACCES", method: "POST", path: "/mail/drafts" },
+        "Unexpected error handling request",
+      );
+      expect(errors.mock.calls.flatMap(loggedStrings).some((text) => text.includes(fileName))).toBe(false);
+    } finally {
+      errors.mockRestore();
       await new Promise<void>((resolve) => failing.close(() => resolve()));
     }
   });

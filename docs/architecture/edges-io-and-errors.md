@@ -288,7 +288,7 @@ Test it through the real route, not a shared test transaction.
   4. the Gmail Pub/Sub dispatcher;
   5. the mail live-sync root;
   6. the queue runtime;
-  7. `pool.end()`, bounded by `POOL_END_TIMEOUT_MS`.
+  7. the speech guard pool, then `pool.end()`, each bounded by `POOL_END_TIMEOUT_MS`.
 - A server tearing itself down uses `terminate()`, not a `close()` handshake that one unresponsive
   client can hold forever. The sync server's 1012 close is the exception, and it is safe only
   because its `WebSocketServer` is `noServer: true`.

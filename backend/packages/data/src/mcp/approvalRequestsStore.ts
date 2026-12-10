@@ -7,6 +7,7 @@ import { assertKnownValue, assertShape } from "../dbRowValidation.js";
 import { ValidationError } from "../errors.js";
 import { enqueueBadgeRefresh } from "../push/badgeRefreshEnqueue.js";
 import { INBOX_MODULE_ID } from "../seed/inboxPipelineKeys.js";
+import { touchSempThreadActivityOfRun } from "../semp/sempThreadActivity.js";
 import type { ApprovalOutcomeKind } from "./approvalConflictReason.js";
 import { isMcpItemId, parseMcpInvokeFailure, type McpInvokeFailure } from "./mcpFailure.js";
 
@@ -221,12 +222,12 @@ interface ApprovalRequestRow {
   agent_run_id: string;
   tool_name: string;
   risk_class: string;
-  payload: ApprovalRequestPayload;
+  payload: unknown;
   status: string;
   requested_at: string;
   decided_at: string | null;
   decided_by: string | null;
-  resource_snapshot: ApprovalResourceSnapshot;
+  resource_snapshot: unknown;
   execution_status: string;
   executed_at: string | null;
   execution_error: boolean | null;
@@ -236,16 +237,18 @@ interface ApprovalRequestRow {
   description: unknown;
 }
 
-function assertResourceSnapshotShape(value: ApprovalResourceSnapshot): ApprovalResourceSnapshot {
-  assertShape(
-    typeof value === "object" &&
-      value !== null &&
-      typeof value.kind === "string" &&
-      typeof value.resourceId === "string" &&
-      (value.sha256 === null || typeof value.sha256 === "string"),
-    "resource_snapshot",
+function isResourceSnapshot(value: unknown): value is ApprovalResourceSnapshot {
+  return (
+    isRecord(value) &&
+    typeof value.kind === "string" &&
+    typeof value.resourceId === "string" &&
+    (value.sha256 === null || typeof value.sha256 === "string")
   );
-  return value;
+}
+
+function assertResourceSnapshotShape(value: unknown): ApprovalResourceSnapshot {
+  assertShape(isResourceSnapshot(value), "resource_snapshot");
+  return value as ApprovalResourceSnapshot;
 }
 
 function assertNullableString(value: unknown, column: string): string | null {
@@ -253,25 +256,68 @@ function assertNullableString(value: unknown, column: string): string | null {
   return value as string | null;
 }
 
-function classifyOutcomePayload(value: unknown): "generic" | "mcp" {
-  if (!isRecord(value)) throw new Error("Invalid approval outcome payload");
-  if ("operationName" in value) {
-    if (typeof value.operationName !== "string" || value.operationName.length === 0) {
-      throw new Error("Invalid approval outcome payload");
-    }
-    return "generic";
-  }
-  if (!isMcpItemId(value.mcpToolRegistrationId) || !isMcpItemId(value.mcpServerItemId) || !isRecord(value.args)) {
-    throw new Error("Invalid approval outcome payload");
-  }
-  return "mcp";
+function isGenericOperationPayload(value: unknown): value is GenericOperationApprovalRequestPayload {
+  return (
+    isRecord(value) &&
+    typeof value.operationName === "string" &&
+    value.operationName.length > 0 &&
+    isRecord(value.actor) &&
+    typeof value.actor.runId === "string" &&
+    typeof value.actor.agentProjectItemId === "string" &&
+    typeof value.actor.userId === "string" &&
+    isResourceSnapshot(value.resourceSnapshot)
+  );
+}
+
+function isMcpInvokePayload(value: unknown): value is McpInvokeApprovalRequestPayload {
+  return (
+    isRecord(value) &&
+    isMcpItemId(value.mcpToolRegistrationId) &&
+    isMcpItemId(value.mcpServerItemId) &&
+    isRecord(value.args)
+  );
+}
+
+function isModuleToolPayload(value: unknown): value is ModuleToolApprovalRequestPayload {
+  return isRecord(value) && typeof value.moduleToolName === "string" && isRecord(value.args);
+}
+
+function isMailRecipient(value: unknown): boolean {
+  return (
+    isRecord(value) && typeof value.address === "string" && (value.name === undefined || typeof value.name === "string")
+  );
+}
+
+function isMailSendPayload(value: unknown): value is MailSendApprovalRequestPayload {
+  return (
+    isRecord(value) &&
+    typeof value.draftId === "string" &&
+    typeof value.draftHash === "string" &&
+    typeof value.mailboxId === "string" &&
+    Array.isArray(value.to) &&
+    value.to.every(isMailRecipient) &&
+    typeof value.subject === "string" &&
+    typeof value.body === "string"
+  );
+}
+
+const PAYLOAD_DISCRIMINATORS = ["operationName", "mcpToolRegistrationId", "moduleToolName", "draftHash"] as const;
+
+function parseApprovalRequestPayload(value: unknown): ApprovalRequestPayload {
+  assertShape(isRecord(value) && PAYLOAD_DISCRIMINATORS.filter((key) => key in value).length === 1, "payload");
+  if (isGenericOperationPayload(value)) return value;
+  if (isMcpInvokePayload(value)) return value;
+  if (isModuleToolPayload(value)) return value;
+  assertShape(isMailSendPayload(value), "payload");
+  return value as MailSendApprovalRequestPayload;
 }
 
 function rowToApprovalRequest(row: ApprovalRequestRow): ApprovalRequest {
+  const payload = parseApprovalRequestPayload(row.payload);
   if (
     isRecord(row.execution_result_jsonb) &&
     "failure" in row.execution_result_jsonb &&
-    classifyOutcomePayload(row.payload) === "mcp"
+    isMcpInvokeApprovalRequestPayload(payload)
   ) {
     parseMcpInvokeFailure(row.execution_result_jsonb.failure);
     if (row.execution_error !== true || typeof row.execution_result_jsonb.text !== "string") {
@@ -283,7 +329,7 @@ function rowToApprovalRequest(row: ApprovalRequestRow): ApprovalRequest {
     agentRunId: row.agent_run_id,
     toolName: row.tool_name,
     riskClass: assertKnownValue(RISK_CLASSES, row.risk_class, "risk_class"),
-    payload: row.payload,
+    payload,
     status: assertKnownValue(APPROVAL_REQUEST_STATUSES, row.status, "status"),
     requestedAt: row.requested_at,
     decidedAt: row.decided_at,
@@ -356,13 +402,8 @@ export async function insertPendingApprovalRequest(
     };
   }
   const created = rowToApprovalRequest(requireSingleRow(rows, "approval_requests insert RETURNING"));
-  // Bumps the run's thread in the activity ordering inside the caller's transaction. GREATEST never lowers newer
-  // activity (`now()` is the transaction start). A replayed tool call is not new activity.
-  await client.query(
-    `UPDATE semp_threads SET last_activity_at = GREATEST(last_activity_at, now())
-      WHERE id = (SELECT thread_id FROM agent_runs WHERE id = $1)`,
-    [input.agentRunId],
-  );
+  // A replayed tool call is not new activity.
+  await touchSempThreadActivityOfRun(client, input.agentRunId);
   // The actor's pending badge changes.
   const actor = await client.query<{ actor_user_id: string }>("SELECT actor_user_id FROM agent_runs WHERE id = $1", [
     input.agentRunId,

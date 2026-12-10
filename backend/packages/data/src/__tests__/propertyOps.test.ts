@@ -3,6 +3,8 @@ import type { Pool } from "pg";
 import { getTestPool, resetDatabase } from "../testSupport/testDb.js";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
 import { ForbiddenError, NotFoundError, PropertyLockedError, ValidationError } from "../errors.js";
+import { propertyDeleteWithClient } from "../chokePoint/propertyOps.js";
+import { withTransaction } from "../db/pool.js";
 
 let pool: Pool;
 let chokePoint: ChokePoint;
@@ -228,6 +230,38 @@ describe("choke-point propertyOps", () => {
     const deletedAmount = await chokePoint.deleteProperty(amount.id);
     expect(deletedAmount.id).toBe(amount.id);
     expect(await chokePoint.getProperty(amount.id)).toBeNull();
+  });
+
+  it("a delete that loses a race to a concurrent delete of the same property answers not found", async () => {
+    const db = await chokePoint.createDatabase({ name: "Db" });
+    const property = await chokePoint.createProperty({ databaseId: db.id, key: "note", name: "Note", type: "text" });
+    let releaseWinner!: () => void;
+    const winnerMayCommit = new Promise<void>((resolve) => (releaseWinner = resolve));
+    let winnerDeleted!: () => void;
+    const winnerHasDeleted = new Promise<void>((resolve) => (winnerDeleted = resolve));
+    const winner = withTransaction(pool, async (client) => {
+      await propertyDeleteWithClient(client, property.id);
+      winnerDeleted();
+      await winnerMayCommit;
+    });
+    await winnerHasDeleted;
+
+    const loserOutcome = chokePoint.deleteProperty(property.id).then(
+      () => null,
+      (err: unknown) => err,
+    );
+    for (let attempt = 0; attempt < 200; attempt++) {
+      const { rows } = await pool.query<{ waiting: number }>(
+        `SELECT count(*)::int AS waiting FROM pg_stat_activity
+         WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE 'DELETE FROM properties%'`,
+      );
+      if ((rows[0]?.waiting ?? 0) > 0) break;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    releaseWinner();
+    await winner;
+
+    expect(await loserOutcome).toBeInstanceOf(NotFoundError);
   });
 
   describe("findPropertiesByKey (issue #432)", () => {

@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
@@ -42,7 +42,15 @@ import {
 } from "./audioGatewayClient.js";
 import { createInboxAttachmentMetadataTask } from "./inboxAttachmentMetadata.js";
 import { createInboxVoiceNoteTranscribeTask, MAX_VOICE_NOTE_BYTES } from "./inboxVoiceNoteTranscribe.js";
-import { generateImageFixture, generateM4aFixture } from "./__tests__/fixtures/mediaFixtures.js";
+import {
+  decodeSpeech,
+  forgeM4aClaimedDuration,
+  forgeMp3FrameCount,
+  generateImageFixture,
+  generateM4aFixture,
+  generateMp3WithCoverArtFixture,
+  generateSilentMp3Fixture,
+} from "./__tests__/fixtures/mediaFixtures.js";
 
 // The real metadata job (real ffprobe) queues the job under test; the gateway is a recording fake, on the
 // runtime role pool with a second tenant. The default HTTP client is proven against a local server.
@@ -276,6 +284,14 @@ async function heartbeatJobCount(): Promise<number> {
   return rows[0]?.n ?? -1;
 }
 
+/** How much audio the provider would transcribe from `audio`: its decoded length, not what a header says. */
+async function decodedSeconds(audio: Uint8Array): Promise<number> {
+  const path = join(blobDir, `decoded-${randomUUID()}.ogg`);
+  await writeFile(path, audio);
+  const pcm = await decodeSpeech(path);
+  return pcm.length / 2 / 16000;
+}
+
 function enqueueVoiceJob(tenant: string, itemId: string): Promise<void> {
   return inTenant(tenant, (client) => enqueueInboxVoiceNoteTranscribe(client, itemId));
 }
@@ -286,8 +302,7 @@ describe("the inboxVoiceNoteTranscribe job (issue gh-1980)", () => {
       { label: "a person who typed a text", text: "Blood pressure 135/85" },
       { label: "a person who typed nothing", text: "" },
     ])("fills transcribedText from a 40-second note and leaves the text of $label unchanged", async ({ text }) => {
-      const bytes = await generateM4aFixture(40);
-      const note = await attachAudio(tenantA, bytes, { text });
+      const note = await attachAudio(tenantA, await generateM4aFixture(40), { text });
 
       await runQueue();
 
@@ -299,13 +314,44 @@ describe("the inboxVoiceNoteTranscribe job (issue gh-1980)", () => {
       });
       expect(gateway.requests).toHaveLength(1);
       const [request] = gateway.requests;
-      expect(Buffer.from(request?.audio ?? []).equals(bytes)).toBe(true);
       expect(request?.audioSeconds).toBe(40);
       expect(request?.language).toBeUndefined();
-      const stored = await inTenant(tenantA, (client) => getInboxAttachment(client, note.attachmentId));
-      expect(request?.mimeType).toBe(stored?.mimeType);
-      expect(request?.mimeType).toMatch(/^audio\//);
+      expect(request?.mimeType).toBe("audio/ogg");
+      expect(request?.filename).toBe("voice-note.opus");
+      expect(await decodedSeconds(request?.audio ?? new Uint8Array())).toBeCloseTo(40, 0);
       expect(await voiceJobs()).toEqual([]);
+    });
+
+    it.each([
+      {
+        label: "an M4A whose sample timing claims 10 seconds",
+        forge: async () => forgeM4aClaimedDuration(await generateM4aFixture(40), 10),
+      },
+      {
+        label: "an MP3 whose header claims 3 seconds",
+        forge: async () => forgeMp3FrameCount(await generateSilentMp3Fixture(60), 42),
+      },
+    ])("sends the provider no more audio than the duration it bills, for $label", async ({ forge }) => {
+      await attachAudio(tenantA, await forge());
+
+      await runQueue();
+
+      const [request] = gateway.requests;
+      expect(gateway.requests).toHaveLength(1);
+      const billed = request?.audioSeconds ?? Number.NaN;
+      expect(billed).toBeGreaterThan(1);
+      expect(billed).toBeLessThan(12);
+      expect(await decodedSeconds(request?.audio ?? new Uint8Array())).toBeLessThanOrEqual(billed + 0.1);
+    });
+
+    it("transcribes the audio of an MP3 that carries a cover picture", async () => {
+      await attachAudio(tenantA, await generateMp3WithCoverArtFixture(3));
+
+      await runQueue();
+
+      const [request] = gateway.requests;
+      expect(gateway.requests).toHaveLength(1);
+      expect(await decodedSeconds(request?.audio ?? new Uint8Array())).toBeCloseTo(3, 0);
     });
 
     it("transcribes only the notes shorter than 120 seconds: 119 is transcribed, 120 and 121 are not", async () => {
@@ -683,11 +729,7 @@ describe("the inboxVoiceNoteTranscribe job (issue gh-1980)", () => {
         authorization: "Bearer test-internal-token",
         tenant: tenantA,
       });
-      expect(received[0]?.body).toMatchObject({
-        audioBase64: bytes.toString("base64"),
-        audioSeconds: 40,
-        filename: "voice-note",
-      });
+      expect(received[0]?.body).toMatchObject({ audioSeconds: 40, filename: "voice-note.opus" });
       expect((await propertiesOf(tenantA, note.inboxItemId)).transcribedText).toBe("From the gateway.");
     });
 

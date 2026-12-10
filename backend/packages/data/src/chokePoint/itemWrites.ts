@@ -491,7 +491,10 @@ export async function createItemReportingReplay(
       return itemProperties;
     },
   );
-  if (!created) return { item: inserted, created: false };
+  if (!created) {
+    await assertWriterDatabaseAccess(client, options.writer, input.databaseId, "write", inserted.id);
+    return { item: inserted, created: false };
+  }
 
   // In the same transaction, so a rejection rolls the row back.
   await runItemCreateHooks({

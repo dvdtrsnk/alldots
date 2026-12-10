@@ -1,5 +1,5 @@
 import type { PoolClient } from "pg";
-import { EMAIL_PATTERN } from "../auth/authActions.js";
+import { EMAIL_PATTERN, MAX_EMAIL_LENGTH } from "../auth/authActions.js";
 import { normalizeEmail } from "../auth/emailNormalization.js";
 import { generateOpaqueToken } from "../auth/token.js";
 import { getUserById } from "../auth/usersStore.js";
@@ -99,7 +99,7 @@ export interface CreatedInvite {
  */
 export async function createInvite(client: PoolClient, input: CreateInviteInput): Promise<CreatedInvite> {
   const email = normalizeEmail(input.email);
-  if (!EMAIL_PATTERN.test(email)) {
+  if (email.length > MAX_EMAIL_LENGTH || !EMAIL_PATTERN.test(email)) {
     throw new ValidationError("'email' must be a valid email address", { field: "email" });
   }
 

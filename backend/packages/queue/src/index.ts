@@ -12,6 +12,7 @@ import {
   TenantScopeMissingError,
   withTraceContext,
 } from "@alldots/shared";
+import { describeFailure, graphileLogger } from "./graphileLogger.js";
 import { logger } from "./logger.js";
 
 export type { TaskList, Task, Runner } from "graphile-worker";
@@ -664,14 +665,14 @@ export function registerTask(name: string, handler: Task): Task {
           cleared = await jobKeyWasCleared(helpers);
         } catch (lookupErr) {
           logger.error(
-            { err: lookupErr, jobId, jobName: name, jobKey: helpers.job.key },
+            { ...describeFailure(lookupErr), jobId, jobName: name, jobKey: helpers.job.key },
             "Failed to check whether the superseded job's key was cleared; propagating the original handler error",
           );
           throw err;
         }
         if (cleared) {
           logger.warn(
-            { err, jobId, jobName: name, jobKey: helpers.job.key },
+            { ...describeFailure(err), jobId, jobName: name, jobKey: helpers.job.key },
             "Job was superseded by a re-enqueue under the same key while it ran; its failure is not retried",
           );
           return;
@@ -710,7 +711,7 @@ export function resolveSempChatQueueConcurrency(env: NodeJS.ProcessEnv): number 
 /** Runs the worker loop; resolves a `Runner` whose `.stop()` shuts it down. */
 export async function runWorker(options: RunnerOptions): Promise<Runner> {
   const runner = await runAsSystem("queue-worker", () =>
-    graphileRun({ concurrency: resolveQueueConcurrency(process.env), ...options }),
+    graphileRun({ concurrency: resolveQueueConcurrency(process.env), logger: graphileLogger, ...options }),
   );
   // `stop()` may be called from a signal handler with no scope; its release queries still need one.
   return { ...runner, stop: (reason) => runAsSystem("queue-worker", () => runner.stop(reason)) };
@@ -726,6 +727,7 @@ export async function runOnce(options: RunnerOptions, overrideTaskList?: TaskLis
   await runAsSystem("queue-worker", () =>
     graphileRunOnce(
       {
+        logger: graphileLogger,
         ...options,
         preset: {
           extends: options.preset ? [options.preset] : [],

@@ -281,7 +281,7 @@ export function createPiMessagesRequestListener(pool: Pool, options: PiMessagesH
         }
         if (event.type === "error") {
           res.end();
-          throw new ProviderCallError(event.error.errorMessage ?? `Provider stream ended with '${event.reason}'`);
+          throw new ProviderCallError(`Provider stream ended with '${event.reason}'`);
         }
       }
       throw new ProviderCallError("Provider stream ended without a terminal event");
@@ -356,8 +356,18 @@ export function createPiMessagesRequestListener(pool: Pool, options: PiMessagesH
           // Anything else that escaped before the head was written (the reservation itself failing)
           // is not a provider failure; the outer handler answers it as a 500.
           if (!res.headersSent) throw err;
-          // The `failed` row has no usage, so this log carries the cause. Never log the context or key.
-          logger.error({ err, provider: PROVIDER, model: model.id, agentRunId }, "Streamed provider call failed");
+          // The `failed` row has no usage, so this log carries the failure class and, for a
+          // ProviderCallError, its fixed message. Provider error text and the context never go in a log.
+          logger.error(
+            {
+              errorName: err instanceof Error ? err.name : typeof err,
+              ...(err instanceof ProviderCallError ? { reason: err.message } : {}),
+              provider: PROVIDER,
+              model: model.id,
+              agentRunId,
+            },
+            "Streamed provider call failed",
+          );
           if (isOpen(res)) res.end();
         }
       });

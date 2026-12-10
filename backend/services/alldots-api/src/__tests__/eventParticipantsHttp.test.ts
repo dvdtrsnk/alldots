@@ -287,7 +287,7 @@ describe("Event participants over HTTP (issue #1757)", () => {
       for (const targetItemId of [`{${petr}}`, petr.replaceAll("-", "")]) {
         expect(await relationPut({ ...edge, targetItemId })).toEqual({
           code: -32602,
-          data: { field: "targetItemId", reason: "nonCanonicalItemId" },
+          data: { field: "targetItemId" },
         });
       }
       expect(await relationPut({ ...edge, targetItemId: petr })).toEqual({

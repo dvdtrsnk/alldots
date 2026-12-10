@@ -3554,26 +3554,40 @@ describe("transcription steps 4-8 (merge, summarize, match, suggest speakers, fi
       ]);
     });
 
-    /** Runs the file's queued job once, capturing what the app logger and graphile-worker print; returns its queue row. */
+    /**
+     * Runs the file's queued job once; returns its queue row, everything the pino loggers wrote, and the queue
+     * logger's "Queue job failed" records (where graphile-worker's failure log goes) as JSON lines.
+     */
     async function runObservedJob(fileItemId: string, maxAttempts: number, task: QueueTask = pipelineTask()) {
       const key = await enqueuePipeline(fileItemId, maxAttempts);
       observedLogs.chunks.length = 0;
-      const graphile = vi.spyOn(console, "error");
-      let workerOutput: string;
-      try {
-        await runPipelineJobs(task);
-        workerOutput = inspect(graphile.mock.calls, { depth: 8 });
-      } finally {
-        graphile.mockRestore();
-      }
-      return { job: (await readJobs(key))[0], appOutput: observedLogs.chunks.join(""), workerOutput };
+      await runPipelineJobs(task);
+      const workerRecords = observedLogRecords().filter((record) => record.msg === "Queue job failed");
+      expect(workerRecords).toHaveLength(1);
+      expect(workerRecords[0]).toMatchObject({ errorName: TASK_FAILED.name, attempt: 1, maxAttempts });
+      expect(workerRecords[0]).not.toHaveProperty("err");
+      expect(workerRecords[0]).not.toHaveProperty("cause");
+      return {
+        job: (await readJobs(key))[0],
+        appOutput: observedLogs.chunks.join(""),
+        workerOutput: workerRecords.map((record) => JSON.stringify(record)).join("\n"),
+      };
+    }
+
+    /** Parses every pino record captured since the last reset. */
+    function observedLogRecords() {
+      return observedLogs.chunks
+        .flatMap((chunk) => chunk.split("\n").filter(Boolean))
+        .map((line) =>
+          z.object({ msg: z.string(), errorName: z.string().optional() }).passthrough().parse(JSON.parse(line)),
+        );
     }
 
     it.each([
       [1, "error", 1],
       [3, "pending", 0],
     ] as const)(
-      "keeps the provider's diagnostic out of worker output, application logs and queue state, max attempts %s",
+      "keeps the provider's diagnostic out of the queue failure log, application logs and queue state, max attempts %s",
       async (maxAttempts, status, notifications) => {
         const { file } = await createSourceFile();
         await createUser();
@@ -3584,7 +3598,6 @@ describe("transcription steps 4-8 (merge, summarize, match, suggest speakers, fi
 
         expect(job?.attempts).toBe(1);
         expect(job?.last_error).toContain("Transcription task failed");
-        expect(workerOutput).toContain("Transcription task failed");
         for (const output of [job?.last_error, appOutput, workerOutput]) expect(output).not.toContain(sentinel);
         // The diagnostic stays only on the automation row.
         const transcript = await readTranscript(file.id);
@@ -3637,17 +3650,12 @@ describe("transcription steps 4-8 (merge, summarize, match, suggest speakers, fi
       expect(inspect(outward)).not.toContain(sentinel);
       expect(observedLogs.chunks.join("")).toContain("Job was superseded by a re-enqueue");
       expect(observedLogs.chunks.join("")).not.toContain(sentinel);
-      const queueRecords = observedLogs.chunks
-        .flatMap((chunk) => chunk.split("\n").filter(Boolean))
-        .map((line) =>
-          z
-            .object({ msg: z.string(), err: z.record(z.string(), z.unknown()).optional() })
-            .passthrough()
-            .parse(JSON.parse(line)),
-        );
-      const superseded = queueRecords.find((record) => record.msg.startsWith("Job was superseded by a re-enqueue"));
-      expect(superseded?.err).toBeDefined();
-      expect(superseded?.err).not.toHaveProperty("cause");
+      const superseded = observedLogRecords().find((record) =>
+        record.msg.startsWith("Job was superseded by a re-enqueue"),
+      );
+      expect(superseded?.errorName).toBeDefined();
+      expect(superseded).not.toHaveProperty("err");
+      expect(superseded).not.toHaveProperty("cause");
       expect(summaryClient.calls.length).toBeGreaterThan(0);
     });
 
@@ -3660,7 +3668,6 @@ describe("transcription steps 4-8 (merge, summarize, match, suggest speakers, fi
         const { job, appOutput, workerOutput } = await runObservedJob(file.id, 1);
         expect(job?.last_error).toContain("Transcription task failed");
         expect(appOutput).toContain("Failed to record a transcription failure");
-        expect(workerOutput).toContain("Transcription task failed");
         for (const sentinel of ["PRIVATE_ORIGINAL_RECORD_FAILURE_1386", "PRIVATE_RECORDING_FAILURE_1386"])
           for (const output of [job?.last_error, appOutput, workerOutput]) expect(output).not.toContain(sentinel);
         const transcript = await readTranscript(file.id);
@@ -3688,7 +3695,6 @@ describe("transcription steps 4-8 (merge, summarize, match, suggest speakers, fi
 
       expect(job?.last_error).toContain("Transcription task failed");
       expect(appOutput).toContain("Failed to delete normalized audio that no blob references");
-      expect(workerOutput).toContain("Transcription task failed");
       for (const sentinel of ["PRIVATE_STORAGE_FAILURE_1386", "PRIVATE_CLEANUP_FAILURE_1386"])
         for (const output of [job?.last_error, appOutput, workerOutput]) expect(output).not.toContain(sentinel);
     });
@@ -3706,7 +3712,6 @@ describe("transcription steps 4-8 (merge, summarize, match, suggest speakers, fi
         const { job, appOutput, workerOutput } = await runObservedJob(file.id, 1);
 
         expect(job?.last_error).toContain("Transcription task failed");
-        expect(workerOutput).toContain("Transcription task failed");
         for (const output of [job?.last_error, appOutput, workerOutput]) expect(output).not.toContain(original);
         const automations = await pool.query<{ count: number }>("SELECT count(*)::int AS count FROM item_automation");
         expect(automations.rows[0]?.count).toBe(0);

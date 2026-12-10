@@ -4,6 +4,7 @@ import { DatabaseError, type Pool } from "pg";
 import { runAsSystem, runInTenant } from "@alldots/shared";
 import {
   ChokePointError,
+  describeModuleToolFailure,
   ForbiddenError,
   RateLimitedError,
   retryingTransientConflicts,
@@ -159,7 +160,10 @@ export function createAdapterRequestListener(
         logger.info({ method: req.method, path: pathname }, "The client closed the request before it was answered");
         return;
       }
-      logger.error({ err, method: req.method, path: pathname }, "Unexpected error handling request");
+      logger.error(
+        { ...describeModuleToolFailure(err), method: req.method, path: pathname },
+        "Unexpected error handling request",
+      );
       sendJson(res, 500, { error: { code: "internal_error" } });
     }
   }
@@ -167,7 +171,7 @@ export function createAdapterRequestListener(
   // The fallback itself can reject, and HTTP listeners may ignore the returned promise.
   return function handleRequestSafely(req: IncomingMessage, res: ServerResponse): Promise<void> {
     return handleRequest(req, res).catch((err: unknown) => {
-      logger.error({ err }, "Unhandled error in the request listener");
+      logger.error(describeModuleToolFailure(err), "Unhandled error in the request listener");
       if (res.headersSent) {
         res.end();
         return;

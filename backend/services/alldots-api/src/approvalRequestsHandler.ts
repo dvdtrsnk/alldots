@@ -17,7 +17,7 @@ import {
 } from "@alldots/data";
 import type { Pool } from "pg";
 import { toPublicErrorBody } from "./adapter/errorContract.js";
-import { assertUuid } from "./adapter/requestValidation.js";
+import { assertUuid, requireJsonObjectBody } from "./adapter/requestValidation.js";
 import { PayloadTooLargeError, readJsonBody, sendJson } from "./adapter/http.js";
 import { runInTenant } from "@alldots/shared";
 import { authenticateRequest } from "./authHandler.js";
@@ -188,7 +188,7 @@ export function createApprovalRequestsRequestListener(pool: Pool) {
           sendJson(res, 200, detail);
           return;
         }
-        const body = (await readJsonBody(req, { maxBytes: MAX_BODY_BYTES })) as { decision?: unknown };
+        const body = requireJsonObjectBody(await readJsonBody(req, { maxBytes: MAX_BODY_BYTES }));
         if (body.decision !== "approved" && body.decision !== "rejected") {
           sendJson(res, 400, { error: "'decision' must be 'approved' or 'rejected'" });
           return;

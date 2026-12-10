@@ -1362,6 +1362,50 @@ describe("generic operation MCP contract", () => {
     expect(await chokePoint.getDatabase(fx.database.id)).toEqual(databaseBefore);
   });
 
+  it.each<{ operation: GenericOperationName; fields: string[] }>([
+    { operation: "database.get", fields: ["databaseId"] },
+    { operation: "database.patch", fields: ["databaseId"] },
+    { operation: "database.archive", fields: ["databaseId"] },
+    { operation: "database.restore", fields: ["databaseId"] },
+    { operation: "database.query", fields: ["databaseId"] },
+    { operation: "property.list", fields: ["databaseId"] },
+    { operation: "property.get", fields: ["propertyId"] },
+    { operation: "property.getByKey", fields: ["databaseId"] },
+    { operation: "property.create", fields: ["databaseId"] },
+    { operation: "property.patch", fields: ["propertyId"] },
+    { operation: "property.delete", fields: ["propertyId"] },
+    { operation: "view.get", fields: ["viewId"] },
+    { operation: "view.create", fields: ["databaseId"] },
+    { operation: "view.patch", fields: ["viewId"] },
+    { operation: "view.delete", fields: ["viewId"] },
+    { operation: "view.query", fields: ["viewId"] },
+    { operation: "viewItem.add", fields: ["viewId", "itemId"] },
+    { operation: "viewItem.remove", fields: ["viewId", "itemId"] },
+    { operation: "viewItem.reorder", fields: ["viewId", "itemId"] },
+    { operation: "item.get", fields: ["itemId"] },
+    { operation: "item.create", fields: ["databaseId"] },
+    { operation: "item.patch", fields: ["itemId"] },
+    { operation: "item.delete", fields: ["itemId"] },
+    { operation: "item.restore", fields: ["itemId"] },
+    { operation: "relation.put", fields: ["relationPropertyId", "callerItemId", "targetItemId"] },
+    { operation: "relation.delete", fields: ["relationPropertyId", "callerItemId", "targetItemId"] },
+  ])("refuses a malformed $fields of $operation with -32602 naming the field", async ({ operation, fields }) => {
+    const baseUrl = await startServer();
+    const fx = await buildFixtures();
+    const testCase = CASES[operation];
+    await testCase.prepare?.(fx);
+    const valid = testCase.args(fx);
+    if (typeof valid !== "object" || valid === null) throw new Error(`The ${operation} case has no arguments`);
+    const databaseBefore = await chokePoint.getDatabase(fx.database.id);
+    for (const field of fields) {
+      expect(valid, `${operation} carries ${field}`).toHaveProperty(field);
+      const body = await rpc(baseUrl, await authHeader(), `alldots.${operation}`, { ...valid, [field]: "not-a-uuid" });
+      expect(body.error?.code).toBe(-32602);
+      expect(body.error?.data).toMatchObject({ field });
+    }
+    expect(await chokePoint.getDatabase(fx.database.id)).toEqual(databaseBefore);
+  });
+
   describe.each([
     { actor: "a plain human-session actor", agent: false },
     { actor: "a run credential scoped to the operation's capability", agent: true },

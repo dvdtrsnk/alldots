@@ -1144,8 +1144,9 @@ on-demand content and attachment reads and the provider search.
   (`hasAttachmentAwaitingMetadata`).
 - Voice notes: `inboxVoiceNoteTranscribe` (key `inbox-voice-note:<item>`, replace mode, transcribe runtime)
   writes `Inbox.transcribedText`, a system property owned by the transcribe process; the person-owned `text` is
-  never written. The write locks the item and writes only if the set of voice notes is unchanged, else fails
-  for retry.
+  never written. Each note goes to the gateway as Ogg Opus that ffmpeg cut to the sample count of the stored
+  duration, so the provider never receives more audio than the gateway bills. The write locks the item and
+  writes only if the set of voice notes is unchanged, else fails for retry.
 
 ### Tick and the source lock protocol
 

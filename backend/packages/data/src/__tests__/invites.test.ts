@@ -132,9 +132,12 @@ describe("invites (issue #1040)", () => {
     expect(await rows()).toHaveLength(1);
   });
 
-  it("sends nothing and writes no row when the email is malformed", async () => {
+  it.each([
+    ["is malformed", "not-an-email"],
+    ["is longer than 254 characters", `${"a".repeat(243)}@example.com`],
+  ])("sends nothing and writes no row when the email %s", async (_name, email) => {
     const mailer = recordingMailer();
-    const attempt = invite("not-an-email", mailer);
+    const attempt = invite(email, mailer);
 
     await expect(attempt).rejects.toBeInstanceOf(ValidationError);
     await expect(attempt).rejects.toMatchObject({ details: { field: "email" } });

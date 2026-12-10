@@ -2,6 +2,7 @@ import { ValidationError } from "../errors.js";
 import type { PropertyRow } from "../types.js";
 import { parseRollupConfig } from "../rollup/config.js";
 import type { SortSpec, SystemSortField } from "./sortSpec.js";
+import { guardedDateTime, guardedNumeric } from "./storedValueGuards.js";
 
 export type SortProperties = Map<string, Pick<PropertyRow, "type" | "config">>;
 
@@ -18,11 +19,12 @@ const DATE_ONLY_SORT_PATTERN = "^\\d{4}-\\d{2}-\\d{2}$";
 
 /**
  * A `::timestamptz` key reads a date-only string via `::date` at midnight UTC explicitly, so it sorts by day
- * whatever the session's zone.
+ * whatever the session's zone. A stored value that does not read as the key's type sorts as NULL, last.
  */
 function castSortKey(valueSql: string, cast: ReturnType<typeof sortKeyCast>): string {
+  if (cast === "::numeric") return guardedNumeric(valueSql);
   if (cast !== "::timestamptz") return `(${valueSql})${cast}`;
-  return `(CASE WHEN (${valueSql}) ~ '${DATE_ONLY_SORT_PATTERN}' THEN (${valueSql})::date::timestamp AT TIME ZONE 'UTC' ELSE (${valueSql})::timestamptz END)`;
+  return `(CASE WHEN (${valueSql}) ~ '${DATE_ONLY_SORT_PATTERN}' THEN ${guardedDateTime(valueSql, "date")}::timestamp AT TIME ZONE 'UTC' ELSE ${guardedDateTime(valueSql, "timestamptz")} END)`;
 }
 
 /** The SQL collation names come only from this closed list. */
@@ -150,6 +152,13 @@ export function compileSortKeyset(
       bound = optionPosition(params.length, boundText);
     }
     const op = sort.direction === "asc" ? ">" : "<";
+    if (key.kind === "property" && sortKeyCast(key.property) !== "") {
+      // A cursor value the guarded cast cannot read binds as NULL, which orders last like a stored NULL.
+      return {
+        after: `(${bound} IS NOT NULL AND (${expression} ${op} ${bound} OR ${expression} IS NULL))`,
+        same: `${expression} IS NOT DISTINCT FROM ${bound}`,
+      };
+    }
     return {
       after: `(${expression} ${op} ${bound} OR ${expression} IS NULL)`,
       same: `${expression} = ${bound}`,

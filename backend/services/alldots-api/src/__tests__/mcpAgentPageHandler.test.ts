@@ -244,6 +244,16 @@ describe("createMcpAgentPageRequestListener", () => {
     expect(res.status).toBe(400);
   });
 
+  it.each(["null", "[]"])("rejects a grant PATCH with the JSON body %s with 400", async (body) => {
+    const res = await fetch(`${baseUrl}/api/projects/${randomUUID()}/mcp-grants/${randomUUID()}`, {
+      method: "PATCH",
+      headers: { ...(await authHeader()), "Content-Type": "application/json" },
+      body,
+    });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ code: "validation_failed" });
+  });
+
   it("maps a grant PATCH for an unknown mcpToolRegistrationId to a 404 response", async () => {
     const res = await fetch(`${baseUrl}/api/projects/${randomUUID()}/mcp-grants/${randomUUID()}`, {
       method: "PATCH",

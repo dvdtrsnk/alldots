@@ -519,7 +519,7 @@ describe("rollup engine", () => {
     expect(item?.computed[sumProp.key]).toBe(5);
   });
 
-  it("ignores a non-ISO date in a latest rollup and completes the job on its first attempt", async () => {
+  it("ignores a non-ISO or impossible date in a latest rollup and completes the job on its first attempt", async () => {
     const projects = await chokePoint.createDatabase({ name: "P3" });
     const tasks = await chokePoint.createDatabase({ name: "T3" });
     await chokePoint.createProperty({ databaseId: tasks.id, key: "due", name: "Due", type: "date" });
@@ -538,7 +538,7 @@ describe("rollup engine", () => {
     });
     await drainQueue();
     const project = await chokePoint.createItem({ databaseId: projects.id, properties: {} });
-    for (const due of ["2026-01-05", "2026-03-10T12:00:00Z", "tomorrow"]) {
+    for (const due of ["2026-01-05", "2026-03-10T12:00:00Z", "tomorrow", "2026-13-45", "2026-02-30"]) {
       const task = await chokePoint.createItem({ databaseId: tasks.id, properties: { due } });
       await chokePoint.createRelation({
         relationPropertyId: relation.id,

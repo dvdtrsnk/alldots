@@ -104,6 +104,8 @@ export interface AppOptions {
   /** `GET /api/blobs/:id` also reads from it. Defaults to `blobStorage`. */
   mailAttachmentStorage?: BlobStorageWriter;
   speechGateway?: HttpAiGatewayClientConfig;
+  /** Holds the advisory-lock sessions of read-aloud fills, apart from the pool the requests themselves use. */
+  speechGuardPool?: Pool;
   maxFileSizeBytes: number;
   /** Login throttling keys on the last `X-Forwarded-For` hop. */
   trustProxy?: boolean;
@@ -277,7 +279,12 @@ export async function createDispatcher(
     mailAttachments: options.mailAttachmentStorage ?? options.blobStorage,
   });
   const pageMarkdownListener = createPageMarkdownRequestListener(pool, genericApplicationService);
-  const speechListener = createSempSpeechRequestListener(pool, options.blobStorage, options.speechGateway);
+  const speechListener = createSempSpeechRequestListener(
+    pool,
+    options.blobStorage,
+    options.speechGateway,
+    options.speechGuardPool,
+  );
   const graphWebhookListener = createGraphWebhookRequestListener(pool, { trustProxy: options.trustProxy ?? false });
   // One limiter for both calendar webhooks, so a client address has one budget across them.
   const calendarWebhookOptions = {
@@ -299,6 +306,12 @@ export async function createDispatcher(
   // Every request mints its own trace id; `AsyncLocalStorage` carries it through the promise chains
   // the matched route starts.
   function dispatch(req: IncomingMessage, res: ServerResponse): void {
+    // Node's HTTP parser accepts request targets such as `//` that `new URL` rejects; every handler
+    // parses the target against this same base, so refusing them here keeps those parses from throwing.
+    if (URL.parse(req.url ?? "/", "http://localhost") === null) {
+      sendJson(res, 400, { error: { code: "validation_failed" } });
+      return;
+    }
     // A page on another origin can send an unsafe request with the session cookie attached, so
     // every such request is checked before routing. Apple's form post is the one exemption.
     if (!SAFE_METHODS.has(req.method ?? "") && !isAllowedOrigin(req) && !isAppleSignInFormPost(req)) {

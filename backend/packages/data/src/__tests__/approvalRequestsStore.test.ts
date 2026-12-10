@@ -19,6 +19,7 @@ import { withTransaction } from "../db/pool.js";
 import { getOrCreateTickThread } from "../semp/sempTickThreadStore.js";
 import {
   type ApprovalDescription,
+  type ApprovalRequestPayload,
   createPendingApprovalRequest,
   getApprovalRequest,
   getApprovalRequestForOwner,
@@ -1133,13 +1134,110 @@ describe("approvalRequestsStore (issue #130)", () => {
           "UPDATE approval_requests SET payload = $2::jsonb, execution_error = true, execution_result_jsonb = $3::jsonb WHERE id = $1",
           [id, JSON.stringify(payload), JSON.stringify(outcome)],
         );
-        await expect(getApprovalRequest(pool, id)).rejects.toThrow("Invalid approval outcome payload");
+        await expect(getApprovalRequest(pool, id)).rejects.toThrow("Malformed payload in database row");
       }
       await pool.query("UPDATE approval_requests SET payload = $2::jsonb WHERE id = $1", [
         id,
         JSON.stringify({ mcpToolRegistrationId: registration, mcpServerItemId: server, args: {}, legacy: true }),
       ]);
       expect((await getApprovalRequest(pool, id))?.executionResult).toEqual(outcome);
+    });
+  });
+
+  describe("approval_requests.payload shape on every read", () => {
+    const snapshot = { kind: "test", resourceId: "test", sha256: null };
+    const validPayloads: Array<[string, () => ApprovalRequestPayload]> = [
+      [
+        "a generic operation",
+        () => ({
+          operationName: "item.delete",
+          canonicalInput: { itemId: randomUUID() },
+          actor: { runId: randomUUID(), agentProjectItemId: randomUUID(), userId: randomUUID() },
+          resourceSnapshot: snapshot,
+        }),
+      ],
+      [
+        "an MCP invocation",
+        () => ({ mcpToolRegistrationId: randomUUID(), mcpServerItemId: randomUUID(), args: { query: "hi" } }),
+      ],
+      ["a module tool", () => ({ moduleToolName: "tasks.complete", args: { itemId: randomUUID() } })],
+      [
+        "a mail send",
+        () => ({
+          draftId: randomUUID(),
+          draftHash: "hash",
+          mailboxId: randomUUID(),
+          to: [{ address: "a@example.com" }, { name: "B", address: "b@example.com" }],
+          subject: "Hello",
+          body: "Body",
+        }),
+      ],
+    ];
+
+    async function insertRequest(payload: ApprovalRequestPayload): Promise<string> {
+      const run = await createAgentRun(pool, { triggeredBy: "user", task: "test", userId: ownerId });
+      return (
+        await createPendingApprovalRequest(pool, {
+          agentRunId: run.id,
+          toolName: "search_web",
+          riskClass: "unclassified",
+          payload,
+          resourceSnapshot: snapshot,
+        })
+      ).id;
+    }
+
+    it.each(validPayloads)("reads %s payload back unchanged", async (_label, build) => {
+      const payload = build();
+      const id = await insertRequest(payload);
+      expect((await getApprovalRequest(pool, id))?.payload).toEqual(payload);
+      expect((await listPendingApprovalRequests(pool, ownerId)).map((request) => request.payload)).toEqual([payload]);
+    });
+
+    const generic = validPayloads[0]![1]() as unknown as Record<string, unknown>;
+    const mcp = validPayloads[1]![1]() as unknown as Record<string, unknown>;
+    const moduleTool = validPayloads[2]![1]() as unknown as Record<string, unknown>;
+    const mail = validPayloads[3]![1]() as unknown as Record<string, unknown>;
+    const { args: _args, ...moduleToolWithoutArgs } = moduleTool;
+    const { actor: _actor, ...genericWithoutActor } = generic;
+    const malformed: Array<[string, unknown]> = [
+      ["null", null],
+      ["an array", []],
+      ["a string", "text"],
+      ["an empty object", {}],
+      ["a module tool without args", moduleToolWithoutArgs],
+      ["a module tool with array args", { ...moduleTool, args: [] }],
+      ["a generic operation without an actor", genericWithoutActor],
+      [
+        "a generic operation with a non-string user id",
+        { ...generic, actor: { ...(generic.actor as object), userId: 4 } },
+      ],
+      ["an MCP invocation with a non-UUID server id", { ...mcp, mcpServerItemId: "bad" }],
+      ["an MCP invocation with array args", { ...mcp, args: [] }],
+      ["a mail send with a non-string draft hash", { ...mail, draftHash: 4 }],
+      ["a mail send with a recipient without an address", { ...mail, to: [{ name: "B" }] }],
+      ["two discriminators", { ...moduleTool, ...mcp }],
+    ];
+
+    it.each(malformed)("refuses %s on every read and leaves the request unclaimed", async (_label, payload) => {
+      const approvedId = await insertRequest(validPayloads[2]![1]());
+      await decideApprovalRequest(pool, approvedId, "approved", ownerId);
+      const pendingId = await insertRequest(validPayloads[2]![1]());
+      await pool.query("UPDATE approval_requests SET payload = $1::jsonb WHERE id = ANY($2::uuid[])", [
+        JSON.stringify(payload),
+        [approvedId, pendingId],
+      ]);
+
+      await expect(getApprovalRequest(pool, approvedId)).rejects.toThrow("Malformed payload in database row");
+      await expect(listPendingApprovalRequests(pool, ownerId)).rejects.toThrow("Malformed payload in database row");
+      await expect(
+        withTransaction(pool, (client) => claimApprovalRequestExecution(client, approvedId)),
+      ).rejects.toThrow("Malformed payload in database row");
+      const { rows } = await pool.query<{ executed_at: string | null }>(
+        "SELECT executed_at FROM approval_requests WHERE id = $1",
+        [approvedId],
+      );
+      expect(rows[0]?.executed_at).toBeNull();
     });
   });
 });

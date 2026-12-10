@@ -183,6 +183,45 @@ describe("alldots-api graceful shutdown closes the kept IMAP sync sessions", () 
   });
 });
 
+describe("alldots-api graceful shutdown ends the speech guard pool", () => {
+  function guardPoolFake(calls: string[], end: () => Promise<void>): Pool {
+    return {
+      end: async () => {
+        calls.push("speechGuardPool.end");
+        await end();
+      },
+    } as unknown as Pool;
+  }
+
+  it("ends it after the kept IMAP sessions and before the pool", async () => {
+    const { calls, lines, deps } = createFakes();
+
+    await createGracefulShutdown({ ...deps, speechGuardPool: guardPoolFake(calls, async () => {}) })("SIGTERM");
+
+    expect(calls.slice(calls.indexOf("imapSessions.close"))).toEqual([
+      "imapSessions.close",
+      "speechGuardPool.end",
+      "pool.end",
+    ]);
+    expect(lines.filter((line) => line.level === "error")).toEqual([]);
+  });
+
+  it("logs a failure to end it and still ends the pool", async () => {
+    const failure = new Error("guard pool end failed");
+    const { calls, lines, deps } = createFakes();
+    const speechGuardPool = guardPoolFake(calls, async () => {
+      throw failure;
+    });
+
+    await createGracefulShutdown({ ...deps, speechGuardPool })("SIGTERM");
+
+    expect(calls.slice(calls.indexOf("speechGuardPool.end"))).toEqual(["speechGuardPool.end", "pool.end"]);
+    expect(lines.filter((line) => line.level === "error")).toEqual([
+      { level: "error", obj: { err: failure, signal: "SIGTERM" }, msg: "pool.end() failed" },
+    ]);
+  });
+});
+
 describe("alldots-api graceful shutdown closes the tenant deactivation listener (issue #1042)", () => {
   it("closes the listener before the sync server stops", async () => {
     const { calls, deps } = createFakes();

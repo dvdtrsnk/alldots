@@ -24,7 +24,7 @@ import {
   type DatabaseRow,
 } from "@alldots/data";
 import type { ModuleRegistry } from "@alldots/module-registry";
-import { runInTenant } from "@alldots/shared";
+import { CAPABILITY_IDS, runInTenant, type AuthenticatedActor } from "@alldots/shared";
 import { logger } from "../logger.js";
 import { createGenericOperationAgentTools } from "../tools/generic/genericOperationAgentTools.js";
 
@@ -43,6 +43,7 @@ const metadataResolver: CollectionMetadataResolver = {
 
 const SEEDING_TIMEOUT_MS = 120_000;
 const PRIVATE_NAME = "Private diagnosis";
+const PRIVATE_PAGE_TEXT = "Private page text";
 
 let admin: Pool;
 let runtime: Pool;
@@ -103,6 +104,27 @@ function newNight() {
     databaseId: sleepNights.id,
     properties: { night: "2026-11-01", bedTime: "23:15", wakeTime: "06:40", alarm: true },
   });
+}
+
+/** Writes pages as the account owner, so the page text exists before an agent reads it. */
+const owner = (): AuthenticatedActor => ({ userId, restSession: true });
+
+async function writePage(itemId: string, markdown: string): Promise<void> {
+  const gateway = application.createGenericOperationGateway(runtime, metadataResolver);
+  await gateway.invoke("page.insert", owner(), new Set(CAPABILITY_IDS), { itemId, placement: "end", markdown });
+}
+
+/** A subpage of `parentItemId` whose page holds `markdown`. */
+async function newSubpage(parentItemId: string, markdown: string): Promise<string> {
+  const gateway = application.createGenericOperationGateway(runtime, metadataResolver);
+  const created = await gateway.invoke("page.createSubpage", owner(), new Set(CAPABILITY_IDS), {
+    parent: { itemId: parentItemId },
+    title: "Subpage",
+  });
+  const subpage = created.pages[0];
+  if (!subpage) throw new Error("Missing subpage");
+  await writePage(subpage.pageItemId, markdown);
+  return subpage.pageItemId;
 }
 
 /** For answers a real operation cannot produce; the run is still resolved for real. */
@@ -558,6 +580,200 @@ describe("marking the answers of sensitive databases in the generic operation Ag
       expect(outcome.error).toBe(false);
       expect(JSON.parse(outcome.result)).toMatchObject({ id: health.id, sensitive: true });
       expect(outcome).not.toHaveProperty("sensitive");
+    });
+  });
+
+  describe("page.get", () => {
+    it.each(["markdown", "summary"] as const)(
+      "marks the %s page of a sensitive record and still returns the real text to the running turn",
+      async (format) => {
+        await inTenant(async () => {
+          const record = await newRecord();
+          await writePage(record.id, PRIVATE_PAGE_TEXT);
+          const agent = await newAgent([{ database: health, access: "read" }]);
+          const outcome = await tools()["page.get"](agent.runId, { itemId: record.id, format });
+          expect(outcome.error).toBe(false);
+          expect(outcome.sensitive).toBe(true);
+          expect(outcome.result).toContain(PRIVATE_PAGE_TEXT);
+        });
+      },
+    );
+
+    it("marks the page of a subpage of a sensitive record", async () => {
+      await inTenant(async () => {
+        const record = await newRecord();
+        const subpageId = await newSubpage(record.id, PRIVATE_PAGE_TEXT);
+        const agent = await newAgent([{ database: health, access: "read" }]);
+        const outcome = await tools()["page.get"](agent.runId, { itemId: subpageId, format: "markdown" });
+        expect(outcome.error).toBe(false);
+        expect(outcome.sensitive).toBe(true);
+        expect(outcome.result).toContain(PRIVATE_PAGE_TEXT);
+      });
+    });
+
+    it("does not mark the page of an item of a non-sensitive database or the page of its subpage", async () => {
+      await inTenant(async () => {
+        const open = await newUserDatabase("Open notes");
+        const note = await chokePoint.createItem({ databaseId: open.id, properties: { name: "Open note" } });
+        await writePage(note.id, "Open page text");
+        const subpageId = await newSubpage(note.id, "Open subpage text");
+        const agent = await newAgent();
+        for (const [itemId, text] of [
+          [note.id, "Open page text"],
+          [subpageId, "Open subpage text"],
+        ] as const) {
+          const outcome = await tools()["page.get"](agent.runId, { itemId, format: "markdown" });
+          expect(outcome.error).toBe(false);
+          expect(outcome).not.toHaveProperty("sensitive");
+          expect(outcome.result).toContain(text);
+        }
+      });
+    });
+
+    it("refuses the page of a sensitive record without a grant, does not mark the refusal and keeps the text out of it", async () => {
+      await inTenant(async () => {
+        const record = await newRecord();
+        await writePage(record.id, PRIVATE_PAGE_TEXT);
+        const agent = await newAgent();
+        const outcome = await tools()["page.get"](agent.runId, { itemId: record.id, format: "markdown" });
+        expect(outcome.error).toBe(true);
+        expect(outcome.result).toMatch(/^forbidden:/);
+        expect(outcome).not.toHaveProperty("sensitive");
+        expect(outcome.result).not.toContain(PRIVATE_PAGE_TEXT);
+      });
+    });
+
+    it("marks an answer whose page owner cannot be resolved, and the log carries no page text", async () => {
+      await inTenant(async () => {
+        const agent = await newAgent();
+        const logged = vi.spyOn(logger, "error").mockImplementation(() => undefined);
+        stubGatewayAnswer({ docId: randomUUID(), kind: "page", markdown: PRIVATE_PAGE_TEXT, etag: "etag" });
+        const outcome = await tools()["page.get"](agent.runId, { itemId: randomUUID(), format: "markdown" });
+        expect(outcome.error).toBe(false);
+        expect(outcome.sensitive).toBe(true);
+        expect(outcome.result).toContain(PRIVATE_PAGE_TEXT);
+        expect(logged).toHaveBeenCalledTimes(1);
+        expect(JSON.stringify(logged.mock.calls)).not.toContain(PRIVATE_PAGE_TEXT);
+      });
+    });
+  });
+
+  describe("database.facets", () => {
+    it("marks the facets of a sensitive database, also when they are empty", async () => {
+      await inTenant(async () => {
+        const agent = await newAgent([{ database: health, access: "read" }]);
+        const empty = await tools()["database.facets"](agent.runId, {
+          databaseId: health.id,
+          facets: ["subject", "status"],
+        });
+        expect(empty.error).toBe(false);
+        expect(empty.sensitive).toBe(true);
+        await chokePoint.createItem({
+          databaseId: health.id,
+          properties: { name: PRIVATE_NAME, subject: "Private subject", status: "monitoring" },
+        });
+        const filled = await tools()["database.facets"](agent.runId, {
+          databaseId: health.id,
+          facets: ["subject", "status"],
+        });
+        expect(filled.error).toBe(false);
+        expect(filled.sensitive).toBe(true);
+        expect(filled.result).toContain("Private subject");
+      });
+    });
+
+    it("does not mark the facets of a non-sensitive database", async () => {
+      await inTenant(async () => {
+        const open = await newUserDatabase("Open notes");
+        await chokePoint.createProperty({ databaseId: open.id, key: "subject", name: "Subject", type: "text" });
+        await chokePoint.createItem({
+          databaseId: open.id,
+          properties: { name: "Open note", subject: "Open subject" },
+        });
+        const agent = await newAgent();
+        const outcome = await tools()["database.facets"](agent.runId, { databaseId: open.id, facets: ["subject"] });
+        expect(outcome.error).toBe(false);
+        expect(outcome).not.toHaveProperty("sensitive");
+        expect(outcome.result).toContain("Open subject");
+      });
+    });
+
+    it("marks the facets of a non-sensitive database whose relation facet lists items of a sensitive database", async () => {
+      await inTenant(async () => {
+        const open = await newUserDatabase("Open notes");
+        const note = await chokePoint.createItem({ databaseId: open.id, properties: { name: "Open note" } });
+        const { property } = await chokePoint.createRelationProperty({
+          sourceDatabaseId: open.id,
+          key: "link",
+          name: "Link",
+          targetDatabaseId: health.id,
+        });
+        await chokePoint.createRelation({
+          relationPropertyId: property.id,
+          callerItemId: note.id,
+          targetItemId: (await newRecord()).id,
+        });
+        const agent = await newAgent([{ database: health, access: "read" }]);
+        const outcome = await tools()["database.facets"](agent.runId, { databaseId: open.id, facets: ["link"] });
+        expect(outcome.error).toBe(false);
+        expect(outcome.result).toContain(PRIVATE_NAME);
+        expect(outcome.sensitive).toBe(true);
+      });
+    });
+
+    it("marks the facets of a path whose second hop reaches a sensitive database and not one that stays in open databases", async () => {
+      await inTenant(async () => {
+        const first = await newUserDatabase("First notes");
+        const middle = await newUserDatabase("Middle notes");
+        const leaf = await newUserDatabase("Leaf notes");
+        const note = await chokePoint.createItem({ databaseId: first.id, properties: { name: "Note" } });
+        const hub = await chokePoint.createItem({ databaseId: middle.id, properties: { name: "Hub" } });
+        const openLeaf = await chokePoint.createItem({ databaseId: leaf.id, properties: { name: "Open leaf" } });
+        const toMiddle = await chokePoint.createRelationProperty({
+          sourceDatabaseId: first.id,
+          key: "toMiddle",
+          name: "To middle",
+          targetDatabaseId: middle.id,
+        });
+        const toHealth = await chokePoint.createRelationProperty({
+          sourceDatabaseId: middle.id,
+          key: "toHealth",
+          name: "To health",
+          targetDatabaseId: health.id,
+        });
+        const toLeaf = await chokePoint.createRelationProperty({
+          sourceDatabaseId: middle.id,
+          key: "toLeaf",
+          name: "To leaf",
+          targetDatabaseId: leaf.id,
+        });
+        for (const [property, caller, target] of [
+          [toMiddle.property, note.id, hub.id],
+          [toHealth.property, hub.id, (await newRecord()).id],
+          [toLeaf.property, hub.id, openLeaf.id],
+        ] as const) {
+          await chokePoint.createRelation({
+            relationPropertyId: property.id,
+            callerItemId: caller,
+            targetItemId: target,
+          });
+        }
+        const agent = await newAgent([{ database: health, access: "read" }]);
+        const toSensitive = await tools()["database.facets"](agent.runId, {
+          databaseId: first.id,
+          facets: [{ path: ["toMiddle", "toHealth"] }],
+        });
+        expect(toSensitive.error).toBe(false);
+        expect(toSensitive.result).toContain(PRIVATE_NAME);
+        expect(toSensitive.sensitive).toBe(true);
+        const toOpen = await tools()["database.facets"](agent.runId, {
+          databaseId: first.id,
+          facets: [{ path: ["toMiddle", "toLeaf"] }],
+        });
+        expect(toOpen.error).toBe(false);
+        expect(toOpen.result).toContain("Open leaf");
+        expect(toOpen).not.toHaveProperty("sensitive");
+      });
     });
   });
 

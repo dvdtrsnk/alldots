@@ -185,6 +185,11 @@ const trustProxy = process.env.TRUST_PROXY === "1";
 
 const pool = createPool(connectionString);
 await assertRuntimeRole(pool);
+// Read-aloud fills hold an advisory-lock session for their whole run; this pool bounds how many fills run at once,
+// so they cannot take the connections the requests and the queue worker use.
+const SPEECH_GUARD_CONNECTIONS = 4;
+const speechGuardPool = createPool(connectionString, { max: SPEECH_GUARD_CONNECTIONS });
+await assertRuntimeRole(speechGuardPool);
 wireRealtimeHooks(pool);
 
 // Re-UPSERTed every 15 seconds; `GET /healthz` reads it back from `process_heartbeats`, never from
@@ -207,6 +212,7 @@ const dispatch = await createDispatcher(pool, {
   blobStorage,
   mailAttachmentStorage,
   speechGateway: { port: Number(process.env.AI_GATEWAY_PORT ?? "3002"), token: speechGatewayToken },
+  speechGuardPool,
   maxFileSizeBytes,
   trustProxy,
   externalIdentityProviders,
@@ -282,6 +288,7 @@ const shutdown = createGracefulShutdown({
   gmailPubSubDispatcher,
   mailLiveSync,
   imapSessions: sharedImapSessionPool,
+  speechGuardPool,
   pool,
   logger,
 });
@@ -291,7 +298,13 @@ registerShutdownSignals(shutdown);
 // silently ignored.
 server.on("upgrade", (req, socket, head) => {
   withTraceContext({}, () => {
-    const pathname = new URL(req.url ?? "/", "http://localhost").pathname;
+    // Node's HTTP parser accepts request targets that `new URL` rejects.
+    const target = URL.parse(req.url ?? "/", "http://localhost");
+    if (target === null) {
+      socket.destroy();
+      return;
+    }
+    const { pathname } = target;
     if (pathname === "/api/sync") {
       syncServer.handleUpgrade(req, socket, head);
       return;

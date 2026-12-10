@@ -16,7 +16,7 @@ describe.each(["database.query", "view.query"] as const)("%s compact agent schem
     description: "query",
     parameters: unsafe(GENERIC_OPERATION_BINDINGS[operation].input.toJSONSchema({ io: "input", reused: "ref" })),
   };
-  const identity: JsonObject = operation === "database.query" ? { databaseId: "db1" } : { viewId: "view1" };
+  const identity: JsonObject = operation === "database.query" ? { databaseId: uuid } : { viewId: uuid };
   const validate = (args: JsonObject): unknown =>
     validateToolArguments(tool, { type: "toolCall", id: "test", name: "query", arguments: args });
   const validateBefore = (args: JsonObject): unknown =>

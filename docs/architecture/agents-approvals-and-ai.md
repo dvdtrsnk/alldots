@@ -31,6 +31,8 @@ run. See also [data-model-and-writes.md](data-model-and-writes.md), [transaction
   the current tenant (`tenantAllowsStdio`, `backend/packages/data/src/mcp/stdioTransportPolicy.ts`,
   `mcpServerWriteHook.ts`); agents, `/mcp` clients and proposals never qualify, and proposal validation refuses
   `transport: "stdio"` outright, again at confirm. The spawn re-checks the policy.
+- An agent or `/mcp` client (writer kind `agent`) cannot change the `connectionConfig` of an MCP server that has a
+  stored credential, because the credential is sent to whatever URL the config holds at call time; only a person can.
 
 ## Agent writes are proposals
 
@@ -191,9 +193,11 @@ The project set on a mail thread never takes part in a send decision.
   (data-model-and-writes.md, *Storage*).
 - `assertAgentDatabaseAccess` runs in the transaction of the guarded read or write, locking the decision row
   `FOR SHARE`, so a revoke of an existing row waits for passed checks. Never pre-check in the gateway.
-- Guarded paths: item get/list/query/view query, relation list, item create/patch/delete/restore (cascade databases
-  too), relation writes (both endpoints), link unlink/relink, `database.get` (refused `forbidden`), `database.list` and
-  the schema projection (omit), curated views (omit from page, cursor and count), page operations
+- Guarded paths: item get/list/query/view query, `item.count` and `database.facets` (a call naming a database the
+  project may not read is refused as a whole), relation list, item create/patch/delete/restore (cascade databases
+  too), relation writes (both endpoint databases and, for an item of a sensitivity-inheriting database, the item
+  itself), link unlink/relink, `database.get` (refused `forbidden`), `database.list` and the schema projection (omit),
+  curated views and global search (omit from page, cursor and count), page operations
   (`assertAgentPageAccess`, owner resolved by `resolvePageOwnerDatabase`: an item's own database, or a subpage's root
   host), transcript module tools. Relation targets and breadcrumb ancestors in unreadable databases come back as
   `{ id, hidden: true }`.
@@ -207,14 +211,14 @@ The project set on a mail thread never takes part in a send decision.
   on that; making it reversible requires capturing classification inside the operation instead.
 - Inherited sensitivity: an item of a `SENSITIVITY_INHERITING_MODULE_IDS` database (Files, Transcripts, Inbox) with a
   live relation edge to a sensitive item is treated as sensitive for an agent (`inheritedSensitivity.ts`); not
-  transitive. Single-item access needs the access on every linked sensitive database; lists omit such items in SQL
-  (`inheritedSensitivityDeniedSql`); refusals do not name the linked record.
+  transitive. Single-item access needs the access on every linked sensitive database; lists and global search omit such
+  items in SQL (`inheritedSensitivityDeniedSql`); refusals do not name the linked record.
 - An agent without read access to a sensitive database may not filter, sort, group, facet or aggregate over it:
   `compileFilterNode` refuses relation/path/rollup conditions reaching a closed database, `assertNoSortOverClosedRollup`
   refuses such sorts, and `hideClosedRollupValues` returns `{ value: null, hidden: true }` for those rollups
   (`listClosedSensitiveDatabaseIds`).
 - External `/mcp` clients on a human token: every sensitive database is `none`, everything else open, on every path
-  above plus counts, facets, property, view, database and page operations. There is no permission that opens it.
+  above plus property, view, database and page operations. There is no permission that opens it.
   Human REST is unchanged.
 - Per-turn read allowance: items the user attached to a Semp message (`item`, `block`, `transcriptSegment` refs, read
   from the persisted refs) are inserted into `agent_run_read_allowances` at turn start and deleted when the turn
@@ -228,9 +232,11 @@ The project set on a mail thread never takes part in a send decision.
 
 ### Redaction of stored agent history
 
-- Content-bearing generic operations mark a result `sensitive: true` when any database whose content the answer
-  carries (items, queried database, expanded relation targets) is sensitive or inherits sensitivity. Lookup failures
-  count as sensitive. `runAgentTurn` stores such a `tool_result` via `redactSensitiveToolResult`
+- Content-bearing generic operations (the item operations, `database.query`, `view.query`, `database.facets` and
+  `page.get`) mark a result `sensitive: true` when any database whose content the answer carries (items, queried
+  database, expanded relation targets, the target databases of relation and path facets, the owner database and host
+  item of a page) is sensitive or inherits sensitivity. Lookup failures count as sensitive. `runAgentTurn` stores
+  such a `tool_result` via `redactSensitiveToolResult`
   (`backend/packages/agent-runtime/src/sensitiveToolResult.ts`): content `[redacted: sensitive]`, `toolCallId` and
   ids kept, `details.changes` values dropped, `details.createdItemId` kept. The live turn sees the real result.
 - After a marked result in one `runAgentTurn` call, later `tool_use` arguments and assistant text are stored as the
@@ -446,7 +452,8 @@ The project set on a mail thread never takes part in a send decision.
   (`backend/services/alldots-api/src/sempSpeechHandler.ts`, `semp/messageSpeechStore.ts`) caches audio per message and
   voice; voices are the pinned list `alloy` (default), `ash`, `ballad`, `coral`, `echo`, `fable`, `nova`, `onyx`,
   `sage`, `shimmer`, `verse`. A fill is single-flighted by a session advisory lock held outside transactions on a
-  bounded guard connection; provider and storage I/O happen outside transactions and the final transaction rechecks
+  connection of a dedicated guard pool (`SPEECH_GUARD_CONNECTIONS`, 4; at most 2 fills per tenant; a request over either
+  bound answers 503 `overloaded`), so fills never take connections from the API pool; provider and storage I/O happen outside transactions and the final transaction rechecks
   the source text. Exactly-once synthesis across session loss is not claimed. One absolute 5-minute deadline bounds
   admission and new phases, never already-issued database work. Budget refusal answers 403 `budget_exceeded`.
 - Text-to-speech is provisionally OpenAI `gpt-4o-mini-tts`; the Czech listening comparison is a pre-production

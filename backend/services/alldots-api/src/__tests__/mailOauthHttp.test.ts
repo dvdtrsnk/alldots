@@ -528,7 +528,15 @@ describe("the mailbox sign-in routes behind the REST adapter (issue gh-1686)", (
     expect(answer.body).toEqual({ error: { code: "internal_error" } });
     expect(logged).toHaveBeenCalledTimes(1);
     const record = inspect(logged.mock.calls, { depth: 8 });
-    expect(record).toContain("OAuth code exchange rejected the authorization code (status 401, error invalid_client)");
+    // The log carries the error's class only, never its message: the safe message stays on the error itself.
+    expect(logged.mock.calls[0]).toEqual([
+      {
+        errorName: "MailAuthorizationCodeRejectedError",
+        method: "POST",
+        path: "/api/mail/mailboxes/oauth/complete",
+      },
+      "Unexpected error handling request",
+    ]);
     expect(Object.values(SECRETS).filter((secret) => record.includes(secret))).toEqual([]);
   });
 
@@ -546,7 +554,11 @@ describe("the mailbox sign-in routes behind the REST adapter (issue gh-1686)", (
     expect(answer.body).toEqual({ error: { code: "internal_error" } });
     expect(logged).toHaveBeenCalledTimes(1);
     const record = inspect(logged.mock.calls, { depth: 8 });
-    expect(record).toContain("Gmail profile request failed");
+    // The log carries the error's class only, so the failed request's message (which held the bearer token) is absent.
+    expect(logged.mock.calls[0]).toEqual([
+      { errorName: "Error", method: "POST", path: "/api/mail/mailboxes/oauth/complete" },
+      "Unexpected error handling request",
+    ]);
     expect(Object.values(SECRETS).filter((secret) => record.includes(secret))).toEqual([]);
   });
 

@@ -24,6 +24,7 @@ import { assertViewWritable, type Actor } from "./authorization.js";
 import {
   assertRelationDatabasesNotArchived,
   assertRelationPropertyWritable,
+  assertWriterRelationAccess,
   loadRelationEdgeContext,
   normalizeRelationSides,
 } from "./relationEdgeContext.js";
@@ -430,8 +431,7 @@ export async function computeDestructiveResourceProjection(
       // `currentResource` stays absent from these failures: this is `deleteRelationWithClient`'s exact
       // check order, and loading the edge earlier could diverge from its error precedence.
       const edgeContext = await loadRelationEdgeContext(client, check.input.relationPropertyId);
-      await assertWriterDatabaseAccess(client, check, edgeContext.property.databaseId, "write");
-      await assertWriterDatabaseAccess(client, check, edgeContext.targetDatabaseId, "write");
+      await assertWriterRelationAccess(client, check, edgeContext, check.input);
       await assertRelationDatabasesNotArchived(client, edgeContext);
       assertRelationPropertyWritable(edgeContext.property, undefined);
       const { itemA, itemB } = normalizeRelationSides(

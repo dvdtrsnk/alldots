@@ -99,6 +99,27 @@ async function link(sourceModuleKey: string, key: string, itemId: string, target
   });
 }
 
+async function journalEntry(type: "day" | "week", date: string): Promise<string> {
+  return runInTenant(tenant, async () => {
+    const journalId = await dbId("journal");
+    return withTransaction(
+      pool,
+      async (client) =>
+        (await getOrCreateJournalItem(client, journalId, type, new Date(`${date}T12:00:00Z`), "UTC")).id,
+    );
+  });
+}
+
+async function unlink(sourceModuleKey: string, key: string, itemId: string, targetId: string): Promise<void> {
+  await runInTenant(tenant, async () => {
+    const property = await withTransaction(pool, async (client) =>
+      getPropertyByKey(client, await dbId(sourceModuleKey), key),
+    );
+    if (!property) throw new Error(`Missing fixture relation: ${key}`);
+    await cp.deleteRelation({ relationPropertyId: property.id, callerItemId: itemId, targetItemId: targetId });
+  });
+}
+
 /** No write sets `updated_at` to a chosen instant, and the order under test depends on it. */
 async function setUpdatedAt(itemIds: string[], updatedAt: string): Promise<void> {
   await admin.query("UPDATE items SET updated_at = $2::timestamptz WHERE id = ANY($1::uuid[])", [itemIds, updatedAt]);
@@ -320,17 +341,6 @@ describe("global search: what is never returned", () => {
 });
 
 describe("global search: the Journal period of a journal result (issue #1859)", () => {
-  async function journalEntry(type: "day" | "week", date: string): Promise<string> {
-    return runInTenant(tenant, async () => {
-      const journalId = await dbId("journal");
-      return withTransaction(
-        pool,
-        async (client) =>
-          (await getOrCreateJournalItem(client, journalId, type, new Date(`${date}T12:00:00Z`), "UTC")).id,
-      );
-    });
-  }
-
   function journalOf(item: SearchItemResult): unknown {
     return "journal" in item ? item.journal : undefined;
   }
@@ -529,6 +539,98 @@ describe("global search: an agent's database grants (issue #1810)", () => {
     const asAgent = await search("faktura", { agentProjectItemId: agent });
     expect(groupOf(asAgent, "task").items[0]?.subtitleParts).toEqual([{ kind: "date", value: "2026-10-16" }]);
     expect(JSON.stringify(asAgent)).not.toContain(project);
+  });
+
+  describe("an item of Files linked to a sensitive database the agent cannot read", () => {
+    /** Three files match "zpráva"; the first is attached to a Health record, which is sensitive by default. */
+    async function filesWithOneAttachedToHealthRecord() {
+      const attached = await create("files", { name: "Zpráva laboratoř" });
+      const freeA = await create("files", { name: "Zpráva faktura" });
+      const freeB = await create("files", { name: "Zpráva smlouva" });
+      const record = await create("healthRecords", { name: "Krevní testy" });
+      await link("files", "healthRecords", attached, record);
+      await setUpdatedAt([attached], "2026-10-03T10:00:00Z");
+      await setUpdatedAt([freeA], "2026-10-02T10:00:00Z");
+      await setUpdatedAt([freeB], "2026-10-01T10:00:00Z");
+      return { attached, record, free: [freeA, freeB] };
+    }
+
+    async function grantHealthRecords(agent: string, access: "read" | "none"): Promise<void> {
+      await runInTenant(tenant, async () =>
+        withTransaction(pool, async (client) =>
+          setAgentDatabaseGrant(client, {
+            projectItemId: agent,
+            databaseId: await dbId("healthRecords"),
+            access,
+          }),
+        ),
+      );
+    }
+
+    it("leaves the file out of the group, its total and the answer for an agent without a Health records grant, but not for a person or an agent with one", async () => {
+      const { attached, free } = await filesWithOneAttachedToHealthRecord();
+      const agent = await newAgentProject();
+
+      const denied = await search("zpráva", { agentProjectItemId: agent });
+      expect([...idsOf(groupOf(denied, "file"))].sort()).toEqual([...free].sort());
+      expect(groupOf(denied, "file").total).toBe(2);
+      expect(JSON.stringify(denied)).not.toContain(attached);
+
+      const asPerson = await search("zpráva");
+      expect(groupOf(asPerson, "file").total).toBe(3);
+      expect(idsOf(groupOf(asPerson, "file"))).toContain(attached);
+
+      await grantHealthRecords(agent, "read");
+      const granted = await search("zpráva", { agentProjectItemId: agent });
+      expect(groupOf(granted, "file").total).toBe(3);
+      expect(idsOf(groupOf(granted, "file"))).toContain(attached);
+
+      await grantHealthRecords(agent, "none");
+      expect(JSON.stringify(await search("zpráva", { agentProjectItemId: agent }))).not.toContain(attached);
+    });
+
+    it("returns the file again once the link to the Health record is removed", async () => {
+      const { attached, record } = await filesWithOneAttachedToHealthRecord();
+      const agent = await newAgentProject();
+      expect(JSON.stringify(await search("zpráva", { agentProjectItemId: agent }))).not.toContain(attached);
+
+      await unlink("files", "healthRecords", attached, record);
+
+      expect(idsOf(groupOf(await search("zpráva", { agentProjectItemId: agent }), "file"))).toContain(attached);
+    });
+
+    it("pages over the readable files only: every page carries the same total and the cursor never lists the file", async () => {
+      const { attached, free } = await filesWithOneAttachedToHealthRecord();
+      const agent = await newAgentProject();
+      const seen: string[] = [];
+      let cursor: string | undefined;
+      let pages = 0;
+      do {
+        const group = groupOf(
+          await search("zpráva", { scope: ["file"], perGroupLimit: 1, cursor, agentProjectItemId: agent }),
+          "file",
+        );
+        expect(group.total).toBe(2);
+        seen.push(...idsOf(group));
+        cursor = group.nextCursor ?? undefined;
+        pages += 1;
+      } while (cursor !== undefined && pages < 5);
+
+      expect(pages).toBe(2);
+      expect(seen).toEqual(free);
+      expect(seen).not.toContain(attached);
+    });
+
+    it("still searches the Journal and the Projects of an agent, whose filters bind their own parameters beside the sensitivity filter", async () => {
+      const day = await journalEntry("day", "2026-10-15");
+      const project = await create("projects", { name: "Zpráva projekt" });
+      const agent = await newAgentProject();
+
+      const journal = await search("2026", { scope: ["journal"], agentProjectItemId: agent });
+      expect(idsOf(groupOf(journal, "journal"))).toEqual([day]);
+      const projects = await search("zpráva", { scope: ["project"], agentProjectItemId: agent });
+      expect(idsOf(groupOf(projects, "project"))).toEqual([project]);
+    });
   });
 });
 

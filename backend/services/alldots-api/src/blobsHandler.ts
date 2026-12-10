@@ -3,6 +3,7 @@ import { pipeline } from "node:stream";
 import type { Pool } from "pg";
 import {
   ChokePointError,
+  describeModuleToolFailure,
   NotFoundError,
   withTransaction,
   getDatabaseByModuleId,
@@ -198,7 +199,7 @@ export function createBlobsRequestListener(pool: Pool, options: BlobsRequestList
             logger.debug({ blobId }, "Client aborted blob download");
             return;
           }
-          logger.error({ err, blobId }, "Error streaming blob");
+          logger.error({ ...describeModuleToolFailure(err), blobId }, "Error streaming blob");
           res.destroy();
         });
       });
@@ -207,14 +208,17 @@ export function createBlobsRequestListener(pool: Pool, options: BlobsRequestList
         sendJson(res, statusForError(err), toErrorResponseBody(err));
         return;
       }
-      logger.error({ err, method: req.method, path: url.pathname }, "Unexpected error handling request");
+      logger.error(
+        { ...describeModuleToolFailure(err), method: req.method, path: url.pathname },
+        "Unexpected error handling request",
+      );
       sendJson(res, 500, { error: { code: "internal_error" } });
     }
   }
 
   return function handleRequestSafely(req: IncomingMessage, res: ServerResponse): void {
     handleRequest(req, res).catch((err: unknown) => {
-      logger.error({ err }, "Unhandled error in the request listener");
+      logger.error(describeModuleToolFailure(err), "Unhandled error in the request listener");
       if (res.headersSent) {
         res.end();
         return;

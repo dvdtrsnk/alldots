@@ -10,6 +10,8 @@ import { createAgentSessionFactoryForRun, mcpModelToolName, withUniqueNames } fr
 import { logger } from "../logger.js";
 import * as piSession from "../piAgentSession.js";
 
+const ITEM_ID = "11111111-1111-4111-8111-111111111111";
+
 const testMetadataResolver = {
   resolve: () => ({
     icon: null,
@@ -584,7 +586,7 @@ it.each([true, false])(
         names.push(toolsOf(context).map((tool) => tool.name) ?? []);
         return fauxAssistantMessage(
           [
-            fauxToolCall("item_patch", { itemId: "item-1", properties: {} }, { id: "generic-call" }),
+            fauxToolCall("item_patch", { itemId: ITEM_ID, properties: {} }, { id: "generic-call" }),
             ...(hasProject
               ? [fauxToolCall(mcpModelToolName("search", "first-server"), { databaseId: "db-1" }, { id: "mcp-call" })]
               : []),
@@ -620,7 +622,7 @@ it.each([true, false])(
       for (const kind of ["tool_use", "tool_result"]) {
         expect(events.find((event) => event.kind === kind && event.name === "item_patch")).toMatchObject({
           operation: "item.patch",
-          targetItemId: "item-1",
+          targetItemId: ITEM_ID,
         });
         const mcp = events.find(
           (event) => event.kind === kind && event.name === mcpModelToolName("search", "first-server"),
@@ -860,27 +862,27 @@ describe("agent-only approval reason (issue #1420)", () => {
   }
 
   it("adds reason to the approval-gated schema only and strips it from the operation arguments", async () => {
-    const { schemas } = await runCalls({ itemId: "item-1", reason: "You never open it." });
+    const { schemas } = await runCalls({ itemId: ITEM_ID, reason: "You never open it." });
     expect(JSON.stringify(schemas.item_delete)).toContain('"reason"');
     expect(JSON.stringify(schemas.item_patch)).not.toContain('"reason"');
     expect(fixtures.calls).toEqual([
-      ["run-1", { itemId: "item-1" }, { reason: "You never open it.", toolCallId: "call" }],
+      ["run-1", { itemId: ITEM_ID }, { reason: "You never open it.", toolCallId: "call" }],
     ]);
   });
 
   it("passes only the tool call id when the model gave no reason (issue #1618)", async () => {
-    await runCalls({ itemId: "item-1" });
-    expect(fixtures.calls).toEqual([["run-1", { itemId: "item-1" }, { toolCallId: "call" }]]);
+    await runCalls({ itemId: ITEM_ID });
+    expect(fixtures.calls).toEqual([["run-1", { itemId: ITEM_ID }, { toolCallId: "call" }]]);
   });
 
   it("normalizes a null reason to absence in the provider-facing composition", async () => {
-    await runCalls({ itemId: "item-1", reason: null });
-    expect(fixtures.calls).toEqual([["run-1", { itemId: "item-1" }, { toolCallId: "call" }]]);
+    await runCalls({ itemId: ITEM_ID, reason: null });
+    expect(fixtures.calls).toEqual([["run-1", { itemId: ITEM_ID }, { toolCallId: "call" }]]);
   });
 
   it.each([true, 123])("documents SDK normalization of generic reason %s before the wrapper", async (reason) => {
-    await runCalls({ itemId: "item-1", reason });
-    expect(fixtures.calls).toEqual([["run-1", { itemId: "item-1" }, { reason: String(reason), toolCallId: "call" }]]);
+    await runCalls({ itemId: ITEM_ID, reason });
+    expect(fixtures.calls).toEqual([["run-1", { itemId: ITEM_ID }, { reason: String(reason), toolCallId: "call" }]]);
   });
 
   it.each([true, 123])("rejects generic non-string reason %s that reaches the wrapper", async (reason) => {
@@ -906,7 +908,7 @@ describe("agent-only approval reason (issue #1420)", () => {
       );
       const tool = tools.find((candidate) => candidate.name === "item_delete");
       if (!tool) throw new Error("expected generic tool");
-      const result = await tool.execute("call", { itemId: "item-1", reason });
+      const result = await tool.execute("call", { itemId: ITEM_ID, reason });
       expect(result.details).toMatchObject({ error: true });
       expect(fixtures.calls).toEqual([]);
     } finally {
@@ -918,7 +920,7 @@ describe("agent-only approval reason (issue #1420)", () => {
   it("writes approvalRequestId and changes into the generic tool result details", async () => {
     fixtures.structured = { approvalRequestId: "req-1", changes: [{ key: "due", before: "a", after: "b" }] };
     try {
-      const { results } = await runCalls({ itemId: "item-1" });
+      const { results } = await runCalls({ itemId: ITEM_ID });
       const details = (JSON.parse(results[0]!) as { result: { details: unknown } }).result.details;
       expect(details).toEqual({
         error: false,
@@ -933,7 +935,7 @@ describe("agent-only approval reason (issue #1420)", () => {
   it("writes the choke point code of a failed generic operation into the tool result details as errorCode", async () => {
     fixtures.structured = { error: true, errorCode: "version_conflict" };
     try {
-      const { results } = await runCalls({ itemId: "item-1" });
+      const { results } = await runCalls({ itemId: ITEM_ID });
       const details = (JSON.parse(results[0]!) as { result: { details: unknown } }).result.details;
       expect(details).toEqual({ error: true, errorCode: "version_conflict" });
     } finally {
@@ -944,7 +946,7 @@ describe("agent-only approval reason (issue #1420)", () => {
   it("writes the sensitive mark into the generic tool result details when the operation reported it (issue #1827)", async () => {
     fixtures.structured = { sensitive: true };
     try {
-      const { results } = await runCalls({ itemId: "item-1" });
+      const { results } = await runCalls({ itemId: ITEM_ID });
       const details = (JSON.parse(results[0]!) as { result: { details: unknown } }).result.details;
       expect(details).toEqual({ error: false, sensitive: true });
     } finally {
@@ -953,22 +955,22 @@ describe("agent-only approval reason (issue #1420)", () => {
   });
 
   it("writes neither field when the operation reported none", async () => {
-    const { results } = await runCalls({ itemId: "item-1" });
+    const { results } = await runCalls({ itemId: ITEM_ID });
     const details = (JSON.parse(results[0]!) as { result: { details: unknown } }).result.details;
     expect(details).toEqual({ error: false });
   });
 
   it("rejects a reason over 500 characters without calling the operation", async () => {
-    const { results } = await runCalls({ itemId: "item-1", reason: "x".repeat(501) });
+    const { results } = await runCalls({ itemId: ITEM_ID, reason: "x".repeat(501) });
     expect(fixtures.calls).toEqual([]);
     expect(results.join()).toMatch(/reason/);
   });
 
   it("accepts 500 non-BMP characters and rejects 501", async () => {
     const reason = "😀".repeat(500);
-    await runCalls({ itemId: "item-1", reason });
-    expect(fixtures.calls).toEqual([["run-1", { itemId: "item-1" }, { reason, toolCallId: "call" }]]);
-    const { results } = await runCalls({ itemId: "item-1", reason: "😀".repeat(501) });
+    await runCalls({ itemId: ITEM_ID, reason });
+    expect(fixtures.calls).toEqual([["run-1", { itemId: ITEM_ID }, { reason, toolCallId: "call" }]]);
+    const { results } = await runCalls({ itemId: ITEM_ID, reason: "😀".repeat(501) });
     expect(fixtures.calls).toEqual([]);
     expect(results.join()).toMatch(/reason/i);
   });

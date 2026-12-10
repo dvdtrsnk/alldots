@@ -116,6 +116,8 @@ async function finishQueryObserver(
 describe("message speech HTTP", () => {
   let admin: Pool;
   let pool: Pool;
+  let speechGuardPool: Pool;
+  let gatewayPort: number;
   let server: Server;
   let directory: string;
   let storage: LocalFsBlobStorageWriter;
@@ -136,6 +138,7 @@ describe("message speech HTTP", () => {
     admin = getTestPool();
     await resetDatabase(admin);
     pool = await createRuntimeRolePool(admin, "alldots_data");
+    speechGuardPool = await createRuntimeRolePool(admin, "alldots_data", { max: 4 });
     const role = await runAsSystem("test:speech-role", () =>
       pool.query<{ rolsuper: boolean; rolbypassrls: boolean }>(
         "SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user",
@@ -221,6 +224,7 @@ describe("message speech HTTP", () => {
     );
     const ready = messages.find((message) => message.type === "ready");
     if (!ready || ready.type !== "ready") throw new Error("Missing speech gateway readiness");
+    gatewayPort = ready.port;
     const dispatch = await createDispatcher(pool, {
       passwordResetMailer: { async sendPasswordResetEmail() {} },
       appBaseUrl: "https://example.test",
@@ -229,6 +233,7 @@ describe("message speech HTTP", () => {
       blobStorage: storage,
       maxFileSizeBytes: 1024,
       speechGateway: { port: ready.port, token: "batch32-test-token" },
+      speechGuardPool,
     });
     server = createServer(dispatch);
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -283,6 +288,7 @@ describe("message speech HTTP", () => {
         failures.push(exit.error ?? new Error("Speech gateway fixture failed"));
       process.stderr.write(`speech gateway exit=${exit.code} signal=${exit.signal}\n`);
     }
+    if (speechGuardPool) await cleanup(() => speechGuardPool.end());
     if (pool) await cleanup(() => pool.end());
     if (admin) await cleanup(() => admin.end());
     if (!child || childSettled) {
@@ -533,7 +539,7 @@ describe("message speech HTTP", () => {
     await setMode("hold");
     const originals = new Map<PoolClient, PropertyDescriptor | undefined>();
     const observedQueries: Promise<unknown>[] = [];
-    const releaseObserver = watchQueryReleases(pool, originals);
+    const releaseObserver = watchQueryReleases(speechGuardPool, originals);
     const guardClients = new Set<PoolClient>();
     const instrument = (client: PoolClient) => {
       if (originals.has(client)) return;
@@ -559,7 +565,7 @@ describe("message speech HTTP", () => {
       });
       /* eslint-enable @typescript-eslint/unbound-method */
     };
-    pool.on("acquire", instrument);
+    speechGuardPool.on("acquire", instrument);
     const signal = AbortSignal.timeout(10_000);
     const first = post(value.threadId, value.messageId, "", signal);
     let second: Promise<Response> | undefined;
@@ -600,7 +606,7 @@ describe("message speech HTTP", () => {
       cleanupFailures.push(error);
     }
     try {
-      await finishQueryObserver(pool, originals, instrument, observedQueries, releaseObserver);
+      await finishQueryObserver(speechGuardPool, originals, instrument, observedQueries, releaseObserver);
     } catch (error) {
       cleanupFailures.push(error);
     }
@@ -1094,6 +1100,91 @@ describe("message speech HTTP", () => {
       guardPool.connect = originalConnect;
       await guardPool.end();
     }
+  });
+
+  it("refuses a fill over the per-tenant or the total bound, and its guards take no connection of the API pool", async () => {
+    const apiPool = await createRuntimeRolePool(admin, "alldots_data", { max: 3 });
+    const guards = await createRuntimeRolePool(admin, "alldots_data", { max: 3 });
+    const otherTenant = await createTestTenant(admin);
+    await setTenantAiBudget(admin, otherTenant, { dailyCapUsd: 100, monthlyCapUsd: 100 });
+    const otherEmail = `${randomUUID()}@example.test`;
+    await createUser(admin, {
+      tenantId: otherTenant,
+      email: otherEmail,
+      passwordHash: await hashPassword("speech-password"),
+    });
+    const otherToken = (
+      await login(admin, { email: otherEmail, password: "speech-password", platform: "ios", ip: "127.0.0.1" })
+    ).token;
+    const turnOf = (tenantId: string, text: string) =>
+      runInTenant(tenantId, () =>
+        withTransaction(pool, (client) => sendSempMessage(client, { text, context: [], hasContext: false })),
+      );
+    const own = [await turn("Bound one"), await turn("Bound two"), await turn("Bound three")];
+    const others = [await turnOf(otherTenant, "Other one"), await turnOf(otherTenant, "Other two")];
+    const [ownFirst, ownSecond, ownThird] = own;
+    const [otherFirst, otherSecond] = others;
+    if (!ownFirst || !ownSecond || !ownThird || !otherFirst || !otherSecond) throw new Error("Missing speech messages");
+    const boundedServer = createServer(
+      await createDispatcher(apiPool, {
+        passwordResetMailer: { async sendPasswordResetEmail() {} },
+        appBaseUrl: "https://example.test",
+        setupToken: "test",
+        moduleRegistry: await loadFullModuleRegistry(),
+        blobStorage: storage,
+        maxFileSizeBytes: 1024,
+        speechGateway: { port: gatewayPort, token: "batch32-test-token" },
+        speechGuardPool: guards,
+      }),
+    );
+    await new Promise<void>((resolve) => boundedServer.listen(0, "127.0.0.1", resolve));
+    const address = boundedServer.address();
+    if (!address || typeof address === "string") throw new Error("Missing bounded server address");
+    const request = (bearer: string, value: { threadId: string; messageId: string }) =>
+      fetch(`http://127.0.0.1:${address.port}/api/semp/threads/${value.threadId}/messages/${value.messageId}/speech`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${bearer}` },
+        signal: AbortSignal.timeout(20_000),
+      });
+    const busy = (target: Pool) => target.totalCount - target.idleCount;
+    const calls = providerCalls();
+    await setMode("hold");
+    const admitted: Promise<Response>[] = [];
+    await withCleanup(
+      async () => {
+        admitted.push(request(token, ownFirst), request(token, ownSecond));
+        await vi.waitFor(() => expect(providerCalls()).toBe(calls + 2), { timeout: 5000 });
+
+        const overTenantBound = await request(token, ownThird);
+        expect(overTenantBound.status).toBe(503);
+        expect(await overTenantBound.json()).toEqual({ error: { code: "overloaded" } });
+
+        admitted.push(request(otherToken, otherFirst));
+        await vi.waitFor(() => expect(providerCalls()).toBe(calls + 3), { timeout: 5000 });
+        const overTotalBound = await request(otherToken, otherSecond);
+        expect(overTotalBound.status).toBe(503);
+        expect(await overTotalBound.json()).toEqual({ error: { code: "overloaded" } });
+
+        expect(busy(guards)).toBe(3);
+        await vi.waitFor(() => expect(busy(apiPool)).toBe(0), { timeout: 5000 });
+        await runInTenant(tenant, () => withTransaction(apiPool, (client) => client.query("SELECT 1")));
+
+        if (!child?.connected) throw new Error("Speech gateway child unavailable");
+        child.send({ type: "release" });
+        for (const response of await Promise.all(admitted)) expect(response.status).toBe(200);
+      },
+      async () => {
+        if (child?.connected) child.send({ type: "release" });
+        await Promise.allSettled(admitted);
+        await setMode("normal");
+        await new Promise<void>((resolve, reject) =>
+          boundedServer.close((error) => (error ? reject(error) : resolve())),
+        );
+        await guards.end();
+        await apiPool.end();
+      },
+    );
+    expect(providerCalls()).toBe(calls + 3);
   });
 
   it("serves each pinned voice and treats absent voice as the same cached alloy", async () => {

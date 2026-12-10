@@ -4,12 +4,13 @@ import type { Pool } from "pg";
 import { runAsSystem } from "@alldots/shared";
 import { getTenantZeroId, getTestPool, resetDatabase, tenantForNextTestUser } from "../testSupport/testDb.js";
 import { hashPassword } from "../auth/passwordHash.js";
-import { createUser } from "../auth/usersStore.js";
+import { createUser, updateUserPasswordHash } from "../auth/usersStore.js";
 import {
   getActiveSessionByTokenHash,
   isSessionActive,
   listActiveSessionsForUser,
   listSessionsForUser,
+  revokeAllSessionsForUser,
 } from "../auth/sessionsStore.js";
 import { setSessionRevokedHook, type SessionRevokedEvent } from "../realtimeHook.js";
 import { countRecentFailedAttempts } from "../auth/loginAttemptsStore.js";
@@ -630,6 +631,57 @@ describe("auth actions (issue #140)", () => {
       await expect(attempt).rejects.toThrow(UnauthorizedError);
       expect(await listSessionsForUser(pool, user.id)).toHaveLength(0);
       expect(await countRecentFailedAttempts(pool, user.email, "1.2.3.4", 3600)).toBe(1);
+    });
+
+    it("refuses a login that verified the old password while a password change of the user is uncommitted", async () => {
+      const user = await makeUser();
+      const newPasswordHash = await hashPassword("new-s3cret-password");
+      let releaseChange!: () => void;
+      const changeHeld = new Promise<void>((resolve) => {
+        releaseChange = resolve;
+      });
+      let markChanged!: () => void;
+      const changedUncommitted = new Promise<void>((resolve) => {
+        markChanged = resolve;
+      });
+      const change = withTransaction(pool, async (client) => {
+        await updateUserPasswordHash(client, user.id, newPasswordHash);
+        await revokeAllSessionsForUser(client, user.id);
+        markChanged();
+        await changeHeld;
+      });
+      await changedUncommitted;
+
+      const attempt = login(pool, { email: user.email, password: "s3cret-password", platform: "web", ip: "1.2.3.4" });
+      const settled = attempt.then(
+        () => "settled",
+        () => "settled",
+      );
+      try {
+        await Promise.race([
+          vi.waitFor(async () => {
+            const { rows } = await pool.query<{ waiting: number }>(
+              "SELECT count(*)::int AS waiting FROM pg_locks WHERE NOT granted",
+            );
+            expect(rows[0]?.waiting).toBeGreaterThan(0);
+          }),
+          settled,
+        ]);
+      } finally {
+        releaseChange();
+      }
+      await change;
+
+      await expect(attempt).rejects.toThrow(UnauthorizedError);
+      expect(await listSessionsForUser(pool, user.id)).toHaveLength(0);
+      expect(await countRecentFailedAttempts(pool, user.email, "1.2.3.4", 3600)).toBe(1);
+      const renewed = await login(pool, {
+        email: user.email,
+        password: "new-s3cret-password",
+        platform: "web",
+        ip: "1.2.3.4",
+      });
+      expect(await isSessionActive(pool, renewed.session.id)).toBe(true);
     });
   });
 

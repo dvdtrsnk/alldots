@@ -5,6 +5,7 @@ import { getSystemTimezone } from "../systemSettings.js";
 import type { PropertyType } from "../types.js";
 import type { FilterCondition, FilterNode } from "./filterTree.js";
 import { resolveDayRange, type FilterCompileContext } from "./relativeDates.js";
+import { guardedDateTime } from "./storedValueGuards.js";
 
 export type { FilterCompileContext } from "./relativeDates.js";
 
@@ -170,9 +171,14 @@ function dateComparisonCast(operands: string[]): "::date" | "::timestamptz" {
   return operands.every((operand) => new RegExp(DATE_ONLY_PATTERN).test(operand)) ? "::date" : "::timestamptz";
 }
 
-/** A date-only string as written, a timestamp via AT TIME ZONE; empty or missing is NULL. */
+/** The stored text read as the comparison's type; a value that is not a date reads as NULL and never matches. */
+function guardedStoredDate(textField: string, cast: ReturnType<typeof dateComparisonCast>): string {
+  return guardedDateTime(textField, cast === "::date" ? "date" : "timestamptz");
+}
+
+/** A date-only string as written, a timestamp via AT TIME ZONE; a value that is not a date reads as NULL. */
 function dayExpression(field: string, zoneParam: number): string {
-  return `(CASE WHEN NULLIF(${field}, '') IS NULL THEN NULL WHEN ${field} ~ '${DATE_ONLY_PATTERN}' THEN (${field})::date ELSE ((${field})::timestamptz AT TIME ZONE $${zoneParam}::text)::date END)`;
+  return `(CASE WHEN ${field} ~ '${DATE_ONLY_PATTERN}' THEN ${guardedDateTime(field, "date")} ELSE (${guardedDateTime(field, "timestamptz")} AT TIME ZONE $${zoneParam}::text)::date END)`;
 }
 
 /**
@@ -215,7 +221,7 @@ function compileDateRelative(
     params.push(range.to);
     const toParam = params.length;
     clauses.push(
-      `(CASE WHEN ${startField} ~ '${DATE_ONLY_PATTERN}' THEN (${startField})::date <= $${toParam}::date ELSE (${startField})::timestamptz < $${nowParam}::timestamptz END)`,
+      `(CASE WHEN ${startField} ~ '${DATE_ONLY_PATTERN}' THEN ${guardedDateTime(startField, "date")} <= $${toParam}::date ELSE ${guardedDateTime(startField, "timestamptz")} < $${nowParam}::timestamptz END)`,
     );
     return `(${clauses.join(" AND ")})`;
   }
@@ -306,22 +312,22 @@ function compileCondition(
     case "before": {
       params.push(node.value);
       const cast = dateComparisonCast([node.value]);
-      return `(${textField})${cast} < $${params.length}${cast}`;
+      return `${guardedStoredDate(textField, cast)} < $${params.length}${cast}`;
     }
     case "after": {
       params.push(node.value);
       const cast = dateComparisonCast([node.value]);
-      return `(${textField})${cast} > $${params.length}${cast}`;
+      return `${guardedStoredDate(textField, cast)} > $${params.length}${cast}`;
     }
     case "on_or_before": {
       params.push(node.value);
       const cast = dateComparisonCast([node.value]);
-      return `(${textField})${cast} <= $${params.length}${cast}`;
+      return `${guardedStoredDate(textField, cast)} <= $${params.length}${cast}`;
     }
     case "on_or_after": {
       params.push(node.value);
       const cast = dateComparisonCast([node.value]);
-      return `(${textField})${cast} >= $${params.length}${cast}`;
+      return `${guardedStoredDate(textField, cast)} >= $${params.length}${cast}`;
     }
     case "date_range": {
       params.push(node.value.from);
@@ -329,7 +335,7 @@ function compileCondition(
       params.push(node.value.to);
       const to = params.length;
       const cast = dateComparisonCast([node.value.from, node.value.to]);
-      return `(${textField})${cast} BETWEEN $${from}${cast} AND $${to}${cast}`;
+      return `${guardedStoredDate(textField, cast)} BETWEEN $${from}${cast} AND $${to}${cast}`;
     }
     case "lt":
     case "lte":

@@ -47,10 +47,15 @@ export function isMessageSpeechPath(path: string): boolean {
   return SPEECH_PATH.test(path);
 }
 
+/**
+ * `speechGuardPool` holds the fills' advisory-lock sessions and nothing else, so a burst of read-aloud requests cannot
+ * take connections from `pool`. Without it, or without `gateway`, a request that needs a fill answers 503.
+ */
 export function createSempSpeechRequestListener(
   pool: Pool,
   storage: BlobStorageWriter,
   gateway?: HttpAiGatewayClientConfig,
+  speechGuardPool?: Pool,
 ) {
   return function handle(req: IncomingMessage, res: ServerResponse): void {
     const controller = new AbortController();
@@ -82,10 +87,11 @@ export function createSempSpeechRequestListener(
       const blob = await runInTenant(identity.tenantId, async () => {
         await withTransaction(pool, (client) => getMessageSpeechSource(client, threadId, messageId));
         signal.throwIfAborted();
+        if (!speechGuardPool) throw new MessageSpeechCapacityError();
         let stagedKey: string | undefined;
         let operationFailure: unknown;
         try {
-          return await withMessageSpeechGuard(pool, messageId, voice, signal, async (guardSignal) => {
+          return await withMessageSpeechGuard(speechGuardPool, messageId, voice, signal, async (guardSignal) => {
             const source = await withTransaction(pool, async (client) => {
               const { text, agentRunId } = await getMessageSpeechSource(client, threadId, messageId);
               guardSignal.throwIfAborted();

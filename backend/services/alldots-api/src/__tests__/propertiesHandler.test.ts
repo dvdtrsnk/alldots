@@ -431,6 +431,15 @@ describe("property routes (issue #240)", () => {
     expect(res.status).toBe(400);
   });
 
+  it("GET /api/properties answers 400 validation_failed naming databaseId for a databaseId that is not a UUID", async () => {
+    const headers = await authHeader();
+    const res = await fetch(`${baseUrl}/api/properties?databaseId=not-a-uuid`, { headers });
+    expect(res.status).toBe(400);
+    const body = (await res.json()) as { error: { code: string; details?: unknown } };
+    expect(body.error.code).toBe("validation_failed");
+    expect(body.error.details).toMatchObject({ field: "databaseId" });
+  });
+
   it("returns 409 version_conflict naming 'key' when creating a property with a duplicate key (issue #672)", async () => {
     const headers = { ...(await authHeader()), "Content-Type": "application/json" };
     const database = await chokePoint.createDatabase({ name: "D" });

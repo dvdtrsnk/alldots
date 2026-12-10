@@ -24,6 +24,12 @@ function isGatewayEndpoint(pathname: string): pathname is GatewayEndpoint {
   return (GATEWAY_ENDPOINTS as readonly string[]).includes(pathname);
 }
 
+/** The path of the request target, or null when the target is not a URL (Node accepts `//` and `//[`). */
+function pathnameOf(req: IncomingMessage): string | null {
+  const target = req.url ?? "/";
+  return URL.canParse(target, "http://localhost") ? new URL(target, "http://localhost").pathname : null;
+}
+
 /** The request listener for `serve.ts` and for tests driving an in-memory server. */
 export function createDispatcher(
   pool: Pool,
@@ -74,8 +80,8 @@ export function createDispatcher(
   };
 
   return function dispatch(req: IncomingMessage, res: ServerResponse): void {
-    const pathname = new URL(req.url ?? "/", "http://localhost").pathname;
-    if (isGatewayEndpoint(pathname)) {
+    const pathname = pathnameOf(req);
+    if (pathname !== null && isGatewayEndpoint(pathname)) {
       handlers[pathname](req, res);
       return;
     }
@@ -89,8 +95,7 @@ export function createUpgradeDispatcher(
   stt: SttStreamUpgradeHandler,
 ): (req: IncomingMessage, socket: Duplex, head: Buffer) => void {
   return function dispatchUpgrade(req, socket, head): void {
-    const pathname = new URL(req.url ?? "/", "http://localhost").pathname;
-    if (pathname === STT_STREAM_PATH) {
+    if (pathnameOf(req) === STT_STREAM_PATH) {
       stt.handleUpgrade(req, socket, head);
       return;
     }
