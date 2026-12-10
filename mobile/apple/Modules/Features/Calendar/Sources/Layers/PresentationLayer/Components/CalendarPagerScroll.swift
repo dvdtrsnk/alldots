@@ -27,6 +27,9 @@ struct CalendarPagerScroll<Content: View>: View {
     let onWidth: (CGFloat) -> Void
     /// The move came to its end, or a finger caught it, with the pages then at rest or under the finger.
     let onMoveEnd: (_ move: CalendarPagerMove, _ isCaught: Bool) -> Void
+    /// The last finger lifted after it caught a move under way: if it dragged the pages, the lift decides as any other;
+    /// if it did not, the pages were left where the move had them.
+    let onRelease: () -> Void
     let content: Content
 
     // MARK: - State
@@ -45,7 +48,7 @@ struct CalendarPagerScroll<Content: View>: View {
     var body: some View {
         ScrollView(.horizontal) {
             #if os(iOS)
-            content.background { CalendarPagerScrollFinder(mover: mover) }
+            content.background { CalendarPagerScrollFinder(mover: mover, tracker: tracker) }
             #else
             content
             #endif
@@ -80,6 +83,7 @@ struct CalendarPagerScroll<Content: View>: View {
         .onChange(of: move?.id, initial: true) { start(move) }
         #if os(iOS)
         .onAppear {
+            mover.onRelease = { onRelease() }
             mover.onFrame = { onOffset($0) }
             mover.onCatch = {
                 guard let caught = motion else { return }
@@ -107,7 +111,7 @@ private extension CalendarPagerScroll {
         guard let move else { return }
         // A move that replaces one Core Animation plays sets off from where the pages are drawn.
         #if os(iOS)
-        let origin = mover.drawnOffset ?? tracker.offset
+        let origin = mover.drawnOffset ?? mover.restingOffset ?? tracker.offset
         #else
         let origin = tracker.offset
         #endif
@@ -186,7 +190,7 @@ private struct OnePagePaging: ScrollTargetBehavior {
         let hasMoved = context.velocity != .zero || proposed != start
         guard hasMoved, tracker.takeDrag() else { return }
         // The pages stop where the finger left them; the pager moves them on.
-        target.rect.origin.x = tracker.offset
+        target.rect.origin.x = tracker.liveOffset() ?? tracker.offset
         // The scroll gives its speed in points a millisecond.
         let speed = context.velocity.dx * 1000
         let report = onLift

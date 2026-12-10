@@ -20,6 +20,9 @@ final class CalendarPagerMover {
     var onFrame: ((CGFloat) -> Void)?
     /// A touch caught the move under way, the pages resting where they were drawn.
     var onCatch: (() -> Void)?
+    /// The finger that caught a move lifted.
+    var onRelease: (() -> Void)?
+    private var isCaughtTouch = false
 
     var isAttached: Bool { scrollView != nil }
 
@@ -29,12 +32,18 @@ final class CalendarPagerMover {
         return scrollView.layer.presentation()?.bounds.origin.x
     }
 
+    /// Where the scroll view's contents are, resting or not; `nil` before it is found.
+    var restingOffset: CGFloat? { scrollView?.contentOffset.x }
+
     // MARK: - Methods
     func attach(_ scrollView: UIScrollView) {
         guard scrollView !== self.scrollView else { return }
         if let catcher { catcher.view?.removeGestureRecognizer(catcher) }
         self.scrollView = scrollView
-        let catcher = TouchCatcher { [weak self] in self?.catchMove() }
+        let catcher = TouchCatcher(
+            onTouch: { [weak self] in self?.catchMove() },
+            onLift: { [weak self] in self?.liftCatchingTouch() }
+        )
         scrollView.addGestureRecognizer(catcher)
         self.catcher = catcher
     }
@@ -128,8 +137,16 @@ private extension CalendarPagerMover {
         let drawn = scrollView.layer.presentation()?.bounds.origin.x ?? scrollView.contentOffset.x
         stop()
         scrollView.contentOffset.x = drawn
+        isCaughtTouch = true
         onFrame?(drawn)
         onCatch?()
+    }
+
+    /// Every finger is up: a finger that caught the pages tells, for the pages to go on from where it left them.
+    func liftCatchingTouch() {
+        guard isCaughtTouch else { return }
+        isCaughtTouch = false
+        onRelease?()
     }
 
     /// The display link's target, which holds the mover weakly, as a display link holds its target strongly.
@@ -150,13 +167,17 @@ private extension CalendarPagerMover {
         }
     }
 
-    /// Tells of every touch that comes down on the scroll, and recognizes nothing, so every other gesture goes on.
+    /// Tells of every touch that comes down on the scroll and of the last one to lift, and recognizes nothing, so every
+    /// other gesture goes on.
     final class TouchCatcher: UIGestureRecognizer, UIGestureRecognizerDelegate {
 
         private let onTouch: () -> Void
+        private let onLift: () -> Void
+        private var touchCount = 0
 
-        init(onTouch: @escaping () -> Void) {
+        init(onTouch: @escaping () -> Void, onLift: @escaping () -> Void) {
             self.onTouch = onTouch
+            self.onLift = onLift
             super.init(target: nil, action: nil)
             cancelsTouchesInView = false
             delaysTouchesBegan = false
@@ -165,7 +186,26 @@ private extension CalendarPagerMover {
         }
 
         override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+            touchCount += touches.count
             onTouch()
+        }
+
+        override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+            lift(touches.count)
+        }
+
+        override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+            lift(touches.count)
+        }
+
+        override func reset() {
+            touchCount = 0
+        }
+
+        private func lift(_ count: Int) {
+            touchCount = max(touchCount - count, 0)
+            guard touchCount == 0 else { return }
+            onLift()
             state = .failed
         }
 
@@ -182,9 +222,10 @@ private extension CalendarPagerMover {
 struct CalendarPagerScrollFinder: UIViewRepresentable {
 
     let mover: CalendarPagerMover
+    let tracker: CalendarPagerTracker
 
     func makeUIView(context: Context) -> FinderView {
-        FinderView(mover: mover)
+        FinderView(mover: mover, tracker: tracker)
     }
 
     func updateUIView(_ view: FinderView, context: Context) {}
@@ -192,9 +233,11 @@ struct CalendarPagerScrollFinder: UIViewRepresentable {
     final class FinderView: UIView {
 
         private let mover: CalendarPagerMover
+        private let tracker: CalendarPagerTracker
 
-        init(mover: CalendarPagerMover) {
+        init(mover: CalendarPagerMover, tracker: CalendarPagerTracker) {
             self.mover = mover
+            self.tracker = tracker
             super.init(frame: .zero)
             isUserInteractionEnabled = false
         }
@@ -206,7 +249,10 @@ struct CalendarPagerScrollFinder: UIViewRepresentable {
             super.didMoveToWindow()
             var view = superview
             while let current = view, !(current is UIScrollView) { view = current.superview }
-            if let scrollView = view as? UIScrollView { mover.attach(scrollView) }
+            if let scrollView = view as? UIScrollView {
+                mover.attach(scrollView)
+                tracker.attach(scrollView)
+            }
         }
     }
 }

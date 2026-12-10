@@ -64,6 +64,21 @@ final class CalendarPageCurveTests: XCTestCase {
         XCTAssertEqual(CalendarPageSettle(distance: 0.5, speed: 1000).initialVelocity, 0)
     }
 
+    // MARK: - Landing
+    func testEveryCurveLiesInItsPlaceJustBeforeItsCutoffSoNothingJumpsWhenItEnds() throws {
+        let curves: [(any CalendarPageCurve, TimeInterval)] = [
+            (CalendarPageSlide(), CalendarPageSlide.cutoff),
+            (CalendarPageSettle(distance: 350, speed: 300), CalendarPageSettle.cutoff),
+            (CalendarPageSettle(distance: 350, speed: 3500), CalendarPageSettle.cutoff),
+            (CalendarPageSettle(distance: -350, speed: -1200), CalendarPageSettle.cutoff)
+        ]
+        for (curve, cutoff) in curves {
+            let last = try XCTUnwrap(curve.progress(at: cutoff - 0.0005))
+            // Under a tenth of a point of a page's width, so that the frame that ends the move shows no jump.
+            XCTAssertEqual(last, 1, accuracy: 0.1 / 350)
+        }
+    }
+
     // MARK: - Week settle
     func testTheWeekSettlesAtItsRateAndEndsWithinAQuarterPoint() throws {
         let settle = CalendarWeekSettle(distance: 100)
