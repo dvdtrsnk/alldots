@@ -251,7 +251,7 @@ struct CalendarPagerScrollFinder: UIViewRepresentable {
             while let current = view, !(current is UIScrollView) { view = current.superview }
             if let scrollView = view as? UIScrollView {
                 mover.attach(scrollView)
-                tracker.attach(scrollView)
+                tracker.liveOffsetSource = { [weak scrollView] in scrollView?.contentOffset.x }
             }
         }
     }
