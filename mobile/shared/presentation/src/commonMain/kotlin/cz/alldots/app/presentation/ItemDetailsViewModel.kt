@@ -378,18 +378,15 @@ private fun WorkItem.applied(change: ItemChange): WorkItem = when (change) {
     is ItemChange.Flagged -> copy(flagged = change.flagged)
     is ItemChange.Reminder -> copy(reminder = change.reminder)
     is ItemChange.Reschedule -> copy(schedule = change.schedule)
-    is ItemChange.Repeat, is ItemChange.SeriesEnd -> appliedRepeat(change)
-    else -> this
-}
-
-private fun WorkItem.appliedRepeat(change: ItemChange): WorkItem = when (change) {
-    is ItemChange.Repeat -> copy(
-        repeat = change.repeat,
-        repeatRule = if (change.repeat == TaskRepeat.NONE) null else change.rule ?: repeatRule,
-    )
+    is ItemChange.Repeat -> withRepeat(change)
     is ItemChange.SeriesEnd -> copy(seriesEnd = change.date, repeatRule = repeatRule?.copy(until = change.date))
     else -> this
 }
+
+private fun WorkItem.withRepeat(change: ItemChange.Repeat): WorkItem = copy(
+    repeat = change.repeat,
+    repeatRule = if (change.repeat == TaskRepeat.NONE) null else change.rule ?: repeatRule,
+)
 
 /**
  * What the calendar shows of [change] of this item, `null` for a change it does not draw; [following] for the later
