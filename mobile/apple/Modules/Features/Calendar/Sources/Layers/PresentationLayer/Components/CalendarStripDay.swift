@@ -32,9 +32,10 @@ struct CalendarStripDay: View {
                 Text("\(CalendarDates.dayNumber(day))")
                     .font(.callout.weight(isMarked ? .semibold : .regular))
                     .foregroundStyle(numberStyle(isSelected: isSelected, isToday: isToday))
-                    // A capsule round the number, as the diary's axis selects its periods.
+                    // A capsule round the number, as the diary's axis selects its periods; wider than it is tall even
+                    // round a one-digit number, so that it never turns into a circle.
                     .padding(.horizontal, Self.capsulePadding)
-                    .frame(minWidth: Self.capsuleHeight, minHeight: Self.capsuleHeight)
+                    .frame(minWidth: Self.capsuleWidth, minHeight: Self.capsuleHeight)
                     .background(capsule(isSelected: isSelected))
                     .measuresZoomFrame(if: isSelected) {
                         zoomMeasures?.stripDay = $0.offsetBy(dx: 0, dy: -zoomStripShift)
@@ -99,4 +100,6 @@ private extension CalendarStripDay {
     /// The height of the selected day's capsule and the room between its number and its ends.
     static let capsuleHeight: CGFloat = 34
     static let capsulePadding: CGFloat = 12
+    /// The least width of the capsule, which a two-digit number fills.
+    static let capsuleWidth: CGFloat = 46
 }
