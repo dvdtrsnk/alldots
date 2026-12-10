@@ -1,5 +1,6 @@
 package cz.alldots.app.data
 
+import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.InMemorySessionStorage
 import cz.alldots.app.core.StoredSession
 import cz.alldots.app.domain.SyncChanges
@@ -41,6 +42,8 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import java.net.ServerSocket
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -66,6 +69,7 @@ private fun docFrame(itemId: String) =
 private const val SCHEMA_WITH_TASKS = """{"databases":[{"databaseId":"db-events","key":"events"},""" +
     """{"databaseId":"db-tasks","key":"tasks"}]}"""
 private const val APP_MODULES_FRAME = """{"type":"invalidate","scope":"appModules"}"""
+private val NO_ANSWER = ApiResponse.Failure(FailureKind.UNAVAILABLE, null)
 
 private fun notificationFrame(kind: String) =
     """{"type":"notification","notification":{"id":"n1","userId":"u1","kind":"$kind"}}"""
@@ -219,7 +223,7 @@ class SyncSocketTest {
     private suspend fun AuthenticatedApi.schemaBody(): String =
         assertIs<ApiResponse.Success>(send(HttpMethod.Get, "/api/schema")).body
 
-    @Test fun `a frame that an app module was switched removes the kept answers before it raises every topic`() =
+    @Test fun `a frame that an app module was switched removes the kept answers and raises every topic`() =
         runBlocking<Unit> {
             val layer = OfflineLayer(OfflineStore(newTestDirectory()), scope)
             val api = AuthenticatedApi(ApiClient(), storage, offline = layer) { rejected += 1 }
@@ -241,6 +245,52 @@ class SyncSocketTest {
             assertEquals(SCHEMA_WITH_TASKS, api.schemaBody())
             assertEquals(2, server.schemaReads.get())
             SyncTopic.entries.forEach { topic -> assertEquals(0, pendingRaises(topic), topic.name) }
+            offlineSocket.stop()
+        }
+
+    @Test fun `a frame that an app module was switched tells and raises nothing until the answers are removed`() =
+        runBlocking<Unit> {
+            val store = OfflineStore(newTestDirectory())
+            val layer = OfflineLayer(store, scope)
+            val api = AuthenticatedApi(ApiClient(), storage, offline = layer) { rejected += 1 }
+            val offlineSocket = SyncSocket(api, changes, scope, { 50L }, 200L, layer)
+            val told = Channel<Unit>(Channel.UNLIMITED)
+            scope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+                layer.changes.collect { told.send(Unit) }
+            }
+            server.start()
+            signIn()
+            offlineSocket.start()
+            val session = connection()
+            everyTopicRaised()
+            assertEquals(SCHEMA, api.schemaBody())
+            // A request that got no answer makes the device offline: a frame then ends that and tells the windows.
+            val stored = checkNotNull(storage.load())
+            layer.read(stored, ApiRequest(HttpMethod.Get, "/api/overview")) { NO_ANSWER }
+            val schemaKey = ApiRequest(HttpMethod.Get, "/api/schema").key()
+            assertEquals(SCHEMA, store.answers.answer(accountKey(stored), schemaKey)?.body)
+
+            // The store is busy, as when another window of the process is writing to it: the clear has to wait.
+            val busy = CountDownLatch(1)
+            val free = CountDownLatch(1)
+            scope.launch(Dispatchers.Default) {
+                store.using(accountKey(stored), keeping = false) {
+                    busy.countDown()
+                    free.await()
+                }
+            }
+            try {
+                assertTrue(busy.await(WAIT_MILLIS, TimeUnit.MILLISECONDS))
+                session.send(Frame.Text(APP_MODULES_FRAME))
+                assertNull(withTimeoutOrNull(QUIET_MILLIS) { told.receive() }, "the windows were told")
+                assertNull(withTimeoutOrNull(QUIET_MILLIS) { raised(SyncTopic.ITEMS) }, "a topic was raised")
+            } finally {
+                free.countDown()
+            }
+
+            withTimeout(WAIT_MILLIS) { told.receive() }
+            everyTopicRaised()
+            assertNull(store.answers.answer(accountKey(stored), schemaKey))
             offlineSocket.stop()
         }
 

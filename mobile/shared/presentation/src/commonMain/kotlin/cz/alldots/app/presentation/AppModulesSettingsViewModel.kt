@@ -13,9 +13,13 @@ import kotlinx.coroutines.launch
 
 /**
  * The switches of the app modules. A switch shows its new value at once and is taken back, with an
- * [AppModulesSettingsEffect.Failed], when the server does not take it. The list is read again, quietly, on every event
- * of [changes], which is the server telling that an app module was switched on any device; a switch whose request is
- * under way keeps the value the person gave it until the server answers.
+ * [AppModulesSettingsEffect.Failed], when the server does not take it; of the answer to a switch only that switch's
+ * value is taken, as a snapshot may be older than one already shown. The list is read again, quietly, on every event
+ * of [changes], the window's change events (docs/adr/2026-11-16-open-mobile-screens-reload-after-any-write-of-their-
+ * window.md): the window's own writes, which include a switch made here, and what the server and the offline layer
+ * report, which includes an app module switched on any device. A switch whose request is under way keeps the value
+ * the person gave it until the server answers, and a read that began before a switch was taken is read again, as it
+ * may answer what that switch replaced.
  */
 class AppModulesSettingsViewModel internal constructor(
     private val loadModules: LoadAppModules,
@@ -26,6 +30,9 @@ class AppModulesSettingsViewModel internal constructor(
 ) {
     private var loadJob: Job? = null
     private val writing = mutableSetOf<AppModuleKey>()
+
+    /** How many switches the server took. */
+    private var switchesTaken = 0
 
     init {
         reloadOnChanges(changes) { load(quietly = true) }
@@ -45,18 +52,26 @@ class AppModulesSettingsViewModel internal constructor(
         loadJob?.cancel()
         val keepShown = quietly && state.value.phase == AppModulesSettingsPhase.CONTENT
         if (!keepShown) update { AppModulesSettingsState() }
+        val takenBefore = switchesTaken
         loadJob = viewModelScope.launch {
             val result = answer { loadModules() }
             ensureActive()
-            update { current ->
-                when (result) {
-                    is Answer.Done -> AppModulesSettingsState(
-                        AppModulesSettingsPhase.CONTENT,
-                        null,
-                        current.modules.withAnswer(result.value),
-                    )
-                    is Answer.Rejected ->
-                        if (keepShown) current else AppModulesSettingsState(AppModulesSettingsPhase.ERROR, result.kind)
+            if (result is Answer.Done && switchesTaken != takenBefore) {
+                load(quietly = true)
+            } else {
+                update { current ->
+                    when (result) {
+                        is Answer.Done -> AppModulesSettingsState(
+                            AppModulesSettingsPhase.CONTENT,
+                            null,
+                            current.modules.withAnswer(result.value),
+                        )
+                        is Answer.Rejected -> if (keepShown) {
+                            current
+                        } else {
+                            AppModulesSettingsState(AppModulesSettingsPhase.ERROR, result.kind)
+                        }
+                    }
                 }
             }
         }
@@ -72,7 +87,11 @@ class AppModulesSettingsViewModel internal constructor(
             ensureActive()
             writing -= key
             when (result) {
-                is Answer.Done -> update { it.copy(modules = it.modules.withAnswer(result.value)) }
+                is Answer.Done -> {
+                    switchesTaken += 1
+                    val value = result.value.firstOrNull { it.key == key }?.enabled ?: enabled
+                    update { it.copy(modules = it.modules.with(key, value)) }
+                }
                 is Answer.Rejected -> {
                     update { it.copy(modules = it.modules.with(key, before)) }
                     emit(AppModulesSettingsEffect.Failed(result.kind))

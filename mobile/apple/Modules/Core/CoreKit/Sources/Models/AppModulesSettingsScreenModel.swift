@@ -27,7 +27,7 @@ public struct AppModuleSwitch: Equatable, Sendable {
     }
 }
 
-/// The app modules in the order of `AppModuleKey`; `failure` is why they could not be loaded.
+/// The app modules in the order the server lists them; `failure` is why they could not be loaded.
 public struct AppModulesSettingsState: Equatable, Sendable {
 
     public var phase: AppModulesSettingsPhase

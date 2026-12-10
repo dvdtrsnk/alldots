@@ -58,7 +58,7 @@ class AppModulesSettingsViewModelTest : MainDispatcherTest() {
         AccountUnusedTrash,
         FakeAuthRepository(),
         repository,
-        appModulesChanged = changes,
+        changes = changes,
     ).appModulesSettingsViewModel()
 
     private fun TestScope.effectsOf(vm: AppModulesSettingsViewModel): List<AppModulesSettingsEffect> {
@@ -67,9 +67,9 @@ class AppModulesSettingsViewModelTest : MainDispatcherTest() {
         return effects
     }
 
-    @Test fun `loads the app modules in the order the use case arranges them`() = runTest(dispatcher) {
+    @Test fun `loads the app modules as the server lists them`() = runTest(dispatcher) {
         val repository = ScriptedAppModules(
-            load = listOf({ RepositoryResult.Content(modules(books = true).reversed()) }),
+            load = listOf({ RepositoryResult.Content(modules(books = true)) }),
         )
         val vm = viewModel(repository)
         assertEquals(AppModulesSettingsState(), vm.state.value)
@@ -106,10 +106,10 @@ class AppModulesSettingsViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
-    @Test fun `a switch shows its new value at once and keeps what the server answers`() =
+    @Test fun `a switch shows its new value at once and keeps what the server answers for it`() =
         runTest(dispatcher) {
             val repository = ScriptedAppModules(
-                write = { RepositoryResult.Content(modules(books = true, movies = true)) },
+                write = { RepositoryResult.Content(modules(books = true)) },
             )
             val vm = viewModel(repository)
             val effects = effectsOf(vm)
@@ -121,8 +121,73 @@ class AppModulesSettingsViewModelTest : MainDispatcherTest() {
             runCurrent()
 
             assertEquals(listOf(AppModuleKey.BOOKS to true), repository.writes)
-            assertEquals(content(switches(books = true, movies = true)), vm.state.value)
+            assertEquals(content(switches(books = true)), vm.state.value)
             assertTrue(effects.isEmpty())
+            vm.close()
+        }
+
+    @Test fun `an answer to a switch is taken for that switch only and never undoes another one`() =
+        runTest(dispatcher) {
+            val booksGate = CompletableDeferred<Unit>()
+            val moviesGate = CompletableDeferred<Unit>()
+            var calls = 0
+            val repository = ScriptedAppModules(
+                write = {
+                    calls += 1
+                    if (calls == 1) {
+                        booksGate.await()
+                        // What the server held once Books was taken, before Movies was.
+                        RepositoryResult.Content(modules(books = true))
+                    } else {
+                        moviesGate.await()
+                        RepositoryResult.Content(modules(books = true, movies = true))
+                    }
+                },
+            )
+            val vm = viewModel(repository)
+            runCurrent()
+            vm.onAction(AppModulesSettingsAction.Toggle(AppModuleKey.BOOKS, enabled = true))
+            vm.onAction(AppModulesSettingsAction.Toggle(AppModuleKey.MOVIES, enabled = true))
+            runCurrent()
+
+            moviesGate.complete(Unit)
+            runCurrent()
+            assertEquals(content(switches(books = true, movies = true)), vm.state.value)
+            booksGate.complete(Unit)
+            runCurrent()
+
+            assertEquals(content(switches(books = true, movies = true)), vm.state.value)
+            vm.close()
+        }
+
+    @Test fun `a list read that began before a switch was taken is read again and not shown`() =
+        runTest(dispatcher) {
+            val writeGate = CompletableDeferred<Unit>()
+            val loadGate = CompletableDeferred<Unit>()
+            val repository = ScriptedAppModules(
+                load = listOf(
+                    { RepositoryResult.Content(modules()) },
+                    // Read before the switch was taken, answered after it.
+                    answersLate(loadGate, RepositoryResult.Content(modules())),
+                    { RepositoryResult.Content(modules(movies = true, recipes = true)) },
+                ),
+                write = answersLate(writeGate, RepositoryResult.Content(modules(movies = true))),
+            )
+            val vm = viewModel(repository)
+            runCurrent()
+            vm.onAction(AppModulesSettingsAction.Toggle(AppModuleKey.MOVIES, enabled = true))
+            runCurrent()
+            changes.emit(Unit)
+            runCurrent()
+
+            writeGate.complete(Unit)
+            runCurrent()
+            assertEquals(content(switches(movies = true)), vm.state.value)
+            loadGate.complete(Unit)
+            runCurrent()
+
+            assertEquals(content(switches(movies = true, recipes = true)), vm.state.value)
+            assertEquals(3, repository.loads.calls)
             vm.close()
         }
 

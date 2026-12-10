@@ -171,6 +171,20 @@ class OfflineStoreTest {
         assertNull(store().answers.answer("a1", "k1"))
     }
 
+    @Test fun `an answer whose request went out before the answers were cleared is not kept`() = runTest {
+        val store = store()
+        val before = store.answersClearedNow()
+        store.clearAnswers()
+
+        store.answers.keep("a1", "k1", answer, before)
+        assertNull(store.answers.answer("a1", "k1"))
+        assertNull(store().answers.answer("a1", "k1"))
+
+        store.answers.keep("a1", "k1", answer, store.answersClearedNow())
+        assertEquals(answer, store.answers.answer("a1", "k1"))
+        assertEquals(answer, store().answers.answer("a1", "k1"))
+    }
+
     @Test fun `clearing the answers of a store that kept nothing is no failure`() = runTest {
         store().clearAnswers()
         assertTrue(listCacheDirectory("$directory/offline").isEmpty())

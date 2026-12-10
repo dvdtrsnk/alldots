@@ -29,7 +29,6 @@ class AccountViewModelFactory(
     private val auth: AuthRepository,
     private val appModules: AppModulesRepository,
     private val changes: Flow<Unit> = emptyFlow(),
-    private val appModulesChanged: Flow<Unit> = emptyFlow(),
 ) {
     /** One new ViewModel per call; the caller owns it (see [ScreenViewModel]). */
     fun profileViewModel(): ProfileViewModel =
@@ -40,7 +39,7 @@ class AccountViewModelFactory(
     fun notificationSettingsViewModel(): NotificationSettingsViewModel = NotificationSettingsViewModel(notifications)
 
     fun appModulesSettingsViewModel(): AppModulesSettingsViewModel =
-        AppModulesSettingsViewModel(LoadAppModules(appModules), SetAppModule(appModules), appModulesChanged)
+        AppModulesSettingsViewModel(LoadAppModules(appModules), SetAppModule(appModules), changes)
 
     /** [today] is `yyyy-MM-dd`, asked whenever the screen reads a period. */
     fun aiUsageViewModel(today: () -> String): AiUsageViewModel = AiUsageViewModel(usage, today)

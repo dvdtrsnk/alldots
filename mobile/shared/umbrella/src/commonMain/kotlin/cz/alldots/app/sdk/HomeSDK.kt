@@ -102,8 +102,8 @@ import kotlinx.coroutines.flow.merge
  *
  * The sync socket of the window ([sync]) tells the calendar, invitation and mailbox screens of this SDK, and an
  * open event's or task's Podrobnosti sheet, when the server changed what they show; a change of any other item
- * reaches every screen that follows the writes of the window. Switching an app module on or off raises every topic,
- * so those screens read again, and it also reloads the app modules settings.
+ * reaches every screen that follows the writes of the window, the app modules settings among them. Switching an app
+ * module on or off raises every topic, so all of those read again.
  */
 class HomeSDK(
     sessionStorage: SessionStorage = InMemorySessionStorage(),
@@ -154,8 +154,7 @@ class HomeSDK(
     )
 
     /** The profile and the account screens below it. */
-    val account: AccountSDK =
-        AccountSDK.create(auth.api, auth, collectionReads, syncChanges.changes(SyncTopic.APP_MODULES))
+    val account: AccountSDK = AccountSDK.create(auth.api, auth, collectionReads)
 
     /** The generic collection screens: any database's items, and one item of it. */
     val collections: CollectionSDK =

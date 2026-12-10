@@ -31,7 +31,10 @@ private const val WAIT_MILLIS = 10_000L
 private const val MODULES = """{"modules":[{"key":"books","enabled":false},{"key":"movies","enabled":true},
     {"key":"recipes","enabled":false}]}"""
 
-/** The answer of a `PATCH`: the recipes were switched on by another device in the meantime. */
+/**
+ * The answer of a `PATCH`, and what every `GET` answers after it: the recipes were switched on by another device in the
+ * meantime.
+ */
 private const val AFTER_PATCH = """{"modules":[{"key":"books","enabled":true},{"key":"movies","enabled":true},
     {"key":"recipes","enabled":true}]}"""
 
@@ -41,6 +44,7 @@ private data class ModulesRequest(val method: String, val path: String, val auth
 /** `GET` and `PATCH /api/app-modules` on the loopback interface; [patchStatus] is what a `PATCH` answers. */
 private class AppModulesServer {
     @Volatile var patchStatus = 200
+    @Volatile private var held = MODULES
     val received: MutableList<ModulesRequest> = Collections.synchronizedList(mutableListOf())
     private val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0).apply {
         createContext("/") { exchange -> answer(exchange) }
@@ -58,8 +62,8 @@ private class AppModulesServer {
         )
         val (code, text) = when {
             exchange.requestURI.path != "/api/app-modules" -> 404 to """{"error":{"code":"notFound"}}"""
-            exchange.requestMethod == "GET" -> 200 to MODULES
-            patchStatus == 200 -> 200 to AFTER_PATCH
+            exchange.requestMethod == "GET" -> 200 to held
+            patchStatus == 200 -> 200 to AFTER_PATCH.also { held = it }
             else -> patchStatus to """{"error":{"code":"validation_failed"}}"""
         }
         val bytes = text.encodeToByteArray()
@@ -95,22 +99,23 @@ class AppModulesSettingsSDKTest {
         AppModuleSwitch(AppModuleKey.RECIPES, recipes),
     )
 
-    @Test fun `the switches are read, a switch is patched and then shows the answer`() = runBlocking<Unit> {
-        val vm = sdk.account.appModulesSettingsViewModel()
-        assertEquals(switches(books = false, movies = true, recipes = false), vm.loaded().modules)
+    @Test fun `the switches are read, a switch is patched and the list is read again after the write`() =
+        runBlocking<Unit> {
+            val vm = sdk.account.appModulesSettingsViewModel()
+            assertEquals(switches(books = false, movies = true, recipes = false), vm.loaded().modules)
 
-        vm.onAction(AppModulesSettingsAction.Toggle(AppModuleKey.BOOKS, enabled = true))
-        assertEquals(true, vm.state.value.modules.first().enabled, "the switch shows its new value at once")
-        withTimeout(WAIT_MILLIS) {
-            vm.state.first { it.modules == switches(books = true, movies = true, recipes = true) }
+            vm.onAction(AppModulesSettingsAction.Toggle(AppModuleKey.BOOKS, enabled = true))
+            assertEquals(true, vm.state.value.modules.first().enabled, "the switch shows its new value at once")
+            withTimeout(WAIT_MILLIS) {
+                vm.state.first { it.modules == switches(books = true, movies = true, recipes = true) }
+            }
+
+            val patch = server.received.single { it.method == "PATCH" }
+            assertEquals("/api/app-modules", patch.path)
+            assertEquals("Bearer tok", patch.authorization)
+            assertEquals("""{"modules":{"books":true}}""", patch.body)
+            vm.close()
         }
-
-        val patch = server.received.single { it.method == "PATCH" }
-        assertEquals("/api/app-modules", patch.path)
-        assertEquals("Bearer tok", patch.authorization)
-        assertEquals("""{"modules":{"books":true}}""", patch.body)
-        vm.close()
-    }
 
     @Test fun `a refused switch is taken back and the failure effect says why`() = runBlocking<Unit> {
         server.patchStatus = 400

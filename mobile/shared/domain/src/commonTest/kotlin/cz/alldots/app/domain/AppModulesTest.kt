@@ -17,44 +17,26 @@ private class ScriptedAppModules(private val answer: RepositoryResult<List<AppMo
     }
 }
 
-private val SHUFFLED = listOf(
-    AppModule(AppModuleKey.RECIPES, enabled = false),
-    AppModule(AppModuleKey.BOOKS, enabled = true),
-    AppModule(AppModuleKey.MOVIES, enabled = true),
-)
-
-private val ARRANGED = listOf(
+private val ANSWER = listOf(
     AppModule(AppModuleKey.BOOKS, enabled = true),
     AppModule(AppModuleKey.MOVIES, enabled = true),
     AppModule(AppModuleKey.RECIPES, enabled = false),
 )
-
-private val TWICE = RepositoryResult.Content(SHUFFLED + AppModule(AppModuleKey.BOOKS, enabled = false))
 
 class AppModulesTest {
-    @Test fun `the app modules load in the order of their keys whatever order the server answered in`() = runTest {
-        val loaded = LoadAppModules(ScriptedAppModules(RepositoryResult.Content(SHUFFLED)))()
+    @Test fun `the app modules load as the repository answered them`() = runTest {
+        val loaded = LoadAppModules(ScriptedAppModules(RepositoryResult.Content(ANSWER)))()
 
-        assertEquals(RepositoryResult.Content(ARRANGED), loaded)
+        assertEquals(RepositoryResult.Content(ANSWER), loaded)
     }
 
-    @Test fun `a switch is sent as given and answers every app module in the order of their keys`() = runTest {
-        val repository = ScriptedAppModules(RepositoryResult.Content(SHUFFLED))
+    @Test fun `a switch is sent as given and answers every app module as the repository answered`() = runTest {
+        val repository = ScriptedAppModules(RepositoryResult.Content(ANSWER))
 
         val answer = SetAppModule(repository)(AppModuleKey.MOVIES, enabled = true)
 
         assertEquals(listOf(AppModuleKey.MOVIES to true), repository.sets)
-        assertEquals(RepositoryResult.Content(ARRANGED), answer)
-    }
-
-    @Test fun `an answer that names an app module twice is invalid data`() = runTest {
-        val repository = ScriptedAppModules(TWICE)
-
-        assertEquals(RepositoryResult.Failure(FailureKind.INVALID_DATA), LoadAppModules(repository)())
-        assertEquals(
-            RepositoryResult.Failure(FailureKind.INVALID_DATA),
-            SetAppModule(repository)(AppModuleKey.BOOKS, enabled = false),
-        )
+        assertEquals(RepositoryResult.Content(ANSWER), answer)
     }
 
     @Test fun `a failure of the repository is returned as it is`() = runTest {

@@ -15,7 +15,6 @@ import cz.alldots.app.presentation.DevicesViewModel
 import cz.alldots.app.presentation.NotificationSettingsViewModel
 import cz.alldots.app.presentation.ProfileViewModel
 import cz.alldots.app.presentation.TrashViewModel
-import kotlinx.coroutines.flow.Flow
 
 /** The profile and the account screens below it; [HomeSDK.account] hands it out. */
 class AccountSDK internal constructor(private val factory: AccountViewModelFactory) {
@@ -34,12 +33,7 @@ class AccountSDK internal constructor(private val factory: AccountViewModelFacto
     fun trashViewModel(): TrashViewModel = factory.trashViewModel()
 
     internal companion object {
-        fun create(
-            api: AuthenticatedApi,
-            auth: AuthRepository,
-            reads: CollectionReads,
-            appModulesChanged: Flow<Unit>,
-        ): AccountSDK = AccountSDK(
+        fun create(api: AuthenticatedApi, auth: AuthRepository, reads: CollectionReads): AccountSDK = AccountSDK(
             AccountViewModelFactory(
                 account = HttpAccountRepository(api),
                 notifications = HttpAccountNotificationRepository(api),
@@ -48,7 +42,6 @@ class AccountSDK internal constructor(private val factory: AccountViewModelFacto
                 auth = auth,
                 appModules = HttpAppModulesRepository(api),
                 changes = api.changes.events,
-                appModulesChanged = appModulesChanged,
             ),
         )
     }
