@@ -951,6 +951,7 @@ const EXPECTED_RUNTIME_EXPORTS = [
   "resolveModuleRuleKinds",
   "resolveNotificationsBySource",
   "resolveOperationLabel",
+  "resolvePageOwner",
   "resolvePageOwnerDatabase",
   "resolveProblem",
   "resolveProperty",

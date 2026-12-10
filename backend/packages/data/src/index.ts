@@ -475,7 +475,7 @@ export {
 } from "./docs/pageMarkdown.js";
 export { readProjectNotes } from "./docs/projectNotesRead.js";
 export { listPageChanges, type PageChange, type PageChangeKind } from "./docs/pageChanges.js";
-export { resolvePageOwnerDatabase } from "./docs/pageOwnerDatabase.js";
+export { resolvePageOwner, resolvePageOwnerDatabase } from "./docs/pageOwnerDatabase.js";
 export { computePageReplaceProjection, type PageReplaceCheck } from "./docs/pageReplaceApproval.js";
 export { convertPageToBlockWithClient } from "./docs/pageOperations.js";
 export { computePageConvertProjection, type PageConvertCheck } from "./docs/pageConvertApproval.js";

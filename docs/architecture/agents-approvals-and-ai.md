@@ -228,9 +228,11 @@ The project set on a mail thread never takes part in a send decision.
 
 ### Redaction of stored agent history
 
-- Content-bearing generic operations mark a result `sensitive: true` when any database whose content the answer
-  carries (items, queried database, expanded relation targets) is sensitive or inherits sensitivity. Lookup failures
-  count as sensitive. `runAgentTurn` stores such a `tool_result` via `redactSensitiveToolResult`
+- Content-bearing generic operations (the item operations, `database.query`, `view.query`, `database.facets` and
+  `page.get`) mark a result `sensitive: true` when any database whose content the answer carries (items, queried
+  database, expanded relation targets, the target databases of relation and path facets, the owner database and host
+  item of a page) is sensitive or inherits sensitivity. Lookup failures count as sensitive. `runAgentTurn` stores
+  such a `tool_result` via `redactSensitiveToolResult`
   (`backend/packages/agent-runtime/src/sensitiveToolResult.ts`): content `[redacted: sensitive]`, `toolCallId` and
   ids kept, `details.changes` values dropped, `details.createdItemId` kept. The live turn sees the real result.
 - After a marked result in one `runAgentTurn` call, later `tool_use` arguments and assistant text are stored as the

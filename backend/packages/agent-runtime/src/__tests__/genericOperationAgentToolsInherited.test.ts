@@ -25,7 +25,7 @@ import {
   type PropertyRow,
 } from "@alldots/data";
 import type { ModuleRegistry } from "@alldots/module-registry";
-import { runInTenant } from "@alldots/shared";
+import { CAPABILITY_IDS, runInTenant } from "@alldots/shared";
 import { runAgentTurn } from "../lifecycleAdapter.js";
 import { createGenericOperationAgentTools } from "../tools/generic/genericOperationAgentTools.js";
 import type { AgentMessage } from "../types.js";
@@ -62,6 +62,7 @@ let transcriptToHealth: PropertyRow;
 let inboxToHealth: PropertyRow;
 let holderToFile: PropertyRow;
 let outerToHolder: PropertyRow;
+let userId: string;
 
 /** Everything below runs as the application does: the runtime role under the tenant's scope. */
 function inTenant<T>(fn: () => Promise<T>): Promise<T> {
@@ -121,7 +122,7 @@ describe("marking the answers that return an item linked to a sensitive record (
     admin = getTestPool();
     await resetDatabase(admin);
     await seedSystem(admin, createViewTypeRegistry());
-    await createTenantZeroUser(admin);
+    userId = (await createTenantZeroUser(admin)).id;
     registry = await loadFullModuleRegistry();
     runtime = await createRuntimeRolePool(admin, "alldots_data");
     chokePoint = createChokePoint(runtime);
@@ -266,6 +267,51 @@ describe("marking the answers that return an item linked to a sensitive record (
         const outcome = await tools()["item.get"](agent.runId, { itemId: file.id });
         expect(outcome.error).toBe(false);
         expect(outcome).not.toHaveProperty("sensitive");
+      });
+    });
+  });
+
+  describe("page.get", () => {
+    const PAGE_TEXT = "Page of a scan";
+
+    async function writePage(itemId: string): Promise<void> {
+      await application
+        .createGenericOperationGateway(runtime, metadataResolver)
+        .invoke("page.insert", { userId, restSession: true }, new Set(CAPABILITY_IDS), {
+          itemId,
+          placement: "end",
+          markdown: PAGE_TEXT,
+        });
+    }
+
+    it("marks the page of a file linked to a sensitive record and not the page of a file that is not linked", async () => {
+      await inTenant(async () => {
+        const linked = await newLinkedFile("Linked scan");
+        const free = await newFile("Free scan");
+        await writePage(linked.id);
+        await writePage(free.id);
+        const agent = await newAgent([{ database: health, access: "read" }]);
+        const marked = await tools()["page.get"](agent.runId, { itemId: linked.id, format: "markdown" });
+        expect(marked.error).toBe(false);
+        expect(marked.sensitive).toBe(true);
+        expect(marked.result).toContain(PAGE_TEXT);
+        const open = await tools()["page.get"](agent.runId, { itemId: free.id, format: "markdown" });
+        expect(open.error).toBe(false);
+        expect(open).not.toHaveProperty("sensitive");
+        expect(open.result).toContain(PAGE_TEXT);
+      });
+    });
+
+    it("refuses the page of a linked file without a grant and does not mark the refusal", async () => {
+      await inTenant(async () => {
+        const linked = await newLinkedFile("Linked scan");
+        await writePage(linked.id);
+        const agent = await newAgent();
+        const outcome = await tools()["page.get"](agent.runId, { itemId: linked.id, format: "markdown" });
+        expect(outcome.error).toBe(true);
+        expect(outcome.result).toMatch(/^forbidden:/);
+        expect(outcome).not.toHaveProperty("sensitive");
+        expect(outcome.result).not.toContain(PAGE_TEXT);
       });
     });
   });
