@@ -12,6 +12,7 @@ import {
   type DatabaseReader,
 } from "../agentGrants/agentDatabaseAccess.js";
 import { itemIdsLinkedToDatabases } from "../agentGrants/inheritedSensitivity.js";
+import { listClosedAppModuleDatabaseIds } from "../appModules/closedAppModuleDatabases.js";
 
 /** One live edge seen from the listed item's own relation property. */
 export interface VisibleItemRelationEntry {
@@ -55,7 +56,7 @@ function byPropertyKeyThenTarget(a: ItemRelationEntry, b: ItemRelationEntry): nu
  *
  * `null` when the item does not exist, is trashed, or belongs to another tenant, indistinguishably. A
  * `reader` needs `read` on the item's database (else `forbidden`) and sees edges into databases it
- * may not read as `HiddenItemRelationEntry`.
+ * may not read as `HiddenItemRelationEntry`; edges into a closed app-module database are left out.
  *
  * A fixed number of queries whatever the number of relation properties.
  */
@@ -136,6 +137,8 @@ export async function listItemRelationsWithClient(
     ),
   );
   const unreadable = reader !== undefined ? await listUnreadableDatabaseIds(client, reader) : undefined;
+  const closedAppModules =
+    reader !== undefined ? await listClosedAppModuleDatabaseIds(client, { lock: "" }) : undefined;
   // A target inheriting sensitivity from a database the agent may not read is hidden as if in it.
   const hiddenInherited =
     typeof reader === "string" && unreadable !== undefined
@@ -144,7 +147,7 @@ export async function listItemRelationsWithClient(
   const entries: ItemRelationEntry[] = [];
   for (const { side, edge, targetItemId } of candidates) {
     const targetDatabaseId = liveTargets.get(targetItemId);
-    if (targetDatabaseId === undefined) continue;
+    if (targetDatabaseId === undefined || closedAppModules?.has(targetDatabaseId)) continue;
     if (unreadable?.has(targetDatabaseId) || hiddenInherited.has(targetItemId)) {
       entries.push({
         relationPropertyId: side.property.id,

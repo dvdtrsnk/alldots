@@ -13,6 +13,7 @@ import { listPropertiesByDatabases } from "./propertiesStore.js";
 import { projectItemForRead } from "./hooks.js";
 import { listUnreadableDatabaseIds, type DatabaseReader } from "../agentGrants/agentDatabaseAccess.js";
 import { itemIdsLinkedToDatabases } from "../agentGrants/inheritedSensitivity.js";
+import { listClosedAppModuleDatabaseIds, pointsIntoClosedDatabase } from "../appModules/closedAppModuleDatabases.js";
 
 export interface RelationExpansionOptions {
   relations: Record<string, string[]> | true;
@@ -21,6 +22,12 @@ export interface RelationExpansionOptions {
   /** A target in one is returned only as `{ id, hidden: true }`, at the top level and inside projected relations. */
   unreadableDatabaseIds?: ReadonlySet<string>;
   /**
+   * A relation property whose target database is in it does not exist for this expansion: it is not selected, so it
+   * has no entry in `relations` (not even an empty one) and naming it is `validation_failed` like an unknown key.
+   * Applies to the expanded items and to the targets' own relation properties.
+   */
+  closedDatabaseIds?: ReadonlySet<string>;
+  /**
    * Also hides a target of a sensitivity-inheriting database (Files, Transcripts, Inbox) linked to a
    * database in `unreadableDatabaseIds`. Set for an agent's project only.
    */
@@ -28,7 +35,8 @@ export interface RelationExpansionOptions {
 }
 /**
  * Hides relation targets in databases the reader may not read, and for an agent's project the targets
- * inheriting sensitivity from them. A person gets `expansion` untouched.
+ * inheriting sensitivity from them. Leaves out the relation properties into closed app-module databases. A person
+ * gets `expansion` untouched.
  */
 export async function expansionForReader(
   client: PoolClient,
@@ -39,8 +47,22 @@ export async function expansionForReader(
   return {
     ...expansion,
     unreadableDatabaseIds: await listUnreadableDatabaseIds(client, reader),
+    closedDatabaseIds: await listClosedAppModuleDatabaseIds(client, { lock: "" }),
     ...(typeof reader === "string" ? { hideInheritedSensitiveTargets: true } : {}),
   };
+}
+
+function withoutClosedTargets(
+  schemas: Map<string, PropertyRow[]>,
+  closedDatabaseIds: ReadonlySet<string> | undefined,
+): Map<string, PropertyRow[]> {
+  if (closedDatabaseIds === undefined || closedDatabaseIds.size === 0) return schemas;
+  return new Map(
+    [...schemas].map(([databaseId, properties]) => [
+      databaseId,
+      properties.filter((property) => !pointsIntoClosedDatabase(property, closedDatabaseIds)),
+    ]),
+  );
 }
 
 /** In one query. */
@@ -78,7 +100,10 @@ export async function expandItemRelations(
   options: RelationExpansionOptions,
 ): Promise<ExpandedItem[]> {
   const sourceIds = options.databaseIds ?? [...new Set(items.map((item) => item.databaseId))];
-  const sourceSchemas = await listPropertiesByDatabases(client, sourceIds);
+  const sourceSchemas = withoutClosedTargets(
+    await listPropertiesByDatabases(client, sourceIds),
+    options.closedDatabaseIds,
+  );
   for (const id of sourceIds) if (!sourceSchemas.has(id)) sourceSchemas.set(id, []);
   if (options.relations !== true && Object.keys(options.relations).length > 5) invalid("include.relations");
   if (sourceIds.length === 0 && options.relations !== true && Object.keys(options.relations).length > 0)
@@ -103,7 +128,7 @@ export async function expandItemRelations(
   const selections = [...selected.values()].flat();
   const propertyIds = selections.map((entry) => entry.property.id);
   const targetDbIds = [...new Set(selections.map((entry) => targetDatabase(entry.property)))];
-  const schemas = await listPropertiesByDatabases(client, targetDbIds);
+  const schemas = withoutClosedTargets(await listPropertiesByDatabases(client, targetDbIds), options.closedDatabaseIds);
   for (const { property, projection } of selections) {
     const schema = schemas.get(targetDatabase(property)) ?? [];
     for (const key of projection)

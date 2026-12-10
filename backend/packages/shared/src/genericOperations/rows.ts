@@ -108,8 +108,8 @@ export interface ExpandedRelationTarget extends ReducedRelationTarget {
   blobs?: Record<string, { blobId: string; byteSize: number; mimeType: string; filename: string | null }>;
 }
 /**
- * A relation target in a database the reading agent's project may not read: its id only. People read every target in
- * full.
+ * A relation target in a database the reading agent's project may not read: its id only. A target in a closed app-module
+ * database is left out instead. People read every target in full.
  */
 export interface HiddenRelationTarget {
   id: string;
@@ -177,7 +177,10 @@ export interface VisibleRelationListEntry {
   metadata: Record<string, unknown>;
 }
 
-/** An edge into a database the reading agent's project may not read: no target database and no edge metadata. */
+/**
+ * An edge into a database the reading agent's project may not read: no target database and no edge metadata. An edge
+ * into a closed app-module database is left out instead.
+ */
 export interface HiddenRelationListEntry {
   relationPropertyId: string;
   propertyKey: string;
