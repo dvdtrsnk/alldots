@@ -197,7 +197,7 @@ The project set on a mail thread never takes part in a send decision.
   project may not read is refused as a whole), relation list, item create/patch/delete/restore (cascade databases
   too), relation writes (both endpoint databases and, for an item of a sensitivity-inheriting database, the item
   itself), link unlink/relink, `database.get` (refused `forbidden`), `database.list` and the schema projection (omit),
-  curated views (omit from page, cursor and count), page operations
+  curated views and global search (omit from page, cursor and count), page operations
   (`assertAgentPageAccess`, owner resolved by `resolvePageOwnerDatabase`: an item's own database, or a subpage's root
   host), transcript module tools. Relation targets and breadcrumb ancestors in unreadable databases come back as
   `{ id, hidden: true }`.
@@ -211,8 +211,8 @@ The project set on a mail thread never takes part in a send decision.
   on that; making it reversible requires capturing classification inside the operation instead.
 - Inherited sensitivity: an item of a `SENSITIVITY_INHERITING_MODULE_IDS` database (Files, Transcripts, Inbox) with a
   live relation edge to a sensitive item is treated as sensitive for an agent (`inheritedSensitivity.ts`); not
-  transitive. Single-item access needs the access on every linked sensitive database; lists omit such items in SQL
-  (`inheritedSensitivityDeniedSql`); refusals do not name the linked record.
+  transitive. Single-item access needs the access on every linked sensitive database; lists and global search omit such
+  items in SQL (`inheritedSensitivityDeniedSql`); refusals do not name the linked record.
 - An agent without read access to a sensitive database may not filter, sort, group, facet or aggregate over it:
   `compileFilterNode` refuses relation/path/rollup conditions reaching a closed database, `assertNoSortOverClosedRollup`
   refuses such sorts, and `hideClosedRollupValues` returns `{ value: null, hidden: true }` for those rollups

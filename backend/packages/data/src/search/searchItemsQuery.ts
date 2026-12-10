@@ -9,7 +9,7 @@ import {
   type SearchJournalResult,
   type SearchOutput,
 } from "@alldots/shared";
-import { listUnreadableDatabaseIds } from "../agentGrants/agentDatabaseAccess.js";
+import { inheritedSensitivityDeniedSql, listUnreadableDatabaseIds } from "../agentGrants/agentDatabaseAccess.js";
 import { visibleDatabaseIds } from "../chokePoint/itemsStore.js";
 import { withTransaction } from "../db/pool.js";
 import { ValidationError } from "../errors.js";
@@ -35,18 +35,26 @@ const EXCLUDE_SYSTEM_PROJECTS_SQL = "AND i.properties ->> 'systemActive' IS DIST
 
 /**
  * Applied to count and page alike, so `total` and the cursor never disagree with the listed results. Drops Journal
- * entries without a period `type` and a non-empty `period`.
+ * entries without a period `type` and a non-empty `period`, and, for an agent, items that inherit the sensitivity of
+ * a database its project may not read. Appends its bind values to `params`, which already holds every earlier one.
  */
-function groupFilter(group: SearchItemGroupType, firstParameter: number): { sql: string; params: unknown[] } {
-  if (group === "project") return { sql: EXCLUDE_SYSTEM_PROJECTS_SQL, params: [] };
+function groupFilter(group: SearchItemGroupType, params: unknown[], agentProjectItemId: string | undefined): string {
+  const conditions: string[] = [];
+  if (group === "project") conditions.push(EXCLUDE_SYSTEM_PROJECTS_SQL);
   if (group === "journal") {
-    return {
-      sql: `AND i.properties ->> 'type' = ANY($${firstParameter}::text[])
-        AND jsonb_typeof(i.properties -> 'period') = 'string' AND i.properties ->> 'period' <> ''`,
-      params: [[...JOURNAL_PERIOD_TYPES]],
-    };
+    params.push([...JOURNAL_PERIOD_TYPES]);
+    conditions.push(`AND i.properties ->> 'type' = ANY($${params.length}::text[])
+        AND jsonb_typeof(i.properties -> 'period') = 'string' AND i.properties ->> 'period' <> ''`);
   }
-  return { sql: "", params: [] };
+  if (agentProjectItemId !== undefined) {
+    const denied = inheritedSensitivityDeniedSql(
+      params,
+      { itemId: "i.id", databaseId: "i.database_id" },
+      agentProjectItemId,
+    );
+    conditions.push(`AND NOT ${denied}`);
+  }
+  return conditions.join("\n       ");
 }
 
 export interface SearchItemGroupsInput {
@@ -56,7 +64,10 @@ export interface SearchItemGroupsInput {
   perGroupLimit: number;
   /** Allowed only when `scope` holds exactly that group. */
   cursor?: string;
-  /** An agent run's Projects item: databases without a read grant are not searched. */
+  /**
+   * An agent run's Projects item: databases without a read grant are not searched, nor are items of Files,
+   * Transcripts and Inbox linked to a sensitive database it may not read.
+   */
   agentProjectItemId?: string;
   /** `chat` is given to a person only: Semp conversations belong to the user, not to any granted database. */
   humanActor?: boolean;
@@ -150,14 +161,16 @@ async function countMatches(
   databaseIds: readonly string[],
   group: SearchItemGroupType,
   tsquery: { sql: string; params: string[] },
+  agentProjectItemId: string | undefined,
 ): Promise<number> {
-  const filter = groupFilter(group, 2 + tsquery.params.length);
+  const params: unknown[] = [databaseIds, ...tsquery.params];
+  const filter = groupFilter(group, params, agentProjectItemId);
   const { rows } = await client.query<CountDbRow>(
     `SELECT count(*)::int AS total
      FROM ${ITEM_SEARCH_MATCH_FROM}
      WHERE ${itemSearchMatchWhere("$1::uuid[]", tsquery.sql)} AND i.deleted_at IS NULL
-       ${filter.sql}`,
-    [databaseIds, ...tsquery.params, ...filter.params],
+       ${filter}`,
+    params,
   );
   return rows[0]?.total ?? 0;
 }
@@ -170,9 +183,21 @@ async function readPage(
   limit: number,
   cursor: SearchCursor | undefined,
   buildQuery: (firstParameter: number) => { sql: string; params: string[] },
+  agentProjectItemId: string | undefined,
 ): Promise<SearchPageDbRow[]> {
   const tsquery = buildQuery(9);
-  const filter = groupFilter(group, 9 + tsquery.params.length);
+  const params: unknown[] = [
+    databases.map((database) => database.id),
+    databases.map((database) => database.title_key),
+    databases.map((database) => database.database_key),
+    databases.map((database) => database.owner_module_id),
+    cursor?.r ?? null,
+    cursor?.u ?? null,
+    cursor?.i ?? null,
+    limit + 1,
+    ...tsquery.params,
+  ];
+  const filter = groupFilter(group, params, agentProjectItemId);
   const { rows } = await client.query<SearchPageDbRow>(
     `WITH matches AS (
        SELECT i.id, i.database_id, db.module_id, db.database_key, i.properties, i.properties ->> db.title_key AS title,
@@ -182,7 +207,7 @@ async function readPage(
        JOIN unnest($1::uuid[], $2::text[], $3::text[], $4::text[]) AS db(id, title_key, database_key, module_id)
          ON db.id = i.database_id
        WHERE ${itemSearchMatchWhere("$1::uuid[]", tsquery.sql)} AND i.deleted_at IS NULL
-         ${filter.sql}
+         ${filter}
      )
      SELECT id, database_id, module_id, database_key, title, properties, rank, updated_micros::text AS updated_micros
      FROM matches
@@ -191,18 +216,7 @@ async function readPage(
        OR (rank = $5::float8 AND (updated_micros < $6::bigint OR (updated_micros = $6::bigint AND id > $7::uuid)))
      ORDER BY rank DESC, updated_micros DESC, id ASC
      LIMIT $8`,
-    [
-      databases.map((database) => database.id),
-      databases.map((database) => database.title_key),
-      databases.map((database) => database.database_key),
-      databases.map((database) => database.owner_module_id),
-      cursor?.r ?? null,
-      cursor?.u ?? null,
-      cursor?.i ?? null,
-      limit + 1,
-      ...tsquery.params,
-      ...filter.params,
-    ],
+    params,
   );
   return rows;
 }
@@ -228,8 +242,9 @@ async function readSnippets(
 /**
  * Searches the tenant for `input.q`, one group per registered type in `SEARCH_GROUP_TYPES` order; empty groups are
  * omitted. One repeatable-read transaction, so `total` and the page share a snapshot. Item groups are ordered by
- * `ts_rank_cd`, `updated_at` desc, id. Trashed items, system projects, archived databases, ungranted databases (for
- * an agent) and invalid Journal entries are never found. `snippet` is an excerpt of at most 160 characters when the
+ * `ts_rank_cd`, `updated_at` desc, id. Trashed items, system projects, archived databases, ungranted databases and
+ * items linked to a sensitive database the project may not read (both for an agent) and invalid Journal entries are
+ * never found. `snippet` is an excerpt of at most 160 characters when the
  * page text itself matches, else `null`. `q` is bound and never logged. A malformed cursor, or one with a scope of
  * not exactly one group, is a `ValidationError` before anything is searched.
  */
@@ -282,9 +297,18 @@ export async function searchItemGroups(pool: Pool, input: SearchItemGroupsInput)
                 databases.map((database) => database.id),
                 group.type,
                 buildQuery(2),
+                input.agentProjectItemId,
               );
               if (total === 0) continue;
-              const rows = await readPage(client, databases, group.type, input.perGroupLimit, cursor, buildQuery);
+              const rows = await readPage(
+                client,
+                databases,
+                group.type,
+                input.perGroupLimit,
+                cursor,
+                buildQuery,
+                input.agentProjectItemId,
+              );
               const page = rows.slice(0, input.perGroupLimit);
               const snippets = await readSnippets(
                 client,
