@@ -4,8 +4,11 @@ import cz.alldots.app.domain.AccountNotificationRepository
 import cz.alldots.app.domain.AccountRepository
 import cz.alldots.app.domain.AccountTrashRepository
 import cz.alldots.app.domain.AccountUsageRepository
+import cz.alldots.app.domain.AppModulesRepository
 import cz.alldots.app.domain.AuthRepository
+import cz.alldots.app.domain.LoadAppModules
 import cz.alldots.app.domain.RequestPasswordReset
+import cz.alldots.app.domain.SetAppModule
 import cz.alldots.app.domain.SignOut
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
@@ -24,7 +27,9 @@ class AccountViewModelFactory(
     private val usage: AccountUsageRepository,
     private val trash: AccountTrashRepository,
     private val auth: AuthRepository,
+    private val appModules: AppModulesRepository,
     private val changes: Flow<Unit> = emptyFlow(),
+    private val appModulesChanged: Flow<Unit> = emptyFlow(),
 ) {
     /** One new ViewModel per call; the caller owns it (see [ScreenViewModel]). */
     fun profileViewModel(): ProfileViewModel =
@@ -33,6 +38,9 @@ class AccountViewModelFactory(
     fun devicesViewModel(): DevicesViewModel = DevicesViewModel(account)
 
     fun notificationSettingsViewModel(): NotificationSettingsViewModel = NotificationSettingsViewModel(notifications)
+
+    fun appModulesSettingsViewModel(): AppModulesSettingsViewModel =
+        AppModulesSettingsViewModel(LoadAppModules(appModules), SetAppModule(appModules), appModulesChanged)
 
     /** [today] is `yyyy-MM-dd`, asked whenever the screen reads a period. */
     fun aiUsageViewModel(today: () -> String): AiUsageViewModel = AiUsageViewModel(usage, today)
