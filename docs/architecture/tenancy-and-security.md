@@ -242,8 +242,10 @@ tenant by earliest, first or `LIMIT 1`.
   `last_seen_at`. A suspension stops the next request, not one that is already authenticated.
 - `login` reads the tenant binding without locking for every known user before `verifyPassword`, so
   a refusal for a non-active tenant costs the same as a wrong password.
-- On success, `login` creates the session through `issueSession` (`auth/sessionIssuance.ts`) in one
-  transaction that:
+- On success, `login` runs one transaction that first re-reads `users.password_hash` with the user row
+  held `FOR SHARE` and refuses the login (a failed attempt) unless it is the hash that was verified, so a
+  password reset or change either waits for the login and then revokes its session, or is seen by it.
+  It then creates the session through `issueSession` (`auth/sessionIssuance.ts`), which:
   1. re-reads the binding with `lockUserTenantBinding` (user row `FOR KEY SHARE`, then tenant row
      `FOR SHARE`);
   2. takes the installation lock `lockSessionDevice`, which is

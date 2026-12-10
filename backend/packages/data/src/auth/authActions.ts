@@ -91,13 +91,25 @@ export interface LoginResult {
 }
 
 /**
+ * Holds the user row `FOR SHARE` and reads its hash: concurrent logins do not wait for each other, but a password
+ * reset or change of the user waits for this transaction. `undefined` when the row is gone.
+ */
+async function lockPasswordHashShared(client: PoolClient, userId: string): Promise<string | null | undefined> {
+  const { rows } = await client.query<{ password_hash: string | null }>(
+    "SELECT password_hash FROM users WHERE id = $1 FOR SHARE",
+    [userId],
+  );
+  return rows[0]?.password_hash;
+}
+
+/**
  * The session is created by `issueSession`. Only the token's hash is stored. Every failure (unknown email, wrong
  * password, an account without a password, active lockout, inactive tenant) throws the same `UnauthorizedError`. An active lockout rejects even a correct
  * password and is itself recorded as a failure, so retrying through it extends it.
  *
  * Takes a `Pool` on purpose: failed attempts are auto-committed so they survive the throw;
  * inside a caller transaction they would roll back and the lockout would never engage. Only the
- * success path runs in a transaction, which re-checks the tenant under lock.
+ * success path runs in a transaction, which re-checks the verified password hash and the tenant under lock.
  *
  * A login with a `deviceId` replaces that installation's earlier sessions, under a per-device
  * advisory lock so overlapping logins serialize. See
@@ -129,6 +141,8 @@ export async function login(pool: Pool, input: LoginInput): Promise<LoginResult>
   }
 
   const granted = await withTransaction(pool, async (client) => {
+    // A reset or change committed since the verification makes the verified password stale; one still running waits.
+    if ((await lockPasswordHashShared(client, user.id)) !== passwordHash) return null;
     const issued = await issueSession(client, {
       userId: user.id,
       platform: input.platform,
