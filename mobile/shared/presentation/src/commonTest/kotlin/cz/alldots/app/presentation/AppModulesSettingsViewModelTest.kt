@@ -106,7 +106,7 @@ class AppModulesSettingsViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
-    @Test fun `a switch shows its new value at once, is sent and keeps what the server answers`() =
+    @Test fun `a switch shows its new value at once and keeps what the server answers`() =
         runTest(dispatcher) {
             val repository = ScriptedAppModules(
                 write = { RepositoryResult.Content(modules(books = true, movies = true)) },
