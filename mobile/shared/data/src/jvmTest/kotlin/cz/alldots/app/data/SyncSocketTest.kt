@@ -3,6 +3,8 @@ package cz.alldots.app.data
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.InMemorySessionStorage
 import cz.alldots.app.core.StoredSession
+import cz.alldots.app.domain.CollectionSchema
+import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SyncChanges
 import cz.alldots.app.domain.SyncTopic
 import cz.alldots.app.domain.note.PageChanges
@@ -248,6 +250,51 @@ class SyncSocketTest {
             offlineSocket.stop()
         }
 
+    @Test fun `a frame that an app module was switched makes the collection reads read the schema again`() =
+        runBlocking<Unit> {
+            val layer = OfflineLayer(OfflineStore(newTestDirectory()), scope)
+            val api = AuthenticatedApi(ApiClient(), storage, offline = layer) { rejected += 1 }
+            val reads = HttpCollectionReads(api)
+            val offlineSocket = SyncSocket(api, changes, scope, { 50L }, 200L, layer)
+            server.schema = SCHEMA_WITHOUT_BOOKS
+            server.start()
+            signIn()
+            offlineSocket.start()
+            val session = connection()
+            everyTopicRaised()
+            assertNull(assertIs<RepositoryResult.Content<CollectionSchema>>(reads.schema()).value.database("books"))
+            server.schema = SCHEMA_WITH_BOOKS
+
+            session.send(Frame.Text(APP_MODULES_FRAME))
+            everyTopicRaised()
+
+            val schema = assertIs<RepositoryResult.Content<CollectionSchema>>(reads.schema()).value
+            assertEquals("Knihy", schema.database("books")?.name)
+            offlineSocket.stop()
+        }
+
+    @Test fun `a frame of another kind leaves the schema the collection reads hold`() = runBlocking<Unit> {
+        val layer = OfflineLayer(OfflineStore(newTestDirectory()), scope)
+        val api = AuthenticatedApi(ApiClient(), storage, offline = layer) { rejected += 1 }
+        val reads = HttpCollectionReads(api)
+        val offlineSocket = SyncSocket(api, changes, scope, { 50L }, 200L, layer)
+        server.schema = SCHEMA_WITHOUT_BOOKS
+        server.start()
+        signIn()
+        offlineSocket.start()
+        val session = connection()
+        everyTopicRaised()
+        reads.schema()
+        server.schema = SCHEMA_WITH_BOOKS
+
+        session.send(Frame.Text(itemFrame("db-events")))
+        raised(SyncTopic.ITEMS)
+
+        val schema = assertIs<RepositoryResult.Content<CollectionSchema>>(reads.schema()).value
+        assertNull(schema.database("books"))
+        offlineSocket.stop()
+    }
+
     @Test fun `a frame that an app module was switched tells and raises nothing until the answers are removed`() =
         runBlocking<Unit> {
             val store = OfflineStore(newTestDirectory())
@@ -284,6 +331,8 @@ class SyncSocketTest {
                 session.send(Frame.Text(APP_MODULES_FRAME))
                 assertNull(withTimeoutOrNull(QUIET_MILLIS) { told.receive() }, "the windows were told")
                 assertNull(withTimeoutOrNull(QUIET_MILLIS) { raised(SyncTopic.ITEMS) }, "a topic was raised")
+                // Read without the lock, which the busy store holds: the count moves only inside the clear.
+                assertEquals(0, store.answersCleared, "the answers were cleared while the store was busy")
             } finally {
                 free.countDown()
             }
@@ -291,6 +340,7 @@ class SyncSocketTest {
             withTimeout(WAIT_MILLIS) { told.receive() }
             everyTopicRaised()
             assertNull(store.answers.answer(accountKey(stored), schemaKey))
+            assertEquals(1, api.appModuleSwitches())
             offlineSocket.stop()
         }
 

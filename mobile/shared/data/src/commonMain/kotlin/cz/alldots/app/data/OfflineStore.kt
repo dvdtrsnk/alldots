@@ -70,7 +70,8 @@ internal class OfflineStore(
     private val ended = HashSet<String>()
 
     /**
-     * How many times [clearAnswers] ran. Read it inside [using], or through [answersClearedNow], never without the
+     * How many times [clearAnswers] ran, which is how many app module switches the windows of the process learned of
+     * ([AuthenticatedApi.appModuleSwitches]). Read it inside [using], or through [answersClearedNow], never without the
      * lock: a request that went out under a number lower than this one answers what the clear removed.
      */
     var answersCleared = 0L
@@ -106,14 +107,18 @@ internal class OfflineStore(
     suspend fun answersClearedNow(): Long = lock.withLock { answersCleared }
 
     /**
-     * Removes the answers kept for every account. The queue, the pages and the person stay, and the account in use goes
-     * on keeping answers, except for those whose request went out before the clear ([KeptAnswers.keep]).
+     * Removes what the server answered and the device kept for every account: the answers, and the pages that hold no
+     * local text. The queue, the pages with a local text the server does not have yet, and the person stay. The
+     * account in use goes on keeping answers and pages, except for those whose request went out before the clear
+     * ([KeptAnswers.keep], [KeptPages.keep]). The count and the removal happen under one hold of the lock, so a reader
+     * of the count ([answersClearedNow]) never sees the new number before the removal is done.
      */
     suspend fun clearAnswers() = withContext(dispatcher) {
         lock.withLock {
             answersCleared += 1
             answers.reset()
             listCacheDirectory(root).forEach { deleteCachePath("$root/$it/$ANSWERS") }
+            pages.removeServerCopies()
         }
     }
 
