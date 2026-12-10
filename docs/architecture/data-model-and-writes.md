@@ -87,7 +87,8 @@ RLS in [tenancy-and-security.md](tenancy-and-security.md). Paths are relative to
 - A single-row read goes through `requireSingleRow(rows, "<what>")` (`data/db/pool.ts`), never
   `rows[0]` passed on unchecked (`noUncheckedIndexedAccess` is on).
 - A `DELETE`/`UPDATE` that must hit a row checks it with `requireAffectedRows(result, "<what>")`;
-  a zero or null `rowCount` is not success.
+  a zero or null `rowCount` is not success. When a concurrent writer can legitimately have removed the row since
+  the caller read it (a delete), `DELETE … RETURNING` with no row is a `NotFoundError`, not a plain `Error`.
 - `@typescript-eslint/no-unsafe-*` is on for production code and off only for tests and fixtures.
 
 ## Canonical keys and reserved names

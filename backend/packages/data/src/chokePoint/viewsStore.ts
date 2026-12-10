@@ -265,6 +265,9 @@ export async function patchView(
   }
 }
 
-export async function deleteView(client: PoolClient, id: string): Promise<void> {
-  await client.query(`DELETE FROM views WHERE id = $1`, [id]);
+/** A view deleted by a concurrent transaction since the caller read it is `NotFoundError`. */
+export async function deleteView(client: PoolClient, id: string): Promise<ViewRow> {
+  const { rows } = await client.query<ViewDbRow>(`DELETE FROM views WHERE id = $1 RETURNING ${VIEW_COLUMNS}`, [id]);
+  if (!rows[0]) throw new NotFoundError(`View ${id} not found`);
+  return mapViewRow(rows[0]);
 }

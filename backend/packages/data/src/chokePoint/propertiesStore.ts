@@ -429,11 +429,16 @@ export async function updatePropertyConfig(
   return mapPropertyRow(requireSingleRow(rows, "properties row"));
 }
 
-/** The caller checks mirror dependencies first. */
-export async function deleteProperty(client: PoolClient, propertyId: string): Promise<void> {
+/** The caller checks mirror dependencies first. A property deleted by a concurrent transaction is `NotFoundError`. */
+export async function deleteProperty(client: PoolClient, propertyId: string): Promise<PropertyRow> {
   const property = await requireProperty(client, propertyId);
   await assertPropertySchemaMutable(client, property);
-  await client.query(`DELETE FROM properties WHERE id = $1`, [propertyId]);
+  const { rows } = await client.query<PropertyDbRow>(
+    `DELETE FROM properties WHERE id = $1 RETURNING ${PROPERTY_COLUMNS}`,
+    [propertyId],
+  );
+  if (!rows[0]) throw new NotFoundError(`Property ${propertyId} not found`);
+  return mapPropertyRow(rows[0]);
 }
 
 /**

@@ -118,13 +118,13 @@ export async function propertyDeleteWithClient(
   } else {
     await assertSourceDeletable(client, property.databaseId, property.key);
   }
-  await propertiesStore.deleteProperty(client, id);
+  const deleted = await propertiesStore.deleteProperty(client, id);
   await enqueuePropertySearchReindex(client, invalidatedDatabaseIds);
   runAfterCommit(client, () => {
     for (const databaseId of invalidatedDatabaseIds)
       notifyInvalidation({ scope: "schema", databaseId, userId: actingUserId });
   });
-  return property;
+  return deleted;
 }
 
 /** Shared by `updatePropertyConfig` and `updateProperty`, so the latter runs it in one transaction with a rename/retype. */
@@ -419,8 +419,8 @@ export function createPropertyOps(deps: Pick<ChokePointDeps, "pool" | "computedK
     },
 
     /**
-     * Returns the row as this transaction read it immediately before deletion, so a concurrent rename
-     * cannot make the response describe a state the deleted row never had.
+     * Returns the row the DELETE removed, so a concurrent rename cannot make the response describe a state
+     * the deleted row never had.
      */
     async deleteProperty(id: string, actingUserId?: string, reader?: DatabaseReader): Promise<PropertyRow> {
       return withTransaction(pool, async (client) => {

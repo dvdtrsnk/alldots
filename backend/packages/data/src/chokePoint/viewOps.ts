@@ -54,12 +54,12 @@ export async function viewDeleteWithClient(
   const view = await viewsStore.getView(client, id);
   if (!view) throw new NotFoundError(`View ${id} not found`);
   assertViewWritable(view, actor);
-  await viewsStore.deleteView(client, id);
-  if (view.databaseId !== null) {
-    const databaseId = view.databaseId;
+  const deleted = await viewsStore.deleteView(client, id);
+  if (deleted.databaseId !== null) {
+    const databaseId = deleted.databaseId;
     runAfterCommit(client, () => notifyInvalidation({ scope: "schema", databaseId, userId: actingUserId }));
   }
-  return view;
+  return deleted;
 }
 
 export function createViewOps(deps: Pick<ChokePointDeps, "pool" | "viewTypeRegistry">) {
@@ -155,8 +155,8 @@ export function createViewOps(deps: Pick<ChokePointDeps, "pool" | "viewTypeRegis
     },
 
     /**
-     * Returns the row as this transaction read it immediately before deletion, so a concurrent config
-     * change cannot make the response describe a state the deleted row never had.
+     * Returns the row the DELETE removed, so a concurrent config change cannot make the response describe a
+     * state the deleted row never had.
      */
     async deleteView(input: {
       id: string;
