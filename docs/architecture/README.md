@@ -6,7 +6,7 @@ contradicts them is a defect, or the document is updated in the same pull reques
 
 | Document | Covers |
 | --- | --- |
-| [data-model-and-writes.md](data-model-and-writes.md) | Choke point, domain modules and hooks, one owner one writer, typed rows, items, relations, value links, pages and blocks, views, trash/restore/purge. |
+| [data-model-and-writes.md](data-model-and-writes.md) | Choke point, domain modules and hooks, one owner one writer, typed rows, items, relations, value links, pages and blocks, views, trash/restore/purge, app modules. |
 | [transactions-and-side-effects.md](transactions-and-side-effects.md) | `withTransaction`, savepoints, side effects after commit, bracketing non-transactional calls, lock order, advisory locks, idempotency, queue lanes, exactly-once execution. |
 | [tenancy-and-security.md](tenancy-and-security.md) | Row-level security, database roles, tenant scope, secrets and encryption, sessions and auth, admin plane, tenant export/purge/restore. |
 | [edges-io-and-errors.md](edges-io-and-errors.md) | HTTP contract and routes, realtime socket, outbound requests and SSRF policy, caps and timeouts, shutdown, logging, validation at the boundary, error handling. |

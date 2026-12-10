@@ -174,6 +174,9 @@ export {
   type OrderableCollection,
 } from "./manifest/collectionMetadata.js";
 export * from "./manifest/fullModuleRegistry.js";
+export * from "./appModules/appModuleCatalog.js";
+export * from "./appModules/appModulesStore.js";
+export { createGetAppModulesRouteHandler, createPatchAppModulesRouteHandler } from "./appModules/appModulesRoutes.js";
 export * from "./notifications/findings.js";
 export * from "./notifications/notificationKinds.js";
 export * from "./notifications/notify.js";
