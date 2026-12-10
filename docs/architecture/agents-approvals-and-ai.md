@@ -31,6 +31,8 @@ run. See also [data-model-and-writes.md](data-model-and-writes.md), [transaction
   the current tenant (`tenantAllowsStdio`, `backend/packages/data/src/mcp/stdioTransportPolicy.ts`,
   `mcpServerWriteHook.ts`); agents, `/mcp` clients and proposals never qualify, and proposal validation refuses
   `transport: "stdio"` outright, again at confirm. The spawn re-checks the policy.
+- An agent or `/mcp` client (writer kind `agent`) cannot change the `connectionConfig` of an MCP server that has a
+  stored credential, because the credential is sent to whatever URL the config holds at call time; only a person can.
 
 ## Agent writes are proposals
 

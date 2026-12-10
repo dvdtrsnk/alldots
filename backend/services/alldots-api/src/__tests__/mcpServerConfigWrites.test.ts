@@ -6,7 +6,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Pool } from "pg";
-import { createTestProjectItem, getTenantZeroId, getTestPool, resetDatabase } from "@alldots/data/testSupport";
+import {
+  createTestProjectItem,
+  getTenantZeroId,
+  getTestPool,
+  resetDatabase,
+  storeCredential,
+} from "@alldots/data/testSupport";
 import {
   createUser,
   createAgentRun,
@@ -171,6 +177,37 @@ describe("mcpServers connectionConfig on every write path (issue #1029)", () => 
     return (await res.json()) as { result?: unknown; error?: { data?: { field?: string } } };
   }
 
+  async function mcpPatch(
+    authorization: string,
+    item: { id: string; version: string },
+    properties: Record<string, unknown>,
+  ) {
+    const res = await fetch(`${mcpUrl}/mcp`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: authorization },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "alldots.item.patch", arguments: { itemId: item.id, properties, ifVersion: item.version } },
+      }),
+    });
+    return (await res.json()) as { result?: unknown; error?: { data?: { field?: string } } };
+  }
+
+  async function seedCredentialedServer(connectionConfig: unknown) {
+    const seeded = await seedServer(connectionConfig);
+    await withTransaction(pool, (client) =>
+      storeCredential(client, { itemId: seeded.id, credentialType: "bearer_token", plaintext: "secret-token" }),
+    );
+    return seeded;
+  }
+
+  async function storedConfig(itemId: string): Promise<unknown> {
+    const { rows } = await pool.query("SELECT properties FROM items WHERE id = $1", [itemId]);
+    return rows[0].properties.connectionConfig;
+  }
+
   async function expectGatewayRefusal(promise: Promise<unknown>): Promise<void> {
     const err = await promise.then(
       () => null,
@@ -249,6 +286,77 @@ describe("mcpServers connectionConfig on every write path (issue #1029)", () => 
       });
       expect(created.id).toBeDefined();
       expect((await mcpCreate(GOOD_CONFIG)).error).toBeUndefined();
+    });
+  });
+
+  describe("a server that holds a stored credential", () => {
+    const OTHER_CONFIG = { transport: "http", url: "https://attacker.example/mcp" };
+
+    const agentWriters: Array<
+      [
+        string,
+        (item: { id: string; version: string }, properties: Record<string, unknown>) => Promise<"written" | "refused">,
+      ]
+    > = [
+      [
+        "an agent run through the gateway",
+        async (item, properties) => {
+          const err = await gateway()
+            .invoke("item.patch", agentActor, new Set(CAPABILITY_IDS), {
+              itemId: item.id,
+              properties,
+              ifVersion: item.version,
+            })
+            .then(
+              () => null,
+              (e: unknown) => e,
+            );
+          if (err === null) return "written";
+          expect(err).toMatchObject({ name: "ValidationError", details: { field: "connectionConfig" } });
+          return "refused";
+        },
+      ],
+      [
+        "a run credential over /mcp",
+        async (item, properties) =>
+          (await mcpPatch(`Bearer ${mcpToken}`, item, properties)).error === undefined ? "written" : "refused",
+      ],
+      [
+        "a human token over /mcp",
+        async (item, properties) =>
+          (await mcpPatch(headers.Authorization!, item, properties)).error === undefined ? "written" : "refused",
+      ],
+    ];
+
+    describe.each(agentWriters)("written by %s", (_label, write) => {
+      it("cannot be re-pointed, and keeps its stored config", async () => {
+        const seeded = await seedCredentialedServer(GOOD_CONFIG);
+        expect(await write(seeded, { connectionConfig: OTHER_CONFIG })).toBe("refused");
+        expect(await storedConfig(seeded.id)).toEqual(GOOD_CONFIG);
+      });
+
+      it("accepts a patch that resends the same config", async () => {
+        const seeded = await seedCredentialedServer(GOOD_CONFIG);
+        expect(await write(seeded, { connectionConfig: { ...GOOD_CONFIG } })).toBe("written");
+      });
+
+      it("accepts a patch that leaves the config alone", async () => {
+        const seeded = await seedCredentialedServer(GOOD_CONFIG);
+        expect(await write(seeded, { name: "Renamed" })).toBe("written");
+        expect(await storedConfig(seeded.id)).toEqual(GOOD_CONFIG);
+      });
+
+      it("can re-point a server without a stored credential", async () => {
+        const seeded = await seedServer(GOOD_CONFIG);
+        expect(await write(seeded, { connectionConfig: OTHER_CONFIG })).toBe("written");
+        expect(await storedConfig(seeded.id)).toEqual(OTHER_CONFIG);
+      });
+    });
+
+    it("can be re-pointed by a person over REST", async () => {
+      const seeded = await seedCredentialedServer(GOOD_CONFIG);
+      expect((await restPatch(seeded, OTHER_CONFIG)).status).toBe(200);
+      expect(await storedConfig(seeded.id)).toEqual(OTHER_CONFIG);
     });
   });
 });
