@@ -74,6 +74,7 @@ class NotificationSettingsViewModelTest : MainDispatcherTest() {
             AccountUnusedUsage,
             AccountUnusedTrash,
             FakeAuthRepository(),
+            AccountUnusedAppModules,
         ).notificationSettingsViewModel()
 
     @Test fun `loads what the server holds`() = runTest(dispatcher) {
@@ -279,6 +280,7 @@ class NotificationSettingsViewModelTest : MainDispatcherTest() {
                     AccountUnusedUsage,
                     AccountUnusedTrash,
                     FakeAuthRepository(),
+                    AccountUnusedAppModules,
                 ).notificationSettingsViewModel()
             }
             runCurrent()

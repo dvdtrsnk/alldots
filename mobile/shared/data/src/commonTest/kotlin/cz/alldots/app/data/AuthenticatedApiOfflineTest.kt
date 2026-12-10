@@ -61,6 +61,7 @@ class AuthenticatedApiOfflineTest {
             HttpMethod.Get to "/api/calendar/agenda",
             HttpMethod.Get to "/api/badge-counts",
             HttpMethod.Get to "/api/notification-preferences",
+            HttpMethod.Get to "/api/app-modules",
             HttpMethod.Get to "/api/journal/periods/day/2026-11-23",
             HttpMethod.Get to "/api/overview",
             HttpMethod.Get to "/api/sleep/nights",

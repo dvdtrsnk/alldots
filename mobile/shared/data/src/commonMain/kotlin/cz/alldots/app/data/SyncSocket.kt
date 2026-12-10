@@ -52,7 +52,10 @@ internal fun nextReconnectDelayMillis(attempt: Int, random: () -> Double): Long 
  * With [offline], every connect and every text frame tells the offline layer that what it keeps may have changed and
  * that the server is reached (docs/adr/2026-12-07-mobile-a-sync-frame-ends-the-offline-state.md), before the frame
  * raises anything. A frame that a page changed raises its item on [pages], so an open note reads it again
- * (docs/adr/2026-11-23-note-edits-merge-three-ways-and-wait-on-the-device.md).
+ * (docs/adr/2026-11-23-note-edits-merge-three-ways-and-wait-on-the-device.md). A frame that an app module was
+ * switched removes every answer the offline layer kept before it tells the offline layer and before it raises every
+ * topic, so the screens that read again go to the server. The server does not replay frames, so a switch made while
+ * the socket was away is not seen as one: the answers kept stay until they are read again.
  */
 class SyncSocket internal constructor(
     private val api: AuthenticatedApi,
@@ -121,8 +124,11 @@ class SyncSocket internal constructor(
         try {
             for (frame in session.incoming) {
                 if (frame !is Frame.Text) continue
-                offline?.frameArrived()
                 val parsed = parseSyncFrame(frame.readText())
+                // First of all: frameArrived tells the windows when it ends an offline state, and what they then read
+                // must not be an answer that this frame closed.
+                if (parsed is SyncFrame.AppModulesChanged) offline?.store?.clearAnswers()
+                offline?.frameArrived()
                 if (parsed is SyncFrame.PageChanged) pages.changed(parsed.itemId)
                 val topics = parsed?.topics(databases).orEmpty()
                 if (topics.isNotEmpty()) raised.trySend(topics)

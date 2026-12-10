@@ -19,6 +19,7 @@ internal object OfflineRoutes {
         "/api/calendar/agenda",
         "/api/badge-counts",
         "/api/notification-preferences",
+        "/api/app-modules",
         "/api/journal/periods/[^/]+/[^/]+",
         "/api/overview",
         "/api/sleep/nights",

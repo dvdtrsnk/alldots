@@ -136,6 +136,60 @@ class OfflineStoreTest {
         assertTrue(listCacheDirectory("$directory/offline").isEmpty())
     }
 
+    @Test fun `clearing the answers removes those of every account and leaves the rest and the keeping`() = runTest {
+        val store = store()
+        val write = QueuedWrite(id = "w1", method = "PATCH", path = "/api/items/i1", queuedAt = "2026-12-10T10:00:00Z")
+        store.answers.keep("a1", "k1", answer)
+        store.answers.keep("a1", "k2", answer)
+        store.people.keep("a1", person)
+        store.pages.keep("a1", KeptPage("p1", base = "base", etag = "\"v1\"", local = "waiting"))
+        store.queue.append("a1", write)
+        // The answers of another account are removed too; one the store has not touched in this run is only on disk.
+        writeCacheFile(
+            answerFile("a2", "k1"),
+            checkNotNull(readCacheFile(answerFile("a1", "k1"))).replace("\"account\":\"a1\"", "\"account\":\"a2\""),
+        )
+
+        store.clearAnswers()
+
+        assertNull(store.answers.answer("a1", "k1"))
+        assertNull(store().answers.answer("a1", "k2"))
+        assertTrue(listCacheDirectory("$directory/offline/a1/answers").isEmpty())
+        assertTrue(listCacheDirectory("$directory/offline/a2/answers").isEmpty())
+        assertEquals(person, store().people.person("a1"))
+        assertEquals(listOf("waiting"), store().pages.waiting("a1").map { it.second })
+        assertEquals(listOf(write), store().queue.state("a1")?.writes)
+    }
+
+    @Test fun `after the answers were cleared the account keeps answers again`() = runTest {
+        val store = store()
+        store.answers.keep("a1", "k1", answer)
+        store.clearAnswers()
+        store.answers.keep("a1", "k2", answer)
+        assertEquals(answer, store.answers.answer("a1", "k2"))
+        assertEquals(answer, store().answers.answer("a1", "k2"))
+        assertNull(store().answers.answer("a1", "k1"))
+    }
+
+    @Test fun `an answer whose request went out before the answers were cleared is not kept`() = runTest {
+        val store = store()
+        val before = store.answersClearedNow()
+        store.clearAnswers()
+
+        store.answers.keep("a1", "k1", answer, before)
+        assertNull(store.answers.answer("a1", "k1"))
+        assertNull(store().answers.answer("a1", "k1"))
+
+        store.answers.keep("a1", "k1", answer, store.answersClearedNow())
+        assertEquals(answer, store.answers.answer("a1", "k1"))
+        assertEquals(answer, store().answers.answer("a1", "k1"))
+    }
+
+    @Test fun `clearing the answers of a store that kept nothing is no failure`() = runTest {
+        store().clearAnswers()
+        assertTrue(listCacheDirectory("$directory/offline").isEmpty())
+    }
+
     @Test fun `after a clear another account keeps its answers`() = runTest {
         val store = store()
         store.answers.keep("a1", "k1", answer)
