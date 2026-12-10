@@ -104,6 +104,8 @@ export interface AppOptions {
   /** `GET /api/blobs/:id` also reads from it. Defaults to `blobStorage`. */
   mailAttachmentStorage?: BlobStorageWriter;
   speechGateway?: HttpAiGatewayClientConfig;
+  /** Holds the advisory-lock sessions of read-aloud fills, apart from the pool the requests themselves use. */
+  speechGuardPool?: Pool;
   maxFileSizeBytes: number;
   /** Login throttling keys on the last `X-Forwarded-For` hop. */
   trustProxy?: boolean;
@@ -277,7 +279,12 @@ export async function createDispatcher(
     mailAttachments: options.mailAttachmentStorage ?? options.blobStorage,
   });
   const pageMarkdownListener = createPageMarkdownRequestListener(pool, genericApplicationService);
-  const speechListener = createSempSpeechRequestListener(pool, options.blobStorage, options.speechGateway);
+  const speechListener = createSempSpeechRequestListener(
+    pool,
+    options.blobStorage,
+    options.speechGateway,
+    options.speechGuardPool,
+  );
   const graphWebhookListener = createGraphWebhookRequestListener(pool, { trustProxy: options.trustProxy ?? false });
   // One limiter for both calendar webhooks, so a client address has one budget across them.
   const calendarWebhookOptions = {

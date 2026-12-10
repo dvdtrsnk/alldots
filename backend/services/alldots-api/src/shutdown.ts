@@ -28,6 +28,8 @@ export interface CreateGracefulShutdownOptions {
   mailLiveSync: { stop(): Promise<void> };
   /** The kept IMAP sync sessions; closed after the queue runtime, whose sync passes check them out. */
   imapSessions: { close(): Promise<void> };
+  /** Ended before `pool`, once the HTTP drain has finished the requests that held its sessions. */
+  speechGuardPool?: Pool;
   pool: Pool;
   logger: Logger;
   /** Lets a test shrink the drain bound below the integration `testTimeout`. */
@@ -152,7 +154,7 @@ function closeListener(listener: { close(): Promise<void> }, logger: Logger, sig
  * 6. Queue runtime.
  * 7. Kept IMAP sync sessions: no pass runs any more to check one out, and each closes with a bounded
  * LOGOUT.
- * 8. Pool.
+ * 8. Speech guard pool, then the pool.
  * This ordering is specific to this service and has no heartbeat step
  * (docs/architecture/agents-approvals-and-ai.md#process-lifecycle).
  */
@@ -166,6 +168,7 @@ export function createGracefulShutdown(options: CreateGracefulShutdownOptions): 
     gmailPubSubDispatcher,
     mailLiveSync,
     imapSessions,
+    speechGuardPool,
     pool,
     logger,
   } = options;
@@ -222,6 +225,7 @@ export function createGracefulShutdown(options: CreateGracefulShutdownOptions): 
       logger.error({ errorName: err instanceof Error ? err.name : typeof err, signal }, "imapSessions.close() failed");
     }
 
+    if (speechGuardPool) await endPool(speechGuardPool, logger, signal);
     await endPool(pool, logger, signal);
 
     logger.info({ signal, timedOut }, "alldots-api shutdown complete");

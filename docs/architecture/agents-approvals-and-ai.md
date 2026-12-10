@@ -452,7 +452,8 @@ The project set on a mail thread never takes part in a send decision.
   (`backend/services/alldots-api/src/sempSpeechHandler.ts`, `semp/messageSpeechStore.ts`) caches audio per message and
   voice; voices are the pinned list `alloy` (default), `ash`, `ballad`, `coral`, `echo`, `fable`, `nova`, `onyx`,
   `sage`, `shimmer`, `verse`. A fill is single-flighted by a session advisory lock held outside transactions on a
-  bounded guard connection; provider and storage I/O happen outside transactions and the final transaction rechecks
+  connection of a dedicated guard pool (`SPEECH_GUARD_CONNECTIONS`, 4; at most 2 fills per tenant; a request over either
+  bound answers 503 `overloaded`), so fills never take connections from the API pool; provider and storage I/O happen outside transactions and the final transaction rechecks
   the source text. Exactly-once synthesis across session loss is not claimed. One absolute 5-minute deadline bounds
   admission and new phases, never already-issued database work. Budget refusal answers 403 `budget_exceeded`.
 - Text-to-speech is provisionally OpenAI `gpt-4o-mini-tts`; the Czech listening comparison is a pre-production
