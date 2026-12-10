@@ -1,6 +1,6 @@
 import { createServer, type Server } from "node:http";
 import { randomUUID } from "node:crypto";
-import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Pool } from "pg";
 import { z } from "zod";
 import {
@@ -47,6 +47,7 @@ import { createDispatcher } from "../app.js";
 import type { CompleteHandlerOptions } from "../completeHandler.js";
 import type { AudioHandlerOptions } from "../audioHandler.js";
 import type { PiMessagesHandlerOptions } from "../piMessagesHandler.js";
+import { logger } from "../logger.js";
 import { GENEROUS_GLOBAL_CAPS } from "./globalCaps.js";
 
 const TOKEN = "test-internal-token";
@@ -239,6 +240,15 @@ async function waitForStatus(status: string): Promise<AiGatewayCallRow[]> {
     if (Date.now() > deadline) throw new Error(`rows never reached '${status}': ${JSON.stringify(rows)}`);
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
+}
+
+/** Every string a log call carries, including the message and stack of an Error, which JSON.stringify drops. */
+function loggedStrings(value: unknown): string[] {
+  if (typeof value === "string") return [value];
+  if (value instanceof Error) return [value.name, value.message, value.stack ?? "", ...loggedStrings(value.cause)];
+  if (Array.isArray(value)) return value.flatMap(loggedStrings);
+  if (typeof value === "object" && value !== null) return Object.values(value).flatMap(loggedStrings);
+  return [];
 }
 
 describe("POST /internal/pi/messages", () => {
@@ -529,6 +539,47 @@ describe("POST /internal/pi/messages", () => {
     const rows = await waitForStatus("failed");
     expect(rows).toHaveLength(1);
     expect(Number(rows[0]?.cost_usd)).toBe(0);
+  });
+
+  describe("a failed provider stream", () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it.each(["error", "aborted"] as const)(
+      "relays the provider text in the %s event but logs only a fixed classification",
+      async (stopReason) => {
+        const providerText = '400 {"error":{"message":"SENTINEL refused: the user asked about SECRET-TOPIC"}}';
+        faux.setResponses([fauxAssistantMessage("", { stopReason, errorMessage: providerText })]);
+        const errorSpy = vi.spyOn(logger, "error").mockImplementation(() => undefined);
+        startServer();
+        await listen();
+        const agentRunId = (await createRun("provider failure")).id;
+
+        const res = await post({ model: MODEL_ID, context: CONTEXT }, TOKEN, {
+          "x-alldots-agent-run-id": agentRunId,
+        });
+        const last = terminal(parseEvents(await res.text()));
+        if (last.type !== "error") throw new Error("expected an error event");
+        expect(last.errorMessage).toBe(providerText);
+
+        const rows = await waitForStatus("failed");
+        expect(Number(rows[0]?.cost_usd)).toBe(0);
+        await vi.waitFor(() => {
+          expect(errorSpy).toHaveBeenCalledWith(expect.anything(), "Streamed provider call failed");
+        });
+        const [fields] = errorSpy.mock.calls.find((call) => call[1] === "Streamed provider call failed") ?? [];
+        expect(fields).toEqual({
+          errorName: "ProviderCallError",
+          reason: `Provider stream ended with '${stopReason}'`,
+          provider: "anthropic",
+          model: MODEL_ID,
+          agentRunId,
+        });
+        const logged = errorSpy.mock.calls.flatMap(loggedStrings);
+        expect(logged.some((text) => text.includes("SENTINEL") || text.includes("SECRET-TOPIC"))).toBe(false);
+      },
+    );
   });
 
   it("marks the row failed when a provider stream ends without a terminal event", async () => {
