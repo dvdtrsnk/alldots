@@ -193,8 +193,9 @@ The project set on a mail thread never takes part in a send decision.
   `FOR SHARE`, so a revoke of an existing row waits for passed checks. Never pre-check in the gateway.
 - Guarded paths: item get/list/query/view query, `item.count` and `database.facets` (a call naming a database the
   project may not read is refused as a whole), relation list, item create/patch/delete/restore (cascade databases
-  too), relation writes (both endpoints), link unlink/relink, `database.get` (refused `forbidden`), `database.list` and
-  the schema projection (omit), curated views (omit from page, cursor and count), page operations
+  too), relation writes (both endpoint databases and, for an item of a sensitivity-inheriting database, the item
+  itself), link unlink/relink, `database.get` (refused `forbidden`), `database.list` and the schema projection (omit),
+  curated views (omit from page, cursor and count), page operations
   (`assertAgentPageAccess`, owner resolved by `resolvePageOwnerDatabase`: an item's own database, or a subpage's root
   host), transcript module tools. Relation targets and breadcrumb ancestors in unreadable databases come back as
   `{ id, hidden: true }`.

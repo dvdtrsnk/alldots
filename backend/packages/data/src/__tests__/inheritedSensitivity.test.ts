@@ -16,6 +16,7 @@ import { createUser } from "../auth/usersStore.js";
 import { computeDestructiveResourceProjection } from "../chokePoint/destructiveProjection.js";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
+import { createRelationIfAbsentWithClient } from "../chokePoint/relationOps.js";
 import { insertValueLink } from "../chokePoint/valueLinksStore.js";
 import { createViewTypeRegistry } from "../chokePoint/viewTypeRegistry.js";
 import type { WriterIdentity } from "../chokePoint/writerKind.js";
@@ -66,6 +67,10 @@ let fileToNight: PropertyRow;
 let transcriptToHealth: PropertyRow;
 let inboxToHealth: PropertyRow;
 let attachmentToFile: PropertyRow;
+/** Files.links: many-valued, the file is the caller. */
+let fileToAttachments: PropertyRow;
+/** Files.primaryAttachment: single-valued, the file is the caller. */
+let filePrimaryAttachment: PropertyRow;
 
 function inTenant<T>(fn: () => Promise<T>): Promise<T> {
   return runInTenant(tenantId, fn);
@@ -177,6 +182,18 @@ describe("sensitivity inherited through relation edges (issue #1999)", () => {
     transcriptToHealth = await createRelation(transcripts, "diagnoses", health);
     inboxToHealth = await createRelation(inbox, "diagnoses", health);
     attachmentToFile = await createRelation(attachments, "files", files);
+    fileToAttachments = await createRelation(files, "links", attachments);
+    filePrimaryAttachment = (
+      await inTenant(() =>
+        cp.createRelationProperty({
+          sourceDatabaseId: files.id,
+          key: "primaryAttachment",
+          name: "primaryAttachment",
+          targetDatabaseId: attachments.id,
+          cardinality: "one_to_one",
+        }),
+      )
+    ).property;
   }, SEEDING_TEST_TIMEOUT_MS);
 
   afterAll(async () => {
@@ -917,6 +934,201 @@ describe("sensitivity inherited through relation edges (issue #1999)", () => {
           cp.createItem({ databaseId: files.id, properties: { name: "Replayed" }, idempotencyKey: linked }),
         );
         expect(byHuman.id).toBe(linkedFile.id);
+      });
+    });
+
+    describe("relation edges of a linked file", () => {
+      const newAttachment = () =>
+        inTenant(() => cp.createItem({ databaseId: attachments.id, properties: { name: "Attachment" } }));
+      const edgeCount = async (itemId: string, property: PropertyRow) =>
+        (await inTenant(() => cp.listItemRelations(itemId, property.id)))?.length ?? 0;
+      const edgeOf = (property: PropertyRow, callerIsFile: boolean, file: ItemRow, attachment: ItemRow) => ({
+        relationPropertyId: property.id,
+        callerItemId: callerIsFile ? file.id : attachment.id,
+        targetItemId: callerIsFile ? attachment.id : file.id,
+      });
+
+      interface EdgeWrite {
+        existing: boolean;
+        property: () => PropertyRow;
+        callerIsFile: boolean;
+        write: (project: string, file: ItemRow, attachment: ItemRow) => Promise<unknown>;
+        /** Whether the edge exists after a permitted write. */
+        expected: boolean;
+      }
+      const writes: Record<string, EdgeWrite> = {
+        "createRelation with the file as caller": {
+          existing: false,
+          property: () => fileToAttachments,
+          callerIsFile: true,
+          write: (project, file, attachment) =>
+            inTenant(() => cp.createRelation(edgeOf(fileToAttachments, true, file, attachment), agent(project))),
+          expected: true,
+        },
+        "createRelation with the file as target": {
+          existing: false,
+          property: () => attachmentToFile,
+          callerIsFile: false,
+          write: (project, file, attachment) =>
+            inTenant(() => cp.createRelation(edgeOf(attachmentToFile, false, file, attachment), agent(project))),
+          expected: true,
+        },
+        "createRelationIfAbsent with the file as caller": {
+          existing: false,
+          property: () => fileToAttachments,
+          callerIsFile: true,
+          write: (project, file, attachment) =>
+            inTransaction((client) =>
+              createRelationIfAbsentWithClient(
+                client,
+                edgeOf(fileToAttachments, true, file, attachment),
+                undefined,
+                agent(project),
+              ),
+            ),
+          expected: true,
+        },
+        "updateRelation with the file as caller": {
+          existing: true,
+          property: () => fileToAttachments,
+          callerIsFile: true,
+          write: (project, file, attachment) =>
+            inTenant(() =>
+              cp.updateRelation({ ...edgeOf(fileToAttachments, true, file, attachment), metadata: {} }, agent(project)),
+            ),
+          expected: true,
+        },
+        "updateRelation with the file as target": {
+          existing: true,
+          property: () => attachmentToFile,
+          callerIsFile: false,
+          write: (project, file, attachment) =>
+            inTenant(() =>
+              cp.updateRelation({ ...edgeOf(attachmentToFile, false, file, attachment), metadata: {} }, agent(project)),
+            ),
+          expected: true,
+        },
+        "deleteRelation with the file as caller": {
+          existing: true,
+          property: () => fileToAttachments,
+          callerIsFile: true,
+          write: (project, file, attachment) =>
+            inTenant(() => cp.deleteRelation(edgeOf(fileToAttachments, true, file, attachment), agent(project))),
+          expected: false,
+        },
+        "deleteRelation with the file as target": {
+          existing: true,
+          property: () => attachmentToFile,
+          callerIsFile: false,
+          write: (project, file, attachment) =>
+            inTenant(() => cp.deleteRelation(edgeOf(attachmentToFile, false, file, attachment), agent(project))),
+          expected: false,
+        },
+        "setRelation of the file's single-valued relation": {
+          existing: false,
+          property: () => filePrimaryAttachment,
+          callerIsFile: true,
+          write: (project, file, attachment) =>
+            inTenant(() => cp.setRelation(edgeOf(filePrimaryAttachment, true, file, attachment), agent(project))),
+          expected: true,
+        },
+        "setRelation clearing the file's single-valued relation": {
+          existing: true,
+          property: () => filePrimaryAttachment,
+          callerIsFile: true,
+          write: (project, file) =>
+            inTenant(() =>
+              cp.setRelation(
+                { relationPropertyId: filePrimaryAttachment.id, callerItemId: file.id, targetItemId: null },
+                agent(project),
+              ),
+            ),
+          expected: false,
+        },
+      };
+
+      it.each(Object.entries(writes))(
+        "lets an agent run %s only with a write grant on the record's database and changes no edge when refused",
+        async (_name, { existing, property: getProperty, callerIsFile, write, expected }) => {
+          const property = getProperty();
+          const [project, file, attachment] = [await newProject(), await newFile(), await newAttachment()];
+          await link(fileToHealth, file, await newRecord());
+          if (existing) await link(property, callerIsFile ? file : attachment, callerIsFile ? attachment : file);
+          const count = () => edgeCount(callerIsFile ? file.id : attachment.id, property);
+
+          await expect(write(project, file, attachment)).rejects.toMatchObject(FORBIDDEN);
+          await setGrant(project, health.id, "read");
+          await expect(write(project, file, attachment)).rejects.toMatchObject(FORBIDDEN);
+          expect(await count()).toBe(existing ? 1 : 0);
+
+          await setGrant(project, health.id, "write");
+          await write(project, file, attachment);
+          expect(await count()).toBe(expected ? 1 : 0);
+        },
+      );
+
+      it("lets an agent create an item with a relation to a linked file only with a write grant", async () => {
+        const [project, file] = [await newProject(), await newFile()];
+        await link(fileToHealth, file, await newRecord());
+        const createAttachment = () =>
+          inTenant(() =>
+            cp.createItemWithRelations(
+              {
+                databaseId: attachments.id,
+                properties: { name: "With a file" },
+                relations: [{ kind: "resolved", relationPropertyId: attachmentToFile.id, targetItemIds: [file.id] }],
+              },
+              undefined,
+              undefined,
+              agent(project),
+            ),
+          );
+        await expect(createAttachment()).rejects.toMatchObject(FORBIDDEN);
+        await setGrant(project, health.id, "write");
+        const attachment = await createAttachment();
+        expect(await edgeCount(attachment.id, attachmentToFile)).toBe(1);
+      });
+
+      it("refuses the projection of relation.delete on a linked file at request time and projects it with a write grant", async () => {
+        const [project, file, attachment] = [await newProject(), await newFile(), await newAttachment()];
+        await link(fileToHealth, file, await newRecord());
+        await link(attachmentToFile, attachment, file);
+        const projectDelete = () =>
+          inTransaction((client) =>
+            computeDestructiveResourceProjection(client, {
+              operation: "relation.delete",
+              input: edgeOf(attachmentToFile, false, file, attachment),
+              agentProjectItemId: project,
+            }),
+          );
+        await expect(projectDelete()).rejects.toMatchObject(FORBIDDEN);
+        await setGrant(project, health.id, "read");
+        await expect(projectDelete()).rejects.toMatchObject(FORBIDDEN);
+        await setGrant(project, health.id, "write");
+        await expect(projectDelete()).resolves.toBeDefined();
+      });
+
+      it("writes edges of an unlinked file for an agent without any grant, and of a linked one for a human", async () => {
+        const [project, free, linked, attachment] = [
+          await newProject(),
+          await newFile("Free"),
+          await newFile("Linked"),
+          await newAttachment(),
+        ];
+        await link(fileToHealth, linked, await newRecord());
+        await inTenant(() => cp.createRelation(edgeOf(fileToAttachments, true, free, attachment), agent(project)));
+        expect(await edgeCount(free.id, fileToAttachments)).toBe(1);
+        await link(fileToAttachments, linked, attachment);
+        expect(await edgeCount(linked.id, fileToAttachments)).toBe(1);
+      });
+
+      it("answers with the database refusal, not the item refusal, when the project may not write the other database", async () => {
+        const [project, file, attachment] = [await newProject(), await newFile(), await newAttachment()];
+        await link(fileToHealth, file, await newRecord());
+        await setGrant(project, attachments.id, "none");
+        await expect(
+          inTenant(() => cp.createRelation(edgeOf(fileToAttachments, true, file, attachment), agent(project))),
+        ).rejects.toMatchObject({ ...FORBIDDEN, details: { resource: "database" } });
       });
     });
 

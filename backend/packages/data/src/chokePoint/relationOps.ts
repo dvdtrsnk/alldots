@@ -28,9 +28,11 @@ import {
   assertRelationDatabasesNotArchived,
   assertRelationPropertyWritable,
   assertRelationValueLinkHandoff,
+  assertWriterRelationAccess,
   loadRelationEdgeContext,
   normalizeRelationSides,
   type RelationEdgeContext,
+  type RelationEndpointItems,
   type SystemRelationWriteContext,
 } from "./relationEdgeContext.js";
 import {
@@ -40,7 +42,6 @@ import {
   runRelationEdgeWriteHooks,
 } from "./hooks.js";
 import { SYSTEM_WRITER, type WriterIdentity } from "./writerKind.js";
-import { assertWriterDatabaseAccess } from "../agentGrants/agentDatabaseAccess.js";
 
 import { requireApprovalForInsertedEdgeLinks, requireApprovalForReplacedEdgeLinks } from "./valueLinkApproval.js";
 import { breakValueLinksForRelationEdge, VALUE_LINKS_OWNER_PROCESS } from "./valueLinkWrites.js";
@@ -143,25 +144,16 @@ async function assertRelationEndpointsValid(
   await assertRelationEndpointValid(client, context.targetDatabaseId, targetItemId, "targetItemId");
 }
 
-/** An edge joins two databases, so an agent's project needs `write` on both. */
-async function assertWriterRelationAccess(
-  client: PoolClient,
-  writer: WriterIdentity,
-  edgeContext: RelationEdgeContext,
-): Promise<void> {
-  await assertWriterDatabaseAccess(client, writer, edgeContext.property.databaseId, "write");
-  await assertWriterDatabaseAccess(client, writer, edgeContext.targetDatabaseId, "write");
-}
-
-/** Shared edge-write guards: writer access to both databases, both unarchived, and the caller's property writable. */
+/** Shared edge-write guards: writer access to both databases and the named items, both unarchived, and the caller's property writable. */
 async function loadWritableRelationEdgeContext(
   client: PoolClient,
   relationPropertyId: string,
   context: SystemRelationWriteContext | undefined,
   writer: WriterIdentity = SYSTEM_WRITER,
+  endpoints?: RelationEndpointItems,
 ): Promise<RelationEdgeContext> {
   const edgeContext = await loadRelationEdgeContext(client, relationPropertyId);
-  await assertWriterRelationAccess(client, writer, edgeContext);
+  await assertWriterRelationAccess(client, writer, edgeContext, endpoints);
   await assertRelationDatabasesNotArchived(client, edgeContext);
   assertRelationPropertyWritable(edgeContext.property, context);
   return edgeContext;
@@ -175,7 +167,10 @@ async function loadCreatableRelationEdgeContext(
   mutation = false,
   writer: WriterIdentity = SYSTEM_WRITER,
 ): Promise<RelationEdgeContext> {
-  const edgeContext = await loadWritableRelationEdgeContext(client, input.relationPropertyId, context, writer);
+  const edgeContext = await loadWritableRelationEdgeContext(client, input.relationPropertyId, context, writer, {
+    callerItemId: input.callerItemId,
+    targetItemId: input.targetItemId,
+  });
   if (mutation && isProtectedRelation(edgeContext, context)) requireManagedTransaction(client);
   await assertRelationValueLinkHandoff(client, edgeContext.property, context, input.callerItemId);
   await assertRelationEndpointsValid(client, edgeContext, input.callerItemId, input.targetItemId);
@@ -498,7 +493,7 @@ export async function updateRelationWithClient(
   actingUserId?: string,
 ): Promise<RelationEdge> {
   const edgeContext = await loadRelationEdgeContext(client, input.relationPropertyId);
-  await assertWriterRelationAccess(client, writer, edgeContext);
+  await assertWriterRelationAccess(client, writer, edgeContext, input);
   await assertRelationDatabasesNotArchived(client, edgeContext);
   assertRelationPropertyWritable(edgeContext.property, context);
   if (isProtectedRelation(edgeContext, context)) requireManagedTransaction(client);
@@ -719,7 +714,10 @@ export async function setRelationWithClient(
     callerItemId: input.callerItemId.toLowerCase(),
     targetItemId: input.targetItemId?.toLowerCase() ?? null,
   };
-  const edgeContext = await loadWritableRelationEdgeContext(client, input.relationPropertyId, undefined, writer);
+  const edgeContext = await loadWritableRelationEdgeContext(client, input.relationPropertyId, undefined, writer, {
+    callerItemId: input.callerItemId,
+    ...(input.targetItemId !== null ? { targetItemId: input.targetItemId } : {}),
+  });
   const sideA = edgeContext.reldef.propertyIdA === input.relationPropertyId;
   if (
     edgeContext.reldef.cardinality !== "one_to_one" &&
@@ -795,7 +793,7 @@ export async function deleteRelationWithClient(
   actingUserId?: string,
 ): Promise<RelationEdge | null> {
   const edgeContext = await loadRelationEdgeContext(client, input.relationPropertyId);
-  await assertWriterRelationAccess(client, writer, edgeContext);
+  await assertWriterRelationAccess(client, writer, edgeContext, input);
   await assertRelationDatabasesNotArchived(client, edgeContext);
   assertRelationPropertyWritable(edgeContext.property, context);
   if (isProtectedRelation(edgeContext, context)) requireManagedTransaction(client);

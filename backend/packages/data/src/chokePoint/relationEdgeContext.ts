@@ -8,6 +8,8 @@ import * as propertiesStore from "./propertiesStore.js";
 import * as relationsStore from "./relationsStore.js";
 import { assertDatabaseNotArchived } from "./databaseGuards.js";
 import { assertValueLinkHandoff, VALUE_LINKS_OWNER_PROCESS } from "./valueLinkWrites.js";
+import { assertWriterDatabaseAccess } from "../agentGrants/agentDatabaseAccess.js";
+import type { WriterIdentity } from "./writerKind.js";
 
 /** An edge write touches an item on each side, so both databases must be unarchived. */
 export async function assertRelationDatabasesNotArchived(
@@ -16,6 +18,33 @@ export async function assertRelationDatabasesNotArchived(
 ): Promise<void> {
   await assertDatabaseNotArchived(client, context.property.databaseId);
   await assertDatabaseNotArchived(client, context.targetDatabaseId);
+}
+
+/** The items an edge write names; an endpoint left out is not item-checked (a cleared single-valued relation has no target). */
+export interface RelationEndpointItems {
+  callerItemId?: string;
+  targetItemId?: string;
+}
+
+/**
+ * An edge joins two databases, so an agent's project needs `write` on both, and on every sensitive database an
+ * endpoint item inherits sensitivity from. Both database checks run first, so an item refusal never precedes a
+ * database refusal and does not reveal that the item inherits.
+ */
+export async function assertWriterRelationAccess(
+  client: PoolClient,
+  writer: Pick<WriterIdentity, "agentProjectItemId" | "externalClient"> | undefined,
+  edgeContext: RelationEdgeContext,
+  endpoints: RelationEndpointItems = {},
+): Promise<void> {
+  await assertWriterDatabaseAccess(client, writer, edgeContext.property.databaseId, "write");
+  await assertWriterDatabaseAccess(client, writer, edgeContext.targetDatabaseId, "write");
+  if (endpoints.callerItemId !== undefined) {
+    await assertWriterDatabaseAccess(client, writer, edgeContext.property.databaseId, "write", endpoints.callerItemId);
+  }
+  if (endpoints.targetItemId !== undefined) {
+    await assertWriterDatabaseAccess(client, writer, edgeContext.targetDatabaseId, "write", endpoints.targetItemId);
+  }
 }
 
 /** Proves the caller's process identity for a protected system relation write. Never accepted on the public facade. */
