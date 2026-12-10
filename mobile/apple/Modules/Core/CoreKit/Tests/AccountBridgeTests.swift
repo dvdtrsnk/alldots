@@ -35,6 +35,20 @@ final class AccountBridgeTests: XCTestCase {
         XCTAssertEqual(usageState?.periods.first, .week)
     }
 
+    @MainActor
+    func testTheAppModulesSettingsWithoutASessionEndInTheUnauthorizedFailure() async throws {
+        let model = SharedAppModulesSettingsScreenModel(
+            isolatedFactory().sdk.account.appModulesSettingsViewModel()
+        )
+        let state = await firstState(of: model) { $0.phase != .loading }
+        XCTAssertEqual(state, AppModulesSettingsState(phase: .error, failure: .unauthorized))
+
+        model.send(.retry)
+        XCTAssertEqual(model.state, AppModulesSettingsState(), "Retry must start a new load of the Kotlin ViewModel")
+        let reloaded = await firstState(of: model) { $0.phase != .loading }
+        XCTAssertEqual(reloaded?.failure, .unauthorized)
+    }
+
     // A retry replaces the Kotlin state with a new value (through loading), so a state that is another object than
     // the one before shows that the Kotlin ViewModel loaded again.
     @MainActor
@@ -101,12 +115,16 @@ final class AccountBridgeTests: XCTestCase {
         var trash: SharedTrashScreenModel? = try XCTUnwrap(
             isolatedFactory().makeTrash() as? SharedTrashScreenModel
         )
+        var appModules: SharedAppModulesSettingsScreenModel? = SharedAppModulesSettingsScreenModel(
+            isolatedFactory().sdk.account.appModulesSettingsViewModel()
+        )
         let leases = try [
             XCTUnwrap(profile?.lease),
             XCTUnwrap(devices?.lease),
             XCTUnwrap(notifications?.lease),
             XCTUnwrap(usage?.lease),
-            XCTUnwrap(trash?.lease)
+            XCTUnwrap(trash?.lease),
+            XCTUnwrap(appModules?.lease)
         ]
         XCTAssertTrue(leases.allSatisfy { !$0.isClosed })
         profile = nil
@@ -114,6 +132,7 @@ final class AccountBridgeTests: XCTestCase {
         notifications = nil
         usage = nil
         trash = nil
+        appModules = nil
         XCTAssertTrue(leases.allSatisfy(\.isClosed))
     }
 }

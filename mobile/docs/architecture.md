@@ -403,6 +403,10 @@ flow: every screen that reloads after a write of its window reloads after such a
 page again in place, and an open note reads its page again in place, keeping the ids of the blocks the new version
 leaves unchanged or changes in place (`docs/adr/2026-12-05-mobile-screens-that-follow-their-window-follow-item-changes-elsewhere.md`). `notification` frames raise by kind: `calendar_invitation`
 raises `INVITATIONS`, `mail_sync_error` and `mail_sync_stalled` raise `MAIL_ACCOUNTS`.
+An `appModules` frame (an app module was switched on or off) removes the answers the offline layer kept
+(`OfflineStore.clearAnswers`; the queue, the pages and the person stay) and then raises every topic, so each screen that
+reads again asks the server instead of a kept answer that may hold what is now closed. The app modules settings read
+again on `APP_MODULES`, quietly, and keep the value of a switch whose own write is under way.
 Frames within 300 ms of each other raise once. The topics are revisions of
 `SyncChanges` (`shared/domain`), which `HomeSDK` shares with `CalendarSDK` and
 `MailSDK`: the calendar reloads on `CALENDAR` and `INVITATIONS`, the calendars sheet on
