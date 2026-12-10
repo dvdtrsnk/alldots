@@ -87,6 +87,16 @@ describe("createSetupRequestListener", () => {
       expect(res.status).toBe(400);
     });
 
+    it.each(["null", "[]"])("rejects the JSON body %s with 400 and creates no account", async (body) => {
+      const res = await fetch(`${baseUrl}/api/setup`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${SETUP_TOKEN}` },
+        body,
+      });
+      expect(res.status).toBe(400);
+      expect((await pool.query("SELECT count(*)::int AS n FROM users")).rows).toEqual([{ n: 0 }]);
+    });
+
     it("rejects a missing password with 400", async () => {
       const res = await fetch(`${baseUrl}/api/setup`, {
         method: "POST",

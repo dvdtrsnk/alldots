@@ -13,7 +13,7 @@ import {
 } from "@alldots/data";
 import type { Pool } from "pg";
 import { toPublicErrorBody } from "./adapter/errorContract.js";
-import { assertUuid } from "./adapter/requestValidation.js";
+import { assertUuid, requireJsonObjectBody } from "./adapter/requestValidation.js";
 import { PayloadTooLargeError, readJsonBody, sendJson } from "./adapter/http.js";
 import { runInTenant, type AiGatewayClientPort } from "@alldots/shared";
 import { authenticateRequest } from "./authHandler.js";
@@ -66,8 +66,8 @@ export function createMcpAgentPageRequestListener(pool: Pool, gateway?: AiGatewa
           }
 
           if (req.method === "PATCH" && mcpToolRegistrationId) {
-            const body = (await readJsonBody(req, { maxBytes: MAX_BODY_BYTES })) as { granted?: unknown };
-            if (typeof body.granted !== "boolean") {
+            const { granted } = requireJsonObjectBody(await readJsonBody(req, { maxBytes: MAX_BODY_BYTES }));
+            if (typeof granted !== "boolean") {
               sendJson(res, 400, { error: "'granted' must be a boolean" });
               return;
             }
@@ -75,7 +75,7 @@ export function createMcpAgentPageRequestListener(pool: Pool, gateway?: AiGatewa
               setProjectMcpGrantForAgentPage(client, {
                 projectItemId,
                 mcpToolRegistrationId,
-                granted: body.granted as boolean,
+                granted,
               }),
             );
             sendJson(res, 200, grant);

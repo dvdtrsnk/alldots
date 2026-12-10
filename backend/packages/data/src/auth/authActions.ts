@@ -37,6 +37,9 @@ function toPublicUser(user: UserRow): PublicUser {
 
 export const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+/** The longest address a mail path carries (RFC 5321). */
+export const MAX_EMAIL_LENGTH = 254;
+
 /** NIST SP 800-63B length floor; no further complexity rules are imposed. */
 export const MIN_PASSWORD_LENGTH = 8;
 
@@ -51,7 +54,7 @@ interface CreateAccountInput {
 
 async function createAccount(client: Pool | PoolClient, input: CreateAccountInput): Promise<PublicUser> {
   const email = normalizeEmail(input.email);
-  if (!EMAIL_PATTERN.test(email)) {
+  if (email.length > MAX_EMAIL_LENGTH || !EMAIL_PATTERN.test(email)) {
     throw new ValidationError("'email' must be a valid email address");
   }
   if (input.password.length < MIN_PASSWORD_LENGTH) {

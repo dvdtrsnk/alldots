@@ -261,6 +261,8 @@ describe("createApprovalRequestsRequestListener", () => {
       { code: "validation_failed", details: { field: "id" } },
     ],
     ["a malformed JSON body", undefined, "{not valid json", 400],
+    ["the JSON literal null", undefined, "null", 400, { code: "validation_failed" }],
+    ["a JSON array", undefined, "[]", 400, { code: "validation_failed" }],
     [
       "a body over the maximum allowed size",
       undefined,

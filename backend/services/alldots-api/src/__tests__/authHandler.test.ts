@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { createServer, request as httpRequest, type RequestListener, type Server } from "node:http";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import pg, { type Pool } from "pg";
@@ -292,6 +292,31 @@ describe("createAuthRequestListener", () => {
   afterEach(() => server.close());
 
   describe("POST /api/auth/login", () => {
+    it.each([
+      ["an address of 255 characters", `${"a".repeat(243)}@example.com`],
+      ["an address of thousands of random characters", `${randomBytes(6000).toString("base64")}@example.com`],
+      ["an address that holds U+0000", "per\u0000son@example.com"],
+    ])("answers %s with 400 validation_failed naming email and records no attempt", async (_name, email) => {
+      await makeUser();
+
+      const res = await api.login(email);
+
+      expect(res.status).toBe(400);
+      const error = errorBody.parse(await res.json());
+      expect(error.code).toBe("validation_failed");
+      expect(error.details).toEqual({ field: "email" });
+      expect(await countOf("SELECT count(*) FROM login_attempts")).toBe(0);
+    });
+
+    it("lets an address of 254 characters reach the credential check", async () => {
+      const email = `${"a".repeat(242)}@example.com`;
+
+      const res = await api.login(email, { password: "wrong" });
+
+      expect(res.status).toBe(401);
+      expect(await countOf("SELECT count(*) FROM login_attempts WHERE succeeded = false")).toBe(1);
+    });
+
     it.each(["web", "ios", "android"] as const)(
       "logs a %s client in with its credential kind and a body with the user's public fields",
       async (platform) => {
@@ -790,6 +815,25 @@ describe("createAuthRequestListener", () => {
     });
   });
 
+  describe.each(["/api/auth/login", "/api/auth/password-reset/request", "/api/auth/password-reset/consume"] as const)(
+    "POST %s with a body that is not a JSON object",
+    (path) => {
+      it.each([
+        ["the JSON literal null", "null"],
+        ["a JSON array", "[]"],
+      ])("answers %s with 400 validation_failed and records no attempt", async (_name, body) => {
+        await makeUser();
+
+        const res = await api.post(path, body);
+
+        expect(res.status).toBe(400);
+        expect(errorBody.parse(await res.json()).code).toBe("validation_failed");
+        expect(await countOf("SELECT count(*) FROM login_attempts")).toBe(0);
+        expect(await countOf("SELECT count(*) FROM sessions")).toBe(0);
+      });
+    },
+  );
+
   describe("per-address throttle", () => {
     let throttled: Listening;
     let onThrottledArrival: () => void;
@@ -931,6 +975,20 @@ describe("createAuthRequestListener", () => {
       const oversized = { email: "x@example.com", password: "p".repeat(128 * 1024), platform: "web" };
       await expectRateLimited(await post("/api/auth/login", ADDRESS, oversized));
       expect((await post("/api/auth/login", OTHER_ADDRESS, oversized)).status).toBe(413);
+    });
+
+    it.each([
+      ["/api/auth/login", 3],
+      ["/api/auth/password-reset/request", 2],
+      ["/api/auth/password-reset/consume", 2],
+    ] as const)("does not count a null body sent to %s against the limit of %i", async (path, limit) => {
+      for (let i = 0; i < limit + 2; i++) expect((await post(path, ADDRESS, "null")).status).toBe(400);
+    });
+
+    it("does not count a login with an address too long to store against the limit", async () => {
+      const email = `${"a".repeat(243)}@example.com`;
+      for (let i = 0; i < 5; i++) expect((await login(ADDRESS, email, "wrong")).status).toBe(400);
+      expect((await login(ADDRESS, "someone@example.com", "wrong")).status).toBe(401);
     });
 
     it("does not count a login that failed for a reason other than its credentials", async () => {

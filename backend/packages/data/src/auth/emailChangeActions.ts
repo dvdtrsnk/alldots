@@ -4,7 +4,7 @@ import { ChokePointError, NotFoundError, UnauthorizedError, ValidationError } fr
 import { describeMailFailure } from "../mail/describeMailFailure.js";
 import { ReauthenticationFailedError, ReauthenticationRequiredError } from "../tenancy/deleteAccount.js";
 import { lockUserTenantBinding } from "../tenancy/tenantsStore.js";
-import { EMAIL_PATTERN } from "./authActions.js";
+import { EMAIL_PATTERN, MAX_EMAIL_LENGTH } from "./authActions.js";
 import { normalizeEmail } from "./emailNormalization.js";
 import { logger } from "./logger.js";
 import { getFailureStreak, recordLoginAttempt } from "./loginAttemptsStore.js";
@@ -19,9 +19,6 @@ import { generateOpaqueToken, hashToken } from "./token.js";
 import { getUserById } from "./usersStore.js";
 
 export const EMAIL_CHANGE_TOKEN_TTL_SECONDS = 30 * 60;
-
-/** The longest address a mail path carries (RFC 5321). */
-const MAX_EMAIL_LENGTH = 254;
 
 /** Every unusable confirmation token: unknown, used, superseded, expired, or of an account no longer active. */
 export class EmailChangeTokenInvalidError extends ChokePointError {

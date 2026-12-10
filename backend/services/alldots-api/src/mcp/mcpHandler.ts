@@ -203,6 +203,10 @@ export async function createMcpRequestListener(
           throw err;
         }
 
+        if (typeof body !== "object" || body === null) {
+          sendJson(res, 200, rpcError(null, -32600, "Invalid Request"));
+          return;
+        }
         const rpc = body as JsonRpcRequestBody;
         rpcId = rpc.id ?? null;
         if (rpc.jsonrpc !== "2.0" || typeof rpc.method !== "string") {

@@ -179,6 +179,23 @@ describe("createMcpRequestListener (issue #220)", () => {
     expect(body.error?.code).toBe(-32700);
   });
 
+  it.each(["null", "5", "[]"])(
+    "returns a JSON-RPC invalid-request error with HTTP 200 for the body %s",
+    async (payload) => {
+      const { server, baseUrl } = await startServer(ALL_CAPABILITIES);
+      servers.push(server);
+
+      const res = await fetch(`${baseUrl}/mcp`, {
+        method: "POST",
+        headers: { ...(await authHeader()), "Content-Type": "application/json" },
+        body: payload,
+      });
+
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ id: null, error: { code: -32600 } });
+    },
+  );
+
   describe("initialize", () => {
     const initialize = (protocolVersion: unknown) => ({
       jsonrpc: "2.0",

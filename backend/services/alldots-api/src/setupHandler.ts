@@ -4,6 +4,7 @@ import type { Pool } from "pg";
 import { runAsSystem } from "@alldots/shared";
 import { toPublicErrorBody } from "./adapter/errorContract.js";
 import { extractBearerToken, PayloadTooLargeError, readJsonBody, sendJson } from "./adapter/http.js";
+import { requireJsonObjectBody } from "./adapter/requestValidation.js";
 import { logger } from "./logger.js";
 
 export interface SetupHandlerOptions {
@@ -24,11 +25,7 @@ export function createSetupRequestListener(pool: Pool, options: SetupHandlerOpti
 
     try {
       if (req.method === "POST" && url.pathname === "/api/setup") {
-        const body = (await readJsonBody(req, { maxBytes: MAX_BODY_BYTES })) as {
-          email?: unknown;
-          password?: unknown;
-          displayName?: unknown;
-        };
+        const body = requireJsonObjectBody(await readJsonBody(req, { maxBytes: MAX_BODY_BYTES }));
         if (typeof body.email !== "string" || body.email.length === 0) {
           throw new ValidationError("'email' must be a non-empty string");
         }

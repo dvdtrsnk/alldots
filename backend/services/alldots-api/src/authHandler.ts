@@ -9,6 +9,7 @@ import {
   NotFoundError,
   normalizeDisplayName,
   PasswordResetTokenError,
+  MAX_EMAIL_LENGTH,
   login,
   logout,
   verifySessionToken,
@@ -466,18 +467,15 @@ export function createAuthRequestListener(pool: Pool, options: AuthRequestListen
         let body: { email: string; password: string; platform: SessionPlatform };
         let result: Awaited<ReturnType<typeof login>>;
         try {
-          const raw = (await readJsonBody(req, { maxBytes: MAX_BODY_BYTES })) as {
-            email?: unknown;
-            password?: unknown;
-            platform?: unknown;
-            deviceId?: unknown;
-            deviceName?: unknown;
-            deviceKind?: unknown;
-            osVersion?: unknown;
-            appVersion?: unknown;
-          };
+          const raw = requireJsonObjectBody(await readJsonBody(req, { maxBytes: MAX_BODY_BYTES }));
           if (typeof raw.email !== "string" || raw.email.length === 0) {
             throw new ValidationError("'email' must be a non-empty string");
+          }
+          // An address Postgres cannot index or store would fail the attempt record after the Argon2 check.
+          if (raw.email.length > MAX_EMAIL_LENGTH || raw.email.includes("\u0000")) {
+            throw new ValidationError(`'email' must be at most ${MAX_EMAIL_LENGTH} characters without a NUL`, {
+              field: "email",
+            });
           }
           if (typeof raw.password !== "string" || raw.password.length === 0) {
             throw new ValidationError("'password' must be a non-empty string");
@@ -737,7 +735,7 @@ export function createAuthRequestListener(pool: Pool, options: AuthRequestListen
         if (!reservation) return;
         let email: string;
         try {
-          const body = (await readJsonBody(req, { maxBytes: MAX_BODY_BYTES })) as { email?: unknown };
+          const body = requireJsonObjectBody(await readJsonBody(req, { maxBytes: MAX_BODY_BYTES }));
           if (typeof body.email !== "string" || body.email.length === 0) {
             throw new ValidationError("'email' must be a non-empty string");
           }
@@ -762,11 +760,7 @@ export function createAuthRequestListener(pool: Pool, options: AuthRequestListen
         const reservation = acquireOrRefuse(res, "passwordResetConsume", ip);
         if (!reservation) return;
         try {
-          const body = (await readJsonBody(req, { maxBytes: MAX_BODY_BYTES })) as {
-            token?: unknown;
-            newPassword?: unknown;
-          };
-          const { token, newPassword } = body;
+          const { token, newPassword } = requireJsonObjectBody(await readJsonBody(req, { maxBytes: MAX_BODY_BYTES }));
           if (typeof token !== "string" || token.length === 0) {
             throw new ValidationError("'token' must be a non-empty string");
           }
