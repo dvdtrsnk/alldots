@@ -12,6 +12,8 @@ public final class SleepModeOff: @unchecked Sendable {
     public static let maxAge: TimeInterval = 15 * 60
 
     private let defaults: UserDefaults
+    /// Keeps the read of a request and its removal one step, so two callers cannot both take the same request.
+    private let lock = NSLock()
     private let enabledKey = "sleepModeOffEnabled"
     private let requestKey = "sleepModeOffRequestedAt"
 
@@ -32,16 +34,18 @@ public final class SleepModeOff: @unchecked Sendable {
     @discardableResult
     public func request(at now: Date = Date()) -> Bool {
         guard isEnabled else { return false }
-        defaults.set(now.timeIntervalSince1970, forKey: requestKey)
+        lock.withLock { defaults.set(now.timeIntervalSince1970, forKey: requestKey) }
         return true
     }
 
     /// Takes the request, once: answers whether a recent one waited and forgets it either way.
     public func takeRequest(at now: Date = Date()) -> Bool {
-        defer { defaults.removeObject(forKey: requestKey) }
-        guard isEnabled, let requested = defaults.object(forKey: requestKey) as? Double else { return false }
-        let age = now.timeIntervalSince1970 - requested
-        return age >= 0 && age <= Self.maxAge
+        lock.withLock {
+            defer { defaults.removeObject(forKey: requestKey) }
+            guard isEnabled, let requested = defaults.object(forKey: requestKey) as? Double else { return false }
+            let age = now.timeIntervalSince1970 - requested
+            return age >= 0 && age <= Self.maxAge
+        }
     }
 
     /// The URL that runs the shortcut.

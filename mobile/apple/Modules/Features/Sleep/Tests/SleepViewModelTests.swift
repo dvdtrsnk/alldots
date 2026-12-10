@@ -50,6 +50,7 @@ final class SleepViewModelTests: XCTestCase {
         viewModel.send(.resetNight)
         viewModel.send(.back)
         viewModel.send(.dismissSaveFailure)
+        viewModel.discardSettings()
 
         XCTAssertEqual(
             model.actions,
@@ -58,9 +59,42 @@ final class SleepViewModelTests: XCTestCase {
                 .pickSound(.birds), .draft(.editPlan(planID: "weekdays")), .draft(.editPlan(planID: nil)),
                 .draft(.moveDial(.whole, minutes: 1_320)), .draft(.toggleDay(6)), .draft(.setAlarm(isOn: false)),
                 .draft(.confirm(newPlanName: "Other days")), .draft(.deletePlan), .draft(.discard),
-                .draft(.commitNight), .resetNight, .back, .dismissSaveFailure
+                .draft(.commitNight), .resetNight, .back, .dismissSaveFailure, .discardSettings
             ]
         )
+    }
+
+    @MainActor
+    func testCommittingTheSettingsSendsTheCommitAndWaitsUntilTheWriteIsOver() async throws {
+        var writing = SleepState.previewReady
+        writing.saving = true
+        let model = ScriptedSleepScreenModel(state: writing)
+        let viewModel = SleepViewModel(model: model)
+        let finished = expectation(description: "The commit returned")
+        var returned = false
+        let commit = Task {
+            await viewModel.commitSettings()
+            returned = true
+            finished.fulfill()
+        }
+
+        try await eventually { model.actions == [.commitSettings] }
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertFalse(returned)
+
+        model.publish(.previewReady)
+        await fulfillment(of: [finished], timeout: 5)
+        commit.cancel()
+    }
+
+    @MainActor
+    func testCommittingWithNothingToWaitForReturnsAtOnce() async {
+        let model = ScriptedSleepScreenModel(state: .previewReady)
+        let viewModel = SleepViewModel(model: model)
+
+        await viewModel.commitSettings()
+
+        XCTAssertEqual(model.actions, [.commitSettings])
     }
 
     @MainActor

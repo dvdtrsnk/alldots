@@ -36,7 +36,7 @@ final class SleepViewModel: ObservableObject {
         model.send(.commitSettings)
         var waited = 0
         while model.state.saving, waited < 150 {
-            try? await Task.sleep(for: .milliseconds(100))
+            do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
             waited += 1
         }
     }

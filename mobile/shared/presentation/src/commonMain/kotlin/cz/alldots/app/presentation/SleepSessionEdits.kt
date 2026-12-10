@@ -23,9 +23,10 @@ internal fun SleepSession.pick(change: SleepSettingsChange) {
     changeSettings(change)
 }
 
-/** Shows the change at once; it is written by [commitSettings]. */
+/** Shows the change at once, unless a write runs; it is written by [commitSettings]. */
 private fun SleepSession.changeSettings(change: SleepSettingsChange) {
     val current = overview ?: return
+    if (saving) return
     overview = current.copy(settings = change.applyTo(current.settings))
     publish()
 }

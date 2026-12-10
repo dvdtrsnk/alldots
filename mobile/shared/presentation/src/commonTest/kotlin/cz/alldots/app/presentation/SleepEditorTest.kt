@@ -213,6 +213,22 @@ class SleepEditorTest : MainDispatcherTest() {
             vm.close()
         }
 
+    @Test fun `settings changed and not committed survive the reading of the overview after a plan is written`() =
+        runTest(dispatcher) {
+            val repository = FakeSleepRepository(sleepContent(), sleepContent())
+            val vm = sleep(repository)
+            runCurrent()
+            vm.onAction(SleepAction.SetSwitch(SleepSwitch.MUTE_SEMP, on = false))
+            vm.onAction(SleepAction.Draft.EditPlan("p2"))
+            vm.onAction(SleepAction.Draft.SetDraftAlarm(on = true))
+            vm.onAction(SleepAction.Draft.ConfirmDraft("ignored for an existing plan"))
+            runCurrent()
+            assertEquals(2, repository.overviewCalls)
+            assertFalse(vm.state.value.muteSemp)
+            assertTrue(repository.writes.none { it.startsWith("settings") })
+            vm.close()
+        }
+
     @Test fun `confirming a new plan creates it under the given name after the last plan`() = runTest(dispatcher) {
         val repository = FakeSleepRepository(sleepContent(onlyWeekdays), sleepContent())
         val vm = sleep(repository)

@@ -205,6 +205,31 @@ class SleepViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `a switch changed during the write is ignored and a failed write undoes the written ones`() =
+        runTest(dispatcher) {
+            val gate = CompletableDeferred<Unit>()
+            val repository = FakeSleepRepository(
+                sleepContent(),
+                writeAnswer = RepositoryResult.Failure(FailureKind.REJECTED),
+            )
+            val vm = sleep(repository)
+            runCurrent()
+            vm.onAction(SleepAction.SetSwitch(SleepSwitch.MUTE_SEMP, on = false))
+            repository.gate = gate
+            vm.onAction(SleepAction.CommitSettings)
+            runCurrent()
+            assertTrue(vm.state.value.saving)
+            vm.onAction(SleepAction.SetSwitch(SleepSwitch.ALARM_SNOOZE, on = false))
+            assertTrue(vm.state.value.alarmSnooze)
+            gate.complete(Unit)
+            runCurrent()
+            assertTrue(vm.state.value.muteSemp)
+            assertTrue(vm.state.value.alarmSnooze)
+            assertEquals(FailureKind.REJECTED, vm.state.value.saveFailure)
+            assertEquals(1, repository.writes.size)
+            vm.close()
+        }
+
     @Test fun `every switch of the overview writes its own setting`() = runTest(dispatcher) {
         val expected = mapOf(
             SleepSwitch.ENABLED to "enabled=false",
