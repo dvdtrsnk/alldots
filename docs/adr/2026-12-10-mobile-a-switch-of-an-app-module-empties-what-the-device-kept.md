@@ -33,9 +33,12 @@ devices to follow.
   no local text, which is a copy of what the server has. Pages with a local text, the queue of writes waiting for the
   server and the person stay, so nothing the person wrote is lost. A read that went out before the drop is answered to
   its caller and not kept, since it may hold what the drop removed.
-- **The schema in memory.** Each switch is counted on the window's `AuthenticatedApi`, and a part that keeps the schema
-  stamps its copy with the count before its request goes out and reads again once the count moved, so a read that was
-  under way during a switch is not kept either.
+- **The schema in memory.** Each switch is counted where the answers are removed, in the store of the offline layer, in
+  the same step as the removal. Every window of the process shares that store, so a switch that one window made or
+  learned of is counted for all of them, also for a window whose sync socket is stopped (a scene in the background). A
+  part that keeps the schema stamps its copy with the count before its request goes out and reads again once the count
+  moved, so a read that was under way during a switch is not kept either. Without an offline layer nothing is shared,
+  and the window counts the switches it learned of itself.
 - **Order.** The drop comes first: before the offline layer is told that a frame arrived and before any topic is
   raised, and for the `PATCH` before the open screens are told of the write. What a screen reads next comes from the
   server.
@@ -46,8 +49,12 @@ devices to follow.
 
 ## Consequences
 
-- The reads after a switch wait for the server, and the offline set is filled again by the screens and the warm-up.
-  The kept text of a note page that was not written on this device is read again too.
+- The reads after a switch wait for the server. The drop empties every database, not only those of the app module that
+  was switched, and nothing refills the offline set for the switch: it holds what the screens read after the switch,
+  until the warm-up that a connect of the sync socket or the start of the app makes due (at most once in 30 minutes
+  for an account) reads it ahead again. A person who switches an app module and goes offline before that finds the
+  screens they did not open since the switch empty. The kept text of a note page that was not written on this device is
+  read again too.
 - A device that learned of a switch shows nothing of the closed app module offline. A device that did not still shows
   what it kept until the person opens it online.
 - A new part that keeps something read from the databases of an app module, on disk or in memory, must follow a switch

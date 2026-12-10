@@ -331,7 +331,8 @@ class SyncSocketTest {
                 session.send(Frame.Text(APP_MODULES_FRAME))
                 assertNull(withTimeoutOrNull(QUIET_MILLIS) { told.receive() }, "the windows were told")
                 assertNull(withTimeoutOrNull(QUIET_MILLIS) { raised(SyncTopic.ITEMS) }, "a topic was raised")
-                assertEquals(0, api.appModuleSwitches, "the switch was counted before the answers were removed")
+                // Read without the lock, which the busy store holds: the count moves only inside the clear.
+                assertEquals(0, store.answersCleared, "the answers were cleared while the store was busy")
             } finally {
                 free.countDown()
             }
@@ -339,7 +340,7 @@ class SyncSocketTest {
             withTimeout(WAIT_MILLIS) { told.receive() }
             everyTopicRaised()
             assertNull(store.answers.answer(accountKey(stored), schemaKey))
-            assertEquals(1, api.appModuleSwitches)
+            assertEquals(1, api.appModuleSwitches())
             offlineSocket.stop()
         }
 

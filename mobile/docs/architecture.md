@@ -407,8 +407,9 @@ A switch of an app module, which is an `appModules` frame (any device switched o
 successful `PATCH /api/app-modules`, drops what the window kept of the databases it closed or reopened
 (`AuthenticatedApi.appModulesSwitched`, `docs/adr/2026-12-10-mobile-a-switch-of-an-app-module-empties-what-the-device-kept.md`).
 The offline layer removes every answer it kept and the pages that hold no local text (`OfflineStore.clearAnswers`; the
-queue, the pages with a local text and the person stay), and only then the switch is counted on the api, which makes
-`HttpCollectionReads` read the schema again. For a frame this happens before the offline layer is told that a frame
+queue, the pages with a local text and the person stay), and counts the switch in the same step, in the store that every
+window of the process shares (`AuthenticatedApi.appModuleSwitches`), so each window's `HttpCollectionReads` reads the
+schema again, also a window whose socket is stopped. For a frame this happens before the offline layer is told that a frame
 arrived and before every topic is raised, and for the `PATCH` before the open screens are told of the write, so each
 screen that reads again asks the server instead of a kept answer or a schema that may hold what is now closed; a read
 that went out before the clear is not kept. The server does not replay frames, so a switch made on another device

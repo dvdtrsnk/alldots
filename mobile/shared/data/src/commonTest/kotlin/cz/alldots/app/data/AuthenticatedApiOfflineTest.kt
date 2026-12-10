@@ -152,11 +152,11 @@ class AuthenticatedApiOfflineTest {
     @Test fun `a switch of an app module made here removes every kept answer and is counted`() = runTest {
         val api = api()
         api.send(HttpMethod.Get, "/api/overview")
-        assertEquals(0, api.appModuleSwitches)
+        assertEquals(0, api.appModuleSwitches())
 
         api.send(HttpMethod.Patch, "/api/app-modules", body = """{"modules":{"books":false}}""")
 
-        assertEquals(1, api.appModuleSwitches)
+        assertEquals(1, api.appModuleSwitches())
         reachable = false
         assertEquals(ApiResponse.Failure(FailureKind.UNAVAILABLE, null), api.send(HttpMethod.Get, "/api/overview"))
     }
@@ -171,14 +171,28 @@ class AuthenticatedApiOfflineTest {
 
             reachable = false
             assertEquals(kept, api.send(HttpMethod.Get, "/api/overview"))
-            assertEquals(0, api.appModuleSwitches)
+            assertEquals(0, api.appModuleSwitches())
         }
 
     @Test fun `a switch of an app module is counted without an offline layer too`() = runTest {
         val api = api(offline = null)
         api.send(HttpMethod.Patch, "/api/app-modules", body = """{"modules":{"books":true}}""")
         api.send(HttpMethod.Get, "/api/app-modules")
-        assertEquals(1, api.appModuleSwitches)
+        assertEquals(1, api.appModuleSwitches())
+    }
+
+    @Test fun `a switch of an app module is counted for every window that shares the offline layer`() = runTest {
+        val shared = layer()
+        val here = api(shared)
+        val other = api(shared)
+        assertEquals(0, other.appModuleSwitches())
+
+        here.send(HttpMethod.Patch, "/api/app-modules", body = """{"modules":{"books":true}}""")
+
+        assertEquals(1, here.appModuleSwitches())
+        assertEquals(1, other.appModuleSwitches())
+        other.appModulesSwitched()
+        assertEquals(2, here.appModuleSwitches())
     }
 
     @Test fun `without an offline layer every read goes to the server and nothing is written`() = runTest {

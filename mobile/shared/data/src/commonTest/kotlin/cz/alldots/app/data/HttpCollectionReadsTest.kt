@@ -1,6 +1,7 @@
 package cz.alldots.app.data
 
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.InMemorySessionStorage
 import cz.alldots.app.core.StoredSession
 import cz.alldots.app.domain.Author
 import cz.alldots.app.domain.CollectionPage
@@ -13,13 +14,16 @@ import cz.alldots.app.domain.PropertyKind
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SortSpec
 import cz.alldots.app.domain.ValueKind
+import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.boolean
@@ -113,6 +117,35 @@ class HttpCollectionReadsTest {
         recorder.api.send(HttpMethod.Patch, "/api/app-modules", body = """{"modules":{"books":true}}""")
 
         assertEquals("Knihy", reads.schema().content().database("books")?.name)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun theSchemaIsReadAgainAfterAnotherWindowOfTheProcessSwitchedAnAppModule() = runTest {
+        // Two windows of the process share the offline layer, as the scenes of one device do.
+        val store = OfflineStore(newTestDirectory(), StandardTestDispatcher(testScheduler))
+        val layer = OfflineLayer(store, backgroundScope)
+        var answer = SCHEMA_WITHOUT_BOOKS
+        var schemaReads = 0
+        fun window(): AuthenticatedApi {
+            val engine = MockEngine { request ->
+                val schema = request.url.encodedPath == "/api/schema"
+                if (schema) schemaReads += 1
+                json(if (schema) answer else """{"modules":[]}""")
+            }
+            val storage = InMemorySessionStorage().apply { save(StoredSession("https://s.example", "tok")) }
+            return AuthenticatedApi(ApiClient(engine), storage, offline = layer) {}
+        }
+        val switching = window()
+        val reading = HttpCollectionReads(window())
+        assertNull(reading.schema().content().database("books"))
+        answer = SCHEMA_WITH_BOOKS
+
+        // The socket of the reading window is stopped: only the other window sees the switch.
+        switching.send(HttpMethod.Patch, "/api/app-modules", body = """{"modules":{"books":true}}""")
+
+        assertEquals("Knihy", reading.schema().content().database("books")?.name)
+        assertEquals(2, schemaReads)
     }
 
     @Test
