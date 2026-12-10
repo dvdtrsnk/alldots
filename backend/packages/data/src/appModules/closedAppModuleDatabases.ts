@@ -1,0 +1,56 @@
+import type { PoolClient } from "pg";
+import type { PropertyRow } from "../types.js";
+import { APP_MODULES } from "./appModuleCatalog.js";
+
+/**
+ * `" FOR SHARE"` makes the expression lock the switch row it reads until the transaction ends, so a `PATCH` that
+ * disables the app module waits for the transaction that read it as enabled. `""` reads without a lock.
+ */
+export type AppModuleSwitchLock = "" | " FOR SHARE";
+
+/** Only catalog constants reach this, never a request value, so doubling the quote is all the quoting needed. */
+function sqlLiteral(value: string): string {
+  return `'${value.replaceAll("'", "''")}'`;
+}
+
+/**
+ * A boolean SQL expression: true when the database aliased `databaseAlias` is *closed*, i.e. its `owner_module_id`
+ * belongs to a catalog app module whose `tenant_app_modules` row is absent or off. A database of no app module is
+ * never closed. Both arguments are module constants, never values.
+ */
+export function appModuleClosedSql(databaseAlias: string, lock: AppModuleSwitchLock): string {
+  const branches = APP_MODULES.map(
+    ({ key, databaseModuleIds }) =>
+      `WHEN ${databaseAlias}.owner_module_id IN (${databaseModuleIds.map(sqlLiteral).join(", ")})
+        THEN NOT COALESCE((SELECT m.enabled FROM tenant_app_modules m
+          WHERE m.tenant_id = ${databaseAlias}.tenant_id AND m.module_key = ${sqlLiteral(key)}${lock}), false)`,
+  );
+  return `(CASE ${branches.join("\n        ")} ELSE false END)`;
+}
+
+interface DatabaseIdRow {
+  id: string;
+}
+
+/** The ids of the tenant's closed databases, archived ones included. */
+export async function listClosedAppModuleDatabaseIds(
+  client: PoolClient,
+  { lock }: { lock: AppModuleSwitchLock },
+): Promise<ReadonlySet<string>> {
+  const { rows } = await client.query<DatabaseIdRow>(
+    `SELECT d.id FROM databases d WHERE ${appModuleClosedSql("d", lock)}`,
+  );
+  return new Set(rows.map((row) => row.id));
+}
+
+/**
+ * A relation property of an open database whose target database is closed. Such a property does not exist for a
+ * reader the closed databases are hidden from: it is left out of schemas and item values.
+ */
+export function pointsIntoClosedDatabase(
+  property: Pick<PropertyRow, "type" | "config">,
+  closedDatabaseIds: ReadonlySet<string>,
+): boolean {
+  const target = property.config.targetDatabaseId;
+  return property.type === "relation" && typeof target === "string" && closedDatabaseIds.has(target);
+}

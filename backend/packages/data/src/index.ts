@@ -176,6 +176,11 @@ export {
 export * from "./manifest/fullModuleRegistry.js";
 export * from "./appModules/appModuleCatalog.js";
 export * from "./appModules/appModulesStore.js";
+export {
+  appModuleClosedSql,
+  listClosedAppModuleDatabaseIds,
+  type AppModuleSwitchLock,
+} from "./appModules/closedAppModuleDatabases.js";
 export { createGetAppModulesRouteHandler, createPatchAppModulesRouteHandler } from "./appModules/appModulesRoutes.js";
 export * from "./notifications/findings.js";
 export * from "./notifications/notificationKinds.js";

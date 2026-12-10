@@ -5,7 +5,10 @@ import {
   listUnreadableDatabaseIds,
   type DatabaseReader,
 } from "../agentGrants/agentDatabaseAccess.js";
-import { closedSensitiveDatabasesOf, hideClosedRollupValues } from "../agentGrants/closedSensitiveAggregationAccess.js";
+import {
+  closedAggregationDatabasesOf,
+  hideClosedRollupValues,
+} from "../agentGrants/closedSensitiveAggregationAccess.js";
 import { projectItemsForRead } from "./itemReadProjection.js";
 // The choke point's read-through-a-view operations: querying a stored view, and raw request-shaped
 // queries against a database or a view. Nothing here writes.
@@ -49,7 +52,7 @@ export function createViewQueryOps(deps: Pick<ChokePointDeps, "pool">) {
     ): Promise<viewQuery.QueryViewResult> {
       return withTransaction(pool, async (client) => {
         if (reader !== undefined) await assertReaderDatabaseAccess(client, reader, databaseId, "read");
-        const closed = await closedSensitiveDatabasesOf(client, reader);
+        const closed = await closedAggregationDatabasesOf(client, reader);
         const queried = await stampFromInbox(
           client,
           await viewQuery.queryDatabaseItems(
@@ -94,7 +97,7 @@ export function createViewQueryOps(deps: Pick<ChokePointDeps, "pool">) {
           reader !== undefined && view?.databaseId === null
             ? await listUnreadableDatabaseIds(client, reader)
             : undefined;
-        const closed = await closedSensitiveDatabasesOf(client, reader);
+        const closed = await closedAggregationDatabasesOf(client, reader);
         const queried = await stampFromInbox(
           client,
           await viewQuery.queryViewItems(

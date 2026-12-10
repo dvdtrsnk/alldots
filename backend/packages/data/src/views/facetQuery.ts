@@ -47,7 +47,8 @@ export interface DatabaseFacetsOptions {
   now?: Date;
   /**
    * An agent run's Projects item: a filter or facet that reaches, through a relation or rollup, a sensitive database
-   * this project may not read is refused with `ForbiddenError`. Set from the run credential, never from a request.
+   * this project may not read, or a closed app-module database, is refused with `ForbiddenError`. Set from the run
+   * credential, never from a request.
    */
   agentProjectItemId?: string;
 }
