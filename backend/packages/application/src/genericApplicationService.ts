@@ -478,23 +478,22 @@ export function createGenericApplicationService(
 
     /**
      * The choke point resolves each entry's database in the caller's tenant and applies its collection filter. An
-     * external client is refused the whole call when an entry names a sensitive database; an agent run is refused an
-     * entry whose filter reaches a sensitive database its project may not read (the counted database itself is not
-     * checked for an agent).
+     * external client or an agent run is refused the whole call when an entry names a database it may not read; an
+     * agent run is also refused an entry whose filter reaches a sensitive database its project may not read.
      */
     async countItems(actor, input) {
       const reader = readerOf(actor);
       return chokePoint.countItemsBatch(
         input.items,
         { resolver, ...(typeof reader === "string" ? { agentProjectItemId: reader } : {}) },
-        externalClientReaderOf(actor),
+        reader,
       );
     },
 
     /**
-     * Unstored labels follow the locale of the user the actor is or acts for. An external client is refused a sensitive
-     * database; an agent run is refused a filter or facet reaching a sensitive database its project may not read (the
-     * faceted database itself is not checked for an agent).
+     * Unstored labels follow the locale of the user the actor is or acts for. An external client or an agent run is
+     * refused a database it may not read; an agent run is also refused a filter or facet reaching a sensitive database
+     * its project may not read.
      */
     async getDatabaseFacets(actor, input) {
       const reader = readerOf(actor);
@@ -504,7 +503,7 @@ export function createGenericApplicationService(
           locale: await chokePoint.findUserLocale(actor.userId),
           ...(typeof reader === "string" ? { agentProjectItemId: reader } : {}),
         },
-        externalClientReaderOf(actor),
+        reader,
       );
     },
 
@@ -769,8 +768,8 @@ function readerOf(actor: AuthenticatedActor): DatabaseReader | undefined {
 }
 
 /**
- * The reader for paths only an external client is checked on: counts, facets, property/view/page
- * operations and database schema writes. A run credential's project is deliberately not a reader
+ * The reader for paths only an external client is checked on: property/view/page operations and
+ * database schema writes. A run credential's project is deliberately not a reader
  * there. `undefined` for an agent and for a person.
  */
 function externalClientReaderOf(actor: AuthenticatedActor): DatabaseReader | undefined {

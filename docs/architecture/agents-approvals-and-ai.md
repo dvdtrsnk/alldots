@@ -191,7 +191,8 @@ The project set on a mail thread never takes part in a send decision.
   (data-model-and-writes.md, *Storage*).
 - `assertAgentDatabaseAccess` runs in the transaction of the guarded read or write, locking the decision row
   `FOR SHARE`, so a revoke of an existing row waits for passed checks. Never pre-check in the gateway.
-- Guarded paths: item get/list/query/view query, relation list, item create/patch/delete/restore (cascade databases
+- Guarded paths: item get/list/query/view query, `item.count` and `database.facets` (a call naming a database the
+  project may not read is refused as a whole), relation list, item create/patch/delete/restore (cascade databases
   too), relation writes (both endpoints), link unlink/relink, `database.get` (refused `forbidden`), `database.list` and
   the schema projection (omit), curated views (omit from page, cursor and count), page operations
   (`assertAgentPageAccess`, owner resolved by `resolvePageOwnerDatabase`: an item's own database, or a subpage's root
@@ -214,7 +215,7 @@ The project set on a mail thread never takes part in a send decision.
   refuses such sorts, and `hideClosedRollupValues` returns `{ value: null, hidden: true }` for those rollups
   (`listClosedSensitiveDatabaseIds`).
 - External `/mcp` clients on a human token: every sensitive database is `none`, everything else open, on every path
-  above plus counts, facets, property, view, database and page operations. There is no permission that opens it.
+  above plus property, view, database and page operations. There is no permission that opens it.
   Human REST is unchanged.
 - Per-turn read allowance: items the user attached to a Semp message (`item`, `block`, `transcriptSegment` refs, read
   from the persisted refs) are inserted into `agent_run_read_allowances` at turn start and deleted when the turn

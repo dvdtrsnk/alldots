@@ -96,7 +96,7 @@ export interface CountItemsBatchOptions {
   /**
    * An agent run's Projects item, from the run credential: a filter reaching a sensitive database the
    * project may not read (via relation or rollup), or a `groupBy` relation into one, is a
-   * `ForbiddenError`. Does not decide access to the counted database itself.
+   * `ForbiddenError`. Access to the counted database itself is decided by the `reader` argument.
    */
   agentProjectItemId?: string;
 }
