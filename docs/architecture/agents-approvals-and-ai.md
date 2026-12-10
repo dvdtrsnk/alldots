@@ -191,8 +191,16 @@ The project set on a mail thread never takes part in a send decision.
   ignored); a sensitive database without a row is `none`; a user-created database without a row is `write`. Only
   `agentDatabaseGrantsAdminStore.ts` writes rows (user routes); a purged project's rows go through their foreign key
   (data-model-and-writes.md, *Storage*).
+- A closed database, one owned by a disabled app module (data-model-and-writes.md, *App modules*), is `none` for an
+  agent project and for an external `/mcp` client, ahead of grants, defaults and the per-turn allowance:
+  `appModuleClosedSql` is the first branch of the access expression of both readers. For these readers it is omitted
+  rather than hidden: no `{ id, hidden: true }` stands in for it, and nothing says it exists. The refusal of a point
+  check is the one an ungranted sensitive database gets, so it does not tell the two apart.
 - `assertAgentDatabaseAccess` runs in the transaction of the guarded read or write, locking the decision row
-  `FOR SHARE`, so a revoke of an existing row waits for passed checks. Never pre-check in the gateway.
+  `FOR SHARE`, so a revoke of an existing row waits for passed checks. Never pre-check in the gateway. The same point
+  check reads the app-module switch row `FOR SHARE`, so a `PATCH /api/app-modules` that disables the module waits for
+  the transactions that passed it. Listings and aggregation lists (`listUnreadableDatabaseIds`,
+  `listClosedAppModuleDatabaseIds`) read without a lock.
 - Guarded paths: item get/list/query/view query, `item.count` and `database.facets` (a call naming a database the
   project may not read is refused as a whole), relation list, item create/patch/delete/restore (cascade databases
   too), relation writes (both endpoint databases and, for an item of a sensitivity-inheriting database, the item
@@ -200,7 +208,10 @@ The project set on a mail thread never takes part in a send decision.
   curated views and global search (omit from page, cursor and count), page operations
   (`assertAgentPageAccess`, owner resolved by `resolvePageOwnerDatabase`: an item's own database, or a subpage's root
   host), transcript module tools. Relation targets and breadcrumb ancestors in unreadable databases come back as
-  `{ id, hidden: true }`.
+  `{ id, hidden: true }`, except those in a closed database, which are left out. The schema projection (the Semp
+  prompt's data schema) omits a closed database and every relation property of an open database that points into
+  one; so does relation expansion, where such a property has no key in `relations` and naming it is
+  `validation_failed` like an unknown key.
 - A new path that exposes database content to an agent must call the check or the list of unreadable databases, or it
   is a leak.
 
@@ -215,15 +226,17 @@ The project set on a mail thread never takes part in a send decision.
   items in SQL (`inheritedSensitivityDeniedSql`); refusals do not name the linked record.
 - An agent without read access to a sensitive database may not filter, sort, group, facet or aggregate over it:
   `compileFilterNode` refuses relation/path/rollup conditions reaching a closed database, `assertNoSortOverClosedRollup`
-  refuses such sorts, and `hideClosedRollupValues` returns `{ value: null, hidden: true }` for those rollups
-  (`listClosedSensitiveDatabaseIds`).
-- External `/mcp` clients on a human token: every sensitive database is `none`, everything else open, on every path
-  above plus property, view, database and page operations. There is no permission that opens it.
-  Human REST is unchanged.
+  refuses such sorts, and `hideClosedRollupValues` returns `{ value: null, hidden: true }` for those rollups. The
+  closed list (`closedAggregationDatabasesOf`) holds the sensitive databases the project has no read access to and the
+  databases of disabled app modules; an external client's list holds the latter.
+- External `/mcp` clients on a human token: every sensitive database and every database of a disabled app module is
+  `none`, everything else open, on every path above plus property, view, database and page operations. There is no
+  permission that opens it. Human REST is unchanged.
 - Per-turn read allowance: items the user attached to a Semp message (`item`, `block`, `transcriptSegment` refs, read
   from the persisted refs) are inserted into `agent_run_read_allowances` at turn start and deleted when the turn
   settles (`backend/services/alldots-agents/src/sempTurnReadAllowances.ts`). The check honours it for a `read` of that
-  item only, after the project's access refused; never for writes, lists or related items.
+  item only, after the project's access refused; never for writes, lists or related items, and never for an item of a
+  closed database.
 - Heartbeat read scope (`resolveHeartbeatReadScope`): a run on a Semp `chat` thread reads every project's heartbeats,
   minus those of a project holding a sensitive grant the caller lacks (`SENSITIVE_PROJECT_HEARTBEAT_EXCLUSION`); other
   runs see their own project. The approval-gated `heartbeat.create/update/setEnabled` use the same scope, checked at
