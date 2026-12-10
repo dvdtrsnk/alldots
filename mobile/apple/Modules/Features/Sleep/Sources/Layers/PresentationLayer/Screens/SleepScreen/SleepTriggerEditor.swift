@@ -12,7 +12,7 @@ struct SleepTriggerEditor: View {
 
     // MARK: - Dependencies
     let isNew: Bool
-    let store: SleepTriggerStore
+    let draft: SleepTriggerDraft
     private let id: String
     private let code: String
     private let kind: SleepTriggerKind
@@ -26,12 +26,12 @@ struct SleepTriggerEditor: View {
     @State private var showsGuide = false
 
     // MARK: - Init
-    init(trigger: SleepShortcutTrigger, isNew: Bool, store: SleepTriggerStore) {
+    init(trigger: SleepShortcutTrigger, isNew: Bool, draft: SleepTriggerDraft) {
         self.isNew = isNew
-        self.store = store
+        self.draft = draft
         id = trigger.id
         kind = trigger.kind
-        let others = Set(store.load().filter { $0.id != trigger.id }.map(\.code))
+        let others = Set(draft.triggers.filter { $0.id != trigger.id }.map(\.code))
         code = SleepShortcutFile.bundledCode(for: trigger, others: others) ?? trigger.code
         _anchor = State(initialValue: trigger.anchor)
         let offset = trigger.offsetMinutes
@@ -100,7 +100,7 @@ struct SleepTriggerEditor: View {
                 if !isNew {
                     Section {
                         Button(role: .destructive) {
-                            store.remove(id: id)
+                            draft.remove(id: id)
                             dismiss()
                         } label: {
                             Text("sleep.trigger.delete", bundle: .module)
@@ -123,7 +123,7 @@ struct SleepTriggerEditor: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button {
-                        store.save(trigger)
+                        draft.save(trigger)
                         dismiss()
                     } label: {
                         Text("sleep.trigger.save", bundle: .module)
@@ -147,7 +147,7 @@ struct SleepTriggerEditor: View {
     /// Saves the trigger so the app posts its notifications, puts its code on the pasteboard and shows the guide whose
     /// button opens the bundled shortcut for that code in Shortcuts.
     private func addShortcut() {
-        store.save(trigger)
+        draft.save(trigger)
         #if os(iOS)
         UIPasteboard.general.string = code
         #else

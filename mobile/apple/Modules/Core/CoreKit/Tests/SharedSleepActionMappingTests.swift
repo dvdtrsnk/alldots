@@ -53,6 +53,15 @@ final class SharedSleepActionMappingTests: XCTestCase {
             SharedSleepScreenModel.action(.pickSound(.birds)) as? SharedSDK.SleepActionPickSound
         )
         XCTAssertEqual(sound.sound, .birds)
+
+        XCTAssertEqual(
+            SharedSleepScreenModel.action(.commitSettings) as? NSObject,
+            SharedSDK.SleepActionCommitSettings.shared
+        )
+        XCTAssertEqual(
+            SharedSleepScreenModel.action(.discardSettings) as? NSObject,
+            SharedSDK.SleepActionDiscardSettings.shared
+        )
     }
 
     // MARK: - Draft

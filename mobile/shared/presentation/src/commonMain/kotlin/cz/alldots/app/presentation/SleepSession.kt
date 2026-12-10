@@ -10,6 +10,9 @@ import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SleepDrafts
 import cz.alldots.app.domain.SleepOverview
 import cz.alldots.app.domain.SleepRules
+import cz.alldots.app.domain.SleepSettings
+import cz.alldots.app.domain.applyTo
+import cz.alldots.app.domain.differencesFrom
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -45,6 +48,9 @@ internal class SleepSession(
     val rootScreen = if (startOnNight && nightDay != null) SleepScreen.NIGHT else SleepScreen.MAIN
     var screen = rootScreen
     var saving = false
+
+    /** The settings as the server has them; [overview] shows them with the person's unwritten changes on top. */
+    var savedSettings: SleepSettings? = null
 
     /** The plan being edited or added, until it is confirmed or discarded; a refresh never replaces it. */
     var editor: SleepDraftEdit? = null
@@ -170,8 +176,13 @@ internal class SleepSession(
         publish()
     }
 
+    /** Shows [loaded], with the settings the person changed and has not written still on top of the server's. */
     private fun show(loaded: SleepOverview) {
-        overview = loaded
+        val shown = overview?.settings
+        val saved = savedSettings
+        val unwritten = if (shown != null && saved != null) shown.differencesFrom(saved) else null
+        savedSettings = loaded.settings
+        overview = if (unwritten == null) loaded else loaded.copy(settings = unwritten.applyTo(loaded.settings))
         phase = SleepPhase.READY
         loadFailure = null
         ensureNightDraft()

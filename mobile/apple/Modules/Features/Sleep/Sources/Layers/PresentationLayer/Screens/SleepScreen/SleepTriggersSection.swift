@@ -4,23 +4,20 @@ import SwiftUI
 
 /// The Apple Shortcuts section of the overview: the saved triggers and the plus that adds one, then the Sleep Focus,
 /// turned on at bedtime by a trigger whose shortcut is bundled and off when the alarm stops by a bundled shortcut the
-/// app opens by name. Each trigger opens the editor sheet; saving or deleting there brings the list up to date.
+/// app opens by name. Each trigger opens the editor sheet. What changes stays in the sheet's draft until the sheet's
+/// Done writes it.
 struct SleepTriggersSection: View {
 
     // MARK: - State
-    @State private var triggers: [SleepShortcutTrigger] = []
-    @State private var onTrigger: SleepShortcutTrigger?
-    @State private var turnsOffOnStop = SleepModeOff.standard.isEnabled
+    @ObservedObject var draft: SleepTriggerDraft
     /// The trigger the editor sheet shows; the sheet itself belongs to the sleep sheet, which a sheet opened from a
     /// row of this form would close.
     @Binding var editing: SleepTriggerEditing?
 
-    private let store = SleepTriggerStore.standard
-
     // MARK: - Body
     var body: some View {
         Section {
-            ForEach(triggers) { trigger in
+            ForEach(draft.custom) { trigger in
                 Button { editing = SleepTriggerEditing(trigger: trigger, isNew: false) } label: {
                     SleepNavigationRow(row: SleepRow(
                         symbol: "bolt.fill",
@@ -33,8 +30,7 @@ struct SleepTriggersSection: View {
                 .accessibilityIdentifier(SleepIdentifiers.triggerPrefix + trigger.code)
                 .swipeActions(edge: .trailing) {
                     Button(role: .destructive) {
-                        store.remove(id: trigger.id)
-                        reload()
+                        draft.remove(id: trigger.id)
                     } label: {
                         Label { Text("sleep.trigger.delete", bundle: .module) } icon: { Image(systemName: "trash") }
                     }
@@ -58,15 +54,6 @@ struct SleepTriggersSection: View {
                 Text("sleep.mode.footer", bundle: .module)
             }
         }
-        .onAppear(perform: reload)
-        .onChange(of: editing == nil) { reload() }
-        .onChange(of: turnsOffOnStop) { SleepModeOff.standard.isEnabled = turnsOffOnStop }
-    }
-
-    private func reload() {
-        let saved = store.load()
-        triggers = saved.filter { $0.kind == .custom }
-        onTrigger = saved.first { $0.kind == .sleepModeOn }
     }
 
     private func addOffShortcut() {
@@ -75,7 +62,7 @@ struct SleepTriggersSection: View {
 
     private func newTrigger() -> SleepShortcutTrigger? {
         guard let code = SleepTriggerPlan.newCode(
-            avoiding: Set(triggers.map(\.code)),
+            avoiding: Set(draft.custom.map(\.code)),
             among: SleepShortcutFile.availableCodes
         ) else { return nil }
         return SleepShortcutTrigger(anchor: .alarm, offsetMinutes: -15, code: code)
@@ -87,7 +74,7 @@ private extension SleepTriggersSection {
 
     @ViewBuilder var modeRows: some View {
         onRow
-        Toggle(isOn: $turnsOffOnStop) {
+        Toggle(isOn: $draft.turnsOffOnStop) {
             SleepRow(
                 symbol: "moon.zzz.fill",
                 tint: .indigo,
@@ -96,7 +83,7 @@ private extension SleepTriggersSection {
             )
         }
         .accessibilityIdentifier(SleepIdentifiers.modeOff)
-        if turnsOffOnStop {
+        if draft.turnsOffOnStop {
             Button(action: addOffShortcut) {
                 Label { Text("sleep.mode.off.add", bundle: .module) } icon: {
                     Image(systemName: "square.2.layers.3d")
@@ -108,7 +95,7 @@ private extension SleepTriggersSection {
     }
 
     @ViewBuilder var onRow: some View {
-        if let trigger = onTrigger {
+        if let trigger = draft.sleepModeOn {
             Button { editing = SleepTriggerEditing(trigger: trigger, isNew: false) } label: {
                 SleepNavigationRow(row: SleepRow(
                     symbol: "moon.fill",
@@ -121,8 +108,7 @@ private extension SleepTriggersSection {
             .accessibilityIdentifier(SleepIdentifiers.modeOn)
             .swipeActions(edge: .trailing) {
                 Button(role: .destructive) {
-                    store.remove(id: trigger.id)
-                    reload()
+                    draft.remove(id: trigger.id)
                 } label: {
                     Label { Text("sleep.trigger.delete", bundle: .module) } icon: { Image(systemName: "trash") }
                 }

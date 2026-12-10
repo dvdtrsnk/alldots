@@ -143,6 +143,7 @@ class SleepNightDraftTest : MainDispatcherTest() {
         vm.onAction(SleepAction.Draft.MoveDial(SleepDialHandle.WAKE, 8 * 60))
         val draft = vm.draft()
         vm.onAction(SleepAction.SetSwitch(SleepSwitch.MUTE_SEMP, on = false))
+        vm.onAction(SleepAction.CommitSettings)
         runCurrent()
         assertEquals(2, repository.overviewCalls)
         assertEquals(draft, vm.draft())
@@ -157,6 +158,7 @@ class SleepNightDraftTest : MainDispatcherTest() {
         runCurrent()
         repository.gate = gate
         vm.onAction(SleepAction.SetSwitch(SleepSwitch.ALARM_SNOOZE, on = false))
+        vm.onAction(SleepAction.CommitSettings)
         runCurrent()
         vm.onAction(SleepAction.Draft.SetDraftAlarm(on = false))
         vm.onAction(SleepAction.Draft.CommitNight)
@@ -176,6 +178,7 @@ class SleepNightDraftTest : MainDispatcherTest() {
         runCurrent()
         repository.gate = gate
         vm.onAction(SleepAction.SetSwitch(SleepSwitch.ALARM_SNOOZE, on = false))
+        vm.onAction(SleepAction.CommitSettings)
         runCurrent()
         vm.onAction(SleepAction.Draft.SetDraftAlarm(on = false))
         vm.onAction(SleepAction.Draft.CommitNight)
@@ -185,6 +188,7 @@ class SleepNightDraftTest : MainDispatcherTest() {
         runCurrent()
         assertEquals(SleepPhase.READY, vm.state.value.phase)
         vm.onAction(SleepAction.SetSwitch(SleepSwitch.MUTE_SEMP, on = false))
+        vm.onAction(SleepAction.CommitSettings)
         runCurrent()
         assertEquals(2, repository.writes.size)
         assertTrue(repository.writes.none { it.startsWith("night:") })

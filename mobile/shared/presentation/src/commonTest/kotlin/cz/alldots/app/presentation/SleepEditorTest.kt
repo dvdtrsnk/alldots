@@ -314,6 +314,7 @@ class SleepEditorTest : MainDispatcherTest() {
         runCurrent()
         repository.gate = gate
         vm.onAction(SleepAction.SetSwitch(SleepSwitch.ALARM_SNOOZE, on = false))
+        vm.onAction(SleepAction.CommitSettings)
         runCurrent()
         vm.onAction(SleepAction.Draft.EditPlan("p1"))
         vm.onAction(SleepAction.Draft.SetDraftAlarm(on = false))
@@ -337,6 +338,7 @@ class SleepEditorTest : MainDispatcherTest() {
         runCurrent()
         repository.gate = gate
         vm.onAction(SleepAction.SetSwitch(SleepSwitch.ALARM_SNOOZE, on = false))
+        vm.onAction(SleepAction.CommitSettings)
         runCurrent()
         vm.onAction(SleepAction.Draft.EditPlan("p1"))
         vm.onAction(SleepAction.Draft.SetDraftAlarm(on = false))
@@ -347,6 +349,7 @@ class SleepEditorTest : MainDispatcherTest() {
         runCurrent()
         assertEquals(SleepPhase.READY, vm.state.value.phase)
         vm.onAction(SleepAction.SetSwitch(SleepSwitch.MUTE_SEMP, on = false))
+        vm.onAction(SleepAction.CommitSettings)
         runCurrent()
         assertEquals(2, repository.writes.size)
         assertTrue(repository.writes.none { it.startsWith("plan:") })
@@ -360,6 +363,7 @@ class SleepEditorTest : MainDispatcherTest() {
         runCurrent()
         repository.gate = gate
         vm.onAction(SleepAction.SetSwitch(SleepSwitch.ALARM_SNOOZE, on = false))
+        vm.onAction(SleepAction.CommitSettings)
         runCurrent()
         vm.onAction(SleepAction.Draft.EditPlan("p1"))
         for (day in 1..5) vm.onAction(SleepAction.Draft.ToggleDraftDay(day))
@@ -379,6 +383,7 @@ class SleepEditorTest : MainDispatcherTest() {
         runCurrent()
         repository.gate = gate
         vm.onAction(SleepAction.SetSwitch(SleepSwitch.ENABLED, on = false))
+        vm.onAction(SleepAction.CommitSettings)
         runCurrent()
         assertTrue(vm.state.value.saving)
         vm.onAction(SleepAction.Draft.EditPlan("p2"))
@@ -396,6 +401,7 @@ class SleepEditorTest : MainDispatcherTest() {
         runCurrent()
         vm.onAction(SleepAction.Draft.EditPlan("p2"))
         vm.onAction(SleepAction.SetSwitch(SleepSwitch.ENABLED, on = false))
+        vm.onAction(SleepAction.CommitSettings)
         runCurrent()
         assertEquals(1, vm.state.value.plans.size)
         vm.onAction(SleepAction.Draft.SetDraftAlarm(on = true))
@@ -494,6 +500,7 @@ class SleepEditorTest : MainDispatcherTest() {
             vm.onAction(SleepAction.Draft.MoveDial(SleepDialHandle.BED, 22 * 60))
             val draft = vm.editor()
             vm.onAction(SleepAction.SetSwitch(SleepSwitch.MUTE_SEMP, on = false))
+            vm.onAction(SleepAction.CommitSettings)
             runCurrent()
             assertEquals(2, repository.overviewCalls)
             assertEquals(draft.copy(takenDays = listOf(6)), vm.editor())

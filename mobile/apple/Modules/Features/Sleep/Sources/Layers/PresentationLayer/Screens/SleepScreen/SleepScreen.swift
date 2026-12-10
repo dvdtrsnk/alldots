@@ -19,6 +19,11 @@ struct SleepScreen: View {
     @State private var wakeSettingsShown = false
     /// The shortcut trigger whose editor sheet shows.
     @State private var triggerEditing: SleepTriggerEditing?
+    /// The shortcut triggers and the Sleep Focus switch the person changed, written by the done button, by pulling the
+    /// sheet down, and dropped by the close button.
+    @StateObject private var triggerDraft = SleepTriggerDraft()
+    /// Whether the sheet already wrote or dropped what the person changed, so that its disappearing does not write it.
+    @State private var settled = false
     /// The editor the sheet showed last, so that the sheet keeps its content while it slides away after the shared
     /// state closed the editor.
     @State private var shownEditor: SleepDraft?
@@ -44,7 +49,7 @@ struct SleepScreen: View {
         .accessibilityIdentifier(SleepIdentifiers.screen)
         .sheet(isPresented: presentation.editor) { editorSheet }
         .sheet(item: $triggerEditing) { editing in
-            SleepTriggerEditor(trigger: editing.trigger, isNew: editing.isNew, store: .standard)
+            SleepTriggerEditor(trigger: editing.trigger, isNew: editing.isNew, draft: triggerDraft)
         }
         .alert(
             Text("sleep.save.failed", bundle: .module),
@@ -61,6 +66,7 @@ struct SleepScreen: View {
             if isRoot { rootPage = state.page }
         }
         .task { await viewModel.observe() }
+        .onDisappear(perform: commitChanges)
     }
 }
 
@@ -113,7 +119,7 @@ private extension SleepScreen {
     func page(_ page: SleepPage) -> some View {
         switch page {
         case .main: SleepMainPage(state: state, send: send, openWakeSettings: { wakeSettingsShown = true },
-            triggerEditing: $triggerEditing
+            triggerEditing: $triggerEditing, triggerDraft: triggerDraft
         )
         case .night: SleepNightPage(state: state, send: send)
         case .remind, .sound, .goal: SleepPickerPage(state: state, send: send)
@@ -137,6 +143,22 @@ private extension SleepScreen {
                 for _ in 0..<SleepStep.backs(pushed: pushed, remaining: remaining) { viewModel.send(.back) }
             }
         )
+    }
+
+    /// Writes the changed settings and triggers once. The task keeps the view model alive until the write is over,
+    /// because the sheet is gone by then and releasing the view model would close the write.
+    func commitChanges() {
+        guard !settled else { return }
+        settled = true
+        triggerDraft.commit()
+        let viewModel = viewModel
+        Task { await viewModel.commitSettings() }
+    }
+
+    func discardChanges() {
+        settled = true
+        viewModel.discardSettings()
+        dismiss()
     }
 
     var presentation: SleepPresentation {
@@ -184,13 +206,13 @@ private extension SleepScreen {
 
     @ToolbarContentBuilder var toolbar: some ToolbarContent {
         PlainToolbarItem(placement: .cancellationAction) {
-            Button { dismiss() } label: {
+            Button(action: discardChanges) {
                 Label { Text("sleep.close", bundle: .module) } icon: { Image(systemName: "xmark") }
             }
             .accessibilityIdentifier(SleepIdentifiers.close)
         }
         ToolbarItem(placement: .confirmationAction) {
-            Button { dismiss() } label: { Text("sleep.done", bundle: .module) }
+            Button { commitChanges(); dismiss() } label: { Text("sleep.done", bundle: .module) }
                 .accessibilityIdentifier(SleepIdentifiers.done)
         }
     }
