@@ -21,6 +21,9 @@ class OfflineStoreTest {
     private fun answerFile(account: String, key: String) =
         "$directory/offline/$account/answers/${keptAnswerFileName(key)}"
 
+    private fun pageFile(account: String, itemId: String) =
+        "$directory/offline/$account/pages/${keptAnswerFileName(itemId)}"
+
     @Test fun `a kept answer is found again by a store created anew over the same directory`() = runTest {
         store().answers.keep("a1", "k1", answer)
         assertEquals(answer, store().answers.answer("a1", "k1"))
@@ -159,6 +162,37 @@ class OfflineStoreTest {
         assertEquals(person, store().people.person("a1"))
         assertEquals(listOf("waiting"), store().pages.waiting("a1").map { it.second })
         assertEquals(listOf(write), store().queue.state("a1")?.writes)
+    }
+
+    @Test fun `clearing the answers removes the pages without a local text of every account and keeps the others`() =
+        runTest {
+            val store = store()
+            val waiting = KeptPage("p1", base = "base", etag = "\"v1\"", local = "waiting")
+            store.pages.keep("a1", waiting)
+            store.pages.keep("a1", KeptPage("p2", base = "served", etag = "\"v2\"", local = null))
+            // A page of another account is removed too; one the store has not touched in this run is only on disk.
+            val served = checkNotNull(readCacheFile(pageFile("a1", "p2")))
+            writeCacheFile(pageFile("a2", "p2"), served.replace("\"account\":\"a1\"", "\"account\":\"a2\""))
+
+            store.clearAnswers()
+
+            assertNull(readCacheFile(pageFile("a1", "p2")))
+            assertNull(readCacheFile(pageFile("a2", "p2")))
+            assertNull(store().pages.page("a1", "p2"))
+            assertEquals(waiting, store().pages.page("a1", "p1"))
+        }
+
+    @Test fun `a page read from the server that went out before the answers were cleared is not kept`() = runTest {
+        val store = store()
+        val before = store.answersClearedNow()
+        store.clearAnswers()
+
+        store.pages.keep("a1", KeptPage("p1", base = "served", etag = "\"v1\"", local = null), before)
+        assertNull(store().pages.page("a1", "p1"))
+
+        val page = KeptPage("p1", base = "served", etag = "\"v1\"", local = null)
+        store.pages.keep("a1", page, store.answersClearedNow())
+        assertEquals(page, store().pages.page("a1", "p1"))
     }
 
     @Test fun `after the answers were cleared the account keeps answers again`() = runTest {

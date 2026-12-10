@@ -20,24 +20,27 @@ import kotlinx.serialization.json.JsonObject
 
 /**
  * The reads of the generic item API over the signed-in person's [api]. The schema is kept after the first read, for
- * that session only: another person, or another server, reads it again.
+ * that session only and until an app module is switched, which closes or reopens databases of it: another person,
+ * another server, or a switch ([AuthenticatedApi.appModuleSwitches]) reads it again.
  */
 class HttpCollectionReads(private val api: AuthenticatedApi) : CollectionReads {
-    private var cached: Pair<StoredSession, CollectionSchema>? = null
+    private var cached: KeptSchema? = null
 
     override suspend fun schema(): RepositoryResult<CollectionSchema> {
         val kept = cached
-        val fresh = kept != null && kept.first == api.session()
-        return if (fresh) RepositoryResult.Content(kept.second) else refreshSchema()
+        val fresh = kept != null && kept.session == api.session() && kept.switches == api.appModuleSwitches
+        return if (fresh) RepositoryResult.Content(kept.schema) else refreshSchema()
     }
 
     override suspend fun refreshSchema(): RepositoryResult<CollectionSchema> {
         val session = api.session()
+        // Taken before the request goes out: a switch while it is under way leaves the copy older than the number.
+        val switches = api.appModuleSwitches
         return when (val result = api.send(HttpMethod.Get, "/api/schema").decode<SchemaDto>()) {
             is RepositoryResult.Failure -> result
             is RepositoryResult.Content -> {
                 val schema = result.value.toDomain()
-                if (session != null) cached = session to schema
+                if (session != null) cached = KeptSchema(session, switches, schema)
                 RepositoryResult.Content(schema)
             }
         }
@@ -117,6 +120,9 @@ class HttpCollectionReads(private val api: AuthenticatedApi) : CollectionReads {
             is ApiBytesResponse.Success -> RepositoryResult.Content(BlobContent(response.mimeType, response.bytes))
         }
 }
+
+/** The schema read for [session] when [switches] app modules had been switched. */
+private class KeptSchema(val session: StoredSession, val switches: Long, val schema: CollectionSchema)
 
 /** Decodes an item by the database it belongs to; an item of a database the schema lacks is unreadable. */
 internal fun CollectionItemDto.decodeIn(schema: CollectionSchema): RepositoryResult<CollectionItem> =

@@ -18,6 +18,8 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.boolean
@@ -83,6 +85,60 @@ class HttpCollectionReadsTest {
         assertEquals(2, recorder.requests.size)
         reads.refreshSchema()
         assertEquals(3, recorder.requests.size)
+    }
+
+    @Test
+    fun theSchemaIsReadAgainAfterAnAppModuleWasSwitched() = runTest {
+        var answer = SCHEMA_WITHOUT_BOOKS
+        val (reads, recorder) = reads { json(answer) }
+        assertNull(reads.schema().content().database("books"))
+        answer = SCHEMA_WITH_BOOKS
+        assertNull(reads.schema().content().database("books"))
+        assertEquals(1, recorder.requests.size)
+
+        recorder.api.appModulesSwitched()
+
+        assertEquals("Knihy", reads.schema().content().database("books")?.name)
+        reads.schema()
+        assertEquals(2, recorder.requests.size)
+    }
+
+    @Test
+    fun theSchemaIsReadAgainAfterThisWindowSwitchedAnAppModule() = runTest {
+        var answer = SCHEMA_WITHOUT_BOOKS
+        val (reads, recorder) = reads { json(answer) }
+        assertNull(reads.schema().content().database("books"))
+        answer = SCHEMA_WITH_BOOKS
+
+        recorder.api.send(HttpMethod.Patch, "/api/app-modules", body = """{"modules":{"books":true}}""")
+
+        assertEquals("Knihy", reads.schema().content().database("books")?.name)
+    }
+
+    @Test
+    fun aSchemaThatWentOutBeforeAnAppModuleWasSwitchedIsAnsweredButNotKept() = runTest {
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        var schemaReads = 0
+        val (reads, recorder) = reads {
+            schemaReads += 1
+            if (schemaReads == 1) {
+                started.complete(Unit)
+                release.await()
+                json(SCHEMA_WITHOUT_BOOKS)
+            } else {
+                json(SCHEMA_WITH_BOOKS)
+            }
+        }
+        val first = async { reads.schema() }
+        started.await()
+
+        recorder.api.appModulesSwitched()
+        release.complete(Unit)
+
+        assertNull(first.await().content().database("books"))
+        assertEquals("Knihy", reads.schema().content().database("books")?.name)
+        assertEquals(2, recorder.requests.size)
     }
 
     @Test

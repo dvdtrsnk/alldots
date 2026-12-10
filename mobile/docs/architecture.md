@@ -403,12 +403,17 @@ flow: every screen that reloads after a write of its window reloads after such a
 page again in place, and an open note reads its page again in place, keeping the ids of the blocks the new version
 leaves unchanged or changes in place (`docs/adr/2026-12-05-mobile-screens-that-follow-their-window-follow-item-changes-elsewhere.md`). `notification` frames raise by kind: `calendar_invitation`
 raises `INVITATIONS`, `mail_sync_error` and `mail_sync_stalled` raise `MAIL_ACCOUNTS`.
-An `appModules` frame (an app module was switched on or off) removes the answers the offline layer kept
-(`OfflineStore.clearAnswers`; the queue, the pages and the person stay) before it tells the offline layer that a frame
-arrived and before it raises every topic, so each screen that reads again asks the server instead of a kept answer that
-may hold what is now closed; a read that went out before the clear is not kept. The server does not replay frames, so a
-switch made while the socket was away clears nothing: the kept answers of what it closed stay until they are read again,
-which a connect makes stale. The app modules settings follow the window's change events like every other screen, so they
+A switch of an app module, which is an `appModules` frame (any device switched one on or off) or the window's own
+successful `PATCH /api/app-modules`, drops what the window kept of the databases it closed or reopened
+(`AuthenticatedApi.appModulesSwitched`, `docs/adr/2026-12-10-mobile-a-switch-of-an-app-module-empties-what-the-device-kept.md`).
+The offline layer removes every answer it kept and the pages that hold no local text (`OfflineStore.clearAnswers`; the
+queue, the pages with a local text and the person stay), and only then the switch is counted on the api, which makes
+`HttpCollectionReads` read the schema again. For a frame this happens before the offline layer is told that a frame
+arrived and before every topic is raised, and for the `PATCH` before the open screens are told of the write, so each
+screen that reads again asks the server instead of a kept answer or a schema that may hold what is now closed; a read
+that went out before the clear is not kept. The server does not replay frames, so a switch made on another device
+while the socket was away drops nothing: the kept answers of what it closed stay until they are read again, which a
+connect makes stale. The app modules settings follow the window's change events like every other screen, so they
 read again, quietly, on that frame, after a connect and when the offline layer tells the windows that an answer read
 again behind a kept one differs; they keep the value of a switch whose own write is under way.
 Frames within 300 ms of each other raise once. The topics are revisions of

@@ -106,14 +106,17 @@ internal class OfflineStore(
     suspend fun answersClearedNow(): Long = lock.withLock { answersCleared }
 
     /**
-     * Removes the answers kept for every account. The queue, the pages and the person stay, and the account in use goes
-     * on keeping answers, except for those whose request went out before the clear ([KeptAnswers.keep]).
+     * Removes what the server answered and the device kept for every account: the answers, and the pages that hold no
+     * local text. The queue, the pages with a local text the server does not have yet, and the person stay. The
+     * account in use goes on keeping answers and pages, except for those whose request went out before the clear
+     * ([KeptAnswers.keep], [KeptPages.keep]).
      */
     suspend fun clearAnswers() = withContext(dispatcher) {
         lock.withLock {
             answersCleared += 1
             answers.reset()
             listCacheDirectory(root).forEach { deleteCachePath("$root/$it/$ANSWERS") }
+            pages.removeServerCopies()
         }
     }
 

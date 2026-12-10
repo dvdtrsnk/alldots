@@ -1,11 +1,15 @@
 package cz.alldots.app.sdk
 
 import cz.alldots.app.core.AppModuleKey
+import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.InMemorySessionStorage
 import cz.alldots.app.core.StoredSession
 import cz.alldots.app.presentation.AppModuleSwitch
 import cz.alldots.app.presentation.AppModulesSettingsPhase
 import cz.alldots.app.presentation.AppModulesSettingsViewModel
+import cz.alldots.app.presentation.CollectionPhase
+import cz.alldots.app.presentation.CollectionTarget
+import cz.alldots.app.presentation.CollectionViewModel
 import io.ktor.http.ContentType
 import io.ktor.server.application.install
 import io.ktor.server.cio.CIO
@@ -13,6 +17,7 @@ import io.ktor.server.engine.EmbeddedServer
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
+import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
 import io.ktor.server.websocket.DefaultWebSocketServerSession
 import io.ktor.server.websocket.WebSockets
@@ -34,6 +39,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
+import kotlin.test.assertEquals
 
 private const val LIVE_WAIT_MILLIS = 10_000L
 private const val BOOKS_OFF = """{"modules":[{"key":"books","enabled":false},{"key":"movies","enabled":true},
@@ -41,13 +47,19 @@ private const val BOOKS_OFF = """{"modules":[{"key":"books","enabled":false},{"k
 private const val BOOKS_ON = """{"modules":[{"key":"books","enabled":true},{"key":"movies","enabled":true},
     {"key":"recipes","enabled":false}]}"""
 private const val APP_MODULES_INVALIDATION = """{"type":"invalidate","scope":"appModules"}"""
+private const val WITHOUT_DATABASES = """{"tenant":{"timezone":"Europe/Prague","today":"2026-12-10"},"databases":[]}"""
+private const val WITH_BOOKS_DATABASE = """{"tenant":{"timezone":"Europe/Prague","today":"2026-12-10"},
+    "databases":[{"databaseId":"books-db","key":"books","name":"Books"}]}"""
+private const val NO_ITEMS = """{"items":[],"nextCursor":null}"""
 
 /**
- * `GET /api/app-modules`, `GET /api/schema` and `WS /api/sync` on the loopback interface. [modules] is what the next
- * read answers; [reads] counts the reads of `/api/app-modules`.
+ * `GET /api/app-modules`, `GET /api/schema`, the query of a database and `WS /api/sync` on the loopback interface.
+ * [modules] is what the next read answers and [schema] what the next read of the schema does; [reads] counts the
+ * reads of `/api/app-modules`.
  */
 private class LiveModulesServer {
     @Volatile var modules = BOOKS_OFF
+    @Volatile var schema = WITHOUT_DATABASES
     val reads = AtomicInteger()
     val sockets = Channel<DefaultWebSocketServerSession>(Channel.UNLIMITED)
     private val port = ServerSocket(0).use { it.localPort }
@@ -61,7 +73,8 @@ private class LiveModulesServer {
                 reads.incrementAndGet()
                 call.respondText(answer, ContentType.Application.Json)
             }
-            get("/api/schema") { call.respondText("""{"databases":[]}""", ContentType.Application.Json) }
+            get("/api/schema") { call.respondText(schema, ContentType.Application.Json) }
+            post("/api/databases/{id}/query") { call.respondText(NO_ITEMS, ContentType.Application.Json) }
             webSocket("/api/sync") {
                 sockets.send(this)
                 for (ignored in incoming) Unit
@@ -109,6 +122,15 @@ class AppModulesLiveSDKTest {
         }
     }
 
+    private fun open(sdk: HomeSDK, target: CollectionTarget): CollectionViewModel {
+        val viewModel = sdk.collections.collectionViewModel(target)
+        closers += viewModel::close
+        return viewModel
+    }
+
+    private suspend fun CollectionViewModel.settled() =
+        withTimeout(LIVE_WAIT_MILLIS) { state.first { it.phase != CollectionPhase.LOADING } }
+
     private suspend fun readsReach(count: Int) {
         withTimeout(LIVE_WAIT_MILLIS) { while (server.reads.get() < count) delay(10) }
     }
@@ -142,5 +164,29 @@ class AppModulesLiveSDKTest {
             // The connect reads the list again and is answered with the answer kept before, at once; the server's
             // answer read behind it differs, and the offline layer tells the windows.
             settings.showing(books = true)
+        }
+
+    @Test fun `a collection opened after the frame of a switch sees the database the switch opened`() =
+        runBlocking<Unit> {
+            val sdk = HomeSDK(sessionStorage = storage)
+            // Books is off: the schema lacks it, and the window keeps that schema for the screens that open next.
+            val closed = open(sdk, CollectionTarget.Whole("books", null)).settled()
+            assertEquals(CollectionPhase.ERROR, closed.phase)
+            assertEquals(FailureKind.NOT_FOUND, closed.failure)
+            val settings = open(sdk)
+            settings.showing(books = false)
+            sdk.sync.start()
+            val socket = withTimeout(LIVE_WAIT_MILLIS) { server.sockets.receive() }
+            readsReach(2)
+            server.schema = WITH_BOOKS_DATABASE
+            server.modules = BOOKS_ON
+
+            socket.send(Frame.Text(APP_MODULES_INVALIDATION))
+
+            // The settings read the list again once the frame was handled, and nothing but the frame made them.
+            settings.showing(books = true)
+            readsReach(3)
+            val opened = open(sdk, CollectionTarget.Whole("books", null)).settled()
+            assertEquals(CollectionPhase.EMPTY, opened.phase)
         }
 }

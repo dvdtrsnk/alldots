@@ -48,8 +48,13 @@ internal class KeptPages(private val store: OfflineStore) {
         read(account, keptAnswerFileName(itemId))?.takeIf { it.itemId == itemId }
     }
 
-    suspend fun keep(account: String, page: KeptPage) {
+    /**
+     * Keeps [page]. With [clears], the [OfflineStore.answersCleared] the request that read it went out under, a page
+     * read from the server is not kept when the answers were cleared since: it may hold what the clear removed.
+     */
+    suspend fun keep(account: String, page: KeptPage, clears: Long? = null) {
         store.using(account, keeping = true) {
+            if (clears != null && clears != store.answersCleared) return@using
             val file = KeptPageFile(OFFLINE_FILE_VERSION, account, page.itemId, page.base, page.etag, page.local)
             val text = store.json.encodeToString(KeptPageFile.serializer(), file)
             writeCacheFile(path(account, keptAnswerFileName(page.itemId)), text)
@@ -65,6 +70,19 @@ internal class KeptPages(private val store: OfflineStore) {
         listCacheDirectory("${store.root}/$account/$PAGES").mapNotNull { name -> read(account, name) }
             .mapNotNull { page -> page.local?.let { page to it } }
     }.orEmpty()
+
+    /**
+     * Removes the pages of every account that the server holds as the device does: those without a local text. A page
+     * with a local text keeps it, as the person wrote it and the server does not have it yet. Called with the store's
+     * lock held, by [OfflineStore.clearAnswers].
+     */
+    fun removeServerCopies() {
+        listCacheDirectory(store.root).forEach { account ->
+            listCacheDirectory("${store.root}/$account/$PAGES").forEach { name ->
+                if (read(account, name)?.local == null) deleteCachePath(path(account, name))
+            }
+        }
+    }
 
     private fun read(account: String, name: String): KeptPage? {
         val path = path(account, name)
@@ -256,12 +274,13 @@ private class PageSync(private val store: OfflineStore, private val state: Layer
         sender: QueueSender,
     ): RepositoryResult<PageDocument> {
         val sentAt = state.locked { state.freshness.signal }
+        val clears = store.answersClearedNow()
         val response = sender.send(ApiRequest(HttpMethod.Get, pagePath(itemId)))
         state.answered(response)
         val etag = (response as? ApiResponse.Success)?.etag
         return when {
             response is ApiResponse.Success && etag != null -> {
-                store.pages.keep(account, KeptPage(itemId, response.body, etag, null))
+                store.pages.keep(account, KeptPage(itemId, response.body, etag, null), clears)
                 state.locked { state.freshness.kept(account, pageKey(itemId), sentAt) }
                 RepositoryResult.Content(PageDocument(response.body, etag))
             }
