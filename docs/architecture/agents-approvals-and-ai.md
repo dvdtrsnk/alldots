@@ -209,18 +209,15 @@ The project set on a mail thread never takes part in a send decision.
   project may not read is refused as a whole), relation list, item create/patch/delete/restore (cascade databases
   too), relation writes (both endpoint databases and, for an item of a sensitivity-inheriting database, the item
   itself), link unlink/relink, `database.get` (refused `forbidden`), `database.list` and the schema projection (omit),
-  `property.list`, `property.get`, `property.getByKey` (refused `forbidden` for a database the reader may not read; a
-  relation property into a closed database is omitted, and a single get answers not found) and `view.get` (refused
-  `forbidden` for a view of a database the reader may not read, and for a stored view whose filter or sort reaches a
-  closed database, as `view.query` refuses it), curated views and global search (omit from page, cursor and count),
-  page operations (`assertAgentPageAccess`, owner resolved by `resolvePageOwnerDatabase`: an item's own database, or a
-  subpage's root host), transcript module tools. Relation targets and breadcrumb ancestors in unreadable databases come
-  back as `{ id, hidden: true }`, except those in a closed database, which are left out. The schema projection (the Semp
-  prompt's data schema) omits a closed database and every relation property of an open database that points into one;
-  so does relation expansion, where such a property has no key in `relations` and naming it is `validation_failed` like
-  an unknown key. A live Semp conversation keeps the prompt it was woken with, so the Semp message task adds the sorted
-  ids of the closed databases to the token `SempConversation.ensureFresh` compares: a switch pauses the idle
-  conversation and the next turn wakes it with a rebuilt schema.
+  curated views and global search (omit from page, cursor and count), page operations (`assertAgentPageAccess`, owner
+  resolved by `resolvePageOwnerDatabase`: an item's own database, or a subpage's root host), transcript module tools.
+  Relation targets and breadcrumb ancestors in unreadable databases come back as `{ id, hidden: true }`, except those in
+  a closed database, which are left out. The schema projection (the Semp prompt's data schema) omits a closed database
+  and every relation property of an open database that points into one; so does relation expansion, where such a
+  property has no key in `relations` and naming it is `validation_failed` like an unknown key. A live Semp conversation
+  keeps the prompt it was woken with, so the Semp message task adds the sorted ids of the closed databases to the token
+  `SempConversation.ensureFresh` compares: a switch pauses the idle conversation and the next turn wakes it with a
+  rebuilt schema.
 - A new path that exposes database content to an agent must call the check or the list of unreadable databases, or it
   is a leak.
 

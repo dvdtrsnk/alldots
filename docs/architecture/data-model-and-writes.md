@@ -430,6 +430,8 @@ and its gates are in
   against it. The one exception is read-only: `appModules/closedAppModuleDatabases.ts` reads the switch rows
   (`appModuleClosedSql` is spliced into the access expressions of `agentGrants/agentDatabaseAccess.ts` so one statement
   decides and locks, `listClosedAppModuleDatabaseIds` and `lockAppModuleSwitchesOfDatabase`), and nothing there writes.
+  A locking `listClosedAppModuleDatabaseIds` first takes every switch row in `module_key` order, as `setAppModules`
+  does, so the scan of `databases` does not decide the order the rows are taken in.
   `getAppModules` answers every catalog key in catalog order. `setAppModules` works in the caller's transaction: it
   first inserts a named key that has no row (off), because `FOR UPDATE` locks only rows that exist and the insert waits
   for a concurrent insert of the same key; it then locks the named rows `FOR UPDATE` in `module_key` order, writes them

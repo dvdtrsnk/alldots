@@ -173,17 +173,31 @@ describe("the Data schema of a Semp prompt and the app modules", () => {
     expect(peopleProperties(open)).toContain("watched");
   });
 
-  it("rebuilds the prompt of a conversation that is still live when an app module is switched, and only then", async () => {
+  it("rebuilds the session of a conversation that is still live when an app module is switched, and keeps it when nothing changed", async () => {
     const { prompts, chat } = await startConversation(4);
+    // Every wake of a conversation opens one `agent_runs` row, so the rows of the thread count the sessions it has had.
+    const sessionsOf = async (threadId: string): Promise<number> => {
+      const { rows } = await admin.query<{ count: number }>(
+        "SELECT count(*)::int AS count FROM agent_runs WHERE thread_id = $1",
+        [threadId],
+      );
+      return rows[0]?.count ?? 0;
+    };
 
     const threadId = await chat("every app module is off");
+    const sessions = [await sessionsOf(threadId)];
     await chat("nothing changed", threadId);
+    sessions.push(await sessionsOf(threadId));
     await setModules({ books: true, movies: true });
     await chat("books and movies were switched on", threadId);
+    sessions.push(await sessionsOf(threadId));
     await setModules({ books: false });
     await chat("books were switched off again", threadId);
+    sessions.push(await sessionsOf(threadId));
 
-    // Every model call carries the prompt of the session it runs in: the second turn is the same session as the first.
+    // The turn that changed nothing runs in the session of the first; each switch wakes a new one.
+    expect(sessions).toEqual([1, 1, 2, 3]);
+    // Every model call carries the prompt of the session it runs in.
     expect(prompts).toHaveLength(4);
     const schemas = prompts.map((prompt) => dataSchemaOf(prompt));
     expect(schemas.map((schema) => keys(schema).includes("books"))).toEqual([false, false, true, false]);

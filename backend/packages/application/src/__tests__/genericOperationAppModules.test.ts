@@ -16,7 +16,6 @@ import {
   type CollectionMetadataResolver,
   type DatabaseRow,
   type ItemRow,
-  type PropertyRow,
   type ViewRow,
 } from "@alldots/data";
 import { CAPABILITY_IDS, type AuthenticatedActor } from "@alldots/shared";
@@ -55,9 +54,7 @@ let agentRunId: string;
 let dune: ItemRow;
 let note: ItemRow;
 let leaf: ItemRow;
-let watchDatabase: DatabaseRow;
-let watchRelation: PropertyRow;
-let watchView: ViewRow;
+let booksView: ViewRow;
 
 const gateway = () => createGenericOperationGateway(pool, metadataResolver);
 
@@ -102,23 +99,7 @@ beforeAll(async () => {
     note = await chokePoint.createItem({ databaseId: noteDatabase.id, properties: { name: "Open note" } });
     const leafDatabase = await newUserDatabase("Note details", note.id);
     leaf = await chokePoint.createItem({ databaseId: leafDatabase.id, properties: { name: "Open leaf" } });
-    // An open database with a relation property into Movies/TV and a view that filters on it.
-    watchDatabase = await newUserDatabase("Watch notes", leaf.id);
-    watchRelation = (
-      await chokePoint.createRelationProperty({
-        sourceDatabaseId: watchDatabase.id,
-        key: "movie",
-        name: "Movie",
-        targetDatabaseId: movies.id,
-        cardinality: "many_to_many",
-      })
-    ).property;
-    watchView = await chokePoint.createView({
-      databaseId: watchDatabase.id,
-      type: "table",
-      name: "Without a movie",
-      config: { filter: { type: "relation_is_empty", property: "movie" } },
-    });
+    booksView = await chokePoint.createView({ databaseId: books.id, type: "table", name: "Shelf" });
   });
 }, SEEDING_TEST_TIMEOUT_MS);
 
@@ -186,41 +167,18 @@ describe.each([
     });
   });
 
-  it("is told of no relation property into a closed database by property.list, property.get and property.getByKey, and is refused the properties of a closed database", async () => {
+  it("is refused page.get of the page of a closed database, in both formats, and served it once its app module is on", async () => {
     await inTenantZero(async () => {
-      const listed = async () =>
-        (await gateway().invoke("property.list", actor(), ALL_CAPABILITIES, { databaseId: watchDatabase.id })).map(
-          (property) => property.key,
-        );
-      const byId = () => gateway().invoke("property.get", actor(), ALL_CAPABILITIES, { propertyId: watchRelation.id });
-      const byKey = () =>
-        gateway().invoke("property.getByKey", actor(), ALL_CAPABILITIES, {
-          databaseId: watchDatabase.id,
-          key: "movie",
-        });
-      const ofBooks = () => gateway().invoke("property.list", actor(), ALL_CAPABILITIES, { databaseId: books.id });
+      const calls = {
+        summary: () => gateway().invoke("page.get", actor(), ALL_CAPABILITIES, { itemId: dune.id }),
+        markdown: () =>
+          gateway().invoke("page.get", actor(), ALL_CAPABILITIES, { itemId: dune.id, format: "markdown" }),
+      };
 
-      expect(await listed()).toEqual(["name"]);
-      await expect(byId()).rejects.toMatchObject({ status: 404 });
-      expect(await byKey()).toEqual([]);
-      await expect(ofBooks()).rejects.toMatchObject(FORBIDDEN);
+      for (const [format, call] of Object.entries(calls)) await expect(call(), format).rejects.toMatchObject(FORBIDDEN);
 
-      await setModules({ books: true, movies: true });
-      expect((await listed()).sort()).toEqual(["movie", "name"]);
-      expect((await byId()).key).toBe("movie");
-      expect((await byKey()).map((property) => property.id)).toEqual([watchRelation.id]);
-      expect((await ofBooks()).length).toBeGreaterThan(0);
-    });
-  });
-
-  it("is refused view.get of a stored view that filters on a relation into a closed database, and served it once its app module is on", async () => {
-    await inTenantZero(async () => {
-      const read = () => gateway().invoke("view.get", actor(), ALL_CAPABILITIES, { viewId: watchView.id });
-
-      await expect(read()).rejects.toMatchObject(FORBIDDEN);
-
-      await setModules({ movies: true });
-      expect((await read()).id).toBe(watchView.id);
+      await setModules({ books: true });
+      for (const [format, call] of Object.entries(calls)) await expect(call(), format).resolves.toBeDefined();
     });
   });
 
@@ -242,6 +200,32 @@ describe.each([
         noteEntry,
         leafEntry,
       ]);
+    });
+  });
+});
+
+describe("an external client", () => {
+  it("is refused property.list, property.get, property.getByKey and view.get of a closed database, and served them once its app module is on", async () => {
+    await inTenantZero(async () => {
+      const [property] = await chokePoint.listProperties(books.id);
+      if (!property) throw new Error("Books has no property");
+      const calls = {
+        "property.list": () =>
+          gateway().invoke("property.list", external(), ALL_CAPABILITIES, { databaseId: books.id }),
+        "property.get": () =>
+          gateway().invoke("property.get", external(), ALL_CAPABILITIES, { propertyId: property.id }),
+        "property.getByKey": () =>
+          gateway().invoke("property.getByKey", external(), ALL_CAPABILITIES, {
+            databaseId: books.id,
+            key: property.key,
+          }),
+        "view.get": () => gateway().invoke("view.get", external(), ALL_CAPABILITIES, { viewId: booksView.id }),
+      };
+
+      for (const [name, call] of Object.entries(calls)) await expect(call(), name).rejects.toMatchObject(FORBIDDEN);
+
+      await setModules({ books: true });
+      for (const [name, call] of Object.entries(calls)) await expect(call(), name).resolves.toBeDefined();
     });
   });
 });

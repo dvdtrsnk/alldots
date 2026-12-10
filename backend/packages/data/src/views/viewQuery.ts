@@ -59,9 +59,10 @@ export interface QueryViewOptions {
    */
   excludeInheritedSensitiveFor?: string;
   /**
-   * Sensitive databases an agent's project may not read: filtering on a relation into one or on a rollup aggregating
-   * one, or sorting by such a rollup, is refused with `ForbiddenError` (stored and request config alike). Absent for
-   * a person.
+   * Databases the reader may not reach through a filter, a sort, a grouping or a rollup: filtering on a relation into
+   * one or on a rollup aggregating one, or sorting by such a rollup, is refused with `ForbiddenError` (stored and
+   * request config alike). For an agent's project these are the sensitive databases it may not read plus the closed
+   * app-module databases, for an external client the closed app-module databases. Absent for a person.
    */
   closedDatabaseIds?: ReadonlySet<string>;
 }
@@ -83,26 +84,6 @@ function effectiveGroupDirection(config: ViewConfig): GroupDirection {
 function buildSortSpecs(config: ViewConfig): SortSpec[] {
   const specs = config.sort ? parseSortConfig(config.sort) : [];
   return config.groupBy ? [{ property: config.groupBy, direction: effectiveGroupDirection(config) }, ...specs] : specs;
-}
-
-/**
- * Refuses a stored view of a database whose filter reaches a database in `closedDatabaseIds` or whose sort (or
- * grouping) is by a rollup over one, with the refusal `queryViewItems` would give, so reading the definition says no
- * more than running it. A curated view has no filter.
- */
-export async function assertStoredViewReachesNoClosedDatabase(
-  client: PoolClient,
-  view: ViewRow,
-  closedDatabaseIds: ReadonlySet<string>,
-): Promise<void> {
-  if (view.databaseId === null || closedDatabaseIds.size === 0) return;
-  const config = parseViewConfig(view.config);
-  await assertNoSortOverClosedRollup(client, view.databaseId, buildSortSpecs(config), closedDatabaseIds);
-  if (config.filter === undefined) return;
-  const properties = await buildFilterProperties(client, await listPropertiesByDatabase(client, view.databaseId));
-  const context = await resolveFilterCompileContext(client, config.filter);
-  // The statement is compiled only to meet the refusal; nothing runs it.
-  compileFilterNode(config.filter, properties, [], context, closedDatabaseIds);
 }
 
 /**

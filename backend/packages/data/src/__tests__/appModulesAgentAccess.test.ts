@@ -77,6 +77,7 @@ let health: DatabaseRow;
 let notes: DatabaseRow;
 let watched: PropertyRow;
 let records: PropertyRow;
+let cast: PropertyRow;
 let watchedCount: PropertyRow;
 let memo: ItemRow;
 let alice: ItemRow;
@@ -167,9 +168,11 @@ beforeAll(async () => {
   health = await systemDatabase(HEALTH_RECORDS_MODULE_ID);
   notes = await inTenant(() => cp.createDatabase({ name: "Notes" }));
 
-  // The schema of People is locked and holds no relation into Movies/TV or a rollup over one; the admin pool unlocks
-  // it so the properties below are created through the choke point.
-  await adminPool.query("UPDATE databases SET schema_locked = false WHERE id = $1", [people.id]);
+  // The schemas of People and Movies/TV are locked and hold no relation between them or a rollup over one; the admin
+  // pool unlocks them so the properties below are created through the choke point.
+  await adminPool.query("UPDATE databases SET schema_locked = false WHERE id = ANY($1::uuid[])", [
+    [people.id, movies.id],
+  ]);
   watched = (
     await inTenant(() =>
       cp.createRelationProperty({
@@ -188,6 +191,18 @@ beforeAll(async () => {
         key: "records",
         name: "Records",
         targetDatabaseId: health.id,
+        cardinality: "many_to_many",
+      }),
+    )
+  ).property;
+  // The other way round, from Movies/TV into People: a Person's related collections list Movies/TV through it.
+  cast = (
+    await inTenant(() =>
+      cp.createRelationProperty({
+        sourceDatabaseId: movies.id,
+        key: "cast",
+        name: "Cast",
+        targetDatabaseId: people.id,
         cardinality: "many_to_many",
       }),
     )
@@ -237,6 +252,9 @@ beforeAll(async () => {
   );
   await inTenant(() =>
     cp.createRelation({ relationPropertyId: records.id, callerItemId: alice.id, targetItemId: diagnosis.id }),
+  );
+  await inTenant(() =>
+    cp.createRelation({ relationPropertyId: cast.id, callerItemId: heat.id, targetItemId: alice.id }),
   );
   await inTenant(() => cp.createProperty({ databaseId: notes.id, key: "name", name: "Name", type: "title" }));
   memo = await inTenant(() => cp.createItem({ databaseId: notes.id, properties: { name: "Memo" } }));
@@ -439,6 +457,21 @@ describe.each([
     });
   });
 
+  describe("the related collections of an open item", () => {
+    it("lists no collection of a closed database, and lists it once its app module is on", async () => {
+      const reader = get();
+      const collections = async () =>
+        ((await inTenant(() => cp.listRelatedCollections(alice.id, metadataResolver, reader))) ?? []).map(
+          (collection) => collection.databaseId,
+        );
+
+      expect(await collections()).not.toContain(movies.id);
+
+      await setModules({ movies: true });
+      expect(await collections()).toContain(movies.id);
+    });
+  });
+
   describe("the list of databases and the schema", () => {
     it("lists no closed database in database.list, and lists each one once its app module is on", async () => {
       const reader = get();
@@ -481,113 +514,6 @@ describe.each([
       const open = await projected();
       expect(open.databases.map((database) => database.databaseId)).toContain(movies.id);
       expect(await peopleKeys()).toContain("watched");
-    });
-  });
-
-  describe("property and view reads", () => {
-    const keysOf = (properties: PropertyRow[]) => properties.map((property) => property.key);
-    const booksProperty = async (): Promise<PropertyRow> => {
-      const [first] = await inTenant(() => cp.listProperties(books.id));
-      if (!first) throw new Error("Books has no property");
-      return first;
-    };
-
-    it("omits the relation property into a closed database from property.list, property.get and property.getByKey, and returns it once the app module is on", async () => {
-      const reader = get();
-      const list = async () => keysOf(await inTenant(() => cp.listProperties(people.id, reader)));
-      const getById = () => inTenant(() => cp.getProperty(watched.id, reader));
-      const getByKey = () => inTenant(() => cp.findPropertiesByKey(people.id, "watched", undefined, reader));
-
-      const closed = await list();
-      expect(closed).not.toContain("watched");
-      expect(closed).toEqual(expect.arrayContaining(["projects", "companies", "watchedCount", "records"]));
-      expect(await getById()).toBeNull();
-      expect(await getByKey()).toEqual([]);
-      expect(JSON.stringify(await inTenant(() => cp.listProperties(people.id, reader)))).not.toContain(movies.id);
-      // A relation into a sensitive database is not a closed one: it is listed, its targets are hidden on read.
-      expect(await inTenant(() => cp.getProperty(records.id, reader))).toMatchObject({ id: records.id });
-
-      await setModules({ movies: true });
-      expect(await list()).toContain("watched");
-      expect(await getById()).toMatchObject({ id: watched.id, key: "watched" });
-      expect(await getByKey()).toEqual([expect.objectContaining({ id: watched.id })]);
-    });
-
-    it("refuses the property reads of a closed database itself, and answers them once the app module is on", async () => {
-      const reader = get();
-      const property = await booksProperty();
-      const reads = [
-        () => inTenant(() => cp.listProperties(books.id, reader)),
-        () => inTenant(() => cp.getProperty(property.id, reader)),
-        () => inTenant(() => cp.findPropertiesByKey(books.id, property.key, undefined, reader)),
-      ];
-
-      for (const read of reads) await expect(read()).rejects.toMatchObject(FORBIDDEN);
-
-      await setModules({ books: true });
-      for (const read of reads) await expect(read()).resolves.toBeDefined();
-    });
-
-    it("refuses the property reads of a sensitive database the reader may not read", async () => {
-      const reader = get();
-      const [property] = await inTenant(() => cp.listProperties(health.id));
-      if (!property) throw new Error("Health records has no property");
-
-      await expect(inTenant(() => cp.listProperties(health.id, reader))).rejects.toMatchObject(FORBIDDEN);
-      await expect(inTenant(() => cp.getProperty(property.id, reader))).rejects.toMatchObject(FORBIDDEN);
-      await expect(
-        inTenant(() => cp.findPropertiesByKey(health.id, property.key, undefined, reader)),
-      ).rejects.toMatchObject(FORBIDDEN);
-    });
-
-    it("refuses view.get of a stored view whose filter reaches a closed database, names no item content, and answers it once the app module is on", async () => {
-      const reader = get();
-      const reaching = await inTenant(() =>
-        cp.createView({
-          databaseId: people.id,
-          type: "table",
-          name: "Watched Heat",
-          config: { filter: relationContains("watched", heat.id) },
-        }),
-      );
-      const sorted = await inTenant(() =>
-        cp.createView({
-          databaseId: people.id,
-          type: "table",
-          name: "By watched count",
-          config: { sort: [{ property: watchedCount.key, direction: "desc" }] },
-        }),
-      );
-
-      for (const view of [reaching, sorted]) {
-        const refusal = await refusalOf(() => inTenant(() => cp.getView(view.id, reader)));
-        expect(refusal).toMatchObject(FORBIDDEN);
-        expectNamesNoContent(refusal, ["Heat", heat.id, "Alice", alice.id]);
-      }
-
-      await setModules({ movies: true });
-      for (const view of [reaching, sorted]) {
-        await expect(inTenant(() => cp.getView(view.id, reader))).resolves.toMatchObject({ id: view.id });
-      }
-    });
-
-    it("reads a stored view that reaches nothing closed, and refuses the view of a closed database", async () => {
-      const reader = get();
-      const open = await inTenant(() =>
-        cp.createView({
-          databaseId: people.id,
-          type: "table",
-          name: "Without projects",
-          config: { filter: { type: "relation_is_empty", property: "projects" } },
-        }),
-      );
-      const ofBooks = await inTenant(() => cp.createView({ databaseId: books.id, type: "table", name: "Shelf" }));
-
-      await expect(inTenant(() => cp.getView(open.id, reader))).resolves.toMatchObject({ id: open.id });
-      await expect(inTenant(() => cp.getView(ofBooks.id, reader))).rejects.toMatchObject(FORBIDDEN);
-
-      await setModules({ books: true });
-      await expect(inTenant(() => cp.getView(ofBooks.id, reader))).resolves.toMatchObject({ id: ofBooks.id });
     });
   });
 
@@ -843,6 +769,59 @@ describe.each([
   });
 });
 
+describe("the property and view reads of an external client", () => {
+  it("refuses the properties of a closed database, and answers them once the app module is on", async () => {
+    const [property] = await inTenant(() => cp.listProperties(books.id));
+    if (!property) throw new Error("Books has no property");
+    const reads = [
+      () => inTenant(() => cp.listProperties(books.id, EXTERNAL)),
+      () => inTenant(() => cp.getProperty(property.id, EXTERNAL)),
+      () => inTenant(() => cp.findPropertiesByKey(books.id, property.key, undefined, EXTERNAL)),
+    ];
+
+    for (const read of reads) await expect(read()).rejects.toMatchObject(FORBIDDEN);
+
+    await setModules({ books: true });
+    for (const read of reads) await expect(read()).resolves.toBeDefined();
+  });
+
+  it("refuses the view of a closed database, and answers it once the app module is on", async () => {
+    const view = await inTenant(() => cp.createView({ databaseId: books.id, type: "table", name: "Shelf" }));
+
+    await expect(inTenant(() => cp.getView(view.id, EXTERNAL))).rejects.toMatchObject(FORBIDDEN);
+
+    await setModules({ books: true });
+    await expect(inTenant(() => cp.getView(view.id, EXTERNAL))).resolves.toMatchObject({ id: view.id });
+  });
+});
+
+describe("view.get of a stored view of an open database", () => {
+  it.each([
+    { reader: "an agent's project", get: (): DatabaseReader => agentProject },
+    { reader: "an external client", get: (): DatabaseReader => EXTERNAL },
+  ])(
+    "returns a view whose filter names a property that no longer exists to $reader while every app module is off",
+    async ({ get }) => {
+      // A deleted property leaves the stored filter behind. Reading the definition must not compile it, or the client
+      // could not read the view back to repair it.
+      const nickname = await inTenant(() =>
+        cp.createProperty({ databaseId: notes.id, key: "nickname", name: "Nickname", type: "text" }),
+      );
+      const stale = await inTenant(() =>
+        cp.createView({
+          databaseId: notes.id,
+          type: "table",
+          name: "By nickname",
+          config: { filter: { type: "equals", property: "nickname", value: "x" } },
+        }),
+      );
+      await inTenant(() => cp.deleteProperty(nickname.id));
+
+      await expect(inTenant(() => cp.getView(stale.id, get()))).resolves.toMatchObject({ id: stale.id });
+    },
+  );
+});
+
 describe("a curated view", () => {
   it.each([
     { name: "an agent's project", get: (): DatabaseReader => agentProject },
@@ -905,6 +884,29 @@ async function waitUntilBlockedBy(blockerPid: number, patienceMs: number, giveUp
     await new Promise((resolve) => setTimeout(resolve, POLL_MS));
   }
   return false;
+}
+
+/** Whether the switch rows of `keys` can be locked at once: no transaction holds any of them. */
+async function switchesAreFree(keys: readonly string[]): Promise<boolean> {
+  const client = await adminPool.connect();
+  try {
+    await client.query("BEGIN");
+    try {
+      await client.query(
+        "SELECT 1 FROM tenant_app_modules WHERE tenant_id = $1 AND module_key = ANY($2::text[]) FOR UPDATE NOWAIT",
+        [tenantId, keys],
+      );
+      return true;
+    } catch (error) {
+      // 55P03: another transaction holds one of the rows. Anything else is a failure of the test.
+      if (error instanceof Error && Reflect.get(error, "code") === "55P03") return false;
+      throw error;
+    } finally {
+      await client.query("ROLLBACK");
+    }
+  } finally {
+    client.release();
+  }
 }
 
 interface HeldRead {
@@ -1047,6 +1049,26 @@ describe("the switch rows a guarded read holds", () => {
 
     await expect(inTenant(() => cp.findItem(dune.id, undefined, agentProject))).rejects.toMatchObject(FORBIDDEN);
     await expect(inTenant(() => cp.findItem(heat.id, undefined, agentProject))).rejects.toMatchObject(FORBIDDEN);
+  });
+
+  it("locks the switches in key order when the list locks, so it holds no later switch while it waits for the first", async () => {
+    const [firstKey, ...laterKeys] = APP_MODULES.map(({ key }) => key).sort();
+    // The scan of `databases` follows the heap, not the keys. A write that changes nothing still stores a new row
+    // version, behind the others, so a list that took each switch as its scan reached a database would take a later
+    // switch before the first. Raw SQL: no operation rewrites a row without changing it.
+    await adminPool.query("UPDATE databases SET name = name WHERE id = $1", [books.id]);
+    // A PATCH naming several keys holds the first row before it asks for the next.
+    const patch = await holdRead((client) =>
+      client.query("SELECT 1 FROM tenant_app_modules WHERE module_key = $1 FOR UPDATE", [firstKey]),
+    );
+    const listing = inTransaction((client) => listClosedAppModuleDatabaseIds(client, { lock: " FOR SHARE" }));
+    try {
+      expect(await waitUntilBlockedBy(patch.pid, LOCK_PATIENCE_MS, { set: false })).toBe(true);
+      expect(await switchesAreFree(laterKeys)).toBe(true);
+    } finally {
+      patch.release();
+      await Promise.all([patch.done, listing]);
+    }
   });
 });
 

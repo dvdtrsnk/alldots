@@ -59,12 +59,11 @@ Rejected:
   `enabled = false`. A catalog key without a row counts as disabled, so the gate fails closed.
 - **Who changes it.** Only a signed-in person, through `GET` and `PATCH /api/app-modules`. No agent tool, generic
   operation or `/mcp` tool exposes it, because switching an app module is a user preference, not data an agent proposes.
-- **Closed databases.** A database whose `owner_module_id` belongs to a disabled app module is *closed*. The point check
-  of a guarded read or write reads the tenant's app-module rows inside its transaction and locks them `FOR SHARE`. A
-  `PATCH` that disables an app module updates a locked row and therefore waits for every transaction that passed the
-  check. The lists that leave closed databases out of listings, relations and aggregations read without a lock: a
-  transaction that has only read them is not waited for. Enabling may insert a missing row; a transaction that read
-  the module as closed then returns nothing, which is the safe direction.
+- **Closed databases.** A database whose `owner_module_id` belongs to a disabled app module is *closed*. The gate reads
+  the tenant's app-module rows inside the transaction of the guarded read or write and locks the rows it reads
+  `FOR SHARE`. A `PATCH` that disables an app module updates a locked row and therefore waits for every transaction that
+  passed the check. Enabling may insert a missing row; a transaction that read the module as closed then returns
+  nothing, which is the safe direction.
 - **Every reader.** A closed database is `none` for every reader: an agent project, an external `/mcp` client and, new
   with this decision, the signed-in person. For agents the closure is decided before grants and before per-turn read
   allowances, so neither can open it. For the person, the generic reads take a person reader whose only closed

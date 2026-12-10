@@ -11,8 +11,6 @@ import * as viewItemsStore from "./viewItemsStore.js";
 import type { ViewTypeRegistry } from "./viewTypeRegistry.js";
 import type { ChokePointDeps } from "./chokePointDeps.js";
 import { assertReaderDatabaseAccess, type DatabaseReader } from "../agentGrants/agentDatabaseAccess.js";
-import { listClosedAppModuleDatabaseIds } from "../appModules/closedAppModuleDatabases.js";
-import { assertStoredViewReachesNoClosedDatabase } from "../views/viewQuery.js";
 import { assertReaderItemPathAccess, assertReaderViewAccess } from "./readerObjectAccess.js";
 import {
   assertAuthenticatedAgentIdentity,
@@ -103,22 +101,10 @@ export function createViewOps(deps: Pick<ChokePointDeps, "pool" | "viewTypeRegis
       });
     },
 
-    /**
-     * A `reader` needs `read` on the view's database, and the view's stored filter or sort must not reach a closed
-     * app-module database (`ForbiddenError`, as `queryViewItems` refuses it).
-     */
     async getView(id: string, reader?: DatabaseReader): Promise<ViewRow | null> {
       return withTransaction(pool, async (client) => {
         if (reader !== undefined) await assertReaderViewAccess(client, reader, id, "read");
-        const view = await viewsStore.getView(client, id);
-        if (view && reader !== undefined) {
-          await assertStoredViewReachesNoClosedDatabase(
-            client,
-            view,
-            await listClosedAppModuleDatabaseIds(client, { lock: "" }),
-          );
-        }
-        return view;
+        return viewsStore.getView(client, id);
       });
     },
 

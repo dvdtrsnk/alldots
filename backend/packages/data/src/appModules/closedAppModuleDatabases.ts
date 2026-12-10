@@ -50,11 +50,21 @@ interface DatabaseIdRow {
   id: string;
 }
 
-/** The ids of the tenant's closed databases, archived ones included. */
+/**
+ * The ids of the tenant's closed databases, archived ones included. With `" FOR SHARE"` it first locks every switch
+ * row of the tenant, in `module_key` order and in one statement, as `lockAppModuleSwitchesOfDatabase` does, and only
+ * then reads. The locking expression alone would take each row as the scan of `databases` reaches a database of its
+ * app module, in no order, and could wait on a `PATCH` naming several keys in a cycle.
+ */
 export async function listClosedAppModuleDatabaseIds(
   client: PoolClient,
   { lock }: { lock: AppModuleSwitchLock },
 ): Promise<ReadonlySet<string>> {
+  if (lock === " FOR SHARE") {
+    // The tenant is the connection's: row-level security leaves the rows of one tenant, and a pool that sees several
+    // takes them tenant by tenant, in the same key order within each.
+    await client.query("SELECT m.module_key FROM tenant_app_modules m ORDER BY m.tenant_id, m.module_key FOR SHARE");
+  }
   const { rows } = await client.query<DatabaseIdRow>(
     `SELECT d.id FROM databases d WHERE ${appModuleClosedSql("d", lock)}`,
   );
