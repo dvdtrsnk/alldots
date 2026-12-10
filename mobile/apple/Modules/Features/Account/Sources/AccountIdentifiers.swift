@@ -5,6 +5,7 @@ enum AccountIdentifiers {
     static let profileScreen = "profile.screen"
     static let profileSignOut = "profile.signOut"
     static let profileDone = "profile.done"
+    /// The row that opens a page has this prefix and the page's name, as `profile.row.modules` for the Modules page.
     static let profileRowPrefix = "profile.row."
     static let profileLanguage = "profile.language"
     static let appearance = "appearance.screen"
@@ -19,6 +20,11 @@ enum AccountIdentifiers {
     static let notificationsScreen = "notifications.screen"
     static let notificationSwitchPrefix = "notifications.switch."
     static let notificationProblems = "notifications.problems"
+
+    static let modulesScreen = "modules.screen"
+    static let modulesSwitchPrefix = "modules.switch."
+    static let modulesConfirmOff = "modules.confirmOff"
+    static let modulesCancelOff = "modules.cancelOff"
 
     static let usageScreen = "usage.screen"
     static let usagePeriodPrefix = "usage.period."
