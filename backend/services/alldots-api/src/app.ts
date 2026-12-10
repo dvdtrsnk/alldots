@@ -299,6 +299,12 @@ export async function createDispatcher(
   // Every request mints its own trace id; `AsyncLocalStorage` carries it through the promise chains
   // the matched route starts.
   function dispatch(req: IncomingMessage, res: ServerResponse): void {
+    // Node's HTTP parser accepts request targets such as `//` that `new URL` rejects; every handler
+    // parses the target against this same base, so refusing them here keeps those parses from throwing.
+    if (URL.parse(req.url ?? "/", "http://localhost") === null) {
+      sendJson(res, 400, { error: { code: "validation_failed" } });
+      return;
+    }
     // A page on another origin can send an unsafe request with the session cookie attached, so
     // every such request is checked before routing. Apple's form post is the one exemption.
     if (!SAFE_METHODS.has(req.method ?? "") && !isAllowedOrigin(req) && !isAppleSignInFormPost(req)) {

@@ -291,7 +291,13 @@ registerShutdownSignals(shutdown);
 // silently ignored.
 server.on("upgrade", (req, socket, head) => {
   withTraceContext({}, () => {
-    const pathname = new URL(req.url ?? "/", "http://localhost").pathname;
+    // Node's HTTP parser accepts request targets that `new URL` rejects.
+    const target = URL.parse(req.url ?? "/", "http://localhost");
+    if (target === null) {
+      socket.destroy();
+      return;
+    }
+    const { pathname } = target;
     if (pathname === "/api/sync") {
       syncServer.handleUpgrade(req, socket, head);
       return;
