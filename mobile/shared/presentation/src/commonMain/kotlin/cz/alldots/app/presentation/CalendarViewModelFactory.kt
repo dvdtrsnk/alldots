@@ -18,6 +18,7 @@ import cz.alldots.app.domain.SyncTopic
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.merge
+import kotlinx.datetime.Instant
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
 
@@ -25,7 +26,8 @@ import kotlin.native.HiddenFromObjC
  * Creates the ViewModels of the calendar, whose constructors are internal, for the SDK in the umbrella module. The
  * ViewModels share [changes], so a write made in one of them is read by the others, and follow [sync], so a change
  * the server reports (another device, a synced remote calendar) is read as well. They share one request for the sync
- * of the internet accounts' calendars too, so the calendar and its list together ask at most once a minute. Hidden
+ * of the internet accounts' calendars too, so the calendar and its list together ask at most once a minute. The
+ * calendar moves the line of the present time with [clock] ([deviceMinutes] in the app). Hidden
  * from Objective-C and Swift so that the domain types it takes stay out of the exported native API.
  */
 @OptIn(ExperimentalObjCRefinement::class)
@@ -39,6 +41,7 @@ class CalendarViewModelFactory(
     private val dataChanges: Flow<Unit> = emptyFlow(),
     private val sync: SyncChanges = SyncChanges(),
     private val sleep: SleepRepository? = null,
+    private val clock: Flow<Instant> = emptyFlow(),
 ) {
     private val syncAccounts = SyncAccountCalendars(accounts)
 
@@ -53,6 +56,7 @@ class CalendarViewModelFactory(
             // The calendar shows the number of invitations that wait for an answer, too.
             merge(dataChanges, sync.changes(SyncTopic.CALENDAR), sync.changes(SyncTopic.INVITATIONS)),
             sleep?.let(::EditSleepNight),
+            clock,
         )
 
     fun calendarListViewModel(): CalendarListViewModel =

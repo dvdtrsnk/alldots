@@ -12,6 +12,7 @@ import cz.alldots.app.domain.SyncAccountCalendars
 import cz.alldots.app.domain.isEditable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.datetime.Instant
 
 /**
  * The calendar: a year of months, a month of days or one day hour by hour, with the events and tasks of the
@@ -22,6 +23,9 @@ import kotlinx.coroutines.flow.emptyFlow
  * the internet accounts' calendars to be synced ([syncAccounts]; the server coalesces requests close together). A
  * change the server reports ([dataChanges]) only reads the window again, so a sync that changes something does not ask
  * for the next one.
+ *
+ * Each moment of [clock] (the device's clock as each minute turns, [deviceMinutes]) moves the line of the present
+ * time; without it the line stays at the time the server last answered.
  */
 class CalendarViewModel internal constructor(
     initialDay: String,
@@ -31,12 +35,13 @@ class CalendarViewModel internal constructor(
     private val syncAccounts: SyncAccountCalendars,
     dataChanges: Flow<Unit> = emptyFlow(),
     editSleep: EditSleepNight? = null,
+    clock: Flow<Instant> = emptyFlow(),
 ) : CalendarNightViewModel(initialDay, loadWindow, changes, edit, editSleep) {
     private var copied: CalendarEntry? = null
 
     init {
         reloadOnChanges(dataChanges) { if (idle) reload(restart = false) }
-        start()
+        start(clock) { idle }
         requestAccountSync(syncAccounts)
     }
 

@@ -18,6 +18,7 @@ import cz.alldots.app.presentation.CalendarViewModel
 import cz.alldots.app.presentation.CalendarViewModelFactory
 import cz.alldots.app.presentation.InvitationsViewModel
 import cz.alldots.app.presentation.NewCalendarItemViewModel
+import cz.alldots.app.presentation.deviceMinutes
 
 /**
  * The calendar part of [HomeSDK]. Its ViewModels share one change counter, so a calendar hidden, an invitation
@@ -36,6 +37,7 @@ class CalendarSDK internal constructor(api: AuthenticatedApi, sync: SyncChanges,
         api.changes.events,
         sync,
         HttpSleepRepository(api),
+        deviceMinutes(),
     )
     private val agenda = CalendarAgendaViewModelFactory(
         HttpCalendarAgendaRepository(api),
