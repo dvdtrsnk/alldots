@@ -101,7 +101,7 @@ abstract class CalendarWindowViewModel internal constructor(
                 when (val reading = readClock(at, state.value.timezone, serverToday)) {
                     is ClockReading.Today -> update { it.copy(nowMinutes = reading.minutes) }
                     ClockReading.LaterDay -> if (canRead()) reload(restart = false)
-                    else -> Unit
+                    ClockReading.EarlierDay, null -> Unit
                 }
             }
         }
