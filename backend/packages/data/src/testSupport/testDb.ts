@@ -25,6 +25,7 @@ export {
   withTenantTransaction,
 } from "./tenantFixtures.js";
 export { insertItemsWithIds } from "./itemFixtures.js";
+export { enableAppModules } from "./appModuleFixtures.js";
 export { createTestModuleItem, createTestProjectItem } from "./projectFixtures.js";
 export { recordingTransport, sendAdapters, transportFor } from "./mailSendFakes.js";
 export { stubDnsLookup, type DnsLookupStub } from "./dnsLookupStub.js";
