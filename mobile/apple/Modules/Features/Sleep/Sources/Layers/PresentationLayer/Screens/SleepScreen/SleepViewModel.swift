@@ -30,6 +30,21 @@ final class SleepViewModel: ObservableObject {
         model.send(action)
     }
 
+    /// Writes the settings the person changed and waits, up to a limit, until the write is over. The caller keeps this
+    /// view model alive meanwhile, because releasing it closes the shared ViewModel and with it the write.
+    func commitSettings() async {
+        model.send(.commitSettings)
+        var waited = 0
+        while model.state.saving, waited < 150 {
+            do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+            waited += 1
+        }
+    }
+
+    func discardSettings() {
+        model.send(.discardSettings)
+    }
+
     func retry() {
         model.send(.retry)
     }

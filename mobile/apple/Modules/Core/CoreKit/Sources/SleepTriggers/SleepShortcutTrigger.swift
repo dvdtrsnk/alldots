@@ -7,21 +7,61 @@ public enum SleepTriggerAnchor: String, Codable, CaseIterable, Sendable {
     case alarm
 }
 
+/// What the shortcut of a trigger does. A custom trigger's shortcut is empty and the person fills it; a Sleep mode one
+/// arrives with its action, which turns the Sleep Focus on.
+public enum SleepTriggerKind: String, Codable, CaseIterable, Sendable {
+
+    case custom
+    case sleepModeOn
+}
+
 /// One notification the person asked the app to post around their bedtime or alarm so that an Apple Shortcut can
 /// react to it. `offsetMinutes` is negative before the anchor, positive after it. `code` is the short text the
 /// notification carries and the shortcut's trigger filters on.
 public struct SleepShortcutTrigger: Codable, Hashable, Identifiable, Sendable {
 
+    /// The one code of the trigger that turns the Sleep Focus on, which no custom trigger takes.
+    public static let sleepModeOnCode = "ON"
+
     public let id: String
     public var anchor: SleepTriggerAnchor
     public var offsetMinutes: Int
     public var code: String
+    public var kind: SleepTriggerKind
 
-    public init(id: String = UUID().uuidString, anchor: SleepTriggerAnchor, offsetMinutes: Int, code: String) {
+    public init(
+        id: String = UUID().uuidString,
+        anchor: SleepTriggerAnchor,
+        offsetMinutes: Int,
+        code: String,
+        kind: SleepTriggerKind = .custom
+    ) {
         self.id = id
         self.anchor = anchor
         self.offsetMinutes = offsetMinutes
         self.code = code
+        self.kind = kind
+    }
+
+    /// The trigger that turns the Sleep Focus on at bedtime.
+    public static func sleepModeOn(id: String = UUID().uuidString, offsetMinutes: Int = 0) -> SleepShortcutTrigger {
+        SleepShortcutTrigger(
+            id: id,
+            anchor: .bedtime,
+            offsetMinutes: offsetMinutes,
+            code: sleepModeOnCode,
+            kind: .sleepModeOn
+        )
+    }
+
+    /// A trigger saved before there were kinds is a custom one.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        anchor = try container.decode(SleepTriggerAnchor.self, forKey: .anchor)
+        offsetMinutes = try container.decode(Int.self, forKey: .offsetMinutes)
+        code = try container.decode(String.self, forKey: .code)
+        kind = try container.decodeIfPresent(SleepTriggerKind.self, forKey: .kind) ?? .custom
     }
 }
 

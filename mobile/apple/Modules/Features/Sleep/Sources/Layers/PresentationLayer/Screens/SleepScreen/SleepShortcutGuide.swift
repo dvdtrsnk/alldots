@@ -24,7 +24,12 @@ struct SleepShortcutGuide: View {
             Text("sleep.trigger.guide.title", bundle: .module)
                 .font(.largeTitle.bold())
             Text(String(
-                format: String(localized: "sleep.trigger.guide.intro %@", bundle: .module),
+                format: String(
+                    localized: trigger.kind == .sleepModeOn
+                        ? "sleep.mode.guide.intro %@"
+                        : "sleep.trigger.guide.intro %@",
+                    bundle: .module
+                ),
                 locale: .current,
                 SleepTriggerText.line(of: trigger)
             ))
@@ -35,12 +40,18 @@ struct SleepShortcutGuide: View {
                     locale: .current,
                     SleepShortcutFile.name(of: trigger)
                 ))
-                step(2, "sleep.trigger.guide.step.on", detail: String(
-                    localized: "sleep.trigger.guide.step.on.detail", bundle: .module
-                ))
-                step(3, "sleep.trigger.guide.step.actions", detail: String(
-                    localized: "sleep.trigger.guide.step.actions.detail", bundle: .module
-                ))
+                if trigger.kind == .sleepModeOn {
+                    step(2, "sleep.trigger.guide.step.on", detail: String(
+                        localized: "sleep.mode.guide.step.on.detail", bundle: .module
+                    ))
+                } else {
+                    step(2, "sleep.trigger.guide.step.on", detail: String(
+                        localized: "sleep.trigger.guide.step.on.detail", bundle: .module
+                    ))
+                    step(3, "sleep.trigger.guide.step.actions", detail: String(
+                        localized: "sleep.trigger.guide.step.actions.detail", bundle: .module
+                    ))
+                }
             }
             Text(String(
                 format: String(localized: "sleep.trigger.guide.code %@", bundle: .module),

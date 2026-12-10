@@ -239,9 +239,14 @@ public enum SleepAction: Equatable, Sendable {
     case retry
     case open(SleepPage)
     case back
+    /// A switch, a minutes choice and a sound show at once and are written only by `commitSettings`.
     case setSwitch(SleepSwitch, isOn: Bool)
     case pickMinutes(SleepMinutesChoice, minutes: Int)
     case pickSound(SleepAlarmSound)
+    /// Writes the settings changed since they were read; nothing is written when none changed.
+    case commitSettings
+    /// Drops the settings changed since they were read.
+    case discardSettings
     /// An action on the draft of a plan or a night.
     case draft(SleepDraftAction)
     case resetNight

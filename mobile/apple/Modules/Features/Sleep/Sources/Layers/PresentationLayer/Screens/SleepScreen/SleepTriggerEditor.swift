@@ -12,9 +12,10 @@ struct SleepTriggerEditor: View {
 
     // MARK: - Dependencies
     let isNew: Bool
-    let store: SleepTriggerStore
+    let draft: SleepTriggerDraft
     private let id: String
     private let code: String
+    private let kind: SleepTriggerKind
 
     // MARK: - State
     @State private var anchor: SleepTriggerAnchor
@@ -25,11 +26,12 @@ struct SleepTriggerEditor: View {
     @State private var showsGuide = false
 
     // MARK: - Init
-    init(trigger: SleepShortcutTrigger, isNew: Bool, store: SleepTriggerStore) {
+    init(trigger: SleepShortcutTrigger, isNew: Bool, draft: SleepTriggerDraft) {
         self.isNew = isNew
-        self.store = store
+        self.draft = draft
         id = trigger.id
-        let others = Set(store.load().filter { $0.id != trigger.id }.map(\.code))
+        kind = trigger.kind
+        let others = Set(draft.triggers.filter { $0.id != trigger.id }.map(\.code))
         code = SleepShortcutFile.bundledCode(for: trigger, others: others) ?? trigger.code
         _anchor = State(initialValue: trigger.anchor)
         let offset = trigger.offsetMinutes
@@ -42,13 +44,15 @@ struct SleepTriggerEditor: View {
         NavigationStack {
             Form {
                 Section {
-                    Picker(selection: $anchor) {
-                        Text("sleep.trigger.anchor.alarm", bundle: .module).tag(SleepTriggerAnchor.alarm)
-                        Text("sleep.trigger.anchor.bedtime", bundle: .module).tag(SleepTriggerAnchor.bedtime)
-                    } label: {
-                        Text("sleep.trigger.anchor", bundle: .module)
+                    if kind == .custom {
+                        Picker(selection: $anchor) {
+                            Text("sleep.trigger.anchor.alarm", bundle: .module).tag(SleepTriggerAnchor.alarm)
+                            Text("sleep.trigger.anchor.bedtime", bundle: .module).tag(SleepTriggerAnchor.bedtime)
+                        } label: {
+                            Text("sleep.trigger.anchor", bundle: .module)
+                        }
+                        .accessibilityIdentifier(SleepIdentifiers.triggerAnchor)
                     }
-                    .accessibilityIdentifier(SleepIdentifiers.triggerAnchor)
                     Picker(selection: $direction) {
                         Text("sleep.trigger.when.before", bundle: .module).tag(Direction.before)
                         Text("sleep.trigger.when.at", bundle: .module).tag(Direction.exactly)
@@ -96,7 +100,7 @@ struct SleepTriggerEditor: View {
                 if !isNew {
                     Section {
                         Button(role: .destructive) {
-                            store.remove(id: id)
+                            draft.remove(id: id)
                             dismiss()
                         } label: {
                             Text("sleep.trigger.delete", bundle: .module)
@@ -119,7 +123,7 @@ struct SleepTriggerEditor: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button {
-                        store.save(trigger)
+                        draft.save(trigger)
                         dismiss()
                     } label: {
                         Text("sleep.trigger.save", bundle: .module)
@@ -137,13 +141,13 @@ struct SleepTriggerEditor: View {
         case .exactly: 0
         case .after: minutes
         }
-        return SleepShortcutTrigger(id: id, anchor: anchor, offsetMinutes: offset, code: code)
+        return SleepShortcutTrigger(id: id, anchor: anchor, offsetMinutes: offset, code: code, kind: kind)
     }
 
     /// Saves the trigger so the app posts its notifications, puts its code on the pasteboard and shows the guide whose
     /// button opens the bundled shortcut for that code in Shortcuts.
     private func addShortcut() {
-        store.save(trigger)
+        draft.save(trigger)
         #if os(iOS)
         UIPasteboard.general.string = code
         #else

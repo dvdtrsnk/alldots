@@ -71,4 +71,68 @@ final class SleepShortcutTriggerTests: XCTestCase {
         store.remove(id: "a")
         XCTAssertTrue(store.skips().isEmpty)
     }
+
+    func testATriggerSavedBeforeKindsExistedIsACustomOne() throws {
+        let stored = Data(#"{"id":"a","anchor":"alarm","offsetMinutes":-15,"code":"7G"}"#.utf8)
+        let trigger = try JSONDecoder().decode(SleepShortcutTrigger.self, from: stored)
+        XCTAssertEqual(trigger.kind, .custom)
+        let sleepOn = SleepShortcutTrigger.sleepModeOn()
+        let round = try JSONDecoder().decode(SleepShortcutTrigger.self, from: JSONEncoder().encode(sleepOn))
+        XCTAssertEqual(round.kind, .sleepModeOn)
+        XCTAssertEqual(round.code, SleepShortcutTrigger.sleepModeOnCode)
+        XCTAssertEqual(round.anchor, .bedtime)
+    }
+
+    func testTheSleepModeTriggerFiresAtBedtimeLikeAnyOther() {
+        let trigger = SleepShortcutTrigger.sleepModeOn(id: "s", offsetMinutes: -10)
+        let fires = SleepTriggerPlan.fires(
+            of: [trigger],
+            for: [moment("2026-12-07")],
+            after: bed.addingTimeInterval(-3600)
+        )
+        XCTAssertEqual(fires.map(\.identifier), ["trigger.s.2026-12-07"])
+        XCTAssertEqual(fires.first?.date, bed.addingTimeInterval(-600))
+    }
+}
+
+final class SleepModeOffTests: XCTestCase {
+
+    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+    private func store() throws -> SleepModeOff {
+        SleepModeOff(defaults: try XCTUnwrap(UserDefaults(suiteName: "SleepModeOffTests.\(UUID().uuidString)")))
+    }
+
+    func testAStopIsNotActedOnUntilThePersonTurnedItOn() throws {
+        let off = try store()
+        XCTAssertFalse(off.request(at: now))
+        XCTAssertFalse(off.takeRequest(at: now))
+        off.isEnabled = true
+        XCTAssertTrue(off.request(at: now))
+        XCTAssertTrue(off.takeRequest(at: now.addingTimeInterval(30)))
+    }
+
+    func testARequestIsTakenOnce() throws {
+        let off = try store()
+        off.isEnabled = true
+        off.request(at: now)
+        XCTAssertTrue(off.takeRequest(at: now))
+        XCTAssertFalse(off.takeRequest(at: now))
+    }
+
+    func testAStaleRequestIsForgottenWithoutRunning() throws {
+        let off = try store()
+        off.isEnabled = true
+        off.request(at: now)
+        XCTAssertFalse(off.takeRequest(at: now.addingTimeInterval(SleepModeOff.maxAge + 1)))
+        XCTAssertFalse(off.takeRequest(at: now))
+    }
+
+    func testTheURLRunsTheShortcutByItsName() throws {
+        let url = try XCTUnwrap(SleepModeOff.url)
+        let items = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
+        XCTAssertEqual(url.scheme, "shortcuts")
+        XCTAssertEqual(url.host, "run-shortcut")
+        XCTAssertEqual(items, [URLQueryItem(name: "name", value: SleepModeOff.shortcutName)])
+    }
 }

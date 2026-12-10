@@ -66,6 +66,18 @@ fun SleepSettingsChange.applyTo(settings: SleepSettings): SleepSettings = settin
     prepReminderMinutes = prepReminderMinutes ?: settings.prepReminderMinutes,
 )
 
+/** The change that turns [base] into these settings: the fields that differ. */
+fun SleepSettings.differencesFrom(base: SleepSettings): SleepSettingsChange = SleepSettingsChange(
+    enabled = enabled.takeIf { it != base.enabled },
+    showInCalendar = showInCalendar.takeIf { it != base.showInCalendar },
+    muteSemp = muteSemp.takeIf { it != base.muteSemp },
+    alarmSound = alarmSound.takeIf { it != base.alarmSound },
+    alarmSnooze = alarmSnooze.takeIf { it != base.alarmSnooze },
+    goalMinutes = goalMinutes.takeIf { it != base.goalMinutes },
+    prepReminder = prepReminder.takeIf { it != base.prepReminder },
+    prepReminderMinutes = prepReminderMinutes.takeIf { it != base.prepReminderMinutes },
+)
+
 /** A change of one plan: each field that is not `null` is written. */
 data class SleepPlanChange(
     val name: String? = null,

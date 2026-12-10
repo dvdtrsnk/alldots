@@ -17,9 +17,13 @@ sealed interface SleepAction {
     /** Goes one view back; the root view stays, the native sheet closes itself. */
     data object Back : SleepAction
 
+    /** Changes a switch of the overview; the change is shown at once and written only by [CommitSettings]. */
     data class SetSwitch(val target: SleepSwitch, val on: Boolean) : SleepAction
 
-    /** Picks a reminder lead or a goal ([minutes]) on the picker that is open, and goes back to the overview. */
+    /**
+     * Picks a reminder lead or a goal ([minutes]) on the picker that is open, and goes back to the overview; like a
+     * switch it is written only by [CommitSettings].
+     */
     data class PickMinutes(val choice: SleepMinutesChoice, val minutes: Int) : SleepAction
 
     /** Picks an alarm sound on the picker that is open, and goes back to the overview. */
@@ -61,6 +65,12 @@ sealed interface SleepAction {
         /** Writes the night's draft as the exception of the night the sheet is open for. */
         data object CommitNight : Draft
     }
+
+    /** Writes the settings the person changed since they were read; nothing is written when none changed. */
+    data object CommitSettings : SleepAction
+
+    /** Drops the settings the person changed since they were read, so they show as the server has them. */
+    data object DiscardSettings : SleepAction
 
     data object ResetNight : SleepAction
     data object DismissSaveFailure : SleepAction

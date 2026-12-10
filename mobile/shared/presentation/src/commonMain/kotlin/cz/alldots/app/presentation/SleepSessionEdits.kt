@@ -4,6 +4,7 @@ import cz.alldots.app.domain.SleepNight
 import cz.alldots.app.domain.SleepNightChange
 import cz.alldots.app.domain.SleepSettingsChange
 import cz.alldots.app.domain.applyTo
+import cz.alldots.app.domain.differencesFrom
 
 internal fun SleepSession.setSwitch(target: SleepSwitch, on: Boolean) {
     val change = when (target) {
@@ -22,12 +23,29 @@ internal fun SleepSession.pick(change: SleepSettingsChange) {
     changeSettings(change)
 }
 
-/** Shows the change at once and undoes it when the write fails. */
+/** Shows the change at once, unless a write runs; it is written by [commitSettings]. */
 private fun SleepSession.changeSettings(change: SleepSettingsChange) {
     val current = overview ?: return
     if (saving) return
     overview = current.copy(settings = change.applyTo(current.settings))
-    write(onFailed = { overview = current }) { useCases.settings(current.settings, change) }
+    publish()
+}
+
+/** Writes the settings that differ from the server's, and undoes them when the write fails. */
+internal fun SleepSession.commitSettings() {
+    val current = overview ?: return
+    val saved = savedSettings ?: return
+    val change = current.settings.differencesFrom(saved)
+    if (!saving && change != SleepSettingsChange()) {
+        write(onFailed = { overview = current.copy(settings = saved) }) { useCases.settings(current.settings, change) }
+    }
+}
+
+internal fun SleepSession.discardSettings() {
+    val current = overview ?: return
+    val saved = savedSettings ?: return
+    overview = current.copy(settings = saved)
+    publish()
 }
 
 internal fun SleepSession.resetNight() {

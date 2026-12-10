@@ -77,6 +77,8 @@ extension SharedSleepScreenModel {
         case .pickMinutes(let choice, let minutes):
             SharedSDK.SleepActionPickMinutes(choice: choice.shared, minutes: Int32(clamping: minutes))
         case .pickSound(let sound): SharedSDK.SleepActionPickSound(sound: sound.shared)
+        case .commitSettings: SharedSDK.SleepActionCommitSettings.shared
+        case .discardSettings: SharedSDK.SleepActionDiscardSettings.shared
         case .draft(let draft): draftAction(draft)
         case .resetNight: SharedSDK.SleepActionResetNight.shared
         case .dismissSaveFailure: SharedSDK.SleepActionDismissSaveFailure.shared

@@ -13,8 +13,9 @@ import cz.alldots.app.domain.SleepSettingsChange
  * was opened for; with [startOnNight] the sheet opens on that night, which then is its root view. A plan is edited on
  * a draft ([SleepState.editor]) and a night on its own ([SleepState.nightDraft]): the dial, the days and the alarm
  * change the draft only, and it is written when it is confirmed. A change is written, then the whole overview is read
- * again, because the server moves wake days between plans and resolves the nights. While a write runs, a settings
- * change is ignored and a draft that is confirmed waits its turn. The screen has no effects: the native sheet closes
+ * again, because the server moves wake days between plans and resolves the nights. A change of the settings is shown at
+ * once and written only by [SleepAction.CommitSettings], or dropped by [SleepAction.DiscardSettings]. While a write
+ * runs, a draft that is confirmed waits its turn and a commit of the settings is ignored. The screen has no effects: the native sheet closes
  * itself.
  */
 class SleepViewModel internal constructor(
@@ -60,6 +61,8 @@ class SleepViewModel internal constructor(
             is SleepAction.PickMinutes -> session.pick(action.toChange())
             is SleepAction.PickSound -> session.pick(SleepSettingsChange(alarmSound = action.sound.toDomain()))
             is SleepAction.Draft -> onDraftAction(action)
+            SleepAction.CommitSettings -> session.commitSettings()
+            SleepAction.DiscardSettings -> session.discardSettings()
             SleepAction.ResetNight -> session.resetNight()
             SleepAction.DismissSaveFailure -> session.dismissSaveFailure()
         }

@@ -148,6 +148,7 @@ class SleepViewModelTest : MainDispatcherTest() {
         val vm = sleep(repository)
         runCurrent()
         vm.onAction(SleepAction.SetSwitch(SleepSwitch.MUTE_SEMP, on = false))
+        vm.onAction(SleepAction.CommitSettings)
         assertFalse(vm.state.value.muteSemp)
         assertTrue(vm.state.value.saving)
         runCurrent()
@@ -157,6 +158,77 @@ class SleepViewModelTest : MainDispatcherTest() {
         assertEquals(2, repository.overviewCalls)
         vm.close()
     }
+
+    @Test fun `a change of the settings is shown but not written until it is committed`() = runTest(dispatcher) {
+        val repository = FakeSleepRepository(sleepContent())
+        val vm = sleep(repository)
+        runCurrent()
+        vm.onAction(SleepAction.SetSwitch(SleepSwitch.MUTE_SEMP, on = false))
+        vm.onAction(SleepAction.PickSound(SleepAlarmSound.PIANO))
+        runCurrent()
+        assertFalse(vm.state.value.muteSemp)
+        assertEquals(SleepAlarmSound.PIANO, vm.state.value.alarmSound)
+        assertTrue(repository.writes.isEmpty())
+        vm.onAction(SleepAction.CommitSettings)
+        runCurrent()
+        val write = repository.writes.single()
+        assertTrue(write.contains("muteSemp=false"))
+        assertTrue(write.contains("alarmSound=PIANO"))
+        vm.close()
+    }
+
+    @Test fun `discarding the settings shows them as the server has them and writes nothing`() = runTest(dispatcher) {
+        val repository = FakeSleepRepository(sleepContent())
+        val vm = sleep(repository)
+        runCurrent()
+        val before = vm.state.value
+        vm.onAction(SleepAction.SetSwitch(SleepSwitch.ENABLED, on = false))
+        vm.onAction(SleepAction.PickMinutes(SleepMinutesChoice.GOAL, 450))
+        vm.onAction(SleepAction.DiscardSettings)
+        vm.onAction(SleepAction.CommitSettings)
+        runCurrent()
+        assertEquals(before.enabled, vm.state.value.enabled)
+        assertEquals(before.goalMinutes, vm.state.value.goalMinutes)
+        assertTrue(repository.writes.isEmpty())
+        vm.close()
+    }
+
+    @Test fun `committing settings nobody changed writes nothing`() = runTest(dispatcher) {
+        val repository = FakeSleepRepository(sleepContent())
+        val vm = sleep(repository)
+        runCurrent()
+        vm.onAction(SleepAction.SetSwitch(SleepSwitch.ENABLED, on = true))
+        vm.onAction(SleepAction.CommitSettings)
+        runCurrent()
+        assertTrue(repository.writes.isEmpty())
+        assertFalse(vm.state.value.saving)
+        vm.close()
+    }
+
+    @Test fun `a switch changed during the write is ignored and a failed write undoes the written ones`() =
+        runTest(dispatcher) {
+            val gate = CompletableDeferred<Unit>()
+            val repository = FakeSleepRepository(
+                sleepContent(),
+                writeAnswer = RepositoryResult.Failure(FailureKind.REJECTED),
+            )
+            val vm = sleep(repository)
+            runCurrent()
+            vm.onAction(SleepAction.SetSwitch(SleepSwitch.MUTE_SEMP, on = false))
+            repository.gate = gate
+            vm.onAction(SleepAction.CommitSettings)
+            runCurrent()
+            assertTrue(vm.state.value.saving)
+            vm.onAction(SleepAction.SetSwitch(SleepSwitch.ALARM_SNOOZE, on = false))
+            assertTrue(vm.state.value.alarmSnooze)
+            gate.complete(Unit)
+            runCurrent()
+            assertTrue(vm.state.value.muteSemp)
+            assertTrue(vm.state.value.alarmSnooze)
+            assertEquals(FailureKind.REJECTED, vm.state.value.saveFailure)
+            assertEquals(1, repository.writes.size)
+            vm.close()
+        }
 
     @Test fun `every switch of the overview writes its own setting`() = runTest(dispatcher) {
         val expected = mapOf(
@@ -171,6 +243,7 @@ class SleepViewModelTest : MainDispatcherTest() {
             val vm = sleep(repository)
             runCurrent()
             vm.onAction(SleepAction.SetSwitch(target, on = false))
+            vm.onAction(SleepAction.CommitSettings)
             runCurrent()
             assertTrue(repository.writes.single().contains(field), "$target wrote ${repository.writes}")
             vm.close()
@@ -185,6 +258,7 @@ class SleepViewModelTest : MainDispatcherTest() {
         val vm = sleep(repository)
         runCurrent()
         vm.onAction(SleepAction.SetSwitch(SleepSwitch.ENABLED, on = false))
+        vm.onAction(SleepAction.CommitSettings)
         assertFalse(vm.state.value.enabled)
         runCurrent()
         assertTrue(vm.state.value.enabled)
@@ -204,6 +278,7 @@ class SleepViewModelTest : MainDispatcherTest() {
         runCurrent()
         repository.crash = true
         vm.onAction(SleepAction.SetSwitch(SleepSwitch.MUTE_SEMP, on = false))
+        vm.onAction(SleepAction.CommitSettings)
         runCurrent()
         assertTrue(vm.state.value.saveFailed)
         assertNull(vm.state.value.saveFailure)
@@ -218,8 +293,10 @@ class SleepViewModelTest : MainDispatcherTest() {
         runCurrent()
         repository.gate = gate
         vm.onAction(SleepAction.SetSwitch(SleepSwitch.ALARM_SNOOZE, on = false))
+        vm.onAction(SleepAction.CommitSettings)
         runCurrent()
         vm.onAction(SleepAction.SetSwitch(SleepSwitch.PREP_REMINDER, on = false))
+        vm.onAction(SleepAction.CommitSettings)
         vm.onAction(SleepAction.Open(SleepScreen.GOAL))
         assertEquals(SleepScreen.MAIN, vm.state.value.screen)
         gate.complete(Unit)
@@ -235,6 +312,7 @@ class SleepViewModelTest : MainDispatcherTest() {
         vm.onAction(SleepAction.Open(SleepScreen.GOAL))
         assertEquals(SleepScreen.GOAL, vm.state.value.screen)
         vm.onAction(SleepAction.PickMinutes(SleepMinutesChoice.GOAL, 450))
+        vm.onAction(SleepAction.CommitSettings)
         assertEquals(SleepScreen.MAIN, vm.state.value.screen)
         assertEquals(450, vm.state.value.goalMinutes)
         runCurrent()
@@ -247,6 +325,7 @@ class SleepViewModelTest : MainDispatcherTest() {
         val vm = sleep(repository)
         runCurrent()
         vm.onAction(SleepAction.PickMinutes(SleepMinutesChoice.GOAL, 400))
+        vm.onAction(SleepAction.CommitSettings)
         runCurrent()
         assertEquals(480, vm.state.value.goalMinutes)
         assertEquals(FailureKind.REJECTED, vm.state.value.saveFailure)
@@ -259,8 +338,10 @@ class SleepViewModelTest : MainDispatcherTest() {
         val vm = sleep(repository)
         runCurrent()
         vm.onAction(SleepAction.PickSound(SleepAlarmSound.PIANO))
+        vm.onAction(SleepAction.CommitSettings)
         runCurrent()
         vm.onAction(SleepAction.PickMinutes(SleepMinutesChoice.REMINDER_LEAD, 45))
+        vm.onAction(SleepAction.CommitSettings)
         runCurrent()
         assertTrue(repository.writes[0].contains("alarmSound=PIANO"))
         assertTrue(repository.writes[1].contains("prepReminderMinutes=45"))
@@ -273,6 +354,7 @@ class SleepViewModelTest : MainDispatcherTest() {
         runCurrent()
         vm.close()
         vm.onAction(SleepAction.SetSwitch(SleepSwitch.ENABLED, on = false))
+        vm.onAction(SleepAction.CommitSettings)
         vm.onAction(SleepAction.Draft.EditPlan("p1"))
         vm.onAction(SleepAction.Retry)
         runCurrent()
@@ -297,6 +379,7 @@ class SleepViewModelTest : MainDispatcherTest() {
         runCurrent()
         repository.gate = gate
         vm.onAction(SleepAction.SetSwitch(SleepSwitch.MUTE_SEMP, on = false))
+        vm.onAction(SleepAction.CommitSettings)
         runCurrent()
         vm.close()
         gate.complete(Unit)
