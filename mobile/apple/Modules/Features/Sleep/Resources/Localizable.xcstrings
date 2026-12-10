@@ -2833,22 +2833,6 @@
         }
       }
     },
-    "sleep.mode.header" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sleep mode"
-          }
-        },
-        "cs" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Režim spánku"
-          }
-        }
-      }
-    },
     "sleep.mode.footer" : {
       "localizations" : {
         "en" : {

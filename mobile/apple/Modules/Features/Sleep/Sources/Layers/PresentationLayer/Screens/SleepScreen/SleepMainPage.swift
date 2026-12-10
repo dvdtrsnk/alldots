@@ -19,7 +19,6 @@ struct SleepMainPage: View {
             SleepScheduleSections(state: state, send: send)
             preparationSection
             alarmSection
-            SleepModeSection(editing: $triggerEditing)
             SleepTriggersSection(editing: $triggerEditing)
         }
         .formStyle(.grouped)
