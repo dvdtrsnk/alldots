@@ -17,6 +17,8 @@ const templateSchema = z
     timeFrom: z.string().nullable(),
     timeTo: z.string().nullable(),
     notifications: z.boolean(),
+    // Templates stored before the property existed have no `alarm`; they ring no alarm.
+    alarm: z.boolean().default(false),
     flagged: z.boolean(),
     description: z.string().nullable(),
   })

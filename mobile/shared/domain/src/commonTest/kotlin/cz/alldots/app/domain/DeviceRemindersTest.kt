@@ -34,13 +34,14 @@ private fun task(
     notifications: Boolean = true,
     status: String? = CalendarEntry.STATUS_OPEN,
     carriedFrom: String? = null,
+    alarm: Boolean = false,
 ) = entry(
     id = id,
     kind = CalendarEntryKind.TASK,
     calendarId = "tasks",
     schedule = CalendarSchedule(day(date), null, at?.let(::time), null),
     status = status,
-).copy(notifications = notifications, carriedFrom = carriedFrom?.let(::day))
+).copy(notifications = notifications, carriedFrom = carriedFrom?.let(::day), alarm = alarm)
 
 private fun night(evening: String, bed: String = "23:00", wake: String = "06:45") =
     SleepNight(day(evening), "p1", "Weekdays", time(bed), time(wake), alarm = true, changed = false, 0)
@@ -191,6 +192,33 @@ class PlanDeviceRemindersTest {
             planned.map { Triple(it.key, "${it.fireAt}", "${it.startsAt}") },
         )
         assertTrue(planned.all { it.itemId.isEmpty() && it.title.isEmpty() && it.kind == ReminderKind.BEDTIME })
+    }
+
+    @Test
+    fun onlyTheReminderOfATaskThatRingsAsAnAlarmIsMarkedAndAMovedOneStaysMarked() {
+        val nights = listOf(night("2026-10-16", bed = "23:00", wake = "06:45"))
+        val ringing = task("ring", at = "15:00", alarm = true)
+        val quiet = task("quiet", at = "16:00")
+        val silentAlarm = task("silent", at = "17:00", notifications = false, alarm = true)
+        val alerted = event("e1").copy(alarm = true)
+        val inTheNight = task("night", date = "2026-10-16", at = "23:30", alarm = true)
+
+        val planned = plan(
+            sources(
+                ringing,
+                quiet,
+                silentAlarm,
+                alerted,
+                inTheNight,
+                sleep = ReminderSleep(muteSemp = true, prepMinutes = null, nights),
+            ),
+        )
+
+        assertEquals(
+            listOf("e1" to false, "ring" to true, "quiet" to false, "night" to true),
+            planned.map { it.itemId to it.alarm },
+        )
+        assertEquals(Instant.parse("2026-10-17T04:45:00Z"), planned.last().fireAt)
     }
 
     @Test

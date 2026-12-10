@@ -6,10 +6,10 @@ import Foundation
 @preconcurrency internal import SharedSDK
 
 /// The shared layer's `DeviceAlarms` on the system's alarms: AlarmKit on iOS and iPadOS, which rings through silent
-/// mode and a Focus; macOS has no AlarmKit, so it reports that it is unsupported and holds nothing. It decides
-/// nothing: which alarms ring is the Kotlin `SleepAlarmSync`. An alarm has no countdown, so it needs no Live Activity
-/// and the app no widget extension; a wake mission's alert has a second button, `OpenWakeGuardIntent`, that opens the
-/// app. Every call comes on the main thread, and so does every callback.
+/// mode and a Focus; macOS has no AlarmKit, so it reports that it is unsupported and holds nothing. It decides nothing:
+/// which alarms ring is the Kotlin `SleepAlarmSync` and `TaskAlarmSync`. An alarm has no countdown, so it needs no Live
+/// Activity and the app no widget extension; a wake mission's alert has a second button, `OpenWakeGuardIntent`, that
+/// opens the app. Every call comes on the main thread, and so does every callback.
 @MainActor
 final class DeviceAlarmScheduler: NSObject {}
 
@@ -35,6 +35,15 @@ extension DeviceAlarmScheduler: @preconcurrency SharedSDK.DeviceAlarms {
         // task that holds no state of this object and ends with its answer, which it hands over exactly once.
         let date = Date(timeIntervalSince1970: TimeInterval(ringAtEpochSeconds))
         Task { @MainActor in callback(await Self.systemSchedule(at: date, opensWakeGuard: opensWakeGuard)) }
+    }
+
+    func scheduleReminder(
+        ringAtEpochSeconds: Int64,
+        title: String,
+        callback: @escaping (SharedSDK.DeviceAlarmScheduling) -> Void
+    ) {
+        let date = Date(timeIntervalSince1970: TimeInterval(ringAtEpochSeconds))
+        Task { @MainActor in callback(await Self.systemScheduleReminder(at: date, title: title)) }
     }
 
     func cancel(id: String) -> Bool {
@@ -98,6 +107,17 @@ extension DeviceAlarmScheduler {
         LocalizedStringResource(stringLiteral: String(localized: key, bundle: .module))
     }
 
+    /// The alert of a task's reminder: the task's own title, or the generic one for a task without a title.
+    static func reminderAlert(title: String) -> AlarmPresentation.Alert {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = trimmed.isEmpty ? finished("alarm.task.title") : LocalizedStringResource(stringLiteral: trimmed)
+        if #available(iOS 26.1, *) {
+            return AlarmPresentation.Alert(title: text)
+        }
+        let stop = AlarmButton(text: finished("alarm.stop"), textColor: .white, systemImageName: "stop.circle")
+        return AlarmPresentation.Alert(title: text, stopButton: stop)
+    }
+
     static func alert(opensWakeGuard: Bool) -> AlarmPresentation.Alert {
         let title = finished("alarm.sleep.title")
         let scan: AlarmButton? = opensWakeGuard ? scanButton : nil
@@ -158,6 +178,25 @@ private extension DeviceAlarmScheduler {
         }
     }
 
+    static func systemScheduleReminder(at date: Date, title: String) async -> SharedSDK.DeviceAlarmScheduling {
+        guard AlarmManager.shared.authorizationState != .denied else {
+            return SharedSDK.DeviceAlarmSchedulingRefused(failure: .notAuthorized)
+        }
+        let configuration = AlarmManager.AlarmConfiguration<AlldotsAlarmMetadata>.alarm(
+            schedule: .fixed(date),
+            attributes: AlarmAttributes(
+                presentation: AlarmPresentation(alert: reminderAlert(title: title)),
+                tintColor: .accentColor
+            )
+        )
+        do {
+            let alarm = try await AlarmManager.shared.schedule(id: UUID(), configuration: configuration)
+            return SharedSDK.DeviceAlarmSchedulingScheduled(id: alarm.id.uuidString)
+        } catch {
+            return failure(error)
+        }
+    }
+
     static func systemCancel(id: String) -> Bool {
         guard let identifier = UUID(uuidString: id) else { return false }
         do {
@@ -192,6 +231,10 @@ private extension DeviceAlarmScheduler {
     static func systemRequestAuthorization() async -> SharedSDK.DeviceAlarmAuthorization { .unsupported }
 
     static func systemSchedule(at date: Date, opensWakeGuard: Bool) async -> SharedSDK.DeviceAlarmScheduling {
+        SharedSDK.DeviceAlarmSchedulingRefused(failure: .unsupported)
+    }
+
+    static func systemScheduleReminder(at date: Date, title: String) async -> SharedSDK.DeviceAlarmScheduling {
         SharedSDK.DeviceAlarmSchedulingRefused(failure: .unsupported)
     }
 

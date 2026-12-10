@@ -5,10 +5,11 @@ import SleepFeature
 import UserNotifications
 
 /// The notification centre of the process: the permission, this device's push registration, the reminders it schedules
-/// itself, the number on its icon, the system alarms of the sleep plan and the notification the person tapped, which
-/// the first signed-in scene opens. What each step reads, which reminders and alarms there are and where a tap leads is
-/// decided by the shared `DeviceNotificationService` and `SleepAlarmService`, which plan from the data the device keeps
-/// offline; this class only carries it to the system.
+/// itself, the number on its icon, the system alarms of the sleep plan and of the tasks that ring as an alarm, and the
+/// notification the person tapped, which the first signed-in scene opens. What each step reads, which reminders and
+/// alarms there are and where a tap leads is decided by the shared `DeviceNotificationService`, `SleepAlarmService` and
+/// `TaskAlarmService`, which plan from the data the device keeps offline; this class only carries it to the system. A
+/// task reminder whose alarm the device holds is not also scheduled as a notification.
 ///
 /// `reconcile()` brings all of it in step at once. It runs when a signed-in scene shows or becomes active, a short
 /// while after the kept data may have changed, when the device's clock or time zone changes, when a silent push asks,
@@ -28,6 +29,7 @@ final class AppNotifications {
     // MARK: - Dependencies
     private let service: any DeviceNotificationService
     private let alarms: any SleepAlarmService
+    private let taskAlarms: any TaskAlarmService
     private let center: any LocalNotificationCenter
     /// The wake missions and the sleep alarm sync of the device, which this owner gives to every scene.
     let deviceServices: DeviceServices
@@ -74,6 +76,7 @@ final class AppNotifications {
     init(
         service: any DeviceNotificationService,
         alarms: any SleepAlarmService,
+        taskAlarms: any TaskAlarmService,
         center: any LocalNotificationCenter,
         environment: PushEnvironment,
         deviceServices: DeviceServices,
@@ -86,6 +89,7 @@ final class AppNotifications {
         self.deviceServices = deviceServices
         self.service = service
         self.alarms = alarms
+        self.taskAlarms = taskAlarms
         self.center = center
         self.environment = environment
         self.changeDelay = changeDelay
@@ -143,23 +147,28 @@ final class AppNotifications {
         await requestPermission()
     }
 
-    /// Brings the device in step with what the shared layer plans: when notifications are allowed, registers this
-    /// device once per sign-in, schedules the reminders and sets the icon's number; in any case keeps the sleep alarms
-    /// in step, which depend on the permission for alarms instead. While a run is in progress, it runs once more after
-    /// it and answers that run. The task answers whether the reminders were planned; a plan that could not be read
-    /// keeps the reminders the device holds.
+    /// Brings the device in step with what the shared layer plans: first the alarms of the tasks that ring as an alarm,
+    /// then, when notifications are allowed, registers this device once per sign-in, schedules the reminders that do
+    /// not ring as an alarm and sets the icon's number; in any case keeps the sleep alarms in step. The alarms depend
+    /// on the permission for alarms instead; a task whose alarm the device refused reminds by its notification. While a
+    /// run is in progress, it runs once more after it and answers that run. The task answers whether the reminders were
+    /// planned; a plan that could not be read keeps the reminders the device holds.
     @discardableResult
     func reconcile() -> Task<Bool, Never> {
         if let running {
             runsAgain = true
             return running
         }
+        // A request made before the run's first pass starts counts as one made during the run: it runs once more.
+        runsAgain = false
         let run = Task { @MainActor in
             var planned: Bool
+            var again: Bool
             repeat {
-                self.runsAgain = false
                 planned = await self.reconcileOnce()
-            } while self.runsAgain
+                again = self.runsAgain
+                self.runsAgain = false
+            } while again
             self.running = nil
             return planned
         }
@@ -198,13 +207,14 @@ final class AppNotifications {
         deadline.cancel()
     }
 
-    /// Nobody is signed in: the reminders, the number and the sleep alarms of the person who was are removed.
+    /// Nobody is signed in: the reminders, the number and the sleep and task alarms of the person who was are removed.
     func signedOut() async {
         askedForToken = false
         let held = await scheduledReminders() + scheduledTriggers()
         center.removePending(held.map(\.identifier))
         await center.setBadge(0)
         await alarms.removeSleepAlarms()
+        await taskAlarms.removeTaskAlarms()
     }
 
     /// APNs issued `deviceToken` for this device.
@@ -238,12 +248,13 @@ final class AppNotifications {
 // MARK: - Build
 extension AppNotifications {
 
-    /// The notifications of the process over the shared layer, which serves both as the notification service and as
-    /// the sleep alarm service, and over the system's notification center.
+    /// The notifications of the process over the shared layer, which serves as the notification service and as the
+    /// sleep and task alarm services, and over the system's notification center.
     convenience init(shared: SharedDeviceNotifications) {
         self.init(
             service: shared,
             alarms: shared,
+            taskAlarms: shared,
             center: SystemNotificationCenter(),
             environment: AppNotifications.buildEnvironment(),
             deviceServices: shared.deviceServices
@@ -263,12 +274,13 @@ private extension AppNotifications {
 
     func reconcileOnce() async -> Bool {
         var planned = false
+        let ringing = await taskAlarms.syncTaskAlarms()?.ringing ?? []
         if await center.isAuthorized() {
             if !askedForToken {
                 askedForToken = true
                 registerForRemoteNotifications?()
             }
-            planned = await resyncReminders()
+            planned = await resyncReminders(except: ringing)
             await resyncTriggers()
             await updateBadge()
         }
@@ -286,11 +298,14 @@ private extension AppNotifications {
     }
 
     /// Schedules the reminders planned now that the device does not hold yet and removes the ones it holds that are
-    /// no longer planned or have changed; keeps them all when the plan could not be read.
-    func resyncReminders() async -> Bool {
+    /// no longer planned or have changed; keeps them all when the plan could not be read. A reminder in `ringing` rings
+    /// as an alarm, so it is not scheduled as a notification too.
+    func resyncReminders(except ringing: Set<String>) async -> Bool {
         let start = now()
         guard let reminders = await service.reminders(from: start) else { return false }
-        let planned = reminders.filter { $0.fireAt > start }.map(notification(for:))
+        let planned = reminders
+            .filter { $0.fireAt > start && !ringing.contains($0.identifier) }
+            .map(notification(for:))
         let held = await scheduledReminders()
         let stale = held.filter { !planned.contains($0) }.map(\.identifier)
         if !stale.isEmpty { center.removePending(stale) }

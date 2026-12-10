@@ -43,7 +43,8 @@ data class SleepNightEntry(
  * for a task without an end); all are `null` for an all-day entry. For a derived entry only the fields its kind
  * uses are set, and it has no [version], the token a write of the stored item sends as `ifVersion`.
  * [alertMinutes] and [travelMinutes] say how long before its start an event reminds of itself (`null` for no alert),
- * [notifications] whether a task reminds of itself at its time.
+ * [notifications] whether a task reminds of itself at its time, and [alarm] whether that reminder rings as a system
+ * alarm.
  */
 data class CalendarEntry(
     val id: String,
@@ -73,6 +74,7 @@ data class CalendarEntry(
     val alertMinutes: Int? = null,
     val travelMinutes: Int? = null,
     val notifications: Boolean = false,
+    val alarm: Boolean = false,
 ) {
     /** Whether a task is done. */
     val isDone: Boolean get() = status == STATUS_DONE

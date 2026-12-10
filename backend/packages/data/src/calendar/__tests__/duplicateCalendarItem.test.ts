@@ -499,6 +499,7 @@ describe("duplicate a calendar item (issue gh-1796)", () => {
         flagged: true,
         description: "With the figures",
         notifications: true,
+        alarm: true,
       });
       const [ann, bob] = [await f.create("people", { name: "Ann" }), await f.create("people", { name: "Bob" })];
       const file = await f.create("files", { name: "report.pdf" });
@@ -535,6 +536,7 @@ describe("duplicate a calendar item (issue gh-1796)", () => {
         flagged: true,
         description: "With the figures",
         notifications: true,
+        alarm: true,
         status: "notDone",
       });
       for (const key of ["completedOn", "completedAt", "seriesId", "occurrenceDate"]) {

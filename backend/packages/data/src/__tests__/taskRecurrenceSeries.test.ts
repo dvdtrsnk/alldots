@@ -427,7 +427,7 @@ describe("recurring task series (issues #1605, #1670)", () => {
       }
     });
 
-    it("takes name, times and notifications from the template and flag and description from the completed item", async () => {
+    it("takes name, times, notifications and alarm from the template and flag and description from the completed item", async () => {
       const task = await runInTenant(tenant, () =>
         cp.createItem({
           databaseId: tasks,
@@ -453,6 +453,7 @@ describe("recurring task series (issues #1605, #1670)", () => {
             timeFrom: "09:00",
             timeTo: "10:30",
             notifications: true,
+            alarm: true,
             flagged: false,
             description: "Template notes",
           },
@@ -467,6 +468,7 @@ describe("recurring task series (issues #1605, #1670)", () => {
         timeFrom: "09:00",
         timeTo: "10:30",
         notifications: true,
+        alarm: true,
         flagged: true,
         description: "Current notes",
         date: "2026-10-19",

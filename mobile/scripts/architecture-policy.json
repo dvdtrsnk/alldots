@@ -669,6 +669,11 @@
         "details.project",
         "details.project.hint",
         "details.project.hintLinked",
+        "details.reminder",
+        "details.reminder.alarm",
+        "details.reminder.alarmHint",
+        "details.reminder.notification",
+        "details.reminder.off",
         "details.removeFile",
         "details.repeat",
         "details.repeat.hint",
@@ -1014,7 +1019,7 @@
       "android": null,
       "apple": "CoreKit",
       "keys": [],
-      "appleOnly": ["alarm.scan", "alarm.sleep.title", "alarm.stop"]
+      "appleOnly": ["alarm.scan", "alarm.sleep.title", "alarm.stop", "alarm.task.title"]
     },
     {
       "android": ":android:feature:home",

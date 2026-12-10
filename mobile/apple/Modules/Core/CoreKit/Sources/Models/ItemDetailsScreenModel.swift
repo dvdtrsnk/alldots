@@ -35,6 +35,8 @@ public struct ItemDetailsState: Equatable, Sendable {
     public var description: String
     public var place: String
     public var flagged: Bool
+    /// How a task reminds of itself at its time (or at 9:00 without one); always `off` for an event.
+    public var reminder: TaskReminder
     public var date: String?
     public var endDate: String?
     public var timeFrom: String?
@@ -83,6 +85,7 @@ public struct ItemDetailsState: Equatable, Sendable {
         description: String = "",
         place: String = "",
         flagged: Bool = false,
+        reminder: TaskReminder = .off,
         date: String? = nil,
         endDate: String? = nil,
         timeFrom: String? = nil,
@@ -119,6 +122,7 @@ public struct ItemDetailsState: Equatable, Sendable {
         self.description = description
         self.place = place
         self.flagged = flagged
+        self.reminder = reminder
         self.date = date
         self.endDate = endDate
         self.timeFrom = timeFrom
@@ -199,6 +203,8 @@ public enum ItemDetailsAction: Equatable, Sendable {
     case setDescription(String)
     case setPlace(String)
     case setFlagged(Bool)
+    /// How a task reminds of itself at its time; an event and a task without a day ignore it.
+    case setReminder(TaskReminder)
     /// A new day; `nil` removes the day (and so the times) of a task. An event always has a day.
     case setDate(String?)
     /// The start switch of a task: on starts at 9:00, off removes start and end.

@@ -5,6 +5,7 @@ import cz.alldots.app.core.ItemKind
 import cz.alldots.app.core.LinkedValue
 import cz.alldots.app.core.ProjectRef
 import cz.alldots.app.core.RepeatRule
+import cz.alldots.app.core.TaskReminder
 import cz.alldots.app.core.TaskRepeat
 import cz.alldots.app.core.TaskStatus
 import cz.alldots.app.core.ValueLink
@@ -19,8 +20,8 @@ data class Schedule(
 
 /**
  * A task or an event as the shared Podrobnosti sheet and the task lists show it. Fields that only one kind has are
- * empty for the other: tasks have a [status], a [flagged] mark, an [effectiveDate] and a [repeat]; events have a
- * [place], an [endDate] and a [company]. [version] is what the next write must name (`ifVersion`).
+ * empty for the other: tasks have a [status], a [flagged] mark, a [reminder], an [effectiveDate] and a [repeat];
+ * events have a [place], an [endDate] and a [company]. [version] is what the next write must name (`ifVersion`).
  */
 data class WorkItem(
     val kind: ItemKind,
@@ -32,6 +33,7 @@ data class WorkItem(
     val status: TaskStatus = TaskStatus.NOT_DONE,
     val effectiveDate: String? = null,
     val flagged: Boolean = false,
+    val reminder: TaskReminder = TaskReminder.OFF,
     val repeat: TaskRepeat = TaskRepeat.NONE,
     /**
      * The rule of a repeating task, or of the series of an event, `null` when it does not repeat or the server sent a
@@ -105,6 +107,9 @@ sealed interface ItemChange {
     data class Description(val text: String) : ItemChange
     data class Place(val text: String) : ItemChange
     data class Flagged(val flagged: Boolean) : ItemChange
+
+    /** How a task reminds of itself at its time. */
+    data class Reminder(val reminder: TaskReminder) : ItemChange
     data class Reschedule(val schedule: Schedule) : ItemChange
     /** A preset, or [TaskRepeat.CUSTOM] with the [rule] the person composed. */
     data class Repeat(val repeat: TaskRepeat, val rule: RepeatRule? = null) : ItemChange

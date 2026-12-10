@@ -68,7 +68,7 @@ function isCalendarDate(value: unknown): value is string {
  *   occurrences have reached) gets no next instance: the completed occurrence is its last.
  * - A stored done or won't-do occurrence on that date (closed ahead in the calendar) is passed over to the date
  *   after it. A stored open one becomes the current occurrence and nothing is created, so at most one per date.
- * - Otherwise the next instance gets the date, `seriesId` and `recurrence`, template `name`/times/`notifications`
+ * - Otherwise the next instance gets the date, `seriesId` and `recurrence`, template `name`/times/`notifications`/`alarm`
  *   and the completed occurrence's `flagged`/`description`. The series row, carried edges and value-link sources
  *   move to it; the template is unchanged.
  *
@@ -158,6 +158,7 @@ function templateProperties(template: TaskRecurrenceTemplate): Record<string, un
     timeFrom: template.timeFrom,
     timeTo: template.timeTo,
     notifications: template.notifications,
+    alarm: template.alarm,
   };
 }
 

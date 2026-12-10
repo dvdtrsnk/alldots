@@ -10,6 +10,7 @@ import cz.alldots.app.core.ProjectRef
 import cz.alldots.app.core.RepeatFrequency
 import cz.alldots.app.core.RepeatRule
 import cz.alldots.app.core.StoredSession
+import cz.alldots.app.core.TaskReminder
 import cz.alldots.app.core.TaskRepeat
 import cz.alldots.app.core.TaskStatus
 import cz.alldots.app.domain.ItemChange
@@ -233,6 +234,49 @@ class WorkRepositoriesTest {
         val sent = Json.parseToJsonElement(bodies.first { it.contains("\"properties\"") }).jsonObject
         assertTrue("date" !in sent.getValue("properties").jsonObject)
         assertTrue("relations" !in sent)
+    }
+
+    @Test
+    fun aTaskRemindsAsItsNotificationsAndAlarmSwitchesSayAndAnAlarmAloneRemindsOfNothing() = runTest {
+        val cases = listOf(
+            "" to TaskReminder.OFF,
+            ""","alarm":true""" to TaskReminder.OFF,
+            ""","notifications":true""" to TaskReminder.NOTIFICATION,
+            ""","notifications":true,"alarm":false""" to TaskReminder.NOTIFICATION,
+            ""","notifications":true,"alarm":true""" to TaskReminder.ALARM,
+        )
+        for ((switches, expected) in cases) {
+            val json = TASK_JSON.replace(""""description":"Za zari"""", """"description":"Za zari"$switches""")
+            val data = work {
+                if (it.url.encodedPath == "/api/items/$TASK_ID") json(json) else standard(it)
+            }
+
+            assertEquals(expected, loaded(data).reminder, switches)
+        }
+    }
+
+    @Test
+    fun aWayToRemindIsWrittenAsBothSwitchesTogether() = runTest {
+        val data = work { standard(it) }
+        val task = loaded(data)
+        requests.clear()
+        bodies.clear()
+
+        for (reminder in listOf(TaskReminder.OFF, TaskReminder.NOTIFICATION, TaskReminder.ALARM)) {
+            assertIs<RepositoryResult.Content<WorkItem>>(data.details.update(task, ItemChange.Reminder(reminder)))
+        }
+
+        val sent = requests.indices.filter { requests[it].method.value == "PATCH" }.map {
+            Json.parseToJsonElement(bodies[it]).jsonObject.getValue("properties").toString()
+        }
+        assertEquals(
+            listOf(
+                """{"notifications":false,"alarm":false}""",
+                """{"notifications":true,"alarm":false}""",
+                """{"notifications":true,"alarm":true}""",
+            ),
+            sent,
+        )
     }
 
     @Test

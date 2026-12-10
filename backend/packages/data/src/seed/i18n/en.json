@@ -90,6 +90,7 @@
   "property.tasks.status.option.missed": "Missed",
   "property.tasks.time.name": "Time",
   "property.tasks.notifications.name": "Notifications",
+  "property.tasks.alarm.name": "Alarm",
   "property.tasks.project.name": "Project",
   "property.tasks.healthRecords.name": "Health records",
 

@@ -49,6 +49,11 @@ export interface CalendarTimelineItem {
   travelMinutes: number | null;
   /** Whether a Task notifies at its time; always `false` for an Event. */
   notifications: boolean;
+  /**
+   * Whether a Task that notifies rings a system alarm on the phone at that moment instead of a plain notification;
+   * always `false` for an Event. Without `notifications` it rings nothing.
+   */
+  alarm: boolean;
   place: string | null;
   project: { id: string; name: string; color: string | null } | null;
   people: { id: string; name: string }[];

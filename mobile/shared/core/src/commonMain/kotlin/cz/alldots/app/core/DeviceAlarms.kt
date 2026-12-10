@@ -45,6 +45,12 @@ interface DeviceAlarms {
      */
     fun schedule(ringAtEpochSeconds: Long, opensWakeGuard: Boolean, callback: (DeviceAlarmScheduling) -> Unit)
 
+    /**
+     * Rings a one-off alarm at [ringAtEpochSeconds] for a task's reminder, whose alert shows the task's [title]; the
+     * person is asked to allow alarms when never asked.
+     */
+    fun scheduleReminder(ringAtEpochSeconds: Long, title: String, callback: (DeviceAlarmScheduling) -> Unit)
+
     /** Removes the alarm [id], or stops it when it rings; `false` when the device could not. A gone alarm counts as removed. */
     fun cancel(id: String): Boolean
 
@@ -66,14 +72,18 @@ class UnavailableDeviceAlarms : DeviceAlarms {
     ) =
         callback(DeviceAlarmScheduling.Refused(DeviceAlarmFailure.UNSUPPORTED))
 
+    override fun scheduleReminder(ringAtEpochSeconds: Long, title: String, callback: (DeviceAlarmScheduling) -> Unit) =
+        callback(DeviceAlarmScheduling.Refused(DeviceAlarmFailure.UNSUPPORTED))
+
     override fun cancel(id: String): Boolean = true
 
     override fun held(callback: (List<HeldDeviceAlarm>?) -> Unit) = callback(emptyList())
 }
 
 /**
- * Where the app remembers which alarm of the device belongs to which ring of the sleep plan, as key to platform
- * identifier, across restarts. The device's alarms cannot say it themselves.
+ * Where the app remembers which alarm of the device belongs to which ring, as key to platform identifier, across
+ * restarts: the sleep plan's, the debug tool's and the task reminders', each under its own key prefix. The device's
+ * alarms cannot say it themselves.
  */
 interface SleepAlarmLedger {
     fun load(): Map<String, String>

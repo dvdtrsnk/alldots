@@ -55,6 +55,28 @@ final class DeviceAlarmsTests: XCTestCase {
     }
 
     @MainActor
+    func testSigningOutRemovesTheTaskAlarmsAndLeavesTheSleepPlansToItsOwnSync() async throws {
+        let device = ScriptedDevice(held: [("t1", .scheduled), ("s1", .scheduled)])
+        let ledger = SharedSDK.InMemorySleepAlarmLedger()
+        ledger.save(entries: ["task:t:2026-12-10T12:00:00Z|1": "t1", "sleep:2026-12-11T05:45:00Z": "s1"])
+        let sdk = SharedSDK.DevicePushSDK(
+            sessionStorage: SharedSDK.InMemorySessionStorage(),
+            subscriptions: SharedSDK.InMemoryPushSubscriptionStorage(),
+            alarms: device,
+            sleepAlarmLedger: ledger,
+            wakeStorage: SharedSDK.InMemoryWakeStorage(),
+            dataDirectory: nil
+        )
+
+        let outcome = try await sdk.taskAlarms.signedOut()
+
+        XCTAssertEqual(outcome.result, .synced)
+        XCTAssertEqual(outcome.ringing, [])
+        XCTAssertEqual(device.cancelled, ["t1"])
+        XCTAssertEqual(ledger.load(), ["sleep:2026-12-11T05:45:00Z": "s1"])
+    }
+
+    @MainActor
     func testADeviceThatIsUnsupportedIsLeftAlone() async throws {
         let device = ScriptedDevice(held: [("a1", .scheduled)])
         device.state = .unsupported
@@ -112,6 +134,16 @@ final class DeviceAlarmsTests: XCTestCase {
     }
 
     @MainActor
+    func testATaskAlarmShowsTheTaskTitleAndAnUntitledOneTheGenericTitle() {
+        let titled = DeviceAlarmScheduler.reminderAlert(title: "  Call the doctor ")
+        XCTAssertEqual(String(localized: titled.title), "Call the doctor")
+        XCTAssertNil(titled.secondaryButton)
+        let untitled = String(localized: DeviceAlarmScheduler.reminderAlert(title: " ").title)
+        XCTAssertFalse(untitled.isEmpty)
+        XCTAssertNotEqual(untitled, "alarm.task.title", "The title must not be the raw key")
+    }
+
+    @MainActor
     func testTheLimitIsRefusedAndAnyOtherFailureIsNotExplained() {
         let limit = DeviceAlarmScheduler.failure(AlarmManager.AlarmError.maximumLimitReached)
         XCTAssertEqual((limit as? SharedSDK.DeviceAlarmSchedulingRefused)?.failure, .limitReached)
@@ -134,6 +166,15 @@ final class DeviceAlarmsTests: XCTestCase {
         let scheduler = DeviceAlarmScheduler()
         var answer: SharedSDK.DeviceAlarmScheduling?
         scheduler.schedule(ringAtEpochSeconds: 1_800_000_000, opensWakeGuard: true) { answer = $0 }
+        for _ in 0..<500 where answer == nil { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual((answer as? SharedSDK.DeviceAlarmSchedulingRefused)?.failure, .unsupported)
+    }
+
+    @MainActor
+    func testMacOSRefusesToRingATaskAlarmAsUnsupported() async throws {
+        let scheduler = DeviceAlarmScheduler()
+        var answer: SharedSDK.DeviceAlarmScheduling?
+        scheduler.scheduleReminder(ringAtEpochSeconds: 1_800_000_000, title: "Call") { answer = $0 }
         for _ in 0..<500 where answer == nil { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertEqual((answer as? SharedSDK.DeviceAlarmSchedulingRefused)?.failure, .unsupported)
     }
@@ -173,6 +214,14 @@ extension ScriptedDevice: @preconcurrency SharedSDK.DeviceAlarms {
     func schedule(
         ringAtEpochSeconds: Int64,
         opensWakeGuard: Bool,
+        callback: @escaping (SharedSDK.DeviceAlarmScheduling) -> Void
+    ) {
+        callback(SharedSDK.DeviceAlarmSchedulingFailed.shared)
+    }
+
+    func scheduleReminder(
+        ringAtEpochSeconds: Int64,
+        title: String,
         callback: @escaping (SharedSDK.DeviceAlarmScheduling) -> Void
     ) {
         callback(SharedSDK.DeviceAlarmSchedulingFailed.shared)

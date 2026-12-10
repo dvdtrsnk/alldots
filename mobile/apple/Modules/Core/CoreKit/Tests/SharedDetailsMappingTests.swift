@@ -274,6 +274,22 @@ final class SharedDetailsMappingTests: XCTestCase {
     }
 }
 
+// MARK: - Reminder
+extension SharedDetailsMappingTests {
+
+    @MainActor
+    func testDetailsMapAndSendEveryWayATaskReminds() throws {
+        typealias Pair = (SharedSDK.TaskReminder, CoreKit.TaskReminder)
+        let pairs: [Pair] = [(.off, .off), (.notification, .notification), (.alarm, .alarm)]
+        for (shared, expected) in pairs {
+            XCTAssertEqual(Details.state(detailsState(.content, reminder: shared)).reminder, expected)
+            let sent = Details.action(.setReminder(expected))
+            let action = try XCTUnwrap(sent as? SharedSDK.ItemDetailsActionSetReminder)
+            XCTAssertEqual(action.reminder, shared)
+        }
+    }
+}
+
 // MARK: - Series
 extension SharedDetailsMappingTests {
 
@@ -310,6 +326,7 @@ private extension SharedDetailsMappingTests {
         description: String = "",
         place: String = "",
         flagged: Bool = false,
+        reminder: SharedSDK.TaskReminder = .off,
         date: String? = nil,
         endDate: String? = nil,
         timeFrom: String? = nil,
@@ -349,6 +366,7 @@ private extension SharedDetailsMappingTests {
             description: description,
             place: place,
             flagged: flagged,
+            reminder: reminder,
             date: date,
             endDate: endDate,
             timeFrom: timeFrom,

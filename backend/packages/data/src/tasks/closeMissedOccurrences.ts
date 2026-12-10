@@ -113,6 +113,7 @@ export async function closeMissedOccurrence(
         timeFrom: template.timeFrom,
         timeTo: template.timeTo,
         notifications: template.notifications,
+        alarm: template.alarm,
         flagged: template.flagged,
         description: template.description,
         status: "notDone",

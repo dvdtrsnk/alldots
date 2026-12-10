@@ -210,6 +210,7 @@ final class AppNotificationsTests: XCTestCase {
         XCTAssertEqual(center.removed, [["reminder.e1"]])
         XCTAssertEqual(center.badges, [0])
         XCTAssertEqual(service.alarmRuns, [.removal])
+        XCTAssertEqual(service.taskAlarmRuns, [.removal])
     }
 
     // MARK: - Reconciling
@@ -312,6 +313,7 @@ extension AppNotificationsTests {
         let notifications = AppNotifications(
             service: service,
             alarms: service,
+            taskAlarms: service,
             center: center,
             environment: environment,
             deviceServices: SharedDeviceNotifications(sessionStore: .memory).deviceServices,

@@ -3,6 +3,7 @@ package cz.alldots.app.data
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.ItemKind
 import cz.alldots.app.core.LinkedValue
+import cz.alldots.app.core.TaskReminder
 import cz.alldots.app.core.TaskRepeat
 import cz.alldots.app.core.TaskStatus
 import cz.alldots.app.domain.CalendarDay
@@ -173,6 +174,7 @@ internal class HttpItemRepository(
         is ItemChange.Description,
         is ItemChange.Place,
         is ItemChange.Flagged,
+        is ItemChange.Reminder,
         is ItemChange.Reschedule,
         -> writes.patch(item.id, change.properties(item.kind), item.version).map { }
         is ItemChange.Repeat -> setRepeat(item, change)
@@ -223,6 +225,10 @@ private fun ItemChange.properties(kind: ItemKind): JsonObject = JsonObject(
         is ItemChange.Description -> mapOf(WorkKeys.DESCRIPTION to JsonPrimitive(text))
         is ItemChange.Place -> mapOf(WorkKeys.PLACE to JsonPrimitive(text))
         is ItemChange.Flagged -> mapOf(WorkKeys.FLAGGED to JsonPrimitive(flagged))
+        is ItemChange.Reminder -> mapOf(
+            WorkKeys.NOTIFICATIONS to JsonPrimitive(reminder != TaskReminder.OFF),
+            WorkKeys.ALARM to JsonPrimitive(reminder == TaskReminder.ALARM),
+        )
         is ItemChange.Reschedule -> schedule.properties(kind)
         else -> emptyMap()
     },

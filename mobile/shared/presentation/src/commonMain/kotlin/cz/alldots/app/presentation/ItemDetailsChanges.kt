@@ -12,7 +12,7 @@ import cz.alldots.app.domain.singleLineTitle
 /** What an edit of the Podrobnosti sheet asks the server to change; `null` for an edit that changes nothing. */
 internal object ItemDetailsChanges {
     fun of(action: ItemDetailsAction, item: WorkItem): ItemChange? =
-        field(action, item) ?: relation(action, item) ?: schedule(action, item)
+        field(action, item) ?: reminder(action, item) ?: relation(action, item) ?: schedule(action, item)
 
     private fun field(action: ItemDetailsAction, item: WorkItem): ItemChange? = when (action) {
         is ItemDetailsAction.SetTitle ->
@@ -30,6 +30,12 @@ internal object ItemDetailsChanges {
         is ItemDetailsAction.SetSeriesEnd -> seriesEnd(item, action.date)
         else -> null
     }
+
+    /** Only a task with a day reminds; an event never does. */
+    private fun reminder(action: ItemDetailsAction, item: WorkItem): ItemChange? =
+        (action as? ItemDetailsAction.SetReminder)?.let { ItemChange.Reminder(it.reminder) }?.takeIf {
+            item.kind == ItemKind.TASK && item.schedule.date != null && it.reminder != item.reminder
+        }
 
     private fun relation(action: ItemDetailsAction, item: WorkItem): ItemChange? = when (action) {
         is ItemDetailsAction.SelectProject -> ItemChange.Project(action.projectId)

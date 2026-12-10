@@ -179,14 +179,20 @@ function minutes(value: unknown): number | null {
 export function reminderInputs(
   kind: CalendarTimelineItem["kind"],
   properties: Record<string, unknown>,
-): Pick<CalendarTimelineItem, "alertMinutes" | "travelMinutes" | "notifications"> {
+): Pick<CalendarTimelineItem, "alertMinutes" | "travelMinutes" | "notifications" | "alarm"> {
   return kind === "event"
     ? {
         alertMinutes: minutes(properties.alertMinutes),
         travelMinutes: minutes(properties.travelMinutes),
         notifications: false,
+        alarm: false,
       }
-    : { alertMinutes: null, travelMinutes: null, notifications: properties.notifications === true };
+    : {
+        alertMinutes: null,
+        travelMinutes: null,
+        notifications: properties.notifications === true,
+        alarm: properties.alarm === true,
+      };
 }
 
 /**

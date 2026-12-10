@@ -2358,13 +2358,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Plánují se přímo v telefonu, fungují i offline"
+            "value" : "Plánují se přímo v telefonu, fungují i offline. U úkolu můžeš v detailu místo oznámení zapnout budík."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Scheduled on the phone itself, they work offline too"
+            "value" : "Scheduled on the phone itself, they work offline too. In a task’s details, an alarm can ring instead of a notification."
           }
         }
       }

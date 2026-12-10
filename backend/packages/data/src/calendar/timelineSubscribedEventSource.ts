@@ -269,6 +269,7 @@ export async function readSubscribedEventTimelineItems(
       alertMinutes: null,
       travelMinutes: null,
       notifications: false,
+      alarm: false,
       project: null,
       people: [],
       transcript: null,

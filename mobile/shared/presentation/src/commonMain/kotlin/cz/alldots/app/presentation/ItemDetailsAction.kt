@@ -2,6 +2,7 @@ package cz.alldots.app.presentation
 
 import cz.alldots.app.core.LinkedValue
 import cz.alldots.app.core.RepeatRule
+import cz.alldots.app.core.TaskReminder
 import cz.alldots.app.core.TaskRepeat
 
 sealed interface ItemDetailsAction {
@@ -19,6 +20,9 @@ sealed interface ItemDetailsAction {
     data class SetDescription(val text: String) : ItemDetailsAction
     data class SetPlace(val text: String) : ItemDetailsAction
     data class SetFlagged(val flagged: Boolean) : ItemDetailsAction
+
+    /** How a task reminds of itself at its time; an event and a task without a day ignore it. */
+    data class SetReminder(val reminder: TaskReminder) : ItemDetailsAction
 
     /** A new day; `null` removes the day (and so the times) of a task. An event always has a day. */
     data class SetDate(val date: String?) : ItemDetailsAction
