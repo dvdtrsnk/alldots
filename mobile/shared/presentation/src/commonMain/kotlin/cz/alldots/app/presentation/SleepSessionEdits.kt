@@ -35,8 +35,9 @@ internal fun SleepSession.commitSettings() {
     val current = overview ?: return
     val saved = savedSettings ?: return
     val change = current.settings.differencesFrom(saved)
-    if (change == SleepSettingsChange() || saving) return
-    write(onFailed = { overview = current.copy(settings = saved) }) { useCases.settings(current.settings, change) }
+    if (!saving && change != SleepSettingsChange()) {
+        write(onFailed = { overview = current.copy(settings = saved) }) { useCases.settings(current.settings, change) }
+    }
 }
 
 internal fun SleepSession.discardSettings() {
