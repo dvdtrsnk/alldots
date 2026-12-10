@@ -6,6 +6,7 @@ import {
   createDocStore,
   ensureJournalPeriodForWriter,
   ForbiddenError,
+  listClosedAppModuleDatabaseIds,
   listUnreadableDatabaseIds,
   mergeJournalDuplicatesForWriter,
   NotFoundError,
@@ -610,34 +611,40 @@ export function createGenericApplicationService(
       );
       const path = await chokePoint.getItemPath(item.id);
       // An ancestor can live in a database this reader may not read, so for an agent's project or an external client
-      // its trail entry names the item and nothing else, like a hidden relation target.
-      const unreadableDatabaseIds =
+      // its trail entry names the item and nothing else, like a hidden relation target. An ancestor in a closed
+      // app-module database is left out of the trail.
+      const { unreadableDatabaseIds, closedDatabaseIds } =
         reader === undefined
-          ? new Set<string>()
-          : await withTransaction(pool, (client) => listUnreadableDatabaseIds(client, reader));
+          ? { unreadableDatabaseIds: new Set<string>(), closedDatabaseIds: new Set<string>() }
+          : await withTransaction(pool, async (client) => ({
+              unreadableDatabaseIds: await listUnreadableDatabaseIds(client, reader),
+              closedDatabaseIds: await listClosedAppModuleDatabaseIds(client, { lock: "" }),
+            }));
       let hostedByPagesDatabase = false;
       const breadcrumbs = await Promise.all(
-        path.map(async (entry): Promise<BreadcrumbEntry> => {
-          if (unreadableDatabaseIds.has(entry.databaseId)) {
-            return { itemId: entry.id, title: "", databaseKey: null, hidden: true };
-          }
-          const database = await chokePoint.getDatabase(entry.databaseId);
-          const properties = await chokePoint.listProperties(entry.databaseId);
-          const titleKey = properties
-            .filter((property) => property.type === "title")
-            .map((property) => property.key)
-            .sort()[0];
-          const titleValue = entry.properties[titleKey ?? "name"];
-          const title = typeof titleValue === "string" ? titleValue : "";
-          if (entry.id === item.id) hostedByPagesDatabase = database?.ownerModuleId === PAGES_MODULE_ID;
-          const journal =
-            database?.ownerModuleId === "journal" &&
-            typeof entry.properties.type === "string" &&
-            typeof entry.properties.period === "string"
-              ? { type: entry.properties.type, period: entry.properties.period }
-              : undefined;
-          return { itemId: entry.id, title, databaseKey: database?.key ?? null, ...(journal ? { journal } : {}) };
-        }),
+        path
+          .filter((entry) => !closedDatabaseIds.has(entry.databaseId))
+          .map(async (entry): Promise<BreadcrumbEntry> => {
+            if (unreadableDatabaseIds.has(entry.databaseId)) {
+              return { itemId: entry.id, title: "", databaseKey: null, hidden: true };
+            }
+            const database = await chokePoint.getDatabase(entry.databaseId);
+            const properties = await chokePoint.listProperties(entry.databaseId);
+            const titleKey = properties
+              .filter((property) => property.type === "title")
+              .map((property) => property.key)
+              .sort()[0];
+            const titleValue = entry.properties[titleKey ?? "name"];
+            const title = typeof titleValue === "string" ? titleValue : "";
+            if (entry.id === item.id) hostedByPagesDatabase = database?.ownerModuleId === PAGES_MODULE_ID;
+            const journal =
+              database?.ownerModuleId === "journal" &&
+              typeof entry.properties.type === "string" &&
+              typeof entry.properties.period === "string"
+                ? { type: entry.properties.type, period: entry.properties.period }
+                : undefined;
+            return { itemId: entry.id, title, databaseKey: database?.key ?? null, ...(journal ? { journal } : {}) };
+          }),
       );
       // A Pages item always has breadcrumbs, even the one-element trail of a page whose parent is missing or trashed.
       const hasTrail = breadcrumbs.length > 1 || breadcrumbs[0]?.journal || hostedByPagesDatabase;
