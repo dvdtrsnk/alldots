@@ -1,5 +1,5 @@
 import "../domainWriteHooks.js";
-import { describe, expect, it, vi } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { runAsSystem, runInTenant } from "@alldots/shared";
 import { CORE_TASK_NAMES, runOnce } from "@alldots/queue";
@@ -15,6 +15,7 @@ import type { ItemRow } from "../types.js";
 import { fetchTmdb } from "../library/tmdbFetcher.js";
 
 const queueLogChunks = vi.hoisted(() => [] as string[]);
+const observedStreams = vi.hoisted(() => ({ streams: new WeakSet<object>(), restores: [] as Array<() => void> }));
 vi.mock("@alldots/shared", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@alldots/shared")>();
   return {
@@ -28,8 +29,10 @@ vi.mock("@alldots/shared", async (importOriginal) => {
       if (typeof symbol !== "symbol") throw new Error("Pino logger destination is unavailable");
       const stream: unknown = Reflect.get(logger, symbol);
       if (typeof stream !== "object" || stream === null) throw new Error("Invalid Pino logger destination");
+      if (observedStreams.streams.has(stream)) return logger;
       const original: unknown = Reflect.get(stream, "write");
       if (typeof original !== "function") throw new Error("Invalid Pino destination writer");
+      const descriptor = Object.getOwnPropertyDescriptor(stream, "write");
       if (
         !Reflect.set(stream, "write", function (this: unknown, ...args: unknown[]) {
           if (typeof args[0] === "string") queueLogChunks.push(args[0]);
@@ -37,9 +40,17 @@ vi.mock("@alldots/shared", async (importOriginal) => {
         })
       )
         throw new Error("Cannot observe Pino destination");
+      observedStreams.streams.add(stream);
+      observedStreams.restores.push(() => {
+        if (descriptor) Object.defineProperty(stream, "write", descriptor);
+        else Reflect.deleteProperty(stream, "write");
+      });
       return logger;
     },
   };
+});
+afterAll(() => {
+  for (const restore of observedStreams.restores.reverse()) restore();
 });
 
 const item: ItemRow = {
