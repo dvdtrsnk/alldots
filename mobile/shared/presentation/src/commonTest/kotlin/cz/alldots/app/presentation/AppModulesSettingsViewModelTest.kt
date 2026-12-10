@@ -80,6 +80,59 @@ class AppModulesSettingsViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `the switches keep the order the server lists them in a load and in a reload`() = runTest(dispatcher) {
+        val repository = ScriptedAppModules(
+            load = listOf(
+                {
+                    RepositoryResult.Content(
+                        listOf(
+                            AppModule(AppModuleKey.RECIPES, true),
+                            AppModule(AppModuleKey.BOOKS, false),
+                            AppModule(AppModuleKey.MOVIES, false),
+                        ),
+                    )
+                },
+                {
+                    RepositoryResult.Content(
+                        listOf(
+                            AppModule(AppModuleKey.MOVIES, true),
+                            AppModule(AppModuleKey.RECIPES, true),
+                            AppModule(AppModuleKey.BOOKS, false),
+                        ),
+                    )
+                },
+            ),
+        )
+        val vm = viewModel(repository)
+        runCurrent()
+
+        assertEquals(
+            content(
+                listOf(
+                    AppModuleSwitch(AppModuleKey.RECIPES, true),
+                    AppModuleSwitch(AppModuleKey.BOOKS, false),
+                    AppModuleSwitch(AppModuleKey.MOVIES, false),
+                ),
+            ),
+            vm.state.value,
+        )
+
+        changes.emit(Unit)
+        runCurrent()
+
+        assertEquals(
+            content(
+                listOf(
+                    AppModuleSwitch(AppModuleKey.MOVIES, true),
+                    AppModuleSwitch(AppModuleKey.RECIPES, true),
+                    AppModuleSwitch(AppModuleKey.BOOKS, false),
+                ),
+            ),
+            vm.state.value,
+        )
+        vm.close()
+    }
+
     @Test fun `a failed load is an error with its kind and retry loads again`() = runTest(dispatcher) {
         val repository = ScriptedAppModules(
             load = listOf(
@@ -118,6 +171,24 @@ class AppModulesSettingsViewModelTest : MainDispatcherTest() {
             vm.onAction(AppModulesSettingsAction.Toggle(AppModuleKey.BOOKS, enabled = true))
             assertEquals(content(switches(books = true)), vm.state.value)
             assertTrue(repository.writes.isEmpty(), "nothing went out before the dispatcher ran")
+            runCurrent()
+
+            assertEquals(listOf(AppModuleKey.BOOKS to true), repository.writes)
+            assertEquals(content(switches(books = true)), vm.state.value)
+            assertTrue(effects.isEmpty())
+            vm.close()
+        }
+
+    @Test fun `an answer that does not list the switch leaves the value shown and says nothing`() =
+        runTest(dispatcher) {
+            val repository = ScriptedAppModules(
+                write = { RepositoryResult.Content(modules().filter { it.key != AppModuleKey.BOOKS }) },
+            )
+            val vm = viewModel(repository)
+            val effects = effectsOf(vm)
+            runCurrent()
+
+            vm.onAction(AppModulesSettingsAction.Toggle(AppModuleKey.BOOKS, enabled = true))
             runCurrent()
 
             assertEquals(listOf(AppModuleKey.BOOKS to true), repository.writes)

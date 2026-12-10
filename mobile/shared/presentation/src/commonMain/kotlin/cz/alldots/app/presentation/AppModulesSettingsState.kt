@@ -8,7 +8,7 @@ enum class AppModulesSettingsPhase { LOADING, CONTENT, ERROR }
 /** One app module and whether the person has it switched on. */
 data class AppModuleSwitch(val key: AppModuleKey, val enabled: Boolean)
 
-/** The app modules in the order of [AppModuleKey]; [failure] is why they could not be loaded. */
+/** The app modules in the order the server lists them; [failure] is why they could not be loaded. */
 data class AppModulesSettingsState(
     val phase: AppModulesSettingsPhase = AppModulesSettingsPhase.LOADING,
     val failure: FailureKind? = null,

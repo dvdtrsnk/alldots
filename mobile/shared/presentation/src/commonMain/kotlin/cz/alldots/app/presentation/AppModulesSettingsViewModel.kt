@@ -14,7 +14,8 @@ import kotlinx.coroutines.launch
 /**
  * The switches of the app modules. A switch shows its new value at once and is taken back, with an
  * [AppModulesSettingsEffect.Failed], when the server does not take it; of the answer to a switch only that switch's
- * value is taken, as a snapshot may be older than one already shown. The list is read again, quietly, on every event
+ * value is taken, as a snapshot may be older than one already shown, and an answer that does not list the switch leaves
+ * the value shown, as the server took the write. The list is read again, quietly, on every event
  * of [changes], the window's change events (docs/adr/2026-11-16-open-mobile-screens-reload-after-any-write-of-their-
  * window.md): the window's own writes, which include a switch made here, and what the server and the offline layer
  * report, which includes an app module switched on any device. A switch whose request is under way keeps the value
