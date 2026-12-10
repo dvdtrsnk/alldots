@@ -416,7 +416,9 @@ that went out before the clear is not kept. The server does not replay frames, s
 while the socket was away drops nothing: the kept answers of what it closed stay until they are read again, which a
 connect makes stale. The app modules settings follow the window's change events like every other screen, so they
 read again, quietly, on that frame, after a connect and when the offline layer tells the windows that an answer read
-again behind a kept one differs; they keep the value of a switch whose own write is under way.
+again behind a kept one differs; they keep the value of a switch whose own write is under way. On Apple they are the
+Modules page of the profile sheet (`AppModulesSettingsScreen` of the Account feature): a switch that goes on is sent at
+once, one that goes off asks first, which is the feature ViewModel's own state and sends nothing until it is confirmed.
 Frames within 300 ms of each other raise once. The topics are revisions of
 `SyncChanges` (`shared/domain`), which `HomeSDK` shares with `CalendarSDK` and
 `MailSDK`: the calendar reloads on `CALENDAR` and `INVITATIONS`, the calendars sheet on

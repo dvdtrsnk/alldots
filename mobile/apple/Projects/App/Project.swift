@@ -163,6 +163,7 @@ let project = Project(
             sources: [
                 "UITests/**",
                 "Sources/AppIdentifiers.swift",
+                "../../Modules/Features/Account/Sources/AccountIdentifiers.swift",
                 "../../Modules/Features/Collections/Sources/CollectionsIdentifiers.swift",
                 "../../Modules/Features/Journal/Sources/JournalIdentifiers.swift",
                 "../../Modules/Features/Overview/Sources/OverviewIdentifiers.swift",

@@ -60,6 +60,8 @@ public protocol ScreenModelFactory: AnyObject, Sendable {
     func makeProfile() -> any ProfileScreenModel
     func makeDevices() -> any DevicesScreenModel
     func makeNotificationSettings() -> any NotificationSettingsScreenModel
+    /// The app modules and a switch for each; the shared ViewModel sends a change at once.
+    func makeAppModulesSettings() -> any AppModulesSettingsScreenModel
     func makeAiUsage() -> any AiUsageScreenModel
     func makeTrash() -> any TrashScreenModel
     /// The internet accounts with their services, and one of them; an account is a mailbox, so `accountId` is the id

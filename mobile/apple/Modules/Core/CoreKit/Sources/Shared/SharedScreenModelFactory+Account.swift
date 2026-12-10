@@ -15,6 +15,10 @@ extension SharedScreenModelFactory {
         SharedNotificationSettingsScreenModel(sdk.account.notificationSettingsViewModel())
     }
 
+    public func makeAppModulesSettings() -> any AppModulesSettingsScreenModel {
+        SharedAppModulesSettingsScreenModel(sdk.account.appModulesSettingsViewModel())
+    }
+
     public func makeAiUsage() -> any AiUsageScreenModel {
         SharedAiUsageScreenModel(sdk.account.aiUsageViewModel(today: { IsoDay.today() }))
     }
