@@ -1948,15 +1948,16 @@ describe("voice session through the real gateway and registered worker", () => {
     it("ends the turn quietly when the command lands before the turn has a run, and the session goes on", async () => {
       const prior = await userMessageIds("A spoken question.");
       await openSession();
-      // The turn handler reads the system settings between claiming the reply and starting its run,
-      // so with the table locked the reply stays `running` without a run.
+      // The turn handler reads the system settings between claiming the reply and starting its run, so with the items
+      // table locked the reply stays `running` without a run. The `databases` table is not the one to lock: the claim
+      // itself reads it, to list the closed app module databases the session was woken under, and would never commit.
       const lock = await admin.connect();
       let locked = false;
       let source: { id: string };
       let assistant: { id: string };
       try {
         await lock.query("BEGIN");
-        await lock.query("LOCK TABLE databases IN ACCESS EXCLUSIVE MODE");
+        await lock.query("LOCK TABLE items IN ACCESS EXCLUSIVE MODE");
         locked = true;
         send(ownedGateway(), "final");
         source = await newUserMessage("A spoken question.", prior);
