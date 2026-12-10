@@ -11,7 +11,9 @@ import cz.alldots.app.domain.LoadCalendarWindow
 import cz.alldots.app.domain.RepositoryResult
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
+import kotlinx.datetime.Instant
 
 /** Used when the host passes a day that is not `YYYY-MM-DD`; the first answer of the server then names today. */
 private val FALLBACK_DAY = CalendarDay(2000, 1, 1)
@@ -59,6 +61,8 @@ internal fun initialCalendarState(initialDay: String): CalendarState {
  * Once the server has named today, an answer that names another day means the date changed while the calendar stayed
  * open (the app came back to the front on a later day): the day view then shows the new today, whatever day it showed;
  * a month or a year stays where it is.
+ *
+ * Between answers, the time of the present moves with the device's clock (see [start]).
  */
 abstract class CalendarWindowViewModel internal constructor(
     initialDay: String,
@@ -82,8 +86,25 @@ abstract class CalendarWindowViewModel internal constructor(
     private var readingRevision = -1
     private var readAgain = false
 
-    internal fun start() {
+    /**
+     * Reads the window and follows the changes. Each moment of [clock] on today as the server last named it, read in
+     * the server's zone, becomes [CalendarState.nowMinutes], so the line of the present time moves while the calendar
+     * stays open. Once the date there is past that today, the window is read again when [canRead] (nothing is dragged
+     * or written), as for a change reported elsewhere ([reload] without restart), and its answer names the new today.
+     * A device clock still on an earlier day than the server's, a moment before the server first answered, and a zone
+     * this device does not know leave the server's time shown.
+     */
+    internal fun start(clock: Flow<Instant>, canRead: () -> Boolean) {
         load(showLoading = true)
+        viewModelScope.launch {
+            clock.collect { at ->
+                when (val reading = readClock(at, state.value.timezone, serverToday)) {
+                    is ClockReading.Today -> update { it.copy(nowMinutes = reading.minutes) }
+                    ClockReading.LaterDay -> if (canRead()) reload(restart = false)
+                    ClockReading.EarlierDay, null -> Unit
+                }
+            }
+        }
         viewModelScope.launch {
             changes.created.collect { entry ->
                 writesShown.created(entry)?.let { days -> update { it.copy(days = days) } }
