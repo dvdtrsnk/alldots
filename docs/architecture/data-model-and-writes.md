@@ -427,8 +427,10 @@ and its gates are in
   seed (`seedAppModules`, called by `seedSystem`) inserts every catalog key with `enabled = false`, so a new account
   starts with every app module off. A catalog key without a row counts as off.
 - **Store** (`data/appModules/appModulesStore.ts`) owns the table: other code calls its functions and writes no SQL
-  against it. `getAppModules` answers every catalog key in catalog order. `setAppModules` upserts the named keys in the caller's transaction after locking
-  their existing rows `FOR UPDATE`, and returns the state after the write.
+  against it. `getAppModules` answers every catalog key in catalog order. `setAppModules` works in the caller's
+  transaction: it first inserts a named key that has no row (off), because `FOR UPDATE` locks only rows that exist and
+  the insert waits for a concurrent insert of the same key; it then locks the named rows `FOR UPDATE`, writes them
+  and returns the state after the write. A value counts as changed when it differs from the locked row.
 - **API** (`data/appModules/appModulesRoutes.ts`). `GET /api/app-modules` answers `{ modules: [{ key, enabled }] }`.
   `PATCH /api/app-modules` takes `{ modules: { <key>: boolean, … } }`, refuses an unknown key, a non-boolean value, an
   empty or missing `modules` object and any other top-level field with 400 before writing, and answers the same body as

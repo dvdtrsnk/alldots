@@ -10,7 +10,6 @@ import { ValidationError } from "../errors.js";
 import { setInvalidationHook, type InvalidationEvent } from "../realtimeHook.js";
 import { seedSystem } from "../seed/seedSystem.js";
 import { provisionTenant } from "../tenancy/provisionTenant.js";
-import { enableAppModules } from "../testSupport/appModuleFixtures.js";
 import { getTestPool, resetDatabase } from "../testSupport/testDb.js";
 import {
   createRuntimeRolePool,
@@ -111,7 +110,7 @@ describe("app modules", () => {
     it("keeps one row per catalog key and the stored values when the seed runs twice", async () => {
       const tenant = getTenantZeroId();
       await seedTenant(tenant);
-      await runInTenant(tenant, () => enableAppModules(runtimePool, ["movies"]));
+      await patchAppModulesRoute(tenant, { modules: { movies: true } });
 
       await expect(provisionTenant(runtimePool, tenant)).resolves.toBe("already-provisioned");
       await runInTenant(tenant, () => withTransaction(runtimePool, (client) => seedAppModules(client)));
@@ -318,7 +317,7 @@ describe("app modules", () => {
     it("sends one schema invalidation per changed app module and none for an app module the call left as it was", async () => {
       const tenant = getTenantZeroId();
       await seedTenant(tenant);
-      await runInTenant(tenant, () => enableAppModules(runtimePool, ["movies"]));
+      await patchAppModulesRoute(tenant, { modules: { movies: true } });
       events.length = 0;
 
       await patchAppModulesRoute(tenant, { modules: { books: true, movies: true, recipes: true } });
@@ -334,7 +333,7 @@ describe("app modules", () => {
     it("announces a change back off the same way", async () => {
       const tenant = getTenantZeroId();
       await seedTenant(tenant);
-      await runInTenant(tenant, () => enableAppModules(runtimePool, ["recipes"]));
+      await patchAppModulesRoute(tenant, { modules: { recipes: true } });
       events.length = 0;
 
       await patchAppModulesRoute(tenant, { modules: { recipes: false } });
@@ -347,7 +346,7 @@ describe("app modules", () => {
       const tenant = getTenantZeroId();
       await seedTenant(tenant);
       await adminPool.query("DELETE FROM tenant_app_modules WHERE module_key = 'recipes'");
-      await runInTenant(tenant, () => enableAppModules(runtimePool, ["movies"]));
+      await patchAppModulesRoute(tenant, { modules: { movies: true } });
       events.length = 0;
 
       await patchAppModulesRoute(tenant, { modules: { books: false, movies: true, recipes: false } });
@@ -382,41 +381,95 @@ describe("app modules", () => {
   });
 
   describe("concurrent changes", () => {
-    it("makes a second change of the same app module wait for the first and announces only the change that flipped the value", async () => {
+    // A row that is not there has nothing to lock, so a missing row is a case of its own: the second change must still
+    // compare against what the first one committed.
+    it.each([
+      { row: "seeded", first: true, second: true, announced: 1, finalEnabled: true },
+      { row: "seeded", first: true, second: false, announced: 2, finalEnabled: false },
+      { row: "missing", first: true, second: true, announced: 1, finalEnabled: true },
+      { row: "missing", first: true, second: false, announced: 2, finalEnabled: false },
+    ])(
+      "makes a second change of an app module with a $row row wait for the first (books $first, then $second) and announces the $announced flip(s) that happened",
+      async ({ row, first, second, announced, finalEnabled }) => {
+        const tenant = getTenantZeroId();
+        await seedTenant(tenant);
+        if (row === "missing") await adminPool.query("DELETE FROM tenant_app_modules WHERE module_key = 'books'");
+        let release: () => void = () => {};
+        const gate = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        let firstWrote: () => void = () => {};
+        const written = new Promise<void>((resolve) => {
+          firstWrote = resolve;
+        });
+
+        const firstChange = runInTenant(tenant, () =>
+          withTransaction(runtimePool, async (client) => {
+            await setAppModules(client, { books: first });
+            firstWrote();
+            await gate;
+          }),
+        );
+        await written;
+        const secondChange = runInTenant(tenant, () =>
+          withTransaction(runtimePool, (client) => setAppModules(client, { books: second })),
+        );
+
+        // The second change cannot finish while the first has not committed.
+        const outcome = await Promise.race([
+          secondChange.then(() => "finished"),
+          new Promise((r) => setTimeout(r, 250, "waiting")),
+        ]);
+        expect(outcome).toBe("waiting");
+        release();
+        await Promise.all([firstChange, secondChange]);
+
+        // Each announced flip is the appModules, overview and schema invalidations of the Books database.
+        expect(events.filter((event) => event.scope === "appModules")).toHaveLength(announced);
+        expect(events).toHaveLength(announced * 3);
+        expect((await getAppModulesRoute(tenant)).body).toEqual({
+          modules: [
+            { key: "books", enabled: finalEnabled },
+            { key: "movies", enabled: false },
+            { key: "recipes", enabled: false },
+          ],
+        });
+      },
+    );
+
+    // The overlapping changes above cannot catch a missing row lock on a seeded row: the insert of a named key waits
+    // for a concurrent update of its row anyway. A writer that holds the lock before it writes can only be built here.
+    it("compares a change with the value a writer committed after it took the row lock, not with the value it read while waiting", async () => {
       const tenant = getTenantZeroId();
       await seedTenant(tenant);
       let release: () => void = () => {};
       const gate = new Promise<void>((resolve) => {
         release = resolve;
       });
-      let firstWrote: () => void = () => {};
-      const written = new Promise<void>((resolve) => {
-        firstWrote = resolve;
+      let locked: () => void = () => {};
+      const lockTaken = new Promise<void>((resolve) => {
+        locked = resolve;
       });
 
-      const first = runInTenant(tenant, () =>
-        withTransaction(runtimePool, async (client) => {
-          await setAppModules(client, { books: true });
-          firstWrote();
-          await gate;
-        }),
-      );
-      await written;
-      const second = runInTenant(tenant, () =>
-        withTransaction(runtimePool, (client) => setAppModules(client, { books: true })),
-      );
+      const holder = inTenantTransaction(tenant, async (client) => {
+        await client.query("SELECT 1 FROM tenant_app_modules WHERE module_key = 'books' FOR UPDATE");
+        locked();
+        await gate;
+        await client.query("UPDATE tenant_app_modules SET enabled = true WHERE module_key = 'books'");
+      });
+      await lockTaken;
+      const change = patchAppModulesRoute(tenant, { modules: { books: true } });
 
-      // The second change cannot finish while the first holds the row.
       const outcome = await Promise.race([
-        second.then(() => "finished"),
+        change.then(() => "finished"),
         new Promise((r) => setTimeout(r, 250, "waiting")),
       ]);
       expect(outcome).toBe("waiting");
       release();
-      await Promise.all([first, second]);
+      await Promise.all([holder, change]);
 
-      expect(events.filter((event) => event.scope === "appModules")).toHaveLength(1);
-      expect(events).toHaveLength(3);
+      // The PATCH found books already on, so it flipped nothing and announces nothing.
+      expect(events).toEqual([]);
       expect((await getAppModulesRoute(tenant)).body).toEqual({
         modules: [
           { key: "books", enabled: true },

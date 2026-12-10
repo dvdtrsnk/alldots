@@ -231,7 +231,7 @@ export const manifest: ModuleManifest = {
       method: "PATCH",
       path: "/api/app-modules",
       handlerExport: "createPatchAppModulesRouteHandler",
-      // The named rows are locked, upserted and read back in one transaction; the invalidations follow its commit.
+      // The named rows are made to exist, locked, written and read back in one transaction; the invalidations follow its commit.
       justification: "transactional-semantics",
     },
     {
