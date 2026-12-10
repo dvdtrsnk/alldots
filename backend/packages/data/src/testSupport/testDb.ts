@@ -26,6 +26,7 @@ export {
 } from "./tenantFixtures.js";
 export { insertItemsWithIds } from "./itemFixtures.js";
 export { createTestModuleItem, createTestProjectItem } from "./projectFixtures.js";
+export { setTestAppModules } from "./appModuleFixtures.js";
 export { recordingTransport, sendAdapters, transportFor } from "./mailSendFakes.js";
 export { stubDnsLookup, type DnsLookupStub } from "./dnsLookupStub.js";
 export { writePageTextBlocks } from "./pageFixtures.js";

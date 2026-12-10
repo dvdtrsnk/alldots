@@ -36,6 +36,7 @@ import {
   createTestTenant,
   getTestPool,
   resetDatabase,
+  setTestAppModules,
 } from "../testSupport/testDb.js";
 import type { DatabaseRow, ItemRow } from "../types.js";
 
@@ -219,14 +220,21 @@ describe("an external client's access to databases (issue #1998)", () => {
     });
 
     it("lists the sensitive databases as unreadable and no other", async () => {
-      const open = await newUserDatabase("Open for the list");
-      const unreadable = await inTransaction((client) => listUnreadableDatabaseIds(client, EXTERNAL));
-      const sensitiveIds = await Promise.all(
-        SENSITIVE_DATABASE_KEYS.map(async (key) => (await systemDatabase(key)).id),
-      );
-      expect([...unreadable].sort()).toEqual([...sensitiveIds].sort());
-      expect(unreadable.has(open.id)).toBe(false);
-      expect(unreadable.has(tasks.id)).toBe(false);
+      // A new tenant starts with every app module off, and a database of an app module that is off is unreadable too.
+      const every = { books: true, movies: true, recipes: true };
+      await inTenant(() => setTestAppModules(dataPool, every));
+      try {
+        const open = await newUserDatabase("Open for the list");
+        const unreadable = await inTransaction((client) => listUnreadableDatabaseIds(client, EXTERNAL));
+        const sensitiveIds = await Promise.all(
+          SENSITIVE_DATABASE_KEYS.map(async (key) => (await systemDatabase(key)).id),
+        );
+        expect([...unreadable].sort()).toEqual([...sensitiveIds].sort());
+        expect(unreadable.has(open.id)).toBe(false);
+        expect(unreadable.has(tasks.id)).toBe(false);
+      } finally {
+        await inTenant(() => setTestAppModules(dataPool, { books: false, movies: false, recipes: false }));
+      }
     });
   });
 
