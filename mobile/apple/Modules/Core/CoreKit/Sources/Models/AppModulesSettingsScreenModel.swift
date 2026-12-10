@@ -1,7 +1,7 @@
 import Foundation
 
 /// An app module the person switches on or off in Settings.
-public enum AppModuleKey: Equatable, Sendable, CaseIterable {
+public enum AppModuleKey: Equatable, Hashable, Sendable, CaseIterable {
 
     case books
     case movies

@@ -82,6 +82,8 @@ final class AccountMappingTests: XCTestCase {
         XCTAssertEqual(locale.locale, "en")
         let open = try XCTUnwrap(SharedProfileScreenModel.action(.open(.trash)) as? SharedSDK.ProfileActionOpen)
         XCTAssertEqual(open.page, .trash)
+        XCTAssertEqual(SharedProfileScreenModel.sharedPage(.modules), .modules)
+        XCTAssertEqual(SharedProfileScreenModel.page(.modules), .modules)
         for page in CoreKit.AccountPage.allCases {
             XCTAssertEqual(SharedProfileScreenModel.page(SharedProfileScreenModel.sharedPage(page)), page)
             XCTAssertEqual(

@@ -38,9 +38,7 @@ final class AccountBridgeTests: XCTestCase {
     // Without a session the answer comes at once, so a retry is seen as another Kotlin state object, not as loading.
     @MainActor
     func testTheAppModulesSettingsWithoutASessionEndInTheUnauthorizedFailureAndRetryLoadsAgain() async throws {
-        let model = SharedAppModulesSettingsScreenModel(
-            isolatedFactory().sdk.account.appModulesSettingsViewModel()
-        )
+        let model = try XCTUnwrap(isolatedFactory().makeAppModulesSettings() as? SharedAppModulesSettingsScreenModel)
         let state = await firstState(of: model) { $0.phase != .loading }
         XCTAssertEqual(state, AppModulesSettingsState(phase: .error, failure: .unauthorized))
 
@@ -117,8 +115,8 @@ final class AccountBridgeTests: XCTestCase {
         var trash: SharedTrashScreenModel? = try XCTUnwrap(
             isolatedFactory().makeTrash() as? SharedTrashScreenModel
         )
-        var appModules: SharedAppModulesSettingsScreenModel? = SharedAppModulesSettingsScreenModel(
-            isolatedFactory().sdk.account.appModulesSettingsViewModel()
+        var appModules: SharedAppModulesSettingsScreenModel? = try XCTUnwrap(
+            isolatedFactory().makeAppModulesSettings() as? SharedAppModulesSettingsScreenModel
         )
         let leases = try [
             XCTUnwrap(profile?.lease),
