@@ -1,9 +1,11 @@
 import { expandItemRelations, expansionForReader, type RelationExpansionOptions } from "./relationExpansion.js";
 import {
   assertReaderDatabaseAccess,
+  excludeAppModuleSatellites,
   excludeInheritedSensitiveItems,
   type DatabaseReader,
 } from "../agentGrants/agentDatabaseAccess.js";
+import { isAppModuleSatellite } from "../appModules/closedAppModuleDatabases.js";
 import {
   closedAggregationDatabasesOf,
   hideClosedRollupValues,
@@ -67,7 +69,8 @@ export interface ListItemsInput extends itemsStore.ListItemsOptions {
   now?: Date;
   /**
    * Needs `read` on the database. For an agent's project the list also leaves out sensitivity-inheriting
-   * items (Files, Transcripts, Inbox) linked to a sensitive record it may not read. For a reader it refuses a
+   * items (Files, Transcripts, Inbox) linked to a sensitive record it may not read. Every reader's list leaves out
+   * the satellites of a disabled app module (`appModuleSatelliteHiddenSql`). For a reader it refuses a
    * `filter` on a relation into, or a rollup over, a sensitive database it may not read (an agent's project)
    * or a closed app-module database (an agent's project, an external client and the person), and reads such
    * rollups as `{ value: null, hidden: true }`.
@@ -146,6 +149,7 @@ async function countItemsEntry(
   entry: ItemCountEntryInput,
   options: CountItemsBatchOptions,
   closedDatabaseIds: ReadonlySet<string> | undefined,
+  reader: DatabaseReader | undefined,
 ): Promise<ItemCountEntry> {
   const database = await databasesStore.getDatabase(client, entry.databaseId);
   if (!database) {
@@ -160,8 +164,14 @@ async function countItemsEntry(
     .map((filter) => parseFilterNode(filter));
   const filterNode: FilterNode | undefined =
     filterNodes.length > 1 ? { type: "and", nodes: filterNodes } : filterNodes[0];
+  // A reader counts what its listing shows: the satellites of a disabled app module are not counted.
+  const hideSatellites = (filter: ((params: unknown[]) => string | undefined) | undefined) =>
+    reader === undefined ? filter : excludeAppModuleSatellites(filter);
   if (filterNode === undefined && entry.groupBy === undefined && entry.q === undefined) {
-    return { databaseId: entry.databaseId, ...(await itemsStore.countItemsGrouped(client, database.id)) };
+    return {
+      databaseId: entry.databaseId,
+      ...(await itemsStore.countItemsGrouped(client, database.id, { buildFilterSql: hideSatellites(undefined) })),
+    };
   }
 
   const properties = await propertiesStore.listPropertiesByDatabase(client, database.id);
@@ -180,11 +190,16 @@ async function countItemsEntry(
   const compiledFilterSql = filterNode
     ? (params: unknown[]) => compileFilterNode(filterNode, filterProperties, params, context, closedDatabaseIds)
     : undefined;
-  const buildFilterSql =
-    entry.q !== undefined ? andItemSearchMatch(compiledFilterSql, database.id, entry.q) : compiledFilterSql;
+  const buildFilterSql = hideSatellites(
+    entry.q !== undefined ? andItemSearchMatch(compiledFilterSql, database.id, entry.q) : compiledFilterSql,
+  );
   return {
     databaseId: entry.databaseId,
-    ...(await itemsStore.countItemsGrouped(client, database.id, { buildFilterSql, grouping })),
+    ...(await itemsStore.countItemsGrouped(client, database.id, {
+      buildFilterSql,
+      grouping,
+      ...(reader === undefined ? {} : { hideSatelliteTargets: true }),
+    })),
   };
 }
 
@@ -220,7 +235,7 @@ export async function countItemsBatchWithClient(
   const counts: ItemCountEntry[] = [];
   for (const entry of entries) {
     if (reader !== undefined) await assertReaderDatabaseAccess(client, reader, entry.databaseId, "read");
-    counts.push(await countItemsEntry(client, entry, options, closed));
+    counts.push(await countItemsEntry(client, entry, options, closed, reader));
   }
   return counts;
 }
@@ -239,6 +254,7 @@ export function createItemReadOps(deps: Pick<ChokePointDeps, "pool">) {
         }
         const item = await itemsStore.getItemById(client, databaseId, itemId);
         if (!item) return null;
+        if (reader !== undefined && (await isAppModuleSatellite(client, item.id))) return null;
         const [stamped] = await withFromInbox(client, [item]);
         const projected = await hideClosedRollupValues(
           client,
@@ -272,6 +288,7 @@ export function createItemReadOps(deps: Pick<ChokePointDeps, "pool">) {
             agentRunId !== undefined ? { agentRunId, itemId: item.id } : undefined,
             item.id,
           );
+          if (await isAppModuleSatellite(client, item.id)) return null;
         }
         const [stamped] = await withFromInbox(client, [item]);
         const projected = await hideClosedRollupValues(
@@ -346,9 +363,11 @@ export function createItemReadOps(deps: Pick<ChokePointDeps, "pool">) {
           buildFilterSql: rest.buildFilterSql,
           closedDatabaseIds: closed,
         });
-        // An agent's list leaves out items linked to a sensitive record it may not read.
-        const buildFilterSql =
+        // An agent's list leaves out items linked to a sensitive record it may not read, every reader's the
+        // satellites of a disabled app module.
+        const visibleFilterSql =
           typeof reader === "string" ? excludeInheritedSensitiveItems(requestedFilterSql, reader) : requestedFilterSql;
+        const buildFilterSql = reader === undefined ? visibleFilterSql : excludeAppModuleSatellites(visibleFilterSql);
         const page = await itemsStore.listItems(client, databaseId, { ...rest, buildFilterSql });
         const items = await projectItemsForRead(client, await withFromInbox(client, page.items));
         return { ...page, items: await hideClosedRollupValues(client, items, closed) };
@@ -407,7 +426,14 @@ export function createItemReadOps(deps: Pick<ChokePointDeps, "pool">) {
           });
         }
         const closed = await closedAggregationDatabasesOf(client, options?.agentProjectItemId ?? reader);
-        return computeDatabaseFacets(client, database, input, metadata, options, closed);
+        return computeDatabaseFacets(
+          client,
+          database,
+          input,
+          metadata,
+          reader === undefined ? options : { ...options, hideAppModuleSatellites: true },
+          closed,
+        );
       });
     },
   };

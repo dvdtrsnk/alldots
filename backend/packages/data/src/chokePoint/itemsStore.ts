@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { appModuleClosedSql } from "../appModules/closedAppModuleDatabases.js";
+import { appModuleClosedSql, appModuleSatelliteHiddenSql } from "../appModules/closedAppModuleDatabases.js";
 import { itemUnderClosedDatabaseSql } from "../appModules/closedItemPaths.js";
 import { requireAffectedRows, requireSingleRow, TransactionLocal, type Queryable } from "../db/pool.js";
 import { ConflictError, NotFoundError } from "../errors.js";
@@ -642,7 +642,8 @@ export interface GroupedItemCount {
  *
  * `relation`: one group per occurring target item by id, then `null`. A target counts while live and
  * its database is not archived, so an item whose every edge ends at a trashed or archived target is
- * in `null`. An item with several targets is in each group and once in `count`.
+ * in `null`. An item with several targets is in each group and once in `count`. With `hideSatelliteTargets` a
+ * satellite of a disabled app module is no target either.
  *
  * Reads `items` under its own name because a compiled filter refers to `items.id`, `properties` and
  * `computed`.
@@ -650,7 +651,11 @@ export interface GroupedItemCount {
 export async function countItemsGrouped(
   client: Queryable,
   databaseId: string,
-  options: { buildFilterSql?: (params: unknown[]) => string | undefined; grouping?: ItemCountGrouping } = {},
+  options: {
+    buildFilterSql?: (params: unknown[]) => string | undefined;
+    grouping?: ItemCountGrouping;
+    hideSatelliteTargets?: boolean;
+  } = {},
 ): Promise<GroupedItemCount> {
   const conditions = [
     "items.database_id = $1",
@@ -686,6 +691,9 @@ export async function countItemsGrouped(
     const definitionParam = params.length;
     params.push(grouping.targetDatabaseId);
     const targetDatabaseParam = params.length;
+    const satelliteTargetSql = options.hideSatelliteTargets
+      ? `AND NOT ${appModuleSatelliteHiddenSql(params, { itemId: "live_target.id", databaseId: "live_target.database_id" })}`
+      : "";
     groupedSql = `SELECT matched.id, target.id::text AS group_key
        FROM (SELECT items.id FROM items WHERE ${where}) matched
        LEFT JOIN LATERAL (
@@ -695,6 +703,7 @@ export async function countItemsGrouped(
            ON live_target.database_id = $${targetDatabaseParam}::uuid
           AND live_target.id = edge.${targetColumn}
           AND live_target.deleted_at IS NULL
+          ${satelliteTargetSql}
          WHERE edge.relation_definition_id = $${definitionParam}::uuid
            AND edge.${ownColumn} = matched.id
            AND EXISTS (

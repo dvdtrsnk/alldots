@@ -2,7 +2,12 @@
 import type { PoolClient } from "pg";
 import { ForbiddenError, NotFoundError } from "../errors.js";
 import type { DatabaseRow } from "../types.js";
-import { appModuleClosedSql, lockAppModuleSwitchesOfDatabase } from "../appModules/closedAppModuleDatabases.js";
+import {
+  appModuleClosedSql,
+  isAppModuleSatellite,
+  lockAppModuleSwitchesOfDatabase,
+  lockAppModuleSwitchesOfItem,
+} from "../appModules/closedAppModuleDatabases.js";
 import * as databasesStore from "./databasesStore.js";
 
 /**
@@ -47,6 +52,27 @@ export async function assertDatabaseAppModuleOpen(client: PoolClient, databaseId
   throw new ForbiddenError(
     `Database ${databaseId} belongs to an app module that is switched off and cannot be written to`,
     { field: "databaseId" },
+    "app_module_disabled",
+  );
+}
+
+/**
+ * Blocks a write the actor requested against an item that is a satellite of a disabled app module (the system project
+ * of a closed database, or a Files or Inbox item whose live links all lead to closed databases) with 403
+ * `app_module_disabled`. The same callers run it as run `assertDatabaseAppModuleOpen`, and it never runs for the system
+ * writer or for what a hook, link rule or cascade writes.
+ *
+ * For an item that can be a satellite (it lies in Projects, Files or Inbox) the switch rows are first taken `FOR SHARE`
+ * in `module_key` order, as `assertDatabaseAppModuleOpen` takes them, so a `PATCH /api/app-modules` that disables the
+ * app module waits for this transaction and one that committed first is seen. An item that does not exist passes: the
+ * checks that follow answer for it. The message names no item content.
+ */
+export async function assertItemAppModuleOpen(client: PoolClient, itemId: string): Promise<void> {
+  await lockAppModuleSwitchesOfItem(client, itemId);
+  if (!(await isAppModuleSatellite(client, itemId))) return;
+  throw new ForbiddenError(
+    `Item ${itemId} belongs to an app module that is switched off and cannot be written to`,
+    { field: "itemId" },
     "app_module_disabled",
   );
 }

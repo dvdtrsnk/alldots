@@ -10,6 +10,7 @@ import {
   type SearchOutput,
 } from "@alldots/shared";
 import { inheritedSensitivityDeniedSql, listUnreadableDatabaseIds } from "../agentGrants/agentDatabaseAccess.js";
+import { appModuleSatelliteHiddenSql } from "../appModules/closedAppModuleDatabases.js";
 import { visibleDatabaseIds } from "../chokePoint/itemsStore.js";
 import { withTransaction } from "../db/pool.js";
 import { ValidationError } from "../errors.js";
@@ -35,8 +36,9 @@ const EXCLUDE_SYSTEM_PROJECTS_SQL = "AND i.properties ->> 'systemActive' IS DIST
 
 /**
  * Applied to count and page alike, so `total` and the cursor never disagree with the listed results. Drops Journal
- * entries without a period `type` and a non-empty `period`, and, for an agent, items that inherit the sensitivity of
- * a database its project may not read. Appends its bind values to `params`, which already holds every earlier one.
+ * entries without a period `type` and a non-empty `period`, the satellites of a disabled app module, and, for an
+ * agent, items that inherit the sensitivity of a database its project may not read. Appends its bind values to
+ * `params`, which already holds every earlier one.
  */
 function groupFilter(group: SearchItemGroupType, params: unknown[], agentProjectItemId: string | undefined): string {
   const conditions: string[] = [];
@@ -46,6 +48,7 @@ function groupFilter(group: SearchItemGroupType, params: unknown[], agentProject
     conditions.push(`AND i.properties ->> 'type' = ANY($${params.length}::text[])
         AND jsonb_typeof(i.properties -> 'period') = 'string' AND i.properties ->> 'period' <> ''`);
   }
+  conditions.push(`AND NOT ${appModuleSatelliteHiddenSql(params, { itemId: "i.id", databaseId: "i.database_id" })}`);
   if (agentProjectItemId !== undefined) {
     const denied = inheritedSensitivityDeniedSql(
       params,
@@ -242,9 +245,9 @@ async function readSnippets(
 /**
  * Searches the tenant for `input.q`, one group per registered type in `SEARCH_GROUP_TYPES` order; empty groups are
  * omitted. One repeatable-read transaction, so `total` and the page share a snapshot. Item groups are ordered by
- * `ts_rank_cd`, `updated_at` desc, id. Trashed items, system projects, archived databases, ungranted databases and
- * items linked to a sensitive database the project may not read (both for an agent) and invalid Journal entries are
- * never found. `snippet` is an excerpt of at most 160 characters when the
+ * `ts_rank_cd`, `updated_at` desc, id. Trashed items, system projects, satellites of a disabled app module, archived
+ * databases, ungranted databases and items linked to a sensitive database the project may not read (both for an agent)
+ * and invalid Journal entries are never found. `snippet` is an excerpt of at most 160 characters when the
  * page text itself matches, else `null`. `q` is bound and never logged. A malformed cursor, or one with a scope of
  * not exactly one group, is a `ValidationError` before anything is searched.
  */

@@ -4,6 +4,7 @@ import type { PoolClient } from "pg";
 import { listPropertiesByDatabase } from "../chokePoint/propertiesStore.js";
 import { requireSingleRow } from "../db/pool.js";
 import { ValidationError } from "../errors.js";
+import { appModuleSatelliteHiddenSql } from "../appModules/closedAppModuleDatabases.js";
 import { closedDatabaseRefusal } from "./closedDatabaseRefusal.js";
 import {
   createCatalogResolver,
@@ -51,6 +52,11 @@ export interface DatabaseFacetsOptions {
    * credential, never from a request.
    */
   agentProjectItemId?: string;
+  /**
+   * The satellites of a disabled app module are neither counted nor reached as a relation value. Set by the choke
+   * point for a reader, never from a request.
+   */
+  hideAppModuleSatellites?: boolean;
 }
 
 /** `null` is the choice of the items without a value. */
@@ -153,6 +159,7 @@ interface FacetScope {
   open: FilterNode | undefined;
   /** `undefined` for no reader. */
   closedDatabaseIds: ReadonlySet<string> | undefined;
+  hideAppModuleSatellites: boolean;
 }
 
 interface FacetStatement {
@@ -175,6 +182,11 @@ function startStatement(scope: FacetScope): FacetStatement {
   if (scope.filter) {
     conditions.push(
       compileFilterNode(scope.filter, scope.filterProperties, params, scope.context, scope.closedDatabaseIds),
+    );
+  }
+  if (scope.hideAppModuleSatellites) {
+    conditions.push(
+      `NOT ${appModuleSatelliteHiddenSql(params, { itemId: "items.id", databaseId: "items.database_id" })}`,
     );
   }
   const openSql = scope.open
@@ -322,31 +334,36 @@ async function countRelationTargets(
   const statement = startStatement(scope);
   const { bind } = statement;
   const [first, second] = hops;
+  const notSatellite = (alias: string): string =>
+    scope.hideAppModuleSatellites
+      ? ` AND NOT ${appModuleSatelliteHiddenSql(statement.params, { itemId: `${alias}.id`, databaseId: `${alias}.database_id` })}`
+      : "";
   const liveDatabase = (alias: string, databaseParam: string): string =>
     `EXISTS (SELECT 1 FROM databases ${alias} WHERE ${alias}.id = ${databaseParam}::uuid AND ${alias}.archived_at IS NULL)`;
   const firstDatabase = bind(first.targetDatabaseId);
   const firstDefinition = bind(first.definitionId);
-  let reachedDatabase = firstDatabase;
-  let source = `SELECT reached.id AS value
+  const reachedDatabase = second ? bind(second.targetDatabaseId) : firstDatabase;
+  let source: string;
+  if (!second) {
+    source = `SELECT reached.id AS value
        FROM item_relations edge
        JOIN items reached
          ON reached.database_id = ${firstDatabase}::uuid AND reached.id = edge.${first.targetColumn}
-        AND reached.deleted_at IS NULL
+        AND reached.deleted_at IS NULL${notSatellite("reached")}
        WHERE edge.relation_definition_id = ${firstDefinition}::uuid AND edge.${first.ownColumn} = matched.id
          AND ${liveDatabase("reached_database", firstDatabase)}`;
-  if (second) {
-    reachedDatabase = bind(second.targetDatabaseId);
+  } else {
     source = `SELECT reached.id AS value
        FROM item_relations first_edge
        JOIN items between_item
          ON between_item.database_id = ${firstDatabase}::uuid AND between_item.id = first_edge.${first.targetColumn}
-        AND between_item.deleted_at IS NULL
+        AND between_item.deleted_at IS NULL${notSatellite("between_item")}
        JOIN item_relations second_edge
          ON second_edge.relation_definition_id = ${bind(second.definitionId)}::uuid
         AND second_edge.${second.ownColumn} = between_item.id
        JOIN items reached
          ON reached.database_id = ${reachedDatabase}::uuid AND reached.id = second_edge.${second.targetColumn}
-        AND reached.deleted_at IS NULL
+        AND reached.deleted_at IS NULL${notSatellite("reached")}
        WHERE first_edge.relation_definition_id = ${firstDefinition}::uuid
          AND first_edge.${first.ownColumn} = matched.id
          AND ${liveDatabase("between_database", firstDatabase)}
@@ -524,6 +541,7 @@ export async function computeDatabaseFacets(
       filter: filter === undefined ? undefined : excludeFacetConditions(filter, facet),
       open,
       closedDatabaseIds,
+      hideAppModuleSatellites: options.hideAppModuleSatellites === true,
     };
     const answer = (counts: { all: number; open: number }, values: DatabaseFacetValue[]): DatabaseFacet => ({
       ...(facet.kind === "property" ? { property: facet.key } : { path: facet.path }),

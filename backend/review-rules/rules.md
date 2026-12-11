@@ -133,4 +133,6 @@
   (`assertReaderDatabaseAccess`), the unreadable and closed lists, or `appModuleClosedSql`. A path
   that reads items, relations, counts, facets, pages or schema without one of them leaks a
   closed database and is high (`docs/architecture/agents-approvals-and-ai.md`, *Per-database
-  grants*).
+  grants*). A new listing, count or lookup of items of Projects, Files or Inbox must also leave out the
+  satellites of a disabled app module (`appModuleSatelliteHiddenSql`), or a system project and a
+  linked-only Files or Inbox item show through it: high.

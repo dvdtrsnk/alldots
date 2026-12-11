@@ -1,5 +1,7 @@
 import type { PoolClient } from "pg";
 import type { PropertyRow } from "../types.js";
+import { INBOX_MODULE_ID } from "../seed/inboxPipelineKeys.js";
+import { FILES_MODULE_ID, PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { APP_MODULES } from "./appModuleCatalog.js";
 
 /**
@@ -96,4 +98,78 @@ export async function leaveOutClosedRelationProperties<T extends Pick<PropertyRo
   return closedDatabaseIds.size === 0
     ? properties
     : properties.filter((property) => !pointsIntoClosedDatabase(property, closedDatabaseIds));
+}
+
+/** The system databases whose items hide with an app module when every live link of one leads to a closed database. */
+const LINK_ONLY_SATELLITE_MODULE_IDS: readonly string[] = [FILES_MODULE_ID, INBOX_MODULE_ID];
+
+/**
+ * A boolean SQL expression: true when the item `ref` is a *satellite* of a disabled app module, an item of an open
+ * database that exists only for it. That is the system project that owns a closed database
+ * (`databases.owner_project_item_id`), or an item of the Files or Inbox database with at least one live relation edge
+ * whose every live edge leads to a live item of a closed database. An edge is live while the item at its other end is
+ * not trashed. The rule is not transitive: one live edge to an item of an open database keeps the item visible, and an
+ * item without live edges is visible.
+ *
+ * `ref` holds column expressions written by the caller (`items.id`, `i.database_id`), never values. Binds its own value
+ * into `params`, which already holds every earlier one. Reads the switches without a lock, as the listings it filters
+ * do; a write that must hold them takes them first (`lockAppModuleSwitchesOfItem`).
+ */
+export function appModuleSatelliteHiddenSql(params: unknown[], ref: { itemId: string; databaseId: string }): string {
+  params.push(LINK_ONLY_SATELLITE_MODULE_IDS);
+  const linkOnlyModules = `$${params.length}`;
+  return `(EXISTS (SELECT 1 FROM databases sat_owned_db
+              WHERE sat_owned_db.owner_project_item_id = ${ref.itemId} AND ${appModuleClosedSql("sat_owned_db", "")})
+    OR (${ref.databaseId} IN (SELECT sat_scope_db.id FROM databases sat_scope_db
+                               WHERE sat_scope_db.system AND sat_scope_db.owner_module_id = ANY(${linkOnlyModules}::text[]))
+        AND COALESCE((SELECT bool_and(${appModuleClosedSql("sat_other_db", "")})
+                        FROM item_relations sat_edge
+                        JOIN items sat_other ON sat_other.id = CASE WHEN sat_edge.item_a = ${ref.itemId}
+                                                                    THEN sat_edge.item_b ELSE sat_edge.item_a END
+                                            AND sat_other.deleted_at IS NULL
+                        JOIN databases sat_other_db ON sat_other_db.id = sat_other.database_id
+                       WHERE sat_edge.item_a = ${ref.itemId} OR sat_edge.item_b = ${ref.itemId}), false)))`;
+}
+
+interface ItemIdRow {
+  id: string;
+}
+
+/** The ids among `itemIds` of items that are satellites of a disabled app module (`appModuleSatelliteHiddenSql`). */
+export async function listAppModuleSatelliteIds(
+  client: PoolClient,
+  itemIds: readonly string[],
+): Promise<ReadonlySet<string>> {
+  if (itemIds.length === 0) return new Set();
+  const params: unknown[] = [itemIds];
+  const hidden = appModuleSatelliteHiddenSql(params, { itemId: "i.id", databaseId: "i.database_id" });
+  const { rows } = await client.query<ItemIdRow>(
+    `SELECT i.id FROM items i WHERE i.id = ANY($1::uuid[]) AND ${hidden}`,
+    params,
+  );
+  return new Set(rows.map((row) => row.id));
+}
+
+/** Whether the item is a satellite of a disabled app module; an item that does not exist is not. */
+export async function isAppModuleSatellite(client: PoolClient, itemId: string): Promise<boolean> {
+  const params: unknown[] = [itemId];
+  const hidden = appModuleSatelliteHiddenSql(params, { itemId: "i.id", databaseId: "i.database_id" });
+  const { rows } = await client.query<ItemIdRow>(`SELECT i.id FROM items i WHERE i.id = $1 AND ${hidden}`, params);
+  return rows.length > 0;
+}
+
+/**
+ * Locks `FOR SHARE`, in `module_key` order, every switch row of the tenant that owns `itemId`, when the item can be a
+ * satellite: it lies in the Projects, Files or Inbox database. `lockAppModuleSwitchesOfDatabase` takes them the same
+ * way for a database an app module owns. An item of another database locks nothing. Catalog constants and one bound
+ * id only.
+ */
+export async function lockAppModuleSwitchesOfItem(client: PoolClient, itemId: string): Promise<void> {
+  await client.query(
+    `SELECT m.module_key FROM tenant_app_modules m
+      WHERE m.tenant_id = (SELECT d.tenant_id FROM items i JOIN databases d ON d.id = i.database_id
+                            WHERE i.id = $1 AND d.system AND d.owner_module_id = ANY($2::text[]))
+      ORDER BY m.module_key FOR SHARE`,
+    [itemId, [PROJECTS_MODULE_ID, ...LINK_ONLY_SATELLITE_MODULE_IDS]],
+  );
 }

@@ -25,7 +25,7 @@ import { parseFilterNode, type FilterNode } from "./filterTree.js";
 import { isNumericText, isTimestampText } from "./storedValueGuards.js";
 import { parseSortConfig, sortConfigSchema, type SortSpec } from "./sortSpec.js";
 import { parseViewConfig, projectProperties, type ViewConfig } from "./viewConfig.js";
-import { excludeInheritedSensitiveItems } from "../agentGrants/agentDatabaseAccess.js";
+import { excludeAppModuleSatellites, excludeInheritedSensitiveItems } from "../agentGrants/agentDatabaseAccess.js";
 import { andItemSearchMatch } from "../search/itemSearchMatch.js";
 import { assertNoSortOverClosedRollup } from "../agentGrants/closedSensitiveAggregationAccess.js";
 
@@ -58,6 +58,11 @@ export interface QueryViewOptions {
    * project may not read are left out of the page, cursor and `totalCount`. Set by the choke point.
    */
   excludeInheritedSensitiveFor?: string;
+  /**
+   * Items that are satellites of a disabled app module are left out of the page, cursor and `totalCount`, for a
+   * filtered view and a curated one alike. Set by the choke point for a reader.
+   */
+  excludeAppModuleSatellites?: boolean;
   /**
    * Databases the reader may not reach through a filter, a sort, a grouping or a rollup: filtering on a relation into
    * one or on a rollup aggregating one, or sorting by such a rollup, is refused with `ForbiddenError` (stored and
@@ -214,10 +219,13 @@ async function queryItemsCore(
     ? (params: unknown[]) =>
         compileFilterNode(filterNode, filterProperties!, params, filterContext, options.closedDatabaseIds)
     : undefined;
-  const buildFilterSql =
+  const withoutInherited =
     options.excludeInheritedSensitiveFor !== undefined
       ? excludeInheritedSensitiveItems(compiledFilterSql, options.excludeInheritedSensitiveFor)
       : compiledFilterSql;
+  const buildFilterSql = options.excludeAppModuleSatellites
+    ? excludeAppModuleSatellites(withoutInherited)
+    : withoutInherited;
   const buildPageFilterSql =
     options.q !== undefined ? andItemSearchMatch(buildFilterSql, databaseId, options.q) : buildFilterSql;
 
@@ -279,6 +287,7 @@ async function queryCuratedView(
   const readableMembers = {
     excludeDatabaseIds: options.excludeDatabaseIds,
     excludeInheritedSensitiveFor: options.excludeInheritedSensitiveFor,
+    excludeAppModuleSatellites: options.excludeAppModuleSatellites,
   };
   let page: ViewItemRow[];
   let hasMore: boolean;
@@ -409,6 +418,7 @@ export async function queryDatabaseItems(
   input: DatabaseQueryInput,
   excludeInheritedSensitiveFor?: string,
   closedDatabaseIds?: ReadonlySet<string>,
+  hideSatellites?: boolean,
 ): Promise<QueryViewResult> {
   const filterNode = input.filter !== undefined ? parseFilterNode(input.filter) : undefined;
   const sortSpecs = input.sort !== undefined ? parseSortConfigInput(input.sort) : [];
@@ -429,6 +439,7 @@ export async function queryDatabaseItems(
     locale: input.locale,
     excludeInheritedSensitiveFor,
     closedDatabaseIds,
+    excludeAppModuleSatellites: hideSatellites,
   });
 }
 
@@ -458,6 +469,7 @@ export async function queryViewItems(
   excludeDatabaseIds?: ReadonlySet<string>,
   excludeInheritedSensitiveFor?: string,
   closedDatabaseIds?: ReadonlySet<string>,
+  hideSatellites?: boolean,
 ): Promise<QueryViewResult> {
   const view = await viewsStore.getView(client, viewId);
   if (!view) throw new NotFoundError(`View ${viewId} not found`);
@@ -485,6 +497,7 @@ export async function queryViewItems(
       includeCount,
       excludeDatabaseIds,
       excludeInheritedSensitiveFor,
+      excludeAppModuleSatellites: hideSatellites,
     });
   }
 
@@ -506,6 +519,7 @@ export async function queryViewItems(
     locale: input.locale,
     excludeInheritedSensitiveFor,
     closedDatabaseIds,
+    excludeAppModuleSatellites: hideSatellites,
   });
   return { ...rest, items: items.map((item) => ({ ...item, properties: projectProperties(item.properties, config) })) };
 }

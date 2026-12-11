@@ -478,7 +478,36 @@ and its gates are in
   `module_key` order (`lockAppModuleSwitchesOfDatabase`), so a `PATCH /api/app-modules` that disables the app module
   waits for a write that passed the check and a write that starts after it commits is refused. Every caller of these
   functions with a non-system writer inherits the refusal, the Inbox confirm and the Library and Recipes routes
-  included.
+  included. The same callers refuse a write to a satellite (next bullet).
+- **Satellites** (`appModuleSatelliteHiddenSql` in `appModules/closedAppModuleDatabases.ts`). Some items of open
+  databases exist only for an app module: the system project that owns a closed database
+  (`databases.owner_project_item_id`), and an item of the Files or Inbox database that has at least one live relation
+  edge, every live edge of which leads to a live item of a closed database. An edge is live while the item at its
+  other end is not trashed. The rule is not transitive: one live edge to an item of an open database keeps the item
+  visible, and so does having no live edge. An Inbox item that capture created is always linked to the Journal day of
+  its date, an item of an open database, so it stays visible. `systemActive` plays no part: clearing it would make the
+  project deletable and searchable.
+  - Reads. A satellite is hidden from every reader, the person, an agent run and an external `/mcp` client; a call
+    without a reader (the system) sees it. The filter is part of the SQL of `item.list`, `database.query`,
+    `item.count` (plain, filtered and grouped), `database.facets` and filtered and curated `view.query`
+    (`excludeAppModuleSatellites`, or the condition of the statement itself), so a page, its cursor and its count
+    cover the same items. A satellite that is the target of a relation is left out as if the edge did not exist: in
+    `relation.list`, in an expansion at the top level and nested, in the counts of `item.related`, among the values of
+    a facet over a relation and in the groups of a count by a relation. The satellite itself answers `item.get`,
+    `relation.list` and `item.related` with `null`, which the services turn into the 404 of an item that does not
+    exist, and every page operation refuses its page and the pages below it as a missing item. Global search lists no
+    satellite in any item group, whoever asks. These reads take no switch lock, like the other listings.
+  - Writes (`assertItemAppModuleOpen` in `chokePoint/databaseGuards.ts`). A write that a person, an agent run or an
+    external client requested against a satellite is refused with 403 `app_module_disabled`, in the places
+    `assertDatabaseAppModuleOpen` runs: the idempotent replay of a create (only a replay can name an existing item),
+    `updateItemWithClient`, `itemDeleteWithClient`, `restoreItemWithClient`, the relation writes for the caller and
+    the target the call names, link unlink and relink for the item, and `computeDestructiveResourceProjection` for
+    each kind it projects. The system writer is not refused, nor is what a hook, a link rule or a cascade writes. For
+    an item of Projects, Files or Inbox, which are the databases a satellite can lie in, the check first takes the
+    switch rows of the tenant `FOR SHARE` in `module_key` order (`lockAppModuleSwitchesOfItem`), as
+    `lockAppModuleSwitchesOfDatabase` does, so a `PATCH /api/app-modules` that disables the app module waits for a
+    write that passed the check and a write that starts after it commits is refused; an item of another database takes
+    no lock.
 - **Realtime**. A call of `setAppModules` that changes at least one value publishes after commit the tenant-wide
   scope `appModules` and `overview`, and one `schema` invalidation per database of each changed app module. A call
   that changes nothing, or whose transaction rolls back, publishes nothing. Those `schema` invalidations carry
