@@ -84,7 +84,14 @@ export { requireApprovalForWrite } from "./chokePoint/writeApproval.js";
 export { postApprovalOutcomeMessage } from "./mcp/approvalOutcomeMessage.js";
 export { getDatabaseByModuleId, type CreateDatabaseInput } from "./chokePoint/databasesStore.js";
 export { type CreatePropertyInput, listPropertiesByDatabase } from "./chokePoint/propertiesStore.js";
-export { findIdempotentReplay, getItemById, getItemsByIds, lockItemById } from "./chokePoint/itemsStore.js";
+export {
+  findIdempotentReplay,
+  getItemById,
+  getItemsByIds,
+  getItemsByIdsIncludingDeleted,
+  lockItemById,
+} from "./chokePoint/itemsStore.js";
+export { listRelationCounterpartDatabaseIds } from "./chokePoint/relationsStore.js";
 export { findFileItemByBlobId, type ListItemsOptions, writeComputed } from "./chokePoint/itemsStore.js";
 export type { CreateViewInput, PatchViewInput } from "./chokePoint/viewsStore.js";
 export * from "./chokePoint/viewTypeRegistry.js";

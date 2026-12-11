@@ -5,7 +5,16 @@ import * as decoding from "lib0/decoding";
 import * as Y from "yjs";
 import * as syncProtocol from "y-protocols/sync.js";
 import { runInTenant } from "@alldots/shared";
-import { getDocById, getDocUpdateById, loadYDoc, mutateYDoc, type CreatedBy } from "@alldots/data";
+import {
+  getDocById,
+  getDocUpdateById,
+  getItemsByIdsIncludingDeleted,
+  listClosedAppModuleDatabaseIds,
+  loadYDoc,
+  mutateYDoc,
+  withTransaction,
+  type CreatedBy,
+} from "@alldots/data";
 import { buildBinaryFrame, readClientUpdateId, type OutboundFrame } from "./protocolV1.js";
 import { sendWithBackpressure } from "./backpressure.js";
 import { logger } from "./logger.js";
@@ -125,8 +134,17 @@ export function createDocSyncRegistry(pool: Pool): DocSyncRegistry {
         return;
       }
 
-      // An unknown docId (or another tenant's, invisible under RLS) is dropped and its reservation released.
-      const doc = await runInTenant(tenantId, () => getDocById(pool, docId));
+      // An unknown docId, another tenant's (invisible under RLS) and one whose item lies in a closed database are dropped
+      // alike, and the reservation is released. A trashed item's document opens: the page stays restorable.
+      const doc = await runInTenant(tenantId, () =>
+        withTransaction(pool, async (client) => {
+          const found = await getDocById(client, docId);
+          if (!found) return null;
+          const [item] = await getItemsByIdsIncludingDeleted(client, [found.itemId]);
+          const closed = await listClosedAppModuleDatabaseIds(client, { lock: "" });
+          return item && closed.has(item.databaseId) ? null : found;
+        }),
+      );
       if (!doc) {
         openDocsByClient.get(ws)?.delete(docId);
         return;

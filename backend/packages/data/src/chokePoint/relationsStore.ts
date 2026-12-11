@@ -146,6 +146,34 @@ export async function listRelationPropertiesTargetingDatabase(
   return rows.map((row) => ({ propertyId: row.property_id, databaseId: row.database_id, key: row.key }));
 }
 
+/**
+ * The databases at the far end of the relation that a relation invalidation names, besides its own `databaseId`: the
+ * target of the property `propertyKey` of that database. A message without a key comes from the side of a one-way
+ * relation, which has no property there, so it is every database that holds a one-way relation into `databaseId`.
+ */
+export async function listRelationCounterpartDatabaseIds(
+  client: PoolClient,
+  databaseId: string,
+  propertyKey: string | null,
+): Promise<string[]> {
+  const { rows } =
+    propertyKey === null
+      ? await client.query<{ database_id: string }>(
+          `SELECT DISTINCT source.database_id
+             FROM relation_definitions definition
+             JOIN properties source ON source.id = definition.property_id_a
+            WHERE definition.property_id_b IS NULL AND source.config->>'targetDatabaseId' = $1::text`,
+          [databaseId],
+        )
+      : await client.query<{ database_id: string }>(
+          `SELECT config->>'targetDatabaseId' AS database_id
+             FROM properties
+            WHERE database_id = $1 AND key = $2 AND type = 'relation' AND config->>'targetDatabaseId' IS NOT NULL`,
+          [databaseId, propertyKey],
+        );
+  return rows.map((row) => row.database_id);
+}
+
 export interface CreateItemRelationInput {
   relationDefinitionId: string;
   itemA: string;
