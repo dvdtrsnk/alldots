@@ -14,6 +14,7 @@ import {
   hashPassword,
   loadFullModuleRegistry,
   LocalFsBlobStorageWriter,
+  recomputeRollupCell,
   seedSystem,
   type ChokePoint,
 } from "@alldots/data";
@@ -47,6 +48,9 @@ const itemBody = z.object({ id: z.string(), properties: z.record(z.string(), z.u
 const queryBody = z.object({ items: z.array(itemBody) });
 const relationsBody = z.object({ relations: z.array(z.object({ propertyKey: z.string(), targetItemId: z.string() })) });
 const relatedBody = z.array(z.object({ databaseId: z.string(), databaseKey: z.string().nullable() }));
+const propertiesBody = z.object({ properties: z.array(z.object({ id: z.string(), key: z.string() })) });
+const computedBody = z.object({ computed: z.record(z.string(), z.unknown()) });
+const HIDDEN_ROLLUP = { value: null, hidden: true };
 
 interface Answer {
   status: number;
@@ -67,6 +71,10 @@ let alice: { databaseId: string; itemId: string };
 let diagnosis: { databaseId: string; itemId: string };
 let memo: { databaseId: string; itemId: string };
 let curatedViewId: string;
+let booksViewId: string;
+let booksPropertyId: string;
+let watchedPropertyId: string;
+let dunesSubpageId: string;
 let personWatchedKey: string;
 
 async function call(method: string, path: string, body?: unknown): Promise<Answer> {
@@ -174,9 +182,25 @@ beforeAll(async () => {
     locked: false,
   });
   expect(created.status).toBe(201);
+  watchedPropertyId =
+    (await inTenant(() => chokePoint.listProperties(alice.databaseId))).find(
+      (property) => property.key === personWatchedKey,
+    )?.id ?? "";
+  expect(watchedPropertyId).not.toBe("");
+  // A rollup over that relation: its value is Alice's count of watched movies, hidden while movies is off.
+  const watchedCount = await inTenant(() =>
+    chokePoint.createProperty({
+      databaseId: alice.databaseId,
+      key: "watchedCount",
+      name: "Watched count",
+      type: "rollup",
+      config: { relationPropertyKey: personWatchedKey, aggregation: "count" },
+    }),
+  );
   expect(
     (await call("PUT", `/api/items/${alice.itemId}/relations/${personWatchedKey}/${heat.itemId}`, {})).status,
   ).toBe(200);
+  await inTenant(() => recomputeRollupCell(runtime, watchedCount.id, alice.itemId));
   expect((await call("PUT", `/api/items/${heat.itemId}/relations/watchedWith/${alice.itemId}`, {})).status).toBe(200);
 
   // A record of a user database with a relation into Movies/TV and one into a sensitive database, read with every
@@ -212,6 +236,15 @@ beforeAll(async () => {
     chokePoint.createView({ type: "list", name: "Shelf and people", config: { membership: "manual" } }),
   );
   curatedViewId = curated.id;
+  booksViewId = (
+    await inTenant(() => chokePoint.createView({ databaseId: dunes.databaseId, type: "table", name: "All books" }))
+  ).id;
+  booksPropertyId = (await inTenant(() => chokePoint.listProperties(dunes.databaseId)))[0]?.id ?? "";
+  expect(booksPropertyId).not.toBe("");
+  const subpage = await call("POST", `/api/items/${dunes.itemId}/page/subpages`, { title: "Notes" });
+  expect(subpage.status).toBe(201);
+  dunesSubpageId = z.object({ pages: z.array(z.object({ pageItemId: z.string() })).min(1) }).parse(subpage.body)
+    .pages[0]!.pageItemId;
   for (const itemId of [alice.itemId, dunes.itemId]) {
     await inTenant(() => chokePoint.addViewItem({ viewId: curatedViewId, itemId, actor: { type: "user" } }));
   }
@@ -319,6 +352,108 @@ describe("with books off", () => {
     expect(answer.status).toBe(200);
   });
 
+  it.each([
+    {
+      name: "GET /api/properties?databaseId=<books>",
+      call: (ids: { database: string }) => call("GET", `/api/properties?databaseId=${ids.database}`),
+      closedId: () => dunes.databaseId,
+    },
+    {
+      name: "GET /api/databases/<books>/properties",
+      call: (ids: { database: string }) => call("GET", `/api/databases/${ids.database}/properties`),
+      closedId: () => dunes.databaseId,
+    },
+  ])(
+    "answers $name as for a database that does not exist, and serves it with books on",
+    async ({ call: ask, closedId }) => {
+      const missing = randomUUID();
+
+      const closed = await ask({ database: closedId() });
+      const absent = await ask({ database: missing });
+
+      expect(closed.status).toBe(404);
+      expect(shapeOf(closed, closedId())).toBe(shapeOf(absent, missing));
+
+      await setModules({ books: true });
+      expect((await ask({ database: closedId() })).status).toBe(200);
+    },
+  );
+
+  it.each([
+    {
+      name: "GET /api/properties/<id>",
+      method: "GET",
+      path: (id: string) => `/api/properties/${id}`,
+      id: () => booksPropertyId,
+    },
+    { name: "GET /api/views/<id>", method: "GET", path: (id: string) => `/api/views/${id}`, id: () => booksViewId },
+    {
+      name: "POST /api/views/<id>/query",
+      method: "POST",
+      path: (id: string) => `/api/views/${id}/query`,
+      id: () => booksViewId,
+    },
+  ])(
+    "answers $name of an object of Books as for one that does not exist, and serves it with books on",
+    async ({ method, path, id }) => {
+      const missing = randomUUID();
+      const ask = (objectId: string) => call(method, path(objectId), method === "POST" ? {} : undefined);
+
+      const closed = await ask(id());
+      const absent = await ask(missing);
+
+      expect(closed.status).toBe(404);
+      expect(shapeOf(closed, id())).toBe(shapeOf(absent, missing));
+
+      await setModules({ books: true });
+      expect((await ask(id())).status).toBe(200);
+    },
+  );
+
+  it("answers the page routes of a Book exactly as for an item that does not exist, and serves them with books on", async () => {
+    const missing = randomUUID();
+    // Read when the route is called: a page keeps no history from before it was created, so a `since`
+    // taken before the fixtures finished would be answered 410 instead of 200.
+    const since = () => encodeURIComponent(new Date().toISOString());
+    const routes = [
+      { name: "changes", method: "GET", path: (id: string) => `/api/items/${id}/page/changes?since=${since()}` },
+      { name: "ensure", method: "PUT", path: (id: string) => `/api/items/${id}/page` },
+      {
+        name: "subpages",
+        method: "POST",
+        path: (id: string) => `/api/items/${id}/page/subpages`,
+        body: { title: "More" },
+      },
+    ];
+    const onSubpage = [
+      { name: "duplicate", method: "POST", path: (id: string) => `/api/items/${id}/page/duplicate` },
+      {
+        name: "title",
+        method: "PATCH",
+        path: (id: string) => `/api/items/${id}/page/title`,
+        body: { title: "Renamed" },
+      },
+    ];
+
+    for (const { name, method, path, body } of routes) {
+      const closed = await call(method, path(dunes.itemId), body);
+      const absent = await call(method, path(missing), body);
+      expect(closed.status, name).toBe(404);
+      expect(shapeOf(closed, dunes.itemId), name).toBe(shapeOf(absent, missing));
+    }
+    for (const { name, method, path, body } of onSubpage) {
+      const closed = await call(method, path(dunesSubpageId), body);
+      const absent = await call(method, path(missing), body);
+      expect(closed.status, name).toBe(404);
+      expect(shapeOf(closed, dunesSubpageId), name).toBe(shapeOf(absent, missing));
+    }
+
+    await setModules({ books: true });
+    for (const { name, method, path, body } of routes) {
+      expect([200, 201], name).toContain((await call(method, path(dunes.itemId), body)).status);
+    }
+  });
+
   it("answers GET /api/items/<book>/relations, /related and the page as for an item that does not exist", async () => {
     const missing = randomUUID();
     for (const suffix of ["/relations", "/related", "/page"]) {
@@ -375,16 +510,71 @@ describe("with movies off", () => {
     expect(await targets()).toContain(heat.itemId);
   });
 
-  it("lists no Movies/TV target when GET /api/items/<person>/relations names the relation, and lists it with movies on", async () => {
-    const targets = async () =>
-      (
-        await ok(relationsBody, "GET", `/api/items/${alice.itemId}/relations?propertyKey=${personWatchedKey}`)
-      ).relations.map((relation) => relation.targetItemId);
+  it("answers GET /api/items/<person>/relations naming the relation as for a property that does not exist, and lists it with movies on", async () => {
+    const named = (propertyKey: string) =>
+      call("GET", `/api/items/${alice.itemId}/relations?propertyKey=${propertyKey}`);
 
-    expect(await targets()).toEqual([]);
+    const closed = await named(personWatchedKey);
+    const absent = await named("nosuch");
+
+    expect(closed.status).toBe(404);
+    expect(shapeOf(closed, personWatchedKey)).toBe(shapeOf(absent, "nosuch"));
 
     await setModules({ movies: true });
-    expect(await targets()).toEqual([heat.itemId]);
+    expect(
+      relationsBody.parse((await named(personWatchedKey)).body).relations.map((relation) => relation.targetItemId),
+    ).toEqual([heat.itemId]);
+  });
+
+  it("still finds the closed relation for a write of it, which is not refused by a read of the person", async () => {
+    const put = await call("PUT", `/api/items/${alice.itemId}/relations/${personWatchedKey}/${heat.itemId}`, {});
+
+    expect(put.status).toBe(200);
+  });
+
+  it("leaves the relation property into Movies/TV out of GET /api/properties, GET /api/databases/<person>/properties and GET /api/properties/<id>, and lists it with movies on", async () => {
+    const listed = async () =>
+      (await ok(propertiesBody, "GET", `/api/properties?databaseId=${alice.databaseId}`)).properties.map(
+        (property) => property.key,
+      );
+    const catalog = async () =>
+      (await ok(propertiesBody, "GET", `/api/databases/${alice.databaseId}/properties`)).properties.map(
+        (property) => property.key,
+      );
+    const byId = (propertyId: string) => call("GET", `/api/properties/${propertyId}`);
+
+    expect(await listed()).not.toContain(personWatchedKey);
+    expect(await listed()).toContain("watchedCount");
+    expect(await catalog()).not.toContain(personWatchedKey);
+    const missing = randomUUID();
+    const closed = await byId(watchedPropertyId);
+    const absent = await byId(missing);
+    expect(closed.status).toBe(404);
+    expect(shapeOf(closed, watchedPropertyId)).toBe(shapeOf(absent, missing));
+
+    await setModules({ movies: true });
+    expect(await listed()).toContain(personWatchedKey);
+    expect(await catalog()).toContain(personWatchedKey);
+    expect((await byId(watchedPropertyId)).status).toBe(200);
+  });
+
+  it("hides the rollup over Movies/TV in the response of a PATCH, and carries its value with movies on", async () => {
+    const patched = async () => {
+      const { version } = z
+        .object({ version: z.string() })
+        .parse((await call("GET", `/api/items/${alice.itemId}`)).body);
+      const answer = await call("PATCH", `/api/items/${alice.itemId}`, {
+        properties: { name: "Alice" },
+        ifVersion: version,
+      });
+      expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+      return computedBody.parse(answer.body).computed.watchedCount;
+    };
+
+    expect(await patched()).toEqual(HIDDEN_ROLLUP);
+
+    await setModules({ movies: true });
+    expect(await patched()).toBe(1);
   });
 
   it("lists no Movies/TV collection in GET /api/items/<person>/related, and lists it with movies on", async () => {
@@ -406,6 +596,7 @@ describe("with movies off", () => {
 
     expect(closed.status).toBe(403);
     expect(JSON.stringify(closed)).not.toContain("Heat");
+    expect(JSON.stringify(closed)).not.toContain(heat.databaseId);
 
     await setModules({ movies: true });
     const open = await query(filter);
@@ -425,6 +616,42 @@ describe("a curated view", () => {
 
     await setModules({ books: true });
     expect((await members()).sort()).toEqual([alice.itemId, dunes.itemId].sort());
+  });
+});
+
+describe("a property write on a closed database", () => {
+  // Refusing a write is not the job of the reads a write route makes to name the database in its answer, so those
+  // reads do not turn a write into a missing database, nor a committed one into a refusal.
+  it("is not answered as a missing database, and a committed delete is answered as committed", async () => {
+    await admin.query("UPDATE databases SET schema_locked = false WHERE id = $1", [dunes.databaseId]);
+    await setModules({ books: true });
+    const created = await call("POST", `/api/databases/${dunes.databaseId}/properties`, {
+      key: "shelfNote",
+      name: "Shelf note",
+      type: "text",
+    });
+    expect(created.status).toBe(201);
+    const propertyId = z.object({ id: z.string() }).parse(created.body).id;
+    await setModules({ books: false });
+
+    const deleted = await call("DELETE", `/api/properties/${propertyId}`);
+    const another = await call("POST", `/api/databases/${dunes.databaseId}/properties`, {
+      key: "shelfMood",
+      name: "Shelf mood",
+      type: "text",
+    });
+
+    expect(deleted.status).toBe(200);
+    expect(another.status).not.toBe(404);
+    await setModules({ books: true });
+    const keys = (await ok(propertiesBody, "GET", `/api/properties?databaseId=${dunes.databaseId}`)).properties.map(
+      (property) => property.key,
+    );
+    expect(keys).not.toContain("shelfNote");
+    for (const property of (await ok(propertiesBody, "GET", `/api/properties?databaseId=${dunes.databaseId}`))
+      .properties) {
+      if (property.key === "shelfMood") await call("DELETE", `/api/properties/${property.id}`);
+    }
   });
 });
 

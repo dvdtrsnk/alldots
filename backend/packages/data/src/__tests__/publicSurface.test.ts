@@ -842,7 +842,6 @@ const EXPECTED_RUNTIME_EXPORTS = [
   "parseTaskRecurrenceRule",
   "parseViewConfig",
   "patchNotificationPreferences",
-  "pointsIntoClosedDatabase",
   "policyForKind",
   "postApprovalOutcomeMessage",
   "prepareHeartbeatOccurrenceFire",

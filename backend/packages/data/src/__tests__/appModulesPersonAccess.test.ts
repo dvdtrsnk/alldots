@@ -4,6 +4,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import type { Pool, PoolClient } from "pg";
 import { ModuleRegistry } from "@alldots/module-registry";
 import { runInTenant } from "@alldots/shared";
+import { z } from "zod";
 import {
   assertReaderDatabaseAccess,
   listUnreadableDatabaseIds,
@@ -18,9 +19,10 @@ import { createUser } from "../auth/usersStore.js";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { createViewTypeRegistry } from "../chokePoint/viewTypeRegistry.js";
+import { SYSTEM_WRITER, type WriterIdentity } from "../chokePoint/writerKind.js";
 import { withTransaction } from "../db/pool.js";
 import { createDocStore } from "../docs/docStore.js";
-import { ForbiddenError, NotFoundError, ValidationError } from "../errors.js";
+import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "../errors.js";
 import { generateSchemaProjection } from "../manifest/schemaProjection.js";
 import type { CollectionMetadataResolver } from "../manifest/collectionMetadata.js";
 import { getOverviewSummary } from "../overview/overviewSummary.js";
@@ -322,14 +324,6 @@ describe("a database of a disabled app module", () => {
       details: () => notFoundDatabase(books.id),
     },
     {
-      name: "view.query of a view of the database",
-      call: async () => {
-        const view = await cp.createView({ databaseId: books.id, type: "table", name: "All books" });
-        return cp.queryViewItems(view.id, {}, undefined, PERSON);
-      },
-      details: () => notFoundDatabase(books.id),
-    },
-    {
       name: "relation.list of an item",
       call: () => cp.listItemRelations(dune.id, undefined, PERSON),
       details: () => notFoundItem(dune.id),
@@ -430,6 +424,55 @@ describe("the page of an item", () => {
   it("is served for an item of an open database", async () => {
     await expect(inTenant(() => docs().getPageSummary(alice.id, "en", undefined, PERSON))).resolves.toBeDefined();
   });
+
+  // A duplicate and a rename name a subpage of the closed item; the others name the item that holds the page.
+  const pageOperations: { name: string; onSubpage: boolean; run: (itemId: string) => Promise<unknown> }[] = [
+    {
+      name: "its changes",
+      onSubpage: false,
+      run: (id) => docs().listPageChanges(id, { since: new Date(0), by: "ai_agent", limit: 100 }, PERSON),
+    },
+    { name: "a new page", onSubpage: false, run: (id) => docs().ensurePage(id, PERSON) },
+    {
+      name: "a new subpage",
+      onSubpage: false,
+      run: (id) => docs().createSubpage({ parent: { itemId: id }, title: "Child" }, "user", PERSON),
+    },
+    {
+      name: "an inserted Markdown",
+      onSubpage: false,
+      run: (id) => docs().insertPageMarkdown(id, { placement: "end", markdown: "Text", origin: "user" }, PERSON),
+    },
+    {
+      name: "a duplicate",
+      onSubpage: true,
+      run: (id) => docs().duplicatePage(id, { origin: "user", locale: "en" }, PERSON),
+    },
+    {
+      name: "a rename",
+      onSubpage: true,
+      run: (id) => docs().renamePage({ pageItemId: id, title: "Renamed" }, "user", PERSON),
+    },
+  ];
+
+  it.each(pageOperations)(
+    "answers $name of a page of a closed database exactly as for an item that does not exist",
+    async ({ onSubpage, run }) => {
+      const created = await inTenant(() =>
+        docs().createSubpage({ parent: { itemId: dune.id }, title: "Notes" }, "user"),
+      );
+      const subpage = created.pages[0];
+      if (!subpage) throw new Error("Missing created subpage");
+      const closedId = onSubpage ? subpage.pageItemId : dune.id;
+      const missing = randomUUID();
+
+      const closed = await notFoundOf(() => inTenant(() => run(closedId)));
+      const absent = await notFoundOf(() => inTenant(() => run(missing)));
+
+      expect(closed).toMatchObject({ status: 404, code: "not_found" });
+      expect(shapeOf(closed, closedId)).toBe(shapeOf(absent, missing));
+    },
+  );
 
   it("is served when the page has no reachable host, which belongs to no closed database", async () => {
     const created = await inTenant(() =>
@@ -685,12 +728,25 @@ describe("filters, sorts, groupings and rollups over a disabled app module", () 
       const refusal = await refusalOf(() => inTenant(call));
       expect(refusal).toMatchObject(FORBIDDEN);
       const text = JSON.stringify({ message: refusal.message, details: refusal.details });
-      for (const content of ["Heat", heat.id, "Alice", alice.id]) expect(text).not.toContain(content);
+      for (const content of ["Heat", heat.id, "Alice", alice.id, movies.id]) expect(text).not.toContain(content);
+      expect(refusal.details).not.toHaveProperty("databaseId");
 
       await setModules({ movies: true });
       await expect(inTenant(call)).resolves.toBeDefined();
     },
   );
+
+  it("names the closed database in the refusal of an external client, which the person is not told", async () => {
+    const refusal = await refusalOf(() =>
+      inTenant(() =>
+        cp.queryDatabaseItems(people.id, { filter: relationContains("watched", heat.id) }, undefined, {
+          externalClient: true,
+        }),
+      ),
+    );
+
+    expect(refusal.details).toMatchObject({ databaseId: movies.id });
+  });
 
   it("finds the people who watched a movie once its app module is on", async () => {
     await setModules({ movies: true });
@@ -728,6 +784,214 @@ describe("filters, sorts, groupings and rollups over a disabled app module", () 
     );
 
     expect(ids(page)).toEqual(expect.arrayContaining([alice.id, bob.id]));
+  });
+});
+
+describe("the response to a person's write", () => {
+  const USER_WRITER: WriterIdentity = { writerKind: "user" };
+  const rollupOf = (item: ItemRow | null) => item?.computed[watchedCount.key];
+
+  /** A Person who watched Heat, with the rollup computed, so a response has a value to show or to hide. */
+  async function watcher(name: string): Promise<ItemRow> {
+    const person = await inTenant(() => cp.createItem({ databaseId: people.id, properties: { name } }));
+    await inTenant(() =>
+      cp.createRelation({ relationPropertyId: watched.id, callerItemId: person.id, targetItemId: heat.id }),
+    );
+    await inTenant(() => recomputeRollupCell(dataPool, watchedCount.id, person.id));
+    return person;
+  }
+
+  const writes: { name: string; run: (person: ItemRow) => Promise<ItemRow | null> }[] = [
+    {
+      name: "an update",
+      run: (person) =>
+        cp.updateItem(
+          { databaseId: people.id, itemId: person.id, propertiesPatch: { name: "Renamed" } },
+          undefined,
+          userId,
+          USER_WRITER,
+        ),
+    },
+    { name: "a delete", run: (person) => cp.softDeleteItem(people.id, person.id, undefined, USER_WRITER) },
+    {
+      name: "a restore",
+      run: async (person) => {
+        await cp.softDeleteItem(people.id, person.id);
+        return cp.restoreItem(people.id, person.id, undefined, USER_WRITER);
+      },
+    },
+  ];
+
+  it.each(writes)(
+    "hides the rollup over a closed database in the response of $name, and carries its value once the app module is on",
+    async ({ run }) => {
+      const closed = await watcher("Closed");
+      expect(rollupOf(await inTenant(() => run(closed)))).toEqual(HIDDEN_ROLLUP);
+
+      await setModules({ movies: true });
+      const open = await watcher("Open");
+      expect(rollupOf(await inTenant(() => run(open)))).toBe(1);
+    },
+  );
+
+  it("hides the rollup in the response of a create, and in the one of a create with relations", async () => {
+    const create = () =>
+      cp.createItem({ databaseId: people.id, properties: { name: "Created" } }, undefined, userId, USER_WRITER);
+    const createWithRelations = () =>
+      cp.createItemWithRelations(
+        {
+          databaseId: people.id,
+          properties: { name: "Created with a movie" },
+          relations: [{ kind: "resolved", relationPropertyId: watched.id, targetItemIds: [heat.id] }],
+        },
+        undefined,
+        userId,
+        USER_WRITER,
+      );
+
+    expect(rollupOf(await inTenant(create))).toEqual(HIDDEN_ROLLUP);
+    expect(rollupOf(await inTenant(createWithRelations))).toEqual(HIDDEN_ROLLUP);
+
+    await setModules({ movies: true });
+    expect(rollupOf(await inTenant(create))).not.toEqual(HIDDEN_ROLLUP);
+    expect(rollupOf(await inTenant(createWithRelations))).not.toEqual(HIDDEN_ROLLUP);
+  });
+
+  it("hides the rollup in the current item of a version conflict, and carries its value once the app module is on", async () => {
+    const person = await watcher("Contended");
+    const conflicting = async (): Promise<ItemRow["computed"]> => {
+      const error = await errorOf(() =>
+        inTenant(() =>
+          cp.updateItem(
+            { databaseId: people.id, itemId: person.id, propertiesPatch: { name: "Late" }, ifVersion: randomUUID() },
+            undefined,
+            userId,
+            USER_WRITER,
+          ),
+        ),
+      );
+      if (!(error instanceof ConflictError)) throw new Error("Expected a ConflictError");
+      return z.object({ current: z.object({ computed: z.record(z.string(), z.unknown()) }) }).parse(error.details)
+        .current.computed;
+    };
+
+    expect((await conflicting())[watchedCount.key]).toEqual(HIDDEN_ROLLUP);
+
+    await setModules({ movies: true });
+    expect((await conflicting())[watchedCount.key]).toBe(1);
+  });
+
+  it("does not hide the rollup from the system, whose write response nobody reads", async () => {
+    const person = await watcher("Systemic");
+    const updated = await inTenant(() =>
+      cp.updateItem(
+        { databaseId: people.id, itemId: person.id, propertiesPatch: { name: "Renamed" } },
+        undefined,
+        undefined,
+        SYSTEM_WRITER,
+      ),
+    );
+
+    expect(rollupOf(updated)).toBe(1);
+  });
+});
+
+describe("the properties and views of a database of a disabled app module", () => {
+  const keysOf = (properties: PropertyRow[]) => properties.map((property) => property.key);
+
+  it("answers property.list and property.getByKey of a closed database as for a database that does not exist", async () => {
+    const missing = randomUUID();
+    const reads = {
+      list: (databaseId: string) => cp.listProperties(databaseId, PERSON),
+      byKey: (databaseId: string) => cp.findPropertiesByKey(databaseId, "name", undefined, PERSON),
+    };
+
+    for (const [name, read] of Object.entries(reads)) {
+      const closed = await notFoundOf(() => inTenant(() => read(books.id)));
+      const absent = await notFoundOf(() => inTenant(() => read(missing)));
+
+      expect(closed, name).toMatchObject({ status: 404, code: "not_found" });
+      expect(shapeOf(closed, books.id), name).toBe(shapeOf(absent, missing));
+    }
+
+    await setModules({ books: true });
+    expect(keysOf(await inTenant(() => cp.listProperties(books.id, PERSON)))).toContain("name");
+    expect(await inTenant(() => cp.findPropertiesByKey(books.id, "name", undefined, PERSON))).toHaveLength(1);
+  });
+
+  it("answers property.get of a property of a closed database as for a property that does not exist", async () => {
+    const [property] = await inTenant(() => cp.listProperties(books.id));
+    if (!property) throw new Error("Books has no property");
+
+    const refusal = await notFoundOf(() => inTenant(() => cp.getProperty(property.id, PERSON)));
+
+    expect(refusal).toMatchObject({
+      status: 404,
+      message: `Property ${property.id} not found`,
+      details: { resource: "property", propertyId: property.id },
+    });
+    expect(await inTenant(() => cp.getProperty(randomUUID(), PERSON))).toBeNull();
+
+    await setModules({ books: true });
+    await expect(inTenant(() => cp.getProperty(property.id, PERSON))).resolves.toMatchObject({ id: property.id });
+  });
+
+  it("answers view.get of a view of a closed database as for a view that does not exist", async () => {
+    const view = await inTenant(() => cp.createView({ databaseId: books.id, type: "table", name: "All books" }));
+
+    const refusal = await notFoundOf(() => inTenant(() => cp.getView(view.id, PERSON)));
+
+    expect(refusal).toMatchObject({
+      status: 404,
+      message: `View ${view.id} not found`,
+      details: { resource: "view", viewId: view.id },
+    });
+    expect(await inTenant(() => cp.getView(randomUUID(), PERSON))).toBeNull();
+
+    await setModules({ books: true });
+    await expect(inTenant(() => cp.getView(view.id, PERSON))).resolves.toMatchObject({ id: view.id });
+  });
+
+  it("answers view.query of a view of a closed database as for a view that does not exist", async () => {
+    const view = await inTenant(() => cp.createView({ databaseId: books.id, type: "table", name: "All books" }));
+    const missing = randomUUID();
+
+    const closed = await notFoundOf(() => inTenant(() => cp.queryViewItems(view.id, {}, undefined, PERSON)));
+    const absent = await notFoundOf(() => inTenant(() => cp.queryViewItems(missing, {}, undefined, PERSON)));
+
+    expect(closed).toMatchObject({ status: 404, code: "not_found" });
+    expect(shapeOf(closed, view.id)).toBe(shapeOf(absent, missing));
+    expect(JSON.stringify(closed)).not.toContain(books.id);
+
+    await setModules({ books: true });
+    await expect(inTenant(() => cp.queryViewItems(view.id, {}, undefined, PERSON))).resolves.toBeDefined();
+  });
+
+  it.each([
+    { reader: "the person", value: PERSON },
+    { reader: "an external client", value: { externalClient: true } satisfies DatabaseReader },
+  ])(
+    "leaves the relation property into a closed database out of what $reader lists, and lists it once the app module is on",
+    async ({ value }) => {
+      const listed = async () => keysOf(await inTenant(() => cp.listProperties(people.id, value)));
+      const byKey = () => inTenant(() => cp.findPropertiesByKey(people.id, "watched", "relation", value));
+      const byId = () => inTenant(() => cp.getProperty(watched.id, value));
+
+      expect(await listed()).not.toContain("watched");
+      expect(await listed()).toEqual(expect.arrayContaining(["name", "records", "watchedCount"]));
+      expect(await byKey()).toEqual([]);
+      expect(await byId()).toBeNull();
+
+      await setModules({ movies: true });
+      expect(await listed()).toContain("watched");
+      expect(await byKey()).toEqual([expect.objectContaining({ id: watched.id })]);
+      expect(await byId()).toMatchObject({ id: watched.id });
+    },
+  );
+
+  it("leaves nothing out of what no reader lists", async () => {
+    expect(keysOf(await inTenant(() => cp.listProperties(people.id)))).toContain("watched");
+    expect(await inTenant(() => cp.getProperty(watched.id))).toMatchObject({ id: watched.id });
   });
 });
 

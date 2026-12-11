@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import type { Pool } from "pg";
 import { createTenantZeroUser, getTestPool, inTenantZero, resetDatabase } from "@alldots/data/testSupport";
@@ -271,6 +272,56 @@ describe("the signed-in person", () => {
 
       await setModules({ books: true });
       for (const [name, { call }] of Object.entries(calls)) await expect(call(), name).resolves.toBeDefined();
+    });
+  });
+
+  it("is refused property.list, property.get, property.getByKey, view.get and view.query of a closed database as a missing object, and served once its app module is on", async () => {
+    await inTenantZero(async () => {
+      const [property] = await chokePoint.listProperties(books.id);
+      if (!property) throw new Error("Books has no property");
+      const outcomeOf = (call: () => Promise<unknown>) =>
+        call().then(
+          () => ({ answered: true }),
+          (error: unknown) => ({
+            status: Reflect.get(Object(error), "status"),
+            message: Reflect.get(Object(error), "message"),
+            details: Reflect.get(Object(error), "details"),
+          }),
+        );
+      /** The answer about a closed object with its id masked, so it compares with the answer about a missing one. */
+      const maskedAnswer = async (call: () => Promise<unknown>, id: string): Promise<string> =>
+        JSON.stringify(await outcomeOf(call)).replaceAll(id, "<id>");
+      const calls = {
+        "property.list": (databaseId: string) =>
+          gateway().invoke("property.list", person(), ALL_CAPABILITIES, { databaseId }),
+        "property.get": (propertyId: string) =>
+          gateway().invoke("property.get", person(), ALL_CAPABILITIES, { propertyId }),
+        "property.getByKey": (databaseId: string) =>
+          gateway().invoke("property.getByKey", person(), ALL_CAPABILITIES, { databaseId, key: property.key }),
+        "view.get": (viewId: string) => gateway().invoke("view.get", person(), ALL_CAPABILITIES, { viewId }),
+        "view.query": (viewId: string) => gateway().invoke("view.query", person(), ALL_CAPABILITIES, { viewId }),
+      };
+      const closedId = {
+        "property.list": books.id,
+        "property.get": property.id,
+        "property.getByKey": books.id,
+        "view.get": booksView.id,
+        "view.query": booksView.id,
+      };
+
+      for (const [name, call] of Object.entries(calls) as [keyof typeof calls, (id: string) => Promise<unknown>][]) {
+        const missingId = randomUUID();
+        const closed = await maskedAnswer(() => call(closedId[name]), closedId[name]);
+        const absent = await maskedAnswer(() => call(missingId), missingId);
+
+        expect(JSON.parse(closed), name).toMatchObject({ status: NOT_FOUND.status });
+        expect(closed, name).toBe(absent);
+      }
+
+      await setModules({ books: true });
+      for (const [name, call] of Object.entries(calls) as [keyof typeof calls, (id: string) => Promise<unknown>][]) {
+        await expect(call(closedId[name]), name).resolves.toBeDefined();
+      }
     });
   });
 

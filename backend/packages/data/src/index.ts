@@ -188,7 +188,6 @@ export {
   appModuleClosedSql,
   listClosedAppModuleDatabaseIds,
   lockAppModuleSwitchesOfDatabase,
-  pointsIntoClosedDatabase,
   type AppModuleSwitchLock,
 } from "./appModules/closedAppModuleDatabases.js";
 export { createGetAppModulesRouteHandler, createPatchAppModulesRouteHandler } from "./appModules/appModulesRoutes.js";

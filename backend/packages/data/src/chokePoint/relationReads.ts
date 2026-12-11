@@ -55,8 +55,9 @@ function byPropertyKeyThenTarget(a: ItemRelationEntry, b: ItemRelationEntry): nu
  * `validation_failed` on that field. Edges to trashed targets or archived databases are omitted.
  *
  * `null` when the item does not exist, is trashed, or belongs to another tenant, indistinguishably. A
- * `reader` needs `read` on the item's database (else `forbidden`) and sees edges into databases it
- * may not read as `HiddenItemRelationEntry`; edges into a closed app-module database are left out.
+ * `reader` needs `read` on the item's database (else `forbidden`, for the person the `NotFoundError` of an item that
+ * does not exist) and sees edges into databases it may not read as `HiddenItemRelationEntry`; edges into a closed
+ * app-module database are left out.
  *
  * A fixed number of queries whatever the number of relation properties.
  */

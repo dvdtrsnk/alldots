@@ -29,9 +29,7 @@ export interface PageOwner {
 type PageOwnerWalk = { owner: PageOwner } | { unreachable: NotFoundError | ValidationError };
 
 async function walkPageOwner(client: PoolClient, itemId: string): Promise<PageOwnerWalk> {
-  const missing = (resourceItemId: string): PageOwnerWalk => ({
-    unreachable: new NotFoundError("Item not found", { resource: "item", itemId: resourceItemId }),
-  });
+  const missing = (resourceItemId: string): PageOwnerWalk => ({ unreachable: pageItemNotFound(resourceItemId) });
   const visited = new Set<string>();
   let current: ItemRow | undefined = (await getItemsByIdsIncludingDeleted(client, [itemId]))[0];
   for (;;) {
@@ -75,17 +73,25 @@ export async function resolvePageOwnerDatabase(client: PoolClient, itemId: strin
   return (await resolvePageOwner(client, itemId)).databaseId;
 }
 
+/** What a page operation answers for an item it cannot find, and what the person is told for a closed one. */
+export function pageItemNotFound(itemId: string): NotFoundError {
+  return new NotFoundError("Item not found", { resource: "item", itemId });
+}
+
 /**
  * The single page access check for agents' projects, external `/mcp` clients and the signed-in person; must run in the
  * transaction of the guarded read or write. An agent also needs access to sensitive databases its host item is linked
  * to. No reader (the system) means no check. The person is refused a page of a closed app-module database as a missing
- * item, naming the item it asked for, not its host, and is not refused a page whose host cannot be reached.
+ * item, naming the item it asked for, not its host, and is not refused a page whose host cannot be reached. The
+ * refusal is the one `asMissing` builds, the answer of the operation for an item it cannot find, or else `Item <id> not
+ * found`, which is the answer of the service for one.
  */
 export async function assertAgentPageAccess(
   client: PoolClient,
   reader: DatabaseReader | undefined,
   itemId: string,
   access: RequiredAgentDatabaseAccess,
+  asMissing?: () => NotFoundError,
 ): Promise<void> {
   if (reader === undefined) return;
   const walked = await walkPageOwner(client, itemId);
@@ -102,5 +108,6 @@ export async function assertAgentPageAccess(
     access,
     undefined,
     isPersonReader(reader) ? itemId : hostItemId,
+    asMissing,
   );
 }

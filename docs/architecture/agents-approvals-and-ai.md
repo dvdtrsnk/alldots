@@ -204,11 +204,18 @@ The project set on a mail thread never takes part in a send decision.
 - The signed-in person is the third reader (`PERSON_READER`): a REST session that is not acting for an agent, which
   `readerOf` in `genericApplicationService.ts` maps to it. Its access is `none` for a closed database and `write`
   otherwise; sensitivity, grants and the per-turn allowance do not apply, so the person still reads every sensitive
-  database. A closed database and what is in it answers `not_found`, as an object that does not exist, naming the item
-  or database the request asked for, not `forbidden` like the agent's refusal. A page whose host cannot be reached
-  (purged ancestor, cycle) belongs to no closed database, so it is not refused to the person, as it is to an agent. The
+  database. A closed database and what is in it answers `not_found`, as an object that does not exist, naming the item,
+  property, view or database the request asked for, not `forbidden` like the agent's refusal; the refusal is built by
+  the operation (`asMissing` of `assertReaderDatabaseAccess`), so it is the answer that operation gives for an object
+  it cannot find. That holds for the item, relation, property and view reads and for the page operations, the page
+  writes among them (ensure, subpage, duplicate, rename, insert, changes). A page whose host cannot be reached (purged
+  ancestor, cycle) belongs to no closed database, so it is not refused to the person, as it is to an agent. The
   person's item and relation writes carry no reader: the app-module write check refuses them with 403
-  `app_module_disabled`, as it does for the agent and the client.
+  `app_module_disabled`, as it does for the agent and the client, nor do `page.replace` and the restore of a page
+  version, and the rollup values in the response of a write are hidden as in a read
+  (`hideClosedRollupValuesForWriter`). A REST route
+  that must find a closed object for a write of the person (the relation property of `PUT /api/items/:id/relations/…`,
+  the database of a property create or delete) looks it up without the reader, so the refusal is not that of a lookup.
 - `assertAgentDatabaseAccess` runs in the transaction of the guarded read or write, locking the decision row
   `FOR SHARE`, so a revoke of an existing row waits for passed checks. Never pre-check in the gateway. The same point
   check reads the app-module switch rows `FOR SHARE`, so a `PATCH /api/app-modules` that disables the module waits for
@@ -231,7 +238,11 @@ The project set on a mail thread never takes part in a send decision.
   keeps the prompt it was woken with, so the Semp message task adds the sorted ids of the closed databases to the token
   `SempConversation.ensureFresh` compares: a switch pauses the idle conversation and the next turn wakes it with a
   rebuilt schema. The person takes the reads and page operations among these paths, and `GET /api/schema` omits as the
-  schema projection does; `GET /api/overview` leaves a closed database out of its collections.
+  schema projection does; `GET /api/overview` leaves a closed database out of its collections. The property and view
+  reads of the person and of an external client (`property.list`, `property.get`, `property.getByKey`, `view.get`,
+  `view.query`) are refused for a closed database, and leave out a relation property that points into one
+  (`leaveOutClosedRelationProperties`), as the schema projection does; an agent's property and view reads are not
+  checked.
 - A new path that exposes database content to an agent, an external client or the person must call the check or the
   list of unreadable or closed databases, or it is a leak.
 
@@ -248,7 +259,9 @@ The project set on a mail thread never takes part in a send decision.
   `compileFilterNode` refuses relation/path/rollup conditions reaching a closed database, `assertNoSortOverClosedRollup`
   refuses such sorts, and `hideClosedRollupValues` returns `{ value: null, hidden: true }` for those rollups. The
   closed list (`closedAggregationDatabasesOf`) holds the sensitive databases the project has no read access to and the
-  databases of disabled app modules; the lists of an external client and of the person hold the latter.
+  databases of disabled app modules; the lists of an external client and of the person hold the latter. The person's
+  refusal does not name the closed database (`ConcealedDatabaseIds`): it is `forbidden` with the property key only, and
+  the refusal of an agent or an external client names it.
 - External `/mcp` clients on a human token: every sensitive database and every database of a disabled app module is
   `none`, everything else open, on every path above plus property, view, database and page operations. There is no
   permission that opens it. Human REST is unchanged except that a closed database is `none` for the person too.

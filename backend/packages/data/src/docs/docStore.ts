@@ -1,6 +1,6 @@
 import type { Pool, PoolClient } from "pg";
 import { withTransaction } from "../db/pool.js";
-import { NotFoundError, ValidationError } from "../errors.js";
+import { ValidationError } from "../errors.js";
 import { getItemsByIds, lockItemById } from "../chokePoint/itemsStore.js";
 import type {
   PageConvertToBlockInput,
@@ -40,7 +40,7 @@ import {
 } from "./pageMarkdown.js";
 import { listPageChanges, type ListPageChangesOptions, type PageChange } from "./pageChanges.js";
 import type { DatabaseReader } from "../agentGrants/agentDatabaseAccess.js";
-import { assertAgentPageAccess } from "./pageOwnerDatabase.js";
+import { assertAgentPageAccess, pageItemNotFound } from "./pageOwnerDatabase.js";
 
 function assertKind(doc: DocRow, expected: DocKind): void {
   if (doc.kind !== expected) {
@@ -124,7 +124,7 @@ export function createDocStore(pool: Pool) {
 
     async insertPageMarkdown(itemId: string, input: InsertPageMarkdownInput, reader?: DatabaseReader) {
       return withTransaction(pool, async (client) => {
-        await assertAgentPageAccess(client, reader, itemId, "write");
+        await assertAgentPageAccess(client, reader, itemId, "write", () => pageItemNotFound(itemId));
         return insertPageMarkdown(client, itemId, input);
       });
     },
@@ -144,8 +144,8 @@ export function createDocStore(pool: Pool) {
     ): Promise<PageChange[]> {
       const doc = await withTransaction(pool, async (client) => {
         const [item] = await getItemsByIds(client, [itemId]);
-        if (!item) throw new NotFoundError("Item not found", { resource: "item", itemId });
-        await assertAgentPageAccess(client, reader, itemId, "read");
+        if (!item) throw pageItemNotFound(itemId);
+        await assertAgentPageAccess(client, reader, itemId, "read", () => pageItemNotFound(itemId));
         return docsStore.getDocByItemId(client, itemId);
       });
       if (!doc) {
@@ -160,10 +160,10 @@ export function createDocStore(pool: Pool) {
     async ensurePage(itemId: string, reader?: DatabaseReader): Promise<{ docId: string }> {
       return withTransaction(pool, async (client) => {
         const [visible] = await getItemsByIds(client, [itemId]);
-        if (!visible) throw new NotFoundError("Item not found", { resource: "item", itemId });
-        await assertAgentPageAccess(client, reader, itemId, "write");
+        if (!visible) throw pageItemNotFound(itemId);
+        await assertAgentPageAccess(client, reader, itemId, "write", () => pageItemNotFound(itemId));
         const item = await lockItemById(client, visible.databaseId, itemId);
-        if (!item || item.deletedAt) throw new NotFoundError("Item not found", { resource: "item", itemId });
+        if (!item || item.deletedAt) throw pageItemNotFound(itemId);
         const doc = await docsStore.getOrCreateDoc(client, itemId, "page");
         return { docId: doc.id };
       });
@@ -183,14 +183,16 @@ export function createDocStore(pool: Pool) {
       reader?: DatabaseReader,
     ): Promise<PageDuplicateOutput> {
       return withTransaction(pool, async (client) => {
-        await assertAgentPageAccess(client, reader, pageItemId, "write");
+        await assertAgentPageAccess(client, reader, pageItemId, "write", () => pageItemNotFound(pageItemId));
         return duplicatePageWithClient(client, pageItemId, options);
       });
     },
 
     async renamePage(input: PageRenameInput, origin: CreatedBy, reader?: DatabaseReader): Promise<PageRenameOutput> {
       return withTransaction(pool, async (client) => {
-        await assertAgentPageAccess(client, reader, input.pageItemId, "write");
+        await assertAgentPageAccess(client, reader, input.pageItemId, "write", () =>
+          pageItemNotFound(input.pageItemId),
+        );
         return renamePageWithClient(client, input, origin);
       });
     },

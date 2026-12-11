@@ -24,6 +24,7 @@ import {
   type DatabaseReader,
   type RequiredAgentDatabaseAccess,
 } from "../agentGrants/agentDatabaseAccess.js";
+import { leaveOutClosedRelationProperties } from "../appModules/closedAppModuleDatabases.js";
 import { assertReaderPropertyAccess } from "./readerObjectAccess.js";
 import {
   createCatalogResolver,
@@ -229,18 +230,26 @@ export function createPropertyOps(deps: Pick<ChokePointDeps, "pool" | "computedK
   return {
     /**
      * Operations below that take a `reader` need `read` (reads) or `write` (writes) on the property's
-     * database, checked first in the operation's transaction.
+     * database, checked first in the operation's transaction. `listProperties`, `getProperty` and
+     * `findPropertiesByKey` also leave out a relation property into a closed app-module database for a reader: it
+     * does not exist for it, as in the schema.
      */
     async listProperties(databaseId: string, reader?: DatabaseReader): Promise<PropertyRow[]> {
       return withTransaction(pool, async (client) => {
-        if (reader !== undefined) await assertReaderDatabaseAccess(client, reader, databaseId, "read");
-        return propertiesStore.listPropertiesByDatabase(client, databaseId);
+        if (reader === undefined) return propertiesStore.listPropertiesByDatabase(client, databaseId);
+        await assertReaderDatabaseAccess(client, reader, databaseId, "read");
+        return leaveOutClosedRelationProperties(
+          client,
+          await propertiesStore.listPropertiesByDatabase(client, databaseId),
+        );
       });
     },
     async getProperty(id: string, reader?: DatabaseReader): Promise<PropertyRow | null> {
       return withTransaction(pool, async (client) => {
-        if (reader !== undefined) await assertReaderPropertyAccess(client, reader, id, "read");
-        return propertiesStore.getProperty(client, id);
+        if (reader === undefined) return propertiesStore.getProperty(client, id);
+        await assertReaderPropertyAccess(client, reader, id, "read");
+        const property = await propertiesStore.getProperty(client, id);
+        return property === null ? null : ((await leaveOutClosedRelationProperties(client, [property]))[0] ?? null);
       });
     },
 
@@ -257,8 +266,12 @@ export function createPropertyOps(deps: Pick<ChokePointDeps, "pool" | "computedK
       reader?: DatabaseReader,
     ): Promise<PropertyRow[]> {
       return withTransaction(pool, async (client) => {
-        if (reader !== undefined) await assertReaderDatabaseAccess(client, reader, databaseId, "read");
-        return propertiesStore.findPropertiesByKey(client, databaseId, key, type);
+        if (reader === undefined) return propertiesStore.findPropertiesByKey(client, databaseId, key, type);
+        await assertReaderDatabaseAccess(client, reader, databaseId, "read");
+        return leaveOutClosedRelationProperties(
+          client,
+          await propertiesStore.findPropertiesByKey(client, databaseId, key, type),
+        );
       });
     },
 

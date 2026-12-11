@@ -34,7 +34,7 @@ import { getDocByItemId, getOrCreateDoc, readPageStatesForItems } from "./docsSt
 import { lockLiveItem } from "./lockLiveItem.js";
 import { normalizePageTitle, PAGE_TITLE_MAX_LENGTH } from "./pageTitle.js";
 import type { DatabaseReader } from "../agentGrants/agentDatabaseAccess.js";
-import { assertAgentPageAccess, MAX_SUBPAGE_CHAIN, UUID_RE } from "./pageOwnerDatabase.js";
+import { assertAgentPageAccess, MAX_SUBPAGE_CHAIN, pageItemNotFound, UUID_RE } from "./pageOwnerDatabase.js";
 import { ensurePagesDatabase, PAGES_MODULE_ID } from "./pagesDatabase.js";
 import { collectSubpageTree, lockLiveChildPageIds, readTrashedPagePosition } from "./pageTrash.js";
 
@@ -168,7 +168,7 @@ export async function createSubpageWithClient(
   reader?: DatabaseReader,
 ): Promise<PageCreateSubpageOutput> {
   const parent = await lockLiveParent(client, input.parent);
-  await assertAgentPageAccess(client, reader, parent.id, "write");
+  await assertAgentPageAccess(client, reader, parent.id, "write", () => pageItemNotFound(parent.id));
   const parentDoc = await getOrCreateDoc(client, parent.id, "page");
   const pagesDatabase = await ensurePagesDatabase(client);
   await assertParentChainIsAcyclic(client, pagesDatabase.id, parent);

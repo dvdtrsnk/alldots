@@ -183,7 +183,8 @@ export function excludeInheritedSensitiveItems(
  * `assertAgentDatabaseAccess` for any reader. An external client is refused closed app-module databases and sensitive
  * databases and allowed every other: no decision row, no read allowance (that belongs to a run), and `itemId` is
  * ignored. The person is refused closed app-module databases only, and as `NotFoundError`: a closed database does not
- * exist for the person. With an `itemId` the refusal is the not-found of that item, else the one of the database.
+ * exist for the person. The refusal is the not-found `asMissing` builds for the object the request named (a property,
+ * a view), else the one of the `itemId`, else the one of the database. Only the person's refusal uses `asMissing`.
  */
 export async function assertReaderDatabaseAccess(
   client: PoolClient,
@@ -192,6 +193,7 @@ export async function assertReaderDatabaseAccess(
   access: RequiredAgentDatabaseAccess,
   readAllowance?: AssertAgentDatabaseAccessInput["readAllowance"],
   itemId?: string,
+  asMissing?: () => NotFoundError,
 ): Promise<void> {
   // First, in one fixed order, so checks of the databases of several app modules cannot deadlock with a PATCH.
   await lockAppModuleSwitchesOfDatabase(client, databaseId);
@@ -207,6 +209,7 @@ export async function assertReaderDatabaseAccess(
   }
   if (ACCESS_RANK[parseAgentDatabaseAccess(row.effective_access)] < ACCESS_RANK[access]) {
     if (isPersonReader(reader)) {
+      if (asMissing !== undefined) throw asMissing();
       throw itemId === undefined
         ? new NotFoundError(`Database ${databaseId} not found`, { resource: "database", databaseId })
         : new NotFoundError(`Item ${itemId} not found`, { resource: "item", itemId });

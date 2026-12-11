@@ -1,11 +1,17 @@
 import type { PoolClient } from "pg";
 import type { ItemRow } from "../types.js";
 import { listRollupSourcesByDatabases } from "../rollup/rollupSources.js";
-import { closedDatabaseRefusal } from "../views/closedDatabaseRefusal.js";
+import { closedDatabaseRefusal, ConcealedDatabaseIds } from "../views/closedDatabaseRefusal.js";
 import type { SortSpec } from "../views/sortSpec.js";
 import type { WriterIdentity } from "../chokePoint/writerKind.js";
 import { listClosedAppModuleDatabaseIds } from "../appModules/closedAppModuleDatabases.js";
-import { listClosedSensitiveDatabaseIds, readerOfWriter, type DatabaseReader } from "./agentDatabaseAccess.js";
+import {
+  isPersonReader,
+  listClosedSensitiveDatabaseIds,
+  PERSON_READER,
+  readerOfWriter,
+  type DatabaseReader,
+} from "./agentDatabaseAccess.js";
 
 // A relation or rollup into a database the reader cannot read (a sensitive one without access, or one of a disabled
 // app module) would answer "which/how many records link to X" without returning one. The filter compiler refuses such
@@ -20,7 +26,7 @@ export interface HiddenRollupValue {
 /**
  * The databases a filter, sort, group or rollup may not reach for `reader`. An agent's project: the sensitive
  * databases it may not read and the closed app-module databases. An external client and the person: the closed
- * app-module databases. `undefined` for no reader.
+ * app-module databases; the person's refusals name none of them (`ConcealedDatabaseIds`). `undefined` for no reader.
  */
 export async function closedAggregationDatabasesOf(
   client: PoolClient,
@@ -28,6 +34,7 @@ export async function closedAggregationDatabasesOf(
 ): Promise<ReadonlySet<string> | undefined> {
   if (reader === undefined) return undefined;
   const closedAppModules = await listClosedAppModuleDatabaseIds(client, { lock: "" });
+  if (isPersonReader(reader)) return new ConcealedDatabaseIds(closedAppModules);
   if (typeof reader !== "string") return closedAppModules;
   return new Set([...(await listClosedSensitiveDatabaseIds(client, reader)), ...closedAppModules]);
 }
@@ -46,7 +53,7 @@ export async function assertNoSortOverClosedRollup(
   for (const sort of sortSpecs) {
     if (sort.property === undefined) continue; // a system timestamp
     const source = sources.get(sort.property);
-    if (source !== undefined && closed.has(source)) throw closedDatabaseRefusal(sort.property, source);
+    if (source !== undefined && closed.has(source)) throw closedDatabaseRefusal(sort.property, source, closed);
   }
 }
 
@@ -74,11 +81,16 @@ export async function hideClosedRollupValues<T extends Pick<ItemRow, "databaseId
   });
 }
 
-/** The same for an agent's write response, which carries computed values like a read. */
+/**
+ * The same for a write response, which carries computed values like a read. An agent's project, an external client and
+ * a person (`writerKind` `user`) are hidden what they could not read; the system is hidden nothing. Only the response
+ * is hidden here: a person is not refused the write itself, which `readerOfWriter` leaves to the write guard.
+ */
 export async function hideClosedRollupValuesForWriter<T extends ItemRow>(
   client: PoolClient,
-  writer: Pick<WriterIdentity, "agentProjectItemId" | "externalClient"> | undefined,
+  writer: Pick<WriterIdentity, "writerKind" | "agentProjectItemId" | "externalClient"> | undefined,
   items: T[],
 ): Promise<T[]> {
-  return hideClosedRollupValues(client, items, await closedAggregationDatabasesOf(client, readerOfWriter(writer)));
+  const reader = readerOfWriter(writer) ?? (writer?.writerKind === "user" ? PERSON_READER : undefined);
+  return hideClosedRollupValues(client, items, await closedAggregationDatabasesOf(client, reader));
 }

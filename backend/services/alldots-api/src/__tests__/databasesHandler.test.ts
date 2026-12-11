@@ -592,7 +592,7 @@ describe("database routes (issue #240)", () => {
 
   it("registers exactly one property-catalog route handler", () => {
     expect(
-      createDatabaseRoutes(createGenericApplicationService(pool, testMetadataResolver), moduleRegistry).filter(
+      createDatabaseRoutes(createGenericApplicationService(pool, testMetadataResolver), moduleRegistry, pool).filter(
         (route) => route.method === "GET" && route.path === "/api/databases/:id/properties",
       ),
     ).toHaveLength(1);

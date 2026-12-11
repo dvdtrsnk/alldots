@@ -1,5 +1,12 @@
 import type { ModuleRegistry } from "@alldots/module-registry";
-import { createCatalogResolver, resolveProperty, toManifestLocale } from "@alldots/data";
+import type { Pool } from "pg";
+import {
+  createCatalogResolver,
+  createChokePoint,
+  NotFoundError,
+  resolveProperty,
+  toManifestLocale,
+} from "@alldots/data";
 import type { GenericApplicationPort } from "@alldots/shared";
 import type { RouteDefinition } from "./adapter/routeTable.js";
 import {
@@ -33,7 +40,20 @@ function requestUrl(rawUrl: string | undefined): URL {
 export function createPropertyRoutes(
   service: GenericApplicationPort,
   moduleRegistry: ModuleRegistry,
+  pool: Pool,
 ): RouteDefinition[] {
+  const chokePoint = createChokePoint(pool);
+
+  /**
+   * The database a deleted property belonged to, for the response, found without the person's read refusal: the
+   * delete has committed, so this lookup must not turn it into a refusal.
+   */
+  async function databaseOfDeletedProperty(databaseId: string) {
+    const database = await chokePoint.getDatabase(databaseId);
+    if (!database) throw new NotFoundError(`Database ${databaseId} not found`, { resource: "database", databaseId });
+    return database;
+  }
+
   return [
     {
       method: "GET",
@@ -85,9 +105,7 @@ export function createPropertyRoutes(
         // transaction saw.
         const property = await dispatchGenericOperation(service, "property.delete", actor, { propertyId });
         const locale = toManifestLocale(ctx.identity.user.locale);
-        const database = await dispatchGenericOperation(service, "database.get", actor, {
-          databaseId: property.databaseId,
-        });
+        const database = await databaseOfDeletedProperty(property.databaseId);
         const catalogResolver = await createCatalogResolver(moduleRegistry);
         const catalogs = await catalogResolver.getCatalogsForDbKey(database.key);
         const resolved = resolveProperty(property, database.key, catalogs, locale);

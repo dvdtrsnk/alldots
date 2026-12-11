@@ -7,6 +7,7 @@ import {
   type DatabaseReader,
   type RequiredAgentDatabaseAccess,
 } from "../agentGrants/agentDatabaseAccess.js";
+import { NotFoundError } from "../errors.js";
 import { PAGES_MODULE_ID } from "../seed/pagesModuleKey.js";
 import * as databasesStore from "./databasesStore.js";
 import { getItemsByIdsIncludingDeleted } from "./itemsStore.js";
@@ -20,7 +21,10 @@ interface DatabaseIdRow {
   database_id: string | null;
 }
 
-/** For a property's database. A property the tenant does not have passes, so the operation answers its own not found. */
+/**
+ * For a property's database. A property the tenant does not have passes, so the operation answers its own not found.
+ * The person is refused the property of a closed database as a property that does not exist.
+ */
 export async function assertReaderPropertyAccess(
   client: PoolClient,
   reader: DatabaseReader,
@@ -29,12 +33,22 @@ export async function assertReaderPropertyAccess(
 ): Promise<void> {
   const { rows } = await client.query<DatabaseIdRow>(`SELECT database_id FROM properties WHERE id = $1`, [propertyId]);
   const databaseId = rows[0]?.database_id;
-  if (databaseId) await assertReaderDatabaseAccess(client, reader, databaseId, access);
+  if (!databaseId) return;
+  await assertReaderDatabaseAccess(
+    client,
+    reader,
+    databaseId,
+    access,
+    undefined,
+    undefined,
+    () => new NotFoundError(`Property ${propertyId} not found`, { resource: "property", propertyId }),
+  );
 }
 
 /**
  * For a view's database. A curated view (no database; its listing is filtered per member) and an
- * unknown view both pass, the latter so the operation answers its own not found.
+ * unknown view both pass, the latter so the operation answers its own not found. The person is refused the view of a
+ * closed database as a view that does not exist.
  */
 export async function assertReaderViewAccess(
   client: PoolClient,
@@ -44,7 +58,16 @@ export async function assertReaderViewAccess(
 ): Promise<void> {
   const { rows } = await client.query<DatabaseIdRow>(`SELECT database_id FROM views WHERE id = $1`, [viewId]);
   const databaseId = rows[0]?.database_id;
-  if (databaseId) await assertReaderDatabaseAccess(client, reader, databaseId, access);
+  if (!databaseId) return;
+  await assertReaderDatabaseAccess(
+    client,
+    reader,
+    databaseId,
+    access,
+    undefined,
+    undefined,
+    () => new NotFoundError(`View ${viewId} not found`, { resource: "view", viewId }),
+  );
 }
 
 /**
