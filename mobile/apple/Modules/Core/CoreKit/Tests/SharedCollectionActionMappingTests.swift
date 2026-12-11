@@ -109,7 +109,7 @@ final class SharedCollectionActionMappingTests: XCTestCase {
     }
 
     func testFieldContentMapsEveryContent() {
-        let option = SharedSDK.OptionView(key: "a", label: "A", color: nil)
+        let option = SharedSDK.OptionView(key: "a", label: "A", color: nil, icon: nil)
         let target = SharedSDK.TargetView(id: "t", databaseKey: "companies", title: "Novák Web", color: "#5856D6")
         XCTAssertEqual(CoreKit.FieldContent(SharedSDK.FieldContentEmpty.shared), .empty)
         XCTAssertEqual(CoreKit.FieldContent(SharedSDK.FieldContentText(text: "x")), .text("x"))
