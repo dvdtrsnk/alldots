@@ -13,16 +13,14 @@ import { MAX_SUBPAGE_CHAIN } from "../docs/pageOwnerDatabase.js";
 import { listAppModuleHiddenItemIds } from "../appModules/appModuleHiddenItems.js";
 import {
   appModuleClosedSql,
-  appModuleSatelliteHiddenSql,
-  listClosedAppModuleDatabaseIds,
-} from "../appModules/closedAppModuleDatabases.js";
-import {
   databaseUnderClosedHostSql,
   itemUnderAppModuleSatelliteSql,
   itemUnderClosedDatabaseSql,
-  listDatabaseIdsUnderClosedHosts,
+  listClosedAppModuleDatabaseIds,
   parentItemIdSql,
-} from "../appModules/closedItemPaths.js";
+  satelliteOfClosedDatabaseSql,
+} from "../appModules/closedAppModuleDatabases.js";
+import { listDatabaseIdsUnderClosedHosts } from "../appModules/closedItemPaths.js";
 import { hideClosedRollupValues } from "../agentGrants/closedSensitiveAggregationAccess.js";
 import { ChokePointError, ForbiddenError, ValidationError } from "../errors.js";
 import {
@@ -84,10 +82,9 @@ function encodeCursor(cursor: TrashCursor): string {
  * archived databases still count (`$2`), so their cascade is not listed as roots of its own. A row under a closed
  * database, a page or an item of an inline database whose host sits in one, is not a root either, whenever it was
  * trashed: it belongs to the closed database and its trash is hidden with it. So is a satellite of a disabled app
- * module and a row under one (`appModuleSatelliteHiddenSql`). `params` holds `$1` to `$3` and gets the values of the
- * satellite rule next, so the caller binds what it adds after them.
+ * module and a row under one (`satelliteOfClosedDatabaseSql`, `itemUnderAppModuleSatelliteSql`).
  */
-function rootsWhere(params: unknown[]): string {
+function rootsWhere(): string {
   return `i.database_id = ANY($1::uuid[])
   AND i.deleted_at IS NOT NULL
   AND NOT EXISTS (
@@ -106,8 +103,8 @@ function rootsWhere(params: unknown[]): string {
     )
   )
   AND NOT ${itemUnderClosedDatabaseSql("i")}
-  AND NOT ${appModuleSatelliteHiddenSql(params, { itemId: "i.id", databaseId: "i.database_id" })}
-  AND NOT ${itemUnderAppModuleSatelliteSql(params, "i")}`;
+  AND NOT ${satelliteOfClosedDatabaseSql({ itemId: "i.id", databaseId: "i.database_id" })}
+  AND NOT ${itemUnderAppModuleSatelliteSql("i")}`;
 }
 
 /** The redundant bound on `deleted_at` alone lets the `deleted_at` index start its scan at the cursor. */
@@ -266,7 +263,7 @@ async function readTrashRootsPage(
   const databaseIds = await readDatabaseIds(client);
   const rootParams = [databaseIds.listed, databaseIds.all, PAGES_MODULE_ID];
   const params: unknown[] = [...rootParams];
-  const selectSql = selectRoots(rootsWhere(params));
+  const selectSql = selectRoots(rootsWhere());
   const after = cursor === null ? "" : afterCursor(params, cursor);
   const { rows } = await client.query<TrashRootRow>(
     `${selectSql}
@@ -282,10 +279,9 @@ async function readTrashRootsPage(
 }
 
 async function countRoots(client: Queryable, rootParams: unknown[]): Promise<number> {
-  const params: unknown[] = [...rootParams];
   const { rows: totals } = await client.query<{ total: number }>(
-    `SELECT count(*)::int AS total FROM items i JOIN databases d ON d.id = i.database_id WHERE ${rootsWhere(params)}`,
-    params,
+    `SELECT count(*)::int AS total FROM items i JOIN databases d ON d.id = i.database_id WHERE ${rootsWhere()}`,
+    rootParams,
   );
   return totals[0]?.total ?? 0;
 }
@@ -300,15 +296,13 @@ export async function countTrashItemRoots(client: Queryable): Promise<number> {
  * An inline database an item of a closed database owns belongs to that item, as its items do, so it is not listed
  * (`databaseUnderClosedHostSql`).
  */
-function archivedTrashDatabasesWhere(params: unknown[]): string {
-  return `d.archived_at IS NOT NULL AND NOT d.system AND NOT ${databaseUnderClosedHostSql(params, "d")}`;
+function archivedTrashDatabasesWhere(): string {
+  return `d.archived_at IS NOT NULL AND NOT d.system AND NOT ${databaseUnderClosedHostSql("d")}`;
 }
 
 export async function countArchivedTrashDatabases(client: Queryable): Promise<number> {
-  const params: unknown[] = [];
   const { rows } = await client.query<{ total: number }>(
-    `SELECT count(*)::int AS total FROM databases d WHERE ${archivedTrashDatabasesWhere(params)}`,
-    params,
+    `SELECT count(*)::int AS total FROM databases d WHERE ${archivedTrashDatabasesWhere()}`,
   );
   return requireSingleRow(rows, "archived databases count").total;
 }
@@ -457,14 +451,13 @@ export function createTrashDatabasesRouteHandler(pool: Pool) {
     const page = await withTransaction(
       pool,
       async (client) => {
-        const params: unknown[] = [MAX_TRASH_DATABASES];
         const { rows } = await client.query<TrashDatabaseRow>(
           `SELECT d.id, d.key, d.name, d.archived_at, d.purge_at
              FROM databases d
-            WHERE ${archivedTrashDatabasesWhere(params)}
+            WHERE ${archivedTrashDatabasesWhere()}
             ORDER BY d.archived_at DESC, d.id
             LIMIT $1`,
-          params,
+          [MAX_TRASH_DATABASES],
         );
         const totalCount = await countArchivedTrashDatabases(client);
         const clock = await getCalendarClock(client);

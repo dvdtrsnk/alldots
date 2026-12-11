@@ -131,8 +131,7 @@ export interface AppModuleLeakData {
   blobInlineDatabases: BlobInlineDatabase[];
   /**
    * An archived inline database of the system project that still holds a live item (the person archived the database,
-   * not its item). Like the live inline databases, its item is read by id and no secret; the record and the name of
-   * the database are secrets of every surface but the reads by id that the matrix pins.
+   * not its item).
    */
   archivedInlineWithItem: ArchivedInlineDatabaseWithItem;
   /**
@@ -146,8 +145,7 @@ export interface AppModuleLeakData {
   }[];
   /**
    * The LIVE inline databases that hang under the item and under the same three things, each with an item and a block
-   * on that item's page. They lie in no database of the app module, so no reader is refused them while it is off: a
-   * known gap that is pinned and not a secret (see `secrets`).
+   * on that item's page.
    */
   liveInlineDatabases: LiveInlineDatabase[];
   /** The relation property from People into the database, and the Person's relation to the item. */
@@ -161,8 +159,9 @@ export interface AppModuleLeakData {
   filesTitle: string;
   filesBlobId: string;
   filesIdempotencyKey: string;
-  /** A Pages item below the Files item. Like the item's subpage, it is no secret (see `secrets`). */
+  /** A Pages item below the Files item, and its title. */
   satelliteSubpageId: string;
+  satelliteSubpageTitle: string;
   /** A Files item linked to the item only that was trashed. */
   trashedFilesItem: ItemRow;
   /** A page below the Files item that was trashed on its own. */
@@ -206,17 +205,9 @@ export interface AppModuleLeakData {
    */
   semp: { threadId: string; refs: SempMessageRef[]; replyMessageId: string; changedItemIds: string[] };
   /**
-   * Ids, titles and texts that no surface may reveal while the app module is off. Two kinds of live object that hang
-   * under the item, or under what the app module hides, are not among them. The live subpages and their titles: an
-   * item of the Pages database answers a point read, a list and a count as it did before, and names its host as
-   * `parentItemId`, and only its page is closed. The `liveInlineDatabases` with their items, their titles and the text
-   * of their pages: no app module owns such a database, so its record, its listing, queries and counts, its items and
-   * their pages are read by the person, an agent's project and an external client as before. The live item of
-   * `archivedInlineWithItem` is the same kind of object. The archived inline databases themselves
-   * (`archivedInlineDatabase`, `blobInlineDatabases`, `archivedInlineWithItem`, `hostedInlineDatabases`) are secrets:
-   * the trash, the purge, the Semp references and the blob check hide them with their host. A read by id of one is
-   * the exception, since its record is served as before; the matrix pins that too. All three are known gaps
-   * (`appModulesLeakMatrix.test.ts`, "the known gaps"), so a later fix turns that surface around.
+   * Ids, titles and texts that no surface may reveal while the app module is off: its own, and those of everything that
+   * hangs under the item or under what it hides, the live subpages and the live and archived inline databases with
+   * their items and pages.
    */
   secrets: string[];
 }
@@ -952,6 +943,15 @@ export async function seedAppModuleLeakData(world: AppModuleLeakWorld, key: AppM
     archivedInlineName,
     archivedInlineWithItem.database.id,
     archivedInlineWithItem.name,
+    archivedInlineWithItem.item.id,
+    archivedInlineWithItem.itemTitle,
+    ...liveInlineDatabases.flatMap((live) => [
+      live.database.id,
+      live.name,
+      live.item.id,
+      live.itemTitle,
+      live.pageText,
+    ]),
     ...blobInlineDatabases.flatMap((blobInline) => [
       blobInline.blobId,
       blobInline.item.id,
@@ -967,9 +967,13 @@ export async function seedAppModuleLeakData(world: AppModuleLeakWorld, key: AppM
     trashedItem.id,
     trashedTitle,
     pageText,
+    subpage.id,
+    subpageTitle,
     subpageText,
     trashedSubpage.id,
     trashedSubpageTitle,
+    satelliteSubpageId,
+    filesSubpageTitle,
     view.id,
     viewName,
     relationProperty.id,
@@ -1026,6 +1030,7 @@ export async function seedAppModuleLeakData(world: AppModuleLeakWorld, key: AppM
     filesBlobId,
     filesIdempotencyKey,
     satelliteSubpageId,
+    satelliteSubpageTitle: filesSubpageTitle,
     trashedFilesItem,
     trashedSatelliteSubpage,
     holder,

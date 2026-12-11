@@ -111,15 +111,10 @@ import type { DatabaseRow, ItemRow } from "../types.js";
 // tests, and a gate that only they reach is not removed by a row here. The surfaces' mutation results are in the
 // handover of the issue, with the gates no row notices.
 //
-// Three leaks are pinned as they are and not asserted closed, because the objects lie in no database the app module
-// owns.
-// The Pages item of a subpage of an item of the app module (its point read, list, query and count) answers as before,
-// naming its host; only its page is closed. A live inline database below the item, or below a satellite or a page
-// under either, is read as before by the person, an agent's project and an external client: its record (which names
-// its host as `parentItemId`), its place in the listing, its items by list, query and point read, their count and the
-// pages of its items. An archived inline database below the same things is read by its id as before too (its record,
-// and its item by list, query and point read), while the trash, the purge, the Semp references and the blob check hide
-// it with its host. The last surface pins all three, so a change that closes one turns it around.
+// What hangs under an item of the app module, or under what it hides, is closed with it although it lies in no database
+// the app module owns: the Pages subpages of the item (an item of the Pages database), the live and archived inline
+// databases the item owns, and the items and pages of those. The last surface reads each of them with the person, an
+// agent's project and an external client and asserts that every one is told it does not exist.
 //
 // Adding an app module to the catalog is covered by the rows, but not for free. The fixture seeds exactly one database
 // per app module and needs a select property and an item that holds a choice in it, and it throws otherwise, so an
@@ -331,13 +326,7 @@ async function genericReads({ reader, agent }: ReaderCase, f: AppModuleLeakData)
       }),
     );
   return {
-    // The live inline databases below what the app module hides are listed, naming that item as their `parentItemId`:
-    // a known gap that the last surface pins, so that this probe leaves them out.
-    databaseList: await read(async () =>
-      (await cp.listDatabases(reader)).filter(
-        ({ id }) => !f.liveInlineDatabases.some(({ database }) => database.id === id),
-      ),
-    ),
+    databaseList: await read(() => cp.listDatabases(reader)),
     database: await read(() => cp.getDatabase(databaseId, reader)),
     properties: await read(() => cp.listProperties(databaseId, reader)),
     itemGet: await read(() => cp.findItem(f.item.id, undefined, reader, agent?.runId)),
@@ -671,7 +660,10 @@ function expectGenericReadsClosed(
   const relatedOf = (answer: GenericReads["relatedOfPerson"]) => okOf(answer) ?? [];
   expect(relatedOf(closed.relatedOfPerson).map((entry) => entry.databaseId)).not.toContain(f.database.id);
   expect(relatedOf(closed.relatedOfPerson)).toHaveLength(relatedOf(open.relatedOfPerson).length - 1);
-  expect(okOf(closed.databaseList)).toHaveLength(okOf(open.databaseList).length - f.databases.length);
+  // The listing loses the databases of the app module and the inline databases that hang under what it hides.
+  expect(okOf(closed.databaseList)).toHaveLength(
+    okOf(open.databaseList).length - f.databases.length - f.liveInlineDatabases.length,
+  );
   // What reaches into the closed database through a relation or a rollup of an open one is refused whatever the reader:
   // an expansion as an invalid projection, a filter, a facet, a grouping and a sort as a database nobody may read.
   const INVALID_PROJECTION = { status: 400, code: "validation_failed" };
@@ -1061,6 +1053,58 @@ async function proposalWritesOf(f: AppModuleLeakData) {
 }
 
 /**
+ * The writes to what hangs under the item: its subpages, which are items of the open Pages database, the page below
+ * the Files item, and the items of the live inline databases the item, the Files item and the pages below them own.
+ * The Pages database and the Files database stay open, so only the host they hang under refuses these.
+ */
+async function hangingWrites(
+  f: AppModuleLeakData,
+  writer: ReturnType<typeof requestingWriters>[string],
+): Promise<Record<string, Attempt<string>>> {
+  const accepted = () => "accepted";
+  const writes: Record<string, Attempt<string>> = {
+    trashSubpage: await observed((client) =>
+      itemDeleteWithClient(client, f.subpage.databaseId, f.subpage.id, { queueAffinity, writer }).then(accepted),
+    ),
+    trashSatelliteSubpage: await observed((client) =>
+      itemDeleteWithClient(client, f.subpage.databaseId, f.satelliteSubpageId, { queueAffinity, writer }).then(
+        accepted,
+      ),
+    ),
+    restoreSubpage: await observed((client) =>
+      restoreItemWithClient(
+        client,
+        f.trashedSubpage.databaseId,
+        f.trashedSubpage.id,
+        queueAffinity,
+        world.userId,
+        writer,
+      ).then(accepted),
+    ),
+  };
+  for (const { host, database, item } of f.liveInlineDatabases) {
+    writes[`createBelow:${host}`] = await observed((client) =>
+      createItemWithClient(
+        client,
+        { databaseId: database.id, properties: { name: WRITTEN } },
+        { writer, queueAffinity },
+      ).then(accepted),
+    );
+    writes[`updateBelow:${host}`] = await observed((client) =>
+      updateItemWithClient(
+        client,
+        { databaseId: database.id, itemId: item.id, propertiesPatch: { name: WRITTEN } },
+        { writer, queueAffinity },
+      ).then(accepted),
+    );
+    writes[`trashBelow:${host}`] = await observed((client) =>
+      itemDeleteWithClient(client, database.id, item.id, { queueAffinity, writer }).then(accepted),
+    );
+  }
+  return writes;
+}
+
+/**
  * What the gateway projects for an agent's request of an operation that needs approval: a person's requests all, an
  * agent run's only those that name its project, an external client's none.
  */
@@ -1341,7 +1385,6 @@ const SURFACES: Surface[] = [
       satellitePaths: {
         filesItem: await read(() => world.chokePoint.getItemPath(f.filesItem.id, undefined, PERSON)),
         systemProject: await read(() => world.chokePoint.getItemPath(f.systemProject.id, undefined, PERSON)),
-        // Only the ids of the chain: a point read of the page still answers as before, naming its parent.
         pageBelowSatellite: await read(async () =>
           (await world.chokePoint.getItemPath(f.satelliteSubpageId, undefined, PERSON)).map((item) => item.id),
         ),
@@ -1373,13 +1416,15 @@ const SURFACES: Surface[] = [
       // A satellite has no path: it answers as an item that does not exist, which is an empty chain.
       expect(closed.satellitePaths).toMatchObject({ filesItem: { ok: [] }, systemProject: { ok: [] } });
       expect(okOf(open.satellitePaths.filesItem).map((item) => item.id)).toEqual([f.filesItem.id]);
-      // A page below one keeps its own place in the path, without the satellite above it.
+      // A page below one is hidden with it and has no path either.
       expect(open.satellitePaths.pageBelowSatellite).toEqual({ ok: [f.filesItem.id, f.satelliteSubpageId] });
-      expect(closed.satellitePaths.pageBelowSatellite).toEqual({ ok: [f.satelliteSubpageId] });
+      expect(closed.satellitePaths.pageBelowSatellite).toEqual({ ok: [] });
       // The schema no longer lists the database or the relation properties that point into it.
       const databases = okOf(closed.schema).databases.map((database) => database.databaseId);
       expect(databases).not.toContain(f.database.id);
-      expect(databases).toHaveLength(okOf(open.schema).databases.length - f.databases.length);
+      expect(databases).toHaveLength(
+        okOf(open.schema).databases.length - f.databases.length - f.liveInlineDatabases.length,
+      );
       expectSearchClosed(closed.searches, open.searches, f);
       // The Library's locate finds the item of a Library app module, and answers as a missing item once it is off.
       const notFound = { status: 404, code: "not_found", message: "Item not found" };
@@ -1440,7 +1485,9 @@ const SURFACES: Surface[] = [
       expectSearchClosed(searches, open.searches, f);
       const databases = okOf(schema).databases.map((database) => database.databaseId);
       expect(databases).not.toContain(f.database.id);
-      expect(databases).toHaveLength(okOf(open.schema).databases.length - f.databases.length);
+      expect(databases).toHaveLength(
+        okOf(open.schema).databases.length - f.databases.length - f.liveInlineDatabases.length,
+      );
     },
   }),
 
@@ -1460,7 +1507,9 @@ const SURFACES: Surface[] = [
       expectGenericReadsClosed(reads, open.reads, f, "external");
       const databases = okOf(schema).databases.map((database) => database.databaseId);
       expect(databases).not.toContain(f.database.id);
-      expect(databases).toHaveLength(okOf(open.schema).databases.length - f.databases.length);
+      expect(databases).toHaveLength(
+        okOf(open.schema).databases.length - f.databases.length - f.liveInlineDatabases.length,
+      );
     },
   }),
 
@@ -1622,6 +1671,7 @@ const SURFACES: Surface[] = [
               writer,
             ).then(accepted),
           ),
+          ...(await hangingWrites(f, writer)),
           ...(await projectedRequests(f, who, relation, filesProjects.id)),
         };
       }
@@ -1640,6 +1690,10 @@ const SURFACES: Surface[] = [
       f.systemProject.id,
       f.watchingHeartbeatId,
       f.systemHeartbeatId,
+      f.subpage.id,
+      f.trashedSubpage.id,
+      f.satelliteSubpageId,
+      ...f.liveInlineDatabases.flatMap(({ database, item }) => [database.id, item.id]),
     ],
     expectClosed: (closed, open, f) => {
       const answers = (observation: typeof open) =>
@@ -1649,7 +1703,7 @@ const SURFACES: Surface[] = [
           Object.entries(observation.writes).map(([who, byName]) => [who, Object.keys(byName).length]),
         );
       // Every writer asks for each of these; a person's request also reaches the projections that name no agent project.
-      expect(countsOf(open)).toEqual({ person: 34, agentRun: 29, externalClient: 24 });
+      expect(countsOf(open)).toEqual({ person: 49, agentRun: 44, externalClient: 39 });
       expect(countsOf(closed)).toEqual(countsOf(open));
       for (const [name, answer] of answers(open)) {
         expect(answer, name).toEqual(
@@ -2175,21 +2229,14 @@ const SURFACES: Surface[] = [
   },
 
   {
-    // PINNED GAPS, not rules. Three kinds of object hang under an item of the app module, or under what it hides,
-    // without lying in a database the app module owns, so no reader is refused them and they answer as they did while
-    // the app module was on.
-    //  - A subpage of the item is an item of the Pages database. Its point read, its list, its query and its count
-    //    answer as before to each reader and name the item below which it lies as `parentItemId`. Only its page is
-    //    closed.
-    //  - A live inline database that the item (or a Files item, or a page below either) owns is a database that no app
-    //    module owns. Its record, its listing, queries and count, its items and the pages of its items answer as
-    //    before, to the person, to an agent's project and to an external client.
-    //  - An archived inline database below the same things, with the item it holds. Its record and its item answer a
-    //    point read, a list and a query as before to each reader. Only the listing of the databases leaves it out, and
-    //    the trash, the purge, the Semp references and the blob check hide it with its host.
-    // Closing any of them needs a decision of its own (no database of the app module hides them), so a later change
-    // that closes one makes this surface fail on purpose: it then asserts the opposite.
-    name: "the known gaps: the Pages item of a subpage and the inline databases below the item",
+    // What hangs under an item of the app module, or under what it hides, is closed with it, though it lies in no
+    // database the app module owns.
+    //  - A subpage of the item is an item of the Pages database. For every reader it is an item that does not exist:
+    //    its point read answers nothing, its list, query and count leave it out, and its page is refused.
+    //  - An inline database that the item (or a Files item, or a page below either) owns is closed like a database of
+    //    the app module, live or archived: its record, its place in the listing, its items and the pages of its items
+    //    are refused to the person as missing and to an agent's project and an external client as forbidden.
+    name: "what hangs under the item: its subpages and the inline databases below it",
     async run(f) {
       const subpageReads = async () => {
         const docs = createDocStore(dataPool);
@@ -2202,6 +2249,7 @@ const SURFACES: Surface[] = [
             kind,
             reads: {
               point: await read(() => cp.findItem(f.subpage.id, undefined, reader, agent?.runId)),
+              satellitePoint: await read(() => cp.findItem(f.satelliteSubpageId, undefined, reader, agent?.runId)),
               list: await read(() => cp.listItems(f.subpage.databaseId, { reader })),
               query: await read(() => cp.queryDatabaseItems(f.subpage.databaseId, {}, undefined, reader)),
               count: await read(() =>
@@ -2229,37 +2277,42 @@ const SURFACES: Surface[] = [
       await setModules({ [f.appModule]: true });
       expect(plain(await observe())).toEqual(open);
 
-      // What still answers, to each reader: the item, with its title and the item below which it lies, in every way it
-      // is asked for, and as many as there were. What is closed: the content of its page, which is told as for a page
-      // that does not exist.
+      // The subpage of the item and the page below the Files item: every reader is told they do not exist, and the
+      // Pages database lists and counts the other pages as before.
+      const hiddenPages = [f.subpage.id, f.satelliteSubpageId];
       expect(closed.subpage.map(({ kind }) => kind)).toEqual([...INLINE_READERS]);
       for (const { kind, reads } of closed.subpage) {
-        for (const name of ["point", "list", "query"] as const) {
-          const text = JSON.stringify(reads[name]);
-          expect(text, `${kind} ${name}`).toContain(f.subpage.id);
-          expect(text, `${kind} ${name}`).toContain(f.subpageTitle);
-          expect(text, `${kind} ${name}`).toContain(f.item.id);
-        }
         const openReads = open.subpage.find((answer) => answer.kind === kind)?.reads;
         if (!openReads) throw new Error(`${kind} did not read the subpage while the app module was on`);
-        for (const name of ["point", "list", "query", "count"] as const) {
-          expect(reads[name], `${kind} ${name}`).toEqual(openReads[name]);
+        expect(okOf(openReads.point)?.id, kind).toBe(f.subpage.id);
+        expect(okOf(openReads.satellitePoint)?.id, kind).toBe(f.satelliteSubpageId);
+        for (const name of ["list", "query"] as const) {
+          const text = JSON.stringify(openReads[name]);
+          expect(text, `${kind} ${name}`).toContain(f.subpage.id);
+          expect(text, `${kind} ${name}`).toContain(f.subpageTitle);
         }
-        expect(failureOfAttempt(reads.page), kind).toMatchObject(REFUSALS[kind]);
         expect(okOf(openReads.page).markdown, kind).toContain(f.subpageText);
+        expect(reads.point, kind).toEqual({ ok: null });
+        expect(reads.satellitePoint, kind).toEqual({ ok: null });
+        for (const [name, closedIds, openIds] of [
+          ["list", itemIdsOf(reads.list), itemIdsOf(openReads.list)],
+          ["query", itemIdsOf(reads.query), itemIdsOf(openReads.query)],
+        ] as const) {
+          expect(closedIds, `${kind} ${name}`).toEqual(openIds.filter((id) => !hiddenPages.includes(id)));
+        }
+        expect(countOf(reads.count), kind).toBe(countOf(openReads.count) - hiddenPages.length);
+        expect(failureOfAttempt(reads.page), kind).toMatchObject(REFUSALS[kind]);
       }
 
-      // Each reader reads each live inline database as it did, in every way it is asked for, and the probe is no empty
-      // one: the answers name the database, its item and the text of the item's page.
+      // Each reader reads each live inline database in every way it is asked for while the app module is on, and the
+      // probe is no empty one: the answers name the database, its item and the text of the item's page.
       expect(closed.inline.map(({ kind, label }) => `${kind}: ${label}`)).toEqual(
         INLINE_READERS.flatMap((kind) => f.liveInlineDatabases.map(({ host }) => `${kind}: ${host}`)),
       );
-      expect(closed.inline).toEqual(open.inline);
-      for (const { kind, label, reads } of closed.inline) {
+      for (const { kind, label, reads } of open.inline) {
         const inline = f.liveInlineDatabases.find((candidate) => candidate.host === label);
         if (!inline) throw new Error(`${label} was not seeded`);
         const name = `${kind}: ${label}`;
-        // The record names the item it hangs under, which may be one the app module hides.
         expect(okOf(reads.database)?.id, name).toBe(inline.database.id);
         expect(okOf(reads.database)?.parentItemId, name).toBe(inline.hostItemId);
         expect(
@@ -2274,33 +2327,35 @@ const SURFACES: Surface[] = [
           okOf(reads.query).items.map((entry) => entry.id),
           `${name} query`,
         ).toEqual([inline.item.id]);
-        expect(JSON.stringify(reads.list), `${name} list`).toContain(inline.itemTitle);
-        expect(JSON.stringify(reads.query), `${name} query`).toContain(inline.itemTitle);
         expect(countOf(reads.count), name).toBe(1);
         expect(okOf(reads.point ?? failedProbe(name))?.id, name).toBe(inline.item.id);
         expect(okOf(reads.page ?? failedProbe(name)).markdown, name).toContain(inline.pageText);
       }
+      // While it is off the database is a database that does not exist and so is everything in it.
+      for (const { kind, label, reads } of closed.inline) {
+        const name = `${kind}: ${label}`;
+        expect(okOf(reads.databaseList), name).toEqual([]);
+        for (const probe of ["database", "list", "query", "count", "point", "page"] as const) {
+          expect(failureOfAttempt(reads[probe] ?? failedProbe(name)), `${name} ${probe}`).toMatchObject(REFUSALS[kind]);
+        }
+      }
 
-      // Each reader reads each archived inline database by its id as it did, whatever it hangs under: the record names
-      // the host as `parentItemId`, and the item one of them holds answers a list, a query and a point read. Only the
-      // listing of the databases leaves an archived database out, whichever host it has. The trash and the purge hide
-      // it with its host; a read by id does not.
+      // The archived inline databases are closed too, by their id: the record, the item one of them still holds live
+      // and the pages. An item trashed with the page that owns its database is no item of it while the app module is on
+      // or off, which is the trash's rule for any item.
       const archivedProbes = archivedInlineProbes(f);
       expect(archivedProbes).toHaveLength(7);
       expect(closed.archived.map(({ kind, label }) => `${kind}: ${label}`)).toEqual(
         INLINE_READERS.flatMap((kind) => archivedProbes.map(({ label }) => `${kind}: ${label}`)),
       );
-      expect(closed.archived).toEqual(open.archived);
-      for (const { kind, label, reads } of closed.archived) {
+      for (const { kind, label, reads } of open.archived) {
         const probe = archivedProbes.find((candidate) => candidate.label === label);
         if (!probe) throw new Error(`${label} was not seeded`);
         const name = `${kind}: ${label}`;
         expect(okOf(reads.database)?.id, name).toBe(probe.database.id);
-        expect(okOf(reads.database)?.name, name).toBe(probe.database.name);
         expect(okOf(reads.database)?.archivedAt, name).not.toBeNull();
         expect(okOf(reads.database)?.parentItemId, name).toBe(probe.database.parentItemId);
         expect(okOf(reads.databaseList), name).toEqual([]);
-        // An item trashed with its page is no item of the database any more; the live one is read like any other.
         const liveIds = probe.item !== null && probe.itemLive ? [probe.item.id] : [];
         expect(
           okOf(reads.list).items.map((entry) => entry.id),
@@ -2316,9 +2371,28 @@ const SURFACES: Surface[] = [
           );
         }
       }
+      for (const { kind, label, reads } of closed.archived) {
+        const probe = archivedProbes.find((candidate) => candidate.label === label);
+        if (!probe) throw new Error(`${label} was not seeded`);
+        const name = `${kind}: ${label}`;
+        expect(okOf(reads.databaseList), name).toEqual([]);
+        for (const probeName of ["database", "list", "query", "count"] as const) {
+          expect(failureOfAttempt(reads[probeName]), `${name} ${probeName}`).toMatchObject(REFUSALS[kind]);
+        }
+        if (probe.item !== null) {
+          const point = reads.point ?? failedProbe(name);
+          if (probe.itemLive) expect(failureOfAttempt(point), `${name} point`).toMatchObject(REFUSALS[kind]);
+          else expect(point, `${name} point`).toEqual({ ok: null });
+        }
+      }
     },
   },
 ];
+
+/** The ids of the items a list or a query answered. */
+function itemIdsOf<T extends { items: { id: string }[] }>(answer: Attempt<T>): string[] {
+  return okOf(answer).items.map((entry) => entry.id);
+}
 
 /** Fails a test that reads the answer of a probe the surface did not ask. */
 function failedProbe(name: string): never {

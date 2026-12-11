@@ -397,24 +397,24 @@ empties the write registries.
   no purge hook.
 - A closed database (one of a disabled app module, see *App modules*) has no trash for the person and none for the
   sweep, and neither has what hangs under one of its items: a Pages subpage hosted by an item of a closed database, an
-  item of an inline database that such an item owns, and that inline database itself once it is archived. They belong
-  to the item they hang under, whether they were trashed alone or in the epoch of their host
-  (`itemUnderClosedDatabaseSql`, the walk of `assertReaderItemPathAccess` in SQL, in `appModules/closedItemPaths.ts`;
-  `databaseUnderClosedHostSql` for the archived inline database). The same goes for a satellite of a disabled
-  app module (a Files or Inbox item that only the app module's items link to, trashed or not) and for what hangs under
-  one (`appModuleSatelliteHiddenSql`, `itemUnderAppModuleSatelliteSql`). `GET /api/trash/items` and the account
-  summary's trash count leave out all of them, `GET /api/trash/databases` and the account summary's archived database
-  count leave out an archived inline database under one, and a rollup over a closed database in a listed item reads as
-  `{ value: null, hidden: true }`. `POST /api/trash/restore` answers `not_found` for the id of a closed database, of an
-  archived inline database under an item of one (`listDatabaseIdsUnderClosedHosts`) and for an item the app module
-  hides (`listAppModuleHiddenItemIds`), as it does for an id that does not exist, and locks and writes nothing for
-  them. The sweep does not select such an item (`findItemsDeletedBefore`), and
-  `purgeExpiredTrashSubtree` purges nothing for such a root (`listItemIdsInClosedScope`); every step of the purge of
-  an archived database asks `lockExpiredArchivedDatabase`, which holds the switches `FOR SHARE` for a database that
-  hangs under an item and answers "not expired" for one a disabled app module hides. Retention is counted from
-  `deleted_at` alone, so the first sweep after the app module is enabled purges what expired meanwhile. The trash
-  listings read the switches without a lock. The restore and the purge hold the tenant's switches `FOR SHARE` until
-  they commit (`listClosedAppModuleDatabaseIds` with a lock), so a `PATCH` that disables an app module waits for them.
+  item of an inline database that such an item owns, and that inline database itself once it is archived. They belong to
+  the item they hang under, whether they were trashed alone or in the epoch of their host (`itemUnderClosedDatabaseSql`,
+  the walk of `assertReaderItemPathAccess` in SQL, in `appModules/closedAppModuleDatabases.ts`;
+  `databaseUnderClosedHostSql` for the archived inline database). The same goes for a satellite of a disabled app module
+  (a Files or Inbox item that only the app module's items link to, trashed or not) and for what hangs under one
+  (`itemUnderAppModuleSatelliteSql`). `GET /api/trash/items` and the account summary's trash count leave out all of
+  them, `GET /api/trash/databases` and the account summary's archived database count leave out an archived inline
+  database under one, and a rollup over a closed database in a listed item reads as `{ value: null, hidden: true }`.
+  `POST /api/trash/restore` answers `not_found` for the id of a closed database, of an archived inline database under an
+  item of one (`listDatabaseIdsUnderClosedHosts`) and for an item the app module hides (`listAppModuleHiddenItemIds`),
+  as it does for an id that does not exist, and locks and writes nothing for them. The sweep does not select such an
+  item (`findItemsDeletedBefore`), and `purgeExpiredTrashSubtree` purges nothing for such a root
+  (`listItemIdsInClosedScope`); every step of the purge of an archived database asks `lockExpiredArchivedDatabase`,
+  which holds the switches `FOR SHARE` for a database that hangs under an item and answers "not expired" for one a
+  disabled app module hides. Retention is counted from `deleted_at` alone, so the first sweep after the app module is
+  enabled purges what expired meanwhile. The trash listings read the switches without a lock. The restore and the purge
+  hold the tenant's switches `FOR SHARE` until they commit (`listClosedAppModuleDatabaseIds` with a lock), so a `PATCH`
+  that disables an app module waits for them.
 
 ### Pages and hosts (`data/docs/pageTrash.ts`)
 
@@ -451,7 +451,7 @@ and its gates are in
   starts with every app module off. A catalog key without a row counts as off.
 - **Store** (`data/appModules/appModulesStore.ts`) owns the table: other code calls its functions and writes no SQL
   against it. The one exception is read-only: `appModules/closedAppModuleDatabases.ts` reads the switch rows
-  (`appModuleClosedSql` is spliced into the access expressions of `agentGrants/agentDatabaseAccess.ts` so one statement
+  (`databaseClosedSql` is spliced into the access expressions of `agentGrants/agentDatabaseAccess.ts` so one statement
   decides and locks, `listClosedAppModuleDatabaseIds` and `lockAppModuleSwitchesOfDatabase`), and nothing there writes.
   A locking `listClosedAppModuleDatabaseIds` first takes every switch row in `module_key` order, as `setAppModules`
   does, so the scan of `databases` does not decide the order the rows are taken in.
@@ -466,31 +466,33 @@ and its gates are in
   generic operation, agent tool or `/mcp` tool exposes them, because a switch is a user preference and not data an
   agent proposes.
 - **Writes** (`assertDatabaseAppModuleOpen` in `chokePoint/databaseGuards.ts`). A write that a person, an agent run or
-  an external `/mcp` client requested against a closed database is refused with 403 `app_module_disabled`, next to
-  `database_archived`; the message names the database id and no item content. The check runs in `createItemReportingReplay`
-  (an idempotent replay included), `updateItemWithClient`, `itemDeleteWithClient` and `restoreItemWithClient` for the
-  root's database, in the relation writes (`create`, `set`, `update`, `delete`, and the assertions that precede a
-  create) for both endpoint databases of the edge, and in link unlink and relink (the item's database and, when the
-  relinked property is a relation, both endpoint databases). It never runs for the system writer, so a hook or a link
-  rule that writes as a consequence of an allowed write is not refused: soft-deleting a Person that a Movies/TV item
-  links by `watchedWith` succeeds while `movies` is off, and the edge goes with the Person when it is purged exactly
-  as with `movies` on. A delete or restore reads the root's database only; the databases of its cascade rows are left
-  to the per-writer cascade access check (`assertWriterCascadeAccess`), which refuses a closed one to an agent run or
-  an external client with `forbidden` and does not check a person. It runs before the writer's per-database access
-  check, so every actor gets the same answer, and `computeDestructiveResourceProjection` runs it for each kind it
-  projects (`item.patch`, `relation.put`, `relation.set`, `item.delete`, `relation.delete`, `link.unlink`), so no
-  approval request is stored for a closed database. `item.delete` and `relation.delete` always reach the projection
-  first; the other kinds reach it after the write's own check passed, so the projection answers a switch that was
-  turned off since. It reads the switch rows `FOR SHARE` in the write's transaction after taking them in
-  `module_key` order (`lockAppModuleSwitchesOfDatabase`), so a `PATCH /api/app-modules` that disables the app module
-  waits for a write that passed the check and a write that starts after it commits is refused. Every caller of these
-  functions with a non-system writer inherits the refusal, the Inbox confirm and the Library and Recipes routes
-  included. The same callers refuse a write to a satellite (next bullet).
+  an external `/mcp` client requested against a closed database, which is one a disabled app module owns or an inline
+  database that hangs under an item the app module hides (*What hangs under a hidden item*), is refused with 403
+  `app_module_disabled`, next to `database_archived`; the message names the database id and no item content. The check
+  runs in `createItemReportingReplay` (an idempotent replay included), `updateItemWithClient`, `itemDeleteWithClient`
+  and `restoreItemWithClient` for the root's database, in the relation writes (`create`, `set`, `update`, `delete`, and
+  the assertions that precede a create) for both endpoint databases of the edge, and in link unlink and relink (the
+  item's database and, when the relinked property is a relation, both endpoint databases). It never runs for the system
+  writer, so a hook or a link rule that writes as a consequence of an allowed write is not refused: soft-deleting a
+  Person that a Movies/TV item links by `watchedWith` succeeds while `movies` is off, and the edge goes with the Person
+  when it is purged exactly as with `movies` on. A delete or restore reads the root's database only; the databases of
+  its cascade rows are left to the per-writer cascade access check (`assertWriterCascadeAccess`), which refuses a closed
+  one to an agent run or an external client with `forbidden` and does not check a person. It runs before the writer's
+  per-database access check, so every actor gets the same answer, and `computeDestructiveResourceProjection` runs it for
+  each kind it projects (`item.patch`, `relation.put`, `relation.set`, `item.delete`, `relation.delete`, `link.unlink`),
+  so no approval request is stored for a closed database. `item.delete` and `relation.delete` always reach the
+  projection first; the other kinds reach it after the write's own check passed, so the projection answers a switch that
+  was turned off since. It reads the switch rows `FOR SHARE` in the write's transaction after taking them in
+  `module_key` order (`lockAppModuleSwitchesOfDatabase`, which also takes them for an inline database), so a `PATCH
+  /api/app-modules` that disables the app module waits for a write that passed the check and a write that starts after
+  it commits is refused. Every caller of these functions with a non-system writer inherits the refusal, the Inbox
+  confirm and the Library and Recipes routes included. The same callers refuse a write to a satellite (next bullet).
 - **Satellites** (`appModuleSatelliteHiddenSql` in `appModules/closedAppModuleDatabases.ts`). Some items of open
   databases exist only for an app module: the system project that owns a closed database
-  (`databases.owner_project_item_id`), and an item of the Files or Inbox database that has at least one live relation
-  edge, every live edge of which leads to a live item of a closed database. An edge is live while the item at its
-  other end is not trashed. The rule is not transitive: one live edge to an item of an open database keeps the item
+  (`databases.owner_project_item_id`), an item of the Files or Inbox database that has at least one live relation
+  edge, every live edge of which leads to a live item of a closed database, and a Pages subpage that hangs under what
+  the app module hides (*What hangs under a hidden item*). An edge is live while the item at its other end is not
+  trashed. The rule is not transitive: one live edge to an item of an open database keeps the item
   visible, and so does having no live edge. An Inbox item that capture created is always linked to the Journal day of
   its date, an item of an open database, so it stays visible. `systemActive` plays no part: clearing it would make the
   project deletable and searchable.
@@ -510,7 +512,7 @@ and its gates are in
     exist, and every page operation refuses its page and the pages below it as a missing item. That answer follows
     the database's own access check. Global search lists no satellite in any item group, whoever asks. The listings
     take no switch lock, like the other listings. A point read does: `isAppModuleSatellite` first takes the switch
-    rows of the tenant `FOR SHARE` in `module_key` order for an item of Projects, Files or Inbox, so a
+    rows of the tenant `FOR SHARE` in `module_key` order for an item of Projects, Files, Inbox or Pages, so a
     `PATCH /api/app-modules` that disables the app module waits for a read that decided the item is no satellite and
     a read that starts after it committed sees the app module off. An item of another database takes no lock.
   - Writes (`assertItemAppModuleOpen` in `chokePoint/databaseGuards.ts`). A write that a person, an agent run or an
@@ -521,28 +523,33 @@ and its gates are in
     each kind it projects. The system writer is not refused, nor is what a hook, a link rule or a cascade writes: a
     `relation.set` checks the caller and the new target it names, and the edge it replaces goes as a consequence of
     the request, so replacing or clearing an edge to a satellite is allowed and its refusal would name an item the
-    actor never mentioned. For an item of Projects, Files or Inbox, which are the databases a satellite can lie in,
-    the check first takes the switch rows of the tenant `FOR SHARE` in `module_key` order (`isAppModuleSatellite`), as
-    `lockAppModuleSwitchesOfDatabase` does, so a `PATCH /api/app-modules` that disables the app module waits for a
+    actor never mentioned. For an item of Projects, Files, Inbox or Pages, which are the databases a satellite can lie
+    in, the check first takes the switch rows of the tenant `FOR SHARE` in `module_key` order (`isAppModuleSatellite`),
+    as `lockAppModuleSwitchesOfDatabase` does, so a `PATCH /api/app-modules` that disables the app module waits for a
     write that passed the check and a write that starts after it commits is refused; an item of another database takes
     no lock.
-- **What hangs under a hidden item and stays open** (known gaps, pinned by the last surface of
-  `appModulesLeakMatrix.test.ts`). The gates above decide by the database an object lies in, and an app module owns
-  only its own databases. Three kinds of object that hang under an item of a closed database, or under a satellite,
-  lie in a database no app module owns, so the person, an agent's project and an external `/mcp` client are served them
-  as before. The Pages item of a subpage of such an item: its point read, list, query and count, which name the host as
-  `parentItemId`; only its page is closed (the page operations, the doc channel). A live inline database that such an
-  item owns, or that a page below one owns: its record (`database.get`, which names the host as `parentItemId`), its
-  place in the database listing, its items by list, query, point read and count, and the pages of those items. An
-  archived inline database below the same things, and the item it holds: its record and the item by list, query and
-  point read, by its id (the listing of the databases leaves every archived database out). A listing or a record
-  therefore names the id of an item the app module hides, and a Semp ref to an item of such an inline database is
-  omitted while the same item can be read by its id. What does follow the host: the trash (the items of an inline
-  database and an archived inline database, and their purge), the Semp references and the blob check (the items of an
-  inline database, under a closed database or under a satellite), as the sections of those surfaces say. Closing the
-  ones that are read needs a decision of its own (no database of the app module hides them, and a check of every
-  database against its host would sit in every access expression), so the matrix asserts what answers today and a
-  change that closes one turns that surface around on purpose.
+- **What hangs under a hidden item** (`databaseClosedSql`, `appModuleSatelliteHiddenSql`). A Pages subpage hangs
+  under its host item (the `parentItemId` property) and an inline database hangs under the item that owns it
+  (`databases.parent_item_id`); both lie in a database no app module owns, and both belong to what they hang under. A
+  host is hidden when it lies in a database a disabled app module owns, hangs under one, is a satellite, or hangs under
+  a satellite, and whatever hangs under a hidden host is hidden with it, at any depth, trashed or live. The walk goes up
+  through the same chain as `getItemPath` and is one recursive statement. The access expressions and the satellite test
+  run it only when some database of the tenant is owned by a disabled app module, since nothing hangs under a hidden
+  host while none is.
+  - An inline database that hangs under a hidden host is a closed database, live or archived, and what is said of the
+    databases an app module owns holds for it: it is `none` for the person, an agent's project and an external client,
+    so its record, its place in the database listing, its items (list, query, point read and count), the pages of those
+    items and its schema are refused or left out for each of them as those of an owned database are, and a requested
+    write to it or to one of its items is refused with 403 `app_module_disabled`. `databaseClosedSql` is what the
+    access expressions of `agentGrants/agentDatabaseAccess.ts`, the write guard and `listClosedAppModuleDatabaseIds`
+    (and so the realtime gate) decide by.
+  - A Pages subpage that hangs under a hidden host is a satellite: it is left out of every list, query, count, facet,
+    view, relation target, search group and breadcrumb, answers a point read with `null`, has its page refused as a
+    missing item, and a requested write to it is refused with 403 `app_module_disabled`, in the places
+    `assertItemAppModuleOpen` runs.
+  - What is not covered: a Files or Inbox item that is linked only to items of an inline database that hangs under a
+    hidden host is not a satellite, because the rule for a link-only satellite counts the databases a disabled app
+    module owns and nothing else.
 - **Routes that read outside the generic service**. These REST routes read the data layer directly, so each applies the
   person reader (`PERSON_READER`) or its checks itself.
   - Path (`GET /api/items/:id?include=path`, `getItemPath(id, expansion, reader)`). The requested item is checked like
@@ -550,8 +557,9 @@ and its gates are in
     chain, which the route turns into the same 404. An ancestor that lies in a closed database or is a satellite is left
     out of the chain, so a page under such an item keeps only the ancestors the person can read. The requested item's
     values and relation expansion follow the reader (`hideClosedRollupValues`, `expansionForReader`). A Page
-    subpage or inline-database item under a closed host answers as before; only its ancestors are filtered (the known
-    gaps above). Only the requested item's check holds the switch rows. The ancestors are filtered with the closed databases read without a
+    subpage or an item of an inline database under a hidden host is closed like any other item of a hidden host and
+    answers as a missing item. Only the requested item's check holds the switch rows. The ancestors are filtered with
+    the closed databases read without a
     lock, like the breadcrumbs of the generic page operations, the listings and the relation expansion of an item read
     (`agents-approvals-and-ai.md`, *Per-database grants*: only the point check holds a switch), so a `PATCH` does not
     wait for a path read that has passed the requested item and answers from the state it read.

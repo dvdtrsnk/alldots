@@ -6,8 +6,8 @@ import { isItemAllowed } from "./agentRunReadAllowancesStore.js";
 import { sensitiveSourceDatabaseIds } from "./inheritedSensitivity.js";
 import { SENSITIVITY_INHERITING_MODULE_IDS } from "../seed/sensitiveDatabaseKeys.js";
 import {
-  appModuleClosedSql,
   appModuleSatelliteHiddenSql,
+  databaseClosedSql,
   lockAppModuleSwitchesOfDatabase,
   type AppModuleSwitchLock,
 } from "../appModules/closedAppModuleDatabases.js";
@@ -20,16 +20,16 @@ import {
 export type RequiredAgentDatabaseAccess = "read" | "write";
 
 /**
- * An external AI client on `/mcp` with the user's own token: no project, so sensitive and closed app-module databases
- * are refused.
+ * An external AI client on `/mcp` with the user's own token: no project, so sensitive and closed databases are
+ * refused.
  */
 export interface ExternalClientReader {
   externalClient: true;
 }
 
 /**
- * The signed-in person on a REST session. Only closed app-module databases are refused to it: sensitivity, grants,
- * inherited sensitivity and read allowances do not apply.
+ * The signed-in person on a REST session. Only closed databases are refused to it: sensitivity, grants, inherited
+ * sensitivity and read allowances do not apply.
  */
 export interface PersonReader {
   person: true;
@@ -48,13 +48,13 @@ const ACCESS_RANK: Readonly<Record<AgentDatabaseAccess, number>> = { none: 0, re
 
 /**
  * The project's access (bind parameter `project`) to the database aliased `d`, as one SQL expression so the point
- * check and the listings cannot disagree. A closed app-module database is `none` before anything else. Otherwise a
- * non-sensitive system database is always open and the stored decision wins, defaulting to `none` for sensitive and
- * `write` for user-created. `lock` also locks the switch row of an app module. Both arguments are module constants,
- * never values.
+ * check and the listings cannot disagree. A closed database (`databaseClosedSql`) is `none` before anything else.
+ * Otherwise a non-sensitive system database is always open and the stored decision wins, defaulting to `none` for
+ * sensitive and `write` for user-created. `lock` also locks the switch row of an app module. Both arguments are module
+ * constants, never values.
  */
 function effectiveAccessSql(lock: AppModuleSwitchLock, project = "$1"): string {
-  return `CASE WHEN ${appModuleClosedSql("d", lock)} THEN 'none'
+  return `CASE WHEN ${databaseClosedSql("d", lock)} THEN 'none'
     WHEN d.system AND NOT d.sensitive THEN 'write'
     ELSE COALESCE(
       (SELECT g.access FROM agent_database_grants g WHERE g.project_item_id = ${project} AND g.database_id = d.id${lock}),
@@ -63,16 +63,16 @@ function effectiveAccessSql(lock: AppModuleSwitchLock, project = "$1"): string {
 }
 
 /**
- * The access of an external client to the database aliased `d`: a closed app-module database and a sensitive database
- * are `none`, any other `write`.
+ * The access of an external client to the database aliased `d`: a closed database and a sensitive database are `none`,
+ * any other `write`.
  */
 function externalClientAccessSql(lock: AppModuleSwitchLock): string {
-  return `CASE WHEN ${appModuleClosedSql("d", lock)} THEN 'none' WHEN d.sensitive THEN 'none' ELSE 'write' END`;
+  return `CASE WHEN ${databaseClosedSql("d", lock)} THEN 'none' WHEN d.sensitive THEN 'none' ELSE 'write' END`;
 }
 
-/** The access of the person to the database aliased `d`: `none` for a closed app-module database, otherwise `write`. */
+/** The access of the person to the database aliased `d`: `none` for a closed database, otherwise `write`. */
 function personAccessSql(lock: AppModuleSwitchLock): string {
-  return `CASE WHEN ${appModuleClosedSql("d", lock)} THEN 'none' ELSE 'write' END`;
+  return `CASE WHEN ${databaseClosedSql("d", lock)} THEN 'none' ELSE 'write' END`;
 }
 
 /** The access expression of `reader` and the values it binds from `$1` on, so a caller binds the database id next. */
@@ -143,12 +143,12 @@ export interface AssertAgentDatabaseAccessInput {
 /**
  * Throws `ForbiddenError` when the project lacks `access`, `NotFoundError` when the database does not exist. The
  * stored decision row and the switch rows of the tenant's app modules (all of them when an app module owns the
- * database, in `module_key` order) are locked `FOR SHARE`, so a revoke or a `PATCH` disabling the app module waits
- * for the transaction that passed the check (a not-yet-existing decision cannot be locked). Messages name no item
- * content.
+ * database or it is an inline database, in `module_key` order) are locked `FOR SHARE`, so a revoke or a `PATCH`
+ * disabling the app module waits for the transaction that passed the check (a not-yet-existing decision cannot be
+ * locked). Messages name no item content.
  *
  * A `readAllowance` is looked up (and locked) only after the project's access refused, and opens one item for
- * reading only; it never opens an item of a closed app-module database. With an `itemId`, inherited sensitivity is
+ * reading only; it never opens an item of a closed database. With an `itemId`, inherited sensitivity is
  * checked as well (`assertInheritedSensitivityAccess`).
  */
 export async function assertAgentDatabaseAccess(
@@ -181,16 +181,16 @@ export function excludeInheritedSensitiveItems(
 }
 
 /**
- * Wraps `buildFilterSql` to drop the satellites of a disabled app module (`appModuleSatelliteHiddenSql`), so a page, its
- * cursor and its count cover visible items only. For every reader, the person and an external client included. Names
- * the table `items` unaliased, as `listItems` and `countItems` query it.
+ * Wraps `buildFilterSql` to drop the satellites of a disabled app module and the Pages subpages under what it hides
+ * (`appModuleSatelliteHiddenSql`), so a page, its cursor and its count cover visible items only. For every reader, the
+ * person and an external client included. Names the table `items` unaliased, as `listItems` and `countItems` query it.
  */
 export function excludeAppModuleSatellites(
   buildFilterSql: ((params: unknown[]) => string | undefined) | undefined,
 ): (params: unknown[]) => string | undefined {
   return (params) => {
     const base = buildFilterSql?.(params);
-    const visible = `NOT ${appModuleSatelliteHiddenSql(params, { itemId: "items.id", databaseId: "items.database_id" })}`;
+    const visible = `NOT ${appModuleSatelliteHiddenSql({ itemId: "items.id", databaseId: "items.database_id" })}`;
     return base ? `(${base}) AND ${visible}` : visible;
   };
 }
@@ -215,7 +215,7 @@ export async function assertReaderDatabaseAccess(
   await lockAppModuleSwitchesOfDatabase(client, databaseId);
   const { sql, params } = readerAccess(reader, " FOR SHARE");
   const { rows } = await client.query<EffectiveAccessRow>(
-    `SELECT ${sql} AS effective_access, ${appModuleClosedSql("d", " FOR SHARE")} AS app_module_closed
+    `SELECT ${sql} AS effective_access, ${databaseClosedSql("d", " FOR SHARE")} AS app_module_closed
        FROM databases d WHERE d.id = $${params.length + 1}`,
     [...params, databaseId],
   );

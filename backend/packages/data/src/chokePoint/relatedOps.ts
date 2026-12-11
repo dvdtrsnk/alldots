@@ -162,7 +162,7 @@ export async function listRelatedWithClient(
   const hideSatellites =
     reader === undefined
       ? ""
-      : `AND NOT ${appModuleSatelliteHiddenSql(directParams, { itemId: "live.id", databaseId: "live.database_id" })}`;
+      : `AND NOT ${appModuleSatelliteHiddenSql({ itemId: "live.id", databaseId: "live.database_id" })}`;
   const { rows: direct } = await client.query<DirectCollectionRow>(directCollectionsSql(hideSatellites), directParams);
   for (const row of direct) {
     const database = databasesById.get(row.database_id);

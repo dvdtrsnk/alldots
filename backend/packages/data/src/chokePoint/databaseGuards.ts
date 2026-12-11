@@ -3,7 +3,7 @@ import type { PoolClient } from "pg";
 import { ForbiddenError, NotFoundError } from "../errors.js";
 import type { DatabaseRow } from "../types.js";
 import {
-  appModuleClosedSql,
+  databaseClosedSql,
   isAppModuleSatellite,
   lockAppModuleSwitchesOfDatabase,
 } from "../appModules/closedAppModuleDatabases.js";
@@ -32,7 +32,8 @@ interface AppModuleClosedRow {
 }
 
 /**
- * Blocks a write the actor requested against a database of a disabled app module with 403 `app_module_disabled`.
+ * Blocks a write the actor requested against a closed database (one a disabled app module owns, or an inline database
+ * that hangs under an item it hides) with 403 `app_module_disabled`.
  * Callers run it for the write the actor asked for, never for the system writer or for what a hook, link rule or
  * cascade writes as a consequence, so integrity keeps holding while an app module is off.
  *
@@ -44,7 +45,7 @@ interface AppModuleClosedRow {
 export async function assertDatabaseAppModuleOpen(client: PoolClient, databaseId: string): Promise<void> {
   await lockAppModuleSwitchesOfDatabase(client, databaseId);
   const { rows } = await client.query<AppModuleClosedRow>(
-    `SELECT ${appModuleClosedSql("d", " FOR SHARE")} AS closed FROM databases d WHERE d.id = $1`,
+    `SELECT ${databaseClosedSql("d", " FOR SHARE")} AS closed FROM databases d WHERE d.id = $1`,
     [databaseId],
   );
   if (rows[0]?.closed !== true) return;
@@ -57,14 +58,14 @@ export async function assertDatabaseAppModuleOpen(client: PoolClient, databaseId
 
 /**
  * Blocks a write the actor requested against an item that is a satellite of a disabled app module (the system project
- * of a closed database, or a Files or Inbox item whose live links all lead to closed databases) with 403
- * `app_module_disabled`. The same callers run it as run `assertDatabaseAppModuleOpen`, and it never runs for the system
- * writer or for what a hook, link rule or cascade writes.
+ * of a closed database, a Files or Inbox item whose live links all lead to closed databases, or a Pages subpage under
+ * what it hides) with 403 `app_module_disabled`. The same callers run it as run `assertDatabaseAppModuleOpen`, and it
+ * never runs for the system writer or for what a hook, link rule or cascade writes.
  *
- * For an item that can be a satellite (it lies in Projects, Files or Inbox) `isAppModuleSatellite` first takes the switch
- * rows `FOR SHARE` in `module_key` order, as `assertDatabaseAppModuleOpen` takes them, so a `PATCH /api/app-modules`
- * that disables the app module waits for this transaction and one that committed first is seen. An item that does not
- * exist passes: the checks that follow answer for it. The message names no item content.
+ * For an item that can be a satellite (it lies in Projects, Files, Inbox or Pages) `isAppModuleSatellite` first takes
+ * the switch rows `FOR SHARE` in `module_key` order, as `assertDatabaseAppModuleOpen` takes them, so a
+ * `PATCH /api/app-modules` that disables the app module waits for this transaction and one that committed first is
+ * seen. An item that does not exist passes: the checks that follow answer for it. The message names no item content.
  */
 export async function assertItemAppModuleOpen(client: PoolClient, itemId: string): Promise<void> {
   if (!(await isAppModuleSatellite(client, itemId))) return;

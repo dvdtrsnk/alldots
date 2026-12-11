@@ -13,12 +13,15 @@ import {
   computeDestructiveResourceProjection,
   type DestructiveOperationCheck,
 } from "../chokePoint/destructiveProjection.js";
-import { updateItemWithClient } from "../chokePoint/itemWrites.js";
+import { createItemWithClient, updateItemWithClient } from "../chokePoint/itemWrites.js";
+import { itemDeleteWithClient } from "../chokePoint/itemTrash.js";
 import { insertValueLink } from "../chokePoint/valueLinksStore.js";
 import { createViewTypeRegistry } from "../chokePoint/viewTypeRegistry.js";
 import type { WriterIdentity } from "../chokePoint/writerKind.js";
 import { withTransaction } from "../db/pool.js";
+import { createDocStore } from "../docs/docStore.js";
 import { ForbiddenError } from "../errors.js";
+import { createActionQueueAffinity } from "../scheduler/actions.js";
 import { BOOKS_MODULE_ID, MOVIES_MODULE_ID } from "../seed/libraryModuleKeys.js";
 import { RECIPES_MODULE_ID } from "../seed/recipesModuleKeys.js";
 import { seedSystem } from "../seed/seedSystem.js";
@@ -796,6 +799,87 @@ describe("the switch row a write holds", () => {
       ),
     );
     const outcome = write.then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+
+    try {
+      expect(await waitUntilBlockedBy(disabling.pid, LOCK_PATIENCE_MS)).toBe(true);
+    } finally {
+      disabling.release();
+    }
+    await disabling.done;
+
+    expect(await outcome).toMatchObject(APP_MODULE_DISABLED);
+    expect(await snapshot()).toEqual(before);
+  });
+});
+
+/**
+ * A write the person requests to something that hangs under a Book: the trash of a subpage of it (an item of the Pages
+ * database) and a new item of an inline database it owns. `prepare` makes a fresh target and answers the write.
+ */
+const HANGING_UNDER_A_BOOK = [
+  {
+    name: "a subpage of a Book",
+    prepare: async (book: ItemRow): Promise<(client: PoolClient) => Promise<unknown>> => {
+      const created = await inTenant(() =>
+        createDocStore(dataPool).createSubpage({ parent: { itemId: book.id }, title: `Notes ${randomUUID()}` }, "user"),
+      );
+      const subpageId = created.pages[0]?.pageItemId;
+      if (subpageId === undefined) throw new Error("The subpage was not created");
+      const subpage = await inTenant(() => cp.findItem(subpageId));
+      if (!subpage) throw new Error("The subpage was not found");
+      return (client) =>
+        itemDeleteWithClient(client, subpage.databaseId, subpage.id, {
+          queueAffinity: createActionQueueAffinity(),
+          writer: person,
+        });
+    },
+  },
+  {
+    name: "an item of an inline database below a Book",
+    prepare: async (book: ItemRow): Promise<(client: PoolClient) => Promise<unknown>> => {
+      const inline = await inTenant(async () => {
+        const database = await cp.createDatabase({ name: `Inline ${randomUUID()}`, parentItemId: book.id });
+        await cp.createProperty({ databaseId: database.id, key: "name", name: "Name", type: "title" });
+        return database;
+      });
+      return (client) =>
+        createItemWithClient(
+          client,
+          { databaseId: inline.id, properties: { name: "Held" } },
+          { writer: person, queueAffinity: createActionQueueAffinity() },
+        );
+    },
+  },
+] as const;
+
+describe.each(HANGING_UNDER_A_BOOK)("the switch rows a write to $name holds", ({ prepare }) => {
+  it("makes a PATCH disabling the app module wait for a write that passed the guard, and refuses the next write", async () => {
+    await setModules({ books: true });
+    const book = await newItem(books, "Dune");
+    const [held, later] = [await prepare(book), await prepare(book)];
+    const write = await holdTransaction((client) => held(client));
+    const patch = setModules({ books: false });
+
+    try {
+      expect(await waitUntilBlockedBy(write.pid, LOCK_PATIENCE_MS)).toBe(true);
+    } finally {
+      write.release();
+    }
+    await Promise.all([write.done, patch]);
+
+    await expect(inTransaction((client) => later(client))).rejects.toMatchObject(APP_MODULE_DISABLED);
+  });
+
+  it("makes a write wait for a PATCH disabling the app module, then refuses it and changes nothing", async () => {
+    await setModules({ books: true });
+    const book = await newItem(books, "Dune");
+    const write = await prepare(book);
+    const disabling = await holdTransaction((client) => setAppModules(client, { books: false }));
+    const before = await snapshot();
+    const outcome = inTransaction((client) => write(client)).then(
       () => undefined,
       (error: unknown) => error,
     );

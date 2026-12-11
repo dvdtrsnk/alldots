@@ -187,20 +187,26 @@ describe.each([
     });
   });
 
-  it("is given a page trail without an ancestor in a closed database, not even as a hidden one, and with it once its app module is on", async () => {
+  it("is refused page.get of a page below an item of a closed database, and given its page trail with the ancestor once its app module is on", async () => {
     await inTenantZero(async () => {
-      const breadcrumbsOf = async () => {
-        const page = await gateway().invoke("page.get", actor(), ALL_CAPABILITIES, { itemId: leaf.id });
-        if (!("breadcrumbs" in page)) throw new Error("Expected the summary format");
-        return page.breadcrumbs;
-      };
+      const pageOf = () => gateway().invoke("page.get", actor(), ALL_CAPABILITIES, { itemId: leaf.id });
       const noteEntry = { itemId: note.id, title: "Open note", databaseKey: null };
       const leafEntry = { itemId: leaf.id, title: "Open leaf", databaseKey: null };
 
-      expect(await breadcrumbsOf()).toEqual([noteEntry, leafEntry]);
+      // The page hangs under an item of the closed database, so it is closed with it and no trail is given at all.
+      const refusal = await pageOf().then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+      expect(refusal).toMatchObject(FORBIDDEN);
+      expect(
+        JSON.stringify({ message: String(refusal), details: Reflect.get(Object(refusal), "details") }),
+      ).not.toContain("Dune");
 
       await setModules({ books: true });
-      expect(await breadcrumbsOf()).toEqual([
+      const page = await pageOf();
+      if (!("breadcrumbs" in page)) throw new Error("Expected the summary format");
+      expect(page.breadcrumbs).toEqual([
         { itemId: dune.id, title: "Dune", databaseKey: "books" },
         noteEntry,
         leafEntry,
@@ -428,20 +434,19 @@ describe("the signed-in person", () => {
     });
   });
 
-  it("is given a page trail without an ancestor in a closed database, and with it once its app module is on", async () => {
+  it("is refused page.get of a page below an item of a closed database, and given its page trail with the ancestor once its app module is on", async () => {
     await inTenantZero(async () => {
-      const breadcrumbsOf = async () => {
-        const page = await gateway().invoke("page.get", person(), ALL_CAPABILITIES, { itemId: leaf.id });
-        if (!("breadcrumbs" in page)) throw new Error("Expected the summary format");
-        return page.breadcrumbs;
-      };
+      const pageOf = () => gateway().invoke("page.get", person(), ALL_CAPABILITIES, { itemId: leaf.id });
       const noteEntry = { itemId: note.id, title: "Open note", databaseKey: null };
       const leafEntry = { itemId: leaf.id, title: "Open leaf", databaseKey: null };
 
-      expect(await breadcrumbsOf()).toEqual([noteEntry, leafEntry]);
+      // The page hangs under an item of the closed database, so it is closed with it and no trail is given at all.
+      await expect(pageOf()).rejects.toMatchObject(NOT_FOUND);
 
       await setModules({ books: true });
-      expect(await breadcrumbsOf()).toEqual([
+      const page = await pageOf();
+      if (!("breadcrumbs" in page)) throw new Error("Expected the summary format");
+      expect(page.breadcrumbs).toEqual([
         { itemId: dune.id, title: "Dune", databaseKey: "books" },
         noteEntry,
         leafEntry,
