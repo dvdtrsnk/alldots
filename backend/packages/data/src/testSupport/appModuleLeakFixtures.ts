@@ -44,6 +44,12 @@ import { setAppModulesForTest } from "./appModuleFixtures.js";
 import { createInboxCardThread, type InboxCardThread } from "./inboxCardThreadFixtures.js";
 import { createTestProjectItem } from "./projectFixtures.js";
 import { createTestTenant } from "./tenantFixtures.js";
+import type {
+  ArchivedInlineDatabaseWithItem,
+  BlobInlineDatabase,
+  InlineDatabaseHost,
+  LiveInlineDatabase,
+} from "./appModuleLeakInlineDatabases.js";
 
 const IMAGE_BYTES = 5;
 
@@ -78,21 +84,6 @@ export interface AppModuleLeakWorld {
   agent: { projectItemId: string; runId: string; chatRunId: string };
   /** A daily heartbeat of the agent's project that names no database, which a rule update may point at one. */
   visibleHeartbeatId: string;
-}
-
-/** What an inline database hangs under: the app module's item, or one of the things the app module hides. */
-export type InlineDatabaseHost = "item" | "satellite" | "pageUnderSatellite" | "pageUnderItem";
-
-/** A live inline database with one item, whose page holds a block, and the texts a reader of them would see. */
-export interface LiveInlineDatabase {
-  host: InlineDatabaseHost;
-  /** The item the database hangs under (`databases.parent_item_id`). */
-  hostItemId: string;
-  database: DatabaseRow;
-  name: string;
-  item: ItemRow;
-  itemTitle: string;
-  pageText: string;
 }
 
 /** What `seedAppModuleLeakData` wrote for one app module. Every value in `secrets` must vanish while it is off. */
@@ -133,16 +124,17 @@ export interface AppModuleLeakData {
    */
   archivedInlineDatabase: DatabaseRow;
   archivedInlineName: string;
-  inlineBlobId: string;
   /**
-   * The item of an archived inline database below a page of the item that was trashed, which holds the blob
-   * (`inlineBlobId`) and lies under the closed database only.
+   * The archived inline databases below a page that was trashed on its own, under the item and under the Files item,
+   * each with an item that holds a blob only what the app module hides holds.
    */
-  inlineItem: ItemRow;
-  /** The page of the item, trashed on its own, that owns that inline database. */
-  blobPageId: string;
-  blobInlineDatabase: DatabaseRow;
-  blobInlineName: string;
+  blobInlineDatabases: BlobInlineDatabase[];
+  /**
+   * An archived inline database of the system project that still holds a live item (the person archived the database,
+   * not its item). Like the live inline databases, its item is read by id and no secret; the record and the name of
+   * the database are secrets of every surface but the reads by id that the matrix pins.
+   */
+  archivedInlineWithItem: ArchivedInlineDatabaseWithItem;
   /**
    * The archived inline databases that hang under what the app module hides without being in a closed database: the
    * Files item, the page below it, and the item's subpage.
@@ -196,6 +188,8 @@ export interface AppModuleLeakData {
   openCard: InboxCardThread;
   /** A pending proposal card that adds to the page of the item's subpage, which lies under the closed database. */
   pageCard: InboxCardThread;
+  /** A pending proposal card that adds to the page below the Files item, which lies under a satellite. */
+  satellitePageCard: InboxCardThread;
   /**
    * A sibling card of a split source: it writes into the database, and its source's thread (`splitSource`) is the one
    * that split it, so asking to split the sibling again is the call's own refusal while the app module is on.
@@ -217,8 +211,12 @@ export interface AppModuleLeakData {
    * item of the Pages database answers a point read, a list and a count as it did before, and names its host as
    * `parentItemId`, and only its page is closed. The `liveInlineDatabases` with their items, their titles and the text
    * of their pages: no app module owns such a database, so its record, its listing, queries and counts, its items and
-   * their pages are read by the person, an agent's project and an external client as before. The matrix pins both as
-   * known gaps (`appModulesLeakMatrix.test.ts`, "the known gaps"), so a later fix turns that surface around.
+   * their pages are read by the person, an agent's project and an external client as before. The live item of
+   * `archivedInlineWithItem` is the same kind of object. The archived inline databases themselves
+   * (`archivedInlineDatabase`, `blobInlineDatabases`, `archivedInlineWithItem`, `hostedInlineDatabases`) are secrets:
+   * the trash, the purge, the Semp references and the blob check hide them with their host. A read by id of one is
+   * the exception, since its record is served as before; the matrix pins that too. All three are known gaps
+   * (`appModulesLeakMatrix.test.ts`, "the known gaps"), so a later fix turns that surface around.
    */
   secrets: string[];
 }
@@ -498,38 +496,64 @@ export async function seedAppModuleLeakData(world: AppModuleLeakWorld, key: AppM
   const trashedSubpage = await inTenant(() => chokePoint.findItemIncludingDeleted(trashedSubpageId));
   if (!trashedSubpage) throw new Error(`The trashed subpage of the ${key} item is missing`);
 
-  // An inline database of another page of the item, archived once the page is trashed with the item inside it, which
-  // holds a blob that only an item under the closed database holds. It hangs under a trashed page, so that trashing the
-  // item above does not cascade into a database that refuses writes.
-  const inlineBlobId = await newBlob(world);
-  const inlineItemTitle = `Leak ${key} inline attachment ${suffix}`;
-  const blobInlineName = `Leak ${key} inline of the trashed page ${suffix}`;
-  const blobPageId = (
-    await inTenant(() =>
-      withTransaction(pool, (client) =>
-        createSubpageWithClient(
-          client,
-          { parent: { itemId: item.id }, title: `Leak ${key} blob page ${suffix}` },
-          "user",
+  // An inline database of another page of `hostItemId`, archived once the page is trashed with an item inside it that
+  // holds a blob that only what the app module hides holds. It hangs under a trashed page, so that trashing the item
+  // above does not cascade into a database that refuses writes.
+  const seedBlobInlineDatabase = async (
+    host: BlobInlineDatabase["host"],
+    hostItemId: string,
+  ): Promise<BlobInlineDatabase> => {
+    const blobId = await newBlob(world);
+    const itemTitle = `Leak ${key} inline attachment of the ${host} ${suffix}`;
+    const name = `Leak ${key} inline of the trashed page of the ${host} ${suffix}`;
+    const pageId = (
+      await inTenant(() =>
+        withTransaction(pool, (client) =>
+          createSubpageWithClient(
+            client,
+            { parent: { itemId: hostItemId }, title: `Leak ${key} blob page of the ${host} ${suffix}` },
+            "user",
+          ),
         ),
-      ),
-    )
-  ).pages[0]?.pageItemId;
-  if (!blobPageId) throw new Error(`The blob page of ${key} was not created`);
-  const blobInlineDatabase = await inTenant(async () => {
-    const inline = await chokePoint.createDatabase({ name: blobInlineName, parentItemId: blobPageId });
+      )
+    ).pages[0]?.pageItemId;
+    if (!pageId) throw new Error(`The blob page below the ${host} of ${key} was not created`);
+    const database = await inTenant(async () => {
+      const inline = await chokePoint.createDatabase({ name, parentItemId: pageId });
+      await chokePoint.createProperty({ databaseId: inline.id, key: "name", name: "Name", type: "title" });
+      await chokePoint.createProperty({ databaseId: inline.id, key: "attachment", name: "Attachment", type: "file" });
+      return inline;
+    });
+    const item = await inTenant(() =>
+      chokePoint.createItem({
+        databaseId: database.id,
+        properties: { name: itemTitle, attachment: { blobId } },
+      }),
+    );
+    await inTenant(() => chokePoint.softDeleteItem(subpage.databaseId, pageId));
+    await inTenant(() => chokePoint.archiveDatabase(database.id));
+    return { host, pageId, database, name, item, itemTitle, blobId };
+  };
+  const blobInlineDatabases = [await seedBlobInlineDatabase("item", item.id)];
+
+  // An archived inline database of the system project that still holds a live item. No row trashes the system project,
+  // so no write refuses on it (an archived database that holds items refuses the trashing of its owner).
+  const archivedWithItemName = `Leak ${key} archived notes with an item ${suffix}`;
+  const archivedWithItemTitle = `Leak ${key} archived note ${suffix}`;
+  const archivedInlineWithItem = await inTenant(async () => {
+    const inline = await chokePoint.createDatabase({ name: archivedWithItemName, parentItemId: systemProject.id });
     await chokePoint.createProperty({ databaseId: inline.id, key: "name", name: "Name", type: "title" });
-    await chokePoint.createProperty({ databaseId: inline.id, key: "attachment", name: "Attachment", type: "file" });
-    return inline;
+    const heldItem = await chokePoint.createItem({
+      databaseId: inline.id,
+      properties: { name: archivedWithItemTitle },
+    });
+    return {
+      database: await chokePoint.archiveDatabase(inline.id),
+      name: archivedWithItemName,
+      item: heldItem,
+      itemTitle: archivedWithItemTitle,
+    };
   });
-  const inlineItem = await inTenant(() =>
-    chokePoint.createItem({
-      databaseId: blobInlineDatabase.id,
-      properties: { name: inlineItemTitle, attachment: { blobId: inlineBlobId } },
-    }),
-  );
-  await inTenant(() => chokePoint.softDeleteItem(trashedSubpage.databaseId, blobPageId));
-  await inTenant(() => chokePoint.archiveDatabase(blobInlineDatabase.id));
 
   const viewName = `Leak ${key} view ${suffix}`;
   const view = await inTenant(() => chokePoint.createView({ databaseId: database.id, type: "table", name: viewName }));
@@ -608,6 +632,7 @@ export async function seedAppModuleLeakData(world: AppModuleLeakWorld, key: AppM
   await inTenant(() => chokePoint.softDeleteItem(subpage.databaseId, trashedSatelliteSubpageId));
   const trashedSatelliteSubpage = await inTenant(() => chokePoint.findItemIncludingDeleted(trashedSatelliteSubpageId));
   if (!trashedSatelliteSubpage) throw new Error(`The trashed page below the Files item of ${key} is missing`);
+  blobInlineDatabases.push(await seedBlobInlineDatabase("satellite", filesItem.id));
 
   // Archived inline databases hosted by what the app module hides: a satellite, a page below one, and the item's page.
   const hostedInlineDatabases: AppModuleLeakData["hostedInlineDatabases"] = [];
@@ -817,6 +842,12 @@ export async function seedAppModuleLeakData(world: AppModuleLeakWorld, key: AppM
     properties: { markdown: `Leak ${key} page card ${suffix}`, placement: "end" },
   });
 
+  const satellitePageCard = await createInboxCardThread(pool, tenantId, {
+    entityKind: "pageContent",
+    target: satelliteSubpageId,
+    properties: { markdown: `Leak ${key} satellite page card ${suffix}`, placement: "end" },
+  });
+
   const inboxTypeId = await inTenant(() =>
     withTransaction(pool, async (client) => {
       const target = INBOX_TYPE_TARGET_DATABASES.find((moduleId) => moduleId === database.ownerModuleId);
@@ -919,12 +950,16 @@ export async function seedAppModuleLeakData(world: AppModuleLeakWorld, key: AppM
     ...databases.map((owned) => owned.id),
     archivedInlineDatabase.id,
     archivedInlineName,
-    inlineBlobId,
-    inlineItem.id,
-    inlineItemTitle,
-    blobPageId,
-    blobInlineDatabase.id,
-    blobInlineName,
+    archivedInlineWithItem.database.id,
+    archivedInlineWithItem.name,
+    ...blobInlineDatabases.flatMap((blobInline) => [
+      blobInline.blobId,
+      blobInline.item.id,
+      blobInline.itemTitle,
+      blobInline.pageId,
+      blobInline.database.id,
+      blobInline.name,
+    ]),
     ...hostedInlineDatabases.flatMap(({ database: hosted, name }) => [hosted.id, name]),
     systemProject.id,
     item.id,
@@ -950,6 +985,7 @@ export async function seedAppModuleLeakData(world: AppModuleLeakWorld, key: AppM
     ...heartbeatIds,
     card.cardId,
     pageCard.cardId,
+    satellitePageCard.cardId,
     siblingCardId,
     cardTitle,
     ...notificationIds,
@@ -978,11 +1014,8 @@ export async function seedAppModuleLeakData(world: AppModuleLeakWorld, key: AppM
     curatedView,
     archivedInlineDatabase,
     archivedInlineName,
-    inlineBlobId,
-    inlineItem,
-    blobPageId,
-    blobInlineDatabase,
-    blobInlineName,
+    blobInlineDatabases,
+    archivedInlineWithItem,
     hostedInlineDatabases,
     liveInlineDatabases,
     relationProperty,
@@ -1003,6 +1036,7 @@ export async function seedAppModuleLeakData(world: AppModuleLeakWorld, key: AppM
     card,
     openCard,
     pageCard,
+    satellitePageCard,
     siblingCardId,
     splitSource,
     inboxTypeId,

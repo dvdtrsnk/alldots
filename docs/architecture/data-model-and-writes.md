@@ -528,19 +528,21 @@ and its gates are in
     no lock.
 - **What hangs under a hidden item and stays open** (known gaps, pinned by the last surface of
   `appModulesLeakMatrix.test.ts`). The gates above decide by the database an object lies in, and an app module owns
-  only its own databases. Two kinds of live object that hang under an item of a closed database, or under a satellite,
+  only its own databases. Three kinds of object that hang under an item of a closed database, or under a satellite,
   lie in a database no app module owns, so the person, an agent's project and an external `/mcp` client are served them
   as before. The Pages item of a subpage of such an item: its point read, list, query and count, which name the host as
   `parentItemId`; only its page is closed (the page operations, the doc channel). A live inline database that such an
   item owns, or that a page below one owns: its record (`database.get`, which names the host as `parentItemId`), its
-  place in the database listing, its items by list, query, point read and count, and the pages of those items. A
-  listing or a record therefore names the id of an item the app module hides, and a Semp ref to an item of such an
-  inline database is omitted while the same item can be read by its id. What does follow the host: the trash (the
-  items of an inline database and an archived inline database), the Semp references and the blob check (the items of
-  an inline database), as the sections of those surfaces say. Closing the live ones needs a decision of its own (no
-  database of the app module hides them, and a check of every database against its host would sit in every access
-  expression), so the matrix asserts what answers today and a change that closes one turns that surface around on
-  purpose.
+  place in the database listing, its items by list, query, point read and count, and the pages of those items. An
+  archived inline database below the same things, and the item it holds: its record and the item by list, query and
+  point read, by its id (the listing of the databases leaves every archived database out). A listing or a record
+  therefore names the id of an item the app module hides, and a Semp ref to an item of such an inline database is
+  omitted while the same item can be read by its id. What does follow the host: the trash (the items of an inline
+  database and an archived inline database, and their purge), the Semp references and the blob check (the items of an
+  inline database, under a closed database or under a satellite), as the sections of those surfaces say. Closing the
+  ones that are read needs a decision of its own (no database of the app module hides them, and a check of every
+  database against its host would sit in every access expression), so the matrix asserts what answers today and a
+  change that closes one turns that surface around on purpose.
 - **Routes that read outside the generic service**. These REST routes read the data layer directly, so each applies the
   person reader (`PERSON_READER`) or its checks itself.
   - Path (`GET /api/items/:id?include=path`, `getItemPath(id, expansion, reader)`). The requested item is checked like
@@ -559,11 +561,12 @@ and its gates are in
     `PATCH /api/app-modules` that commits during the read can make it answer 503 `transaction_conflict`.
   - Blobs (`GET /api/blobs/:id`, `isBlobHeldOnlyByHiddenItems` in `blobs/closedBlobs.ts`). A blob answers 404, as an
     unknown blob does, when at least one item references it and every referencing item, live or trashed, lies in a
-    closed database, is a satellite or lies under an item of a closed database. A blob that a shown item, a mail
-    attachment or an Inbox attachment also references is served, and so is a blob no item references. The check takes the
-    switch rows `FOR SHARE` first, as a point read does, and scans nothing while every app module is on; otherwise it
-    reads the references only from the databases that declare a `file` or `image` property, since no index serves a blob
-    id inside a property value. The download's file name is that of the lowest-id Files item that is not a satellite,
+    closed database, is a satellite or lies under an item of a closed database or under a satellite (a Pages subpage, or
+    an item of an inline database that such an item owns). A blob that a shown item, a mail attachment or an Inbox
+    attachment also references is served, and so is a blob no item references. The check takes the switch rows
+    `FOR SHARE` first, as a point read does, and scans nothing while every app module is on; otherwise it reads the
+    references only from the databases that declare a `file` or `image` property, since no index serves a blob id inside
+    a property value. The download's file name is that of the lowest-id Files item that is not a satellite,
     so the name of an item the person cannot see does not reach the response.
   - Library custom routes (`locateLibraryItem` in `library/libraryAutomationRouteHandlers.ts`: the retry route, and
     the cover candidates list, refresh and select routes). They answer 404 for an item of a closed database before they

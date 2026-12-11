@@ -1228,12 +1228,13 @@ on-demand content and attachment reads and the provider search.
   and an optional step no other step refers to are dropped): a `create` names a database key, an `update` or `link`
   an item whose database counts, a trashed item included. Any other envelope targets its `target`: a database for
   `database` and `journalEntry`, an item's database for `pageContent` and `relation`. A target is closed when its
-  database is closed and also when it lies under an item of a closed database, as the person's reads treat it
-  (`closedItemPaths.ts`): a page under a Recipe, an item of an inline database that a Recipe owns, and an inline
-  database itself, which the item that owns it decides. An id is read as Postgres prints it, so an upper-case id names
-  the same target. A target that does not exist names no database. A card without an envelope, a `transcription`
-  envelope and an envelope that cannot be read (an unknown kind included) target nothing. A card that targets a closed
-  database is a closed card.
+  database is closed and also when it lies under an item of a closed database, is a satellite of a disabled app
+  module or lies under one, as the person's reads treat it (`closedItemPaths.ts`, `listItemIdsInClosedScope`): a page
+  under a Recipe, an item of an inline database that a Recipe owns, a page under a Files item that only a Recipe links
+  to, and an inline database itself, which the item that owns it decides. An id is read as Postgres prints it, so an
+  upper-case id names the same target. A target that does not exist names no database. A card without an envelope, a
+  `transcription` envelope and an envelope that cannot be read (an unknown kind included) target nothing. A card that
+  targets a closed database is a closed card.
 - `GET /api/inbox/cards` and `GET /api/inbox/cards/count` (the Inbox badge of the clients) leave out an open closed
   card, and so do `countOpenInboxCards` and the Overview `inboxPending`. The list and its `total` are built from the
   same set of hidden card ids, so they agree. The reads take no lock, and no envelope is read while no database is
