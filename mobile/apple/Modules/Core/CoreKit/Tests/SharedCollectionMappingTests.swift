@@ -37,7 +37,9 @@ final class SharedCollectionMappingTests: XCTestCase {
             (.letter, .letter), (.past, .past), (.noValue, .noValue), (.unsorted, .unsorted)
         ]
         for (kotlin, native) in kinds {
-            let section = SharedSDK.CollectionSection(kind: kotlin, key: "k", label: "l", color: nil, icon: nil, rows: [])
+            let section = SharedSDK.CollectionSection(
+                kind: kotlin, key: "k", label: "l", color: nil, icon: nil, rows: []
+            )
             XCTAssertEqual(SharedCollectionScreenModel.section(section).kind, native)
         }
     }
