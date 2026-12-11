@@ -20,6 +20,8 @@ struct CalendarDayView: View {
     // MARK: - State
     /// Where the shown day's timeline is, read by gestures and followed by the header's backdrop.
     @State var frames = CalendarDayFrames()
+    /// The time every day of the pager is scrolled to, so a swipe to another day keeps it.
+    @State var sharedScroll = CalendarSharedScroll()
     /// Where the selected block is, which its menu is placed by.
     @State var selectedFrame: CGRect?
     @State var menuSize = CGSize(width: 280, height: 44)
@@ -331,7 +333,8 @@ extension CalendarDayView {
                 speed: autoScrollSpeed,
                 onStep: { moveCarry(to: carryLocation) },
                 isHolding: carry?.isSystemDrag == false || state.sleepDrag != nil || nightHold != nil
-            ) : .none
+            ) : .none,
+            sharedScroll: sharedScroll
         ) { geometry in
             CalendarTimelineView(
                 day: dayState(key),
