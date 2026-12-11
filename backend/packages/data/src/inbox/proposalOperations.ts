@@ -50,8 +50,8 @@ export async function listWritableProposalTargets(client: PoolClient): Promise<W
 }
 
 /**
- * The module ids of the Inbox target databases (`INBOX_TYPE_TARGET_DATABASES`) that belong to a disabled app module:
- * an Inbox type naming one is no choice for recognition, and an item typed to one is not computed.
+ * The module ids of the Inbox target databases (`INBOX_TYPE_TARGET_DATABASES`) that belong to a disabled app module.
+ * An Inbox type naming one is no choice for recognition.
  */
 export async function listClosedInboxTargetKeys(client: PoolClient): Promise<ReadonlySet<string>> {
   const closed = await listClosedAppModuleDatabaseIds(client, { lock: "" });

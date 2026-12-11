@@ -1153,12 +1153,11 @@ on-demand content and attachment reads and the provider search.
 - `alldots.tick` (`inbox/inboxTickAction.ts`) reads at REPEATABLE READ (`withTickTransaction`), calls the model
   outside, and writes at READ COMMITTED (`withTickWriteTransaction`): lock source `FOR UPDATE`, re-read
   properties/type edge/attachment hashes fresh, skip on fingerprint mismatch, hold the source to commit.
-- The read phase reads the switches of the tenant's app modules without a lock and starts no work for a closed
-  database (data-model-and-writes.md, *App modules*). An item whose type targets a closed database gets no
-  snapshot: no model call, no page request and no card, and the item keeps its type, so the first tick after the app
-  module is switched on computes it. Recognition's active types leave out every type whose target database is
-  closed, for the model and for the choices of a clarification. Work a tick had already started when the app module
-  was switched off still writes its card.
+- The read phase reads the switches of the tenant's app modules (data-model-and-writes.md, *App modules*) without a
+  lock. An item whose type targets a closed database gets no snapshot: no model call, no page request and no card,
+  and the item keeps its type, so the first tick after the app module is switched on computes it. Recognition's
+  active types leave out every type whose target database is closed, for the model and for the choices of a
+  clarification. Work a tick had already started when the app module was switched off still writes its card.
 - Source-input writers (attachments, the Inbox type edge hooks, `Processing proposals.sourceInbox` association
   hooks) take the same source lock before mutating. Multi-source operations lock sources in id order.
 - Rules that keep the confirm path (card first, then source) deadlock-free:
