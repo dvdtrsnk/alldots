@@ -3,18 +3,18 @@ schemaVersion: 1
 id: "sp-4dbd4398-b3e0-433d-a3cb-bc076fd0aa2e"
 title: "[app-modules 13/21] Leave a disabled app module's problems and notifications out of what the person sees"
 kind: "implementation"
-state: "open"
-stateReason: null
+state: "closed"
+stateReason: "completed"
 labels: ["spec:approved"]
 parent: "sp-4db92567-573a-40be-b522-41df8fce620e"
 assignees: []
 milestone: null
 createdAt: "2026-12-10T15:27:22.173Z"
-updatedAt: "2026-12-10T15:32:53.660Z"
-closedAt: null
+updatedAt: "2026-12-11T03:53:37.093Z"
+closedAt: "2026-12-11T03:53:37.093Z"
 source: null
 approval: {"specSha256":"726f443e010c11dbf047fcba35b608a85dad81013d9ee309fc63c760395d2a08","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-10T15:32:53.660Z"}
-resolution: null
+resolution: {"pullRequests":[],"commit":"2f03f9f53b8774ce970e54e6e67495e6b521bc34","at":"2026-12-11T03:53:37.093Z"}
 ---
 **Blocked by:** sp-e382563c-25b7-4f54-b97b-7ff037c91d52
 
