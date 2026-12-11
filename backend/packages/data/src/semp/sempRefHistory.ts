@@ -6,6 +6,7 @@ import {
   type SempRefResolution,
 } from "@alldots/shared";
 import { listAppModuleHiddenItemIds } from "../appModules/appModuleHiddenItems.js";
+import { approvalRequestClosedSql } from "../appModules/closedApprovalRequests.js";
 import { resolveMailThreadRefTargets } from "../mail/mailThreadRef.js";
 import { assertDescriptionShape } from "../mcp/approvalRequestsStore.js";
 import { labelTranscriptSegmentRefs, type TranscriptSegmentRef } from "../transcription/transcriptSegmentRef.js";
@@ -66,13 +67,24 @@ export function attachedItemId(ref: StoredRef): string | null {
   return ref.kind === "item" || ref.kind === "block" || ref.kind === "transcriptSegment" ? ref.itemId : null;
 }
 
+/** The ids among `ids` of the requests that name what a disabled app module hides, in lower case. */
+async function listClosedApprovalRequestIds(client: PoolClient, ids: readonly string[]): Promise<ReadonlySet<string>> {
+  if (ids.length === 0) return new Set();
+  const { rows } = await client.query<{ id: string }>(
+    `SELECT ar.id FROM approval_requests ar WHERE ar.id = ANY($1::uuid[]) AND ${approvalRequestClosedSql("ar")}`,
+    [ids],
+  );
+  return new Set(rows.map((row) => row.id));
+}
+
 /** Marks an entry of the returned contexts that is dropped before they are returned. */
 const OMITTED = Symbol("omitted");
 
 /**
  * Enriches recognized refs on one history page without changing stored contexts. An `item`, `block` or
- * `transcriptSegment` ref whose item a disabled app module hides is left out of the page it is returned in, and
- * returned unchanged once the app module is on. The switches are read without a lock, as the other listings do.
+ * `transcriptSegment` ref whose item a disabled app module hides, and an `approvalRequest` ref to a request that names
+ * what one hides, is left out of the page it is returned in, and returned unchanged once the app module is on. The
+ * switches are read without a lock, as the other listings do.
  */
 export async function resolveSempHistoryContexts(client: PoolClient, contexts: readonly unknown[]): Promise<unknown[]> {
   const output = contexts.map((context) => (isUnknownArray(context) ? [...context] : context));
@@ -91,10 +103,18 @@ export async function resolveSempHistoryContexts(client: PoolClient, contexts: r
     recognized.flatMap(({ ref }) => attachedItemId(ref) ?? []),
     { lock: "" },
   );
+  const hiddenApprovalIds = await listClosedApprovalRequestIds(
+    client,
+    recognized.flatMap(({ ref }) => (ref.kind === "approvalRequest" ? [ref.approvalRequestId] : [])),
+  );
   const grouped = new Map<RefKind, Entry[]>();
   for (const entry of recognized) {
     const itemId = attachedItemId(entry.ref);
-    if (itemId !== null && hiddenItemIds.has(itemId.toLowerCase())) {
+    const hidden =
+      itemId !== null
+        ? hiddenItemIds.has(itemId.toLowerCase())
+        : entry.ref.kind === "approvalRequest" && hiddenApprovalIds.has(entry.ref.approvalRequestId.toLowerCase());
+    if (hidden) {
       const omittedPage = output[entry.page];
       if (!isUnknownArray(omittedPage)) throw new Error("Invalid reference omission position");
       omittedPage[entry.index] = OMITTED;

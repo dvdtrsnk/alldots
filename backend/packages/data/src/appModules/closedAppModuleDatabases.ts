@@ -1,4 +1,5 @@
 import type { PoolClient } from "pg";
+import type { Queryable } from "../db/pool.js";
 import type { PropertyRow } from "../types.js";
 import { INBOX_MODULE_ID } from "../seed/inboxPipelineKeys.js";
 import { FILES_MODULE_ID, PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
@@ -53,20 +54,28 @@ interface DatabaseIdRow {
 }
 
 /**
+ * Locks `FOR SHARE`, in `module_key` order and in one statement, every switch row of the tenant, and holds them until the
+ * transaction ends, as `lockAppModuleSwitchesOfDatabase` does for the rows of one database's tenant. A write that must
+ * not land on a closed target calls it before the statement that decides: a `PATCH /api/app-modules` that disables the
+ * app module waits for the transaction, and a transaction that starts after the `PATCH` committed sees the switch off.
+ * The locking expression alone would take each row as the scan of `databases` reaches a database of its app module, in
+ * no order, and could wait on a `PATCH` naming several keys in a cycle.
+ */
+export async function lockAppModuleSwitches(client: Queryable): Promise<void> {
+  // The tenant is the connection's: row-level security leaves the rows of one tenant, and a pool that sees several
+  // takes them tenant by tenant, in the same key order within each.
+  await client.query("SELECT m.module_key FROM tenant_app_modules m ORDER BY m.tenant_id, m.module_key FOR SHARE");
+}
+
+/**
  * The ids of the tenant's closed databases, archived ones included. With `" FOR SHARE"` it first locks every switch
- * row of the tenant, in `module_key` order and in one statement, as `lockAppModuleSwitchesOfDatabase` does, and only
- * then reads. The locking expression alone would take each row as the scan of `databases` reaches a database of its
- * app module, in no order, and could wait on a `PATCH` naming several keys in a cycle.
+ * row of the tenant (`lockAppModuleSwitches`) and only then reads.
  */
 export async function listClosedAppModuleDatabaseIds(
   client: PoolClient,
   { lock }: { lock: AppModuleSwitchLock },
 ): Promise<ReadonlySet<string>> {
-  if (lock === " FOR SHARE") {
-    // The tenant is the connection's: row-level security leaves the rows of one tenant, and a pool that sees several
-    // takes them tenant by tenant, in the same key order within each.
-    await client.query("SELECT m.module_key FROM tenant_app_modules m ORDER BY m.tenant_id, m.module_key FOR SHARE");
-  }
+  if (lock === " FOR SHARE") await lockAppModuleSwitches(client);
   const { rows } = await client.query<DatabaseIdRow>(
     `SELECT d.id FROM databases d WHERE ${appModuleClosedSql("d", lock)}`,
   );
@@ -129,6 +138,23 @@ export function appModuleSatelliteHiddenSql(params: unknown[], ref: { itemId: st
                                             AND sat_other.deleted_at IS NULL
                         JOIN databases sat_other_db ON sat_other_db.id = sat_other.database_id
                        WHERE sat_edge.item_a = ${ref.itemId} OR sat_edge.item_b = ${ref.itemId}), false)))`;
+}
+
+/**
+ * The SQL that `build` returns, with each parameter it bound into the list it was given written in as a literal. For a
+ * fragment that is spliced into a statement whose parameters are fixed, such as the condition of a notification, built
+ * from the builders that bind their module ids (`appModuleSatelliteHiddenSql`, `itemUnderAppModuleSatelliteSql`). Only a
+ * list of module ids, which is all they bind, is written in; any other value throws.
+ */
+export function withoutBoundParameters(build: (params: unknown[]) => string): string {
+  const params: unknown[] = [];
+  return build(params).replace(/\$(\d+)/g, (_match, position: string) => {
+    const value = params[Number(position) - 1];
+    if (!Array.isArray(value) || !value.every((entry): entry is string => typeof entry === "string")) {
+      throw new Error(`The parameter $${position} is not a list of module ids, so it cannot be written into the SQL`);
+    }
+    return `ARRAY[${value.map(sqlLiteral).join(", ")}]`;
+  });
 }
 
 interface ItemIdRow {
