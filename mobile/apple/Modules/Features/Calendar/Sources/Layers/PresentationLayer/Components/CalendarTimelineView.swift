@@ -244,24 +244,30 @@ private extension CalendarTimelineView {
 
     /// The hour lines as real rows, so that scrolling to an hour finds its place in the layout.
     func hours(width: CGFloat) -> some View {
-        VStack(spacing: 0) {
-            ForEach(0..<24, id: \.self) { hour in
-                HStack(alignment: .top, spacing: 6) {
-                    hourLabel(hour)
-                    Rectangle().fill(Color.secondary.opacity(0.25)).frame(height: 0.5)
+        TimelineView(.everyMinute) { _ in
+            let now = CalendarDates.deviceTime()
+            VStack(spacing: 0) {
+                ForEach(0..<24, id: \.self) { hour in
+                    HStack(alignment: .top, spacing: 6) {
+                        hourLabel(hour, now: now)
+                        Rectangle().fill(Color.secondary.opacity(0.25)).frame(height: 0.5)
+                    }
+                    .frame(height: geometry.hourHeight, alignment: .top)
+                    .id(CalendarGeometry.hourId(hour, day: day.date))
                 }
-                .frame(height: geometry.hourHeight, alignment: .top)
-                .id(CalendarGeometry.hourId(hour, day: day.date))
             }
         }
     }
 
     /// The hour labels alone, laid over a held block that is carried across the gutter.
     var hourLabels: some View {
-        VStack(spacing: 0) {
-            ForEach(0..<24, id: \.self) { hour in
-                hourLabel(hour)
-                    .frame(height: geometry.hourHeight, alignment: .top)
+        TimelineView(.everyMinute) { _ in
+            let now = CalendarDates.deviceTime()
+            VStack(spacing: 0) {
+                ForEach(0..<24, id: \.self) { hour in
+                    hourLabel(hour, now: now)
+                        .frame(height: geometry.hourHeight, alignment: .top)
+                }
             }
         }
         .frame(width: CalendarGeometry.gutter - 6, alignment: .topTrailing)
@@ -269,24 +275,21 @@ private extension CalendarTimelineView {
         .accessibilityHidden(true)
     }
 
-    func hourLabel(_ hour: Int) -> some View {
-        TimelineView(.everyMinute) { _ in
-            Text(CalendarDates.hourLabel(hour))
-                .font(.caption2)
-                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-                .foregroundStyle(.secondary)
-                .frame(width: CalendarGeometry.gutter - 6, alignment: .trailing)
-                .offset(y: -7)
-                .opacity(isCoveredByNow(hour) ? 0 : 1)
-        }
+    func hourLabel(_ hour: Int, now: CalendarDates.DeviceTime) -> some View {
+        Text(CalendarDates.hourLabel(hour))
+            .font(.caption2)
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+            .foregroundStyle(.secondary)
+            .frame(width: CalendarGeometry.gutter - 6, alignment: .trailing)
+            .offset(y: -7)
+            .opacity(isCovered(hour, by: now) ? 0 : 1)
     }
 
     /// Whether the current time's capsule sits over this hour's label, which then gives way to it.
-    func isCoveredByNow(_ hour: Int) -> Bool {
-        let now = CalendarDates.deviceTime()
-        return now.day == day.date && abs(Double(hour * 60) - now.minutes) < 20
+    func isCovered(_ hour: Int, by now: CalendarDates.DeviceTime) -> Bool {
+        now.day == day.date && abs(Double(hour * 60) - now.minutes) < 20
     }
 }
 
