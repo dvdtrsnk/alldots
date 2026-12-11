@@ -114,6 +114,8 @@ describe("database routes (issue #240)", () => {
     chokePoint ??= createChokePoint(pool);
     await resetDatabase(pool);
     await seedSystem(pool, createViewTypeRegistry());
+    // A new tenant starts with every app module off, so Books, Movies/TV and Recipes are closed to the person.
+    await inTenantZero(() => enableAppModulesForTest(pool));
 
     const dispatch = await createDispatcher(pool, {
       passwordResetMailer: noopMailer,
@@ -963,7 +965,6 @@ describe("database routes (issue #240)", () => {
 
     it("hides recipes and shows it again, keeping its orders, its place in the list and its items, and publishes a schema invalidation each time", async () => {
       const headers = await jsonHeaders();
-      await inTenantZero(() => enableAppModulesForTest(pool, "recipes"));
       const before = await byKey(headers, "recipes");
       expect(before).toMatchObject({ overviewHidden: false, overviewOrder: 9, switcherOrder: 9 });
       const createdItem = await fetch(`${baseUrl}/api/databases/${before.id}/items`, {
