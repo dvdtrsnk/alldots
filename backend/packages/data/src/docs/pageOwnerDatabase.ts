@@ -2,6 +2,7 @@ import type { PoolClient } from "pg";
 import {
   assertReaderDatabaseAccess,
   isPersonReader,
+  PERSON_READER,
   type DatabaseReader,
   type RequiredAgentDatabaseAccess,
 } from "../agentGrants/agentDatabaseAccess.js";
@@ -116,4 +117,22 @@ export async function assertAgentPageAccess(
   );
   // A satellite of a disabled app module has no page for any reader, nor has a subpage under one.
   if (await isAppModuleSatellite(client, hostItemId)) throw asMissing?.() ?? pageItemNotFound(itemId);
+}
+
+/**
+ * Whether the signed-in person may use the page of `itemId`: `assertAgentPageAccess` for the person, answered as a
+ * boolean. A page that a disabled app module closes to the person is not open to it: the page of an item of a closed
+ * database, of a satellite, and of a subpage whose root host is one of them. Like every use of that check it holds the
+ * switch rows `FOR SHARE` until the transaction ends, where a host database or a Projects, Files or Inbox host can be
+ * closed by one. For the surfaces that are not page operations, such as the document channel of the realtime server,
+ * so they close exactly the pages the page operations close.
+ */
+export async function isPageOpenToPerson(client: PoolClient, itemId: string): Promise<boolean> {
+  try {
+    await assertAgentPageAccess(client, PERSON_READER, itemId, "read");
+    return true;
+  } catch (error) {
+    if (error instanceof NotFoundError) return false;
+    throw error;
+  }
 }

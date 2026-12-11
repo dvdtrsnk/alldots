@@ -84,22 +84,84 @@ export function itemUnderAppModuleSatelliteSql(params: unknown[], itemAlias: str
   )`;
 }
 
+/**
+ * A boolean SQL expression: true when the item aliased `itemAlias` is in the scope of the closed databases: it lies in
+ * one (`closedDatabaseIdsParam` is the number of the bind parameter that holds their ids as a `uuid[]`), lies under one
+ * (`itemUnderClosedDatabaseSql`), is a satellite of a disabled app module (`appModuleSatelliteHiddenSql`) or lies under
+ * a satellite (`itemUnderAppModuleSatelliteSql`). The one place that says which items a disabled app module hides, for
+ * the callers that have to decide it in SQL next to another condition. Binds the satellite rule's own values into
+ * `params`, which already holds every earlier one. `itemAlias` is a table alias written by the caller, never a request
+ * value.
+ */
+export function itemInClosedScopeSql(params: unknown[], itemAlias: string, closedDatabaseIdsParam: number): string {
+  const satellite = appModuleSatelliteHiddenSql(params, {
+    itemId: `${itemAlias}.id`,
+    databaseId: `${itemAlias}.database_id`,
+  });
+  const underSatellite = itemUnderAppModuleSatelliteSql(params, itemAlias);
+  const inClosedDatabase = `${itemAlias}.database_id = ANY($${closedDatabaseIdsParam}::uuid[])`;
+  return `(${inClosedDatabase} OR ${itemUnderClosedDatabaseSql(itemAlias)} OR ${satellite} OR ${underSatellite})`;
+}
+
+/**
+ * A boolean SQL expression: true when the database aliased `databaseAlias` is an inline database that hangs under an
+ * item a disabled app module hides: its owner item (`databases.parent_item_id`) lies in a closed database, under one,
+ * is a satellite, or lies under a satellite. Such a database belongs to its owner item as the items of an inline
+ * database do (`itemUnderClosedDatabaseSql`), trashed or live, archived or not. A database without an owner item is
+ * not tested. Reads the switches without a lock; a caller that decides a write takes them `FOR SHARE` first. Binds the
+ * satellite rule's own value into `params`, which already holds every earlier one. `databaseAlias` is a table alias
+ * written by the caller, never a request value.
+ */
+export function databaseUnderClosedHostSql(params: unknown[], databaseAlias: string): string {
+  const satellite = appModuleSatelliteHiddenSql(params, { itemId: "host.id", databaseId: "host.database_id" });
+  const underSatellite = itemUnderAppModuleSatelliteSql(params, "host");
+  return `EXISTS (
+    SELECT 1 FROM items host JOIN databases host_database ON host_database.id = host.database_id
+     WHERE host.id = ${databaseAlias}.parent_item_id
+       AND (${appModuleClosedSql("host_database", "")} OR ${itemUnderClosedDatabaseSql("host")} OR ${satellite}
+            OR ${underSatellite})
+  )`;
+}
+
 interface ItemIdRow {
   id: string;
 }
 
 /**
- * The ids among `itemIds` of items that lie under a closed database (`itemUnderClosedDatabaseSql`); the caller adds
- * the test of the item's own database. Reads the switches without a lock.
+ * The ids among `itemIds` of the items in the scope of the closed databases `closedDatabaseIds`, in lower case: an
+ * item of one, an item under one (`itemUnderClosedDatabaseSql`), a satellite of a disabled app module
+ * (`appModuleSatelliteHiddenSql`) and an item under a satellite (`itemUnderAppModuleSatelliteSql`). An id that names no
+ * item of the tenant is not among them. The caller reads the closed databases, with the lock it needs.
  */
-export async function listItemIdsUnderClosedDatabases(
+export async function listItemIdsInClosedScope(
   client: PoolClient,
   itemIds: readonly string[],
+  closedDatabaseIds: ReadonlySet<string>,
 ): Promise<ReadonlySet<string>> {
-  if (itemIds.length === 0) return new Set();
+  if (itemIds.length === 0 || closedDatabaseIds.size === 0) return new Set();
+  const params: unknown[] = [itemIds, [...closedDatabaseIds]];
   const { rows } = await client.query<ItemIdRow>(
-    `SELECT i.id FROM items i WHERE i.id = ANY($1::uuid[]) AND ${itemUnderClosedDatabaseSql("i")}`,
-    [itemIds],
+    `SELECT i.id FROM items i
+      WHERE i.id = ANY($1::uuid[]) AND ${itemInClosedScopeSql(params, "i", 2)}`,
+    params,
+  );
+  return new Set(rows.map((row) => row.id));
+}
+
+/**
+ * The ids among `databaseIds` of the inline databases that hang under an item a disabled app module hides
+ * (`databaseUnderClosedHostSql`), in lower case. An id that names no database of the tenant is not among them. The
+ * caller adds the test of the database's own app module, and reads the switches with the lock it needs.
+ */
+export async function listDatabaseIdsUnderClosedHosts(
+  client: PoolClient,
+  databaseIds: readonly string[],
+): Promise<ReadonlySet<string>> {
+  if (databaseIds.length === 0) return new Set();
+  const params: unknown[] = [databaseIds];
+  const { rows } = await client.query<ItemIdRow>(
+    `SELECT d.id FROM databases d WHERE d.id = ANY($1::uuid[]) AND ${databaseUnderClosedHostSql(params, "d")}`,
+    params,
   );
   return new Set(rows.map((row) => row.id));
 }

@@ -1,6 +1,6 @@
 import type { PoolClient } from "pg";
-import { appModuleSatelliteHiddenSql, listClosedAppModuleDatabaseIds } from "../appModules/closedAppModuleDatabases.js";
-import { itemUnderClosedDatabaseSql } from "../appModules/closedItemPaths.js";
+import { listClosedAppModuleDatabaseIds } from "../appModules/closedAppModuleDatabases.js";
+import { itemInClosedScopeSql } from "../appModules/closedItemPaths.js";
 
 interface HeldRow {
   held: boolean;
@@ -9,7 +9,8 @@ interface HeldRow {
 /**
  * Whether the blob is held only by what a disabled app module hides: at least one item references it (a `file` or
  * `image` value `{ blobId }`, live or trashed), and every such item lies in a closed database, is a satellite of a
- * disabled app module, or lies under one (`itemUnderClosedDatabaseSql`). Any other reference keeps the blob served: an
+ * disabled app module, or lies under a closed database or under a satellite (`itemInClosedScopeSql`: a Pages subpage,
+ * or an item of an inline database that such an item owns). Any other reference keeps the blob served: an
  * item that is shown, a mail attachment or an Inbox attachment. A blob no item references is not held by an app module.
  *
  * Takes every switch row of the tenant `FOR SHARE` first, as the point reads do, so a `PATCH /api/app-modules` that
@@ -23,7 +24,6 @@ export async function isBlobHeldOnlyByHiddenItems(client: PoolClient, blobId: st
   if (closed.size === 0) return false;
   const lowerBlobId = blobId.toLowerCase();
   const params: unknown[] = [lowerBlobId, [...closed], lowerBlobId];
-  const satellite = appModuleSatelliteHiddenSql(params, { itemId: "ref.id", databaseId: "ref.database_id" });
   const { rows } = await client.query<HeldRow>(
     `WITH ref AS (
        SELECT i.id, i.database_id, i.properties
@@ -33,8 +33,7 @@ export async function isBlobHeldOnlyByHiddenItems(client: PoolClient, blobId: st
      )
      SELECT EXISTS (SELECT 1 FROM ref)
         AND NOT EXISTS (SELECT 1 FROM ref
-                         WHERE NOT (ref.database_id = ANY($2::uuid[]) OR ${satellite}
-                                    OR ${itemUnderClosedDatabaseSql("ref")}))
+                         WHERE NOT ${itemInClosedScopeSql(params, "ref", 2)})
         AND NOT EXISTS (SELECT 1 FROM mail_attachments WHERE blob_id = $3::uuid)
         AND NOT EXISTS (SELECT 1 FROM inbox_attachments
                          WHERE blob_id = $3::uuid OR thumbnail_blob_id = $3::uuid OR reduced_blob_id = $3::uuid)

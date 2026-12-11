@@ -9,10 +9,9 @@ import {
   getDocById,
   getDocUpdateById,
   getItemsByIdsIncludingDeleted,
-  listClosedAppModuleDatabaseIds,
+  isPageOpenToPerson,
   loadYDoc,
   loadYDocWithClient,
-  lockAppModuleSwitchesOfDatabase,
   mutateYDocWithClient,
   withTransaction,
   type CreatedBy,
@@ -62,29 +61,26 @@ function sendFrame(ws: WebSocket, docId: string, payload: Uint8Array): void {
 
 /**
  * Whether a socket may use the document: it exists, so does its item (a trashed item's page stays openable, because it
- * is restorable), and that item's database is not closed because its app module is off. Every use of a document
- * asks, not only `doc:open`, because the app module can be switched off while a socket has the document open. The
- * closed databases are read from the database in the caller's tenant scope, never from a cache.
+ * is restorable), and the person is not refused the page because an app module is off. That is the check of the page
+ * operations (`isPageOpenToPerson`): the item's database is not closed, the item is not a satellite of a disabled app
+ * module, and a subpage's root host is neither. Every use of a document asks, not only `doc:open`, because the app
+ * module can be switched off while a socket has the document open. The closed databases are read from the database in
+ * the caller's tenant scope, never from a cache.
  *
- * `holdSwitch` locks the app module's switch rows `FOR SHARE` until the caller's transaction ends, so a `PATCH` that
- * disables the app module waits for whatever the caller does after the check. It locks nothing for a document of a
- * database that no app module owns, which no switch can close: typing in such a page never waits for a `PATCH`.
+ * The check holds the app module's switch rows `FOR SHARE` until the caller's transaction ends where an app module can
+ * close the page, so a `PATCH` that disables the app module waits for whatever the caller does after the check. It
+ * locks nothing for a page that no app module can close: typing in such a page never waits for a `PATCH`.
  */
-async function isDocAccessible(
-  client: PoolClient,
-  docId: string,
-  { holdSwitch }: { holdSwitch: boolean },
-): Promise<boolean> {
+async function isDocAccessible(client: PoolClient, docId: string): Promise<boolean> {
   const doc = await getDocById(client, docId);
   if (!doc) return false;
   const [item] = await getItemsByIdsIncludingDeleted(client, [doc.itemId]);
   if (!item) return false;
-  if (holdSwitch) await lockAppModuleSwitchesOfDatabase(client, item.databaseId);
-  return !(await listClosedAppModuleDatabaseIds(client, { lock: "" })).has(item.databaseId);
+  return isPageOpenToPerson(client, item.id);
 }
 
 /**
- * Runs `use` in one transaction with the check of `isDocAccessible` that holds the switch, and returns what it
+ * Runs `use` in one transaction with the check of `isDocAccessible`, which holds the switch, and returns what it
  * returned, or `null` without running it when the document is closed. Whatever reads or writes the document's content
  * goes through it, so a `PATCH` that closes the database cannot commit between the check and the read or write that it
  * allowed.
@@ -97,7 +93,7 @@ function withAccessibleDoc<T>(
 ): Promise<{ value: T } | null> {
   return runInTenant(tenantId, () =>
     withTransaction(pool, async (client) => {
-      if (!(await isDocAccessible(client, docId, { holdSwitch: true }))) return null;
+      if (!(await isDocAccessible(client, docId))) return null;
       return { value: await use(client) };
     }),
   );
@@ -179,11 +175,11 @@ export function createDocSyncRegistry(pool: Pool): DocSyncRegistry {
         return;
       }
 
-      // An unknown docId, another tenant's (invisible under RLS) and one whose item lies in a closed database are dropped
-      // alike. The socket ends up without the document, also when it already had it open: a re-sent `doc:open` of a
+      // An unknown docId, another tenant's (invisible under RLS) and one that an app module that is off closes are
+      // dropped alike. The socket ends up without the document, also when it already had it open: a re-sent `doc:open` of a
       // document that has closed since ends that subscription.
       const accessible = await runInTenant(tenantId, () =>
-        withTransaction(pool, (client) => isDocAccessible(client, docId, { holdSwitch: false })),
+        withTransaction(pool, (client) => isDocAccessible(client, docId)),
       );
       if (!accessible) {
         unsubscribe(ws, docId);

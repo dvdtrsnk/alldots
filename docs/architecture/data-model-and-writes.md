@@ -396,18 +396,25 @@ empties the write registries.
 - A purge hook failure rolls back that call; the sweep logs it and continues. The tenant erase runs
   no purge hook.
 - A closed database (one of a disabled app module, see *App modules*) has no trash for the person and none for the
-  sweep, and neither has what hangs under one of its items: a Pages subpage hosted by an item of a closed database and
-  an item of an inline database that such an item owns. They belong to the item they hang under, whether they were
-  trashed alone or in the epoch of their host (`itemUnderClosedDatabaseSql`, the walk of
-  `assertReaderItemPathAccess` in SQL, in `appModules/closedItemPaths.ts`). `GET /api/trash/items` and the account
-  summary's trash count leave out both, and a rollup over a closed database in a listed item reads as
-  `{ value: null, hidden: true }`. `POST /api/trash/restore` answers `not_found` for the id of a closed database, for
-  an item of one and for an item under one, as it does for an id that does not exist, and locks and writes nothing
-  for them. The sweep does not select such an item (`findItemsDeletedBefore`), and `purgeExpiredTrashSubtree` purges
-  nothing for such a root. Retention is counted from `deleted_at` alone, so the first sweep after the app module is
-  enabled purges what expired meanwhile. The trash listings read the switches without a lock. The restore and the
-  purge hold the tenant's switches `FOR SHARE` until they commit (`listClosedAppModuleDatabaseIds` with a lock), so a
-  `PATCH` that disables an app module waits for them.
+  sweep, and neither has what hangs under one of its items: a Pages subpage hosted by an item of a closed database, an
+  item of an inline database that such an item owns, and that inline database itself once it is archived. They belong
+  to the item they hang under, whether they were trashed alone or in the epoch of their host
+  (`itemUnderClosedDatabaseSql`, the walk of `assertReaderItemPathAccess` in SQL, in `appModules/closedItemPaths.ts`;
+  `databaseUnderClosedHostSql` for the archived inline database). The same goes for a satellite of a disabled
+  app module (a Files or Inbox item that only the app module's items link to, trashed or not) and for what hangs under
+  one (`appModuleSatelliteHiddenSql`, `itemUnderAppModuleSatelliteSql`). `GET /api/trash/items` and the account
+  summary's trash count leave out all of them, `GET /api/trash/databases` and the account summary's archived database
+  count leave out an archived inline database under one, and a rollup over a closed database in a listed item reads as
+  `{ value: null, hidden: true }`. `POST /api/trash/restore` answers `not_found` for the id of a closed database, of an
+  archived inline database under an item of one (`listDatabaseIdsUnderClosedHosts`) and for an item the app module
+  hides (`listAppModuleHiddenItemIds`), as it does for an id that does not exist, and locks and writes nothing for
+  them. The sweep does not select such an item (`findItemsDeletedBefore`), and
+  `purgeExpiredTrashSubtree` purges nothing for such a root (`listItemIdsInClosedScope`); every step of the purge of
+  an archived database asks `lockExpiredArchivedDatabase`, which holds the switches `FOR SHARE` for a database that
+  hangs under an item and answers "not expired" for one a disabled app module hides. Retention is counted from
+  `deleted_at` alone, so the first sweep after the app module is enabled purges what expired meanwhile. The trash
+  listings read the switches without a lock. The restore and the purge hold the tenant's switches `FOR SHARE` until
+  they commit (`listClosedAppModuleDatabaseIds` with a lock), so a `PATCH` that disables an app module waits for them.
 
 ### Pages and hosts (`data/docs/pageTrash.ts`)
 
@@ -519,6 +526,23 @@ and its gates are in
     `lockAppModuleSwitchesOfDatabase` does, so a `PATCH /api/app-modules` that disables the app module waits for a
     write that passed the check and a write that starts after it commits is refused; an item of another database takes
     no lock.
+- **What hangs under a hidden item and stays open** (known gaps, pinned by the last surface of
+  `appModulesLeakMatrix.test.ts`). The gates above decide by the database an object lies in, and an app module owns
+  only its own databases. Three kinds of object that hang under an item of a closed database, or under a satellite,
+  lie in a database no app module owns, so the person, an agent's project and an external `/mcp` client are served them
+  as before. The Pages item of a subpage of such an item: its point read, list, query and count, which name the host as
+  `parentItemId`; only its page is closed (the page operations, the doc channel). A live inline database that such an
+  item owns, or that a page below one owns: its record (`database.get`, which names the host as `parentItemId`), its
+  place in the database listing, its items by list, query, point read and count, and the pages of those items. An
+  archived inline database below the same things, and the item it holds: its record and the item by list, query and
+  point read, by its id (the listing of the databases leaves every archived database out). A listing or a record
+  therefore names the id of an item the app module hides, and a Semp ref to an item of such an inline database is
+  omitted while the same item can be read by its id. What does follow the host: the trash (the items of an inline
+  database and an archived inline database, and their purge), the Semp references and the blob check (the items of an
+  inline database, under a closed database or under a satellite), as the sections of those surfaces say. Closing the
+  ones that are read needs a decision of its own (no database of the app module hides them, and a check of every
+  database against its host would sit in every access expression), so the matrix asserts what answers today and a
+  change that closes one turns that surface around on purpose.
 - **Routes that read outside the generic service**. These REST routes read the data layer directly, so each applies the
   person reader (`PERSON_READER`) or its checks itself.
   - Path (`GET /api/items/:id?include=path`, `getItemPath(id, expansion, reader)`). The requested item is checked like
@@ -526,8 +550,8 @@ and its gates are in
     chain, which the route turns into the same 404. An ancestor that lies in a closed database or is a satellite is left
     out of the chain, so a page under such an item keeps only the ancestors the person can read. The requested item's
     values and relation expansion follow the reader (`hideClosedRollupValues`, `expansionForReader`). A Page
-    subpage or inline-database item under a closed host answers as before; only its ancestors are filtered. Only the
-    requested item's check holds the switch rows. The ancestors are filtered with the closed databases read without a
+    subpage or inline-database item under a closed host answers as before; only its ancestors are filtered (the known
+    gaps above). Only the requested item's check holds the switch rows. The ancestors are filtered with the closed databases read without a
     lock, like the breadcrumbs of the generic page operations, the listings and the relation expansion of an item read
     (`agents-approvals-and-ai.md`, *Per-database grants*: only the point check holds a switch), so a `PATCH` does not
     wait for a path read that has passed the requested item and answers from the state it read.
@@ -537,11 +561,12 @@ and its gates are in
     `PATCH /api/app-modules` that commits during the read can make it answer 503 `transaction_conflict`.
   - Blobs (`GET /api/blobs/:id`, `isBlobHeldOnlyByHiddenItems` in `blobs/closedBlobs.ts`). A blob answers 404, as an
     unknown blob does, when at least one item references it and every referencing item, live or trashed, lies in a
-    closed database, is a satellite or lies under an item of a closed database. A blob that a shown item, a mail
-    attachment or an Inbox attachment also references is served, and so is a blob no item references. The check takes the
-    switch rows `FOR SHARE` first, as a point read does, and scans nothing while every app module is on; otherwise it
-    reads the references only from the databases that declare a `file` or `image` property, since no index serves a blob
-    id inside a property value. The download's file name is that of the lowest-id Files item that is not a satellite,
+    closed database, is a satellite or lies under an item of a closed database or under a satellite (a Pages subpage, or
+    an item of an inline database that such an item owns). A blob that a shown item, a mail attachment or an Inbox
+    attachment also references is served, and so is a blob no item references. The check takes the switch rows
+    `FOR SHARE` first, as a point read does, and scans nothing while every app module is on; otherwise it reads the
+    references only from the databases that declare a `file` or `image` property, since no index serves a blob id inside
+    a property value. The download's file name is that of the lowest-id Files item that is not a satellite,
     so the name of an item the person cannot see does not reach the response.
   - Library custom routes (`locateLibraryItem` in `library/libraryAutomationRouteHandlers.ts`: the retry route, and
     the cover candidates list, refresh and select routes). They answer 404 for an item of a closed database before they

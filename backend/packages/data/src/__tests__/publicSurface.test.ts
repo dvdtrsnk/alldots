@@ -717,6 +717,7 @@ const EXPECTED_RUNTIME_EXPORTS = [
   "isKnownViewType",
   "isMcpInvokeApprovalRequestPayload",
   "isOnItemEventRule",
+  "isPageOpenToPerson",
   "isProcessHeartbeatFresh",
   "isProjectReachableByChatRun",
   "isRecentlyReauthenticated",

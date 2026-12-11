@@ -2,13 +2,7 @@ import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import type { Pool, PoolClient } from "pg";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
-import {
-  getDocById,
-  getItemsByIds,
-  getNotificationById,
-  listClosedAppModuleDatabaseIds,
-  withTransaction,
-} from "@alldots/data";
+import { getDocById, getItemsByIds, getNotificationById, isPageOpenToPerson, withTransaction } from "@alldots/data";
 import { runAsSystem, runInTenant } from "@alldots/shared";
 import {
   AGENT_STREAM_CHANNEL,
@@ -114,15 +108,15 @@ function rejectUpgrade(socket: Duplex): void {
  *   user's sockets, or the whole tenant for a system write. Owner/actor-scoped invalidations (`approvalRequest`,
  *   `agentRuns`, `notificationPreferences`, `badgeCounts`, `account`) go only to the named user and are dropped when no
  *   user is named; the other scopes go tenant-wide, narrowed to one user when the message names one. An `item`,
- *   `relation` or `schema` invalidation, and a document invalidation, is dropped while a database it names is closed
- *   because its app module is off; the closed databases are read from the database, in the tenant's scope, after the
+ *   `relation` or `schema` invalidation is dropped while a database it names is closed because its app module is off,
+ *   and a document invalidation while the page is one that module closes (`isPageOpenToPerson`); the closed databases are read from the database, in the tenant's scope, after the
  *   message arrived, never from a cache; a `relation` one names both ends of its edge and is dropped when either is
  *   closed. The `schema` invalidation of an app module switch is not checked: it is delivered even for a closed
  *   database, so a client drops it.
  * - `notification_created` / `notification_read_state` fetch the current row and send it only to its own `userId`:
  *   the one place a full row is sent, because a notification's pre-rendered `title` has no second enforcement layer.
  * - `doc_update` fans out to `docSync`, which forwards it only to sockets that have that document open, and not while
- *   its item lies in a closed database.
+ *   it is closed by a disabled app module (`isPageOpenToPerson`).
  *
  * `agent:watch` creates an authorized, cursor-backed subscription: durable events are replayed from `agent_run_events`
  * and live references follow without a gap. Typing deltas arrive on `AGENT_STREAM_CHANNEL` and reach only those
@@ -294,7 +288,7 @@ export async function createSyncServer(pool: Pool, options: SyncServerOptions): 
         if (!doc) return null;
         const [item] = await getItemsByIds(client, [doc.itemId]);
         if (!item) return null;
-        if ((await listClosedAppModuleDatabaseIds(client, { lock: "" })).has(item.databaseId)) return null;
+        if (!(await isPageOpenToPerson(client, item.id))) return null;
         return {
           type: "invalidate",
           scope: "doc",

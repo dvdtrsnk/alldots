@@ -1,4 +1,6 @@
 import type { PoolClient } from "pg";
+import { listClosedAppModuleDatabaseIds } from "../appModules/closedAppModuleDatabases.js";
+import { databaseUnderClosedHostSql } from "../appModules/closedItemPaths.js";
 import { requireAffectedRows, requireSingleRow } from "../db/pool.js";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "../errors.js";
 import type { DatabaseRow } from "../types.js";
@@ -327,7 +329,10 @@ export async function restoreDatabase(client: PoolClient, id: string): Promise<D
   return mapDatabaseRow(requireSingleRow(rows, "databases row"));
 }
 
-/** Earliest deadline first. */
+/**
+ * Earliest deadline first. A candidate list only: `lockExpiredArchivedDatabase` decides every purge step again, and
+ * leaves out a database that a disabled app module hides.
+ */
 export async function listExpiredArchivedDatabaseIds(client: PoolClient): Promise<string[]> {
   const { rows } = await client.query<{ id: string }>(
     `SELECT id FROM databases
@@ -339,15 +344,25 @@ export async function listExpiredArchivedDatabaseIds(client: PoolClient): Promis
 
 /**
  * Locks the row `FOR NO KEY UPDATE` (an archive or restore waits for it) and says whether it is still
- * an archived user database past its deadline. The purge calls it first in every transaction
- * that deletes from or drops the database, so an earlier restore is seen and a later one waits.
+ * an archived user database past its deadline that no disabled app module hides. The purge calls it first in every
+ * transaction that deletes from or drops the database, so an earlier restore is seen and a later one waits. A database
+ * that hangs under an item of a closed database (`databaseUnderClosedHostSql`) is not expired for the purge, and the
+ * switch rows of the tenant are held `FOR SHARE` from before the row is locked until the transaction ends, so a
+ * `PATCH /api/app-modules` that disables the app module waits for the purge step that decided it was open.
  */
 export async function lockExpiredArchivedDatabase(client: PoolClient, id: string): Promise<boolean> {
-  const { rows } = await client.query<{ id: string }>(
-    `SELECT id FROM databases
-      WHERE id = $1 AND archived_at IS NOT NULL AND NOT system AND purge_at < now()
-      FOR NO KEY UPDATE`,
+  const { rows: owned } = await client.query<{ id: string }>(
+    "SELECT id FROM databases WHERE id = $1 AND parent_item_id IS NOT NULL",
     [id],
+  );
+  if (owned.length > 0) await listClosedAppModuleDatabaseIds(client, { lock: " FOR SHARE" });
+  const params: unknown[] = [id];
+  const { rows } = await client.query<{ id: string }>(
+    `SELECT d.id FROM databases d
+      WHERE d.id = $1 AND d.archived_at IS NOT NULL AND NOT d.system AND d.purge_at < now()
+        AND NOT ${databaseUnderClosedHostSql(params, "d")}
+      FOR NO KEY UPDATE OF d`,
+    params,
   );
   return rows.length === 1;
 }
