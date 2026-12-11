@@ -309,7 +309,7 @@ describe("app modules", () => {
         expect.arrayContaining([
           { scope: "appModules" },
           { scope: "overview" },
-          { scope: "schema", databaseId: booksDatabaseId },
+          { scope: "schema", databaseId: booksDatabaseId, appModuleSwitch: true },
         ]),
       );
     });
@@ -339,7 +339,11 @@ describe("app modules", () => {
       await patchAppModulesRoute(tenant, { modules: { recipes: false } });
 
       expect(events).toHaveLength(3);
-      expect(events).toContainEqual({ scope: "schema", databaseId: await databaseIdOf(tenant, "recipes") });
+      expect(events).toContainEqual({
+        scope: "schema",
+        databaseId: await databaseIdOf(tenant, "recipes"),
+        appModuleSwitch: true,
+      });
     });
 
     it("announces nothing for a PATCH that changes no value, a missing row set to off included", async () => {

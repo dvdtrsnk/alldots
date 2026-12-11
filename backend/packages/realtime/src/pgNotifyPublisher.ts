@@ -24,7 +24,7 @@ export type RealtimeMessage =
       updatedAt: string;
       userId?: string;
     }
-  | { type: "invalidation"; scope: "schema"; databaseId: string; userId?: string }
+  | { type: "invalidation"; scope: "schema"; databaseId: string; userId?: string; appModuleSwitch?: true }
   | {
       type: "invalidation";
       scope: "relation";
@@ -227,7 +227,13 @@ export function parseRealtimeMessage(raw: unknown): RealtimeMessage | null {
       }
       if (value.scope === "schema") {
         if (typeof value.databaseId === "string" && isOptionalString(value.userId)) {
-          return { type: "invalidation", scope: "schema", databaseId: value.databaseId, userId: value.userId };
+          return {
+            type: "invalidation",
+            scope: "schema",
+            databaseId: value.databaseId,
+            userId: value.userId,
+            ...(value.appModuleSwitch === true ? { appModuleSwitch: true } : {}),
+          };
         }
         return null;
       }
