@@ -290,7 +290,8 @@ The project set on a mail thread never takes part in a send decision.
   a disabled app module (data-model-and-writes.md, *App modules*): an unknown id and such a heartbeat's id answer the
   same on `heartbeat.history`, `heartbeat.trigger`, `heartbeat.update` and `heartbeat.setEnabled`, and an `onItemEvent`
   rule naming a closed database is refused on `heartbeat.create` and `heartbeat.update` as a database that does not
-  exist.
+  exist. The `heartbeats` of the permission manifest every run receives (`generatePermissionManifest`) leave them out
+  too.
 
 ### Redaction of stored agent history
 

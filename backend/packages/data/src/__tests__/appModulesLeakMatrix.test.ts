@@ -43,6 +43,7 @@ import { confirmProposalWithClient } from "../inbox/proposalConfirm.js";
 import { listWritableProposalTargets } from "../inbox/proposalOperations.js";
 import { loadInboxCardThreadContext } from "../inbox/threadCardContext.js";
 import { createProjectAgentSummaryRouteHandler } from "../mcp/projectAgentSummaryRouteHandler.js";
+import { generatePermissionManifest } from "../manifest/permissionManifest.js";
 import { generateSchemaProjection } from "../manifest/schemaProjection.js";
 import type { CollectionMetadataResolver } from "../manifest/collectionMetadata.js";
 import type { BlobStorageWriter } from "../mail/blobStorage.js";
@@ -54,6 +55,10 @@ import {
 import { INBOX_MODULE_ID, PROCESSING_PROPOSALS_MODULE_ID } from "../seed/inboxPipelineKeys.js";
 import { getSystemHealthReport } from "../observability/systemHealthReport.js";
 import { getOverviewSummary } from "../overview/overviewSummary.js";
+import {
+  createProjectGuidanceDriftReadRouteHandler,
+  createResolveGuidanceDriftFindingRouteHandler,
+} from "../guidanceDrift/guidanceDriftFindingsRouteHandlers.js";
 import {
   createProjectAgentGuidanceReadRouteHandler,
   createProjectAgentGuidanceSaveRouteHandler,
@@ -98,6 +103,7 @@ import {
   type AppModuleLeakData,
   type AppModuleLeakWorld,
 } from "../testSupport/appModuleLeakFixtures.js";
+import { seedGuidanceWithDriftFinding } from "../testSupport/appModuleLeakGuidance.js";
 import {
   createRuntimeRolePool,
   createTestProjectItem,
@@ -119,12 +125,13 @@ import type { DatabaseRow, ItemRow } from "../types.js";
 // What this proves, and what it does not. The surfaces are the service calls an entry point makes (the generic reads of
 // the person, of an agent run's project and of an external client, the requested and the projected writes, the page
 // calls, the Inbox card actions, the heartbeat tools, the trash, the Semp history and status, search, delete impact,
-// the Library locate, the system health report and the route handlers keyed by the id of a system project or of one of
-// its heartbeats), so a gate removed from one of them fails the row of that call. It does not drive the HTTP
-// routes, the gateway's operations or the `/mcp` tools: their wiring is checked by `appModulesBypassRoutes.test.ts` and
-// `genericOperationAppModules.test.ts`. The Inbox tick (`readTickSnapshot` is private to its action), the notification
-// writers that are given a database, and the realtime channels (`appModulesLeakMatrixRealtime.test.ts`) have their own
-// tests, and a gate that only they reach is not removed by a row here. The surfaces' mutation results are in the
+// the Library locate, the system health report, the permission manifest of a project and the route handlers keyed by
+// the id of a system project, of one of its heartbeats or of one of its drift findings), so a gate removed from one of
+// them fails the row of that call. It does not drive the HTTP routes, the gateway's operations or the `/mcp` tools:
+// their wiring is checked by `appModulesBypassRoutes.test.ts` and `genericOperationAppModules.test.ts`. The Inbox tick
+// (`readTickSnapshot` is private to its action), the notification writers that are given a database, and the realtime
+// channels (`appModulesLeakMatrixRealtime.test.ts`) have their own tests, and a gate that only they reach is not
+// removed by a row here. The surfaces' mutation results are in the
 // handover of the issue, with the gates no row notices.
 //
 // Three leaks are pinned as they are and not asserted closed, because the objects lie in no database the app module
@@ -169,8 +176,11 @@ let adminPool: Pool;
 let dataPool: Pool;
 let world: AppModuleLeakWorld;
 const fixtures = new Map<AppModuleKey, AppModuleLeakData>();
-/** A project that owns no database, with a user's heartbeat that watches nothing, for the routes keyed by a project id. */
-let control: { projectItemId: string; heartbeatId: string };
+/**
+ * A project that owns no database, with a user's heartbeat that watches nothing, guidance and a drift finding, for the
+ * routes keyed by a project id.
+ */
+let control: { projectItemId: string; heartbeatId: string; findingId: string };
 
 const inTenant = <T>(fn: () => Promise<T>): Promise<T> => runInTenant(world.tenantId, fn);
 const inTransaction = <T>(fn: (client: PoolClient) => Promise<T>): Promise<T> =>
@@ -196,7 +206,8 @@ beforeAll(async () => {
       }),
     ),
   );
-  control = { projectItemId, heartbeatId: heartbeat.id };
+  const { findingId } = await seedGuidanceWithDriftFinding(world, projectItemId, "control");
+  control = { projectItemId, heartbeatId: heartbeat.id, findingId };
 }, SEEDING_TEST_TIMEOUT_MS);
 
 afterEach(async () => {
@@ -1367,10 +1378,12 @@ function sameAnswer(left: Attempt<string>, leftId: string, right: Attempt<string
 const STALE_GUIDANCE_VERSION = "2000-01-01T00:00:00.000Z";
 
 /**
- * What the routes keyed by a project id (or, for the trigger, by the id of one of its heartbeats) answer the signed-in
- * person. The trigger commits the job it queues, so the jobs it left are counted and removed before the next probe.
+ * What the routes keyed by a project id (or, for the trigger and the resolution of a drift finding, by the id of one of
+ * its heartbeats or findings) answer the signed-in person. The trigger commits the job it queues, so the jobs it left
+ * are counted and removed before the next probe. The resolution is asked for a stale version of the guidance, so it
+ * ends in a conflict and decides nothing while the project is open.
  */
-async function projectIdRoutesOf(projectItemId: string, heartbeatId: string) {
+async function projectIdRoutesOf(projectItemId: string, heartbeatId: string, findingId: string) {
   const params = { id: projectItemId };
   const identity = { user: { id: world.userId, locale: "en" } };
   const trigger = await read(() =>
@@ -1396,6 +1409,14 @@ async function projectIdRoutesOf(projectItemId: string, heartbeatId: string) {
     ),
     summary: await read(() => createProjectAgentSummaryRouteHandler(dataPool)({ params })),
     heartbeats: await read(() => createProjectHeartbeatsRouteHandler(dataPool)({ params, identity })),
+    driftRead: await read(() => createProjectGuidanceDriftReadRouteHandler(dataPool)({ params })),
+    driftResolve: await read(() =>
+      createResolveGuidanceDriftFindingRouteHandler(dataPool)({
+        params: { id: findingId },
+        body: { choice: "dismiss", expectedGuidanceUpdatedAt: STALE_GUIDANCE_VERSION },
+        identity,
+      }),
+    ),
     trigger,
     queued,
   };
@@ -2045,21 +2066,31 @@ const SURFACES: Surface[] = [
   defineSurface({
     name: "the routes keyed by a project id",
     observe: async (f) => ({
-      system: await projectIdRoutesOf(f.systemProject.id, f.systemHeartbeatId),
-      // A project and a heartbeat that do not exist, which is what the closed ones are told.
-      missing: await projectIdRoutesOf(MISSING_ID, MISSING_ID),
+      system: await projectIdRoutesOf(f.systemProject.id, f.systemHeartbeatId, f.guidance.findingId),
+      // A project, a heartbeat and a finding that do not exist, which is what the closed ones are told.
+      missing: await projectIdRoutesOf(MISSING_ID, MISSING_ID, MISSING_ID),
       // A project that no app module owns.
-      visible: await projectIdRoutesOf(control.projectItemId, control.heartbeatId),
+      visible: await projectIdRoutesOf(control.projectItemId, control.heartbeatId, control.findingId),
     }),
-    shows: (f) => [f.systemHeartbeatId],
+    shows: (f) => [f.systemHeartbeatId, f.guidance.guidanceText, f.guidance.driftClaim],
     echoes: (f) => [f.systemHeartbeatId],
     expectClosed: (closed, open, f) => {
-      const routes = ["guidance", "guidanceSave", "summary", "heartbeats", "trigger"] as const;
+      const routes = [
+        "guidance",
+        "guidanceSave",
+        "summary",
+        "heartbeats",
+        "driftRead",
+        "driftResolve",
+        "trigger",
+      ] as const;
       expect(open.system.queued).toBe(1);
       expect(okOf(open.system.guidance)).toMatchObject({ status: 200 });
       expect(okOf(open.system.guidanceSave)).toMatchObject({ status: 409 });
       expect(okOf(open.system.summary)).toMatchObject({ status: 200 });
       expect(okOf(open.system.heartbeats)).toMatchObject({ status: 200 });
+      expect(okOf(open.system.driftRead)).toMatchObject({ status: 200 });
+      expect(okOf(open.system.driftResolve)).toMatchObject({ status: 409 });
       expect(okOf(open.system.trigger)).toMatchObject({ status: 202 });
       // Each route answers for the system project as it does for a project that does not exist, and queues nothing.
       for (const route of routes) {
@@ -2072,6 +2103,24 @@ const SURFACES: Surface[] = [
       // Another project answers as before whichever app module is off.
       expect(okOf(closed.visible.trigger)).toMatchObject({ status: 202 });
       expect(closed.visible).toEqual(open.visible);
+    },
+  }),
+
+  defineSurface({
+    name: "the permission manifest of a project that watches the database",
+    observe: async () => ({
+      // What every agent run of the project receives: the heartbeats of the project next to its databases and grants.
+      manifest: await read(() =>
+        inTransaction((client) => generatePermissionManifest(client, world.agent.projectItemId)),
+      ),
+    }),
+    shows: (f) => [f.watchingHeartbeatId],
+    expectClosed: ({ manifest }, open, f) => {
+      const listed = (answer: typeof manifest) => okOf(answer).heartbeats.map((heartbeat) => heartbeat.id);
+      expect(listed(open.manifest)).toContain(f.watchingHeartbeatId);
+      // Only the heartbeat that watches the closed database is gone: the daily one that names no database stays.
+      expect(listed(manifest)).toContain(world.visibleHeartbeatId);
+      expect(listed(manifest)).toEqual(listed(open.manifest).filter((id) => id !== f.watchingHeartbeatId));
     },
   }),
 

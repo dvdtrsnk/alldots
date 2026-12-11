@@ -595,16 +595,20 @@ and its gates are in
   lock. Nothing is resolved, deleted or read by being left out, so the problem and the notification show as they are
   once the app module is on, and `raiseProblem`, `resolveProblem` and `resolveNotificationsBySource` keep working on
   them. A push skipped while the app module was off is not queued again when it is switched on.
-- **Heartbeats** (`data/scheduler/schedulerStore.ts`). A heartbeat belongs to a disabled app module when its project
+- **Heartbeats** (`data/scheduler/closedAppModuleHeartbeats.ts`, used by `schedulerStore.ts`). A heartbeat belongs to a disabled app module when its project
   owns a closed database (`databases.owner_project_item_id`) or it is an `onItemEvent` heartbeat whose rule names one
   (the rule's id compared in lower case, as the rule schema keeps it as written). The sweep does not select such a
   heartbeat and `triggerOnItemEventHeartbeats` does not enqueue it, so nothing about it changes: a scheduled heartbeat
   stays enabled and keeps its `next_fire_at`, and the first sweep after the app module is on fires it once. Agents do
   not reach it: the listings and lookups of both read scopes, the manual trigger of the agent tool and the write tools
-  leave it out (agents-approvals-and-ai.md, *Sensitive databases*). The person's manual trigger
-  (`POST /api/heartbeats/:id/trigger`) applies the rule too: a heartbeat of a disabled app module answers `not_found`
-  as an unknown id does, and nothing is enqueued, while the person's other heartbeat routes, the retry of a run
-  included, do not apply it. A fire task or queued job that exists already runs: the
+  leave it out (agents-approvals-and-ai.md, *Sensitive databases*), and so does the permission manifest every run of a
+  project receives (`manifest/permissionManifest.ts`), so neither the name of a hidden heartbeat nor the id of the closed
+  database its rule names reaches the run's context. The person's manual trigger (`POST /api/heartbeats/:id/trigger`)
+  applies the first half of the rule: a heartbeat of the system project that owns a closed database answers `not_found`
+  as an unknown id does, and nothing is enqueued. An `onItemEvent` heartbeat of another project that watches a closed
+  database answers as before, `409 heartbeat_event_triggered` like every event-triggered heartbeat, since the person's
+  list of that project still shows it. The person's other heartbeat routes, the retry of a run included, do not apply
+  the rule. A fire task or queued job that exists already runs: the
   occurrence is not cancelled and the Library metadata job stores its result. Unlike the gate on database content,
   none of these paths takes the switches `FOR SHARE`. A fire decided while a `PATCH` is switching the app module off is
   work that started before it, like a job already queued, and both run whichever side of the commit they were queued
@@ -615,15 +619,17 @@ and its gates are in
   database in `itemAutomationErrorsByDatabase` (`observability/systemHealthReport.ts`); a closed database has no entry,
   so neither its id nor the number of its failed items is reported, and an entry of an open database is unchanged. The
   rest of the report names no database. The switches are read without a lock, like the other listings. The system
-  project that owns a closed database (a satellite) is a project that does not exist to four routes of the signed-in
-  person: the project agent guidance (`GET` and `PUT /api/projects/:id/agent-guidance`,
-  `projectAgentGuidance/projectAgentGuidanceRouteHandlers.ts`), the project agent summary
-  (`GET /api/projects/:id/agent-summary`), the project heartbeats list (`GET /api/projects/:id/heartbeats`; both
-  through `findProjectVisibleToPerson` in `scheduler/heartbeatRunScope.ts`) and, keyed by the heartbeat, the manual
-  trigger (`POST /api/heartbeats/:id/trigger`), which refuses a heartbeat of that project (above,
-  *Heartbeats*). The guidance and the two project reads decide with `isAppModuleSatellite`, so they hold the switch
-  rows `FOR SHARE` like a point read, and a guidance save stores nothing. The other routes keyed by a project id (the
-  guidance drift routes, the database and MCP grants, the mail signals) do not apply the rule.
+  project that owns a closed database (a satellite) is a project that does not exist to the routes of the signed-in
+  person that work on it: the project agent guidance (`GET` and `PUT /api/projects/:id/agent-guidance`), the drift
+  findings of that guidance (`GET /api/projects/:id/agent-guidance/drift` and, keyed by the finding, the resolution
+  `POST /api/agent-guidance-drift/:id/resolve`, which cannot decide a finding of a satellite or save its guidance), all
+  through `requireProjectOpenToPerson` in `projectAgentGuidance/projectAgentGuidanceSections.ts` (the resolution asks
+  `isAppModuleSatellite` for the finding's project), the project agent summary (`GET /api/projects/:id/agent-summary`),
+  the project heartbeats list (`GET /api/projects/:id/heartbeats`; both through `findProjectVisibleToPerson` in
+  `scheduler/heartbeatRunScope.ts`) and, keyed by the heartbeat, the manual trigger (`POST /api/heartbeats/:id/trigger`),
+  which refuses a heartbeat of that project (above, *Heartbeats*). The guidance, drift and project reads decide with
+  `isAppModuleSatellite`, so they hold the switch rows `FOR SHARE` like a point read, and a guidance save stores
+  nothing. The other routes keyed by a project id (the database and MCP grants, the mail signals) do not apply the rule.
 - **Inbox** (`inbox/proposalClosedTargets.ts`). The Inbox types and the pending proposal cards that target a closed
   database are left out of what the person sees and of what an agent reads or is told, and an action on such a card is
   refused with 403 `app_module_disabled`

@@ -1,26 +1,42 @@
 import "../domainWriteHooks.js";
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { Pool } from "pg";
-import { runInTenant } from "@alldots/shared";
+import type { Pool, PoolClient } from "pg";
+import { z } from "zod";
+import { runInTenant, type GuidanceDriftContradiction } from "@alldots/shared";
 import { createUser } from "../auth/usersStore.js";
 import { createChokePoint } from "../chokePoint/chokePoint.js";
+import type { CustomRouteResult } from "../customRoute.js";
 import { withTransaction } from "../db/pool.js";
 import { HeartbeatEventTriggeredError, NotFoundError } from "../errors.js";
+import { agentGuidanceDriftFindingsStore } from "../guidanceDrift/agentGuidanceDriftFindingsStore.js";
+import {
+  createProjectGuidanceDriftReadRouteHandler,
+  createResolveGuidanceDriftFindingRouteHandler,
+} from "../guidanceDrift/guidanceDriftFindingsRouteHandlers.js";
+import { resolveGuidanceDriftFinding } from "../guidanceDrift/resolveGuidanceDriftFinding.js";
 import { ensureItemAutomation, markItemAutomationError } from "../library/itemAutomationStore.js";
+import { generatePermissionManifest } from "../manifest/permissionManifest.js";
 import { createProjectAgentSummaryRouteHandler } from "../mcp/projectAgentSummaryRouteHandler.js";
 import { getSystemHealthReport, type SystemHealthReport } from "../observability/systemHealthReport.js";
 import {
   createProjectAgentGuidanceReadRouteHandler,
   createProjectAgentGuidanceSaveRouteHandler,
 } from "../projectAgentGuidance/projectAgentGuidanceRouteHandlers.js";
+import {
+  loadGuidanceSections,
+  requireProjectOpenToPerson,
+  saveGuidanceSections,
+} from "../projectAgentGuidance/projectAgentGuidanceSections.js";
 import { seedSystemProjectAgentGuidance } from "../projectAgentGuidance/seedSystemProjectAgentGuidance.js";
+import { findProjectVisibleToPerson } from "../scheduler/heartbeatRunScope.js";
 import { createProjectHeartbeatsRouteHandler } from "../scheduler/projectHeartbeatsRoute.js";
 import { createHeartbeat, manualHeartbeatFireJobKey } from "../scheduler/schedulerStore.js";
 import { createTriggerHeartbeatRouteHandler } from "../scheduler/triggerHeartbeatRoute.js";
 import { seedSystem } from "../seed/seedSystem.js";
 import { BOOKS_MODULE_ID, MOVIES_MODULE_ID } from "../seed/libraryModuleKeys.js";
 import { PEOPLE_MODULE_ID } from "../seed/tenDatabaseKeys.js";
+import { actWhileHeld } from "../testSupport/lockWaitFixtures.js";
 import {
   createRuntimeRolePool,
   createTestProjectItem,
@@ -28,7 +44,6 @@ import {
   getTestPool,
   resetDatabase,
   setAppModulesForTest,
-  withTenantTransaction,
 } from "../testSupport/testDb.js";
 
 // A disabled app module leaves its databases out of the system health report and answers the routes keyed by the id of
@@ -109,8 +124,11 @@ interface HealthWorld {
   peopleDatabaseId: string;
 }
 
-/** Two failed Books items, one failed Movies/TV item and one failed People item, which no app module owns. */
-async function seedHealthWorld(): Promise<HealthWorld> {
+/**
+ * Two failed Books items, one failed Movies/TV item and one failed People item, which no app module owns. Books and
+ * Movies/TV are switched on first unless `neverSwitched` is set: the tenant then keeps the state of a new account.
+ */
+async function seedHealthWorld(options: { neverSwitched?: boolean } = {}): Promise<HealthWorld> {
   const tenant = await seedTenant();
   const world: HealthWorld = {
     tenant,
@@ -118,7 +136,7 @@ async function seedHealthWorld(): Promise<HealthWorld> {
     moviesDatabaseId: await databaseIdOf(tenant, MOVIES_MODULE_ID),
     peopleDatabaseId: await databaseIdOf(tenant, PEOPLE_MODULE_ID),
   };
-  await setModules(tenant, { books: true, movies: true });
+  if (!options.neverSwitched) await setModules(tenant, { books: true, movies: true });
   await itemWithAutomationError(tenant, world.booksDatabaseId);
   await itemWithAutomationError(tenant, world.booksDatabaseId);
   await itemWithAutomationError(tenant, world.moviesDatabaseId);
@@ -170,40 +188,35 @@ describe("GET /api/system-health", () => {
   );
 
   it(
-    "leaves a new tenant's databases of every app module out: every app module starts off",
+    "leaves the databases of every app module out for a tenant that never switched one on",
     async () => {
-      const world = await seedHealthWorld();
-      await setModules(world.tenant, { books: false, movies: false });
+      const world = await seedHealthWorld({ neverSwitched: true });
 
       const report = await healthOf(world.tenant);
 
       expect(countsOf(report)).toEqual({ [world.peopleDatabaseId]: 1 });
+      expect(JSON.stringify(report)).not.toContain(world.booksDatabaseId);
+      expect(JSON.stringify(report)).not.toContain(world.moviesDatabaseId);
     },
     SEEDING_TEST_TIMEOUT_MS,
   );
 
   it(
-    "reads the switches of the tenant that asks, on a pool that bypasses row-level security as well",
+    "reads the switches of the tenant that asks: an app module that is off for one tenant leaves the other tenant's report as it was",
     async () => {
       const off = await seedHealthWorld();
       const on = await seedHealthWorld();
       await setModules(off.tenant, { books: false });
 
-      const onThePrivilegedPool = (tenant: Tenant) =>
-        runInTenant(tenant.id, () =>
-          withTenantTransaction(admin, tenant.id, (client) => getSystemHealthReport(client)),
-        );
-      const offReport = await onThePrivilegedPool(off.tenant);
-      const onReport = await onThePrivilegedPool(on.tenant);
-
-      expect(countsOf(offReport)).toEqual({ [off.moviesDatabaseId]: 1, [off.peopleDatabaseId]: 1 });
-      expect(countsOf(onReport)).toEqual({
+      expect(countsOf(await healthOf(off.tenant))).toEqual({
+        [off.moviesDatabaseId]: 1,
+        [off.peopleDatabaseId]: 1,
+      });
+      expect(countsOf(await healthOf(on.tenant))).toEqual({
         [on.booksDatabaseId]: 2,
         [on.moviesDatabaseId]: 1,
         [on.peopleDatabaseId]: 1,
       });
-      expect(countsOf(await healthOf(off.tenant))).toEqual(countsOf(offReport));
-      expect(countsOf(await healthOf(on.tenant))).toEqual(countsOf(onReport));
     },
     SEEDING_TEST_TIMEOUT_MS,
   );
@@ -272,7 +285,7 @@ async function guidanceRow(projectItemId: string): Promise<GuidanceRow | undefin
 interface ProjectRoute {
   name: string;
   /** What the route answers for the project, in the tenant's scope and as the person. */
-  call(world: ProjectWorld, projectItemId: string): Promise<unknown>;
+  call(world: ProjectWorld, projectItemId: string): Promise<CustomRouteResult>;
 }
 
 const guidanceSectionsOf = (text: string) => ({
@@ -282,52 +295,63 @@ const guidanceSectionsOf = (text: string) => ({
   generalInstructions: "Be careful",
 });
 
+const identityOf = (world: ProjectWorld) => ({ user: { id: world.tenant.userId, locale: "en" } });
+
+const GUIDANCE_READ: ProjectRoute = {
+  name: "GET /api/projects/:id/agent-guidance",
+  call: (world, id) =>
+    createProjectAgentGuidanceReadRouteHandler(runtime)({
+      params: { id },
+      body: undefined,
+      identity: identityOf(world),
+    }),
+};
+
 /**
  * Saves the guidance with the version stored, as the person's screen does after it read it. The version is read from
  * the table, so the save route is the only route this asks.
  */
-async function saveGuidance(world: ProjectWorld, projectItemId: string): Promise<unknown> {
-  const stored = await guidanceRow(projectItemId);
-  return createProjectAgentGuidanceSaveRouteHandler(runtime)({
-    params: { id: projectItemId },
-    identity: { user: { id: world.tenant.userId } },
-    body: {
-      sections: guidanceSectionsOf("Changed by the person"),
-      expectedUpdatedAt: stored?.updated_at.toISOString() ?? null,
-    },
-  });
-}
+const GUIDANCE_SAVE: ProjectRoute = {
+  name: "PUT /api/projects/:id/agent-guidance",
+  async call(world, id) {
+    const stored = await guidanceRow(id);
+    const answer = await createProjectAgentGuidanceSaveRouteHandler(runtime)({
+      params: { id },
+      identity: identityOf(world),
+      body: {
+        sections: guidanceSectionsOf("Changed by the person"),
+        expectedUpdatedAt: stored?.updated_at.toISOString() ?? null,
+      },
+    });
+    const { body } = answer;
+    if (!("updatedAt" in body)) return answer;
+    // Two saves never share a version, so the answer names it as "saved" and the rest of it can be compared.
+    return { status: answer.status, body: { ...body, updatedAt: body.updatedAt === null ? null : "saved" } };
+  },
+};
 
-const PROJECT_ROUTES: ProjectRoute[] = [
-  {
-    name: "GET /api/projects/:id/agent-guidance",
-    call: (world, id) =>
-      createProjectAgentGuidanceReadRouteHandler(runtime)({
-        params: { id },
-        body: undefined,
-        identity: { user: { id: world.tenant.userId } },
-      }),
-  },
-  {
-    name: "PUT /api/projects/:id/agent-guidance",
-    call: (world, id) => saveGuidance(world, id),
-  },
-  {
-    name: "GET /api/projects/:id/agent-summary",
-    call: (_world, id) => createProjectAgentSummaryRouteHandler(runtime)({ params: { id } }),
-  },
-  {
-    name: "GET /api/projects/:id/heartbeats",
-    call: (_world, id) =>
-      createProjectHeartbeatsRouteHandler(runtime)({ params: { id }, identity: { user: { locale: "en" } } }),
-  },
-];
+const SUMMARY: ProjectRoute = {
+  name: "GET /api/projects/:id/agent-summary",
+  call: (_world, id) => createProjectAgentSummaryRouteHandler(runtime)({ params: { id } }),
+};
 
-function route(world: ProjectWorld, projectItemId: string, handler: ProjectRoute): Promise<unknown> {
+const HEARTBEATS: ProjectRoute = {
+  name: "GET /api/projects/:id/heartbeats",
+  call: (world, id) => createProjectHeartbeatsRouteHandler(runtime)({ params: { id }, identity: identityOf(world) }),
+};
+
+const DRIFT_READ: ProjectRoute = {
+  name: "GET /api/projects/:id/agent-guidance/drift",
+  call: (_world, id) => createProjectGuidanceDriftReadRouteHandler(runtime)({ params: { id } }),
+};
+
+const PROJECT_ROUTES: ProjectRoute[] = [GUIDANCE_READ, GUIDANCE_SAVE, SUMMARY, HEARTBEATS, DRIFT_READ];
+
+function route(world: ProjectWorld, projectItemId: string, handler: ProjectRoute): Promise<CustomRouteResult> {
   return runInTenant(world.tenant.id, () => handler.call(world, projectItemId));
 }
 
-/** The rejection the route answers with, as the error name, status and message the REST layer maps from. */
+/** The rejection the route answers with, as the error name and message the REST layer maps from. */
 async function refusalOf(call: () => Promise<unknown>): Promise<{ name: string; message: string }> {
   try {
     await call();
@@ -337,6 +361,8 @@ async function refusalOf(call: () => Promise<unknown>): Promise<{ name: string; 
   }
   throw new Error("The route answered instead of refusing");
 }
+
+const heartbeatListSchema = z.object({ rows: z.array(z.object({ id: z.uuid() })) });
 
 describe("the routes keyed by the id of a system project", () => {
   it.each(PROJECT_ROUTES)(
@@ -353,9 +379,7 @@ describe("the routes keyed by the id of a system project", () => {
       expect(await refusalOf(() => route(world, world.booksProject, handler))).toEqual(missing);
 
       await setModules(world.tenant, { books: true });
-      const again = await route(world, world.booksProject, handler);
-      // Only the version a save wrote differs between the two answers of the saving route.
-      expect(again).toMatchObject({ status: 200 });
+      expect(await route(world, world.booksProject, handler)).toEqual(enabled);
     },
     SEEDING_TEST_TIMEOUT_MS,
   );
@@ -366,10 +390,12 @@ describe("the routes keyed by the id of a system project", () => {
       const world = await seedProjectWorld();
       await userHeartbeat(world.tenant, world.moviesProject);
       await userHeartbeat(world.tenant, world.ordinaryProject);
+      const movies = await route(world, world.moviesProject, handler);
+      const ordinary = await route(world, world.ordinaryProject, handler);
       await setModules(world.tenant, { books: false });
 
-      expect(await route(world, world.moviesProject, handler)).toMatchObject({ status: 200 });
-      expect(await route(world, world.ordinaryProject, handler)).toMatchObject({ status: 200 });
+      expect(await route(world, world.moviesProject, handler)).toEqual(movies);
+      expect(await route(world, world.ordinaryProject, handler)).toEqual(ordinary);
     },
     SEEDING_TEST_TIMEOUT_MS,
   );
@@ -379,19 +405,25 @@ describe("the routes keyed by the id of a system project", () => {
     async () => {
       const world = await seedProjectWorld();
       const heartbeatId = await userHeartbeat(world.tenant, world.booksProject);
-      const guidanceOf = async () =>
-        (await route(world, world.booksProject, PROJECT_ROUTES[0]!)) as { body: { sections: { purpose: string } } };
-      const heartbeatsOf = async () =>
-        (await route(world, world.booksProject, PROJECT_ROUTES[3]!)) as { body: { rows: { id: string }[] } };
+      const guidanceOf = () =>
+        runInTenant(world.tenant.id, () =>
+          createProjectAgentGuidanceReadRouteHandler(runtime)({
+            params: { id: world.booksProject },
+            body: undefined,
+            identity: identityOf(world),
+          }),
+        );
+      const heartbeatIdsOf = async () =>
+        heartbeatListSchema.parse((await route(world, world.booksProject, HEARTBEATS)).body).rows.map((row) => row.id);
       expect((await guidanceOf()).body.sections.purpose).toContain("books");
-      expect((await heartbeatsOf()).body.rows.map((row) => row.id)).toEqual([heartbeatId]);
+      expect(await heartbeatIdsOf()).toEqual([heartbeatId]);
 
       await setModules(world.tenant, { books: false });
 
       await expect(guidanceOf()).rejects.toBeInstanceOf(NotFoundError);
-      await expect(heartbeatsOf()).rejects.toBeInstanceOf(NotFoundError);
+      await expect(heartbeatIdsOf()).rejects.toBeInstanceOf(NotFoundError);
       await setModules(world.tenant, { books: true });
-      expect((await heartbeatsOf()).body.rows.map((row) => row.id)).toEqual([heartbeatId]);
+      expect(await heartbeatIdsOf()).toEqual([heartbeatId]);
     },
     SEEDING_TEST_TIMEOUT_MS,
   );
@@ -404,16 +436,128 @@ describe("the routes keyed by the id of a system project", () => {
       expect(stored).toBeDefined();
       await setModules(world.tenant, { books: false });
 
-      await expect(route(world, world.booksProject, PROJECT_ROUTES[1]!)).rejects.toBeInstanceOf(NotFoundError);
+      await expect(route(world, world.booksProject, GUIDANCE_SAVE)).rejects.toBeInstanceOf(NotFoundError);
 
       expect(await guidanceRow(world.booksProject)).toEqual(stored);
       await setModules(world.tenant, { books: true });
-      expect(await route(world, world.booksProject, PROJECT_ROUTES[1]!)).toMatchObject({ status: 200 });
+      expect(await route(world, world.booksProject, GUIDANCE_SAVE)).toMatchObject({ status: 200 });
       expect(await guidanceRow(world.booksProject)).not.toEqual(stored);
     },
     SEEDING_TEST_TIMEOUT_MS,
   );
 });
+
+// ---------------------------------------------------------------------------------------------------------------
+// The drift findings of a project, which the guidance screen reads and resolves
+
+const BEHAVIOR_PAYLOAD: GuidanceDriftContradiction = {
+  kind: "behavior",
+  subject: { mcpTool: "search", databaseId: null },
+  claim: "The agent keeps calling search",
+  evidence: { runIds: ["one", "two", "three"], count: 3 },
+  suggestedAllowedLine: "Searching is allowed",
+  suggestedNotAllowedLine: "Do not search",
+  severity: "warning",
+};
+
+/** An active drift finding of the project, through the production write of the findings. */
+function seedDriftFinding(tenant: Tenant, projectItemId: string): Promise<string> {
+  return runInTenant(tenant.id, () =>
+    withTransaction(runtime, async (client) => {
+      const { finding } = await agentGuidanceDriftFindingsStore.upsertActive(client, {
+        projectItemId,
+        fingerprint: randomUUID(),
+        payload: BEHAVIOR_PAYLOAD,
+        seenAt: new Date(),
+      });
+      return finding.id;
+    }),
+  );
+}
+
+async function findingStatus(findingId: string): Promise<string | undefined> {
+  const { rows } = await admin.query<{ status: string }>(
+    "SELECT status FROM agent_guidance_drift_findings WHERE id = $1",
+    [findingId],
+  );
+  return rows[0]?.status;
+}
+
+describe("the drift findings of the system project of a disabled app module", () => {
+  const resolve = (
+    world: ProjectWorld,
+    findingId: string,
+    choice: "allow" | "forbid" | "dismiss",
+    projectItemId: string,
+  ) =>
+    runInTenant(world.tenant.id, async () => {
+      const stored = await guidanceRow(projectItemId);
+      return createResolveGuidanceDriftFindingRouteHandler(runtime)({
+        params: { id: findingId },
+        body: { choice, expectedGuidanceUpdatedAt: stored?.updated_at.toISOString() ?? null },
+        identity: identityOf(world),
+      });
+    });
+
+  it(
+    "lists no finding for the project while its app module is off, and lists the finding again once it is on",
+    async () => {
+      const world = await seedProjectWorld();
+      const findingId = await seedDriftFinding(world.tenant, world.booksProject);
+      const listed = async () =>
+        z
+          .object({ findings: z.array(z.object({ id: z.uuid() })) })
+          .parse((await route(world, world.booksProject, DRIFT_READ)).body)
+          .findings.map((finding) => finding.id);
+      expect(await listed()).toEqual([findingId]);
+
+      await setModules(world.tenant, { books: false });
+
+      await expect(listed()).rejects.toBeInstanceOf(NotFoundError);
+      await setModules(world.tenant, { books: true });
+      expect(await listed()).toEqual([findingId]);
+    },
+    SEEDING_TEST_TIMEOUT_MS,
+  );
+
+  it.each(["allow", "forbid", "dismiss"] as const)(
+    "answers the choice %s for a finding of the project as for an unknown finding, and changes neither the finding nor the guidance",
+    async (choice) => {
+      const world = await seedProjectWorld();
+      const findingId = await seedDriftFinding(world.tenant, world.booksProject);
+      const unknown = await refusalOf(() => resolve(world, randomUUID(), choice, world.booksProject));
+      expect(unknown).toEqual({ name: NotFoundError.name, message: "Guidance drift finding not found" });
+      const guidance = await guidanceRow(world.booksProject);
+      await setModules(world.tenant, { books: false });
+
+      expect(await refusalOf(() => resolve(world, findingId, choice, world.booksProject))).toEqual(unknown);
+
+      expect(await findingStatus(findingId)).toBe("active");
+      expect(await guidanceRow(world.booksProject)).toEqual(guidance);
+      await setModules(world.tenant, { books: true });
+      expect(await resolve(world, findingId, choice, world.booksProject)).toMatchObject({ status: 200 });
+      expect(await findingStatus(findingId)).not.toBe("active");
+    },
+    SEEDING_TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "resolves a finding of a project of another app module while one app module is off",
+    async () => {
+      const world = await seedProjectWorld();
+      const findingId = await seedDriftFinding(world.tenant, world.moviesProject);
+      await setModules(world.tenant, { books: false });
+
+      expect(await resolve(world, findingId, "allow", world.moviesProject)).toMatchObject({ status: 200 });
+
+      expect(await findingStatus(findingId)).toBe("resolved");
+    },
+    SEEDING_TEST_TIMEOUT_MS,
+  );
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// The heartbeat trigger
 
 describe("POST /api/heartbeats/:id/trigger", () => {
   const trigger = (world: ProjectWorld, heartbeatId: string): Promise<unknown> =>
@@ -441,6 +585,26 @@ describe("POST /api/heartbeats/:id/trigger", () => {
         message: unknown.message.replace(unknownId, heartbeatId),
       });
       expect(await manualFireJobs(heartbeatId)).toBe(0);
+    },
+    SEEDING_TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "answers an event-triggered heartbeat of the system project of a disabled app module as an unknown id, not as an event-triggered one",
+    async () => {
+      const world = await seedProjectWorld();
+      const booksDatabaseId = await databaseIdOf(world.tenant, BOOKS_MODULE_ID);
+      const watching = await userHeartbeat(world.tenant, world.booksProject, {
+        kind: "onItemEvent",
+        databaseId: booksDatabaseId,
+        event: "create",
+      });
+      await expect(trigger(world, watching)).rejects.toBeInstanceOf(HeartbeatEventTriggeredError);
+
+      await setModules(world.tenant, { books: false });
+
+      await expect(trigger(world, watching)).rejects.toBeInstanceOf(NotFoundError);
+      expect(await manualFireJobs(watching)).toBe(0);
     },
     SEEDING_TEST_TIMEOUT_MS,
   );
@@ -474,7 +638,7 @@ describe("POST /api/heartbeats/:id/trigger", () => {
   );
 
   it(
-    "answers a heartbeat that watches a closed database as an unknown id, as the agent tool does",
+    "answers an event-triggered heartbeat of an ordinary project that watches a closed database as before",
     async () => {
       const world = await seedProjectWorld();
       const booksDatabaseId = await databaseIdOf(world.tenant, BOOKS_MODULE_ID);
@@ -487,8 +651,205 @@ describe("POST /api/heartbeats/:id/trigger", () => {
 
       await setModules(world.tenant, { books: false });
 
-      await expect(trigger(world, watching)).rejects.toBeInstanceOf(NotFoundError);
+      // The project is no system project of the app module, so the answer is the one an event-triggered heartbeat
+      // always gets; the agent tool, which hides every heartbeat that watches a closed database, answers not found.
+      await expect(trigger(world, watching)).rejects.toBeInstanceOf(HeartbeatEventTriggeredError);
       expect(await manualFireJobs(watching)).toBe(0);
+    },
+    SEEDING_TEST_TIMEOUT_MS,
+  );
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// The permission manifest every agent run of a project receives
+
+describe("the permission manifest of a project", () => {
+  const manifestOf = (world: ProjectWorld, projectItemId: string) =>
+    runInTenant(world.tenant.id, () =>
+      withTransaction(runtime, (client) => generatePermissionManifest(client, projectItemId)),
+    );
+  const heartbeatIdsOf = async (world: ProjectWorld, projectItemId: string) =>
+    (await manifestOf(world, projectItemId)).heartbeats.map((heartbeat) => heartbeat.id).sort();
+
+  it(
+    "lists the heartbeats of a project, and leaves out those of a disabled app module",
+    async () => {
+      const world = await seedProjectWorld();
+      const booksDatabaseId = await databaseIdOf(world.tenant, BOOKS_MODULE_ID);
+      const daily = await userHeartbeat(world.tenant, world.ordinaryProject);
+      const watching = await userHeartbeat(world.tenant, world.ordinaryProject, {
+        kind: "onItemEvent",
+        databaseId: booksDatabaseId,
+        event: "create",
+      });
+      const ownedBySystemProject = await userHeartbeat(world.tenant, world.booksProject);
+      expect(await heartbeatIdsOf(world, world.ordinaryProject)).toEqual([daily, watching].sort());
+      // The system project has heartbeats of its own too, which the seed made.
+      expect(await heartbeatIdsOf(world, world.booksProject)).toContain(ownedBySystemProject);
+
+      await setModules(world.tenant, { books: false });
+
+      // What the heartbeat tools of the run answer: the heartbeat that watches the closed database is not there.
+      expect(await heartbeatIdsOf(world, world.ordinaryProject)).toEqual([daily]);
+      expect(await heartbeatIdsOf(world, world.booksProject)).toEqual([]);
+      expect(JSON.stringify(await manifestOf(world, world.ordinaryProject))).not.toContain(booksDatabaseId);
+
+      await setModules(world.tenant, { books: true });
+      expect(await heartbeatIdsOf(world, world.ordinaryProject)).toEqual([daily, watching].sort());
+      expect(await heartbeatIdsOf(world, world.booksProject)).toContain(ownedBySystemProject);
+    },
+    SEEDING_TEST_TIMEOUT_MS,
+  );
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// The switch rows the gates hold
+
+describe("the switch rows the routes keyed by a project id hold", () => {
+  let world: ProjectWorld;
+
+  beforeAll(async () => {
+    world = await seedProjectWorld();
+  }, SEEDING_TEST_TIMEOUT_MS);
+
+  const inTransaction =
+    (isolation: "read committed" | "repeatable_read" | "serializable") =>
+    <R>(fn: (client: PoolClient) => Promise<R>): Promise<R> =>
+      runInTenant(world.tenant.id, () =>
+        withTransaction(runtime, fn, isolation === "read committed" ? undefined : { isolation }),
+      );
+
+  /** Switches Books on again, as the earlier test of the describe left it off. */
+  const startWithBooksOn = () => setModules(world.tenant, { books: true });
+
+  it(
+    "makes a PATCH disabling the app module wait for a transaction that resolved the project for the summary and the heartbeats list, and the next one finds it closed",
+    async () => {
+      await startWithBooksOn();
+
+      const { waited, outcome } = await actWhileHeld(
+        admin,
+        inTransaction("read committed"),
+        async (client) => {
+          expect(await findProjectVisibleToPerson(client, world.booksProject)).not.toBeNull();
+        },
+        () => setModules(world.tenant, { books: false }),
+      );
+
+      expect(waited).toBe(true);
+      expect(outcome.status).toBe("fulfilled");
+      expect(
+        await inTransaction("read committed")((client) => findProjectVisibleToPerson(client, world.booksProject)),
+      ).toBe(null);
+    },
+    SEEDING_TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "makes a PATCH disabling the app module wait for a transaction that read the guidance, and the next read finds the project closed",
+    async () => {
+      await startWithBooksOn();
+
+      const { waited, outcome } = await actWhileHeld(
+        admin,
+        inTransaction("read committed"),
+        (client) => loadGuidanceSections(client, world.booksProject),
+        () => setModules(world.tenant, { books: false }),
+      );
+
+      expect(waited).toBe(true);
+      expect(outcome.status).toBe("fulfilled");
+      await expect(
+        inTransaction("read committed")((client) => loadGuidanceSections(client, world.booksProject)),
+      ).rejects.toBeInstanceOf(NotFoundError);
+    },
+    SEEDING_TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "makes a PATCH disabling the app module wait for a serializable guidance save, which stores the guidance, and the next save stores nothing",
+    async () => {
+      await startWithBooksOn();
+      const save = async (client: PoolClient, purpose: string) => {
+        const stored = await guidanceRow(world.booksProject);
+        return saveGuidanceSections(client, {
+          actorUserId: world.tenant.userId,
+          projectItemId: world.booksProject,
+          sections: guidanceSectionsOf(purpose),
+          expectedUpdatedAt: stored?.updated_at.toISOString() ?? null,
+        });
+      };
+
+      const { waited, outcome } = await actWhileHeld(
+        admin,
+        inTransaction("serializable"),
+        (client) => save(client, "Held save"),
+        () => setModules(world.tenant, { books: false }),
+      );
+
+      expect(waited).toBe(true);
+      expect(outcome.status).toBe("fulfilled");
+      const stored = await guidanceRow(world.booksProject);
+      expect(stored?.markdown).toContain("Held save");
+      await expect(inTransaction("serializable")((client) => save(client, "Late save"))).rejects.toBeInstanceOf(
+        NotFoundError,
+      );
+      expect(await guidanceRow(world.booksProject)).toEqual(stored);
+    },
+    SEEDING_TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "makes a PATCH disabling the app module wait for a repeatable-read transaction that read the drift findings, and the next read finds the project closed",
+    async () => {
+      await startWithBooksOn();
+
+      const { waited, outcome } = await actWhileHeld(
+        admin,
+        inTransaction("repeatable_read"),
+        (client) => requireProjectOpenToPerson(client, world.booksProject),
+        () => setModules(world.tenant, { books: false }),
+      );
+
+      expect(waited).toBe(true);
+      expect(outcome.status).toBe("fulfilled");
+      await expect(
+        inTransaction("repeatable_read")((client) => requireProjectOpenToPerson(client, world.booksProject)),
+      ).rejects.toBeInstanceOf(NotFoundError);
+    },
+    SEEDING_TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "makes a PATCH disabling the app module wait for a serializable resolution of a drift finding, and the next resolution finds nothing",
+    async () => {
+      await startWithBooksOn();
+      const held = await seedDriftFinding(world.tenant, world.booksProject);
+      const late = await seedDriftFinding(world.tenant, world.booksProject);
+      const dismiss = async (client: PoolClient, findingId: string) => {
+        const stored = await guidanceRow(world.booksProject);
+        return resolveGuidanceDriftFinding(client, {
+          findingId,
+          actorUserId: world.tenant.userId,
+          choice: "dismiss",
+          expectedGuidanceUpdatedAt: stored?.updated_at.toISOString() ?? null,
+        });
+      };
+
+      const { waited, outcome } = await actWhileHeld(
+        admin,
+        inTransaction("serializable"),
+        (client) => dismiss(client, held),
+        () => setModules(world.tenant, { books: false }),
+      );
+
+      expect(waited).toBe(true);
+      expect(outcome.status).toBe("fulfilled");
+      expect(await findingStatus(held)).toBe("dismissed");
+      await expect(inTransaction("serializable")((client) => dismiss(client, late))).rejects.toBeInstanceOf(
+        NotFoundError,
+      );
+      expect(await findingStatus(late)).toBe("active");
     },
     SEEDING_TEST_TIMEOUT_MS,
   );

@@ -42,6 +42,7 @@ import { automationProblemKey } from "../semp/sourceProblemKeys.js";
 import { provisionTenant } from "../tenancy/provisionTenant.js";
 import type { DatabaseRow, ItemRow, PropertyRow, ViewRow } from "../types.js";
 import { setAppModulesForTest } from "./appModuleFixtures.js";
+import { seedGuidanceWithDriftFinding, type GuidanceWithDriftFinding } from "./appModuleLeakGuidance.js";
 import { createInboxCardThread, type InboxCardThread } from "./inboxCardThreadFixtures.js";
 import { createTestProjectItem } from "./projectFixtures.js";
 import { createTestTenant } from "./tenantFixtures.js";
@@ -183,6 +184,11 @@ export interface AppModuleLeakData {
   watchingHeartbeatId: string;
   systemHeartbeatId: string;
   heartbeatIds: string[];
+  /**
+   * The guidance of the system project (written by the world's person) and an active drift finding about it, which the
+   * guidance screen reads and resolves, with the texts they hold.
+   */
+  guidance: GuidanceWithDriftFinding;
   /** A pending proposal card that writes into the database. */
   card: InboxCardThread;
   /** A pending proposal card that writes into People, so a revision of it is what names the database. */
@@ -787,6 +793,7 @@ export async function seedAppModuleLeakData(world: AppModuleLeakWorld, key: AppM
       ),
     )
   ).id;
+  const guidance = await seedGuidanceWithDriftFinding(world, systemProject.id, `${key} ${suffix}`);
   const heartbeatIds = (
     await world.adminPool.query<{ id: string }>(
       `SELECT id FROM project_heartbeats
@@ -991,6 +998,7 @@ export async function seedAppModuleLeakData(world: AppModuleLeakWorld, key: AppM
     filesBlobId,
     watchingHeartbeatId,
     ...heartbeatIds,
+    ...Object.values(guidance),
     card.cardId,
     pageCard.cardId,
     satellitePageCard.cardId,
@@ -1041,6 +1049,7 @@ export async function seedAppModuleLeakData(world: AppModuleLeakWorld, key: AppM
     watchingHeartbeatId,
     systemHeartbeatId,
     heartbeatIds,
+    guidance,
     card,
     openCard,
     pageCard,
