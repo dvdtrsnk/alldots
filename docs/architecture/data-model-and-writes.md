@@ -519,6 +519,36 @@ and its gates are in
     `lockAppModuleSwitchesOfDatabase` does, so a `PATCH /api/app-modules` that disables the app module waits for a
     write that passed the check and a write that starts after it commits is refused; an item of another database takes
     no lock.
+- **Routes that read outside the generic service**. These REST routes read the data layer directly, so each applies the
+  person reader (`PERSON_READER`) or its checks itself.
+  - Path (`GET /api/items/:id?include=path`, `getItemPath(id, expansion, reader)`). The requested item is checked like
+    a point read: an item of a closed database answers as an item that does not exist, and a satellite answers an empty
+    chain, which the route turns into the same 404. An ancestor that lies in a closed database or is a satellite is left
+    out of the chain, so a page under such an item keeps only the ancestors the person can read. The requested item's
+    values and relation expansion follow the reader (`hideClosedRollupValues`, `expansionForReader`). A Page
+    subpage or inline-database item under a closed host answers as before; only its ancestors are filtered. Only the
+    requested item's check holds the switch rows. The ancestors are filtered with the closed databases read without a
+    lock, like the breadcrumbs of the generic page operations, the listings and the relation expansion of an item read
+    (`agents-approvals-and-ai.md`, *Per-database grants*: only the point check holds a switch), so a `PATCH` does not
+    wait for a path read that has passed the requested item and answers from the state it read.
+  - Delete impact (`GET /api/items/:id/delete-impact`). `computeDeleteImpact` runs as the person: an item of a closed
+    database and a satellite are left out of every count and list, and the item itself, when it is in a closed
+    database or is a satellite, answers 404. It reads in one repeatable-read transaction that is not retried, so a
+    `PATCH /api/app-modules` that commits during the read can make it answer 503 `transaction_conflict`.
+  - Blobs (`GET /api/blobs/:id`, `isBlobHeldOnlyByHiddenItems` in `blobs/closedBlobs.ts`). A blob answers 404, as an
+    unknown blob does, when at least one item references it and every referencing item, live or trashed, lies in a
+    closed database, is a satellite or lies under an item of a closed database. A blob that a shown item, a mail
+    attachment or an Inbox attachment also references is served, and so is a blob no item references. The check takes the
+    switch rows `FOR SHARE` first, as a point read does, and scans nothing while every app module is on; otherwise it
+    reads the references only from the databases that declare a `file` or `image` property, since no index serves a blob
+    id inside a property value. The download's file name is that of the lowest-id Files item that is not a satellite,
+    so the name of an item the person cannot see does not reach the response.
+  - Library custom routes (`locateLibraryItem` in `library/libraryAutomationRouteHandlers.ts`: the retry route, and
+    the cover candidates list, refresh and select routes). They answer 404 for an item of a closed database before they
+    read or write anything: the lookup runs the person's database access check, which takes the switch rows `FOR SHARE`
+    in the route's transaction, ahead of the job configuration, the automation row and the host calls. The select
+    route's first read, of the candidate before the cover is downloaded, has no transaction, so it holds no lock; the
+    write transaction that follows refuses a closed database with 403 `app_module_disabled`.
 - **Realtime**. A call of `setAppModules` that changes at least one value publishes after commit the tenant-wide
   scope `appModules` and `overview`, and one `schema` invalidation per database of each changed app module. A call
   that changes nothing, or whose transaction rolls back, publishes nothing. Those `schema` invalidations carry

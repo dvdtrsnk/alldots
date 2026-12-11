@@ -106,8 +106,8 @@ export const taskSeriesItemRestoreHook: ItemRestoreHook = async ({ client, datab
 
 /**
  * Live edge targets of `propertyKey` that `reader` may see. An agent's project also may not see a Files item
- * linked to a sensitive database it may not read (`inheritedSensitivityDeniedSql`); external clients are not held
- * to that. A person and the system see everything.
+ * linked to a sensitive database it may not read (`inheritedSensitivityDeniedSql`); external clients and the person
+ * are not held to that, but do not see a target in a closed app-module database. The system sees everything.
  */
 async function countLiveEdgeTargets(
   client: PoolClient,
