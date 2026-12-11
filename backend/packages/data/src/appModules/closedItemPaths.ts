@@ -24,7 +24,8 @@ export function parentItemIdSql(expression: string): string {
  * `appModuleClosedSql`), which makes the item closed although its own database is open. The item's own database is
  * not tested here. The walk goes up through trashed items like live ones, stops at an item with nothing above it, a
  * missing ancestor or a cycle, and reads the switches without a lock; a caller that decides a write takes them
- * `FOR SHARE` first (`listClosedAppModuleDatabaseIds`).
+ * `FOR SHARE` first (`listClosedAppModuleDatabaseIds`). `itemAlias` is a table alias written by the caller (`i`),
+ * never a request value.
  */
 export function itemUnderClosedDatabaseSql(itemAlias: string): string {
   return `EXISTS (

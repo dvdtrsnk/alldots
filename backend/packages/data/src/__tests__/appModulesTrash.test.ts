@@ -306,8 +306,11 @@ describe.each(APP_MODULES)("the trash of the $key app module", ({ key, databaseM
     expect(schemaEvents).toEqual([]);
 
     await setModules({ [key]: true });
+    // Switching the app module on publishes its own `schema` invalidation for this database, which would satisfy an
+    // assertion on the databases alone; drop it so that only what the restore publishes (with the acting person) counts.
+    schemaEvents.length = 0;
     expect(await restoreDatabases([databaseId])).toEqual([{ id: databaseId, kind: "database", status: "restored" }]);
-    expect(new Set(schemaEvents.map((event) => event.databaseId))).toEqual(new Set([databaseId]));
+    expect(schemaEvents).toEqual([{ scope: "schema", databaseId, userId: ACTING_USER_ID }]);
   });
 
   it("stays through a purge sweep while the app module is off, and is purged by the first sweep after it is on", async () => {

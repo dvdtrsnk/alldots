@@ -355,8 +355,9 @@ function daysUntil(clock: CalendarClock, purgeAt: Date, now: Date): number {
 
 /**
  * `GET /api/trash/items?cursor&limit`: trashed cascade roots across all databases, newest deletion first. Items of
- * archived and of closed databases are excluded, from `totalCount` too. A Pages root adds `page: { title, path }` with
- * its ancestors host first, a host in a closed database left out.
+ * archived and of closed databases are excluded, from `totalCount` too, and so are items under an item of a closed
+ * database (a Pages root whose host sits in a closed database is not listed). A Pages root adds
+ * `page: { title, path }` with its ancestors host first.
  * `limit` is 1..200 (default 50); `nextCursor` is opaque over `(deleted_at, id)`; `totalCount` ignores the cursor.
  * System databases are named in the caller's `users.locale`.
  */
