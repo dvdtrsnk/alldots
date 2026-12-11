@@ -48,7 +48,9 @@ function assertPropertyNotClosed(
   closedDatabaseIds: ReadonlySet<string> | undefined,
 ): void {
   const reached = property.type === "relation" ? property.targetDatabaseId : property.sourceDatabaseId;
-  if (reached !== undefined && closedDatabaseIds?.has(reached)) throw closedDatabaseRefusal(key, reached);
+  if (reached !== undefined && closedDatabaseIds?.has(reached)) {
+    throw closedDatabaseRefusal(key, reached, closedDatabaseIds);
+  }
 }
 
 function isRelationEmptinessCondition(node: FilterCondition): node is RelationEmptinessCondition {
@@ -364,7 +366,7 @@ function compileCondition(
 
 /**
  * `context` (tenant zone and clock) is needed only for `date_relative`. A condition reaching a `closedDatabaseIds`
- * database is refused with `ForbiddenError`; absent for a person.
+ * database is refused with `ForbiddenError`; absent for no reader.
  */
 export function compileFilterNode(
   node: FilterNode,

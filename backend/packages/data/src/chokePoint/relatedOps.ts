@@ -117,7 +117,8 @@ function compareRows(
  * database the declaration omits. Empty, archived and internal collections are left out, and for a
  * `reader` the databases it may not read. The reader also needs `read` on the viewed record's database
  * (and, for an agent, on the sensitive databases the record is linked to when its database inherits
- * sensitivity), else `forbidden`.
+ * sensitivity), else `forbidden`; for the person, who is refused closed app-module databases only, the refusal is
+ * the `NotFoundError` of an item that does not exist.
  *
  * A database with a route (`relatedRoutes.ts`) is counted by the route's filter. Threads has no filter;
  * a client opens it by the record's id. Contributor rows (`relatedContributors.ts`) replace the row of

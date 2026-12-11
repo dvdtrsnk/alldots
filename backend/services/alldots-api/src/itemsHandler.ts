@@ -32,22 +32,15 @@ type RelationPropertyResolution = { property: Property } | { conflict: { status:
  * fixes `validation_failed` to 400. `property.getByKey` returns every match, so this function maps
  * none/one/many.
  */
-async function resolveRelationProperty(
-  service: GenericApplicationPort,
-  actor: ReturnType<typeof restActor>,
-  callerItemId: string,
+function resolveRelationProperty(
+  matches: Property[],
+  callerDatabaseId: string,
   propertyKey: string,
-): Promise<RelationPropertyResolution> {
-  const item = await dispatchGenericOperation(service, "item.get", actor, { itemId: callerItemId });
-  const matches = await dispatchGenericOperation(service, "property.getByKey", actor, {
-    databaseId: item.databaseId,
-    key: propertyKey,
-    type: "relation",
-  });
+): RelationPropertyResolution {
   if (matches.length === 0) {
     throw new NotFoundError(`Relation property '${propertyKey}' not found`, {
       resource: "relationProperty",
-      databaseId: item.databaseId,
+      databaseId: callerDatabaseId,
       propertyKey,
     });
   }
@@ -64,9 +57,12 @@ async function resolveRelationProperty(
 
 /**
  * Every route dispatches through `dispatchGenericOperation` against the injected
- * `GenericApplicationPort`. The `?include=path` breadcrumb (`chokePoint.getItemPath`) and the
- * delete impact (`computeDeleteImpact`) reach the data layer directly because no generic operation
- * covers them.
+ * `GenericApplicationPort`. A read is dispatched as the signed-in person, whose reader (`PERSON_READER`) refuses a
+ * database of a disabled app module: its item, relations, properties and page answer 404 as an object that does not
+ * exist. The `?include=path` breadcrumb (`chokePoint.getItemPath`), the delete impact
+ * (`computeDeleteImpact`) and the lookups of the relation write routes (`writeRelationProperty`) reach the data layer
+ * directly because no generic operation covers them, so they carry no reader: the first two do not refuse the person
+ * a closed database, and the last leaves refusing the write to the write path.
  */
 export function createItemRoutes(
   service: GenericApplicationPort,
@@ -74,6 +70,21 @@ export function createItemRoutes(
   resolver: CollectionMetadataResolver,
 ): RouteDefinition[] {
   const chokePoint = createChokePoint(pool);
+
+  /**
+   * The relation property a relation write names, on the database of the item it names as its caller, found without
+   * the person's read refusals: refusing a write is the job of the write path, not of these lookups, so a relation
+   * property into a closed database is found here as `property.getByKey` finds it for no reader.
+   */
+  async function writeRelationProperty(callerItemId: string, propertyKey: string): Promise<RelationPropertyResolution> {
+    const caller = await chokePoint.findItem(callerItemId);
+    if (!caller) throw new NotFoundError(`Item ${callerItemId} not found`, { resource: "item", itemId: callerItemId });
+    return resolveRelationProperty(
+      await chokePoint.findPropertiesByKey(caller.databaseId, propertyKey, "relation"),
+      caller.databaseId,
+      propertyKey,
+    );
+  }
 
   return [
     {
@@ -114,10 +125,12 @@ export function createItemRoutes(
               entries.map(([key, value]) => [key.slice("relations.".length), value === "" ? [] : value.split(",")]),
             );
           } else {
-            const existing = await chokePoint.findItem(id);
-            if (!existing) throw new NotFoundError(`Item ${id} not found`);
+            // Read as the person reads, so an item of a closed database is as missing here as below, and a relation
+            // property into a closed database, which does not exist for the person, is not named.
+            const person = restActor(ctx.identity.user.id);
+            const existing = await dispatchGenericOperation(service, "item.get", person, { itemId: id });
             relations = Object.fromEntries(
-              (await chokePoint.listProperties(existing.databaseId))
+              (await dispatchGenericOperation(service, "property.list", person, { databaseId: existing.databaseId }))
                 .filter((p) => p.type === "relation")
                 .map((p) => [p.key, []]),
             );
@@ -285,7 +298,16 @@ export function createItemRoutes(
         const propertyKey = requestUrl(ctx.req.url).searchParams.get("propertyKey");
         let relationPropertyId: string | undefined;
         if (propertyKey !== null) {
-          const resolution = await resolveRelationProperty(service, actor, id, propertyKey);
+          const caller = await dispatchGenericOperation(service, "item.get", actor, { itemId: id });
+          const resolution = resolveRelationProperty(
+            await dispatchGenericOperation(service, "property.getByKey", actor, {
+              databaseId: caller.databaseId,
+              key: propertyKey,
+              type: "relation",
+            }),
+            caller.databaseId,
+            propertyKey,
+          );
           if ("conflict" in resolution) return resolution.conflict;
           relationPropertyId = resolution.property.id;
         }
@@ -329,7 +351,7 @@ export function createItemRoutes(
         const id = requireUuidParam(ctx.params, "id");
         const propertyKey = requireStringParam(ctx.params, "propertyKey");
         const actor = restActor(ctx.identity.user.id);
-        const resolution = await resolveRelationProperty(service, actor, id, propertyKey);
+        const resolution = await writeRelationProperty(id, propertyKey);
         if ("conflict" in resolution) return resolution.conflict;
         const body = requireJsonObjectBody(ctx.body);
         if (Object.keys(body).some((key) => key !== "targetItemId"))
@@ -356,7 +378,7 @@ export function createItemRoutes(
         const propertyKey = requireStringParam(ctx.params, "propertyKey");
         const targetItemId = requireUuidParam(ctx.params, "targetItemId");
         const actor = restActor(ctx.identity.user.id);
-        const resolution = await resolveRelationProperty(service, actor, id, propertyKey);
+        const resolution = await writeRelationProperty(id, propertyKey);
         if ("conflict" in resolution) return resolution.conflict;
         const body = ctx.body === undefined ? {} : requireJsonObjectBody(ctx.body);
         const edge = await dispatchGenericOperation(service, "relation.put", actor, {
@@ -376,7 +398,7 @@ export function createItemRoutes(
         const propertyKey = requireStringParam(ctx.params, "propertyKey");
         const targetItemId = requireUuidParam(ctx.params, "targetItemId");
         const actor = restActor(ctx.identity.user.id);
-        const resolution = await resolveRelationProperty(service, actor, id, propertyKey);
+        const resolution = await writeRelationProperty(id, propertyKey);
         if ("conflict" in resolution) return resolution.conflict;
         const edge = await dispatchGenericOperation(service, "relation.delete", actor, {
           relationPropertyId: resolution.property.id,

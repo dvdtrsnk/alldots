@@ -9,7 +9,7 @@ run. See also [data-model-and-writes.md](data-model-and-writes.md), [transaction
 
 | Actor | Carries | Approval gate | Per-database grants |
 |---|---|---|---|
-| REST user session | `userId`, `restSession` | never | not checked |
+| REST user session | `userId`, `restSession` | never | databases of disabled app modules closed; sensitivity and grants not checked |
 | Agent run (AgentTool) | `userId`, `runId`, `agentProjectItemId` | yes | yes, on the run's project |
 | `/mcp` restricted run credential | same as a run | yes | yes, on the run's project |
 | `/mcp` human token ("external client") | `userId`, `externalClient: true` | no | sensitive databases and databases of disabled app modules always refused |
@@ -192,14 +192,32 @@ The project set on a mail thread never takes part in a send decision.
   `agentDatabaseGrantsAdminStore.ts` writes rows (user routes); a purged project's rows go through their foreign key
   (data-model-and-writes.md, *Storage*).
 - A closed database, one owned by a disabled app module (data-model-and-writes.md, *App modules*), is `none` for an
-  agent project and for an external `/mcp` client, ahead of grants, defaults and the per-turn allowance:
-  `appModuleClosedSql` is the first branch of the access expression of both readers. For these readers it is omitted
-  rather than hidden: on the guarded paths below no `{ id, hidden: true }` stands in for it and nothing says it exists.
-  The refusal of a point check is the one an ungranted sensitive database gets, so it does not tell the two apart.
-  An item or relation write the project or client requests against a closed database is the exception: the
-  app-module write check (data-model-and-writes.md, *App modules*) runs ahead of the access check and answers 403
-  `app_module_disabled`, and the approval projection of `item.patch`, `relation.put`, `relation.set`, `item.delete`,
-  `relation.delete` and `link.unlink` answers it too, before an approval request is stored.
+  agent project, for an external `/mcp` client and for the signed-in person, ahead of grants, defaults and the per-turn
+  allowance: `appModuleClosedSql` is the first branch of the access expression of every reader. For these readers it is
+  omitted rather than hidden: on the guarded paths below no `{ id, hidden: true }` stands in for it and nothing says it
+  exists. The refusal of an agent's or an external client's point check is the one an ungranted sensitive database
+  gets, so it does not tell the two apart. An item or relation write the project or client requests against a closed
+  database is the exception: the app-module write check (data-model-and-writes.md, *App modules*) runs ahead of the
+  access check and answers 403 `app_module_disabled`, and the approval projection of `item.patch`, `relation.put`,
+  `relation.set`, `item.delete`, `relation.delete` and `link.unlink` answers it too, before an approval request is
+  stored.
+- The signed-in person is the third reader (`PERSON_READER`): a REST session that is not acting for an agent, which
+  `readerOf` in `genericApplicationService.ts` maps to it. Its access is `none` for a closed database and `write`
+  otherwise; sensitivity, grants and the per-turn allowance do not apply, so the person still reads every sensitive
+  database. A closed database and what is in it answers `not_found`, as an object that does not exist, naming the item,
+  property, view or database the request asked for, not `forbidden` like the agent's refusal; the refusal is built by
+  the operation (`asMissing` of `assertReaderDatabaseAccess`), so it is the answer that operation gives for an object
+  it cannot find. That holds for the item, relation, property and view reads and for every page operation, the page
+  writes among them (ensure, subpage, duplicate, rename, insert, replace, convert, restore of a version, changes). The
+  check runs first, before the page's etag, a block or a version the call names is looked at, so a closed page answers
+  as a missing one to a stale etag, an unknown block or a version too, and a restore answers as the page it cannot
+  find, `Page for item <id> not found`. A page whose host cannot be reached (purged ancestor, cycle) belongs to no
+  closed database, so it is not refused to the person, as it is to an agent. The person's item and relation writes
+  carry no reader: the app-module write check refuses them with 403 `app_module_disabled`, as it does for the agent and
+  the client. The rollup values in the response of a write are hidden as in a read
+  (`hideClosedRollupValuesForWriter`). A REST route that must find a closed object for a write of the person (the
+  relation property of `PUT /api/items/:id/relations/…`, the database of a property create or delete) looks it up
+  without the reader, so the refusal is not that of a lookup.
 - `assertAgentDatabaseAccess` runs in the transaction of the guarded read or write, locking the decision row
   `FOR SHARE`, so a revoke of an existing row waits for passed checks. Never pre-check in the gateway. The same point
   check reads the app-module switch rows `FOR SHARE`, so a `PATCH /api/app-modules` that disables the module waits for
@@ -221,9 +239,14 @@ The project set on a mail thread never takes part in a send decision.
   property has no key in `relations` and naming it is `validation_failed` like an unknown key. A live Semp conversation
   keeps the prompt it was woken with, so the Semp message task adds the sorted ids of the closed databases to the token
   `SempConversation.ensureFresh` compares: a switch pauses the idle conversation and the next turn wakes it with a
-  rebuilt schema.
-- A new path that exposes database content to an agent must call the check or the list of unreadable databases, or it
-  is a leak.
+  rebuilt schema. The person takes the reads and page operations among these paths, and `GET /api/schema` omits as the
+  schema projection does; `GET /api/overview` leaves a closed database out of its collections. The property and view
+  reads of the person and of an external client (`property.list`, `property.get`, `property.getByKey`, `view.get`,
+  `view.query`) are refused for a closed database, and leave out a relation property that points into one
+  (`leaveOutClosedRelationProperties`), as the schema projection does; an agent's property and view reads are not
+  checked.
+- A new path that exposes database content to an agent, an external client or the person must call the check or the
+  list of unreadable or closed databases, or it is a leak.
 
 ### Sensitive databases
 
@@ -238,10 +261,12 @@ The project set on a mail thread never takes part in a send decision.
   `compileFilterNode` refuses relation/path/rollup conditions reaching a closed database, `assertNoSortOverClosedRollup`
   refuses such sorts, and `hideClosedRollupValues` returns `{ value: null, hidden: true }` for those rollups. The
   closed list (`closedAggregationDatabasesOf`) holds the sensitive databases the project has no read access to and the
-  databases of disabled app modules; an external client's list holds the latter.
+  databases of disabled app modules; the lists of an external client and of the person hold the latter. The person's
+  refusal does not name the closed database (`ConcealedDatabaseIds`): it is `forbidden` with the property key only, and
+  the refusal of an agent or an external client names it.
 - External `/mcp` clients on a human token: every sensitive database and every database of a disabled app module is
   `none`, everything else open, on every path above plus property, view, database and page operations. There is no
-  permission that opens it. Human REST is unchanged.
+  permission that opens it. Human REST is unchanged except that a closed database is `none` for the person too.
 - Per-turn read allowance: items the user attached to a Semp message (`item`, `block`, `transcriptSegment` refs, read
   from the persisted refs) are inserted into `agent_run_read_allowances` at turn start and deleted when the turn
   settles (`backend/services/alldots-agents/src/sempTurnReadAllowances.ts`). The check honours it for a `read` of that

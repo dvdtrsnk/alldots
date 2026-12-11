@@ -11,6 +11,7 @@ import {
   mergeJournalDuplicatesForWriter,
   NotFoundError,
   PAGES_MODULE_ID,
+  PERSON_READER,
   readerOfWriter,
   searchItemGroups,
   ValidationError,
@@ -87,7 +88,7 @@ export function createGenericApplicationService(
 
   /**
    * `include: ["links"]` or `{ links: true }` attaches each item's links (empty object when none) in one batched read.
-   * For an agent or an external client, a link source item in a database the reader may not read is left out.
+   * For a reader, a link source item in a database it may not read is left out.
    */
   async function withLinks<T extends Item>(
     items: T[],
@@ -175,14 +176,15 @@ export function createGenericApplicationService(
       return chokePoint.restoreDatabase(input.databaseId, actor.userId, externalClientReaderOf(actor));
     },
 
-    // The property and view operations below pass only the external-client reader, decided in the data layer inside the
-    // operation's transaction; an agent's project is not passed on these paths.
+    // The property and view operations below pass only the external client's reader (their writes) or that and the
+    // person's (their reads, `schemaReaderOf`), decided in the data layer inside the operation's transaction; an
+    // agent's project is not passed on these paths.
     async listProperties(actor, input) {
-      return chokePoint.listProperties(input.databaseId, externalClientReaderOf(actor));
+      return chokePoint.listProperties(input.databaseId, schemaReaderOf(actor));
     },
 
     async getProperty(actor, input) {
-      const property = await chokePoint.getProperty(input.propertyId, externalClientReaderOf(actor));
+      const property = await chokePoint.getProperty(input.propertyId, schemaReaderOf(actor));
       if (!property) {
         throw new NotFoundError(`Property ${input.propertyId} not found`, {
           resource: "property",
@@ -193,7 +195,7 @@ export function createGenericApplicationService(
     },
 
     async getPropertyByKey(actor, input) {
-      return chokePoint.findPropertiesByKey(input.databaseId, input.key, input.type, externalClientReaderOf(actor));
+      return chokePoint.findPropertiesByKey(input.databaseId, input.key, input.type, schemaReaderOf(actor));
     },
 
     async createProperty(actor, input) {
@@ -285,7 +287,7 @@ export function createGenericApplicationService(
     },
 
     async getView(actor, input) {
-      const view = await chokePoint.getView(input.viewId, externalClientReaderOf(actor));
+      const view = await chokePoint.getView(input.viewId, schemaReaderOf(actor));
       if (!view) throw new NotFoundError(`View ${input.viewId} not found`, { resource: "view", viewId: input.viewId });
       return view;
     },
@@ -377,9 +379,13 @@ export function createGenericApplicationService(
     },
 
     async getItem(actor, input) {
-      const writer = writerIdentityOf(actor);
-      const reader = readerOfWriter(writer);
-      const item = await chokePoint.findItem(input.itemId, expansion(input.include), reader, writer.agentRunId);
+      const reader = readerOf(actor);
+      const item = await chokePoint.findItem(
+        input.itemId,
+        expansion(input.include),
+        reader,
+        writerIdentityOf(actor).agentRunId,
+      );
       if (!item) throw new NotFoundError(`Item ${input.itemId} not found`, { resource: "item", itemId: input.itemId });
       const [withItemLinks] = await withLinks([item], input.include, reader);
       return withItemLinks ?? item;
@@ -591,13 +597,13 @@ export function createGenericApplicationService(
       return chokePoint.relinkValue(input, actor.userId, { ...writer, writerKind: writer.writerKind });
     },
 
-    // Page access (`assertAgentPageAccess`, one resolver for both readers): an agent run is held to its project's grant
+    // Page access (`assertAgentPageAccess`, one resolver for every reader): an agent run is held to its project's grant
     // on the page's owner database (`resolvePageOwner`), plus the grant on a sensitive record's database when the host
     // item is a file, transcript or Inbox entry linked to one; an external client on `/mcp` is refused a sensitive
-    // owner database. Both are refused the page of a closed app-module database. Each method passes `readerOf(actor)`
-    // to the document store, checked in the operation's transaction; `replacePage` passes it in its writer.
-    // `restorePageVersion` passes only an external client's reader, since an agent's call is held for approval and
-    // checked by its approval projection. A person and the system carry no reader.
+    // owner database. Every reader is refused the page of a closed app-module database, the person as a missing item.
+    // Each method passes `readerOf(actor)` to the document store, checked in the operation's transaction, before the
+    // operation looks at the page's content or its etag. An agent's destructive call (`page.replace`,
+    // `page.convertToBlock`, `page.restoreVersion`) is held for approval first and checked by its approval projection.
     async getPage(actor, input) {
       const item = await requireItem(input.itemId);
       const reader = readerOf(actor);
@@ -713,11 +719,15 @@ export function createGenericApplicationService(
      * see who asked. An agent run's call is held for approval by the gateway first.
      */
     async convertPageToBlock(actor, input) {
-      return docStore.convertPageToBlock(input, {
-        origin: toActor(actor).type,
-        writer: writerIdentityOf(actor),
-        actingUserId: actor.userId,
-      });
+      return docStore.convertPageToBlock(
+        input,
+        {
+          origin: toActor(actor).type,
+          writer: writerIdentityOf(actor),
+          actingUserId: actor.userId,
+        },
+        readerOf(actor),
+      );
     },
 
     /** Authored like `createSubpage`. */
@@ -732,18 +742,22 @@ export function createGenericApplicationService(
 
     /** Authored like `insertPage`; subpages it trashes are trashed with the caller's writer identity and user. */
     async replacePage(actor, input) {
-      return docStore.replacePageMarkdown(input.itemId, {
-        markdown: input.markdown,
-        expectedEtag: input.expectedEtag,
-        origin: toActor(actor).type,
-        writer: writerIdentityOf(actor),
-        actingUserId: actor.userId,
-      });
+      return docStore.replacePageMarkdown(
+        input.itemId,
+        {
+          markdown: input.markdown,
+          expectedEtag: input.expectedEtag,
+          origin: toActor(actor).type,
+          writer: writerIdentityOf(actor),
+          actingUserId: actor.userId,
+        },
+        readerOf(actor),
+      );
     },
 
     /** The docs module refuses an unknown or non-page item (404), a future `at` (400) and an `at` outside the retained window (410). */
     async restorePageVersion(actor, input) {
-      return docStore.restoreVersion(input.itemId, new Date(input.at), externalClientReaderOf(actor));
+      return docStore.restoreVersion(input.itemId, new Date(input.at), readerOf(actor));
     },
   } satisfies GenericApplicationPort;
 }
@@ -771,20 +785,34 @@ export function writerIdentityOf(actor: AuthenticatedActor): WriterIdentity {
   };
 }
 
-/** Whom a read is checked for: an agent run's project or an external AI client on `/mcp`; `undefined` for a person. */
+/**
+ * Whom a read is checked for: an agent run's project, an external AI client on `/mcp`, or the signed-in person (a
+ * REST session that is not acting for an agent), who is refused closed app-module databases only.
+ */
 function readerOf(actor: AuthenticatedActor): DatabaseReader | undefined {
-  return readerOfWriter(writerIdentityOf(actor));
+  return (
+    readerOfWriter(writerIdentityOf(actor)) ?? (humanWriterUserIdOf(actor) !== undefined ? PERSON_READER : undefined)
+  );
 }
 
 /**
- * The reader for paths only an external client is checked on: the property and view operations, the writes of
- * databases and view members, and the restore of a page version. An agent's write is held for approval and checked by
- * its approval projection, and an agent's property and view reads are not checked, so a run credential's project is
- * not a reader there. `undefined` for an agent and for a person.
+ * The reader for the reads of properties and views: an external client on `/mcp` and the signed-in person. An agent's
+ * property and view reads are not checked, so a run credential's project is not a reader there. `undefined` for an
+ * agent.
+ */
+function schemaReaderOf(actor: AuthenticatedActor): DatabaseReader | undefined {
+  const reader = readerOf(actor);
+  return typeof reader === "object" ? reader : undefined;
+}
+
+/**
+ * The reader for paths only an external client is checked on: the writes of databases, properties, views and view
+ * members. An agent's write is held for approval and checked by its approval projection, and the person's writes carry
+ * no reader, so neither is a reader here. `undefined` for an agent and for the person.
  */
 function externalClientReaderOf(actor: AuthenticatedActor): DatabaseReader | undefined {
   const reader = readerOf(actor);
-  return typeof reader === "object" ? reader : undefined;
+  return typeof reader === "object" && "externalClient" in reader ? reader : undefined;
 }
 
 /** The writer id the choke point's hooks may trust as human: only a REST session actor that is not acting for an agent. */

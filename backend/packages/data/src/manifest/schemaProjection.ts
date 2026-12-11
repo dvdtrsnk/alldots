@@ -9,7 +9,7 @@ import { listAllDatabases } from "../chokePoint/databasesStore.js";
 import { listPropertiesByDatabases } from "../chokePoint/propertiesStore.js";
 import { getRelationDefinitionsByPropertyIds } from "../chokePoint/relationsStore.js";
 import { getCalendarClock } from "../calendarTime.js";
-import { listUnreadableDatabaseIds, type DatabaseReader } from "../agentGrants/agentDatabaseAccess.js";
+import { listUnreadableDatabaseIds, PERSON_READER, type DatabaseReader } from "../agentGrants/agentDatabaseAccess.js";
 import { listClosedAppModuleDatabaseIds, pointsIntoClosedDatabase } from "../appModules/closedAppModuleDatabases.js";
 import { createCollectionMetadataResolver } from "./collectionMetadata.js";
 import type { SortSpec } from "../views/sortSpec.js";
@@ -100,7 +100,6 @@ export interface GenerateSchemaProjectionOptions {
   now?: Date;
   /**
    * Leaves out databases the agent's project may not read, and relation properties into a closed app-module database.
-   * Absent for a person.
    */
   agentProjectItemId?: string;
   /**
@@ -108,6 +107,11 @@ export interface GenerateSchemaProjectionOptions {
    * into a closed app-module database. Ignored with `agentProjectItemId`.
    */
   externalClient?: true;
+  /**
+   * For the signed-in person: closed app-module databases are left out, and relation properties into one. Ignored
+   * with `agentProjectItemId` or `externalClient`.
+   */
+  person?: true;
 }
 
 type DatabaseViewHints = Pick<
@@ -147,6 +151,12 @@ function resolveDatabaseViewHints(
   };
 }
 
+function schemaReaderOf(options: GenerateSchemaProjectionOptions): DatabaseReader | undefined {
+  if (options.agentProjectItemId !== undefined) return options.agentProjectItemId;
+  if (options.externalClient === true) return { externalClient: true };
+  return options.person === true ? PERSON_READER : undefined;
+}
+
 /**
  * System-wide counterpart to `generatePermissionManifest`, including system databases that carry
  * no project owner. `locale` comes from the authenticated user, never a request override.
@@ -165,8 +175,7 @@ export async function generateSchemaProjection(
     (await moduleRegistry.getDatabases()).map((descriptor) => [descriptor.key, descriptor]),
   );
 
-  const reader: DatabaseReader | undefined =
-    options.agentProjectItemId ?? (options.externalClient === true ? { externalClient: true } : undefined);
+  const reader = schemaReaderOf(options);
   const unreadableDatabaseIds = reader === undefined ? undefined : await listUnreadableDatabaseIds(client, reader);
   const closedDatabaseIds =
     reader === undefined ? undefined : await listClosedAppModuleDatabaseIds(client, { lock: "" });

@@ -8,7 +8,13 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vites
 import { Pool, type PoolClient } from "pg";
 import { z } from "zod";
 import { runOnce } from "@alldots/queue";
-import { getTenantZeroId, getTestPool, resetDatabase } from "@alldots/data/testSupport";
+import {
+  enableAppModulesForTest,
+  getTenantZeroId,
+  getTestPool,
+  inTenantZero,
+  resetDatabase,
+} from "@alldots/data/testSupport";
 import {
   createUser,
   createChokePoint,
@@ -858,6 +864,8 @@ describe("files and blobs routes (issue #158)", () => {
     });
 
     it("returns blob metadata for a Library cover on the real item route", async () => {
+      // A new tenant starts with Books off, and a closed database is missing to the person.
+      await inTenantZero(() => enableAppModulesForTest(pool, "books"));
       const png = PNG_IMAGE;
       const upload = await fetch(`${baseUrl}/api/blobs`, {
         method: "POST",
