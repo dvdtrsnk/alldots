@@ -1,14 +1,21 @@
 import "../domainWriteHooks.js";
 import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
+import pg from "pg";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import { runInTenant } from "@alldots/shared";
 import { PERSON_READER, type DatabaseReader } from "../agentGrants/agentDatabaseAccess.js";
+import { CORE_TASK_NAMES } from "@alldots/queue";
+import { getAgentRunDetail } from "../agentRuns/agentRunDetail.js";
+import { createListAgentRunsRouteHandler } from "../agentRuns/agentRunsListRouteHandler.js";
+import { getAgentRun } from "../agentRuns/agentRunsStore.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
 import { withTransaction } from "../db/pool.js";
+import { countOpenInboxCards, listInboxCards } from "../inbox/inboxCardsStore.js";
 import { createItemOriginRouteHandler } from "../inbox/inboxRouteHandlers.js";
+import { listJournalEntryCards } from "../inbox/journalInboxCompute.js";
 import { createJournalPeriodReadRouteHandler } from "../journal/journalRouteHandlers.js";
 import { getProjectAgentSummary } from "../mcp/projectAgentSummary.js";
 import {
@@ -22,11 +29,17 @@ import {
 import { decideAndEnqueueApprovalRequest } from "../mcp/approvalDecisionAction.js";
 import { listApprovalRequestsQueue, listApprovalRequestsQueuePage } from "../mcp/approvalRequestsQueue.js";
 import { computeBadgeForUser, loadBadgeCounts } from "../notifications/badgeCount.js";
-import { handleNotificationFanoutTask } from "../notifications/notificationFanoutJob.js";
+import { getOverviewSummary } from "../overview/overviewSummary.js";
+import { badgeRefreshJobKey } from "../push/badgeRefreshEnqueue.js";
+import { readSempRefContext } from "../semp/sempRefReadContext.js";
+import { validateSempMessageRefs } from "../semp/sempMessageRefs.js";
+import { resolveSempHistoryContexts } from "../semp/sempRefHistory.js";
+import { handleNotificationFanoutTask, notificationFanoutJobKey } from "../notifications/notificationFanoutJob.js";
 import { getNotificationById, listUnreadNotificationsForUser } from "../notifications/notificationsStore.js";
 import { upsertWebPushSubscription } from "../push/pushSubscriptionsStore.js";
 import { listSempThreads } from "../semp/sempThreadsListStore.js";
 import type { PushSenders } from "../push/pushSenders.js";
+import { PROCESSING_PROPOSALS_MODULE_ID } from "../seed/inboxPipelineKeys.js";
 import { JOURNAL_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import {
   seedAppModuleLeakChannels,
@@ -49,14 +62,21 @@ import { createRuntimeRolePool, getTestPool, resetDatabase, setAppModulesForTest
 const SEEDING_TEST_TIMEOUT_MS = 300_000;
 const FAN_OUT_AT = new Date("2026-10-16T14:00:00+02:00");
 const MISSING_ORIGIN_MESSAGE = "Item origin not found";
+/** The proposal cards of the app module's data that the Inbox leaves out (see the leak matrix) and the MCP run's request. */
+const HIDDEN_INBOX_CARDS = 5 + 1;
 const HIDDEN_APPROVALS: readonly ApprovalRequestKey[] = [
   "item",
   "satellite",
   "relation",
   "database",
   "property",
+  "relationProperty",
   "view",
   "thread",
+  "mcp",
+  "heartbeatProject",
+  "heartbeatRule",
+  "heartbeatOf",
 ];
 
 let adminPool: Pool;
@@ -182,6 +202,30 @@ describe("the origin of an item", () => {
     for (const secret of [recipes.item.id, recipes.title, recipes.filesItem.id, recipes.filesTitle]) {
       expect(text).not.toContain(secret);
     }
+  });
+
+  it("answers as for a missing origin for an item that stays visible when the card that created it targets the app module", async () => {
+    const { closedCard } = channels.origin;
+    expect(await originOf(closedCard.visibleItemId)).toMatchObject({
+      status: 200,
+      body: { proposalId: closedCard.proposalId, sourceText: channels.origin.sourceText },
+    });
+    await setRecipes(false);
+
+    const answer = await originOf(closedCard.visibleItemId);
+
+    expect(answer).toEqual(NOT_FOUND);
+    expect(JSON.stringify(answer)).not.toContain(closedCard.proposalId);
+    // A card that targets a Person is open: the origin of what it created is served, with or without the app module.
+    expect(await originOf(channels.origin.visibleItemId)).toMatchObject({
+      status: 200,
+      body: { proposalId: channels.origin.proposalId },
+    });
+    await setRecipes(true);
+    expect(await originOf(closedCard.visibleItemId)).toMatchObject({
+      status: 200,
+      body: { proposalId: closedCard.proposalId },
+    });
   });
 
   it("answers as before once the app module is on again", async () => {
@@ -311,6 +355,37 @@ describe("the Inbox entries of a Journal day", () => {
     expect(await routeEntries()).toEqual(before);
   });
 
+  it("resolves the card of every entry of a day with the statements it takes for one entry", async () => {
+    const { journal } = channels;
+    const entryIds = [
+      journal.closedProposedEntryId,
+      journal.closedConfirmedEntryId,
+      journal.openProposedEntryId,
+      journal.openConfirmedEntryId,
+    ];
+    const statementsFor = async (ids: readonly string[]): Promise<{ statements: number; cards: number }> => {
+      const spy = vi.spyOn(pg.Client.prototype, "query");
+      try {
+        return await inTransaction(async (client) => {
+          const cardsDatabase = await getDatabaseByModuleId(client, PROCESSING_PROPOSALS_MODULE_ID);
+          if (cardsDatabase === null) throw new Error("The Processing proposals database was not seeded");
+          spy.mockClear();
+          const cards = await listJournalEntryCards(client, cardsDatabase.id, ids);
+          return { statements: spy.mock.calls.length, cards: cards.size };
+        });
+      } finally {
+        spy.mockRestore();
+      }
+    };
+
+    const one = await statementsFor(entryIds.slice(0, 1));
+    const all = await statementsFor(entryIds);
+
+    expect(one.cards).toBe(1);
+    expect(all.cards).toBe(entryIds.length);
+    expect(all.statements).toBe(one.statements);
+  });
+
   it("indexes only the text of the entries into the search document of the day, whether the app module is on or off", async () => {
     const read = async () => {
       const { rows } = await adminPool.query<{ body: string | null; vector: string }>(
@@ -357,11 +432,11 @@ describe("the approval requests of a run", () => {
   async function queueIds(): Promise<string[]> {
     return sorted((await read((client) => listApprovalRequestsQueue(client, OWNER(), "en"))).map(({ id }) => id));
   }
-  async function queuePageIds(): Promise<string[]> {
+  async function queuePageIds(status: "pending" | "decided" = "pending"): Promise<string[]> {
     const page = await read((client) =>
       listApprovalRequestsQueuePage(client, {
         ownerUserId: OWNER(),
-        status: "pending",
+        status,
         sourceKinds: null,
         search: null,
         order: "asc",
@@ -475,7 +550,10 @@ describe("the approval requests of a run", () => {
       return rows.flatMap((row) => (row.pendingApproval === null ? [] : [JSON.stringify(row.pendingApproval)]));
     };
     expect(await summary()).toBe(allApprovalIds().length);
-    expect(await chatThreadApproval()).toEqual([expect.stringContaining(recipes.title)]);
+    // The chat thread of the item request, and the chat thread of the heartbeat requests: each shows its latest.
+    const shown = await chatThreadApproval();
+    expect(shown).toHaveLength(2);
+    expect(shown).toEqual(expect.arrayContaining([expect.stringContaining(recipes.title)]));
     await setRecipes(false);
 
     expect(await summary()).toBe(1);
@@ -502,6 +580,241 @@ describe("the approval requests of a run", () => {
       const { notificationId } = channels.approvals[key];
       expect(await read((client) => getNotificationById(client, notificationId))).not.toBeNull();
     }
+  });
+
+  it("leaves the decided requests of a deleted property and a deleted view out of the decided list, the queue and the reads by id", async () => {
+    // The approved operations deleted what these name, so only what the requests persisted tells the database.
+    const decided = sorted([channels.decided.property.id, channels.decided.view.id]);
+    const states = async () => ({
+      page: await pageIds("decided"),
+      queue: await queuePageIds("decided"),
+      owned: await ownedIds(decided),
+      states: await stateIds(decided),
+    });
+    expect(await states()).toEqual({ page: decided, queue: decided, owned: decided, states: decided });
+    await setRecipes(false);
+
+    expect(await states()).toEqual({ page: [], queue: [], owned: [], states: [] });
+    await setRecipes(true);
+    expect(await states()).toEqual({ page: decided, queue: decided, owned: decided, states: decided });
+  });
+
+  describe("the run that asked", () => {
+    const RUN_REQUESTS: Array<{ name: string; run: () => string; keys: readonly ApprovalRequestKey[] }> = [
+      {
+        name: "the run of the agent's project",
+        run: () => world.agent.runId,
+        keys: ["open", "item", "satellite", "relation", "database", "property", "relationProperty", "view"],
+      },
+      { name: "the run of an MCP client", run: () => channels.runs.mcp, keys: ["mcp"] },
+      { name: "the chat run of a thread", run: () => channels.runs.thread, keys: ["thread"] },
+      {
+        name: "the chat run that asked for the heartbeat tools",
+        run: () => channels.runs.tools,
+        keys: ["heartbeatProject", "heartbeatRule", "heartbeatOf"],
+      },
+    ];
+
+    async function detailOf(runId: string) {
+      const run = await read((client) => getAgentRun(client, runId));
+      if (run === null) throw new Error(`The run ${runId} does not exist`);
+      return read((client) => getAgentRunDetail(client, run));
+    }
+
+    /** What the run's detail counts and lists: the requests of `keys` that are pending, and the two that were decided. */
+    const detailOfRequests = (keys: readonly ApprovalRequestKey[], decided: boolean) => {
+      const pending = keys.map((key) => channels.approvals[key].id);
+      const approved = decided ? [channels.decided.property.id, channels.decided.view.id] : [];
+      return {
+        count: pending.length + approved.length,
+        pending: pending.length,
+        approved: approved.length,
+        rejected: 0,
+        ids: sorted([...pending, ...approved]),
+      };
+    };
+
+    it.each(RUN_REQUESTS)(
+      "counts and lists the requests of $name while the app module is on",
+      async ({ run, keys }) => {
+        const expected = detailOfRequests(keys, run() === world.agent.runId);
+
+        const { approvals } = await detailOf(run());
+
+        expect({ ...approvals, requestIds: sorted(approvals.requestIds) }).toEqual({
+          count: expected.count,
+          pending: expected.pending,
+          approved: expected.approved,
+          rejected: expected.rejected,
+          requestIds: expected.ids,
+        });
+      },
+    );
+
+    it.each(RUN_REQUESTS)(
+      "counts and lists no request of $name that names what the app module hides, and still says that it waits",
+      async ({ run, keys }) => {
+        await setRecipes(false);
+        const kept = keys.filter((key) => key === "open");
+
+        const detail = await detailOf(run());
+
+        expect(detail.approvals).toEqual({
+          count: kept.length,
+          pending: kept.length,
+          approved: 0,
+          rejected: 0,
+          requestIds: kept.map((key) => channels.approvals[key].id),
+        });
+        // The status names no request: a run that asked for a decision does not read as done.
+        expect(detail.displayStatus).toBe("waiting_approval");
+        await setRecipes(true);
+        expect((await detailOf(run())).approvals.count).toBe(detailOfRequests(keys, run() === world.agent.runId).count);
+      },
+    );
+
+    it("lists the runs of the project with the status of a run that waits, whether the app module is on or off", async () => {
+      const statuses = async (): Promise<Record<string, string>> => {
+        const answer = await inTenant(() =>
+          createListAgentRunsRouteHandler(dataPool)({
+            req: { url: `/api/agent-runs?projectItemId=${world.agent.projectItemId}&limit=100` },
+            identity: { user: { id: world.userId, locale: "en" } },
+          }),
+        );
+        const { rows } = z
+          .object({ rows: z.array(z.object({ agentRunId: z.string(), displayStatus: z.string() })) })
+          .parse(JSON.parse(JSON.stringify(answer.body)));
+        return Object.fromEntries(rows.map((row) => [row.agentRunId, row.displayStatus]));
+      };
+      const waiting = Object.fromEntries(RUN_REQUESTS.map(({ run }) => [run(), "waiting_approval"]));
+
+      expect(await statuses()).toMatchObject(waiting);
+      await setRecipes(false);
+
+      expect(await statuses()).toMatchObject(waiting);
+    });
+  });
+
+  it("leaves the request of an MCP client's run out of the Inbox cards, their count and the Overview", async () => {
+    const cards = () => read((client) => listInboxCards(client, { ownerUserId: OWNER(), locale: "en" }));
+    const approvalCardIds = async (): Promise<string[]> =>
+      sorted((await cards()).cards.flatMap((card) => (card.source === "approval" ? [card.cardId] : [])));
+    const counts = async () => ({
+      listed: (await cards()).total,
+      counted: await read((client) => countOpenInboxCards(client, { ownerUserId: OWNER() })),
+      overview: (await inTenant(() => getOverviewSummary(dataPool, { ownerUserId: OWNER() }))).inboxPending,
+    });
+    // The other runs' requests are asked in a chat, which the Inbox lists no card for.
+    expect(await approvalCardIds()).toEqual([channels.approvals.mcp.id]);
+    const open = await counts();
+    expect(open.listed).toBe(open.counted);
+    expect(open.overview).toBe(open.counted);
+    await setRecipes(false);
+
+    expect(await approvalCardIds()).toEqual([]);
+    expect(await counts()).toEqual({
+      listed: open.listed - HIDDEN_INBOX_CARDS,
+      counted: open.counted - HIDDEN_INBOX_CARDS,
+      overview: open.overview - HIDDEN_INBOX_CARDS,
+    });
+    await setRecipes(true);
+    expect(await counts()).toEqual(open);
+  });
+
+  describe("the badge of the person", () => {
+    const jobKey = (): string => badgeRefreshJobKey(OWNER());
+    const jobs = async (): Promise<string[]> => {
+      const { rows } = await adminPool.query<{ task_identifier: string }>(
+        "SELECT task_identifier FROM graphile_worker.jobs WHERE key = $1",
+        [jobKey()],
+      );
+      return rows.map((row) => row.task_identifier);
+    };
+    const dropJobs = async (): Promise<void> => {
+      await adminPool.query("SELECT graphile_worker.remove_job($1)", [jobKey()]);
+    };
+
+    it("is refreshed once when a switch changes the pending approvals that it counts", async () => {
+      await dropJobs();
+
+      await setRecipes(false);
+      expect(await jobs()).toEqual([CORE_TASK_NAMES.PUSH_BADGE_REFRESH]);
+      await dropJobs();
+      await setRecipes(true);
+
+      expect(await jobs()).toEqual([CORE_TASK_NAMES.PUSH_BADGE_REFRESH]);
+    });
+
+    it("is not refreshed by a PATCH that changes no switch", async () => {
+      await dropJobs();
+
+      await setRecipes(true);
+
+      expect(await jobs()).toEqual([]);
+    });
+  });
+
+  describe("a decision that is made while the app module is on", () => {
+    const LOCK_PATIENCE_MS = 10_000;
+    const POLL_MS = 20;
+
+    /** Decides the request in a transaction that is held open, and rolled back by `release()` so the request stays. */
+    async function holdDecision(id: string) {
+      let release: () => void = () => {};
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let hold: (pid: number) => void = () => {};
+      const held = new Promise<number>((resolve) => {
+        hold = resolve;
+      });
+      const done = observed(async (client) => {
+        const decided = await decideAndEnqueueApprovalRequest(client, {
+          approvalRequestId: id,
+          decision: "approved",
+          decidedByUserId: OWNER(),
+        });
+        expect(decided).toMatchObject({ outcome: "decided" });
+        const { rows } = await client.query<{ pid: number }>("SELECT pg_backend_pid() AS pid");
+        hold(rows[0]?.pid ?? 0);
+        await gate;
+      });
+      const pid = await Promise.race([held, done]);
+      if (typeof pid !== "number") throw new Error("The decision ended before it could be held");
+      return { pid, release, done };
+    }
+
+    async function someoneWaitsFor(blockerPid: number): Promise<boolean> {
+      const { rows } = await adminPool.query<{ waiting: boolean }>(
+        "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))) AS waiting",
+        [blockerPid],
+      );
+      return rows[0]?.waiting === true;
+    }
+
+    it("makes a PATCH that disables the app module wait for it, then leaves the request pending and hidden", async () => {
+      const deciding = await holdDecision(channels.approvals.item.id);
+      const patch = setRecipes(false);
+      let finished = false;
+      void patch.then(() => {
+        finished = true;
+      });
+      let waiting = false;
+      try {
+        for (const deadline = Date.now() + LOCK_PATIENCE_MS; Date.now() < deadline && !finished && !waiting;) {
+          waiting = await someoneWaitsFor(deciding.pid);
+          if (!waiting) await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+        }
+      } finally {
+        deciding.release();
+      }
+      await Promise.all([deciding.done, patch]);
+
+      expect(waiting).toBe(true);
+      expect(await pendingIds()).toEqual(approvalIds("open"));
+      await setRecipes(true);
+      expect(await pendingIds()).toEqual(allApprovalIds());
+    });
   });
 
   describe("the push of their notifications", () => {
@@ -542,15 +855,74 @@ describe("the approval requests of a run", () => {
       );
     });
 
-    it("sends the push again for the same request once the app module is on", async () => {
+    it("sends the push of a request the job skipped only when the job is run again once the app module is on", async () => {
+      const { notificationId } = channels.approvals.item;
+      const jobsOf = async (): Promise<number> => {
+        const { rows } = await adminPool.query<{ n: number }>(
+          "SELECT count(*)::int AS n FROM graphile_worker.jobs WHERE key = $1",
+          [notificationFanoutJobKey(notificationId)],
+        );
+        return rows[0]?.n ?? 0;
+      };
+      const queued = await jobsOf();
       await setRecipes(false);
-      await fanOut(channels.approvals.item.notificationId);
+      await fanOut(notificationId);
       expect(sendWebPush).not.toHaveBeenCalled();
       await setRecipes(true);
 
-      await fanOut(channels.approvals.item.notificationId);
+      // Switching the app module on queues no job for the notification: the skipped push is sent when the job is run again.
+      expect(await jobsOf()).toBe(queued);
+      expect(sendWebPush).not.toHaveBeenCalled();
+      await fanOut(notificationId);
 
       expect(sendWebPush).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("a Semp reference to a request", () => {
+    const refOf = (key: ApprovalRequestKey) => ({
+      kind: "approvalRequest" as const,
+      approvalRequestId: channels.approvals[key].id,
+    });
+    const readRef = (key: ApprovalRequestKey) => read((client) => readSempRefContext(client, refOf(key)));
+    const validated = (keys: readonly ApprovalRequestKey[]) =>
+      read((client) => validateSempMessageRefs(client, keys.map(refOf)));
+    const unknownRef = () => ({ kind: "approvalRequest" as const, approvalRequestId: randomUUID() });
+    /** What a send is refused with for a request that does not exist, and for one that names what the app module hides. */
+    const refusal = async (run: () => Promise<unknown>): Promise<{ name: string; message: string }> => {
+      try {
+        await run();
+      } catch (error) {
+        if (error instanceof Error) return { name: error.name, message: error.message };
+        throw error;
+      }
+      throw new Error("The references were accepted");
+    };
+    const historyOf = async (keys: readonly ApprovalRequestKey[]) =>
+      (await read((client) => resolveSempHistoryContexts(client, [keys.map(refOf)]))).map((page) =>
+        Array.isArray(page) ? page.length : -1,
+      );
+    const ALL: readonly ApprovalRequestKey[] = ["open", ...HIDDEN_APPROVALS];
+
+    it("reads, validates and resolves every request while the app module is on", async () => {
+      for (const key of ALL) expect(await readRef(key)).not.toBeNull();
+      expect(await validated(ALL)).toEqual(ALL.map(refOf));
+      expect(await historyOf(ALL)).toEqual([ALL.length]);
+    });
+
+    it("reads as a request that does not exist, is refused and is left out of the history while the app module is off", async () => {
+      await setRecipes(false);
+
+      for (const key of HIDDEN_APPROVALS) expect(await readRef(key)).toBeNull();
+      expect(await readRef("open")).not.toBeNull();
+      const unknown = await refusal(() => read((client) => validateSempMessageRefs(client, [unknownRef()])));
+      for (const key of HIDDEN_APPROVALS) expect(await refusal(() => validated([key]))).toEqual(unknown);
+      expect(await validated(["open"])).toEqual([refOf("open")]);
+      expect(await historyOf(ALL)).toEqual([1]);
+      await setRecipes(true);
+
+      for (const key of HIDDEN_APPROVALS) expect(await readRef(key)).not.toBeNull();
+      expect(await historyOf(ALL)).toEqual([ALL.length]);
     });
   });
 });

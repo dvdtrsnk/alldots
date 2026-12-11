@@ -169,24 +169,44 @@ The project set on a mail thread never takes part in a send decision.
   `appModules/closedApprovalRequests.ts`): the item of an `item_delete`, `item_patch`, `link_unlink`, `relation_put`,
   `relation_set`, `page_replace` or `page_convert` snapshot, the database of `database_archive`, the property of
   `property_delete`, the view of `view_delete`, and the ids of a generic operation's `canonicalInput` (`itemId`,
-  `callerItemId`, `targetItemId`, `databaseId`, `propertyId`, `viewId`). An item counts when it lies in a closed
-  database, under an item of one, is a satellite or lies under one (data-model-and-writes.md, *App modules*). The
-  request's own `description` is not read. A snapshot of another kind (a `relation_delete` edge, a `page_restore`
-  document) is closed by the item ids of its operation's input, and a `journal_merge` period names none, so it is
-  never closed. Neither is a request of an external `/mcp` tool, a module tool or a mail send: their arguments are
-  opaque to the gate.
-- The person's reads of requests leave a closed one out as one that does not exist: the pending list, the page and the
-  queue (`listApprovalRequestsQueue`, `listApprovalRequestsQueuePage`, so the Inbox's approval cards as well), every
-  count (the pending count, the badge and `GET /api/badge-counts`, the project's pending approvals, and the pending
-  approval a chat thread shows in the thread list), the point read by id, the live step states, and the decision
-  (`decideApprovalRequest` and `decideAndEnqueueApprovalRequest` answer it as an unknown request, so it is neither
-  approved nor rejected). The `approval_pending` notification of such a request is closed with it
-  (`notificationSourceClosedSql`): it is not listed unread or resolved, not found by id, and the push job sends nothing
-  and claims no delivery. The per-run counts that decide how a run is displayed (`agentRuns`) are not left out: they
-  only say that the run waits for a decision, and name nothing.
+  `callerItemId`, `targetItemId`, `databaseId`, `propertyId`, `relationPropertyId`, `viewId`). An item counts when it
+  lies in a closed database, under an item of one, is a satellite or lies under one (data-model-and-writes.md, *App
+  modules*). The heartbeat write tools are read from their typed arguments: `heartbeat.create` names the project of
+  the new heartbeat and, for an `onItemEvent` rule, the database it fires on; `heartbeat.update` and
+  `heartbeat.setEnabled` name a heartbeat; `heartbeat.update` also names a rule. A project that owns a closed
+  database, a heartbeat of one and a rule on a closed database close the request (`closedAppModuleHeartbeatSql`, the
+  rule the heartbeat listing hides by). The request's own `description` is not read. A snapshot of another kind (a
+  `relation_delete` edge, a `page_restore` document) is closed by the item ids of its operation's input, and a
+  `journal_merge` period names none, so it is never closed. Neither is a request of an external `/mcp` tool, a module
+  tool other than the heartbeat tools, or a mail send: their arguments are opaque to the gate.
+- `insertPendingApprovalRequest`, the one place a request is inserted, stores the databases the request names in
+  `approval_requests.database_ids`: the database of each item, property and view, the database it archives, and the
+  database a relation property points into. They are read while what the request names exists, so a request stays
+  closed after its approved operation deleted the property or the view, or after the item was purged. A request that
+  was decided is closed the same way as a pending one.
+- The person's reads of requests leave a closed one out as one that does not exist: the pending and the decided list,
+  the page and the queue (`listApprovalRequestsQueue`, `listApprovalRequestsQueuePage`, so the Inbox's approval cards
+  as well), every count (the pending count, the badge and `GET /api/badge-counts`, the project's pending approvals, the
+  Inbox count and the Overview `inboxPending`, and the pending approval a chat thread shows in the thread list), the
+  point read by id, the live step states, the run detail (`getAgentRunDetail` leaves it out of the counts and the
+  `requestIds` of the run that asked) and a Semp reference to it (`readSempRefContext` answers `null`,
+  `validateSempMessageRefs` refuses it like an id that names nothing, and the history leaves the reference out). The
+  decision (`decideApprovalRequest` and `decideAndEnqueueApprovalRequest`) answers it as an unknown request, so it is
+  neither approved nor rejected; it reads the app-module switches `FOR SHARE` first, so a `PATCH /api/app-modules` that
+  disables the app module waits for a decision that passed and cannot be overtaken by it.
+- The `approval_pending` notification of such a request is closed with it (`notificationSourceClosedSql`): it is not
+  listed unread or resolved, not found by id, and the push job sends nothing and claims no delivery.
+- What a run displays is not left out: the display status of a run (`deriveRunDisplayStatus`, in the run detail, the run
+  list and the project's agent summary) is derived from every pending request of the run, so a run that asked for a
+  decision does not read as done. It says that the run waits and names no request; no count or id beside it includes
+  a closed one. The agent's own reads of its approval outcome (`getSempMessageTurn`) and the guard that refuses to
+  regenerate a reply whose turn asked (`sempReplyWroteOrAsked`) read every request on purpose: gating them would let an
+  agent turn run on, or a reply be regenerated, as if the request had not been made.
 - Nothing is written: the request stays `pending`, keeps its snapshot and its notification, and is listed, counted,
-  pushed and decidable once the app module is on. A push the job skipped while it was off is sent when the job runs
-  again, not queued by the switch. The reads take no lock, as the listings do.
+  pushed and decidable once the app module is on. A switch that changes refreshes the badge of the tenant's person
+  (`setAppModules` queues the device badge job and announces `badgeCounts`), because the approvals it counts change. It
+  queues no notification job: a push the job skipped while the app module was off is sent when the job runs again.
+  The other reads take no lock, as the listings do.
 
 ## Grants and sensitive data
 

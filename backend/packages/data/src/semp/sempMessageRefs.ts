@@ -2,6 +2,7 @@ import type { PoolClient } from "pg";
 import * as Y from "yjs";
 import { messageRefKey, type SempMessageRef } from "@alldots/shared";
 import { listAppModuleHiddenItemIds } from "../appModules/appModuleHiddenItems.js";
+import { approvalRequestClosedSql } from "../appModules/closedApprovalRequests.js";
 import { requireManagedTransaction } from "../db/pool.js";
 import { ValidationError } from "../errors.js";
 import { getBlock } from "../docs/blocks.js";
@@ -15,8 +16,9 @@ const SERIES_ID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-
 
 /**
  * Validates references against the tenant state observed by the send transaction. An `item`, `block` or
- * `transcriptSegment` ref to an item a disabled app module hides is refused like a ref to an id that names nothing, so
- * the answer does not tell the person that the id exists and no such ref is stored while the app module is off.
+ * `transcriptSegment` ref to an item a disabled app module hides, and an `approvalRequest` ref to a request that names
+ * one, is refused like a ref to an id that names nothing, so the answer does not tell the person that the id exists and
+ * no such ref is stored while the app module is off.
  */
 export async function validateSempMessageRefs(
   client: PoolClient,
@@ -140,7 +142,6 @@ export async function validateSempMessageRefs(
   for (const [table, entries] of [
     ["mail_attachments", attachments],
     ["agent_runs", runs],
-    ["approval_requests", approvals],
   ] as const) {
     if (!entries.length) continue;
     // The interpolated table is selected exclusively from the closed literal list above.
@@ -150,6 +151,19 @@ export async function validateSempMessageRefs(
     );
     for (const row of rows) {
       const entry = entries[row.ordinal - 1];
+      if (!entry) throw new Error("Invalid reference ordinal");
+      valid.add(entry.index);
+    }
+  }
+  // A request that names what a disabled app module hides is refused like an id that names nothing.
+  if (approvals.length) {
+    const { rows } = await client.query<{ ordinal: number }>(
+      `SELECT r.ordinal::int FROM unnest($1::uuid[]) WITH ORDINALITY AS r(id, ordinal)
+       JOIN approval_requests t ON t.id = r.id AND NOT ${approvalRequestClosedSql("t")}`,
+      [approvals.map((entry) => entry.id)],
+    );
+    for (const row of rows) {
+      const entry = approvals[row.ordinal - 1];
       if (!entry) throw new Error("Invalid reference ordinal");
       valid.add(entry.index);
     }

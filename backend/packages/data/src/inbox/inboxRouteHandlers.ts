@@ -527,8 +527,9 @@ const ITEM_ORIGIN_NOT_FOUND_MESSAGE = "Item origin not found";
 
 /**
  * A list screen must not call it per row. A missing, foreign, trashed or not-proposal-created item answers the same
- * 404, and so does an item a disabled app module hides (an item of a closed database, or a satellite of one); the
- * siblings it lists leave those out too. The switches are read `FOR SHARE`, so a `PATCH /api/app-modules` that
+ * 404, and so does an item a disabled app module hides (an item of a closed database, or a satellite of one) and an
+ * item whose card targets a closed database, which every Inbox read of the card answers as missing; the siblings it
+ * lists leave the hidden items out too. The switches are read `FOR SHARE`, so a `PATCH /api/app-modules` that
  * disables the app module waits for the read that passed. Tenant comes only from the session.
  */
 export function createItemOriginRouteHandler(pool: Pool) {
@@ -538,11 +539,14 @@ export function createItemOriginRouteHandler(pool: Pool) {
     const origin = await withTransaction(pool, async (client) => {
       const found = await readItemOrigin(client, itemId);
       if (found === null) return null;
-      const hidden = await listAppModuleHiddenItemIds(client, [itemId, ...found.siblings.map((s) => s.itemId)], {
-        lock: " FOR SHARE",
-      });
-      // Postgres prints an id in lower case, whatever the caller wrote.
-      if (hidden.has(itemId.toLowerCase())) return null;
+      const hidden = await listAppModuleHiddenItemIds(
+        client,
+        [itemId, found.proposalId, ...found.siblings.map((s) => s.itemId)],
+        { lock: " FOR SHARE" },
+      );
+      // Postgres prints an id in lower case, whatever the caller wrote. The origin names the card that created the
+      // item, so the origin of an item that stays visible is hidden with a card that targets a closed database.
+      if (hidden.has(itemId.toLowerCase()) || hidden.has(found.proposalId.toLowerCase())) return null;
       return { ...found, siblings: found.siblings.filter((sibling) => !hidden.has(sibling.itemId)) };
     });
     if (origin === null) throw new NotFoundError(ITEM_ORIGIN_NOT_FOUND_MESSAGE);

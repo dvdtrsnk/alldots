@@ -2,7 +2,11 @@ import type { PoolClient } from "pg";
 import { requireAffectedRows, requireSingleRow, type Queryable } from "../db/pool.js";
 import { RISK_CLASSES, type RiskClass } from "@alldots/shared";
 import { AGENT_RUN_ROOT_MAX_HOPS } from "../agentRuns/agentRunsStore.js";
-import { approvalRequestClosedSql } from "../appModules/closedApprovalRequests.js";
+import { lockAppModuleSwitches } from "../appModules/closedAppModuleDatabases.js";
+import {
+  approvalRequestClosedSql,
+  listDatabaseIdsNamedByApprovalRequest,
+} from "../appModules/closedApprovalRequests.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { assertKnownValue, assertShape } from "../dbRowValidation.js";
 import { ValidationError } from "../errors.js";
@@ -376,9 +380,11 @@ export async function insertPendingApprovalRequest(
   input: CreatePendingApprovalRequestInput,
 ): Promise<{ request: ApprovalRequest; inserted: boolean }> {
   const toolCallId = input.toolCallId ?? null;
+  // Read before the insert, while the item, property or view the request names exists; see `approvalRequestClosedSql`.
+  const databaseIds = await listDatabaseIdsNamedByApprovalRequest(client, input);
   const { rows } = await client.query<ApprovalRequestRow>(
-    `INSERT INTO approval_requests (agent_run_id, tool_name, risk_class, payload, resource_snapshot, reason, tool_call_id, description)
-     VALUES ($1, $2, $3, $4::jsonb, $5::jsonb, $6, $7, $8::jsonb)
+    `INSERT INTO approval_requests (agent_run_id, tool_name, risk_class, payload, resource_snapshot, reason, tool_call_id, description, database_ids)
+     VALUES ($1, $2, $3, $4::jsonb, $5::jsonb, $6, $7, $8::jsonb, $9::uuid[])
      ON CONFLICT (tenant_id, agent_run_id, tool_call_id) WHERE tool_call_id IS NOT NULL DO NOTHING
      RETURNING *`,
     [
@@ -390,6 +396,7 @@ export async function insertPendingApprovalRequest(
       input.reason ?? null,
       toolCallId,
       input.description ? JSON.stringify(input.description) : null,
+      databaseIds,
     ],
   );
   if (rows.length === 0 && toolCallId !== null) {
@@ -424,6 +431,19 @@ export async function getApprovalRequest(
 ): Promise<ApprovalRequest | null> {
   const { rows } = await client.query<ApprovalRequestRow>(
     `SELECT * FROM approval_requests WHERE id = $1${forUpdate ? " FOR UPDATE" : ""}`,
+    [id],
+  );
+  return rows[0] ? rowToApprovalRequest(rows[0]) : null;
+}
+
+/**
+ * The request by id for a reader the closed databases are hidden from: `null` for an unknown id and for a request that
+ * names what a disabled app module hides, which cannot be told apart. Not locked, as the listings. `getApprovalRequest`
+ * is for the paths that act on a request they already hold the right to (the execution job, the reply that asked).
+ */
+export async function getApprovalRequestUnlessClosed(client: Queryable, id: string): Promise<ApprovalRequest | null> {
+  const { rows } = await client.query<ApprovalRequestRow>(
+    `SELECT ar.* FROM approval_requests ar WHERE ar.id = $1 AND NOT ${approvalRequestClosedSql("ar")}`,
     [id],
   );
   return rows[0] ? rowToApprovalRequest(rows[0]) : null;
@@ -738,7 +758,9 @@ export async function getApprovalRequestForOwner(
  * A single `UPDATE ... WHERE status = 'pending'` also conditioned on `decidedBy` being the run's actor, so two
  * concurrent decisions race on one row and only one wins. `null` when unknown, no longer pending, or not the
  * actor (the caller re-reads with `getApprovalRequestForOwner` if needed). A request that names what a disabled app
- * module hides is unknown here too, and stays pending.
+ * module hides is unknown here too, and stays pending. A decision is a write, so the switches are read `FOR SHARE`
+ * first: a `PATCH /api/app-modules` that disables the app module waits for a decision that passed, and a decision that
+ * starts after the commit is refused.
  *
  * Not re-exported from `index.ts`: only `approvalDecisionAction.ts` (which enqueues execution in the same
  * transaction) is reachable from a route, so an agent has no path to decide its own request.
@@ -749,6 +771,7 @@ export async function decideApprovalRequest(
   decision: ApprovalRequestDecision,
   decidedBy: string,
 ): Promise<ApprovalRequest | null> {
+  await lockAppModuleSwitches(client);
   const { rows, rowCount } = await client.query<ApprovalRequestRow>(
     `UPDATE approval_requests
         SET status = $2, decided_at = now(), decided_by = $3,

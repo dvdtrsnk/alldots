@@ -955,13 +955,18 @@ describe("derived realtime invalidations (issues #1863, #1866, #1868, #1918, #19
       });
     }
 
-    it("sends a committed change to every socket of the tenant as appModules, overview and a schema frame of the changed app module's database, and to no other tenant's socket", async () => {
+    /** The badge counts of the tenant's person change with a switch (the pending approvals they count), and are told to that person only. */
+    const BADGE_COUNTS = { type: "invalidate", scope: "badgeCounts" };
+    const badgeFramesOf = (inbox: Inbox) => inbox.frames.filter((frame) => frame.scope === "badgeCounts");
+    const withoutBadgeFrames = (inbox: Inbox) => inbox.frames.filter((frame) => frame.scope !== "badgeCounts");
+
+    it("sends a committed change to every socket of the tenant as appModules, overview and a schema frame of the changed app module's database, and the badge counts to one person's sockets, and to no other tenant's socket", async () => {
       const { first, second, foreign } = await connectTenantTwoUsersAndForeign();
       const booksDatabaseId = await seedTenantZeroAndFindBooks();
       wireRealtimeHooks(writer());
 
       await setBooks(true);
-      await waitUntil(() => first.frames.length >= 3 && second.frames.length >= 3);
+      await waitUntil(() => first.frames.length + second.frames.length >= 7);
       await settle();
 
       const expected = [
@@ -969,10 +974,11 @@ describe("derived realtime invalidations (issues #1863, #1866, #1868, #1918, #19
         { type: "invalidate", scope: "overview" },
         { type: "invalidate", scope: "schema", databaseId: booksDatabaseId },
       ];
-      expect(first.frames).toHaveLength(3);
-      expect(first.frames).toEqual(expect.arrayContaining(expected));
-      expect(second.frames).toHaveLength(3);
-      expect(second.frames).toEqual(expect.arrayContaining(expected));
+      expect(withoutBadgeFrames(first)).toHaveLength(3);
+      expect(withoutBadgeFrames(first)).toEqual(expect.arrayContaining(expected));
+      expect(withoutBadgeFrames(second)).toHaveLength(3);
+      expect(withoutBadgeFrames(second)).toEqual(expect.arrayContaining(expected));
+      expect([...badgeFramesOf(first), ...badgeFramesOf(second)]).toEqual([BADGE_COUNTS]);
       expect(foreign.frames).toEqual([]);
     });
 
@@ -996,10 +1002,11 @@ describe("derived realtime invalidations (issues #1863, #1866, #1868, #1918, #19
       expect(foreign.frames).toEqual([]);
 
       await setBooks(true);
-      await waitUntil(() => first.frames.length >= 3 && second.frames.length >= 3);
+      await waitUntil(() => first.frames.length + second.frames.length >= 7);
       await settle();
-      expect(first.frames).toHaveLength(3);
-      expect(second.frames).toHaveLength(3);
+      expect(withoutBadgeFrames(first)).toHaveLength(3);
+      expect(withoutBadgeFrames(second)).toHaveLength(3);
+      expect([...badgeFramesOf(first), ...badgeFramesOf(second)]).toEqual([BADGE_COUNTS]);
       expect(foreign.frames).toEqual([]);
     });
 

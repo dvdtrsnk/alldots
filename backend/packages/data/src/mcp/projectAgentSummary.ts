@@ -34,6 +34,10 @@ export interface ProjectAgentSummary {
   attention: ProjectAgentAttention;
 }
 
+/**
+ * Not gated by `approvalRequestClosedSql`, on purpose: the count only feeds the display status of a run, which tells
+ * that the run waits for a decision without naming a request. The attention count of the project below is gated.
+ */
 async function readPendingApprovalCounts(client: PoolClient, runIds: readonly string[]): Promise<Map<string, number>> {
   const { rows } = await client.query<{ agent_run_id: string; pending: number }>(
     `SELECT agent_run_id, count(*)::int AS pending

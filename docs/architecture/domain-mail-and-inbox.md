@@ -1238,8 +1238,10 @@ on-demand content and attachment reads and the provider search.
 - `GET /api/inbox/cards` and `GET /api/inbox/cards/count` (the Inbox badge of the clients) leave out an open closed
   card, and so do `countOpenInboxCards` and the Overview `inboxPending`. The list and its `total` are built from the
   same set of hidden card ids, so they agree. The reads take no lock, and no envelope is read while no database is
-  closed. Approval cards are not proposal cards and are not left out. The card is not changed: once the app module is
-  on again it is listed, counted and confirmable.
+  closed. An approval card is left out by the rule of its approval request, not by the envelope rule (a request that
+  names what a disabled app module hides is closed, agents-approvals-and-ai.md, *Requests that name a disabled app
+  module's data*), and so is counted out of `countOpenInboxCards` and the Overview `inboxPending`. The card is not
+  changed: once the app module is on again it is listed, counted and confirmable.
 - `GET /api/inbox-types` leaves out an active type whose target database is closed (`listClosedInboxTargetKeys`, which
   recognition and the target catalog use as well).
 - Confirm, recompute and revise (`proposalActions.ts`, `proposalConfirm.ts`, `proposalRecompute.ts`), and the thread

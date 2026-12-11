@@ -273,7 +273,9 @@ async function buildProposalSummary(
 
 /**
  * The card each entry of the Journal reports on: the first live card that an Inbox item's `sourceInbox` edges lead to.
- * An Inbox item without a live card is absent.
+ * An Inbox item without a live card is absent. Two statements for any number of Inbox items: the edges of all of them,
+ * then the cards the edges lead to, so the generic reads of a Journal day (`journalInboxClosedTargetsHider`) can resolve
+ * the card of every entry of a page.
  */
 export async function listJournalEntryCards(
   client: PoolClient,
@@ -281,6 +283,7 @@ export async function listJournalEntryCards(
   inboxItemIds: readonly string[],
 ): Promise<Map<string, ItemRow>> {
   const cards = new Map<string, ItemRow>();
+  if (inboxItemIds.length === 0) return cards;
   const sourceInboxProperty = await propertiesStore.getPropertyByKey(
     client,
     processingProposalsDatabaseId,
@@ -290,13 +293,27 @@ export async function listJournalEntryCards(
     ? await relationsStore.getRelationDefinitionByPropertyId(client, sourceInboxProperty.id)
     : null;
   if (!relationDefinition) return cards;
+  const edges = await relationsStore.listRelationsForItems(client, relationDefinition.id, [...inboxItemIds]);
+  const wanted = new Set(inboxItemIds);
+  const leadsTo = new Map<string, string[]>();
+  for (const edge of edges) {
+    for (const [inboxItemId, other] of [
+      [edge.itemA, edge.itemB],
+      [edge.itemB, edge.itemA],
+    ] as const) {
+      if (wanted.has(inboxItemId)) leadsTo.set(inboxItemId, [...(leadsTo.get(inboxItemId) ?? []), other]);
+    }
+  }
+  const proposals = new Map(
+    (
+      await itemsStore.getItemsByIdsInDatabaseIncludingDeleted(client, processingProposalsDatabaseId, [
+        ...new Set([...leadsTo.values()].flat()),
+      ])
+    ).map((proposal) => [proposal.id, proposal] as const),
+  );
   for (const inboxItemId of inboxItemIds) {
-    for (const edge of await relationsStore.listRelationsForItem(client, relationDefinition.id, inboxItemId)) {
-      const proposal = await itemsStore.getItemById(
-        client,
-        processingProposalsDatabaseId,
-        relationsStore.otherSide(edge, inboxItemId),
-      );
+    for (const cardId of leadsTo.get(inboxItemId) ?? []) {
+      const proposal = proposals.get(cardId);
       if (proposal && !proposal.deletedAt) {
         cards.set(inboxItemId, proposal);
         break;

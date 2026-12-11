@@ -86,21 +86,32 @@ export function itemUnderAppModuleSatelliteSql(params: unknown[], itemAlias: str
 
 /**
  * A boolean SQL expression: true when the item aliased `itemAlias` is in the scope of the closed databases: it lies in
- * one (`closedDatabaseIdsParam` is the number of the bind parameter that holds their ids as a `uuid[]`), lies under one
- * (`itemUnderClosedDatabaseSql`), is a satellite of a disabled app module (`appModuleSatelliteHiddenSql`) or lies under
- * a satellite (`itemUnderAppModuleSatelliteSql`). The one place that says which items a disabled app module hides, for
- * the callers that have to decide it in SQL next to another condition. Binds the satellite rule's own values into
- * `params`, which already holds every earlier one. `itemAlias` is a table alias written by the caller, never a request
+ * one (`inClosedDatabaseSql` says so, as a condition on the item), lies under one (`itemUnderClosedDatabaseSql`), is a
+ * satellite of a disabled app module (`appModuleSatelliteHiddenSql`) or lies under a satellite
+ * (`itemUnderAppModuleSatelliteSql`). The one place that says which items a disabled app module hides, for the callers
+ * that have to decide it in SQL next to another condition. Binds the satellite rule's own values into `params`, which
+ * already holds every earlier one. `itemAlias` and `inClosedDatabaseSql` are SQL written by the caller, never a request
  * value.
  */
-export function itemInClosedScopeSql(params: unknown[], itemAlias: string, closedDatabaseIdsParam: number): string {
+export function itemInClosedScopeWithSql(params: unknown[], itemAlias: string, inClosedDatabaseSql: string): string {
   const satellite = appModuleSatelliteHiddenSql(params, {
     itemId: `${itemAlias}.id`,
     databaseId: `${itemAlias}.database_id`,
   });
   const underSatellite = itemUnderAppModuleSatelliteSql(params, itemAlias);
-  const inClosedDatabase = `${itemAlias}.database_id = ANY($${closedDatabaseIdsParam}::uuid[])`;
-  return `(${inClosedDatabase} OR ${itemUnderClosedDatabaseSql(itemAlias)} OR ${satellite} OR ${underSatellite})`;
+  return `(${inClosedDatabaseSql} OR ${itemUnderClosedDatabaseSql(itemAlias)} OR ${satellite} OR ${underSatellite})`;
+}
+
+/**
+ * `itemInClosedScopeWithSql` for a caller that holds the closed databases as a bound `uuid[]`:
+ * `closedDatabaseIdsParam` is the number of the bind parameter that holds their ids.
+ */
+export function itemInClosedScopeSql(params: unknown[], itemAlias: string, closedDatabaseIdsParam: number): string {
+  return itemInClosedScopeWithSql(
+    params,
+    itemAlias,
+    `${itemAlias}.database_id = ANY($${closedDatabaseIdsParam}::uuid[])`,
+  );
 }
 
 /**

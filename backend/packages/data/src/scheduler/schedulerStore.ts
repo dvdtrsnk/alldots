@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { enqueueJob } from "@alldots/queue";
 import { appModuleClosedSql } from "../appModules/closedAppModuleDatabases.js";
+import { closedAppModuleHeartbeatSql } from "../appModules/closedHeartbeats.js";
 import { tenantLane } from "../tenancy/tenantLane.js";
 import { NotFoundError, ValidationError } from "../errors.js";
 import { getDatabase } from "../chokePoint/databasesStore.js";
@@ -277,24 +278,6 @@ const SENSITIVE_PROJECT_HEARTBEAT_EXCLUSION = `NOT EXISTS (
       SELECT 1 FROM agent_database_grants caller_grant
       WHERE caller_grant.project_item_id = $1 AND caller_grant.database_id = own_grant.database_id
         AND caller_grant.access IN ('read', 'write')))`;
-
-/**
- * True for a heartbeat of a disabled app module: its project owns a closed database
- * (`databases.owner_project_item_id`), or it is an `onItemEvent` heartbeat whose rule names one. `heartbeat` is the
- * alias (or table name) of `project_heartbeats` in the surrounding statement, written by this code, never a request
- * value. The switches are read without a lock. The rule's id is compared in lower case: the rule schema accepts a
- * `uuid` in either case and stores it as written, while `uuid::text` is lower case. Casting the text to `uuid` instead
- * would raise on a malformed value wherever the planner evaluates it first.
- */
-function closedAppModuleHeartbeatSql(heartbeat: string): string {
-  return `(EXISTS (
-      SELECT 1 FROM databases closed_db
-      WHERE closed_db.owner_project_item_id = ${heartbeat}.project_item_id AND ${appModuleClosedSql("closed_db", "")})
-    OR EXISTS (
-      SELECT 1 FROM databases closed_db
-      WHERE ${heartbeat}.rule ->> 'kind' = 'onItemEvent' AND closed_db.id::text = lower(${heartbeat}.rule ->> 'databaseId')
-        AND ${appModuleClosedSql("closed_db", "")}))`;
-}
 
 /**
  * Oldest first, minus the sensitive exclusion and the heartbeats of a disabled app module; tenant isolation is the

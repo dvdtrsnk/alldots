@@ -659,10 +659,15 @@ and its gates are in
   (`GET /api/journal/periods/:type/:period`, which serves the day's item) calls it itself. A read without a reader, the
   compute of the day and the search index are not served this way: the search document of a day holds the text of its
   entries only, so it names no target. The reads take no lock, as the listings do.
-- **Approval requests and their notifications** (`appModules/closedApprovalRequests.ts`). A pending request whose
-  resource snapshot or operation input names an item, a database, a property or a view that a disabled app module hides
-  is left out of the approval list and page, the queue and the Inbox's approval cards, the pending count, the badge, the
-  project's pending approvals and the pending approval of a chat thread; it answers as an unknown request by id and
-  cannot be decided; its `approval_pending` notification is left out of the unread and resolved lists, answers as an
-  unknown id and is not pushed (`notificationSourceClosedSql`). The request is not changed and shows again, decidable,
-  once the app module is on (agents-approvals-and-ai.md, *Approval requests*). The reads take no lock.
+- **Approval requests and their notifications** (`appModules/closedApprovalRequests.ts`). A request whose resource
+  snapshot, operation input, heartbeat tool arguments or stored `database_ids` name an item, a database, a property, a
+  view, a heartbeat or a rule that a disabled app module hides, pending or decided, is left out of the approval lists,
+  page and queue, the Inbox's approval cards, every count (the pending count, the badge, the Inbox count, the Overview
+  and the project's pending approvals), the pending approval of a chat thread, the counts and ids of the run that asked,
+  and the Semp references to it; it answers as an unknown request by id and cannot be decided; its `approval_pending`
+  notification is left out of the unread and resolved lists, answers as an unknown id and is not pushed
+  (`notificationSourceClosedSql`). The request is not changed and shows again, decidable, once the app module is on
+  (agents-approvals-and-ai.md, *Approval requests*). The decision takes the switches `FOR SHARE`; the other reads take
+  no lock.
+- **The origin of an item** (`GET /api/items/:id/origin`) answers as for a missing origin when the item is hidden and
+  when the card that created it targets a closed database (the origin names that card), and lists no hidden sibling.

@@ -7,6 +7,8 @@ import { ModuleRegistry } from "@alldots/module-registry";
 import { runInTenant } from "@alldots/shared";
 import { PERSON_READER, type DatabaseReader } from "../agentGrants/agentDatabaseAccess.js";
 import { allowItemsForTurn, clearForRun } from "../agentGrants/agentRunReadAllowancesStore.js";
+import { getAgentRunDetail } from "../agentRuns/agentRunDetail.js";
+import { getAgentRun } from "../agentRuns/agentRunsStore.js";
 import { APP_MODULES, type AppModuleKey } from "../appModules/appModuleCatalog.js";
 import { isBlobHeldOnlyByHiddenItems } from "../blobs/closedBlobs.js";
 import {
@@ -87,9 +89,11 @@ import {
 } from "../scheduler/schedulerStore.js";
 import { searchItemGroups, type SearchItemGroupsInput } from "../search/searchItemsQuery.js";
 import { validateSempMessageRefs } from "../semp/sempMessageRefs.js";
+import { resolveSempHistoryContexts } from "../semp/sempRefHistory.js";
 import { readSempRefContext } from "../semp/sempRefReadContext.js";
 import { getSempStatusReport } from "../semp/sempStatusReport.js";
 import { getSempStatusSummary } from "../semp/sempStatusSummary.js";
+import { listSempThreads } from "../semp/sempThreadsListStore.js";
 import { listSempThreadMessages } from "../sempThreads/sempThreadsStore.js";
 import { getProfileAccountSummary } from "../tenancy/profileAccountSummary.js";
 import { computeDeleteImpact } from "../trash/deleteImpact.js";
@@ -275,6 +279,10 @@ function refusalShape(value: Attempt<unknown>, ...ids: string[]): string {
 }
 
 const LOWER = (text: string): string => text.toLowerCase();
+
+/** `ids` without `hidden`. */
+const without = (ids: readonly string[], hidden: readonly string[]): string[] =>
+  ids.filter((id) => !hidden.includes(id));
 
 /** `value` with the ids a refusal repeats because the request named them replaced; answers are left as they are. */
 function withoutEchoes(value: unknown, ids: readonly string[]): unknown {
@@ -1420,9 +1428,51 @@ async function pushedOf(ids: readonly string[]): Promise<string[]> {
   return sendWebPush.mock.calls.map(([, payload]) => payload.notificationId).sort();
 }
 
+/** What the detail of each run counts and lists of its approval requests, and the status it still shows. */
+async function runDetailsOf(client: PoolClient, runIds: readonly string[]) {
+  const details: Array<{
+    displayStatus: string;
+    approvals: Awaited<ReturnType<typeof getAgentRunDetail>>["approvals"];
+  }> = [];
+  for (const runId of runIds) {
+    const row = await getAgentRun(client, runId);
+    if (row === null) throw new Error(`The run ${runId} does not exist`);
+    const { displayStatus, approvals } = await getAgentRunDetail(client, row);
+    details.push({ displayStatus, approvals });
+  }
+  return details;
+}
+
+/** What a reference to each request reads as, whether a send accepts it, and whether the history keeps it. */
+async function refsToRequestsOf(requestIds: readonly string[]) {
+  const refs = requestIds.map((approvalRequestId) => ({ kind: "approvalRequest" as const, approvalRequestId }));
+  return {
+    contexts: await read(() =>
+      inTransaction(async (client) => {
+        const contexts: Array<Awaited<ReturnType<typeof readSempRefContext>>> = [];
+        for (const ref of refs) contexts.push(await readSempRefContext(client, ref));
+        return contexts;
+      }),
+    ),
+    // A refused reference fails the whole send, so each is validated alone.
+    accepted: await Promise.all(
+      refs.map(
+        async (ref) => "ok" in (await read(() => inTransaction((client) => validateSempMessageRefs(client, [ref])))),
+      ),
+    ),
+    history: await read(() =>
+      inTransaction(async (client) =>
+        (await resolveSempHistoryContexts(client, [refs])).map((page) => (Array.isArray(page) ? page.length : -1)),
+      ),
+    ),
+  };
+}
+
 /** What the approval channels tell of the requests of `f`, as the person who owns them reads them. */
 async function approvalChannelsOf(f: AppModuleLeakData) {
   const { open, requests, notifications } = approvalIdsOf(f);
+  const { decided: decidedRequests, runs: run } = channelsOf(f);
+  const decided = [decidedRequests.property.id, decidedRequests.view.id];
   const owner = world.userId;
   const ids = (rows: readonly { id: string }[]): string[] => rows.map(({ id }) => id).sort();
   const page = {
@@ -1458,6 +1508,30 @@ async function approvalChannelsOf(f: AppModuleLeakData) {
       notificationReads: await Promise.all(
         notifications.map(async (id) => (await getNotificationById(client, id)) !== null),
       ),
+      // The requests that were approved, whose operation then deleted the property and the view they name.
+      decidedPage: ids((await listApprovalRequestsPage(client, { ...page, status: "decided", cursor: null })).requests),
+      decidedQueuePage: ids(
+        (await listApprovalRequestsQueuePage(client, { ...page, status: "decided", cursor: null, locale: "en" })).rows,
+      ),
+      decidedOwned: ids(
+        (await Promise.all(decided.map((id) => getApprovalRequestForOwner(client, id, owner)))).flatMap((found) =>
+          found === null ? [] : [found],
+        ),
+      ),
+      decidedStates: ids(await listApprovalRequestStatesByIdsForOwner(client, decided, owner)),
+      // The pending approval a chat thread shows, which names what the request asks to do.
+      chatThreads: (
+        await listSempThreads(client, {
+          kinds: ["chat"],
+          subjectInboxItemId: null,
+          search: null,
+          cursor: null,
+          limit: 50,
+          locale: "en",
+        })
+      ).rows.flatMap((row) => (row.pendingApproval === null ? [] : [JSON.stringify(row.pendingApproval)])),
+      // The detail of each run that asked: what it counts and lists, and the status that still tells it waits.
+      runs: await runDetailsOf(client, [world.agent.runId, run.mcp, run.thread, run.tools]),
     })),
   );
   const decisions = await Promise.all(
@@ -1478,6 +1552,8 @@ async function approvalChannelsOf(f: AppModuleLeakData) {
     answers,
     decisions,
     pushed: await pushedOf([open.notificationId, ...notifications]),
+    // As the person attaches a reference to each request to a message, reads it and sees it in the history.
+    refs: await refsToRequestsOf(asked),
   };
 }
 
@@ -1550,8 +1626,9 @@ const SURFACES: Surface[] = [
       expect(closedSummary.collections).toHaveLength(openSummary.collections.length - f.databases.length);
       // The pending proposal cards of the app module (one into its database, one into the page of its item's subpage,
       // one into the page below its satellite, the sibling of a split card, and the proposed card of its item's entry
-      // on the Journal day) and its automation problem are not counted.
-      expect(closedSummary.inboxPending).toBe(openSummary.inboxPending - 5);
+      // on the Journal day), the pending request of an MCP run that deletes its item (an approval card) and its
+      // automation problem are not counted.
+      expect(closedSummary.inboxPending).toBe(openSummary.inboxPending - 6);
       expect(closedSummary.problemCount).toBe(openSummary.problemCount - 1);
     },
   }),
@@ -2159,6 +2236,7 @@ const SURFACES: Surface[] = [
       f.pageCard.cardId,
       f.satellitePageCard.cardId,
       f.siblingCardId,
+      channelsOf(f).approvals.mcp.id,
       ...(f.inboxTypeId === null ? [] : [f.inboxTypeId]),
     ],
     echoes: (f) => [f.card.cardId, f.pageCard.cardId, f.satellitePageCard.cardId, f.siblingCardId, f.database.id],
@@ -2166,9 +2244,15 @@ const SURFACES: Surface[] = [
       expect(okOf(closed.targets).map((target) => target.databaseId)).not.toContain(f.database.id);
       expect(okOf(closed.targets)).toHaveLength(okOf(open.targets).length - f.databases.length);
       // The card into the database, the card into the page of the item's subpage, the card into the page below the Files
-      // item (a satellite), the sibling of a split card and the proposed card of the item's entry on the Journal day.
-      expect(okOf(closed.cardsCount)).toBe(okOf(open.cardsCount) - 5);
-      expect(okOf(closed.cards).total).toBe(okOf(open.cards).total - 5);
+      // item (a satellite), the sibling of a split card, the proposed card of the item's entry on the Journal day, and
+      // the approval card of the request of an MCP run that deletes the item.
+      const approvalCardIds = (list: typeof closed.cards) =>
+        okOf(list).cards.flatMap((card) => (card.source === "approval" ? [card.cardId] : []));
+      const mcpRequestId = channelsOf(f).approvals.mcp.id;
+      expect(approvalCardIds(open.cards)).toContain(mcpRequestId);
+      expect(approvalCardIds(closed.cards)).toEqual(without(approvalCardIds(open.cards), [mcpRequestId]));
+      expect(okOf(closed.cardsCount)).toBe(okOf(open.cardsCount) - 6);
+      expect(okOf(closed.cards).total).toBe(okOf(open.cards).total - 6);
       const [closedTypes, openTypes] = [bodyOf(typesSchema, closed.types), bodyOf(typesSchema, open.types)];
       expect(closedTypes.types).toHaveLength(openTypes.types.length - (f.inboxTypeId === null ? 0 : 1));
       // The card of the app module reads as a proposal that does not exist, and its thread says nothing of it.
@@ -2477,10 +2561,12 @@ const SURFACES: Surface[] = [
       item: await originOf(f.item.id),
       filesItem: await originOf(f.filesItem.id),
       holder: await originOf(channelsOf(f).origin.visibleItemId),
+      closedCardHolder: await originOf(channelsOf(f).origin.closedCard.visibleItemId),
       missing: await originOf(MISSING_ID),
     }),
-    // The origin of the holder lists the item and its Files item as its siblings, by id and by title.
-    shows: (f) => [f.item.id, f.title, f.filesItem.id, f.filesTitle],
+    // The origin of the holder lists the item and its Files item as its siblings, by id and by title; the origin of
+    // the Person that a card writing to the item created names that card.
+    shows: (f) => [f.item.id, f.title, f.filesItem.id, f.filesTitle, channelsOf(f).origin.closedCard.proposalId],
     expectClosed: (closed, open, f) => {
       const { origin } = channelsOf(f);
       expect(failureOfAttempt(open.missing)).toMatchObject(ORIGIN_NOT_FOUND);
@@ -2488,10 +2574,19 @@ const SURFACES: Surface[] = [
         expect(okOf(answer)).toMatchObject({ status: 200, body: { proposalId: origin.proposalId } });
       }
       expect(siblingIdsOf(okOf(open.holder))).toEqual([f.item.id, f.filesItem.id].sort());
+      expect(okOf(open.closedCardHolder)).toMatchObject({
+        status: 200,
+        body: { proposalId: origin.closedCard.proposalId, sourceText: origin.sourceText },
+      });
       // The item and its satellite answer as an item that does not exist, in the same words.
       expect(refusalShape(closed.item, f.item.id)).toBe(refusalShape(closed.missing, MISSING_ID));
       expect(refusalShape(closed.filesItem, f.filesItem.id)).toBe(refusalShape(closed.missing, MISSING_ID));
       expect(failureOfAttempt(closed.item)).toMatchObject(ORIGIN_NOT_FOUND);
+      // A Person that stays visible, created by a card that writes to the app module's item, answers as an item with no
+      // origin: the card is one that does not exist for every Inbox read.
+      expect(refusalShape(closed.closedCardHolder, origin.closedCard.visibleItemId)).toBe(
+        refusalShape(closed.missing, MISSING_ID),
+      );
       // What stays visible keeps its origin, without the siblings that are gone.
       expect(okOf(closed.holder)).toMatchObject({
         status: 200,
@@ -2583,13 +2678,14 @@ const SURFACES: Surface[] = [
     observe: (f) => approvalChannelsOf(f),
     shows: (f) => {
       const { requests, notifications } = approvalIdsOf(f);
-      return [...requests, ...notifications];
+      const { decided } = channelsOf(f);
+      return [...requests, ...notifications, decided.property.id, decided.view.id];
     },
-    expectClosed: ({ answers, decisions, pushed }, open, f) => {
+    expectClosed: ({ answers, decisions, pushed, refs }, open, f) => {
       const { open: asked, requests, notifications } = approvalIdsOf(f);
+      const { decided, approvals } = channelsOf(f);
+      const decidedIds = [decided.property.id, decided.view.id].sort();
       const [closedAnswers, openAnswers] = [okOf(answers), okOf(open.answers)];
-      const without = (ids: readonly string[], hidden: readonly string[]): string[] =>
-        ids.filter((id) => !hidden.includes(id));
       // The list, the page, the queue and its page, as the person reads them.
       for (const list of ["pending", "page", "queue", "queuePage"] as const) {
         expect(openAnswers[list], list).toEqual(expect.arrayContaining([asked.id, ...requests]));
@@ -2605,6 +2701,11 @@ const SURFACES: Surface[] = [
       expect(closedAnswers.owned).toEqual([asked.id]);
       expect(closedAnswers.states).toEqual([asked.id]);
       expect(closedAnswers.statesOfAnyOwner).toEqual([asked.id]);
+      // The requests that were decided are hidden too, though the property and the view they name are deleted.
+      for (const list of ["decidedPage", "decidedQueuePage", "decidedOwned", "decidedStates"] as const) {
+        expect(openAnswers[list], list).toEqual(expect.arrayContaining(decidedIds));
+        expect(closedAnswers[list], list).toEqual(without(openAnswers[list], decidedIds));
+      }
       expect(decisions).toEqual([{ ok: "decided" }, ...requests.map(() => ({ ok: "unknown" }))]);
       expect(open.decisions).toEqual([{ ok: "decided" }, ...requests.map(() => ({ ok: "decided" }))]);
       // The notifications: not unread, not found by id, and no push for them.
@@ -2614,6 +2715,45 @@ const SURFACES: Surface[] = [
       expect(closedAnswers.notificationReads.some(Boolean)).toBe(false);
       expect(open.pushed).toEqual([asked.notificationId, ...notifications].sort());
       expect(pushed).toEqual([asked.notificationId]);
+      // The pending approval of the two chat threads that asked, which names what the request does.
+      expect(openAnswers.chatThreads).toHaveLength(closedAnswers.chatThreads.length + 2);
+      // The run that asked: what its detail counts and lists leaves out the requests of the app module, and its status
+      // still tells that the run waits for a decision. The run of the agent's project also holds the requests of the
+      // other app modules and the one that stays open, so its numbers fall by what the app module's requests held.
+      const onAgentRun = (
+        ["item", "satellite", "relation", "database", "property", "relationProperty", "view"] as const
+      ).map((key) => approvals[key].id);
+      const [closedRuns, openRuns] = [closedAnswers.runs, openAnswers.runs];
+      expect(closedRuns.map((run) => run.displayStatus)).toEqual(openRuns.map(() => "waiting_approval"));
+      expect(openRuns.map((run) => run.displayStatus)).toEqual(openRuns.map(() => "waiting_approval"));
+      expect(closedRuns[0]?.approvals).toEqual({
+        count: openRuns[0]!.approvals.count - onAgentRun.length - decidedIds.length,
+        pending: openRuns[0]!.approvals.pending - onAgentRun.length,
+        approved: openRuns[0]!.approvals.approved - decidedIds.length,
+        rejected: 0,
+        requestIds: without(openRuns[0]!.approvals.requestIds, [...onAgentRun, ...decidedIds]),
+      });
+      expect(openRuns[0]?.approvals.requestIds).toEqual(expect.arrayContaining([...onAgentRun, ...decidedIds]));
+      // The runs of an MCP client, of a chat thread and of the heartbeat tools hold only requests of the app module.
+      const askedByRun = [
+        [approvals.mcp.id],
+        [approvals.thread.id],
+        [approvals.heartbeatProject.id, approvals.heartbeatRule.id, approvals.heartbeatOf.id],
+      ];
+      for (const [index, ids] of askedByRun.entries()) {
+        const [closedRun, openRun] = [closedRuns[index + 1], openRuns[index + 1]];
+        expect(openRun?.approvals.requestIds.slice().sort()).toEqual([...ids].sort());
+        expect(openRun?.approvals).toMatchObject({ count: ids.length, pending: ids.length });
+        expect(closedRun?.approvals).toEqual({ count: 0, pending: 0, approved: 0, rejected: 0, requestIds: [] });
+      }
+      // A reference to a request: read as one that does not exist, refused by a send, and left out of the history.
+      const [closedRefs, openRefs] = [okOf(refs.contexts), okOf(open.refs.contexts)];
+      expect(openRefs.every((context) => context !== null)).toBe(true);
+      expect(closedRefs.map((context) => context !== null)).toEqual([true, ...requests.map(() => false)]);
+      expect(open.refs.accepted).toEqual([true, ...requests.map(() => true)]);
+      expect(refs.accepted).toEqual([true, ...requests.map(() => false)]);
+      expect(okOf(open.refs.history)).toEqual([1 + requests.length]);
+      expect(okOf(refs.history)).toEqual([1]);
     },
   }),
 ];
