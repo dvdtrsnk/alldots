@@ -1153,6 +1153,12 @@ on-demand content and attachment reads and the provider search.
 - `alldots.tick` (`inbox/inboxTickAction.ts`) reads at REPEATABLE READ (`withTickTransaction`), calls the model
   outside, and writes at READ COMMITTED (`withTickWriteTransaction`): lock source `FOR UPDATE`, re-read
   properties/type edge/attachment hashes fresh, skip on fingerprint mismatch, hold the source to commit.
+- The read phase reads the switches of the tenant's app modules without a lock and starts no work for a closed
+  database (data-model-and-writes.md, *App modules*). An item whose type targets a closed database gets no
+  snapshot: no model call, no page request and no card, and the item keeps its type, so the first tick after the app
+  module is switched on computes it. Recognition's active types leave out every type whose target database is
+  closed, for the model and for the choices of a clarification. Work a tick had already started when the app module
+  was switched off still writes its card.
 - Source-input writers (attachments, the Inbox type edge hooks, `Processing proposals.sourceInbox` association
   hooks) take the same source lock before mutating. Multi-source operations lock sources in id order.
 - Rules that keep the confirm path (card first, then source) deadlock-free:
@@ -1188,6 +1194,10 @@ on-demand content and attachment reads and the provider search.
 - Only four built-in kinds, ≤ 20 entries each (`CONTEXT_LIMIT_PER_KIND`), texts cut at 100 chars: projects
   `id,name,status`; people `id,name,relationship`; companies
   `id,name,registrationNumber`; events `id,name,type,date` (capture date −1 … +14 days).
+- The writable target catalog (`listWritableProposalTargets`) lists every non-archived system database except the
+  Inbox's own and the databases of a disabled app module. An operation of a multi-step answer only creates into it,
+  and a direct target of recognition that is not in it leaves the card in `needsClarification`, because the target
+  database is taken from the catalog.
 - Plus capture facts, `text` or `transcribedText`, and for recompute the card's previous state. Budget
   900 KiB (`REQUEST_BUDGET_BYTES`); workspace entries are dropped events → companies → people →
   projects; item text and facts are never cut.
