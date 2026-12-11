@@ -21,8 +21,8 @@ import {
 import { CAPABILITY_IDS, type AuthenticatedActor } from "@alldots/shared";
 import { createGenericOperationGateway } from "../genericOperationGateway.js";
 
-// What an agent run and an external `/mcp` client are told about a database of a disabled app module, through the
-// generic operation gateway the AgentTool and MCP composition roots call. The switches are written by the production
+// What an agent run, an external `/mcp` client and the signed-in person are told about a database of a disabled app
+// module, through the generic operation gateway the AgentTool, MCP and REST composition roots call. The switches are written by the production
 // route, `PATCH /api/app-modules`; a new tenant starts with every app module off.
 
 const metadataResolver: CollectionMetadataResolver = {
@@ -60,6 +60,9 @@ const gateway = () => createGenericOperationGateway(pool, metadataResolver);
 
 /** `/mcp` on the user's own token: no run credential, so no project, and the external-client marker. */
 const external = (): AuthenticatedActor => ({ userId, externalClient: true });
+
+/** A REST session of the signed-in person, as `restActor` makes it. */
+const person = (): AuthenticatedActor => ({ userId, restSession: true });
 
 /** The production write of the switches: `PATCH /api/app-modules`. */
 async function setModules(modules: Partial<Record<AppModuleKey, boolean>>): Promise<void> {
@@ -186,6 +189,115 @@ describe.each([
     await inTenantZero(async () => {
       const breadcrumbsOf = async () => {
         const page = await gateway().invoke("page.get", actor(), ALL_CAPABILITIES, { itemId: leaf.id });
+        if (!("breadcrumbs" in page)) throw new Error("Expected the summary format");
+        return page.breadcrumbs;
+      };
+      const noteEntry = { itemId: note.id, title: "Open note", databaseKey: null };
+      const leafEntry = { itemId: leaf.id, title: "Open leaf", databaseKey: null };
+
+      expect(await breadcrumbsOf()).toEqual([noteEntry, leafEntry]);
+
+      await setModules({ books: true });
+      expect(await breadcrumbsOf()).toEqual([
+        { itemId: dune.id, title: "Dune", databaseKey: "books" },
+        noteEntry,
+        leafEntry,
+      ]);
+    });
+  });
+});
+
+describe("the signed-in person", () => {
+  const NOT_FOUND = { status: 404, code: "not_found" };
+
+  it("is told of no closed database by database.list, and of each once its app module is on", async () => {
+    await inTenantZero(async () => {
+      const listed = async () =>
+        (await gateway().invoke("database.list", person(), ALL_CAPABILITIES, { limit: 200 })).items.map(
+          (database) => database.id,
+        );
+
+      const closed = await listed();
+      expect(closed).not.toContain(books.id);
+      expect(closed).not.toContain(movies.id);
+      expect(closed).toContain(projectsDatabase.id);
+
+      await setModules({ books: true });
+      const open = await listed();
+      expect(open).toContain(books.id);
+      expect(open).not.toContain(movies.id);
+    });
+  });
+
+  it("is refused item.get, database.get, item.count and database.facets of a closed database as a missing object, and served once its app module is on", async () => {
+    await inTenantZero(async () => {
+      const calls = {
+        "item.get": {
+          call: () => gateway().invoke("item.get", person(), ALL_CAPABILITIES, { itemId: dune.id }),
+          details: { resource: "item", itemId: dune.id },
+        },
+        "database.get": {
+          call: () => gateway().invoke("database.get", person(), ALL_CAPABILITIES, { databaseId: books.id }),
+          details: { resource: "database", databaseId: books.id },
+        },
+        "item.count": {
+          call: () =>
+            gateway().invoke("item.count", person(), ALL_CAPABILITIES, {
+              items: [{ databaseId: projectsDatabase.id }, { databaseId: books.id }],
+            }),
+          details: { resource: "database", databaseId: books.id },
+        },
+        "database.facets": {
+          call: () =>
+            gateway().invoke("database.facets", person(), ALL_CAPABILITIES, {
+              databaseId: books.id,
+              facets: ["status"],
+            }),
+          details: { resource: "database", databaseId: books.id },
+        },
+      };
+
+      for (const [name, { call, details }] of Object.entries(calls)) {
+        const refusal = await call().then(
+          () => undefined,
+          (error: unknown) => error,
+        );
+        expect(refusal, name).toMatchObject({ ...NOT_FOUND, details });
+        expect(
+          JSON.stringify({ message: String(refusal), details: Reflect.get(Object(refusal), "details") }),
+          name,
+        ).not.toContain("Dune");
+      }
+
+      await setModules({ books: true });
+      for (const [name, { call }] of Object.entries(calls)) await expect(call(), name).resolves.toBeDefined();
+    });
+  });
+
+  it("is refused page.get of the page of a closed database, in both formats, as a missing item, and served it once its app module is on", async () => {
+    await inTenantZero(async () => {
+      const calls = {
+        summary: () => gateway().invoke("page.get", person(), ALL_CAPABILITIES, { itemId: dune.id }),
+        markdown: () =>
+          gateway().invoke("page.get", person(), ALL_CAPABILITIES, { itemId: dune.id, format: "markdown" }),
+      };
+
+      for (const [format, call] of Object.entries(calls)) {
+        await expect(call(), format).rejects.toMatchObject({
+          ...NOT_FOUND,
+          details: { resource: "item", itemId: dune.id },
+        });
+      }
+
+      await setModules({ books: true });
+      for (const [format, call] of Object.entries(calls)) await expect(call(), format).resolves.toBeDefined();
+    });
+  });
+
+  it("is given a page trail without an ancestor in a closed database, and with it once its app module is on", async () => {
+    await inTenantZero(async () => {
+      const breadcrumbsOf = async () => {
+        const page = await gateway().invoke("page.get", person(), ALL_CAPABILITIES, { itemId: leaf.id });
         if (!("breadcrumbs" in page)) throw new Error("Expected the summary format");
         return page.breadcrumbs;
       };
