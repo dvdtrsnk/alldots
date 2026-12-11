@@ -150,7 +150,9 @@ export function createItemRoutes(
           );
           const last = path.at(-1);
           if (!last) throw new NotFoundError(`Item ${id} not found`, { resource: "item", itemId: id });
-          const projection = includeDerived ? await chokePoint.getDerivedValuesForItems([id], PERSON_READER) : undefined;
+          const projection = includeDerived
+            ? await chokePoint.getDerivedValuesForItems([id], PERSON_READER)
+            : undefined;
           const links = includeLinks
             ? ((await chokePoint.getValueLinksForItems([id], includeDerived, projection, PERSON_READER)).get(id) ?? {})
             : undefined;
@@ -347,9 +349,13 @@ export function createItemRoutes(
         // Same permission as `GET /api/items/:id`; an unknown, trashed and other-tenant id answer
         // alike, and so does an item in a closed database or a satellite. Several statements share one
         // repeatable-read snapshot, because under READ COMMITTED the four parts could disagree.
-        const impact = await withTransaction(pool, (client) => computeDeleteImpact(client, id, resolver, PERSON_READER), {
-          isolation: "repeatable_read",
-        });
+        const impact = await withTransaction(
+          pool,
+          (client) => computeDeleteImpact(client, id, resolver, PERSON_READER),
+          {
+            isolation: "repeatable_read",
+          },
+        );
         if (!impact) throw new NotFoundError(`Item ${id} not found`, { resource: "item", itemId: id });
         return { status: 200, body: impact };
       },

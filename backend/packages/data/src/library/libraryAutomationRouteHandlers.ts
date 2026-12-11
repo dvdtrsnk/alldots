@@ -36,8 +36,9 @@ export async function readJobConfig(client: PoolClient, database: DatabaseRow): 
 /**
  * The database of a live Books or Movies/TV item. A missing id, another tenant's id, a trashed item, an item of another
  * database and an item of a closed database (its app module is off) are the same 404. Every Library route runs it
- * before it reads or writes anything, in the caller's transaction, so the switch rows it takes stay held until that
- * transaction ends.
+ * before it reads or writes anything. In a transaction the switch rows it takes `FOR SHARE` stay held until the
+ * transaction ends; the select route's first read has no transaction, and the write transaction that follows it
+ * refuses a closed database itself.
  */
 export async function locateLibraryItem(client: PoolClient, itemId: string): Promise<DatabaseRow> {
   const [located] = await itemsStore.getItemsByIdsIncludingDeleted(client, [itemId]);
