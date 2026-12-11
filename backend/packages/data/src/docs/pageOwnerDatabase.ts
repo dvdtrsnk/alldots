@@ -5,6 +5,7 @@ import {
   type DatabaseReader,
   type RequiredAgentDatabaseAccess,
 } from "../agentGrants/agentDatabaseAccess.js";
+import { isAppModuleSatellite } from "../appModules/closedAppModuleDatabases.js";
 import * as databasesStore from "../chokePoint/databasesStore.js";
 import { getItemsByIdsIncludingDeleted } from "../chokePoint/itemsStore.js";
 import { NotFoundError, ValidationError } from "../errors.js";
@@ -82,7 +83,8 @@ export function pageItemNotFound(itemId: string): NotFoundError {
  * The single page access check for agents' projects, external `/mcp` clients and the signed-in person; must run in the
  * transaction of the guarded read or write. An agent also needs access to sensitive databases its host item is linked
  * to. No reader (the system) means no check. The person is refused a page of a closed app-module database as a missing
- * item, naming the item it asked for, not its host, and is not refused a page whose host cannot be reached. The
+ * item, naming the item it asked for, not its host, and is not refused a page whose host cannot be reached. Every
+ * reader is refused the page of a satellite of a disabled app module, or of a subpage under one, in the same way. The
  * refusal is the one `asMissing` builds, the answer of the operation for an item it cannot find, or else `Item <id> not
  * found`, which is the answer of the service for one.
  */
@@ -112,4 +114,6 @@ export async function assertAgentPageAccess(
     isPersonReader(reader) ? itemId : hostItemId,
     asMissing,
   );
+  // A satellite of a disabled app module has no page for any reader, nor has a subpage under one.
+  if (await isAppModuleSatellite(client, hostItemId)) throw asMissing?.() ?? pageItemNotFound(itemId);
 }

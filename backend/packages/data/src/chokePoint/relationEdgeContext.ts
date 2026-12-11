@@ -6,7 +6,7 @@ import { ForbiddenError, ValidationError } from "../errors.js";
 import type { PropertyRow, RelationDefinitionRow } from "../types.js";
 import * as propertiesStore from "./propertiesStore.js";
 import * as relationsStore from "./relationsStore.js";
-import { assertDatabaseAppModuleOpen, assertDatabaseNotArchived } from "./databaseGuards.js";
+import { assertDatabaseAppModuleOpen, assertDatabaseNotArchived, assertItemAppModuleOpen } from "./databaseGuards.js";
 import { assertValueLinkHandoff, VALUE_LINKS_OWNER_PROCESS } from "./valueLinkWrites.js";
 import { assertWriterDatabaseAccess } from "../agentGrants/agentDatabaseAccess.js";
 import type { WriterIdentity } from "./writerKind.js";
@@ -20,13 +20,19 @@ export async function assertRelationDatabasesNotArchived(
   await assertDatabaseNotArchived(client, context.targetDatabaseId);
 }
 
-/** An edge write the actor requested touches an item on each side, so neither database may belong to a disabled app module. */
+/**
+ * An edge write the actor requested touches an item on each side, so neither database may belong to a disabled app
+ * module, and neither named item may be a satellite of one.
+ */
 export async function assertRelationDatabasesAppModuleOpen(
   client: PoolClient,
   context: RelationEdgeContext,
+  endpoints: RelationEndpointItems = {},
 ): Promise<void> {
   await assertDatabaseAppModuleOpen(client, context.property.databaseId);
   await assertDatabaseAppModuleOpen(client, context.targetDatabaseId);
+  if (endpoints.callerItemId !== undefined) await assertItemAppModuleOpen(client, endpoints.callerItemId);
+  if (endpoints.targetItemId !== undefined) await assertItemAppModuleOpen(client, endpoints.targetItemId);
 }
 
 /** The items an edge write names; an endpoint left out is not item-checked (a cleared single-valued relation has no target). */
