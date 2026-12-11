@@ -486,6 +486,20 @@ and its gates are in
   waits for a write that passed the check and a write that starts after it commits is refused. Every caller of these
   functions with a non-system writer inherits the refusal, the Inbox confirm and the Library and Recipes routes
   included. The same callers refuse a write to a satellite (next bullet).
+- **Schema writes** (`assertReaderDatabaseWrite`, `assertReaderPropertyWrite` and `assertReaderViewWrite` in
+  `chokePoint/readerObjectAccess.ts`). The database, property and view writes a person, an agent run or an external
+  `/mcp` client requested are refused with 403 `app_module_disabled` against a closed database, ahead of the reader's
+  own access check: `database.patch`, `database.archive`, `database.restore`, `property.create`, `property.patch`,
+  `property.delete`, the select-option writes, `view.create`, `view.patch` and `view.delete`. A relation property is
+  checked for the database it lies in and for the database it points into, where its paired side lives and which a
+  patch or delete of this side reaches; `createRelationProperty` checks its source and its target database.
+  `computeDestructiveResourceProjection` runs the check for `database.archive`, `property.delete` and `view.delete`
+  ahead of its other checks, so no approval request is stored for a closed database, and the replay of a request
+  approved before the switch ends it as `conflict` without writing. The check takes the switch rows `FOR SHARE` in the
+  write's transaction as the item writes do. A call to the choke point without a reader is the system writer's and is
+  not refused, so the seed and provisioning create and change the databases of a disabled app module as before. The
+  reads of the same objects answer a closed database as one that does not exist (agents-approvals-and-ai.md,
+  *Per-database grants*).
 - **Satellites** (`appModuleSatelliteHiddenSql` in `appModules/closedAppModuleDatabases.ts`). Some items of open
   databases exist only for an app module: the system project that owns a closed database
   (`databases.owner_project_item_id`), and an item of the Files or Inbox database that has at least one live relation
