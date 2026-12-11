@@ -57,8 +57,8 @@ async function decide(client: PoolClient, messages: readonly DatabaseInvalidatio
 }
 
 /**
- * Reads the closed databases of a tenant, in its scope and from the database every time, before a message that names
- * a database is sent. Messages that arrive while a read is running wait for it and are decided together by the next
+ * Reads the closed databases of a tenant, in its scope and from the database, never from a cache, before a message
+ * that names a database is sent. Messages that arrive while a read is running wait for it and are decided together by the next
  * read, which starts after they arrived. A failed read drops its messages: a client heals by refetching, and a frame
  * about a database that may be closed must not be sent.
  */

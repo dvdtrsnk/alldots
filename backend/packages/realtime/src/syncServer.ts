@@ -115,9 +115,9 @@ function rejectUpgrade(socket: Duplex): void {
  *   `agentRuns`, `notificationPreferences`, `badgeCounts`, `account`) go only to the named user and are dropped when no
  *   user is named; the other scopes go tenant-wide, narrowed to one user when the message names one. An `item`,
  *   `relation` or `schema` invalidation, and a document invalidation, is dropped while a database it names is closed
- *   because its app module is off; the closed databases are read from the database for each of them, in the tenant's
- *   scope. The `schema` invalidation of an app module switch is delivered even for a closed database, so a client drops
- *   it.
+ *   because its app module is off; the closed databases are read from the database, in the tenant's scope, after the
+ *   message arrived, never from a cache. The `schema` invalidation of an app module switch is delivered even for a
+ *   closed database, so a client drops it.
  * - `notification_created` / `notification_read_state` fetch the current row and send it only to its own `userId`:
  *   the one place a full row is sent, because a notification's pre-rendered `title` has no second enforcement layer.
  * - `doc_update` fans out to `docSync`, which forwards it only to sockets that have that document open.
