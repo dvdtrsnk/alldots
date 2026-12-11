@@ -250,7 +250,10 @@ export interface ManualHeartbeatFireRequest {
   trigger: ManualHeartbeatFireTrigger;
   /** `true` on the HTTP route (an active run or waiting job refuses); `false` on the agent tool (repeats merge). */
   refuseWhileActive: boolean;
-  /** `true` on the agent tool, which may not reach a heartbeat of a disabled app module; the HTTP routes may. */
+  /**
+   * `true` on the agent tool and on the person's trigger route, which may not reach a heartbeat of a disabled app
+   * module; the retry of a run may.
+   */
   hideClosedAppModules?: boolean;
   /** Defaults to `manualHeartbeatFireJobKey` of the heartbeat. */
   jobKey?: string;

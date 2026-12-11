@@ -6,7 +6,8 @@ import { requireUuidParam } from "../customRoute.js";
 
 /**
  * `POST /api/heartbeats/:id/trigger`: a person runs an automation now, attributed to the session user
- * with no parent run; the body is not read. Another tenant's id gets the same `not_found` as an unknown one.
+ * with no parent run; the body is not read. Another tenant's id and the id of a heartbeat of a disabled app module
+ * (`hideClosedAppModules`) get the same `not_found` as an unknown one, and enqueue nothing.
  *
  * The check and enqueue share one transaction under the heartbeat's row lock, so a second tap while the
  * first is waiting or running gets `409 heartbeat_running`.
@@ -23,6 +24,7 @@ export function createTriggerHeartbeatRouteHandler(pool: Pool) {
         projectItemId: null,
         trigger: { triggeredByUserId: ctx.identity.user.id },
         refuseWhileActive: true,
+        hideClosedAppModules: true,
       }),
     );
     return { status: 202, body: { jobKey: fired.jobKey, activeRun: null } };
