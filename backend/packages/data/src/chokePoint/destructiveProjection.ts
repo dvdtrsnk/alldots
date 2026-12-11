@@ -31,7 +31,12 @@ import {
 } from "./relationEdgeContext.js";
 import { reserveBreakingLinks, reserveEdgeLinks, type BreakingValueLinks } from "./valueLinkApproval.js";
 import { assertWriterDatabaseAccess, readerOfWriter } from "../agentGrants/agentDatabaseAccess.js";
-import { assertDatabaseAppModuleOpen, assertItemAppModuleOpen } from "./databaseGuards.js";
+import {
+  assertDatabaseAppModuleOpen,
+  assertItemAppModuleOpen,
+  assertPropertyAppModuleOpen,
+  assertViewAppModuleOpen,
+} from "./databaseGuards.js";
 import { assertWriterDeleteCascadeAccess } from "./itemSubtreeAccess.js";
 
 /** The approval-gated destructive kinds a `resource_snapshot` can carry; the `page_*` and `journal_merge` kinds are computed outside the choke point. */
@@ -330,6 +335,7 @@ export async function computeDestructiveResourceProjection(
       };
     }
     case "database.archive": {
+      await assertDatabaseAppModuleOpen(client, check.input.databaseId);
       const database = await databasesStore.getDatabase(client, check.input.databaseId);
       if (!database) throw new NotFoundError(`Database ${check.input.databaseId} not found`);
       if (database.system) {
@@ -338,6 +344,7 @@ export async function computeDestructiveResourceProjection(
       return { snapshot: buildResourceSnapshot("database_archive", database.id, database), currentResource: database };
     }
     case "property.delete": {
+      await assertPropertyAppModuleOpen(client, check.input.propertyId);
       const property = await propertiesStore.getProperty(client, check.input.propertyId);
       if (!property) throw new NotFoundError(`Property ${check.input.propertyId} not found`);
       // Loaded before the relation-type checks only so a rejection can report `currentResource`; the real
@@ -374,6 +381,7 @@ export async function computeDestructiveResourceProjection(
       return { snapshot: buildResourceSnapshot("property_delete", property.id, projected), currentResource: projected };
     }
     case "view.delete": {
+      await assertViewAppModuleOpen(client, check.input.viewId);
       const view = await viewsStore.getView(client, check.input.viewId);
       if (!view) throw new NotFoundError(`View ${check.input.viewId} not found`);
       try {

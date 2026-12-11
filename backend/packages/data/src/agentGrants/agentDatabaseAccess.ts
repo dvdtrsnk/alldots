@@ -28,8 +28,9 @@ export interface ExternalClientReader {
 }
 
 /**
- * The signed-in person on a REST session. Only closed app-module databases are refused to it: sensitivity, grants,
- * inherited sensitivity and read allowances do not apply.
+ * The signed-in person on a REST session, and the reader of an agent's property, view and database-schema operations.
+ * Only closed app-module databases are refused to it: sensitivity, grants, inherited sensitivity and read allowances do
+ * not apply.
  */
 export interface PersonReader {
   person: true;

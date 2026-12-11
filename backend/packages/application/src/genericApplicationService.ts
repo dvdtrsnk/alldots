@@ -160,26 +160,19 @@ export function createGenericApplicationService(
 
     async patchDatabase(actor, input) {
       assertNonEmptyPatch(input.patch);
-      return chokePoint.patchDatabase(
-        input.databaseId,
-        input.patch,
-        actor.userId,
-        resolver,
-        externalClientReaderOf(actor),
-      );
+      return chokePoint.patchDatabase(input.databaseId, input.patch, actor.userId, resolver, schemaReaderOf(actor));
     },
 
     async archiveDatabase(actor, input) {
-      return chokePoint.archiveDatabase(input.databaseId, actor.userId, externalClientReaderOf(actor));
+      return chokePoint.archiveDatabase(input.databaseId, actor.userId, schemaReaderOf(actor));
     },
 
     async restoreDatabase(actor, input) {
-      return chokePoint.restoreDatabase(input.databaseId, actor.userId, externalClientReaderOf(actor));
+      return chokePoint.restoreDatabase(input.databaseId, actor.userId, schemaReaderOf(actor));
     },
 
-    // The property and view operations below pass only the external client's reader (their writes) or that and the
-    // person's (their reads, `schemaReaderOf`), decided in the data layer inside the operation's transaction; an
-    // agent's project is not passed on these paths.
+    // The database, property and view operations above and below pass `schemaReaderOf(actor)` for their reads and their
+    // requested writes, decided in the data layer inside the operation's transaction.
     async listProperties(actor, input) {
       return chokePoint.listProperties(input.databaseId, schemaReaderOf(actor));
     },
@@ -215,7 +208,7 @@ export function createGenericApplicationService(
               : undefined,
           },
           actor.userId,
-          externalClientReaderOf(actor),
+          schemaReaderOf(actor),
         );
         return property;
       }
@@ -230,7 +223,7 @@ export function createGenericApplicationService(
           owner: "user",
         },
         actor.userId,
-        externalClientReaderOf(actor),
+        schemaReaderOf(actor),
       );
     },
 
@@ -241,7 +234,7 @@ export function createGenericApplicationService(
         input.propertyId,
         { name: input.patch.name, config: input.patch.config, type: input.patch.type },
         actor.userId,
-        externalClientReaderOf(actor),
+        schemaReaderOf(actor),
       );
       return updated;
     },
@@ -252,16 +245,22 @@ export function createGenericApplicationService(
         input.propertyId,
         { name: input.patch.name, config: input.patch.config, type: input.patch.type },
         actor.userId,
+        schemaReaderOf(actor),
       );
       return { property, database };
     },
 
     async deleteProperty(actor, input) {
-      return chokePoint.deleteProperty(input.propertyId, actor.userId, externalClientReaderOf(actor));
+      return chokePoint.deleteProperty(input.propertyId, actor.userId, schemaReaderOf(actor));
     },
 
     async addPropertyOption(actor, input) {
-      return chokePoint.addPropertyOption(input.propertyId, { label: input.label, color: input.color }, actor.userId);
+      return chokePoint.addPropertyOption(
+        input.propertyId,
+        { label: input.label, color: input.color },
+        actor.userId,
+        schemaReaderOf(actor),
+      );
     },
 
     /**
@@ -275,11 +274,12 @@ export function createGenericApplicationService(
         { label: input.label, color: input.color },
         (await chokePoint.findUserLocale(actor.userId)) ?? "en",
         actor.userId,
+        schemaReaderOf(actor),
       );
     },
 
     async removePropertyOption(actor, input) {
-      await chokePoint.removePropertyOption(input.propertyId, input.key, actor.userId);
+      await chokePoint.removePropertyOption(input.propertyId, input.key, actor.userId, schemaReaderOf(actor));
     },
 
     async listViews(_actor, input) {
@@ -304,7 +304,7 @@ export function createGenericApplicationService(
         },
         toActor(actor),
         actor.userId,
-        externalClientReaderOf(actor),
+        schemaReaderOf(actor),
       );
     },
 
@@ -317,7 +317,7 @@ export function createGenericApplicationService(
         config: input.patch.config,
         isDefault: input.patch.isDefault,
         actingUserId: actor.userId,
-        reader: externalClientReaderOf(actor),
+        reader: schemaReaderOf(actor),
       });
     },
 
@@ -326,7 +326,7 @@ export function createGenericApplicationService(
         id: input.viewId,
         actor: toActor(actor),
         actingUserId: actor.userId,
-        reader: externalClientReaderOf(actor),
+        reader: schemaReaderOf(actor),
       });
     },
 
@@ -797,19 +797,22 @@ function readerOf(actor: AuthenticatedActor): DatabaseReader | undefined {
 }
 
 /**
- * The reader for the reads of properties and views: an external client on `/mcp` and the signed-in person. An agent's
- * property and view reads are not checked, so a run credential's project is not a reader there. `undefined` for an
- * agent.
+ * The reader of the database, property and view operations, for their reads and the writes the caller requested. An
+ * external client on `/mcp` is refused closed app-module databases and sensitive ones. The signed-in person and an
+ * agent run get the person's reader, which refuses closed app-module databases only: an agent's project is not its
+ * reader here, so its schema reads are not decided per grant, and its destructive writes are held for approval besides.
+ * `undefined` for a caller that is none of these, which the data layer treats as the system and a disabled app module
+ * does not refuse.
  */
 function schemaReaderOf(actor: AuthenticatedActor): DatabaseReader | undefined {
   const reader = readerOf(actor);
-  return typeof reader === "object" ? reader : undefined;
+  return typeof reader === "string" ? PERSON_READER : reader;
 }
 
 /**
- * The reader for paths only an external client is checked on: the writes of databases, properties, views and view
- * members. An agent's write is held for approval and checked by its approval projection, and the person's writes carry
- * no reader, so neither is a reader here. `undefined` for an agent and for the person.
+ * The reader for paths only an external client is checked on: the creation of a database under a parent item and the
+ * members of a curated view. An agent's write is held for approval and checked by its approval projection, and the
+ * person's writes carry no reader, so neither is a reader here. `undefined` for an agent and for the person.
  */
 function externalClientReaderOf(actor: AuthenticatedActor): DatabaseReader | undefined {
   const reader = readerOf(actor);

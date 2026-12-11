@@ -567,15 +567,12 @@ async function inlineReads(probes: readonly InlineProbe[]) {
 
 /** The reads that name the closed database or one of its items, and what each reader is told. */
 const POINT_READS = [
-  "database",
-  "properties",
   "itemGet",
   "itemInDatabase",
   "list",
   "query",
   "count",
   "facets",
-  "view",
   "viewQuery",
   "relationsOfItem",
   "relatedOfItem",
@@ -587,6 +584,9 @@ const POINT_READS = [
   "subpageChanges",
   "deleteImpactOfItem",
 ] as const satisfies readonly (keyof GenericReads)[];
+
+/** The reads of the schema of the closed database: every reader is told it does not exist, as the person is. */
+const SCHEMA_READS = ["database", "properties", "view"] as const satisfies readonly (keyof GenericReads)[];
 
 type ReaderKind = "person" | "agent" | "external";
 
@@ -663,6 +663,7 @@ function expectGenericReadsClosed(
   kind: ReaderKind,
 ): void {
   for (const name of POINT_READS) expect(failureOfAttempt(closed[name]), name).toMatchObject(REFUSALS[kind]);
+  for (const name of SCHEMA_READS) expect(failureOfAttempt(closed[name]), name).toMatchObject(REFUSALS.person);
   // Satellites answer as an item that does not exist.
   expect(closed.filesItemGet).toEqual({ ok: null });
   expect(closed.systemProjectGet).toEqual({ ok: null });
@@ -790,6 +791,11 @@ function expectGenericReadsClosed(
   // A rollup over the relation reads as hidden, whatever it counted.
   expect(okOf(open.personItem)?.computed[f.rollupProperty.key]).toBe(1);
   expect(okOf(closed.personItem)?.computed[f.rollupProperty.key]).toEqual({ value: null, hidden: true });
+  // Every reader is told the schema of a closed database as it is told of a database that does not exist.
+  const missingDatabase = refusalShape(closed.missingDatabase, MISSING_ID);
+  for (const name of ["database", "properties"] as const) {
+    expect(refusalShape(closed[name], f.database.id), name).toBe(missingDatabase);
+  }
   // The person is refused a closed database and its items as an id that names nothing.
   if (kind === "person") {
     const missingItem = JSON.stringify({
@@ -815,8 +821,7 @@ function expectGenericReadsClosed(
     // A page's changes are refused with the message of a page that does not exist, as the other page reads are.
     expect(refusalShape(closed.pageChanges, f.item.id)).toBe(refusalShape(closed.missingPageChanges, MISSING_ID));
     expect(refusalShape(closed.subpageChanges, f.subpage.id)).toBe(refusalShape(closed.missingPageChanges, MISSING_ID));
-    const missingDatabase = refusalShape(closed.missingDatabase, MISSING_ID);
-    for (const name of ["database", "properties", "list", "query", "count", "facets"] as const) {
+    for (const name of ["list", "query", "count", "facets"] as const) {
       expect(refusalShape(closed[name], f.database.id), name).toBe(missingDatabase);
     }
   }
