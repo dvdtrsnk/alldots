@@ -737,6 +737,7 @@ const EXPECTED_RUNTIME_EXPORTS = [
   "listAgentRunEventsAfter",
   "listAgentRunEventsForStepPage",
   "listAgentRunsByHeartbeat",
+  "listAppModuleHiddenItemIds",
   "listApprovalRequestsQueue",
   "listApprovalRequestsQueuePage",
   "listClosedAppModuleDatabaseIds",

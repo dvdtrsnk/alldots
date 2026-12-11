@@ -5,6 +5,7 @@ import {
   type SempMessageRef,
   type SempRefResolution,
 } from "@alldots/shared";
+import { listAppModuleHiddenItemIds } from "../appModules/appModuleHiddenItems.js";
 import { resolveMailThreadRefTargets } from "../mail/mailThreadRef.js";
 import { assertDescriptionShape } from "../mcp/approvalRequestsStore.js";
 import { labelTranscriptSegmentRefs, type TranscriptSegmentRef } from "../transcription/transcriptSegmentRef.js";
@@ -60,21 +61,48 @@ export async function resolveSempItemRefs(
   );
 }
 
-/** Enriches recognized refs on one history page without changing stored contexts. */
+/** The item an `item`, `block` or `transcriptSegment` ref attaches, the three refs a disabled app module's items are omitted from. */
+function attachedItemId(ref: StoredRef): string | null {
+  return ref.kind === "item" || ref.kind === "block" || ref.kind === "transcriptSegment" ? ref.itemId : null;
+}
+
+/** Marks an entry of the returned contexts that is dropped before they are returned. */
+const OMITTED = Symbol("omitted");
+
+/**
+ * Enriches recognized refs on one history page without changing stored contexts. An `item`, `block` or
+ * `transcriptSegment` ref whose item a disabled app module hides is left out of the page it is returned in, and
+ * returned unchanged once the app module is on. The switches are read without a lock, as the other listings do.
+ */
 export async function resolveSempHistoryContexts(client: PoolClient, contexts: readonly unknown[]): Promise<unknown[]> {
   const output = contexts.map((context) => (isUnknownArray(context) ? [...context] : context));
-  const grouped = new Map<RefKind, Entry[]>();
+  const recognized: Entry[] = [];
   for (const [page, context] of contexts.entries()) {
     if (!isUnknownArray(context)) continue;
     for (const [index, value] of context.entries()) {
       const unlabeled = sempMessageRefSchema.safeParse(value);
       const labeled = unlabeled.success ? null : labeledSempMessageRefSchema.safeParse(value);
       const ref = unlabeled.success ? unlabeled.data : labeled?.success ? labeled.data : null;
-      if (!ref) continue;
-      const entries = grouped.get(ref.kind) ?? [];
-      entries.push({ page, index, ref });
-      grouped.set(ref.kind, entries);
+      if (ref) recognized.push({ page, index, ref });
     }
+  }
+  const hiddenItemIds = await listAppModuleHiddenItemIds(
+    client,
+    recognized.flatMap(({ ref }) => attachedItemId(ref) ?? []),
+    { lock: "" },
+  );
+  const grouped = new Map<RefKind, Entry[]>();
+  for (const entry of recognized) {
+    const itemId = attachedItemId(entry.ref);
+    if (itemId !== null && hiddenItemIds.has(itemId.toLowerCase())) {
+      const omittedPage = output[entry.page];
+      if (!isUnknownArray(omittedPage)) throw new Error("Invalid reference omission position");
+      omittedPage[entry.index] = OMITTED;
+      continue;
+    }
+    const entries = grouped.get(entry.ref.kind) ?? [];
+    entries.push(entry);
+    grouped.set(entry.ref.kind, entries);
   }
   for (const [kind, entries] of grouped) {
     let values: SempRefResolution[];
@@ -188,5 +216,5 @@ export async function resolveSempHistoryContexts(client: PoolClient, contexts: r
       page[entry.index] = { ...entry.ref, resolved };
     }
   }
-  return output;
+  return output.map((context) => (isUnknownArray(context) ? context.filter((entry) => entry !== OMITTED) : context));
 }

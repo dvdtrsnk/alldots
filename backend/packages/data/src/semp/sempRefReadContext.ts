@@ -12,6 +12,7 @@ import { getBlock, listBlocks } from "../docs/blocks.js";
 import { readRefDocumentStates } from "../docs/docsStore.js";
 import { getAgentRun } from "../agentRuns/agentRunsStore.js";
 import { listUnreadableDatabaseIds } from "../agentGrants/agentDatabaseAccess.js";
+import { listAppModuleHiddenItemIds } from "../appModules/appModuleHiddenItems.js";
 import { itemIdsLinkedToDatabases } from "../agentGrants/inheritedSensitivity.js";
 import { getTaskRecurrenceBySeriesId } from "../tasks/taskRecurrenceStore.js";
 import { getApprovalRequest } from "../mcp/approvalRequestsStore.js";
@@ -227,6 +228,10 @@ export interface SempRefReadOptions {
  * `sleepNight` needs a REPEATABLE READ transaction from the caller and throws `ForbiddenError` without a grant or
  * `attachedThisTurn`. An `agentRun` ref with `messageId` is read as that answer alone, `null` unless the run
  * produced it in its thread.
+ *
+ * An `item`, `block` or `transcriptSegment` ref whose item a disabled app module hides is omitted: `null`, as for an
+ * item that does not exist, read before anything of the item and holding the app-module switches until the caller's
+ * transaction ends. The stored ref is not changed, so it reads again once the app module is on.
  */
 export async function readSempRefContext(
   client: PoolClient,
@@ -241,6 +246,12 @@ export async function readSempRefContext(
       agentProjectItemId: reader?.agentProjectItemId,
       attachedThisTurn: options.attachedThisTurn === true,
     });
+  }
+  if (
+    (ref.kind === "item" || ref.kind === "block" || ref.kind === "transcriptSegment") &&
+    (await listAppModuleHiddenItemIds(client, [ref.itemId], { lock: " FOR SHARE" })).size > 0
+  ) {
+    return null;
   }
   if (ref.kind === "transcriptSegment") {
     const expansion = await expandTranscriptSegmentRef(client, ref);

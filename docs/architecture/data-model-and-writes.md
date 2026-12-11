@@ -558,3 +558,16 @@ and its gates are in
   database are left out of what the person sees and of what an agent reads or is told, and an action on such a card is
   refused with 403 `app_module_disabled`
   ([Inbox](domain-mail-and-inbox.md#proposals-and-types-of-a-disabled-app-module)). The stored cards are not changed.
+- **Semp references** (`appModules/appModuleHiddenItems.ts`). A message the person sent to Semp stores refs. An `item`,
+  `block` or `transcriptSegment` ref whose item a disabled app module hides is omitted: the item lies in a closed
+  database, hangs under an item of one (a Pages subpage, or an item of an inline database that such an item owns,
+  trashed or live) or is a satellite (`listAppModuleHiddenItemIds`). `readSempRefContext` answers `null` for it, as for
+  an item that does not exist, before it reads anything of the item, so neither a wake's refs nor the replay of an
+  earlier turn's history gives the agent a title, a property or a block of it. `openTurnReadAllowances` inserts no
+  per-turn allowance for it. `resolveSempHistoryContexts`, which `listSempThreadMessages` calls for the messages a
+  client receives, leaves the ref out of the served `context`. The stored `semp_messages.context` and the run events are
+  not changed, so everything is read and served again once the app module is on. The text of messages, run events,
+  checkpoints and thread titles stays as it was written, and so do `agentRun` refs. The
+  read of one ref holds the tenant's switches `FOR SHARE` until its transaction ends, so a `PATCH /api/app-modules`
+  that disables the app module waits for a read that found the item open; the allowances and the served history read
+  the switches without a lock, as the listings do.

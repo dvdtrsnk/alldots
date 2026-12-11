@@ -137,3 +137,6 @@
   resolves one as a relation target, a link source, a derived project or the operand of a relation filter,
   must also leave out the satellites of a disabled app module (`appModuleSatelliteHiddenSql`), or a system
   project and a linked-only Files or Inbox item show through it: high.
+  A new reader of the refs stored on Semp messages (an agent's context, a read allowance, a payload a client
+  receives) must also leave out the `item`, `block` and `transcriptSegment` refs whose item a disabled app module
+  hides (`listAppModuleHiddenItemIds`), or the ref shows an item of a closed database through it: high.
