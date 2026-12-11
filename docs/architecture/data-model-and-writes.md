@@ -110,7 +110,8 @@ RLS in [tenancy-and-security.md](tenancy-and-security.md). Paths are relative to
 
 Order inside the caller's transaction:
 
-1. Writer access to the database; idempotency-key replay check.
+1. For a non-system writer, the app-module check (403 `app_module_disabled`); writer access to the database;
+   idempotency-key replay check.
 2. Caller-key checks: `assertWritableProperties`, `assertCallerMayWriteDatabase`, color and markdown
    validation.
 3. `itemsStore.insertItemWithReplay` reserves the idempotency key, then calls
@@ -121,7 +122,8 @@ Order inside the caller's transaction:
 
 ### Update (`updateItemWithClient`)
 
-1. Writer access, archived-database guard, caller-key ownership, color, markdown and title checks.
+1. For a non-system writer, the app-module check; writer access, archived-database guard, caller-key ownership,
+   color, markdown and title checks.
 2. The owning module's **update pre-lock hooks** (they take locks that must precede the row lock).
 3. Row lock (`itemsStore.lockItemById`) when a transform, an update command, a value-link handoff or a
    select check needs the stored row; `ifVersion` mismatch is a `ConflictError`.
@@ -455,6 +457,27 @@ and its gates are in
   `GET` from the transaction of the write. Both routes answer a signed-in person only. They are custom routes: no
   generic operation, agent tool or `/mcp` tool exposes them, because a switch is a user preference and not data an
   agent proposes.
+- **Writes** (`assertDatabaseAppModuleOpen` in `chokePoint/databaseGuards.ts`). A write that a person, an agent run or
+  an external `/mcp` client requested against a closed database is refused with 403 `app_module_disabled`, next to
+  `database_archived`; the message names the database id and no item content. The check runs in `createItemReportingReplay`
+  (an idempotent replay included), `updateItemWithClient`, `itemDeleteWithClient` and `restoreItemWithClient` for the
+  root's database, in the relation writes (`create`, `set`, `update`, `delete`, and the assertions that precede a
+  create) for both endpoint databases of the edge, and in link unlink and relink (the item's database and, when the
+  relinked property is a relation, both endpoint databases). It never runs for the system writer, so a hook or a link
+  rule that writes as a consequence of an allowed write is not refused: soft-deleting a Person that a Movies/TV item
+  links by `watchedWith` succeeds while `movies` is off, and the edge goes with the Person when it is purged exactly
+  as with `movies` on. A delete or restore reads the root's database only; the databases of its cascade rows are left
+  to the per-writer cascade access check (`assertWriterCascadeAccess`), which refuses a closed one to an agent run or
+  an external client with `forbidden` and does not check a person. It runs before the writer's per-database access
+  check, so every actor gets the same answer, and `computeDestructiveResourceProjection` runs it for each kind it
+  projects (`item.patch`, `relation.put`, `relation.set`, `item.delete`, `relation.delete`, `link.unlink`), so no
+  approval request is stored for a closed database. `item.delete` and `relation.delete` always reach the projection
+  first; the other kinds reach it after the write's own check passed, so the projection answers a switch that was
+  turned off since. It reads the switch rows `FOR SHARE` in the write's transaction after taking them in
+  `module_key` order (`lockAppModuleSwitchesOfDatabase`), so a `PATCH /api/app-modules` that disables the app module
+  waits for a write that passed the check and a write that starts after it commits is refused. Every caller of these
+  functions with a non-system writer inherits the refusal, the Inbox confirm and the Library and Recipes routes
+  included.
 - **Realtime**. A call of `setAppModules` that changes at least one value publishes after commit the tenant-wide
   scope `appModules` and `overview`, and one `schema` invalidation per database of each changed app module. A call
   that changes nothing, or whose transaction rolls back, publishes nothing.

@@ -1,12 +1,12 @@
 // Loads a relation edge's context (caller-side property and its definition) and the guards every
 // edge mutation runs against it: side normalization, system-owner writability and the
-// archived-database check on both sides. Nothing here writes.
+// archived-database and disabled-app-module checks on both sides. Nothing here writes.
 import type { PoolClient } from "pg";
 import { ForbiddenError, ValidationError } from "../errors.js";
 import type { PropertyRow, RelationDefinitionRow } from "../types.js";
 import * as propertiesStore from "./propertiesStore.js";
 import * as relationsStore from "./relationsStore.js";
-import { assertDatabaseNotArchived } from "./databaseGuards.js";
+import { assertDatabaseAppModuleOpen, assertDatabaseNotArchived } from "./databaseGuards.js";
 import { assertValueLinkHandoff, VALUE_LINKS_OWNER_PROCESS } from "./valueLinkWrites.js";
 import { assertWriterDatabaseAccess } from "../agentGrants/agentDatabaseAccess.js";
 import type { WriterIdentity } from "./writerKind.js";
@@ -18,6 +18,15 @@ export async function assertRelationDatabasesNotArchived(
 ): Promise<void> {
   await assertDatabaseNotArchived(client, context.property.databaseId);
   await assertDatabaseNotArchived(client, context.targetDatabaseId);
+}
+
+/** An edge write the actor requested touches an item on each side, so neither database may belong to a disabled app module. */
+export async function assertRelationDatabasesAppModuleOpen(
+  client: PoolClient,
+  context: RelationEdgeContext,
+): Promise<void> {
+  await assertDatabaseAppModuleOpen(client, context.property.databaseId);
+  await assertDatabaseAppModuleOpen(client, context.targetDatabaseId);
 }
 
 /** The items an edge write names; an endpoint left out is not item-checked (a cleared single-valued relation has no target). */

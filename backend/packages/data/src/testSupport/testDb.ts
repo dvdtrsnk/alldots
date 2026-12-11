@@ -24,6 +24,7 @@ export {
   tenantZeroSessionOptions,
   withTenantTransaction,
 } from "./tenantFixtures.js";
+export { enableAppModulesForTest, setAppModulesForTest } from "./appModuleFixtures.js";
 export { insertItemsWithIds } from "./itemFixtures.js";
 export { createTestModuleItem, createTestProjectItem } from "./projectFixtures.js";
 export { recordingTransport, sendAdapters, transportFor } from "./mailSendFakes.js";

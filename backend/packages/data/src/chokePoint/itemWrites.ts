@@ -25,7 +25,7 @@ import { triggerOnItemEventHeartbeats, recomputeAllForTimezoneChange } from "../
 import type { ActionQueueAffinity } from "../scheduler/actions.js";
 import { TRANSCRIPTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import type { ChokePointDeps } from "./chokePointDeps.js";
-import { assertDatabaseNotArchived } from "./databaseGuards.js";
+import { assertDatabaseAppModuleOpen, assertDatabaseNotArchived } from "./databaseGuards.js";
 import { assertValidTimezone } from "../timezone.js";
 import { getSystemTimezone, getSystemSettingsItemId } from "../systemSettings.js";
 import {
@@ -420,13 +420,14 @@ export async function createItemReportingReplay(
   options: CreateItemWithClientOptions,
   initialRelations?: readonly ItemCreateInitialRelation[],
 ): Promise<{ item: ItemRow; created: boolean }> {
-  // Also required for an idempotent replay.
+  const writer = options.writer ?? SYSTEM_WRITER;
+  // Both checks also apply to an idempotent replay.
+  if (writer.writerKind !== "system") await assertDatabaseAppModuleOpen(client, input.databaseId);
   await assertWriterDatabaseAccess(client, options.writer, input.databaseId, "write");
   const writable = await assertDatabaseWritableForCreate(client, input.databaseId, input.idempotencyKey);
   if (writable.replay) return { item: writable.replay, created: false };
   const { database } = writable;
 
-  const writer = options.writer ?? SYSTEM_WRITER;
   if (writer.writerKind !== "system") {
     // So `assertSelectValuesKnown` checks the caller's option keys against options no removal changes before this
     // create commits.
@@ -574,10 +575,11 @@ export async function updateItemWithClient(
   input: UpdateItemInput,
   options: UpdateItemWithClientOptions = {},
 ): Promise<itemsStore.UpdateItemResult> {
+  const writer = options.writer ?? SYSTEM_WRITER;
+  if (writer.writerKind !== "system") await assertDatabaseAppModuleOpen(client, input.databaseId);
   await assertWriterDatabaseAccess(client, options.writer, input.databaseId, "write", input.itemId);
   const database = await assertDatabaseNotArchived(client, input.databaseId);
   const patchKeys = Object.keys(input.propertiesPatch);
-  const writer = options.writer ?? SYSTEM_WRITER;
   // Before the item row (the option removal's order: property row, then items), so `assertSelectValuesKnown`
   // checks the caller's option keys against options no removal changes before this write commits.
   if (writer.writerKind !== "system") {

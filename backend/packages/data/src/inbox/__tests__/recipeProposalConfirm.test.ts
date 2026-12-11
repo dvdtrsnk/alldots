@@ -30,7 +30,13 @@ import {
   scriptedGateway,
   type PhotoFixture,
 } from "../../testSupport/recipeInboxFixtures.js";
-import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../../testSupport/testDb.js";
+import {
+  createRuntimeRolePool,
+  createTestTenant,
+  enableAppModulesForTest,
+  getTestPool,
+  resetDatabase,
+} from "../../testSupport/testDb.js";
 import { createAlldotsTickAction, type AlldotsTickActionConfig } from "../inboxTickAction.js";
 import {
   confirmProposalWithClient,
@@ -82,7 +88,10 @@ beforeAll(async () => {
     passwordHash: "unused",
     locale: "en",
   });
-  await runInTenant(tenantId, () => seedSystem(dataPool, createViewTypeRegistry()));
+  await runInTenant(tenantId, async () => {
+    await seedSystem(dataPool, createViewTypeRegistry());
+    await enableAppModulesForTest(dataPool, "recipes");
+  });
   tickConfig = await inTenant(async (client) => {
     const id = async (moduleId: string) => {
       const database = await databasesStore.getDatabaseByModuleId(client, moduleId);

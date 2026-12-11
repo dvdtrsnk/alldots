@@ -51,6 +51,7 @@ import {
   getTestPool,
   resetDatabase,
   stubDnsLookup,
+  enableAppModulesForTest,
 } from "../testSupport/testDb.js";
 import { CORE_TASK_NAMES, runOnce } from "@alldots/queue";
 import { createCoreTaskList } from "../worker.js";
@@ -72,6 +73,7 @@ let library: SeededLibrary;
 async function seedTenantLibrary(id: string): Promise<SeededLibrary> {
   return runInTenant(id, async () => {
     await seedSystem(runtime);
+    await enableAppModulesForTest(runtime, "books", "movies");
     const { rows } = await runtime.query<{ id: string; owner_module_id: string }>(
       "SELECT id, owner_module_id FROM databases WHERE owner_module_id = ANY($1::text[])",
       [["books", "movies"]],

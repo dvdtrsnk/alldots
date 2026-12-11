@@ -19,6 +19,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Pool } from "pg";
 import {
   createRuntimeRolePool,
+  enableAppModulesForTest,
   getTestPool,
   getTenantZeroId,
   createSeriesOccurrence,
@@ -976,6 +977,7 @@ describe("item routes", () => {
 
   it("validates Books ratings through the PATCH HTTP response", async () => {
     await seed();
+    await inZero(() => enableAppModulesForTest(pool, "books"));
     const headers = await jsonAuth();
     const books = await moduleDatabase("books");
     for (const [rating, valid] of [
@@ -1046,6 +1048,7 @@ describe("item routes", () => {
 
   it("validates watchedWith ratings through the PUT HTTP response", async () => {
     await seed();
+    await inZero(() => enableAppModulesForTest(pool, "movies"));
     const headers = await jsonAuth();
     const movies = await moduleDatabase("movies");
     const people = await moduleDatabase("people");
