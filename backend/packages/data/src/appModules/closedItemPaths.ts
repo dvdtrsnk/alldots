@@ -11,12 +11,16 @@ import { appModuleClosedSql, sqlLiteral } from "./closedAppModuleDatabases.js";
 const MAX_ITEM_PATH_LENGTH = 1000;
 
 /**
- * The item id a `parentItemId` property names, or NULL when absent or not a UUID (never fails the cast).
- * `expression` is SQL written by this code, never taken from a request.
+ * The UUID the text `expression` holds, or NULL when it is NULL or not a UUID (never fails the cast). `expression`
+ * is SQL written by this code, never taken from a request.
  */
+export function uuidOrNullSql(expression: string): string {
+  return `CASE WHEN ${expression} ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN ${expression}::uuid END`;
+}
+
+/** The item id a `parentItemId` property names, or NULL when absent or not a UUID (never fails the cast). */
 export function parentItemIdSql(expression: string): string {
-  const text = `(${expression} ->> 'parentItemId')`;
-  return `CASE WHEN ${text} ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN ${text}::uuid END`;
+  return uuidOrNullSql(`(${expression} ->> 'parentItemId')`);
 }
 
 /**

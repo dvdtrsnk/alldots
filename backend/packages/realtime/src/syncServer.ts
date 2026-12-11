@@ -322,7 +322,8 @@ export async function createSyncServer(pool: Pool, options: SyncServerOptions): 
   /** Shared by `notification_created` and `notification_read_state`: both send the notification's current state. */
   async function forwardNotification(tenantId: string, userId: string, notificationId: string): Promise<void> {
     const notification = await getNotificationById(pool, notificationId);
-    // Deleted, or the fetch lost a race: the client converges on its next refetch, so dropping is safe.
+    // Deleted, the fetch lost a race, or the notification belongs to a disabled app module: the client converges on
+    // its next refetch, so dropping is safe.
     if (!notification) return;
     // Ownership is re-checked against the fetched row: a mismatched payload must never cause cross-user delivery.
     if (notification.userId !== userId) return;
