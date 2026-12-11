@@ -185,6 +185,7 @@ export * from "./appModules/appModulesStore.js";
 export {
   appModuleClosedSql,
   listClosedAppModuleDatabaseIds,
+  lockAppModuleSwitchesOfDatabase,
   type AppModuleSwitchLock,
 } from "./appModules/closedAppModuleDatabases.js";
 export { createGetAppModulesRouteHandler, createPatchAppModulesRouteHandler } from "./appModules/appModulesRoutes.js";
@@ -451,6 +452,7 @@ export {
 } from "./docs/canvas.js";
 export {
   loadDoc as loadYDoc,
+  loadDocWithClient as loadYDocWithClient,
   mutateDoc as mutateYDoc,
   mutateDocWithClient as mutateYDocWithClient,
   getDocUpdateById,

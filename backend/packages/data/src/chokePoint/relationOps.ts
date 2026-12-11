@@ -107,11 +107,14 @@ async function announceRelation(
       userId,
     },
   ];
+  // One event survives per key, the last registered. The database at the other end is part of the key because the
+  // realtime server withholds an event whose other end is closed: the events of one-way relations from two databases
+  // into one item have the same item and a null property key, and must not be decided by whichever came last.
   for (const event of events) {
     runAfterCommitKeyed(
       client,
       RELATION_INVALIDATION_NAMESPACE,
-      JSON.stringify([event.itemId, event.propertyKey]),
+      JSON.stringify([event.itemId, event.propertyKey, event.counterpartDatabaseId]),
       () => notifyInvalidation(event),
     );
   }

@@ -150,11 +150,16 @@ same generic catalog.
 - Every use of a document asks whether its item lies in a closed database (its app module is off), not
   only `doc:open`: the app module can be switched off while a socket has the document open. `doc:open` of
   such a document is dropped exactly like an unknown document, and so are a SyncStep1 for it, an update
-  to it (refused without an acknowledgement, in a transaction that holds the app module's switch row
-  `FOR SHARE`, so a `PATCH` that closes the database waits for it) and the fan-out of an update of it. In
-  each case the socket also loses its subscription, a re-sent `doc:open` included. A trashed item's
-  document still opens. The closed databases are read from the database in the socket's tenant scope
-  each time, never from a cache.
+  to it (refused without an acknowledgement) and the fan-out of an update of it. In each case the socket
+  also loses its subscription, a re-sent `doc:open` included. A trashed item's document still opens. The
+  closed databases are read from the database in the socket's tenant scope each time, never from a cache.
+- What carries the page content is checked and done in one transaction that holds the app module's
+  switch rows `FOR SHARE` (`withAccessibleDoc` in `docSync.ts`): the answer to a SyncStep1, the bytes of a
+  fan-out, and an update's write. A `PATCH` that closes the database waits for that transaction, so it
+  cannot commit between the check and the read or write it allowed; the frame is sent right after the
+  commit. The lock is taken only for a document of a database that an app module owns
+  (`lockAppModuleSwitchesOfDatabase`): typing in any other page never waits for a `PATCH`. `doc:open`
+  carries no content (the server's SyncStep1 is a state vector), so its check takes no lock.
 
 ### Payloads
 

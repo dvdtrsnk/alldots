@@ -125,6 +125,81 @@ function poolRecordingQueries(pool: Pool, record: (query: Promise<unknown>) => v
   });
 }
 
+/** Resolves once some query of the database is waiting for a lock, and fails when none does. */
+const waitUntilBlocked = () =>
+  waitUntilAsync(async () => {
+    const { rows } = await adminPool.query<{ waiting: number }>(
+      "SELECT count(*)::int AS waiting FROM pg_stat_activity WHERE cardinality(pg_blocking_pids(pid)) > 0",
+    );
+    return (rows[0]?.waiting ?? 0) > 0;
+  });
+
+/** A `PATCH` that switches `key` off and has not committed yet: it holds the switch row until `release`. */
+async function holdSwitchRow(fixture: Fixture, key: AppModuleKey): Promise<{ release: () => Promise<void> }> {
+  let commit: () => void = () => {};
+  const committed = new Promise<void>((resolve) => (commit = resolve));
+  let holding: () => void = () => {};
+  const held = new Promise<void>((resolve) => (holding = resolve));
+  const switching = runInTenant(fixture.tenantId, () =>
+    withTransaction(runtimePool, async (client) => {
+      await client.query("UPDATE tenant_app_modules SET enabled = false WHERE module_key = $1", [key]);
+      holding();
+      await committed;
+    }),
+  );
+  await held;
+  return {
+    release: async () => {
+      commit();
+      await switching;
+    },
+  };
+}
+
+/**
+ * `pool` whose next read of a document's content (its snapshot or updates) waits for `resume`, after every query
+ * before it, such as the check of the document, has run. `reached` resolves when a read is waiting.
+ */
+function poolHoldingContentRead(pool: Pool): {
+  pool: Pool;
+  arm: () => void;
+  reached: Promise<void>;
+  resume: () => void;
+} {
+  let armed = false;
+  let reach: () => void = () => {};
+  const reached = new Promise<void>((resolve) => (reach = resolve));
+  let resume: () => void = () => {};
+  const resumed = new Promise<void>((resolve) => (resume = resolve));
+  const holding = poolWithConnect(pool, async () => {
+    const client = await pool.connect();
+    return new Proxy(client, {
+      get(target, property, receiver) {
+        const value: unknown = Reflect.get(target, property, receiver);
+        if (typeof value !== "function") return value;
+        if (property !== "query") return value.bind(target);
+        return async (...args: unknown[]) => {
+          const [text] = args;
+          if (armed && typeof text === "string" && /doc_snapshots|doc_updates/.test(text)) {
+            armed = false;
+            reach();
+            await resumed;
+          }
+          return Reflect.apply(value, target, args);
+        };
+      },
+    });
+  });
+  return {
+    pool: holding,
+    arm: () => {
+      armed = true;
+    },
+    reached,
+    resume,
+  };
+}
+
 /** The NOTIFYs that the fire-and-forget hooks of `wireHooks` are still sending. */
 const hookQueries = new Set<Promise<unknown>>();
 
@@ -143,6 +218,59 @@ function wireHooks(): void {
       void tracked.then(() => hookQueries.delete(tracked));
     }),
   );
+}
+
+/** A socket for the document registry that keeps what was sent to it. */
+class FakeSocket {
+  readonly OPEN = 1;
+  readyState = 1;
+  readonly sent: Array<Buffer | string> = [];
+  send(data: Buffer | string): void {
+    this.sent.push(data);
+  }
+}
+// The registry takes the `ws` socket; this double implements the part of it that the registry uses.
+const asSocket = (socket: FakeSocket) => socket as unknown as WebSocket;
+const acks = (socket: FakeSocket): unknown[] => {
+  const parsed: unknown[] = [];
+  for (const frame of socket.sent) if (typeof frame === "string") parsed.push(JSON.parse(frame));
+  return parsed;
+};
+
+function syncStep1(): Buffer {
+  const encoder = encoding.createEncoder();
+  syncProtocol.writeSyncStep1(encoder, new Y.Doc());
+  return Buffer.from(encoding.toUint8Array(encoder));
+}
+
+function updateOf(text: string, clientUpdateId: string): Buffer {
+  const doc = new Y.Doc();
+  doc.gc = false;
+  const updates: Uint8Array[] = [];
+  doc.on("update", (update: Uint8Array) => updates.push(update));
+  doc.getText("body").insert(0, text);
+  const [update] = updates;
+  if (!update) throw new Error("The client document made no update");
+  const encoder = encoding.createEncoder();
+  syncProtocol.writeUpdate(encoder, update);
+  return Buffer.from(appendClientUpdateId(encoding.toUint8Array(encoder), clientUpdateId));
+}
+
+async function countUpdates(docId: string): Promise<number> {
+  const { rows } = await adminPool.query<{ count: string }>("SELECT count(*) FROM doc_updates WHERE doc_id = $1", [
+    docId,
+  ]);
+  return Number(rows[0]?.count);
+}
+
+async function latestUpdateId(docId: string): Promise<string> {
+  const { rows } = await adminPool.query<{ id: string }>(
+    "SELECT id FROM doc_updates WHERE doc_id = $1 ORDER BY id DESC LIMIT 1",
+    [docId],
+  );
+  const latest = rows[0];
+  if (!latest) throw new Error("The document has no update");
+  return latest.id;
 }
 
 async function provisionFixture(): Promise<Fixture> {
@@ -617,6 +745,8 @@ describe("realtime frames about the databases of a disabled app module", () => {
       await waitUntil(() => phone.documents.includes(notePage.doc.id));
       await settle();
       expect(phone.documents).toEqual([notePage.doc.id]);
+      // Neither refusal answers with a frame, an error or an acknowledgement either.
+      expect(phone.frames).toEqual([]);
 
       await setModules(owner, { recipes: true });
       open(phone, recipe.doc.id);
@@ -671,74 +801,30 @@ describe("realtime frames about the databases of a disabled app module", () => {
     });
 
     describe("that a socket has open when its app module is switched off", () => {
-      class FakeSocket {
-        readonly OPEN = 1;
-        readyState = 1;
-        readonly sent: Array<Buffer | string> = [];
-        send(data: Buffer | string): void {
-          this.sent.push(data);
-        }
-      }
-      // The registry takes the `ws` socket; this double implements the part of it that the registry uses.
-      const asSocket = (socket: FakeSocket) => socket as unknown as WebSocket;
-      const acks = (socket: FakeSocket): unknown[] => {
-        const parsed: unknown[] = [];
-        for (const frame of socket.sent) if (typeof frame === "string") parsed.push(JSON.parse(frame));
-        return parsed;
-      };
+      type Page = { item: { id: string }; doc: { id: string } };
       let registry: DocSyncRegistry;
 
       beforeEach(() => {
         registry = createDocSyncRegistry(runtimePool);
       });
 
-      function syncStep1(): Buffer {
-        const encoder = encoding.createEncoder();
-        syncProtocol.writeSyncStep1(encoder, new Y.Doc());
-        return Buffer.from(encoding.toUint8Array(encoder));
-      }
-
-      function updateOf(text: string, clientUpdateId: string): Buffer {
-        const doc = new Y.Doc();
-        doc.gc = false;
-        const updates: Uint8Array[] = [];
-        doc.on("update", (update: Uint8Array) => updates.push(update));
-        doc.getText("body").insert(0, text);
-        const [update] = updates;
-        if (!update) throw new Error("The client document made no update");
-        const encoder = encoding.createEncoder();
-        syncProtocol.writeUpdate(encoder, update);
-        return Buffer.from(appendClientUpdateId(encoding.toUint8Array(encoder), clientUpdateId));
-      }
-
-      async function countUpdates(docId: string): Promise<number> {
-        const { rows } = await adminPool.query<{ count: string }>(
-          "SELECT count(*) FROM doc_updates WHERE doc_id = $1",
-          [docId],
-        );
-        return Number(rows[0]?.count);
-      }
-
-      /** A Recipe's page that a socket has opened while recipes is on; the socket has received the server's SyncStep1. */
-      async function openRecipePage() {
+      /**
+       * A Recipe's page that a socket has opened on `on` while recipes is on; the socket has received the server's
+       * SyncStep1.
+       */
+      async function openRecipePage(on: DocSyncRegistry = registry) {
         await setModules(owner, { recipes: true });
         const page = await pageOf(owner, owner.databaseIds.recipes, { name: "Soup" });
         const socket = new FakeSocket();
-        await registry.handleOpen(asSocket(socket), owner.tenantId, page.doc.id);
+        await on.handleOpen(asSocket(socket), owner.tenantId, page.doc.id);
         expect(socket.sent).toHaveLength(1);
         return { socket, page };
       }
 
       /** The system edits the page, and its update is fanned out as the NOTIFY of the edit would do. */
-      async function editAndFanOut(page: { item: { id: string }; doc: { id: string } }, blockId: string) {
+      async function editAndFanOut(page: Page, blockId: string) {
         await edit(owner, page.item.id, blockId);
-        const { rows } = await adminPool.query<{ id: string }>(
-          "SELECT id FROM doc_updates WHERE doc_id = $1 ORDER BY id DESC LIMIT 1",
-          [page.doc.id],
-        );
-        const latest = rows[0];
-        if (!latest) throw new Error("The edit left no document update");
-        await registry.fanOutDocUpdate(owner.tenantId, page.doc.id, latest.id);
+        await registry.fanOutDocUpdate(owner.tenantId, page.doc.id, await latestUpdateId(page.doc.id));
       }
 
       it("stops sending it the page content, and ends its subscription", async () => {
@@ -790,19 +876,7 @@ describe("realtime frames about the databases of a disabled app module", () => {
       it("refuses an update that was waiting for the switch that closes the page's database", async () => {
         const { socket, page } = await openRecipePage();
         const stored = await countUpdates(page.doc.id);
-        let commit: () => void = () => {};
-        const committed = new Promise<void>((resolve) => (commit = resolve));
-        let holding: () => void = () => {};
-        const held = new Promise<void>((resolve) => (holding = resolve));
-        // The PATCH of the switch, which holds the switch row until it commits.
-        const switching = runInTenant(owner.tenantId, () =>
-          withTransaction(runtimePool, async (client) => {
-            await client.query("UPDATE tenant_app_modules SET enabled = false WHERE module_key = 'recipes'");
-            holding();
-            await committed;
-          }),
-        );
-        await held;
+        const switching = await holdSwitchRow(owner, "recipes");
 
         const writing = registry.handleBinaryFrame(
           asSocket(socket),
@@ -812,20 +886,64 @@ describe("realtime frames about the databases of a disabled app module", () => {
         );
         try {
           // The write passed no check yet, or it holds the switch row: it must be waiting for the PATCH.
-          await waitUntilAsync(async () => {
-            const { rows } = await adminPool.query<{ waiting: number }>(
-              "SELECT count(*)::int AS waiting FROM pg_stat_activity WHERE cardinality(pg_blocking_pids(pid)) > 0",
-            );
-            return (rows[0]?.waiting ?? 0) > 0;
-          });
+          await waitUntilBlocked();
         } finally {
-          commit();
-          await switching;
+          await switching.release();
           await writing;
         }
 
         expect(acks(socket)).toEqual([]);
         expect(await countUpdates(page.doc.id)).toBe(stored);
+      });
+
+      describe("holds the switch of the page's app module from the check until the content is read", () => {
+        /**
+         * A registry on a pool that stops before the first read of a document's content, once armed. `act` starts the
+         * use that the check guards. While it waits there, a `PATCH` that closes the database must wait for it: a
+         * `PATCH` that committed in that gap would be followed by the content of a closed page.
+         */
+        async function switchWhileReadingContent(
+          act: (on: DocSyncRegistry, socket: FakeSocket, page: Page) => Promise<void>,
+        ) {
+          const held = poolHoldingContentRead(runtimePool);
+          const holding = createDocSyncRegistry(held.pool);
+          const { socket, page } = await openRecipePage(holding);
+          held.arm();
+          const using = act(holding, socket, page);
+          await held.reached;
+          const sentBefore = socket.sent.length;
+
+          const switching = setModules(owner, { recipes: false });
+          try {
+            await waitUntilBlocked();
+          } finally {
+            held.resume();
+            await using;
+            await switching;
+          }
+          return { socket, page, sentBefore, holding };
+        }
+
+        it("for its SyncStep1, whose answer is the page content", async () => {
+          const { socket, page, sentBefore, holding } = await switchWhileReadingContent((on, reader, opened) =>
+            on.handleBinaryFrame(asSocket(reader), owner.tenantId, opened.doc.id, syncStep1()),
+          );
+
+          // It passed the check before the PATCH committed, so it is answered; the next one is not.
+          expect(socket.sent).toHaveLength(sentBefore + 1);
+          await holding.handleBinaryFrame(asSocket(socket), owner.tenantId, page.doc.id, syncStep1());
+          expect(socket.sent).toHaveLength(sentBefore + 1);
+        });
+
+        it("for the fan-out of an update, which carries the page content", async () => {
+          const { socket, page, sentBefore, holding } = await switchWhileReadingContent(async (on, _reader, opened) => {
+            await on.fanOutDocUpdate(owner.tenantId, opened.doc.id, await latestUpdateId(opened.doc.id));
+          });
+
+          expect(socket.sent).toHaveLength(sentBefore + 1);
+          await holding.fanOutDocUpdate(owner.tenantId, page.doc.id, await latestUpdateId(page.doc.id));
+          expect(socket.sent).toHaveLength(sentBefore + 1);
+        });
       });
 
       it("ends its subscription when it opens the page again after the switch", async () => {
@@ -839,6 +957,76 @@ describe("realtime frames about the databases of a disabled app module", () => {
         await editAndFanOut(page, "on-again");
         expect(socket.sent).toHaveLength(1);
       });
+    });
+
+    describe("that a socket has open in a database that no app module owns", () => {
+      async function openNotesPage(on: DocSyncRegistry) {
+        const notes = await inTenant(
+          owner,
+          async (chokePoint) => (await chokePoint.createDatabase({ name: "Notes" })).id,
+        );
+        const page = await pageOf(owner, notes, {});
+        const socket = new FakeSocket();
+        await on.handleOpen(asSocket(socket), owner.tenantId, page.doc.id);
+        expect(socket.sent).toHaveLength(1);
+        return { socket, page };
+      }
+
+      // No switch can close such a page, so none of its uses may wait for a `PATCH` that holds a switch row.
+      it.each([
+        {
+          name: "an update to it is acknowledged",
+          act: (on: DocSyncRegistry, socket: FakeSocket, page: { doc: { id: string } }) =>
+            on.handleBinaryFrame(asSocket(socket), owner.tenantId, page.doc.id, updateOf("typing", "typed")),
+          done: (socket: FakeSocket) => acks(socket).length === 1,
+        },
+        {
+          name: "its SyncStep1 is answered",
+          act: (on: DocSyncRegistry, socket: FakeSocket, page: { doc: { id: string } }) =>
+            on.handleBinaryFrame(asSocket(socket), owner.tenantId, page.doc.id, syncStep1()),
+          done: (socket: FakeSocket) => socket.sent.length === 2,
+        },
+        {
+          name: "the fan-out of an update to it is sent",
+          act: async (on: DocSyncRegistry, _socket: FakeSocket, page: { doc: { id: string } }) =>
+            on.fanOutDocUpdate(owner.tenantId, page.doc.id, await latestUpdateId(page.doc.id)),
+          done: (socket: FakeSocket) => socket.sent.length === 2,
+        },
+      ])("does not wait for a PATCH holding a switch row: $name", async ({ act, done }) => {
+        const on = createDocSyncRegistry(runtimePool);
+        const { socket, page } = await openNotesPage(on);
+        const switching = await holdSwitchRow(owner, "recipes");
+
+        const using = act(on, socket, page);
+        try {
+          await waitUntil(() => done(socket));
+        } finally {
+          await switching.release();
+          await using;
+        }
+      });
+    });
+
+    it("answers doc:open of a page of a closed database exactly as doc:open of an unknown document", async () => {
+      const on = createDocSyncRegistry(runtimePool);
+      const recipe = await pageOf(owner, owner.databaseIds.recipes, { name: "Soup" });
+      const stored = await countUpdates(recipe.doc.id);
+
+      // What a socket can observe: what it was sent, and whether it can then use the document.
+      const observe = async (docId: string) => {
+        const socket = new FakeSocket();
+        await on.handleOpen(asSocket(socket), owner.tenantId, docId);
+        const afterOpen = [...socket.sent];
+        await on.handleBinaryFrame(asSocket(socket), owner.tenantId, docId, syncStep1());
+        await on.handleBinaryFrame(asSocket(socket), owner.tenantId, docId, updateOf("x", "refused"));
+        return { afterOpen, afterUse: [...socket.sent] };
+      };
+      const closed = await observe(recipe.doc.id);
+      const unknown = await observe(randomUUID());
+
+      expect(closed).toEqual({ afterOpen: [], afterUse: [] });
+      expect(unknown).toEqual(closed);
+      expect(await countUpdates(recipe.doc.id)).toBe(stored);
     });
   });
 
@@ -907,6 +1095,78 @@ describe("realtime frames about the databases of a disabled app module", () => {
       await gate.close();
 
       expect(sent).toEqual(itemIds.filter((_, index) => index % 3 !== 1));
+    });
+
+    describe("when it is closed", () => {
+      it("drops the messages waiting, sends nothing from the check running, and resolves only once that check has finished", async () => {
+        let connects = 0;
+        let release: () => void = () => {};
+        const firstRead = new Promise<void>((resolve) => (release = resolve));
+        const gate = createClosedDatabaseGate(
+          poolWithConnect(runtimePool, async () => {
+            connects += 1;
+            if (connects === 1) await firstRead;
+            return runtimePool.connect();
+          }),
+        );
+        const sent: string[] = [];
+        const admit = (name: string) =>
+          gate.admit(owner.tenantId, itemMessage(owner.databaseIds.people, randomUUID()), () => sent.push(name));
+
+        admit("running");
+        await waitUntil(() => connects > 0);
+        admit("waiting");
+        let resolved = false;
+        const closing = gate.close().then(() => {
+          resolved = true;
+        });
+        admit("late");
+        await settle();
+        expect(resolved).toBe(false);
+
+        release();
+        await closing;
+
+        // The running check sent nothing, and neither did the messages that waited for it or came after the close; no
+        // further check was started for them.
+        expect(sent).toEqual([]);
+        expect(connects).toBe(1);
+      });
+
+      it("is awaited by the closing of the sync server", async () => {
+        let holding = false;
+        let heldConnects = 0;
+        let release: () => void = () => {};
+        const held = new Promise<void>((resolve) => (release = resolve));
+        await startServer(
+          poolWithConnect(runtimePool, async () => {
+            if (holding) {
+              heldConnects += 1;
+              await held;
+            }
+            return runtimePool.connect();
+          }),
+        );
+        await connect("phone", owner);
+        const server = syncServer;
+        if (!server) throw new Error("The sync server was not started");
+        holding = true;
+
+        await publishItem(owner, owner.databaseIds.people, randomUUID());
+        await waitUntil(() => heldConnects > 0);
+        let resolved = false;
+        const closing = server.close().then(() => {
+          resolved = true;
+        });
+        // The server is closed for the rest of the test; `afterEach` must not close it twice.
+        syncServer = undefined;
+        await settle();
+        expect(resolved).toBe(false);
+
+        release();
+        await closing;
+        expect(resolved).toBe(true);
+      });
     });
 
     describe("of a relation invalidation", () => {
