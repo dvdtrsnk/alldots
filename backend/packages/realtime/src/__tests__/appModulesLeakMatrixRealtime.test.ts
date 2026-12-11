@@ -5,6 +5,7 @@ import type { Pool } from "pg";
 import { WebSocket, type RawData } from "ws";
 import {
   APP_MODULES,
+  createDocStore,
   setInvalidationHook,
   setInvalidationPublisher,
   setNotificationCreatedHook,
@@ -25,12 +26,15 @@ import {
 } from "@alldots/data/testSupport";
 import { runInTenant } from "@alldots/shared";
 import { publishRealtimeMessage } from "../pgNotifyPublisher.js";
+import { decodeDocId, parseBinaryFrame } from "../protocolV1.js";
 import { createSyncServer, type SyncServer } from "../syncServer.js";
 import { wireRealtimeHooks } from "../wireHooks.js";
 
 // The realtime row of the leak matrix (`appModulesLeakMatrix.test.ts` in the data package, which cannot reach the sync
 // server): a client that is connected while an app module is off is told nothing of a change to its data, and is told
-// the same things again about the same changes once the app module is on.
+// the same things again about the same changes once the app module is on. The document channel is a row of its own: the
+// pages of the item, of its subpage and of a satellite are neither opened, edited into a frame nor sent an invalidation
+// while the app module is off, and the page of an item of an open database is, as the control that says the probe works.
 
 const SEEDING_TEST_TIMEOUT_MS = 300_000;
 const CASE_TEST_TIMEOUT_MS = 60_000;
@@ -46,6 +50,8 @@ let syncServer: SyncServer;
 let httpServer: Server;
 let socket: WebSocket;
 let frames: Frame[] = [];
+/** The documents the client received a binary frame for, in the order they came. */
+let documents: string[] = [];
 /** The NOTIFYs that the fire-and-forget hooks of `wireHooks` are still sending. */
 const hookQueries = new Set<Promise<unknown>>();
 
@@ -53,10 +59,12 @@ const inTenant = <T>(fn: () => Promise<T>): Promise<T> => runInTenant(world.tena
 const setModules = (modules: Partial<Record<AppModuleKey, boolean>>): Promise<void> =>
   setAppModulesForTest(runtimePool, world.tenantId, modules);
 
-function messageText(data: RawData): string {
-  if (Array.isArray(data)) return Buffer.concat(data).toString("utf8");
-  return Buffer.isBuffer(data) ? data.toString("utf8") : Buffer.from(data).toString("utf8");
+function messageBytes(data: RawData): Buffer {
+  if (Array.isArray(data)) return Buffer.concat(data);
+  return Buffer.isBuffer(data) ? data : Buffer.from(data);
 }
+
+const messageText = (data: RawData): string => messageBytes(data).toString("utf8");
 
 function isFrame(value: unknown): value is Frame {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -113,7 +121,12 @@ async function startServer(): Promise<void> {
   if (!address || typeof address === "string") throw new Error("expected a bound TCP address");
   socket = new WebSocket(`ws://127.0.0.1:${address.port}/sync`);
   socket.on("message", (data, isBinary) => {
-    if (isBinary) return;
+    if (isBinary) {
+      const binary = parseBinaryFrame(messageBytes(data));
+      const documentId = binary ? decodeDocId(binary.docId) : null;
+      if (documentId) documents.push(documentId);
+      return;
+    }
     const frame: unknown = JSON.parse(messageText(data));
     if (!isFrame(frame)) throw new Error("The server sent a text frame that is not an object");
     frames.push(frame);
@@ -259,6 +272,88 @@ async function batchOf(f: AppModuleLeakData): Promise<Batch> {
   return { created, received: frames, frames: frames.map((frame) => shaped(frame, named)).sort() };
 }
 
+/** A page the document channel is asked for: what it is called here, its item and its document. */
+interface DocPage {
+  name: string;
+  itemId: string;
+  docId: string;
+}
+
+/** The pages of the item, of its subpage and of a satellite, which the app module closes, and of an open item. */
+async function docPagesOf(f: AppModuleLeakData): Promise<DocPage[]> {
+  const docs = createDocStore(runtimePool);
+  const items = [
+    { name: "item", itemId: f.item.id },
+    { name: "subpage", itemId: f.subpage.id },
+    { name: "satellite subpage", itemId: f.satelliteSubpageId },
+    { name: "control", itemId: f.holder.id },
+  ];
+  const pages: DocPage[] = [];
+  for (const { name, itemId } of items) {
+    await inTenant(() =>
+      docs.putBlock(itemId, { id: randomUUID(), flavour: "paragraph", fields: { text: `${name} seed` } }, "system"),
+    );
+    const doc = await inTenant(() => docs.getDoc(itemId));
+    if (!doc) throw new Error(`The page of the ${name} has no document`);
+    pages.push({ name, itemId, docId: doc.id });
+  }
+  return pages;
+}
+
+/** What the client received once it opened every page and an edit was made to each. */
+interface DocBatch {
+  /** The pages it received a document frame for, by name. */
+  documents: string[];
+  /** The pages it received a document invalidation for, by name. */
+  invalidated: string[];
+  /** Every text frame, in a form that two batches of the same edits share. */
+  frames: string[];
+  /** Everything it received, for the ids that no frame may name. */
+  text: string;
+}
+
+async function docBatchOf(f: AppModuleLeakData, pages: DocPage[], expected: readonly string[]): Promise<DocBatch> {
+  const docs = createDocStore(runtimePool);
+  frames = [];
+  documents = [];
+  for (const { docId } of pages) socket.send(JSON.stringify({ type: "doc:open", docId }));
+  for (const { itemId } of pages) {
+    await inTenant(() =>
+      docs.putBlock(itemId, { id: randomUUID(), flavour: "paragraph", fields: { text: "edit" } }, "system"),
+    );
+  }
+  await drained();
+  const nameOf = new Map(pages.map((page) => [page.docId, page.name]));
+  const invalidated = () =>
+    [
+      ...new Set(
+        frames.filter((frame) => frame.scope === "doc").map((frame) => String(nameOf.get(String(frame.docId)))),
+      ),
+    ].sort();
+  const received = () => [...new Set(documents.map((docId) => nameOf.get(docId) ?? `unknown ${docId}`))].sort();
+  // What is expected arrives, the document frames at once and the invalidations within a second of the edit.
+  await waitUntil(
+    () =>
+      JSON.stringify(invalidated()) === JSON.stringify([...expected].sort()) &&
+      JSON.stringify(received()) === JSON.stringify([...expected].sort()),
+  );
+  // And then nothing more does, which is all that tells a page that is closed from one that has not answered yet.
+  await new Promise((resolve) => setTimeout(resolve, 1300));
+  const named = new Map<string, string>([
+    [f.database.id, "<database>"],
+    ...pages.flatMap((page): [string, string][] => [
+      [page.docId, `<doc ${page.name}>`],
+      [page.itemId, `<item ${page.name}>`],
+    ]),
+  ]);
+  return {
+    documents: received(),
+    invalidated: invalidated(),
+    frames: [...new Set(frames.map((frame) => shaped(frame, named)))].sort(),
+    text: JSON.stringify([frames, documents]).toLowerCase(),
+  };
+}
+
 describe.each(APP_MODULES)("the app module $key", ({ key }) => {
   it(
     "tells a connected client nothing of a change made while it is off, and the same things again once it is on",
@@ -288,6 +383,42 @@ describe.each(APP_MODULES)("the app module $key", ({ key }) => {
       await setModules({ [key]: true });
       await drained();
       const reopened = await batchOf(f);
+      expect(reopened.frames).toEqual(open.frames);
+    },
+    CASE_TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "opens no page of it and sends no invalidation for an edit of one while it is off, and does both again once it is on",
+    async () => {
+      const f = fixtures.get(key);
+      if (!f) throw new Error(`${key} was not seeded`);
+      await setModules(ALL_ON);
+      const pages = await docPagesOf(f);
+      await drained();
+      const everyPage = pages.map((page) => page.name);
+      const open = await docBatchOf(f, pages, everyPage);
+      expect(open.documents).toEqual([...everyPage].sort());
+      expect(open.invalidated).toEqual([...everyPage].sort());
+
+      await setModules({ [key]: false });
+      await drained();
+      const closed = await docBatchOf(f, pages, ["control"]);
+      // The page of the open item answers as before, so that nothing else being silent is the app module's doing.
+      expect(closed.documents).toEqual(["control"]);
+      expect(closed.invalidated).toEqual(["control"]);
+      const closedIds = pages
+        .filter((page) => page.name !== "control")
+        .flatMap((page) => [page.docId, page.itemId])
+        .concat([f.database.id, ...f.secrets]);
+      expect(closedIds.filter((id) => closed.text.includes(id.toLowerCase()))).toEqual([]);
+      expect(closed.frames.filter((text) => text.includes("<doc control>"))).not.toEqual([]);
+      expect(closed.frames.filter((text) => /<(doc|item) (?!control)/.test(text))).toEqual([]);
+
+      await setModules({ [key]: true });
+      await drained();
+      const reopened = await docBatchOf(f, pages, everyPage);
+      expect(reopened.documents).toEqual(open.documents);
       expect(reopened.frames).toEqual(open.frames);
     },
     CASE_TEST_TIMEOUT_MS,

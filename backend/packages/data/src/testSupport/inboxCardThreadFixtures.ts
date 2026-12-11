@@ -28,14 +28,14 @@ export interface InboxCardThread {
 
 /**
  * An Inbox item with an empty capture, so the tick leaves its card without a model call, a card the user has revised
- * into `envelope` (`target` and `properties`, a `database` envelope), and an item thread with a run whose reply is
- * running. The revise validates the envelope as the route does, so the target database must be open. Everything is
+ * into `envelope` (`target` and `properties`; a `database` envelope unless `entityKind` says a `pageContent` one,
+ * whose target is an item), and an item thread with a run whose reply is running. The revise validates the envelope as the route does, so the target database must be open. Everything is
  * written through the production stores, in `tenantId`.
  */
 export async function createInboxCardThread(
   pool: Pool,
   tenantId: string,
-  envelope: { target: string; properties: Record<string, unknown> },
+  envelope: { target: string; properties: Record<string, unknown>; entityKind?: "database" | "pageContent" },
 ): Promise<InboxCardThread> {
   return runInTenant(tenantId, async () => {
     const { inbox, types, proposals } = await withTransaction(pool, async (client) => ({
