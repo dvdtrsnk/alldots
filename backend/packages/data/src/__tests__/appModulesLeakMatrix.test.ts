@@ -11,7 +11,7 @@ import { APP_MODULES, type AppModuleKey } from "../appModules/appModuleCatalog.j
 import { isBlobHeldOnlyByHiddenItems } from "../blobs/closedBlobs.js";
 import { createItemWithClient, updateItemWithClient } from "../chokePoint/itemWrites.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
-import { findFileItemByBlobId } from "../chokePoint/itemsStore.js";
+import { findFileItemByBlobId, findItemsDeletedBefore } from "../chokePoint/itemsStore.js";
 import { itemDeleteWithClient, restoreItemWithClient } from "../chokePoint/itemTrash.js";
 import { createRelationWithClient, deleteRelationWithClient } from "../chokePoint/relationOps.js";
 import type { WriterIdentity } from "../chokePoint/writerKind.js";
@@ -31,11 +31,11 @@ import {
   listUnreadNotificationsForUser,
   visitNotification,
 } from "../notifications/notificationsStore.js";
-import { PROCESSING_PROPOSALS_MODULE_ID } from "../seed/inboxPipelineKeys.js";
+import { INBOX_MODULE_ID, PROCESSING_PROPOSALS_MODULE_ID } from "../seed/inboxPipelineKeys.js";
 import { getOverviewSummary } from "../overview/overviewSummary.js";
 import { createActionQueueAffinity } from "../scheduler/actions.js";
 import { createHeartbeatHistoryTool, createHeartbeatListTool } from "../scheduler/heartbeatAgentTools.js";
-import { sweepDueHeartbeats } from "../scheduler/schedulerStore.js";
+import { sweepDueHeartbeats, triggerOnItemEventHeartbeats } from "../scheduler/schedulerStore.js";
 import { validateSempMessageRefs } from "../semp/sempMessageRefs.js";
 import { readSempRefContext } from "../semp/sempRefReadContext.js";
 import { getSempStatusReport } from "../semp/sempStatusReport.js";
@@ -52,8 +52,9 @@ import {
 } from "../testSupport/appModuleLeakFixtures.js";
 import { createRuntimeRolePool, getTestPool, resetDatabase, setAppModulesForTest } from "../testSupport/testDb.js";
 
-// A disabled app module closes its databases to every reader and nothing of it shows through a satellite, a path, a
-// count or a message, while nothing is deleted: switching it on again gives back what every surface said before.
+// A disabled app module closes its databases to every reader, and the surfaces below tell nothing of what it holds,
+// whether through a satellite, a path, a count or a message, while nothing is deleted: switching it on again gives back
+// what every surface said before.
 // Each app module of the catalog is seeded through the production writes, then every surface is read with the app
 // module on, read again with it off, and read a third time after it was switched on again.
 
@@ -346,8 +347,9 @@ function expectGenericReadsClosed(
   expect(closed.systemProjectGet).toEqual({ ok: null });
   // The relation into the database, and everything built on it, is gone from the open records.
   expect(closed.relationsOfPerson).toEqual({ ok: [] });
-  expect(okOf(closed.relatedOfPerson).map((entry) => entry.databaseId)).not.toContain(f.database.id);
-  expect(okOf(closed.relatedOfPerson)).toHaveLength(okOf(open.relatedOfPerson).length - 1);
+  const relatedOf = (answer: GenericReads["relatedOfPerson"]) => okOf(answer) ?? [];
+  expect(relatedOf(closed.relatedOfPerson).map((entry) => entry.databaseId)).not.toContain(f.database.id);
+  expect(relatedOf(closed.relatedOfPerson)).toHaveLength(relatedOf(open.relatedOfPerson).length - 1);
   expect(okOf(closed.databaseList)).toHaveLength(okOf(open.databaseList).length - f.databases.length);
   for (const name of [
     "personWithRelations",
@@ -356,7 +358,7 @@ function expectGenericReadsClosed(
     "peopleFacetsThroughRelation",
   ] as const) {
     expect(failureOfAttempt(closed[name]).status, name).toBeGreaterThanOrEqual(400);
-    expect(okOf(open[name]), name).toBeTruthy();
+    expect(open[name], name).toMatchObject({ ok: expect.anything() });
   }
   // Counts of the open databases drop by what only the app module needed.
   expect(countOf(closed.filesCount)).toBe(countOf(open.filesCount) - 1);
@@ -423,6 +425,9 @@ const trashListSchema = z.looseObject({
 });
 const restoreSchema = z.looseObject({ results: z.array(z.looseObject({ id: z.string(), status: z.string() })) });
 const typesSchema = z.looseObject({ types: z.array(z.looseObject({ id: z.string() })) });
+const relationNamesSchema = z.looseObject({
+  details: z.looseObject({ relations: z.record(z.string(), z.looseObject({ names: z.array(z.string()) })) }),
+});
 
 function bodyOf<T>(schema: z.ZodType<T>, answer: Attempt<{ status: number; body?: unknown }>): T {
   const { status, body } = okOf(answer);
@@ -432,8 +437,8 @@ function bodyOf<T>(schema: z.ZodType<T>, answer: Attempt<{ status: number; body?
 
 /** Ages trashed rows past the retention while `whileAged` runs, then puts their trash time back. */
 async function agedPastRetention<T>(itemIds: string[], whileAged: () => Promise<T>): Promise<T> {
-  const before = await adminPool.query<{ id: string; deleted_at: Date }>(
-    "SELECT id, deleted_at FROM items WHERE id = ANY($1::uuid[])",
+  const before = await adminPool.query<{ id: string; deleted_at: string }>(
+    "SELECT id, deleted_at::text AS deleted_at FROM items WHERE id = ANY($1::uuid[])",
     [itemIds],
   );
   await adminPool.query("UPDATE items SET deleted_at = now() - interval '31 days' WHERE id = ANY($1::uuid[])", [
@@ -443,9 +448,20 @@ async function agedPastRetention<T>(itemIds: string[], whileAged: () => Promise<
     return await whileAged();
   } finally {
     for (const row of before.rows)
-      await adminPool.query("UPDATE items SET deleted_at = $2 WHERE id = $1", [row.id, row.deleted_at]);
+      await adminPool.query("UPDATE items SET deleted_at = $2::timestamptz WHERE id = $1", [row.id, row.deleted_at]);
   }
 }
+
+/**
+ * What the app module left in the trash: an item, a page trashed on its own, a Files item that only the app module
+ * links to, and a page below that Files item.
+ */
+const trashedIdsOf = (f: AppModuleLeakData): string[] => [
+  f.trashedItem.id,
+  f.trashedSubpage.id,
+  f.trashedFilesItem.id,
+  f.trashedSatelliteSubpage.id,
+];
 
 function fakeStorage(): BlobStorageWriter {
   return {
@@ -471,6 +487,14 @@ const SURFACES: Surface[] = [
     observe: async (f) => ({
       ...(await genericReads({ reader: PERSON }, f)),
       breadcrumbs: await read(() => world.chokePoint.getItemPath(f.item.id, undefined, PERSON)),
+      satellitePaths: {
+        filesItem: await read(() => world.chokePoint.getItemPath(f.filesItem.id, undefined, PERSON)),
+        systemProject: await read(() => world.chokePoint.getItemPath(f.systemProject.id, undefined, PERSON)),
+        // Only the ids of the chain: a point read of the page still answers as before, naming its parent.
+        pageBelowSatellite: await read(async () =>
+          (await world.chokePoint.getItemPath(f.satelliteSubpageId, undefined, PERSON)).map((item) => item.id),
+        ),
+      },
       schema: await attempt(() =>
         inTransaction((client) =>
           generateSchemaProjection(client, new ModuleRegistry(() => new Set()), { person: true, now: NOW }),
@@ -493,6 +517,12 @@ const SURFACES: Surface[] = [
     expectClosed: (closed, open, f) => {
       expectGenericReadsClosed(closed, open, f, "person");
       expect(failureOfAttempt(closed.breadcrumbs)).toMatchObject(REFUSALS.person);
+      // A satellite has no path: it answers as an item that does not exist, which is an empty chain.
+      expect(closed.satellitePaths).toMatchObject({ filesItem: { ok: [] }, systemProject: { ok: [] } });
+      expect(okOf(open.satellitePaths.filesItem).map((item) => item.id)).toEqual([f.filesItem.id]);
+      // A page below one keeps its own place in the path, without the satellite above it.
+      expect(open.satellitePaths.pageBelowSatellite).toEqual({ ok: [f.filesItem.id, f.satelliteSubpageId] });
+      expect(closed.satellitePaths.pageBelowSatellite).toEqual({ ok: [f.satelliteSubpageId] });
       // The schema no longer lists the database or the relation properties that point into it.
       const databases = okOf(closed.schema).databases.map((database) => database.databaseId);
       expect(databases).not.toContain(f.database.id);
@@ -517,7 +547,7 @@ const SURFACES: Surface[] = [
     name: "an agent run's reads and its schema projection",
     observe: async (f) => {
       const agent = { projectItemId: world.agent.projectItemId, runId: world.agent.runId };
-      // A per-turn allowance opens an item the project could not read, but never an item of a closed database.
+      // A per-turn allowance opens an item the project could not read, but not an item of a closed database.
       await inTransaction((client) =>
         allowItemsForTurn(client, agent.runId, [f.item.id, f.subpage.id, f.filesItem.id, f.trashedItem.id]),
       );
@@ -577,6 +607,8 @@ const SURFACES: Surface[] = [
         callerItemId: world.person.id,
         targetItemId: f.item.id,
       };
+      const filesProjects = await inTenant(() => world.chokePoint.getPropertyByKey(world.files.id, "projects"));
+      if (!filesProjects) throw new Error("Files has no projects relation");
       const writes: Record<string, Record<string, Attempt<string>>> = {};
       for (const [who, writer] of Object.entries(requestingWriters())) {
         const accepted = () => "accepted";
@@ -609,16 +641,67 @@ const SURFACES: Surface[] = [
           unrelate: await observed((client) =>
             deleteRelationWithClient(client, relation, undefined, writer).then(accepted),
           ),
+          // The satellites sit in open databases, so only what the app module hides about them refuses these.
+          replaySatellite: await observed((client) =>
+            createItemWithClient(
+              client,
+              {
+                databaseId: world.files.id,
+                idempotencyKey: f.filesIdempotencyKey,
+                properties: { name: WRITTEN, type: "png" },
+              },
+              { writer, queueAffinity },
+            ).then(accepted),
+          ),
+          updateSatellite: await observed((client) =>
+            updateItemWithClient(
+              client,
+              { databaseId: world.files.id, itemId: f.filesItem.id, propertiesPatch: { name: WRITTEN } },
+              { writer, queueAffinity },
+            ).then(accepted),
+          ),
+          updateSystemProject: await observed((client) =>
+            updateItemWithClient(
+              client,
+              { databaseId: world.projects.id, itemId: f.systemProject.id, propertiesPatch: { name: WRITTEN } },
+              { writer, queueAffinity },
+            ).then(accepted),
+          ),
+          relateSatellite: await observed((client) =>
+            createRelationWithClient(
+              client,
+              {
+                relationPropertyId: filesProjects.id,
+                callerItemId: f.filesItem.id,
+                targetItemId: world.agent.projectItemId,
+              },
+              undefined,
+              writer,
+            ).then(accepted),
+          ),
+          restoreSatellite: await observed((client) =>
+            restoreItemWithClient(
+              client,
+              world.files.id,
+              f.trashedFilesItem.id,
+              queueAffinity,
+              world.userId,
+              writer,
+            ).then(accepted),
+          ),
+          trashSatellite: await observed((client) =>
+            itemDeleteWithClient(client, world.files.id, f.filesItem.id, { queueAffinity, writer }).then(accepted),
+          ),
         };
       }
       return { writes, unchanged: JSON.stringify(await storedState()) === JSON.stringify(before) };
     },
     shows: () => [],
-    echoes: (f) => [f.database.id, f.item.id],
+    echoes: (f) => [f.database.id, f.item.id, f.filesItem.id, f.trashedFilesItem.id, f.systemProject.id],
     expectClosed: (closed, open) => {
       const answers = (observation: typeof open) =>
         Object.values(observation.writes).flatMap((byWriter) => Object.values(byWriter));
-      expect(answers(open)).toHaveLength(18);
+      expect(answers(open)).toHaveLength(36);
       for (const answer of answers(open)) expect(answer).toEqual({ ok: "accepted" });
       for (const answer of answers(closed)) {
         expect(failureOfAttempt(answer)).toMatchObject({ status: 403, code: "app_module_disabled" });
@@ -631,7 +714,15 @@ const SURFACES: Surface[] = [
 
   defineSurface({
     name: "the trash list",
-    observe: async () => ({
+    observe: async (f) => ({
+      // The items of the app module that the purge sweep would take up first, were they old enough.
+      candidates: await read(async () => {
+        const found = await inTransaction((client) => findItemsDeletedBefore(client, new Date()));
+        return found
+          .map((item) => item.id)
+          .filter((id) => trashedIdsOf(f).includes(id))
+          .sort();
+      }),
       list: await read(() =>
         createTrashItemsRouteHandler(dataPool)({
           req: { url: "/api/trash/items" },
@@ -640,26 +731,39 @@ const SURFACES: Surface[] = [
       ),
       accountTrashItems: (await read(() => getProfileAccountSummary(dataPool, { userId: world.userId }))) as unknown,
     }),
-    shows: (f) => [f.trashedItem.id, f.trashedSubpage.id],
+    shows: (f) => trashedIdsOf(f),
     expectClosed: (closed, open) => {
+      expect(okOf(open.candidates)).toHaveLength(4);
+      expect(closed.candidates).toEqual({ ok: [] });
       const [closedList, openList] = [bodyOf(trashListSchema, closed.list), bodyOf(trashListSchema, open.list)];
-      // The trashed item and the page trashed on its own are neither listed nor counted.
-      expect(closedList.totalCount).toBe(openList.totalCount - 2);
-      expect(closedList.items).toHaveLength(openList.items.length - 2);
+      // What the app module left in the trash is neither listed nor counted.
+      expect(closedList.totalCount).toBe(openList.totalCount - 4);
+      expect(closedList.items).toHaveLength(openList.items.length - 4);
     },
     whileClosed: async (f) => {
-      const ids = [f.trashedItem.id, f.trashedSubpage.id];
+      const ids = trashedIdsOf(f);
       const restored = bodyOf(
         restoreSchema,
         await read(() =>
           createTrashRestoreRouteHandler(dataPool)({
-            body: { itemIds: ids },
+            body: { itemIds: ids, databaseIds: [f.database.id] },
             identity: { user: { id: world.userId } },
           }),
         ),
       );
-      expect(restored.results).toEqual(ids.map((id) => ({ id, kind: "item", status: "not_found" })));
-      const purged = await agedPastRetention(ids, () => inTenant(() => purgeExpiredTrash(dataPool, fakeStorage())));
+      expect(restored.results).toEqual([
+        { id: f.database.id, kind: "database", status: "not_found" },
+        ...ids.map((id) => ({ id, kind: "item", status: "not_found" })),
+      ]);
+      const purged = await agedPastRetention(ids, async () => {
+        // The sweep does not offer the items as candidates, and a purge asked for one by its id leaves it alone too.
+        const swept = await inTenant(() => purgeExpiredTrash(dataPool, fakeStorage()));
+        const asked = await Promise.all(
+          ids.map((id) => inTenant(() => world.chokePoint.purgeExpiredTrashSubtree(id, new Date()))),
+        );
+        expect(asked).toEqual(ids.map(() => ({ purgedItemIds: [], blobStorageKeys: [] })));
+        return swept;
+      });
       expect([purged, await stillPresent(ids)]).toEqual([0, [...ids].sort()]);
     },
   }),
@@ -708,12 +812,33 @@ const SURFACES: Surface[] = [
         return page.rows.map(({ role, text, context }) => ({ role, text, context }));
       }),
       validated: await read(() => inTransaction((client) => validateSempMessageRefs(client, f.semp.refs))),
+      // The Person, whom the app module's system project is related to.
+      personRef: await read(() =>
+        inTransaction((client) =>
+          readSempRefContext(client, { kind: "item", itemId: world.person.id, databaseId: world.people.id }),
+        ),
+      ),
+      // The Inbox item the card was recognized from, which no app module hides, and the card it is related to.
+      inboxSource: await read(() =>
+        inTransaction(async (client) => {
+          const inbox = await getDatabaseByModuleId(client, INBOX_MODULE_ID);
+          if (!inbox) throw new Error("The Inbox database was not seeded");
+          return readSempRefContext(client, { kind: "item", itemId: f.card.sourceId, databaseId: inbox.id });
+        }),
+      ),
     }),
-    shows: (f) => [f.item.id, f.title, f.systemProject.id, f.filesItem.id, f.pageText],
+    shows: (f) => [f.item.id, f.title, f.systemProject.id, f.filesItem.id, f.pageText, f.card.cardId],
     echoes: (f) => f.semp.refs.flatMap((ref) => ("itemId" in ref ? [ref.itemId] : [])),
-    expectClosed: ({ contexts, agentContexts, history, validated }, _open, f) => {
+    expectClosed: ({ contexts, agentContexts, history, validated, inboxSource, personRef }, open, f) => {
       // Every reference to an item the app module hides reads as an item that no longer exists.
       for (const answer of [...contexts, ...agentContexts]) expect(answer).toEqual({ ok: null });
+      // The Inbox item is still read, without the card that writes to the app module.
+      expect(okOf(open.inboxSource)).not.toBeNull();
+      expect(okOf(inboxSource)).not.toBeNull();
+      // The Person is still read, without the system project of the app module among the projects it names.
+      const projectNames = (answer: typeof personRef) =>
+        relationNamesSchema.parse(okOf(answer)).details.relations.projects?.names ?? [];
+      expect(projectNames(personRef)).toHaveLength(projectNames(open.personRef).length - 1);
       expect(okOf(history).filter(({ role }) => role === "user")).toEqual([
         { role: "user", text: `Look at ${f.appModule}`, context: [] },
       ]);
@@ -743,6 +868,24 @@ const SURFACES: Surface[] = [
         swept: await observed(async (client) =>
           (await sweepDueHeartbeats(client)).fired.map((fired) => fired.id).sort(),
         ),
+        // A change to the database announces itself to the heartbeats that watch it. The jobs this call queued, and no
+        // earlier one, are read back in the transaction that is rolled back.
+        triggered: await observed(async (client) => {
+          const queued = async () => {
+            const { rows } = await client.query<{ id: string; heartbeat_id: string }>(
+              `SELECT id::text, payload -> 'payload' ->> 'heartbeatId' AS heartbeat_id FROM graphile_worker._private_jobs
+                WHERE payload -> 'payload' ->> 'heartbeatId' = ANY($1::text[])`,
+              [f.heartbeatIds],
+            );
+            return rows;
+          };
+          const before = new Set((await queued()).map((job) => job.id));
+          await triggerOnItemEventHeartbeats(client, f.database.id, "create", MISSING_ID);
+          return (await queued())
+            .filter((job) => !before.has(job.id))
+            .map((job) => job.heartbeat_id)
+            .sort();
+        }),
       };
     },
     shows: (f) => [f.watchingHeartbeatId, ...f.heartbeatIds],
@@ -753,6 +896,9 @@ const SURFACES: Surface[] = [
       expect(okOf(closed.swept)).toHaveLength(
         okOf(open.swept).length - okOf(open.swept).filter((id) => f.heartbeatIds.includes(id)).length,
       );
+      // The heartbeat that watches the database is announced to while the app module is on, and not while it is off.
+      expect(okOf(open.triggered)).toContain(f.watchingHeartbeatId);
+      expect(closed.triggered).toEqual({ ok: [] });
       // A heartbeat of the app module is not found by its id, as one that does not exist.
       expect(closed.history).toEqual({ ok: { error: true, result: `Heartbeat ${f.watchingHeartbeatId} not found` } });
     },
@@ -799,7 +945,12 @@ const SURFACES: Surface[] = [
       expect(closed.unknownProposal).toEqual({ ok: { error: true, result: "Proposal not found" } });
       expect(closed.threadContext).toEqual({ ok: null });
       expect(open.confirm).toEqual({ ok: "accepted" });
-      expect(failureOfAttempt(closed.confirm)).toMatchObject({ status: 403, code: "app_module_disabled" });
+      // The card itself is refused before anything of it is written, not by the write into the database.
+      expect(failureOfAttempt(closed.confirm)).toMatchObject({
+        status: 403,
+        code: "app_module_disabled",
+        details: { field: "target" },
+      });
     },
   }),
 
@@ -825,6 +976,9 @@ const SURFACES: Surface[] = [
       expect(okOf(closed.summary).activeCount).toBe(okOf(open.summary).activeCount - 1);
       expect(okOf(closed.report).activeCount).toBe(okOf(open.report).activeCount - 1);
       expect(okOf(closed.report).problems).toHaveLength(okOf(open.report).problems.length - 1);
+      // The problem that recovered once is not listed as resolved either.
+      expect(okOf(open.report).resolvedRecent.length).toBeGreaterThan(0);
+      expect(okOf(closed.report).resolvedRecent).toHaveLength(okOf(open.report).resolvedRecent.length - 1);
       expect(okOf(closed.profile).problemCount).toBe(okOf(open.profile).problemCount - 1);
       expect(okOf(closed.unread)).toHaveLength(okOf(open.unread).length - f.notificationIds.length);
       // Its notifications are not found by their ids, and a visit does not read them.

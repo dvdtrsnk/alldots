@@ -8,7 +8,7 @@ import { createUser } from "../auth/usersStore.js";
 import { createBlob, tenantBlobStorageKey } from "../blobs/blobsStore.js";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
-import { withTransaction } from "../db/pool.js";
+import { requireAffectedRows, withTransaction } from "../db/pool.js";
 import { createDocStore } from "../docs/docStore.js";
 import { createSubpageWithClient } from "../docs/pageOperations.js";
 import { COVER_OVERRIDE_KEY, COVER_SOURCE_KEY } from "../library/libraryModuleContract.js";
@@ -18,10 +18,10 @@ import { INBOX_TYPE_TARGET_DATABASES } from "../inbox/inboxTypeTargets.js";
 import { writeNotification } from "../notifications/notify.js";
 import { createHeartbeatCreateTool } from "../scheduler/heartbeatWriteAgentTools.js";
 import { createHeartbeat } from "../scheduler/schedulerStore.js";
-import { FILES_MODULE_ID, PEOPLE_MODULE_ID, PROJECTS_MODULE_ID, TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
+import { FILES_MODULE_ID, PEOPLE_MODULE_ID, PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { INBOX_ITEM_TYPES_MODULE_ID } from "../seed/inboxPipelineKeys.js";
 import { validateSempMessageRefs } from "../semp/sempMessageRefs.js";
-import { raiseProblem } from "../semp/sempProblemsStore.js";
+import { raiseProblem, resolveProblem } from "../semp/sempProblemsStore.js";
 import { createSempChatThread, sendSempMessage } from "../sempThreads/sempThreadsStore.js";
 import { automationProblemKey } from "../semp/sourceProblemKeys.js";
 import { provisionTenant } from "../tenancy/provisionTenant.js";
@@ -47,8 +47,7 @@ export interface AppModuleLeakWorld {
   people: DatabaseRow;
   files: DatabaseRow;
   projects: DatabaseRow;
-  tasks: DatabaseRow;
-  /** A Person that every app module's item is related to. */
+  /** A Person that every app module's item and system project is related to, and so is the agent's project. */
   person: ItemRow;
   /** A Project that owns no database, with the run of an agent that works in it and a chat run that works in none. */
   agent: { projectItemId: string; runId: string; chatRunId: string };
@@ -64,28 +63,20 @@ export interface AppModuleLeakData {
   systemProject: ItemRow;
   item: ItemRow;
   title: string;
-  /** A property of the database that holds a free text, and what the item holds in it. */
-  textKey: string | null;
+  /** What the item holds in a free text property of the database; `null` when the database has none. */
   text: string | null;
-  /** A select property of the database, and the choice the item holds in it. */
+  /** A select property of the database that the item holds a choice in. */
   facetKey: string;
-  facetChoice: string;
-  /** The property of the database that holds an image, and the blob the item references through it. */
-  imageKey: string | null;
+  /** The blob the item references through an image property of the database; `null` when the database has none. */
   blobId: string | null;
   trashedItem: ItemRow;
-  trashedTitle: string;
-  /** A block of the item's own page. */
-  pageBlockId: string;
+  /** The text of a block of the item's own page. */
   pageText: string;
-  /** A Pages item below the item, and a block of its page. */
+  /** A Pages item below the item, and the text of a block of its page. */
   subpage: ItemRow;
-  subpageTitle: string;
-  subpageBlockId: string;
   subpageText: string;
   /** A subpage of the item that was trashed on its own. */
   trashedSubpage: ItemRow;
-  trashedSubpageTitle: string;
   /** A table view of the database, and a run of an agent that works in its system project. */
   view: ViewRow;
   systemProjectRunId: string;
@@ -95,19 +86,25 @@ export interface AppModuleLeakData {
   backProperty: PropertyRow;
   /** A rollup of People that counts the Person's relation into the database. */
   rollupProperty: PropertyRow;
-  /** A Files item linked to the item only, with the blob of its own file. */
+  /** A Files item linked to the item only, with the blob of its own file and the idempotency key it was created by. */
   filesItem: ItemRow;
   filesTitle: string;
   filesBlobId: string;
+  filesIdempotencyKey: string;
+  /** A Pages item below the Files item. It is no secret: like the item's subpage, it answers a point read as before. */
+  satelliteSubpageId: string;
+  /** A Files item linked to the item only that was trashed. */
+  trashedFilesItem: ItemRow;
+  /** A page below the Files item that was trashed on its own. */
+  trashedSatelliteSubpage: ItemRow;
   /** An `onItemEvent` heartbeat that watches the database, and every heartbeat that belongs to the app module. */
   watchingHeartbeatId: string;
   heartbeatIds: string[];
   /** A pending proposal card that writes into the database. */
   card: InboxCardThread;
-  cardTitle: string;
   /** An Inbox type that targets the database; `null` when no Inbox type may. */
   inboxTypeId: string | null;
-  /** The notifications of an automation problem of the item. */
+  /** The notifications of the automation problem of the item, which was resolved once and raised again. */
   notificationIds: string[];
   /** A chat thread whose only message carries these references to the app module's items. */
   semp: { threadId: string; refs: SempMessageRef[] };
@@ -155,12 +152,14 @@ export async function seedAppModuleLeakWorld(adminPool: Pool, pool: Pool): Promi
   const people = await database(PEOPLE_MODULE_ID);
   const files = await database(FILES_MODULE_ID);
   const projects = await database(PROJECTS_MODULE_ID);
-  const tasks = await database(TASKS_MODULE_ID);
   const appModuleDatabases = new Map<AppModuleKey, DatabaseRow>();
   for (const { key } of APP_MODULES) appModuleDatabases.set(key, await database(key));
-  await adminPool.query("UPDATE databases SET schema_locked = false WHERE id = ANY($1::uuid[])", [
-    [people.id, files.id, ...[...appModuleDatabases.values()].map((owned) => owned.id)],
-  ]);
+  requireAffectedRows(
+    await adminPool.query("UPDATE databases SET schema_locked = false WHERE id = ANY($1::uuid[])", [
+      [people.id, files.id, ...[...appModuleDatabases.values()].map((owned) => owned.id)],
+    ]),
+    "the unlock of the databases that get relation properties",
+  );
   for (const { key } of APP_MODULES) {
     const target = appModuleDatabases.get(key)!;
     await inTenant(() =>
@@ -197,6 +196,15 @@ export async function seedAppModuleLeakWorld(adminPool: Pool, pool: Pool): Promi
     chokePoint.createItem({ databaseId: people.id, properties: { name: `Leak person ${randomUUID().slice(0, 8)}` } }),
   );
   const projectItemId = await inTenant(() => createTestProjectItem(pool));
+  const peopleProjects = await inTenant(() => chokePoint.getPropertyByKey(people.id, "projects"));
+  if (!peopleProjects) throw new Error("People has no projects relation");
+  await inTenant(() =>
+    chokePoint.createRelation({
+      relationPropertyId: peopleProjects.id,
+      callerItemId: person.id,
+      targetItemId: projectItemId,
+    }),
+  );
   const run = (input: { projectItemId?: string; threadId?: string }) =>
     inTenant(() => createAgentRun(pool, { triggeredBy: "user", task: "look around", ...input }));
   const chatThreadId = await inTenant(() => withTransaction(pool, createSempChatThread));
@@ -211,7 +219,6 @@ export async function seedAppModuleLeakWorld(adminPool: Pool, pool: Pool): Promi
     people,
     files,
     projects,
-    tasks,
     person,
     agent: { projectItemId, runId: projectRun.id, chatRunId: chatRun.id },
   };
@@ -243,9 +250,10 @@ async function newBlob(world: AppModuleLeakWorld): Promise<string> {
 /**
  * Writes the data of one app module through the production paths while it is on: an item of its database with a text
  * and an image, a trashed item, the page of the item with a block and a subpage with a block, a Person related to the
- * item, a Files item linked to the item only, a heartbeat that watches the database, a pending proposal card, an
- * Inbox type where one may target the database, and the notifications of an automation problem. Nothing is written
- * for a database the app module does not own; it is the caller's world that decides which app modules are on.
+ * item and to the system project, a Files item linked to the item only (live, and trashed) with the pages below it, a
+ * heartbeat that watches the database, a pending proposal card, an Inbox type where one may target the database, and
+ * the notifications of an automation problem that recovered once and failed again. Nothing is written for a database
+ * the app module does not own; it is the caller's world that decides which app modules are on.
  */
 export async function seedAppModuleLeakData(world: AppModuleLeakWorld, key: AppModuleKey): Promise<AppModuleLeakData> {
   const { chokePoint, pool, tenantId } = world;
@@ -276,6 +284,9 @@ export async function seedAppModuleLeakData(world: AppModuleLeakWorld, key: AppM
   const trashedSubpageTitle = `Leak ${key} trashed subpage ${suffix}`;
   const subpageText = `Leak ${key} subpage text ${suffix}`;
   const filesTitle = `Leak ${key} scan ${suffix}`;
+  const filesSubpageTitle = `Leak ${key} scan page ${suffix}`;
+  const trashedFilesTitle = `Leak ${key} trashed scan ${suffix}`;
+  const trashedSatelliteSubpageTitle = `Leak ${key} trashed scan page ${suffix}`;
   const cardTitle = `Leak ${key} card ${suffix}`;
   const textProperty = await userProperty(world, database.id, ["text", "longText", "url"]);
   const imageProperty = await userProperty(world, database.id, ["image"]);
@@ -351,6 +362,15 @@ export async function seedAppModuleLeakData(world: AppModuleLeakWorld, key: AppM
     return property;
   };
   const relationProperty = await relate(world.people, world.person, item);
+  const peopleProjects = await inTenant(() => chokePoint.getPropertyByKey(world.people.id, "projects"));
+  if (!peopleProjects) throw new Error("People has no projects relation");
+  await inTenant(() =>
+    chokePoint.createRelation({
+      relationPropertyId: peopleProjects.id,
+      callerItemId: world.person.id,
+      targetItemId: systemProject.id,
+    }),
+  );
   const rollupProperty = await inTenant(() => chokePoint.getPropertyByKey(world.people.id, rollupKeyOf(key)));
   const backProperty = await inTenant(() => chokePoint.getPropertyByKey(database.id, BACK_RELATION_KEY));
   if (!rollupProperty || !backProperty) throw new Error(`The relation properties of ${key} are missing`);
@@ -364,13 +384,43 @@ export async function seedAppModuleLeakData(world: AppModuleLeakWorld, key: AppM
   await inTenant(() => recomputeRollupCell(pool, rollupProperty.id, world.person.id));
 
   const filesBlobId = await newBlob(world);
+  const filesIdempotencyKey = `leak-${key}-scan-${suffix}`;
   const filesItem = await inTenant(() =>
     chokePoint.createItem({
       databaseId: world.files.id,
+      idempotencyKey: filesIdempotencyKey,
       properties: { name: filesTitle, type: "png", file: { blobId: filesBlobId } },
     }),
   );
   await relate(world.files, filesItem, item);
+  const satelliteSubpageId = (
+    await inTenant(() =>
+      withTransaction(pool, (client) =>
+        createSubpageWithClient(client, { parent: { itemId: filesItem.id }, title: filesSubpageTitle }, "user"),
+      ),
+    )
+  ).pages[0]?.pageItemId;
+  if (!satelliteSubpageId) throw new Error(`The page below the Files item of ${key} was not created`);
+  const trashedFilesItem = await inTenant(() =>
+    chokePoint.createItem({ databaseId: world.files.id, properties: { name: trashedFilesTitle, type: "png" } }),
+  );
+  await relate(world.files, trashedFilesItem, item);
+  await inTenant(() => chokePoint.softDeleteItem(world.files.id, trashedFilesItem.id));
+  const trashedSatelliteSubpageId = (
+    await inTenant(() =>
+      withTransaction(pool, (client) =>
+        createSubpageWithClient(
+          client,
+          { parent: { itemId: filesItem.id }, title: trashedSatelliteSubpageTitle },
+          "user",
+        ),
+      ),
+    )
+  ).pages[0]?.pageItemId;
+  if (!trashedSatelliteSubpageId) throw new Error(`The trashed page below the Files item of ${key} was not created`);
+  await inTenant(() => chokePoint.softDeleteItem(subpage.databaseId, trashedSatelliteSubpageId));
+  const trashedSatelliteSubpage = await inTenant(() => chokePoint.findItemIncludingDeleted(trashedSatelliteSubpageId));
+  if (!trashedSatelliteSubpage) throw new Error(`The trashed page below the Files item of ${key} is missing`);
 
   const created_ = await inTenant(() =>
     createHeartbeatCreateTool(pool)(world.agent.runId, {
@@ -404,9 +454,12 @@ export async function seedAppModuleLeakData(world: AppModuleLeakWorld, key: AppM
   ).rows.map((row) => row.id);
 
   // The sweep selects by `next_fire_at`, and a test cannot wait for the day a heartbeat falls due.
-  await world.adminPool.query(
-    "UPDATE project_heartbeats SET next_fire_at = now() - interval '1 minute' WHERE id = ANY($1::uuid[]) AND next_fire_at IS NOT NULL",
-    [heartbeatIds],
+  requireAffectedRows(
+    await world.adminPool.query(
+      "UPDATE project_heartbeats SET next_fire_at = now() - interval '1 minute' WHERE id = ANY($1::uuid[]) AND next_fire_at IS NOT NULL",
+      [heartbeatIds],
+    ),
+    "the heartbeats made due",
   );
 
   const card = await createInboxCardThread(pool, tenantId, {
@@ -442,7 +495,7 @@ export async function seedAppModuleLeakData(world: AppModuleLeakWorld, key: AppM
         sourceId: item.id,
         transitionInstance: randomUUID(),
       });
-      await raiseProblem(client, {
+      const problem = {
         userId: world.userId,
         category: "automation",
         kind: "libraryAutomation",
@@ -450,8 +503,11 @@ export async function seedAppModuleLeakData(world: AppModuleLeakWorld, key: AppM
         sourceTable: "item_automation",
         sourceId: item.id,
         dedupeKey: automationProblemKey(database.id),
-        occurrenceKey: randomUUID(),
-      });
+      } as const;
+      // Recovered once and failing again, so the status lists a resolved problem and an active one.
+      await raiseProblem(client, { ...problem, occurrenceKey: randomUUID() });
+      await resolveProblem(client, { dedupeKey: problem.dedupeKey, resolutionKind: "recovered" });
+      await raiseProblem(client, { ...problem, occurrenceKey: randomUUID() });
       return [automationError];
     }),
   );
@@ -496,6 +552,10 @@ export async function seedAppModuleLeakData(world: AppModuleLeakWorld, key: AppM
     backProperty.id,
     filesItem.id,
     filesTitle,
+    trashedFilesItem.id,
+    trashedFilesTitle,
+    trashedSatelliteSubpage.id,
+    trashedSatelliteSubpageTitle,
     filesBlobId,
     watchingHeartbeatId,
     ...heartbeatIds,
@@ -514,21 +574,13 @@ export async function seedAppModuleLeakData(world: AppModuleLeakWorld, key: AppM
     item,
     title,
     facetKey: facetProperty.key,
-    facetChoice,
-    textKey: textProperty?.key ?? null,
     text,
-    imageKey: imageProperty?.key ?? null,
     blobId,
     trashedItem,
-    trashedTitle,
-    pageBlockId,
     pageText,
     subpage,
-    subpageTitle,
-    subpageBlockId,
     subpageText,
     trashedSubpage,
-    trashedSubpageTitle,
     view,
     systemProjectRunId: systemProjectRun.id,
     relationProperty,
@@ -537,10 +589,13 @@ export async function seedAppModuleLeakData(world: AppModuleLeakWorld, key: AppM
     filesItem,
     filesTitle,
     filesBlobId,
+    filesIdempotencyKey,
+    satelliteSubpageId,
+    trashedFilesItem,
+    trashedSatelliteSubpage,
     watchingHeartbeatId,
     heartbeatIds,
     card,
-    cardTitle,
     inboxTypeId,
     notificationIds,
     semp: { threadId: sent.threadId, refs },
