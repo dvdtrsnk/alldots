@@ -9,7 +9,7 @@ import { toManifestLocale, type ManifestLocale } from "../manifest/catalogResolu
 import { CALENDARS_MODULE_ID, SUBSCRIBED_EVENTS_MODULE_ID } from "../seed/calendarsKeys.js";
 import { INVITATIONS_MODULE_ID } from "../seed/invitationsKeys.js";
 import { SLEEP_NIGHTS_MODULE_ID, SLEEP_PLANS_MODULE_ID, SLEEP_SETTINGS_MODULE_ID } from "../seed/sleepModuleKeys.js";
-import { EVENTS_MODULE_ID, PEOPLE_MODULE_ID, TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
+import { EVENTS_MODULE_ID, PEOPLE_MODULE_ID, PROJECTS_MODULE_ID, TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { loadHostEventsRelationIn, type HostEventsRelation } from "../tasks/taskHostEventState.js";
 import type { DatabaseRow, ItemRow } from "../types.js";
 
@@ -44,6 +44,8 @@ export interface CalendarTimelineLookups {
   hostEventsRelation(): Promise<HostEventsRelation | null>;
   /** `getItemsByIds`: the live items of any visible database, which are read once for every call. */
   itemsByIds(itemIds: string[]): Promise<ItemRow[]>;
+  /** Colour of each Area (`tags` option of the Projects database) by option key, read once. */
+  areaColors(): Promise<ReadonlyMap<string, string>>;
 }
 
 const NO_CALENDARS: CalendarIds = {
@@ -82,6 +84,24 @@ async function readCalendarIds(client: PoolClient, calendars: DatabaseRow | null
   };
 }
 
+async function readAreaColors(client: PoolClient): Promise<ReadonlyMap<string, string>> {
+  const { rows } = await client.query<{ options: unknown }>(
+    `SELECT p.config->'options' AS options
+       FROM properties p JOIN databases d ON d.id = p.database_id
+      WHERE d.owner_module_id = $1 AND p.key = 'tags'`,
+    [PROJECTS_MODULE_ID],
+  );
+  const colors = new Map<string, string>();
+  const options = rows[0]?.options;
+  if (!Array.isArray(options)) return colors;
+  for (const option of options as unknown[]) {
+    if (typeof option !== "object" || option === null) continue;
+    const { key, color } = option as { key?: unknown; color?: unknown };
+    if (typeof key === "string" && typeof color === "string") colors.set(key, color);
+  }
+  return colors;
+}
+
 /** Lookups for one read on `client`; a lookup that failed fails again for the rest of the read, as its transaction has. */
 export function createCalendarTimelineLookups(client: PoolClient): CalendarTimelineLookups {
   let databases: Promise<Map<string, DatabaseRow>> | undefined;
@@ -89,6 +109,7 @@ export function createCalendarTimelineLookups(client: PoolClient): CalendarTimel
   let locale: Promise<ManifestLocale> | undefined;
   let hostEventsRelation: Promise<HostEventsRelation | null> | undefined;
   let visible: Promise<string[]> | undefined;
+  let areaColors: Promise<ReadonlyMap<string, string>> | undefined;
   const database = async (moduleId: TimelineModuleId): Promise<DatabaseRow | null> => {
     databases ??= getDatabasesByModuleIds(client, TIMELINE_MODULE_IDS);
     return (await databases).get(moduleId) ?? null;
@@ -101,6 +122,7 @@ export function createCalendarTimelineLookups(client: PoolClient): CalendarTimel
       (hostEventsRelation ??= database(TASKS_MODULE_ID).then((tasks) =>
         tasks === null ? null : loadHostEventsRelationIn(client, tasks.id),
       )),
+    areaColors: () => (areaColors ??= readAreaColors(client)),
     itemsByIds: async (itemIds) => {
       if (itemIds.length === 0) return [];
       visible ??= visibleDatabaseIds(client);

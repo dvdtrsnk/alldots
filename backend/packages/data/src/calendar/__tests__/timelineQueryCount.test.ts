@@ -16,8 +16,11 @@ import { readCalendarTimeline } from "../timelineRead.js";
 const USER = { writerKind: "user" } as const;
 const SYSTEM = { writerKind: "system" } as const;
 const WEEK = { from: "2026-10-12", to: "2026-10-18" } as const;
-/** What the read of `WEEK` takes. It does not grow with the number of items, as each source reads in batches. */
-const MAX_STATEMENTS = 39;
+/**
+ * What the read of `WEEK` takes. It does not grow with the number of items, as each source reads in batches; the Area
+ * colours and the Project of each series are one statement each.
+ */
+const MAX_STATEMENTS = 41;
 
 let adminPool: Pool;
 let dataPool: Pool;

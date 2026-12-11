@@ -23,6 +23,8 @@ data class TaskRow(
     val timeTo: String?,
     val movedFrom: String?,
     val projectTitle: String?,
+    /** The project's `#RRGGBB` colour, which its area gives it; `null` without a project or a colour. */
+    val projectColor: String? = null,
     val repeat: TaskRepeat,
     /** The rule of a repeating task, for its label; `null` when it does not repeat. */
     val repeatRule: RepeatRule? = null,

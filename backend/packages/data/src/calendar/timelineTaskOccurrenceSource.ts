@@ -8,6 +8,7 @@ import {
   effectiveTo,
   readOrphanedSeriesTaskRows,
   readSchedule,
+  resolveProjectColors,
   reminderInputs,
   toShownTaskItems,
   type StoredRow,
@@ -117,6 +118,53 @@ interface OccurrenceKey {
 }
 
 /**
+ * One Project per series: the latest-edited stored occurrence that has a Project decides it for every occurrence of
+ * the series, stored or virtual, past or future, so moving a recurring task into a Project moves them all.
+ * A series with no Project on any occurrence keeps what its entries show.
+ */
+async function applySeriesProjects(
+  client: PoolClient,
+  tasksDatabaseId: string,
+  context: CalendarTimelineContext,
+  entries: CalendarTaskOccurrence[],
+): Promise<void> {
+  const seriesIds = [...new Set(entries.map((entry) => entry.seriesId))];
+  if (seriesIds.length === 0) return;
+  const { rows } = await client.query<{ series_id: string; project_id: string }>(
+    `SELECT DISTINCT ON (s.series_id) s.series_id,
+            CASE WHEN d.property_id_a = p.id THEN e.item_b ELSE e.item_a END AS project_id
+       FROM (SELECT i.id, i.updated_at, i.properties->>'seriesId' AS series_id
+               FROM items i
+              WHERE i.database_id = $1 AND i.deleted_at IS NULL AND i.properties->>'seriesId' = ANY($2::text[])) s
+       JOIN properties p ON p.database_id = $1 AND p.type = 'relation' AND p.key = 'project'
+       JOIN relation_definitions d ON p.id IN (d.property_id_a, d.property_id_b)
+       JOIN item_relations e ON e.relation_definition_id = d.id
+        AND ((d.property_id_a = p.id AND e.item_a = s.id) OR (d.property_id_b = p.id AND e.item_b = s.id))
+      ORDER BY s.series_id, s.updated_at DESC, e.id`,
+    [tasksDatabaseId, seriesIds],
+  );
+  if (rows.length === 0) return;
+  const projects = await context.lookups.itemsByIds([...new Set(rows.map((row) => row.project_id))]);
+  const colors = await resolveProjectColors(context.lookups, projects);
+  const byId = new Map(projects.map((project) => [project.id, project]));
+  const projectOfSeries = new Map<string, { id: string; name: string; color: string | null }>();
+  for (const row of rows) {
+    const project = byId.get(row.project_id);
+    if (project === undefined) continue;
+    const name = project.properties.name;
+    projectOfSeries.set(row.series_id, {
+      id: project.id,
+      name: typeof name === "string" ? name : "",
+      color: colors.get(project.id) ?? null,
+    });
+  }
+  for (const entry of entries) {
+    const project = projectOfSeries.get(entry.seriesId);
+    if (project !== undefined) entry.project = project;
+  }
+}
+
+/**
  * Stored occurrences are read like core Tasks (`toShownTaskItems`). A missed occurrence stays on its own day:
  * nothing carries it forward. Tasks of a series no longer projected (restarted or deleted) are returned here too,
  * since the projection never returns them and the core source skips every Task with a `seriesId`. The number of
@@ -168,5 +216,6 @@ export async function readTaskOccurrenceTimelineItems(
       overridden: true,
     });
   }
+  await applySeriesProjects(client, tasks.id, context, entries);
   return entries;
 }
