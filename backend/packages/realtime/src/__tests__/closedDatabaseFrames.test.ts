@@ -766,6 +766,45 @@ describe("realtime frames about the databases of a disabled app module", () => {
       await waitUntil(() => phone.documents.includes(page.doc.id));
     });
 
+    /**
+     * A subpage of the host's page, with a document. It is an item of the open Pages database, and closes with the
+     * app module of its host like the page operations do.
+     */
+    async function subpageOf(host: { item: { id: string } }) {
+      return inTenant(owner, async () => {
+        const docs = createDocStore(runtimePool);
+        const created = await docs.createSubpage({ parent: { itemId: host.item.id }, title: "Notes" }, "user");
+        const itemId = created.pages[0]?.pageItemId;
+        if (!itemId) throw new Error("The subpage was not created");
+        await docs.putBlock(itemId, { id: "root", flavour: "page" }, "system");
+        const doc = await docs.getDoc(itemId);
+        if (!doc) throw new Error("The subpage document was not created");
+        return { item: { id: itemId }, doc };
+      });
+    }
+
+    it("refuses doc:open of a subpage of an item of a closed database and sends no document invalidation for it, until the app module is on", async () => {
+      await startServer();
+      const phone = await connect("phone", owner);
+      wireHooks();
+      const recipe = await pageOf(owner, owner.databaseIds.recipes, { name: "Soup" });
+      const subpage = await subpageOf(recipe);
+
+      open(phone, subpage.doc.id);
+      await edit(owner, subpage.item.id, "closed-edit");
+      await drained(owner, [phone]);
+      await settle(1300);
+      expect(phone.documents).toEqual([]);
+      expect(ofScope(phone, "doc")).toEqual([]);
+
+      await setModules(owner, { recipes: true });
+      open(phone, subpage.doc.id);
+      await waitUntil(() => phone.documents.includes(subpage.doc.id));
+      await edit(owner, subpage.item.id, "open-edit");
+      await waitUntil(() => ofScope(phone, "doc").length > 0);
+      expect(ofScope(phone, "doc")).toEqual([expect.objectContaining({ scope: "doc", docId: subpage.doc.id })]);
+    });
+
     it("sends no document invalidation for an edit of a page of a closed database, and sends it once the app module is on", async () => {
       await startServer();
       const phone = await connect("phone", owner);
@@ -871,6 +910,24 @@ describe("realtime frames about the databases of a disabled app module", () => {
 
         expect(acks(socket)).toHaveLength(1);
         expect(await countUpdates(page.doc.id)).toBe(stored);
+      });
+
+      it("closes the subpage of the app module's item with it: no content, no acknowledgement, and the subscription ends", async () => {
+        await setModules(owner, { recipes: true });
+        const subpage = await subpageOf(await pageOf(owner, owner.databaseIds.recipes, { name: "Soup" }));
+        const socket = new FakeSocket();
+        await registry.handleOpen(asSocket(socket), owner.tenantId, subpage.doc.id);
+        expect(socket.sent).toHaveLength(1);
+        const stored = await countUpdates(subpage.doc.id);
+
+        await setModules(owner, { recipes: false });
+        await registry.handleBinaryFrame(asSocket(socket), owner.tenantId, subpage.doc.id, syncStep1());
+        await registry.handleBinaryFrame(asSocket(socket), owner.tenantId, subpage.doc.id, updateOf("x", "refused"));
+        expect(acks(socket)).toEqual([]);
+        expect(await countUpdates(subpage.doc.id)).toBe(stored);
+        await editAndFanOut(subpage, "while-off");
+
+        expect(socket.sent).toHaveLength(1);
       });
 
       it("refuses an update that was waiting for the switch that closes the page's database", async () => {

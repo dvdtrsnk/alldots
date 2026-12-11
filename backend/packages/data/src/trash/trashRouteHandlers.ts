@@ -17,8 +17,10 @@ import {
   listClosedAppModuleDatabaseIds,
 } from "../appModules/closedAppModuleDatabases.js";
 import {
+  databaseUnderClosedHostSql,
   itemUnderAppModuleSatelliteSql,
   itemUnderClosedDatabaseSql,
+  listDatabaseIdsUnderClosedHosts,
   parentItemIdSql,
 } from "../appModules/closedItemPaths.js";
 import { hideClosedRollupValues } from "../agentGrants/closedSensitiveAggregationAccess.js";
@@ -293,9 +295,20 @@ export async function countTrashItemRoots(client: Queryable): Promise<number> {
   return countRoots(client, [databaseIds.listed, databaseIds.all, PAGES_MODULE_ID]);
 }
 
+/**
+ * The archived user databases the trash lists and counts: those that hang under no item a disabled app module hides.
+ * An inline database an item of a closed database owns belongs to that item, as its items do, so it is not listed
+ * (`databaseUnderClosedHostSql`).
+ */
+function archivedTrashDatabasesWhere(params: unknown[]): string {
+  return `d.archived_at IS NOT NULL AND NOT d.system AND NOT ${databaseUnderClosedHostSql(params, "d")}`;
+}
+
 export async function countArchivedTrashDatabases(client: Queryable): Promise<number> {
+  const params: unknown[] = [];
   const { rows } = await client.query<{ total: number }>(
-    "SELECT count(*)::int AS total FROM databases WHERE archived_at IS NOT NULL AND NOT system",
+    `SELECT count(*)::int AS total FROM databases d WHERE ${archivedTrashDatabasesWhere(params)}`,
+    params,
   );
   return requireSingleRow(rows, "archived databases count").total;
 }
@@ -433,7 +446,8 @@ interface TrashDatabaseRow {
 
 /**
  * `GET /api/trash/databases`: archived user databases, newest archive first, at most `MAX_TRASH_DATABASES` rows
- * (`totalCount` counts all). `daysLeft` counts to the day of the stored `purge_at`, not archive day plus
+ * (`totalCount` counts all). An inline database that hangs under an item a disabled app module hides is left out of
+ * the list and the count. `daysLeft` counts to the day of the stored `purge_at`, not archive day plus
  * `RETENTION_DAYS`, because the deadline is 24-hour days and can land on another calendar day across DST. A database
  * not yet stamped by the sweep has `purgeAt` and `daysLeft` null. Read in one REPEATABLE READ snapshot.
  */
@@ -443,13 +457,14 @@ export function createTrashDatabasesRouteHandler(pool: Pool) {
     const page = await withTransaction(
       pool,
       async (client) => {
+        const params: unknown[] = [MAX_TRASH_DATABASES];
         const { rows } = await client.query<TrashDatabaseRow>(
-          `SELECT id, key, name, archived_at, purge_at
-             FROM databases
-            WHERE archived_at IS NOT NULL AND NOT system
-            ORDER BY archived_at DESC, id
+          `SELECT d.id, d.key, d.name, d.archived_at, d.purge_at
+             FROM databases d
+            WHERE ${archivedTrashDatabasesWhere(params)}
+            ORDER BY d.archived_at DESC, d.id
             LIMIT $1`,
-          [MAX_TRASH_DATABASES],
+          params,
         );
         const totalCount = await countArchivedTrashDatabases(client);
         const clock = await getCalendarClock(client);
@@ -554,8 +569,9 @@ async function restoreOneItem(
 /**
  * `POST /api/trash/restore`: one transaction, one savepoint per id, so a refusal rolls back that id alone. Databases
  * restore first, then items, so an item of a database restored by the same request restores with it. A closed
- * database and an item a disabled app module hides (`listAppModuleHiddenItemIds`: an item of a closed database or
- * under one, a satellite and an item under one) are `not_found`, and nothing of them is locked or written; the
+ * database, an inline database that hangs under an item a disabled app module hides
+ * (`listDatabaseIdsUnderClosedHosts`) and an item a disabled app module hides (`listAppModuleHiddenItemIds`: an item
+ * of a closed database or under one, a satellite and an item under one) are `not_found`, and nothing of them is locked or written; the
  * transaction holds the tenant's app module switches `FOR SHARE`, so a `PATCH` that disables an app module waits for
  * it. Answers `200 { results: [{ id, kind, status }] }`; any non-refusal failure aborts the whole request.
  */
@@ -567,11 +583,15 @@ export function createTrashRestoreRouteHandler(pool: Pool) {
     const results = await withTransaction(pool, async (client) => {
       const closedDatabaseIds = await listClosedAppModuleDatabaseIds(client, { lock: " FOR SHARE" });
       const outcome: RestoreResult[] = [];
+      const hiddenDatabaseIds = await listDatabaseIdsUnderClosedHosts(client, databaseIds);
       for (const id of databaseIds) {
         outcome.push({
           id,
           kind: "database",
-          status: closedDatabaseIds.has(id) ? "not_found" : await restoreOneDatabase(client, id, actingUserId),
+          status:
+            closedDatabaseIds.has(id) || hiddenDatabaseIds.has(id)
+              ? "not_found"
+              : await restoreOneDatabase(client, id, actingUserId),
         });
       }
       const databaseIdOfItem = new Map(

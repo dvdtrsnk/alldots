@@ -147,19 +147,22 @@ same generic catalog.
 - Inbound frames resolve inside the socket's tenant. `doc:open` looks up the document under RLS,
   doc-sync subscriptions are keyed by `tenantId:docId`, and agent watchers and deltas are matched on
   tenant. `forwardNotification` re-checks the fetched row's `userId` against the payload.
-- Every use of a document asks whether its item lies in a closed database (its app module is off), not
-  only `doc:open`: the app module can be switched off while a socket has the document open. `doc:open` of
-  such a document is dropped exactly like an unknown document, and so are a SyncStep1 for it, an update
-  to it (refused without an acknowledgement) and the fan-out of an update of it. In each case the socket
-  also loses its subscription, a re-sent `doc:open` included. A trashed item's document still opens. The
+- Every use of a document asks whether a disabled app module closes it, not only `doc:open`: the app module
+  can be switched off while a socket has the document open. The question is the person's page access check of
+  the page operations (`isPageOpenToPerson`, `assertAgentPageAccess` for the person), so a page is closed when
+  its item lies in a closed database, when it is a satellite of a disabled app module, and when it is a subpage
+  whose root host is one of them: the page of a Book's subpage is as closed as the Book's own. `doc:open` of such
+  a document is dropped exactly like an unknown document, and so are a SyncStep1 for it, an update to it (refused
+  without an acknowledgement), the fan-out of an update of it and its document invalidation. In each case the
+  socket also loses its subscription, a re-sent `doc:open` included. A trashed item's document still opens. The
   closed databases are read from the database in the socket's tenant scope each time, never from a cache.
 - What carries the page content is checked and done in one transaction that holds the app module's
   switch rows `FOR SHARE` (`withAccessibleDoc` in `docSync.ts`): the answer to a SyncStep1, the bytes of a
   fan-out, and an update's write. A `PATCH` that closes the database waits for that transaction, so it
   cannot commit between the check and the read or write it allowed; the frame is sent right after the
-  commit. The lock is taken only for a document of a database that an app module owns
-  (`lockAppModuleSwitchesOfDatabase`): typing in any other page never waits for a `PATCH`. `doc:open`
-  carries no content (the server's SyncStep1 is a state vector), so its check takes no lock.
+  commit. The lock is taken only where an app module can close the page (a host database that an app module
+  owns, or a Projects, Files or Inbox host, as the page operations take it): typing in any other page never
+  waits for a `PATCH`. `doc:open` takes the same lock for the length of its own check and holds nothing after it.
 
 ### Payloads
 
@@ -227,6 +230,7 @@ feature can avoid taking a URL at all, it does.
     `mail/mailServerConnections.ts`.
 
   Node's global `fetch` or a default agent is never used for such a host.
+
 - The lookup resolves once (`dns.lookup(…, { all: true })`), refuses the connection with
   `OutboundAddressNotAllowedError` unless every address is allowed, and pins the socket to the vetted
   address.

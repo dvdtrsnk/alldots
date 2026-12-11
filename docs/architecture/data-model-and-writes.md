@@ -395,18 +395,23 @@ empties the write registries.
   bytes are removed after commit, best-effort, in both storage roots.
 - A purge hook failure rolls back that call; the sweep logs it and continues. The tenant erase runs
   no purge hook.
-- A closed database (one of a disabled app module, see *App modules*) has no trash for the person and none for the
-  sweep, and neither has what hangs under one of its items: a Pages subpage hosted by an item of a closed database and
-  an item of an inline database that such an item owns. They belong to the item they hang under, whether they were
-  trashed alone or in the epoch of their host (`itemUnderClosedDatabaseSql`, the walk of
-  `assertReaderItemPathAccess` in SQL, in `appModules/closedItemPaths.ts`). The same goes for a satellite of a disabled
+- A closed database (one of a disabled app module, see _App modules_) has no trash for the person and none for the
+  sweep, and neither has what hangs under one of its items: a Pages subpage hosted by an item of a closed database, an
+  item of an inline database that such an item owns, and that inline database itself once it is archived. They belong
+  to the item they hang under, whether they were trashed alone or in the epoch of their host
+  (`itemUnderClosedDatabaseSql`, the walk of `assertReaderItemPathAccess` in SQL, in `appModules/closedItemPaths.ts`;
+  `databaseUnderClosedHostSql` for the archived inline database). The same goes for a satellite of a disabled
   app module (a Files or Inbox item that only the app module's items link to, trashed or not) and for what hangs under
   one (`appModuleSatelliteHiddenSql`, `itemUnderAppModuleSatelliteSql`). `GET /api/trash/items` and the account
-  summary's trash count leave out all of them, and a rollup over a closed database in a listed item reads as
-  `{ value: null, hidden: true }`. `POST /api/trash/restore` answers `not_found` for the id of a closed database and
-  for an item the app module hides (`listAppModuleHiddenItemIds`), as it does for an id that does not exist, and locks
-  and writes nothing for them. The sweep does not select such an item (`findItemsDeletedBefore`), and
-  `purgeExpiredTrashSubtree` purges nothing for such a root (`listItemIdsInClosedScope`). Retention is counted from
+  summary's trash count leave out all of them, `GET /api/trash/databases` and the account summary's archived database
+  count leave out an archived inline database under one, and a rollup over a closed database in a listed item reads as
+  `{ value: null, hidden: true }`. `POST /api/trash/restore` answers `not_found` for the id of a closed database, of an
+  archived inline database under an item of one (`listDatabaseIdsUnderClosedHosts`) and for an item the app module
+  hides (`listAppModuleHiddenItemIds`), as it does for an id that does not exist, and locks and writes nothing for
+  them. The sweep does not select such an item (`findItemsDeletedBefore`), and
+  `purgeExpiredTrashSubtree` purges nothing for such a root (`listItemIdsInClosedScope`); every step of the purge of
+  an archived database asks `lockExpiredArchivedDatabase`, which holds the switches `FOR SHARE` for a database that
+  hangs under an item and answers "not expired" for one a disabled app module hides. Retention is counted from
   `deleted_at` alone, so the first sweep after the app module is enabled purges what expired meanwhile. The trash
   listings read the switches without a lock. The restore and the purge hold the tenant's switches `FOR SHARE` until
   they commit (`listClosedAppModuleDatabaseIds` with a lock), so a `PATCH` that disables an app module waits for them.
@@ -531,7 +536,7 @@ and its gates are in
     subpage or inline-database item under a closed host answers as before; only its ancestors are filtered. Only the
     requested item's check holds the switch rows. The ancestors are filtered with the closed databases read without a
     lock, like the breadcrumbs of the generic page operations, the listings and the relation expansion of an item read
-    (`agents-approvals-and-ai.md`, *Per-database grants*: only the point check holds a switch), so a `PATCH` does not
+    (`agents-approvals-and-ai.md`, _Per-database grants_: only the point check holds a switch), so a `PATCH` does not
     wait for a path read that has passed the requested item and answers from the state it read.
   - Delete impact (`GET /api/items/:id/delete-impact`). `computeDeleteImpact` runs as the person: an item of a closed
     database and a satellite are left out of every count and list, and the item itself, when it is in a closed
@@ -566,7 +571,7 @@ and its gates are in
   (`automation:<databaseId>`) and keeps the first failing item as its source, so the database named by the key closes
   it too: it stays closed after that item was purged. A notification is left out when it is an `automation_error` with such a source, or a
   `semp_problem` whose problem has one: it is not in `GET /api/notifications/unread` or `/resolved`, `POST
-  /api/notifications/mark-all-read` leaves it unread, `POST /api/notifications/:id/visit` answers it as an unknown id,
+/api/notifications/mark-all-read` leaves it unread, `POST /api/notifications/:id/visit` answers it as an unknown id,
   and `getNotificationById` answers `null`, so the push job (`notificationFanoutJob.ts`) sends nothing and claims no
   delivery and the realtime server sends no `notification` frame. Every one of these reads the switch rows without a
   lock. Nothing is resolved, deleted or read by being left out, so the problem and the notification show as they are
@@ -578,7 +583,7 @@ and its gates are in
   heartbeat and `triggerOnItemEventHeartbeats` does not enqueue it, so nothing about it changes: a scheduled heartbeat
   stays enabled and keeps its `next_fire_at`, and the first sweep after the app module is on fires it once. Agents do
   not reach it: the listings and lookups of both read scopes, the manual trigger of the agent tool and the write tools
-  leave it out (agents-approvals-and-ai.md, *Sensitive databases*). The person's heartbeat routes, a manual trigger and
+  leave it out (agents-approvals-and-ai.md, _Sensitive databases_). The person's heartbeat routes, a manual trigger and
   the retry of a run included, do not apply this rule. A fire task or queued job that exists already runs: the
   occurrence is not cancelled and the Library metadata job stores its result. Unlike the gate on database content,
   none of these paths takes the switches `FOR SHARE`. A fire decided while a `PATCH` is switching the app module off is
