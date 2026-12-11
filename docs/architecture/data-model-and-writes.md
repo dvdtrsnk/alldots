@@ -278,8 +278,9 @@ empties the write registries.
 - Create hooks receive `initialRelations` (property id + target ids) as an announcement, not a fact:
   nothing is checked or written yet. A hook may leave a write to the create (the default-calendar
   hook writes no calendar edge when the create names one).
-- Realtime relation invalidations collapse to one final event per item/property key per transaction
-  (`runAfterCommitKeyed`).
+- Realtime relation invalidations collapse to one final event per item, property key and counterpart
+  database per transaction (`runAfterCommitKeyed`). The counterpart database is in the key because the
+  realtime server withholds an event whose other end is closed.
 
 ### Values derived from a project
 
@@ -480,4 +481,7 @@ and its gates are in
   included.
 - **Realtime**. A call of `setAppModules` that changes at least one value publishes after commit the tenant-wide
   scope `appModules` and `overview`, and one `schema` invalidation per database of each changed app module. A call
-  that changes nothing, or whose transaction rolls back, publishes nothing.
+  that changes nothing, or whose transaction rolls back, publishes nothing. Those `schema` invalidations carry
+  `appModuleSwitch`, which makes the realtime server send them without checking the closed databases, so one
+  about a database that has just closed arrives; every other invalidation about a closed database is withheld
+  ([Realtime](edges-io-and-errors.md#realtime)).

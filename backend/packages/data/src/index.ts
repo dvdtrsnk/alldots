@@ -84,7 +84,13 @@ export { requireApprovalForWrite } from "./chokePoint/writeApproval.js";
 export { postApprovalOutcomeMessage } from "./mcp/approvalOutcomeMessage.js";
 export { getDatabaseByModuleId, type CreateDatabaseInput } from "./chokePoint/databasesStore.js";
 export { type CreatePropertyInput, listPropertiesByDatabase } from "./chokePoint/propertiesStore.js";
-export { findIdempotentReplay, getItemById, getItemsByIds, lockItemById } from "./chokePoint/itemsStore.js";
+export {
+  findIdempotentReplay,
+  getItemById,
+  getItemsByIds,
+  getItemsByIdsIncludingDeleted,
+  lockItemById,
+} from "./chokePoint/itemsStore.js";
 export { findFileItemByBlobId, type ListItemsOptions, writeComputed } from "./chokePoint/itemsStore.js";
 export type { CreateViewInput, PatchViewInput } from "./chokePoint/viewsStore.js";
 export * from "./chokePoint/viewTypeRegistry.js";
@@ -179,6 +185,7 @@ export * from "./appModules/appModulesStore.js";
 export {
   appModuleClosedSql,
   listClosedAppModuleDatabaseIds,
+  lockAppModuleSwitchesOfDatabase,
   type AppModuleSwitchLock,
 } from "./appModules/closedAppModuleDatabases.js";
 export { createGetAppModulesRouteHandler, createPatchAppModulesRouteHandler } from "./appModules/appModulesRoutes.js";
@@ -445,7 +452,9 @@ export {
 } from "./docs/canvas.js";
 export {
   loadDoc as loadYDoc,
+  loadDocWithClient as loadYDocWithClient,
   mutateDoc as mutateYDoc,
+  mutateDocWithClient as mutateYDocWithClient,
   getDocUpdateById,
   DEFAULT_COMPACTION_THRESHOLD,
   runCompactionSweep,
