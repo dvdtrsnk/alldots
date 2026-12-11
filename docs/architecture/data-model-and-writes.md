@@ -500,3 +500,7 @@ and its gates are in
   lock. Nothing is resolved, deleted or read by being left out, so the problem and the notification show as they are
   once the app module is on, and `raiseProblem`, `resolveProblem` and `resolveNotificationsBySource` keep working on
   them. A push skipped while the app module was off is not queued again when it is switched on.
+- **Inbox** (`inbox/proposalClosedTargets.ts`). The Inbox types and the pending proposal cards that target a closed
+  database are left out of what the person sees, and an action on such a card is refused with 403
+  `app_module_disabled` ([Inbox](domain-mail-and-inbox.md#proposals-and-types-of-a-disabled-app-module)). The stored
+  cards are not changed.
