@@ -49,10 +49,10 @@ export interface SplitInboxSourceResult {
  * Splits a card's source Inbox item into `input.cards.length` cards in the caller's transaction, under the primary
  * card's `FOR UPDATE` lock, so at most one split of a card is in flight.
  *
- * Lock order: the card, then the source (`lockInboxSource`, waiting, as confirm does), and only then the card's
- * `sourceInbox` edge `FOR SHARE`. The split never waits for the source while holding the edge, which would deadlock
- * with an association removal (it holds the source, then needs the edge). The tool, which proves the card from the
- * edge first, takes the source before that proof for the same reason.
+ * Lock order: the card, then the source (`lockInboxSource`, waiting, as confirm does), then the card's `sourceInbox`
+ * edge `FOR SHARE`, and last the app modules' switch rows `FOR SHARE`. The split never waits for the source while
+ * holding the edge, which would deadlock with an association removal (it holds the source, then needs the edge). The
+ * tool, which proves the card from the edge first, takes the source before that proof for the same reason.
  *
  * The first entry revises the primary card as a thread revision; others become `proposed` siblings with their own
  * `sourceInbox` edge and `splitFromProposalId`, which the tick never recomputes. All envelopes are validated before

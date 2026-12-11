@@ -13,8 +13,11 @@ import { createUser } from "../auth/usersStore.js";
 import * as databasesStore from "../chokePoint/databasesStore.js";
 import { createItemWithClient } from "../chokePoint/itemWrites.js";
 import * as itemsStore from "../chokePoint/itemsStore.js";
+import * as propertiesStore from "../chokePoint/propertiesStore.js";
 import { createViewTypeRegistry } from "../chokePoint/viewTypeRegistry.js";
 import { withTransaction } from "../db/pool.js";
+import { createSubpageWithClient } from "../docs/pageOperations.js";
+import { NotFoundError } from "../errors.js";
 import {
   createInboxProposalGetTool,
   createInboxProposalReviseTool,
@@ -38,11 +41,14 @@ import {
 import { createInboxTypeWithClient } from "../inbox/inboxTypesStore.js";
 import { recomputeProposalWithClient } from "../inbox/proposalActions.js";
 import { assertProposalTargetsOpen, listClosedProposalIds } from "../inbox/proposalClosedTargets.js";
+import { splitInboxSourceWithClient } from "../inbox/proposalSplit.js";
+import { reviseProposalFromThreadWithClient } from "../inbox/proposalThreadRevision.js";
+import { loadInboxCardThreadContext } from "../inbox/threadCardContext.js";
 import { LocalFsBlobStorageWriter } from "../mail/blobStorage.js";
 import { getOverviewSummary } from "../overview/overviewSummary.js";
 import { RECIPES_MODULE_ID } from "../seed/recipesModuleKeys.js";
 import { seedSystem } from "../seed/seedSystem.js";
-import { createInboxCardThread } from "../testSupport/inboxCardThreadFixtures.js";
+import { createInboxCardThread, type InboxCardThread } from "../testSupport/inboxCardThreadFixtures.js";
 import { createRecipeInboxItem } from "../testSupport/recipeInboxFixtures.js";
 import {
   createRuntimeRolePool,
@@ -91,6 +97,11 @@ let otherTenant: TenantFixture;
 /** Items of tenant `tenant` that envelopes name: a Recipe and a Task. */
 let recipeItemId: string;
 let taskItemId: string;
+/** What hangs under them in open databases: a page under each, and an inline database of the Recipe with an item. */
+let recipePageId: string;
+let taskPageId: string;
+let recipeInlineDatabaseId: string;
+let recipeInlineItemId: string;
 
 async function seedTenant(): Promise<TenantFixture> {
   const tenantId = await createTestTenant(adminPool);
@@ -124,6 +135,14 @@ async function seedTenant(): Promise<TenantFixture> {
   );
 }
 
+/** A subpage of the item `hostId` in the open Pages database, made by the production subpage write. */
+async function pageUnder(client: PoolClient, hostId: string): Promise<string> {
+  const created = await createSubpageWithClient(client, { parent: { itemId: hostId }, title: "Notes" }, "user");
+  const id = created.pages[0]?.pageItemId;
+  if (!id) throw new Error("The page was not created");
+  return id;
+}
+
 function inTenant<T>(t: TenantFixture, fn: (client: PoolClient) => Promise<T>): Promise<T> {
   return runInTenant(t.tenantId, () => withTransaction(dataPool, fn));
 }
@@ -144,6 +163,16 @@ beforeAll(async () => {
     (await createItemWithClient(client, { databaseId: tenant.recipesDatabaseId, properties: { name: "Soup" } })).id,
     (await createItemWithClient(client, { databaseId: tenant.tasksDatabaseId, properties: { name: "Errand" } })).id,
   ]);
+  [recipePageId, taskPageId] = await inTenant(tenant, async (client): Promise<[string, string]> => [
+    await pageUnder(client, recipeItemId),
+    await pageUnder(client, taskItemId),
+  ]);
+  [recipeInlineDatabaseId, recipeInlineItemId] = await inTenant(tenant, async (client): Promise<[string, string]> => {
+    const inline = await databasesStore.createDatabase(client, { name: "Notes", parentItemId: recipeItemId });
+    await propertiesStore.createProperty(client, { databaseId: inline.id, key: "name", name: "Name", type: "title" });
+    const item = await createItemWithClient(client, { databaseId: inline.id, properties: { name: "Margin note" } });
+    return [inline.id, item.id];
+  });
 }, SEEDING_HOOK_TIMEOUT_MS);
 
 beforeEach(async () => {
@@ -257,22 +286,33 @@ async function surfaces(t: TenantFixture) {
   return { ids: body.cards.map((card) => card.cardId).sort(), total: body.total };
 }
 
-const confirmRoute = (t: TenantFixture, id: string) =>
+const confirmRoute = (t: TenantFixture, id: string, body: Record<string, unknown> = {}) =>
   runInTenant(t.tenantId, () =>
-    createConfirmProposalRouteHandler(dataPool)({ params: { id }, body: {}, identity: identityOf(t) }),
+    createConfirmProposalRouteHandler(dataPool)({ params: { id }, body, identity: identityOf(t) }),
   );
 const recomputeRoute = (t: TenantFixture, id: string) =>
   runInTenant(t.tenantId, () =>
     createRecomputeProposalRouteHandler(dataPool)({ params: { id }, body: {}, identity: identityOf(t) }),
   );
-const reviseRoute = (t: TenantFixture, id: string, target: string, name: string) =>
+const reviseWithRoute = (t: TenantFixture, id: string, body: Record<string, unknown>) =>
   runInTenant(t.tenantId, () =>
-    createReviseProposalRouteHandler(dataPool)({
-      params: { id },
-      body: { entityKind: "database", target, properties: { name } },
-      identity: identityOf(t),
-    }),
+    createReviseProposalRouteHandler(dataPool)({ params: { id }, body, identity: identityOf(t) }),
   );
+const reviseRoute = (t: TenantFixture, id: string, target: string, name: string) =>
+  reviseWithRoute(t, id, { entityKind: "database", target, properties: { name } });
+
+const callTool = <T>(
+  t: TenantFixture,
+  tool: (runId: string, args: unknown) => Promise<T>,
+  runId: string,
+  args: unknown,
+) => runInTenant(t.tenantId, () => tool(runId, args));
+
+/** A card of the tenant's item thread whose envelope names `target`; recipes is switched on to write it. */
+async function thread(t: TenantFixture, target: string) {
+  await setModules(t, { recipes: true });
+  return createInboxCardThread(dataPool, t.tenantId, { target, properties: { name: "Stew" } });
+}
 
 describe("Inbox types", () => {
   async function typeIds(t: TenantFixture): Promise<string[]> {
@@ -416,6 +456,47 @@ describe("pending proposals in the cards, their count and the Overview", () => {
       hidden: false,
     },
     {
+      name: "a database envelope into Recipes written with an upper-case id",
+      envelope: () => ({
+        entityKind: "database",
+        target: tenant.recipesDatabaseId.toUpperCase(),
+        properties: { name: "Stew" },
+      }),
+      hidden: true,
+    },
+    {
+      name: "page content of a Recipe written with an upper-case id",
+      envelope: () => ({
+        entityKind: "pageContent",
+        target: recipeItemId.toUpperCase(),
+        properties: { markdown: "More", placement: "end" },
+      }),
+      hidden: true,
+    },
+    {
+      name: "a page under a Recipe",
+      envelope: () => ({
+        entityKind: "pageContent",
+        target: recipePageId,
+        properties: { markdown: "More", placement: "end" },
+      }),
+      hidden: true,
+    },
+    {
+      name: "a page under a Task",
+      envelope: () => ({
+        entityKind: "pageContent",
+        target: taskPageId,
+        properties: { markdown: "More", placement: "end" },
+      }),
+      hidden: false,
+    },
+    {
+      name: "a database envelope into an inline database of a Recipe",
+      envelope: () => ({ entityKind: "database", target: recipeInlineDatabaseId, properties: { name: "Note" } }),
+      hidden: true,
+    },
+    {
       name: "a multi-step envelope that creates into Recipes",
       envelope: () =>
         tasksEnvelope({
@@ -433,6 +514,28 @@ describe("pending proposals in the cards, their count and the Overview", () => {
           operations: stepsOf(
             { op: "create", databaseKey: "tasks", role: "primary" },
             { op: "update", itemId: recipeItemId, role: "secondary" },
+          ),
+        }),
+      hidden: true,
+    },
+    {
+      name: "a multi-step envelope that updates a Recipe by an upper-case id",
+      envelope: () =>
+        tasksEnvelope({
+          operations: stepsOf(
+            { op: "create", databaseKey: "tasks", role: "primary" },
+            { op: "update", itemId: recipeItemId.toUpperCase(), role: "secondary" },
+          ),
+        }),
+      hidden: true,
+    },
+    {
+      name: "a multi-step envelope that updates an item of an inline database of a Recipe",
+      envelope: () =>
+        tasksEnvelope({
+          operations: stepsOf(
+            { op: "create", databaseKey: "tasks", role: "primary" },
+            { op: "update", itemId: recipeInlineItemId, role: "secondary" },
           ),
         }),
       hidden: true,
@@ -541,6 +644,14 @@ describe("actions on a pending proposal that targets a closed database", () => {
     expect(await countItemsIn(tenant, tenant.recipesDatabaseId)).toBe(recipes + 1);
   });
 
+  it("refuses to confirm it before it checks the version, so a version the card no longer has is answered with the refusal", async () => {
+    const card = await recipeCard(tenant);
+    const otherVersion = String(Number((await readCard(tenant, card)).version) + 1);
+    await setModules(tenant, { recipes: false });
+
+    await expectRefusedWithoutChange(tenant, card, () => confirmRoute(tenant, card, { ifVersion: otherVersion }));
+  });
+
   it("refuses to recompute it, and queues the tick once recipes is on", async () => {
     const card = await recipeCard(tenant);
     await setModules(tenant, { recipes: false });
@@ -586,6 +697,52 @@ describe("actions on a pending proposal that targets a closed database", () => {
     expect(await readCard(tenant, task)).toMatchObject({
       properties: { proposal: { target: tenant.recipesDatabaseId } },
     });
+  });
+
+  it("refuses to revise a proposal to a Recipe's page content written with an upper-case id before it validates it", async () => {
+    const task = await taskCard(tenant);
+    await setModules(tenant, { recipes: false });
+
+    await expectRefusedWithoutChange(tenant, task, () =>
+      reviseWithRoute(tenant, task, {
+        entityKind: "pageContent",
+        target: recipeItemId.toUpperCase(),
+        properties: { markdown: "More", placement: "end" },
+      }),
+    );
+  });
+
+  it.each([
+    {
+      name: "the page under a Recipe",
+      envelope: () => ({
+        entityKind: "pageContent",
+        target: recipePageId,
+        properties: { markdown: "More", placement: "end" },
+      }),
+    },
+    {
+      name: "Recipes written with an upper-case id",
+      envelope: () => ({
+        entityKind: "database",
+        target: tenant.recipesDatabaseId.toUpperCase(),
+        properties: { name: "Stew" },
+      }),
+    },
+    {
+      name: "an inline database of a Recipe",
+      envelope: () => ({ entityKind: "database", target: recipeInlineDatabaseId, properties: { name: "Note" } }),
+    },
+  ])("refuses to revise a proposal into Tasks to $name, and revises it once recipes is on", async ({ envelope }) => {
+    const task = await taskCard(tenant);
+    await setModules(tenant, { recipes: false });
+
+    await expectRefusedWithoutChange(tenant, task, () => reviseWithRoute(tenant, task, envelope()));
+
+    await setModules(tenant, { recipes: true });
+    await reviseWithRoute(tenant, task, envelope());
+
+    expect(await readCard(tenant, task)).toMatchObject({ properties: { proposal: { target: envelope().target } } });
   });
 
   it("confirms, recomputes and revises a proposal into Tasks as before while recipes is off", async () => {
@@ -691,6 +848,37 @@ describe("the switch row an action on a proposal holds", () => {
     expect(await readCard(tenant, card)).toEqual(stored);
   });
 
+  it.each([
+    {
+      reader: "inbox.proposal.get",
+      read: (fixture: InboxCardThread): Promise<unknown> =>
+        callTool(tenant, createInboxProposalGetTool(dataPool), fixture.runId, { proposalId: fixture.cardId }),
+      closed: NOT_FOUND,
+    },
+    {
+      reader: "the card context of an item thread",
+      read: (fixture: InboxCardThread): Promise<unknown> =>
+        inTenant(tenant, (client) => loadInboxCardThreadContext(client, fixture.sourceId)),
+      closed: null,
+    },
+  ])(
+    "makes $reader wait for a PATCH disabling the app module, then answer as for a closed card",
+    async ({ read, closed }) => {
+      const fixture = await thread(tenant, tenant.recipesDatabaseId);
+      const disabling = await holdTransaction((client) => setAppModules(client, { recipes: false }));
+      const outcome = read(fixture);
+
+      try {
+        expect(await waitUntilBlockedBy(disabling.pid)).toBe(true);
+      } finally {
+        disabling.release();
+      }
+      await disabling.done;
+
+      expect(await outcome).toEqual(closed);
+    },
+  );
+
   it("is taken by the check of a stored envelope alone", async () => {
     const card = await recipeCard(tenant);
     const stored = await readCard(tenant, card);
@@ -708,38 +896,30 @@ describe("the switch row an action on a proposal holds", () => {
 });
 
 describe("the inbox.proposal tools", () => {
-  const callTool = <T>(
-    t: TenantFixture,
-    tool: (runId: string, args: unknown) => Promise<T>,
-    runId: string,
-    args: unknown,
-  ) => runInTenant(t.tenantId, () => tool(runId, args));
+  it.each([
+    { name: "Recipes", target: () => tenant.recipesDatabaseId },
+    { name: "Recipes, written with an upper-case id", target: () => tenant.recipesDatabaseId.toUpperCase() },
+    { name: "an inline database of a Recipe", target: () => recipeInlineDatabaseId },
+  ])(
+    "answers inbox.proposal.get for a proposal that targets $name as for a missing proposal while recipes is off, and with its envelope once on",
+    async ({ target }) => {
+      const fixture = await thread(tenant, target());
+      const get = createInboxProposalGetTool(dataPool);
+      await setModules(tenant, { recipes: false });
 
-  /** A card of the tenant's item thread whose envelope names `target`; recipes is switched on to write it. */
-  async function thread(t: TenantFixture, target: string) {
-    await setModules(t, { recipes: true });
-    return createInboxCardThread(dataPool, t.tenantId, { target, properties: { name: "Stew" } });
-  }
+      const off = await callTool(tenant, get, fixture.runId, { proposalId: fixture.cardId });
+      const missing = await callTool(tenant, get, fixture.runId, { proposalId: randomUUID() });
 
-  it("answers inbox.proposal.get for a proposal that targets Recipes as for a missing proposal while recipes is off, and with its envelope once on", async () => {
-    const fixture = await thread(tenant, tenant.recipesDatabaseId);
-    const get = createInboxProposalGetTool(dataPool);
-    await setModules(tenant, { recipes: false });
+      expect(off).toEqual(NOT_FOUND);
+      expect(off).toEqual(missing);
 
-    const off = await callTool(tenant, get, fixture.runId, { proposalId: fixture.cardId });
-    const missing = await callTool(tenant, get, fixture.runId, { proposalId: randomUUID() });
+      await setModules(tenant, { recipes: true });
+      const on = await callTool(tenant, get, fixture.runId, { proposalId: fixture.cardId });
 
-    expect(off).toEqual(NOT_FOUND);
-    expect(off).toEqual(missing);
-
-    await setModules(tenant, { recipes: true });
-    const on = await callTool(tenant, get, fixture.runId, { proposalId: fixture.cardId });
-
-    expect(on.error).toBe(false);
-    expect(sourceSchema.parse(JSON.parse(on.result))).toMatchObject({
-      envelope: { target: tenant.recipesDatabaseId },
-    });
-  });
+      expect(on.error).toBe(false);
+      expect(sourceSchema.parse(JSON.parse(on.result))).toMatchObject({ envelope: { target: target() } });
+    },
+  );
 
   it("answers inbox.proposal.get for a proposal into Tasks while recipes is off", async () => {
     const fixture = await thread(tenant, tenant.tasksDatabaseId);
@@ -827,4 +1007,144 @@ describe("the inbox.proposal tools", () => {
       expect(await countItemsIn(tenant, tenant.config.processingProposalsDatabaseId)).toBe(cardCount + 1);
     },
   );
+
+  it("refuses inbox.proposal.split of a proposal that targets Recipes before it validates the new cards", async () => {
+    const fixture = await thread(tenant, tenant.recipesDatabaseId);
+    await setModules(tenant, { recipes: false });
+    const stored = await readCard(tenant, fixture.cardId);
+
+    const refused = await callTool(tenant, createInboxProposalSplitTool(dataPool), fixture.runId, {
+      proposalId: fixture.cardId,
+      ifVersion: stored.version,
+      cards: [
+        { entityKind: "database", target: tenant.tasksDatabaseId, properties: { name: "First" } },
+        { entityKind: "database", target: randomUUID(), properties: { name: "Second" } },
+      ],
+    });
+
+    expect(refused.error).toBe(true);
+    expect(refusalSchema.parse(JSON.parse(refused.result))).toMatchObject({
+      status: 403,
+      error: "app_module_disabled",
+    });
+    expect(await readCard(tenant, fixture.cardId)).toEqual(stored);
+  });
+
+  describe("a closed card of another item's thread", () => {
+    /** Two item threads of the tenant: `own`, the thread that acts, and `foreign`, whose card targets Recipes. */
+    async function threadsWithClosedForeignCard() {
+      const own = await thread(tenant, tenant.tasksDatabaseId);
+      const foreign = await thread(tenant, tenant.recipesDatabaseId);
+      await setModules(tenant, { recipes: false });
+      return { own, foreign };
+    }
+
+    const twoCardsInTasks = () => [
+      { entityKind: "database" as const, target: tenant.tasksDatabaseId, properties: { name: "First" } },
+      { entityKind: "database" as const, target: tenant.tasksDatabaseId, properties: { name: "Second" } },
+    ];
+
+    it.each([
+      {
+        tool: "inbox.proposal.revise",
+        call: (runId: string, proposalId: string) =>
+          callTool(tenant, createInboxProposalReviseTool(dataPool), runId, {
+            proposalId,
+            ifVersion: "1",
+            entityKind: "database",
+            target: tenant.tasksDatabaseId,
+            properties: { name: "Stew" },
+          }),
+      },
+      {
+        tool: "inbox.proposal.split",
+        call: (runId: string, proposalId: string) =>
+          callTool(tenant, createInboxProposalSplitTool(dataPool), runId, {
+            proposalId,
+            ifVersion: "1",
+            cards: twoCardsInTasks(),
+          }),
+      },
+    ])("answers $tool as for an unknown id", async ({ call }) => {
+      const { own, foreign } = await threadsWithClosedForeignCard();
+
+      const answer = await call(own.runId, foreign.cardId);
+
+      expect(answer).toEqual(NOT_FOUND);
+      expect(answer).toEqual(await call(own.runId, randomUUID()));
+    });
+
+    type ThreadAction = (client: PoolClient, own: InboxCardThread, foreign: InboxCardThread) => Promise<unknown>;
+    const actions: Array<{ action: string; run: ThreadAction }> = [
+      {
+        action: "the thread revision",
+        run: (client, own, foreign) =>
+          reviseProposalFromThreadWithClient(client, tenant.config, {
+            proposalId: foreign.cardId,
+            subjectItemId: own.sourceId,
+            threadId: own.threadId,
+            messageId: own.messageId,
+            properties: { name: "Stew" },
+          }),
+      },
+      {
+        action: "the split",
+        run: (client, own, foreign) =>
+          splitInboxSourceWithClient(client, tenant.config, {
+            proposalId: foreign.cardId,
+            subjectItemId: own.sourceId,
+            threadId: own.threadId,
+            messageId: own.messageId,
+            cards: twoCardsInTasks(),
+          }),
+      },
+    ];
+
+    it.each(actions)("is proved to belong to the thread before $action refuses it", async ({ run }) => {
+      const { own, foreign } = await threadsWithClosedForeignCard();
+
+      await expect(inTenant(tenant, (client) => run(client, own, foreign))).rejects.toBeInstanceOf(NotFoundError);
+    });
+  });
+});
+
+describe("the card context of an item thread", () => {
+  const contextOf = (fixture: InboxCardThread) =>
+    inTenant(tenant, (client) => loadInboxCardThreadContext(client, fixture.sourceId));
+
+  it("is left out for an open card that targets Recipes while recipes is off, and given again once on", async () => {
+    const fixture = await thread(tenant, tenant.recipesDatabaseId);
+    const stored = await readCard(tenant, fixture.cardId);
+    await setModules(tenant, { recipes: false });
+
+    expect(await contextOf(fixture)).toBeNull();
+
+    await setModules(tenant, { recipes: true });
+
+    expect(await contextOf(fixture)).toMatchObject({
+      card: "open",
+      proposalId: fixture.cardId,
+      version: stored.version,
+      envelope: { target: tenant.recipesDatabaseId },
+    });
+  });
+
+  it("is left out for a card confirmed into Recipes while recipes is off, and given again once on", async () => {
+    const fixture = await thread(tenant, tenant.recipesDatabaseId);
+    expect((await confirmRoute(tenant, fixture.cardId)).status).toBe(200);
+    await setModules(tenant, { recipes: false });
+
+    expect(await contextOf(fixture)).toBeNull();
+
+    await setModules(tenant, { recipes: true });
+
+    expect(await contextOf(fixture)).toMatchObject({ card: "confirmed", createdItems: [{ label: "Stew" }] });
+  });
+
+  it("is given for a card into Tasks while recipes is off", async () => {
+    const fixture = await thread(tenant, tenant.tasksDatabaseId);
+    await setModules(tenant, { recipes: false });
+
+    expect(await contextOf(fixture)).toMatchObject({ card: "open", proposalId: fixture.cardId });
+  });
 });

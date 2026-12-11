@@ -71,7 +71,7 @@ async function findOwnThreadCard(
 
 /**
  * A card whose stored envelope writes to a database of a disabled app module is answered as a missing one, since the
- * agent must not be told what it holds.
+ * agent must not be told what it holds. The check reads the app modules' switch rows `FOR SHARE`.
  */
 export function createInboxProposalGetTool(pool: Pool) {
   return async (runId: string, rawArgs: unknown): Promise<{ error: boolean; result: string }> => {
@@ -168,7 +168,8 @@ function refusal(error: ChokePointError): { error: true; result: string } {
  * of a disabled app module (`app_module_disabled`) write nothing. The card invalidation is published after commit;
  * the result carries the new `version` for a second revision in the same turn.
  *
- * Lock order: the card `FOR UPDATE`, then its `sourceInbox` edge `FOR SHARE`; the source is never locked.
+ * Lock order: the card `FOR UPDATE`, then its `sourceInbox` edge `FOR SHARE`, then the app modules' switch rows `FOR
+ * SHARE` (in the revision); the source is never locked.
  */
 export function createInboxProposalReviseTool(pool: Pool) {
   return async (runId: string, rawArgs: unknown): Promise<{ error: boolean; result: string }> => {
@@ -276,8 +277,8 @@ export const inboxProposalSplitArgsSchema = z
  * writes to a target database.
  *
  * Own-card proof and answers as for `inbox.proposal.revise`, but the split needs the source row to link siblings, so
- * the lock order is card `FOR UPDATE`, source `FOR UPDATE`, then edge `FOR SHARE` (`provedOwnCardUnderSource`). A
- * sibling card cannot be split. Card changes are announced after commit.
+ * the lock order is card `FOR UPDATE`, source `FOR UPDATE`, then edge `FOR SHARE` (`provedOwnCardUnderSource`), then
+ * the app modules' switch rows `FOR SHARE`. A sibling card cannot be split. Card changes are announced after commit.
  */
 export function createInboxProposalSplitTool(pool: Pool) {
   return async (runId: string, rawArgs: unknown): Promise<{ error: boolean; result: string }> => {

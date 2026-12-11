@@ -1226,11 +1226,14 @@ on-demand content and attachment reads and the provider search.
 - A card targets the databases its stored envelope (`properties.proposal`, the effective one) would write to
   (`inbox/proposalClosedTargets.ts`). A multi-step envelope targets the databases of its active steps (a disabled step
   and an optional step no other step refers to are dropped): a `create` names a database key, an `update` or `link`
-  an item whose database counts, a trashed item included, and a synthetic occurrence id stands for its series Event.
-  Any other envelope targets its `target`: a database for `database` and `journalEntry`, an item's database for
-  `pageContent` and `relation`. A target that does not exist names no database. A card without an envelope, a
-  `transcription` envelope and an envelope that cannot be read (an unknown kind included) target nothing. A card
-  that targets a closed database is a closed card.
+  an item whose database counts, a trashed item included. Any other envelope targets its `target`: a database for
+  `database` and `journalEntry`, an item's database for `pageContent` and `relation`. A target is closed when its
+  database is closed and also when it lies under an item of a closed database, as the person's reads treat it
+  (`closedItemPaths.ts`): a page under a Recipe, an item of an inline database that a Recipe owns, and an inline
+  database itself, which the item that owns it decides. An id is read as Postgres prints it, so an upper-case id names
+  the same target. A target that does not exist names no database. A card without an envelope, a `transcription`
+  envelope and an envelope that cannot be read (an unknown kind included) target nothing. A card that targets a closed
+  database is a closed card.
 - `GET /api/inbox/cards` and `GET /api/inbox/cards/count` (the Inbox badge of the clients) leave out an open closed
   card, and so do `countOpenInboxCards` and the Overview `inboxPending`. The list and its `total` are built from the
   same set of hidden card ids, so they agree. The reads take no lock, and no envelope is read while no database is
@@ -1243,11 +1246,15 @@ on-demand content and attachment reads and the provider search.
   `inbox.proposal.split` tools) answer a closed card with 403 `app_module_disabled` and write nothing, whatever the
   card's status, so a `confirmed` card is not answered as confirmed either. A revised or split envelope that targets a
   closed database is refused the same way, before it is validated. The check follows the card's row lock and, in the
-  thread paths, the proof that the card belongs to the item thread, so a foreign card is still answered as missing.
-  Each target database goes through `assertDatabaseAppModuleOpen`, which reads the app module's switch rows `FOR SHARE`
-  in the action's transaction: a `PATCH /api/app-modules` that disables the app module waits for an action that
-  passed, and an action that starts after the commit is refused.
-- `inbox.proposal.get` answers a closed card as a missing one (`Proposal not found`), without its envelope.
+  thread paths, the proof that the card belongs to the item thread, so a foreign card is still answered as missing; a
+  closed card is refused before its siblings or its version are looked at. The check reads the app modules' switch rows
+  `FOR SHARE` in the action's transaction: a `PATCH /api/app-modules` that disables the app module waits for an action
+  that passed, and an action that starts after the commit is refused.
+- An agent is told nothing of a closed card. `inbox.proposal.get` answers it as a missing one (`Proposal not found`),
+  and the card context that every turn of the Inbox item's thread hands to the assistant
+  (`loadInboxCardThreadContext`) is empty for it, whatever its status, so neither its envelope nor the items a
+  confirmed card created reach the prompt. Both read the switch rows `FOR SHARE`, and give the card back once the app
+  module is on.
 - Rejecting, reopening and editing the values, options or overrides of a closed card are not refused.
 
 ### Proposal steps
@@ -1289,8 +1296,11 @@ on-demand content and attachment reads and the provider search.
 - Attachment save: mail-thread guard → `mail_attachments` row → blob → Files item and its edges.
 - Inbox: source item → attachment row; source → blob; card holders never wait for the source and source
   holders never wait for a card.
-- Inbox card action (confirm, recompute, revise, split): card row → the app modules' switch rows (share, in
-  `module_key` order) → the rest of the action. `setAppModules` takes switch rows only.
+- Inbox card action, the app modules' switch rows being taken `FOR SHARE` in `module_key` order: confirm, recompute and
+  the person's revise take the card row, then the switch rows, then the rest of the action. The thread revise and
+  the `inbox.proposal.revise` tool take the card row, the `sourceInbox` edge (share), then the switch rows; the split
+  takes the card row, the source, the edge, then the switch rows. `setAppModules` takes the switch rows `FOR UPDATE` and
+  waits for nothing else, so the differing orders cannot deadlock with it.
 - Value-link evaluation: target item row → its link row.
 - Project signal apply: mail-thread guard → project item (share) → `project_mail_signals` row (share) → Threads items
   (id order) → relation definition. Signal triage: mail-thread guard → Threads item → its link row.
