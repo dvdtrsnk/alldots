@@ -1,7 +1,7 @@
 import "../domainWriteHooks.js";
 import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { runAsSystem, runInTenant } from "@alldots/shared";
 import { APP_MODULES, type AppModuleKey } from "../appModules/appModuleCatalog.js";
@@ -12,6 +12,8 @@ import { findItemsDeletedBefore } from "../chokePoint/itemsStore.js";
 import { withTransaction } from "../db/pool.js";
 import { createSubpageWithClient } from "../docs/pageOperations.js";
 import type { BlobStorageWriter } from "../mail/blobStorage.js";
+import { recomputeRollupCell } from "../rollup/recompute.js";
+import { setInvalidationHook, type InvalidationEvent } from "../realtimeHook.js";
 import { BOOKS_MODULE_ID } from "../seed/libraryModuleKeys.js";
 import { RECIPES_MODULE_ID } from "../seed/recipesModuleKeys.js";
 import { seedSystem } from "../seed/seedSystem.js";
@@ -34,7 +36,7 @@ const USER = { writerKind: "user" } as const;
 
 const listedRowSchema = z
   .object({
-    item: z.object({ id: z.string(), deletedAt: z.string() }).loose(),
+    item: z.object({ id: z.string(), deletedAt: z.string(), computed: z.record(z.string(), z.unknown()) }).loose(),
     page: z
       .object({
         title: z.string(),
@@ -99,6 +101,16 @@ async function restore(itemIds: string[], tenant = tenantId) {
   return restoreBodySchema.parse(JSON.parse(JSON.stringify(answer.body))).results;
 }
 
+async function restoreDatabases(databaseIds: string[], tenant = tenantId) {
+  const answer = await inTenant(
+    () =>
+      createTrashRestoreRouteHandler(dataPool)({ body: { databaseIds }, identity: { user: { id: ACTING_USER_ID } } }),
+    tenant,
+  );
+  expect(answer.status).toBe(200);
+  return restoreBodySchema.parse(JSON.parse(JSON.stringify(answer.body))).results;
+}
+
 async function accountTrashItems(tenant = tenantId): Promise<number> {
   const summary = await inTenant(() => getProfileAccountSummary(dataPool, { userId: randomUUID() }), tenant);
   return summary.trashItems;
@@ -142,12 +154,16 @@ async function trash(item: { id: string; databaseId: string }, tenant = tenantId
   expect(deleted?.deletedAt).not.toBeNull();
 }
 
-/** Raw SQL because the choke point stamps the transaction's `now()` and cannot trash an item in the past. */
-async function pastRetention(itemId: string): Promise<void> {
-  const result = await adminPool.query("UPDATE items SET deleted_at = now() - interval '31 days' WHERE id = $1", [
-    itemId,
-  ]);
-  expect(result.rowCount).toBe(1);
+/**
+ * Raw SQL because the choke point stamps the transaction's `now()` and cannot trash an item in the past. One statement
+ * for every id, so items trashed together keep one `deleted_at`.
+ */
+async function pastRetention(...itemIds: string[]): Promise<void> {
+  const result = await adminPool.query(
+    "UPDATE items SET deleted_at = now() - interval '31 days' WHERE id = ANY($1::uuid[])",
+    [itemIds],
+  );
+  expect(result.rowCount).toBe(itemIds.length);
 }
 
 /** Read as the superuser: ground truth, not an isolation check. */
@@ -200,10 +216,23 @@ beforeEach(async () => {
   await inTenant(() => seedSystem(dataPool), otherTenantId);
 }, SEEDING_TEST_TIMEOUT_MS);
 
+afterEach(() => {
+  setInvalidationHook(() => {});
+});
+
 afterAll(async () => {
   await dataPool?.end();
   await adminPool?.end();
 });
+
+/** The `schema` invalidations published from now on, as the array fills. */
+function recordSchemaInvalidations(): Extract<InvalidationEvent, { scope: "schema" }>[] {
+  const events: Extract<InvalidationEvent, { scope: "schema" }>[] = [];
+  setInvalidationHook((event) => {
+    if (event.scope === "schema") events.push(event);
+  });
+  return events;
+}
 
 describe.each(APP_MODULES)("the trash of the $key app module", ({ key, databaseModuleIds }) => {
   const [moduleId] = databaseModuleIds;
@@ -262,6 +291,25 @@ describe.each(APP_MODULES)("the trash of the $key app module", ({ key, databaseM
     expect(await stillTrashed([closing.id])).toEqual([]);
   });
 
+  it("answers the restore of its database as for a missing database while the app module is off, and restores while it is on", async () => {
+    const databaseId = await databaseIdOf(moduleId);
+    const missing = randomUUID();
+    await setModules({ [key]: false });
+    const schemaEvents = recordSchemaInvalidations();
+
+    const whileOff = await restoreDatabases([databaseId, missing]);
+
+    expect(whileOff).toEqual([
+      { id: databaseId, kind: "database", status: "not_found" },
+      { id: missing, kind: "database", status: "not_found" },
+    ]);
+    expect(schemaEvents).toEqual([]);
+
+    await setModules({ [key]: true });
+    expect(await restoreDatabases([databaseId])).toEqual([{ id: databaseId, kind: "database", status: "restored" }]);
+    expect(new Set(schemaEvents.map((event) => event.databaseId))).toEqual(new Set([databaseId]));
+  });
+
   it("stays through a purge sweep while the app module is off, and is purged by the first sweep after it is on", async () => {
     const closing = await trashedItemOfAppModule();
     const control = await trashedTask();
@@ -284,31 +332,156 @@ describe.each(APP_MODULES)("the trash of the $key app module", ({ key, databaseM
   });
 });
 
-describe("a trashed page hosted by an item of a disabled app module", () => {
-  it("is listed with a path that leaves the host out, and with the host while the app module is on", async () => {
+interface Dependent {
+  id: string;
+  databaseId: string;
+  title: string;
+}
+
+/** A subpage of the item `hostId`, in the open Pages database, made by the production subpage write. */
+async function pageUnder(hostId: string): Promise<Dependent> {
+  const title = `Reading notes ${randomUUID()}`;
+  const created = await inTenant(() =>
+    withTransaction(dataPool, (client) =>
+      createSubpageWithClient(client, { parent: { itemId: hostId }, title }, "user"),
+    ),
+  );
+  const id = created.pages[0]?.pageItemId;
+  if (!id) throw new Error("The page was not created");
+  const page = await inTenant(() => chokePoint.findItemIncludingDeleted(id));
+  if (!page) throw new Error("The page is missing");
+  return { id, databaseId: page.databaseId, title };
+}
+
+/** An item of an inline database, which no app module owns, that the item `hostId` owns. */
+async function inlineItemUnder(hostId: string): Promise<Dependent> {
+  const inline = await inTenant(() => chokePoint.createDatabase({ name: "Notes", parentItemId: hostId }));
+  await inTenant(() => chokePoint.createProperty({ databaseId: inline.id, key: "name", name: "Name", type: "title" }));
+  const title = `Margin note ${randomUUID()}`;
+  const item = await inTenant(() =>
+    chokePoint.createItem({ databaseId: inline.id, properties: { name: title } }, undefined, undefined, USER),
+  );
+  return { id: item.id, databaseId: inline.id, title };
+}
+
+/**
+ * Items of an open database that hang under an item of a closed one: they belong to it, so a disabled app module hides
+ * and keeps them with it. Each is trashed alone, with its host live, or trashed in the epoch of its host.
+ */
+const DEPENDENTS = [
+  { kind: "a page", under: pageUnder },
+  { kind: "an item of an inline database", under: inlineItemUnder },
+] as const;
+const TRASH_SHAPES = [
+  { shape: "alone", withHost: false },
+  { shape: "with its host", withHost: true },
+] as const;
+const DEPENDENT_CASES = DEPENDENTS.flatMap(({ kind, under }) =>
+  TRASH_SHAPES.map(({ shape, withHost }) => ({ name: `${kind} trashed ${shape}`, under, withHost })),
+);
+
+/** A Book and a dependent of it, trashed as the case says while `books` is on. `root` is the one the trash lists. */
+async function trashedUnderBook(under: (hostId: string) => Promise<Dependent>, withHost: boolean) {
+  await setModules({ books: true });
+  const hostTitle = `Hidden book ${randomUUID()}`;
+  const host = await createItem(BOOKS_MODULE_ID, hostTitle);
+  const dependent = await under(host.id);
+  await trash(withHost ? host : dependent);
+  if (withHost) expect(await deletedAtOf(dependent.id)).toBe(await deletedAtOf(host.id));
+  return {
+    titles: [hostTitle, dependent.title],
+    trashed: withHost ? [host.id, dependent.id] : [dependent.id],
+    root: withHost ? host.id : dependent.id,
+  };
+}
+
+describe("an item under an item of a disabled app module", () => {
+  it.each(DEPENDENT_CASES)(
+    "$name is left out of the trash and answered as a missing item while the app module is off, and is back once it is on",
+    async ({ under, withHost }) => {
+      const { titles, trashed, root } = await trashedUnderBook(under, withHost);
+      const control = await trashedTask();
+      expect(sorted(ids(await list()))).toEqual(sorted([root, control]));
+      await setModules({ books: false });
+
+      const off = await list();
+      expect(ids(off)).toEqual([control]);
+      expect(off.totalCount).toBe(1);
+      expect(await accountTrashItems()).toBe(1);
+      for (const title of titles) expect(JSON.stringify(off)).not.toContain(title);
+      expect(await restore(trashed)).toEqual(trashed.map((id) => ({ id, kind: "item", status: "not_found" })));
+      expect(await stillTrashed(trashed)).toEqual(sorted(trashed));
+
+      await setModules({ books: true });
+      expect(sorted(ids(await list()))).toEqual(sorted([root, control]));
+      expect(await restore([root])).toEqual([{ id: root, kind: "item", status: "restored" }]);
+      expect(await stillTrashed(trashed)).toEqual([]);
+    },
+  );
+
+  it.each(DEPENDENT_CASES)(
+    "$name stays through a purge sweep while the app module is off, and is purged by the first sweep after it is on",
+    async ({ under, withHost }) => {
+      const { trashed } = await trashedUnderBook(under, withHost);
+      const control = await trashedTask();
+      await pastRetention(...trashed);
+      await pastRetention(control);
+      const deletedAt = await deletedAtOf(trashed[0] ?? "");
+      await setModules({ books: false });
+
+      const candidates = await inTenant(() => findItemsDeletedBefore(dataPool, new Date()));
+      expect(candidates.map((candidate) => candidate.id)).toEqual([control]);
+      expect(await inTenant(() => purgeExpiredTrash(dataPool, fakeStorage()))).toBe(1);
+      expect(await stillPresent(trashed)).toEqual(sorted(trashed));
+      expect(await deletedAtOf(trashed[0] ?? "")).toBe(deletedAt);
+
+      await setModules({ books: true });
+      await inTenant(() => purgeExpiredTrash(dataPool, fakeStorage()));
+      expect(await stillPresent(trashed)).toEqual([]);
+    },
+  );
+});
+
+describe("a rollup over a disabled app module in a trashed item", () => {
+  it("reads as hidden in the trash while the app module is off, and as its value while it is on", async () => {
     await setModules({ books: true });
-    const title = `Hidden book ${randomUUID()}`;
-    const book = await createItem(BOOKS_MODULE_ID, title);
-    const created = await inTenant(() =>
-      withTransaction(dataPool, (client) =>
-        createSubpageWithClient(client, { parent: { itemId: book.id }, title: "Reading notes" }, "user"),
-      ),
+    const books = await databaseIdOf(BOOKS_MODULE_ID);
+    const log = await inTenant(() => chokePoint.createDatabase({ name: "Reading log" }));
+    await inTenant(() => chokePoint.createProperty({ databaseId: log.id, key: "name", name: "Name", type: "title" }));
+    const { property: book } = await inTenant(() =>
+      chokePoint.createRelationProperty({
+        sourceDatabaseId: log.id,
+        key: "book",
+        name: "Book",
+        targetDatabaseId: books,
+        cardinality: "many_to_many",
+      }),
     );
-    const pageItemId = created.pages[0]?.pageItemId;
-    if (!pageItemId) throw new Error("The page was not created");
-    const page = await inTenant(() => chokePoint.findItemIncludingDeleted(pageItemId));
-    if (!page) throw new Error("The page is missing");
-    await trash({ id: pageItemId, databaseId: page.databaseId });
+    const bookCount = await inTenant(() =>
+      chokePoint.createProperty({
+        databaseId: log.id,
+        key: "bookCount",
+        name: "Book count",
+        type: "rollup",
+        config: { relationPropertyKey: "book", aggregation: "count" },
+      }),
+    );
+    const entry = await inTenant(() =>
+      chokePoint.createItem({ databaseId: log.id, properties: { name: "May" } }, undefined, undefined, USER),
+    );
+    const dune = await createItem(BOOKS_MODULE_ID, "Dune");
+    await inTenant(() =>
+      chokePoint.createRelation({ relationPropertyId: book.id, callerItemId: entry.id, targetItemId: dune.id }),
+    );
+    await inTenant(() => recomputeRollupCell(dataPool, bookCount.id, entry.id));
+    await trash({ id: entry.id, databaseId: log.id });
+    const computed = async () => (await list()).items.find((row) => row.item.id === entry.id)?.item.computed;
 
-    const on = await list();
-    expect(ids(on)).toEqual([pageItemId]);
-    expect(on.items[0]?.page?.path).toEqual([{ itemId: book.id, title, trashed: false }]);
-
+    expect(await computed()).toEqual({ bookCount: 1 });
     await setModules({ books: false });
-    const off = await list();
-    expect(ids(off)).toEqual([pageItemId]);
-    expect(off.items[0]?.page).toEqual({ title: "Reading notes", path: [] });
-    expect(JSON.stringify(off)).not.toContain(title);
+    expect(await computed()).toEqual({ bookCount: { value: null, hidden: true } });
+    await setModules({ books: true });
+    expect(await computed()).toEqual({ bookCount: 1 });
   });
 });
 
@@ -421,5 +594,19 @@ describe("a transaction that reads the switch while a PATCH disabling the app mo
     expect(waited).toBe(true);
     expect(await purging).toBe(0);
     expect(await stillPresent([recipe.id])).toEqual([recipe.id]);
+  });
+
+  it("makes a purge wait for the PATCH and leave a page under an item of the closed database alone", async () => {
+    const { trashed } = await trashedUnderBook(pageUnder, false);
+    await pastRetention(...trashed);
+    const patch = await holdDisabling("books");
+
+    const purging = inTenant(() => purgeExpiredTrash(dataPool, fakeStorage()));
+    const waited = await waitUntilBlockedBy(patch.pid);
+    await patch.commit();
+
+    expect(waited).toBe(true);
+    expect(await purging).toBe(0);
+    expect(await stillPresent(trashed)).toEqual(trashed);
   });
 });

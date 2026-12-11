@@ -3,6 +3,7 @@
 // subtree.
 import type { PoolClient } from "pg";
 import { listClosedAppModuleDatabaseIds } from "../appModules/closedAppModuleDatabases.js";
+import { listItemIdsUnderClosedDatabases } from "../appModules/closedItemPaths.js";
 import { runAfterCommit, withTransaction } from "../db/pool.js";
 import { notifyInvalidation } from "../realtimeHook.js";
 import { ForbiddenError } from "../errors.js";
@@ -364,8 +365,9 @@ export function createItemTrashOps(deps: Pick<ChokePointDeps, "pool" | "queueAff
      * delete. Only descends into branches past `cutoff`, since only a branch trashed with the root is safe
      * to remove with it. Re-checks the root's eligibility in this transaction. Rejects, purging nothing,
      * if any database in the eligible subtree is archived. Purges nothing, like a root that is not
-     * eligible, when the root's database is closed, one of a disabled app module: the tenant's app
-     * module switches are read `FOR SHARE` for that, so a `PATCH` disabling an app module waits for
+     * eligible, when the root is closed: its database is one of a disabled app module, or it is a page or
+     * an item of an inline database whose host sits in one (`itemUnderClosedDatabaseSql`). The tenant's
+     * app module switches are read `FOR SHARE` for that, so a `PATCH` disabling an app module waits for
      * this call.
      *
      * Each row is re-read with `itemsStore.lockTrashedItemBefore` immediately before its delete, so the
@@ -398,7 +400,12 @@ export function createItemTrashOps(deps: Pick<ChokePointDeps, "pool" | "queueAff
           return { purgedItemIds: [], blobStorageKeys: [] };
         }
         const closedDatabaseIds = await listClosedAppModuleDatabaseIds(client, { lock: " FOR SHARE" });
-        if (closedDatabaseIds.has(root.databaseId)) return { purgedItemIds: [], blobStorageKeys: [] };
+        if (
+          closedDatabaseIds.has(root.databaseId) ||
+          (await listItemIdsUnderClosedDatabases(client, [root.id])).size > 0
+        ) {
+          return { purgedItemIds: [], blobStorageKeys: [] };
+        }
 
         // Module locks first, in the order trash and restore take them; taking the root first could wait
         // on rows a restore of the same cascade holds while it waits on the root.
