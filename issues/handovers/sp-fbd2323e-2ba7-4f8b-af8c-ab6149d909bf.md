@@ -2,8 +2,8 @@
 
 Implementation commits on `am/g5`: `9f3ed4fde` (code), `7481ac5e4` (tests), `470e85e6f` (architecture document and ADR),
 `66c241940` (test names); the review round is described at the end of "Delivered behavior" and changed the parts marked
-"(review)" below. All paths are under `mobile/` unless a path starts with `docs/`; every package is
-`cz.alldots.app.<module>`. Nothing changed in `shared/domain`, `shared/presentation`, `shared/umbrella` (production),
+"(review)" below; the second review round (`f755b46be`, comments only) is described after it. All paths are under
+`mobile/` unless a path starts with `docs/`; every package is `cz.alldots.app.<module>`. Nothing changed in `shared/domain`, `shared/presentation`, `shared/umbrella` (production),
 `apple/` or `android/`.
 
 ## Delivered behavior
@@ -141,6 +141,28 @@ Mutation checks: with `api.loadedAppModules.refresh()` removed from `listen`, fo
 test, the foreground test, the ordering test and the failing-read test); with it moved after `offline?.connected()`, the
 ordering test fails.
 
+### Second review round
+
+Two minor findings came in; both were real. What changed:
+
+- **The class comment of `LoadedAppModules` misstated the stamp of a list read (minor).** It said a list read is stamped
+  with the count its request went out under, "not with the count after it", but `refresh()` stamps it with the count
+  after its own apply when that apply is the only switch since (`applied == asked + 1`), which is what stops every later
+  connect from applying again. The comment now states both cases, as the ADR and the code comment in `refresh()` do. The
+  same sentence in the stamping paragraph of `mobile/docs/architecture.md` ("its request went out under") left the
+  exception out too and is reworded alike. No behavior changed, so no new test; the exception is already pinned by
+  `LoadedAppModulesTest` `without an offline layer a list that differs is counted for the window` (the third refresh
+  would apply a second switch without it) and `two windows of one process apply one switch between them and then settle`.
+- **Acceptance criterion 3 had no run at the final head (minor).** The `check-changed` rows of "Verification" were from
+  the implementation round and said they were not re-run after the review round, which changed four production Kotlin
+  files of `:shared:data`. `check-changed` ran again at the head of this round on the reserved iOS simulator (see
+  "Verification"): `architecture rules`, the Gradle step (`jvmTest`, `lintDebug`, `detektAll`) and `tuist install +
+  generate` pass, the `iOS Simulator build` (run by hand) passes and the native macOS tests pass. The step `Apple tests
+  CoreKitTests` did not get a verdict: the test host hung in `dyld` before it connected, on two different iOS 27
+  simulators, while the app itself starts on them (details in "Verification"). Acceptance criterion 3 is therefore met for
+  the implementation round and for every step of the head of this round except that one; nothing in this round changed
+  Swift, an exported API or the module graph, and the review round before it changed none either.
+
 ## Fixtures and helpers
 
 - `SyncSocketTest.kt` (`jvmTest`): `FakeSyncServer` now serves `GET /api/app-modules` and `POST /api/databases/{id}/query`;
@@ -217,11 +239,12 @@ Every command ran in `mobile/` after `eval "$(bb device-lab env)"` (JDK 21, Xcod
 | `./gradlew :shared:data:jvmTest :shared:umbrella:jvmTest detektAll -PdetektAutoFix=false` | PASS | implementation round: 826 tests in `:shared:data`, 60 in `:shared:umbrella`, 0 failures; review round: 834 and 60, 0 failures |
 | `./gradlew :shared:data:macosArm64Test :shared:umbrella:macosArm64Test detektAll -PdetektAutoFix=false` | PASS | implementation round: 778 and 42 tests natively on macOS, `LoadedAppModulesTest` included; review round: see the next rows |
 | `./gradlew :shared:data:macosArm64Test :shared:umbrella:macosArm64Test :shared:data:compileKotlinIosSimulatorArm64` (review round) | PASS | 784 tests in `:shared:data` (the 18 of `LoadedAppModulesTest` among them) and 42 in `:shared:umbrella` natively on macOS, 0 failures, and the Kotlin of `:shared:data` compiled for the iOS simulator |
-| `node scripts/check-changed.mjs --base bb/app-modules-plan-thr_wjc3ay93vv --ios-simulator C1C0ED72-76CF-4283-81B1-2FE039AF9027`, step `architecture rules` | PASS | implementation round; not re-run in the review round, which changed no Swift, no exported API and no module graph |
-| same, step `gradle :shared:data:jvmTest :shared:umbrella:jvmTest :android:app:lintDebug detektAll` | PASS | |
-| same, step `tuist install + generate` | PASS | |
-| same, step `Apple tests CoreKitTests` | PASS | on the reserved iOS simulator |
-| same, step `iOS Simulator build` | PASS | links the Kotlin framework for `iosSimulatorArm64` |
+| `node scripts/check-changed.mjs --base bb/app-modules-plan-thr_wjc3ay93vv --ios-simulator C1C0ED72-76CF-4283-81B1-2FE039AF9027`, step `architecture rules` | PASS | implementation round; at the head of the second review round (`f755b46be`) PASS again |
+| same, step `gradle :shared:data:jvmTest :shared:umbrella:jvmTest :android:app:lintDebug detektAll` | PASS | implementation round; PASS again at `f755b46be` (834 and 60 JVM tests, 0 failures) |
+| same, step `tuist install + generate` | PASS | implementation round; PASS again at `f755b46be` |
+| same, step `Apple tests CoreKitTests` | PASS in the implementation round, FAIL at `f755b46be` | **Not a failure of the code.** At `f755b46be` the run failed three times in a row, twice on the reserved `Semprec iPhone 18 Pro` (`C1C0ED72-...`) and once on a second reserved iOS 27 simulator (`Sync B iPhone 18 Pro`, `6CA158C9-...`), every time with `The test runner hung before establishing connection` after 15 minutes. The test host (`Alldots`) is started by `testmanagerd` and then sits in `dyld` inside `open()` (`sample` of the live process: every sample in `__open`, while loading its dependents), before any of the app's code or the test bundle runs. The same app launched by `bb device-lab launch cz.alldots.app` on the same simulator starts and shows the Overview, and a macOS XCTest run of another thread on this machine had been running for over an hour at the same time, so the host and not the change looks stuck. Only iOS 27 simulators can run the tests (the deployment target is iOS 27). The step has no verdict for the final head until the host runs XCTest again |
+| `xcodebuild build -workspace Alldots.xcworkspace -derivedDataPath build/DerivedData -scheme Alldots -destination "generic/platform=iOS Simulator" CODE_SIGNING_ALLOWED=NO` in `mobile/apple` (the `check-changed` step `iOS Simulator build`, run by hand because `check-changed` stops at the first failing step) | PASS | at `f755b46be`: links the Kotlin framework for the iOS simulator |
+| `./gradlew :shared:data:macosArm64Test :shared:umbrella:macosArm64Test -PdetektAutoFix=false` at `f755b46be` | PASS | 784 tests in `:shared:data` and 42 in `:shared:umbrella` natively on macOS, 0 failures |
 | `connectedDebugAndroidTest` on an Android emulator | NOT RUN | no Android module changed, so `check-changed` plans no instrumented test and no emulator was reserved |
 | `./gradlew sharedAppleTest -Pmobile.iosSimulatorId=...` (native tests on the simulator) | NOT RUN | the macOS native run above covers the same common tests; the simulator was used for CoreKitTests and the framework build |
 | `jvmTest` of `:shared:core`, `:shared:domain`, `:shared:presentation` | NOT RUN | nothing in those modules changed; the umbrella tests that build their view models pass |
