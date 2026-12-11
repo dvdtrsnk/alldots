@@ -25,6 +25,7 @@ export {
   withTenantTransaction,
 } from "./tenantFixtures.js";
 export { enableAppModulesForTest, setAppModulesForTest } from "./appModuleFixtures.js";
+export { readSchemaState, type SchemaState } from "./schemaStateFixtures.js";
 export {
   seedAppModuleLeakData,
   seedAppModuleLeakWorld,

@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { enqueueJob } from "@alldots/queue";
 import { appModuleClosedSql } from "../appModules/closedAppModuleDatabases.js";
-import { closedAppModuleHeartbeatSql } from "../appModules/closedHeartbeats.js";
 import { tenantLane } from "../tenancy/tenantLane.js";
 import { NotFoundError, ValidationError } from "../errors.js";
 import { getDatabase } from "../chokePoint/databasesStore.js";
@@ -27,6 +26,11 @@ import {
   type ActionQueueAffinity,
 } from "./actions.js";
 import { ITEM_EVENT_BATCH_ACTION_IDS } from "./itemEventBatchActions.js";
+import {
+  closedAppModuleHeartbeatSql,
+  hiddenFromReaderSql,
+  type ClosedHeartbeatReader,
+} from "./closedAppModuleHeartbeats.js";
 
 export const HEARTBEAT_ORIGINS = ["user", "system"] as const;
 export type HeartbeatOrigin = (typeof HEARTBEAT_ORIGINS)[number];
@@ -359,17 +363,19 @@ export async function isProjectReachableByChatRun(
 
 /**
  * `FOR UPDATE`, scoped to `projectItemId` or (when `null`) the tenant, so the enabled check and enqueue hold
- * against `setHeartbeatEnabled`. With `hideClosedAppModules` a heartbeat of a disabled app module is not found. Must
- * run inside `withTransaction`.
+ * against `setHeartbeatEnabled`. With `hideClosedAppModules` a heartbeat of a disabled app module is not found, as
+ * that reader sees it (`ClosedHeartbeatReader`). Must run inside `withTransaction`.
  */
 export async function lockHeartbeatForManualFire(
   client: PoolClient,
   heartbeatId: string,
   projectItemId: string | null,
   moduleRuleKinds: HeartbeatRuleKindRegistry = new Map(),
-  options: { hideClosedAppModules?: boolean } = {},
+  options: { hideClosedAppModules?: ClosedHeartbeatReader } = {},
 ): Promise<HeartbeatRow | null> {
-  const hideClosed = options.hideClosedAppModules ? `AND NOT ${closedAppModuleHeartbeatSql("project_heartbeats")}` : "";
+  const hideClosed = options.hideClosedAppModules
+    ? `AND NOT ${hiddenFromReaderSql(options.hideClosedAppModules, "project_heartbeats")}`
+    : "";
   const { rows } = await client.query<HeartbeatDbRow>(
     `SELECT ${COLUMNS} FROM project_heartbeats
      WHERE id = $1 AND ($2::uuid IS NULL OR project_item_id = $2::uuid) ${hideClosed}

@@ -486,6 +486,24 @@ and its gates are in
   waits for a write that passed the check and a write that starts after it commits is refused. Every caller of these
   functions with a non-system writer inherits the refusal, the Inbox confirm and the Library and Recipes routes
   included. The same callers refuse a write to a satellite (next bullet).
+- **Schema writes** (`assertReaderDatabaseWrite`, `assertReaderPropertyWrite` and `assertReaderViewWrite` in
+  `chokePoint/readerObjectAccess.ts`). The database, property and view writes a person, an agent run or an external
+  `/mcp` client requested are refused with 403 `app_module_disabled` against a closed database, ahead of the reader's
+  own access check: `database.patch`, `database.archive`, `database.restore`, `property.create`, `property.patch`,
+  `property.delete`, the select-option writes, `view.create`, `view.patch` and `view.delete`. A relation property is
+  checked for the database it lies in and for the database it points into, where its paired side lives and which a
+  patch or delete of this side reaches; `createRelationProperty` checks its source and its target database, and
+  `createDatabaseWithProperties` (`database.create` with `properties`, a signed-in person's alone) checks the target of
+  each relation property before it creates anything. A database that does not exist passes the check for the person
+  and an agent run, so the operation answers for it as it does without a reader (a relation property whose target is
+  missing is `validation_failed`, naming `targetDatabaseId`); an external client's reader answers it `not_found`.
+  `computeDestructiveResourceProjection` runs the check for `database.archive`, `property.delete` and `view.delete`
+  ahead of its other checks, so no approval request is stored for a closed database, and the replay of a request
+  approved before the switch ends it as `conflict` without writing. The check takes the switch rows `FOR SHARE` in the
+  write's transaction as the item writes do. A call to the choke point without a reader is the system writer's and is
+  not refused, so the seed and provisioning create and change the databases of a disabled app module as before. The
+  reads of the same objects answer a closed database as one that does not exist (agents-approvals-and-ai.md,
+  *Per-database grants*).
 - **Satellites** (`appModuleSatelliteHiddenSql` in `appModules/closedAppModuleDatabases.ts`). Some items of open
   databases exist only for an app module: the system project that owns a closed database
   (`databases.owner_project_item_id`), and an item of the Files or Inbox database that has at least one live relation
@@ -606,20 +624,51 @@ and its gates are in
   lock. Nothing is resolved, deleted or read by being left out, so the problem and the notification show as they are
   once the app module is on, and `raiseProblem`, `resolveProblem` and `resolveNotificationsBySource` keep working on
   them. A push skipped while the app module was off is not queued again when it is switched on.
-- **Heartbeats** (`data/scheduler/schedulerStore.ts`). A heartbeat belongs to a disabled app module when its project
+- **Heartbeats** (`data/scheduler/closedAppModuleHeartbeats.ts`, used by `schedulerStore.ts`). A heartbeat belongs to a disabled app module when its project
   owns a closed database (`databases.owner_project_item_id`) or it is an `onItemEvent` heartbeat whose rule names one
   (the rule's id compared in lower case, as the rule schema keeps it as written). The sweep does not select such a
   heartbeat and `triggerOnItemEventHeartbeats` does not enqueue it, so nothing about it changes: a scheduled heartbeat
   stays enabled and keeps its `next_fire_at`, and the first sweep after the app module is on fires it once. Agents do
   not reach it: the listings and lookups of both read scopes, the manual trigger of the agent tool and the write tools
-  leave it out (agents-approvals-and-ai.md, *Sensitive databases*). The person's heartbeat routes, a manual trigger and
-  the retry of a run included, do not apply this rule. A fire task or queued job that exists already runs: the
+  leave it out (agents-approvals-and-ai.md, *Sensitive databases*), and so does the permission manifest every run of a
+  project receives (`manifest/permissionManifest.ts`), so neither the name of a hidden heartbeat nor the id of the closed
+  database its rule names reaches the run's context. The person's manual trigger (`POST /api/heartbeats/:id/trigger`)
+  applies the first half of the rule: a heartbeat of the system project that owns a closed database answers `not_found`
+  as an unknown id does, and nothing is enqueued. An `onItemEvent` heartbeat of another project that watches a closed
+  database answers as before, `409 heartbeat_event_triggered` like every event-triggered heartbeat, since the person's
+  list of that project still shows it. The person's other heartbeat routes, the retry of a run included, do not apply
+  the rule. A fire task or queued job that exists already runs: the
   occurrence is not cancelled and the Library metadata job stores its result. Unlike the gate on database content,
   none of these paths takes the switches `FOR SHARE`. A fire decided while a `PATCH` is switching the app module off is
   work that started before it, like a job already queued, and both run whichever side of the commit they were queued
   on, so a lock would change nothing the person can observe. The refusals of `heartbeat.create` and of the rule path
   of `heartbeat.update` read the switches without a lock for the same reason: a heartbeat that names a database that
   has just closed is hidden and never fires, like one written an instant earlier.
+- **System health and the routes keyed by a project id**. `GET /api/system-health` lists the failed items of a
+  database in `itemAutomationErrorsByDatabase` (`observability/systemHealthReport.ts`); a closed database has no entry,
+  so neither its id nor the number of its failed items is reported, and an entry of an open database is unchanged. The
+  rest of the report names no database. The switches are read without a lock, like the other listings. The system
+  project that owns a closed database (a satellite) is a project that does not exist to the routes of the signed-in
+  person that work on it: the project agent guidance (`GET` and `PUT /api/projects/:id/agent-guidance`), the drift
+  findings of that guidance (`GET /api/projects/:id/agent-guidance/drift` and, keyed by the finding, the resolution
+  `POST /api/agent-guidance-drift/:id/resolve`, which cannot decide a finding of a satellite or save its guidance), all
+  through `requireProjectOpenToPerson` in `projectAgentGuidance/projectAgentGuidanceSections.ts` (the resolution asks
+  `isAppModuleSatellite` for the finding's project), the project agent summary (`GET /api/projects/:id/agent-summary`),
+  the project heartbeats list (`GET /api/projects/:id/heartbeats`; both through `findProjectVisibleToPerson` in
+  `scheduler/heartbeatRunScope.ts`) and, keyed by the heartbeat, the manual trigger (`POST /api/heartbeats/:id/trigger`),
+  which refuses a heartbeat of that project (above, *Heartbeats*). The guidance, drift and project reads decide with
+  `isAppModuleSatellite`, so they hold the switch rows `FOR SHARE` like a point read, and a guidance save stores
+  nothing. Three of them run in an explicit isolation level, which `withTransaction` never retries, and a `PATCH` writes
+  every row it names whether or not the value changes, while the check takes every switch row of the tenant for any
+  project, so a `PATCH /api/app-modules` that commits while one of them waits for those rows makes it fail with a
+  serialization failure (`40001`), whichever app module the `PATCH` switches and whichever project the request is about.
+  The drift read (repeatable read) answers 503 `transaction_conflict`, as the delete-impact read above does. The guidance
+  save and the resolution of a drift finding (serializable) answer their existing `409 version_conflict`, whose `current`
+  is the guidance as it stands, so the version the client sent is still the current one and repeating the request
+  succeeds; when the `PATCH` switched the app module of the project off, the retry read finds the project closed and
+  the request answers 404 `not_found` instead. The reads of the summary, the heartbeats list and the guidance run in
+  read committed, which waits for the `PATCH` and then reads the new state. The other routes keyed by a project id (the
+  database and MCP grants, the mail signals) do not apply the rule.
 - **Inbox** (`inbox/proposalClosedTargets.ts`). The Inbox types and the pending proposal cards that target a closed
   database are left out of what the person sees and of what an agent reads or is told, and an action on such a card is
   refused with 403 `app_module_disabled`

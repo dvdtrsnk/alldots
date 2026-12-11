@@ -1,6 +1,6 @@
 import type { Queryable } from "../db/pool.js";
+import { closedAppModuleHeartbeatSql, ruleNamesClosedDatabaseSql } from "../scheduler/closedAppModuleHeartbeats.js";
 import { appModuleClosedSql, sqlLiteral, withoutBoundParameters } from "./closedAppModuleDatabases.js";
-import { closedAppModuleHeartbeatSql, ruleNamesClosedDatabaseSql } from "./closedHeartbeats.js";
 import { itemInClosedScopeWithSql, uuidOrNullSql } from "./closedItemPaths.js";
 
 // An approval request names what its operation would change, and its description, its notification and its counts tell
