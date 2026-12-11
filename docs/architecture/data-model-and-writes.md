@@ -578,4 +578,8 @@ and its gates are in
   stays as it was written, and so do `agentRun` refs. The read of one ref holds the tenant's switches `FOR SHARE` until
   its transaction ends, so a `PATCH /api/app-modules` that disables the app module waits for a read that found the item
   open; the relation targets, the allowances and the served history read the switches without a lock, as the listings
-  do.
+  do. So does the validation of the refs of a message being sent (`validateSempMessageRefs`), which decides first, for
+  every `item`, `block` and `transcriptSegment` ref of the message at once, which of them the app module hides and
+  refuses such a ref with the `validation_failed` of an id that names nothing, so the answer does not tell the person
+  that the item exists and no ref to a hidden item is stored while the app module is off. A send that decided just
+  before a `PATCH` switched the app module off stores a ref that every reader above omits, so nothing waits for it.

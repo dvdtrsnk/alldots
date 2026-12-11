@@ -479,7 +479,10 @@ The project set on a mail thread never takes part in a send decision.
 - Wakes replay complete history within 2000 event rows, 2000 entries and 256 KiB payload; overflow fails the turn
   before the provider call, never truncating.
 - Refs on Semp messages are validated against observed tenant state in the send transaction (≤20, no new locks) and
-  confer no access; expansion and history labels read through `readSempRefContext` under the turn's tenant scope.
+  confer no access; expansion and history labels read through `readSempRefContext` under the turn's tenant scope. An
+  `item`, `block` or `transcriptSegment` ref to an item a disabled app module hides is refused as a ref to an id that
+  names nothing is (`validateSempMessageRefs`; the switches are read without a lock, so the send takes none)
+  (data-model-and-writes.md, *App modules*).
 - A rejected tick approval outcome continues with a tool-less acknowledgement turn; the outcome excerpt is untrusted
   data capped at 32 KiB.
 - Heartbeat agent runs receive composition-root dependencies (gateway client, run project resolvers) as an argument;

@@ -11,6 +11,7 @@ import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { writeComputed } from "../chokePoint/itemsStore.js";
 import { withTransaction } from "../db/pool.js";
+import { ValidationError } from "../errors.js";
 import { createDocStore } from "../docs/docStore.js";
 import { createSubpageWithClient } from "../docs/pageOperations.js";
 import { readSempRefContext, type SempRefReader } from "../semp/sempRefReadContext.js";
@@ -449,6 +450,23 @@ describe("the switch rows a read of a reference holds", () => {
     await expect(readRef(itemRef(borscht))).resolves.toBeNull();
   });
 
+  it("makes no PATCH wait for the validation of the refs of a message", async () => {
+    await setModules(ALL_ON);
+    const validation = await holdTransaction((client) =>
+      validateSempMessageRefs(client, [itemRef(borscht), { kind: "block", itemId: borscht.id, blockId: borschtStep }]),
+    );
+    const patch = setModules({ recipes: false });
+    let outcome: "waiting" | "finished";
+    try {
+      outcome = await raceChange(validation.pid, patch, NO_WAIT_MS);
+    } finally {
+      validation.release();
+    }
+    await Promise.all([validation.done, patch]);
+
+    expect(outcome).toBe("finished");
+  });
+
   it("makes no PATCH wait for the page of message history that was resolved", async () => {
     await setModules(ALL_ON);
     const history = await holdTransaction((client) => resolveSempHistoryContexts(client, [[itemRef(borscht)]]));
@@ -605,8 +623,10 @@ describe("the message refs served to clients", () => {
   });
 
   it("omit only the refs of the app module that is off", async () => {
-    await setModules({ books: false, movies: true, recipes: true });
+    // Sent while every app module is on: a send refuses a ref to an item of one that is off.
+    await setModules(ALL_ON);
     const threadId = await sendThread([[itemRef(borscht), itemRef(dune), itemRef(home)]]);
+    await setModules({ books: false, movies: true, recipes: true });
 
     const [message] = await servedMessages(threadId);
 
@@ -642,6 +662,69 @@ describe("the message refs served to clients", () => {
       { kind: "sleepNight", night: "2026-03-01" },
       { kind: "item", itemId: home.id },
     ]);
+  });
+});
+
+const validate = (refs: SempMessageRef[]) => inTransaction((client) => validateSempMessageRefs(client, refs));
+
+/** What the send route answers with when it refuses the refs. */
+async function refusalOf(refs: SempMessageRef[]) {
+  const error = await validate(refs).then(
+    () => null,
+    (failure: unknown) => failure,
+  );
+  if (!(error instanceof ValidationError)) throw new Error("The refs were not refused");
+  return { status: error.status, code: error.code, message: error.message, details: error.details };
+}
+
+/** The same ref with an id that names no item. */
+const namingNothing = (ref: SempMessageRef): SempMessageRef =>
+  ref.kind === "item" || ref.kind === "block" || ref.kind === "transcriptSegment"
+    ? { ...ref, itemId: randomUUID() }
+    : ref;
+
+describe("the refs validated when a message is sent", () => {
+  it.each(HIDDEN_REFS)(
+    "refuses $name while its app module is off as it refuses an id that names nothing, and accepts it once the app module is on",
+    async ({ module, ref }) => {
+      await setModules(ALL_ON);
+      await expect(validate([ref()])).resolves.toEqual([ref()]);
+
+      await setModules({ [module]: false });
+      const refused = await refusalOf([ref()]);
+      expect(refused).toMatchObject({ status: 400, code: "validation_failed", details: { field: "context[0]" } });
+      expect(refused).toEqual(await refusalOf([namingNothing(ref())]));
+
+      await setModules({ [module]: true });
+      await expect(validate([ref()])).resolves.toEqual([ref()]);
+    },
+  );
+
+  it.each(VISIBLE_REFS)("accepts $name while every app module is off", async ({ ref }) => {
+    await setModules({ books: false, movies: false, recipes: false });
+
+    await expect(validate([ref()])).resolves.toEqual([ref()]);
+  });
+
+  it("refuses the hidden ref of a message by its own index and accepts the refs of the app modules that are on", async () => {
+    await setModules({ books: true, movies: true, recipes: false });
+
+    await expect(
+      validate([itemRef(dune), itemRef(home), { kind: "sleepNight", night: "2026-03-01" }]),
+    ).resolves.toEqual([itemRef(dune), itemRef(home), { kind: "sleepNight", night: "2026-03-01" }]);
+    await expect(refusalOf([itemRef(home), itemRef(borscht), itemRef(dune)])).resolves.toMatchObject({
+      details: { field: "context[1]" },
+    });
+  });
+
+  it("refuses a hidden item whatever the case of the id it is named by", async () => {
+    await setModules({ recipes: false });
+
+    const upper = { ...itemRef(borscht), itemId: borscht.id.toUpperCase() };
+
+    await expect(refusalOf([upper])).resolves.toEqual(await refusalOf([namingNothing(upper)]));
+    await setModules({ recipes: true });
+    await expect(validate([upper])).resolves.toEqual([upper]);
   });
 });
 
@@ -848,6 +931,22 @@ describe("a proposal card that writes to a database of a disabled app module", (
 
     await setModules({ recipes: true });
     expect(await servedMessages(threadId)).toEqual(whileOn);
+  });
+
+  it("is refused when a message is sent while its app module is off, as a ref to nothing is, and accepted once it is on", async () => {
+    await setModules(ALL_ON);
+    await expect(validate([recipeCardRef, projectCardRef])).resolves.toEqual([recipeCardRef, projectCardRef]);
+
+    await setModules({ recipes: false });
+    await expect(refusalOf([projectCardRef, recipeCardRef])).resolves.toEqual({
+      ...(await refusalOf([namingNothing(recipeCardRef)])),
+      details: { field: "context[1]" },
+    });
+    // A card that writes to an open database is accepted as before.
+    await expect(validate([projectCardRef])).resolves.toEqual([projectCardRef]);
+
+    await setModules({ recipes: true });
+    await expect(validate([recipeCardRef])).resolves.toEqual([recipeCardRef]);
   });
 
   it("is one of the items the app module hides, and a card that writes to an open database is not", async () => {

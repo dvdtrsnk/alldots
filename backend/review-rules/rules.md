@@ -141,4 +141,6 @@
   receives) must also leave out the `item`, `block` and `transcriptSegment` refs whose item a disabled app module
   hides (`listAppModuleHiddenItemIds`), or the ref shows an item of a closed database through it: high. So must
   a path that resolves a stored item id into a payload for a client or an agent, such as the change cards of a reply
-  (`resolveSempHistoryChanges`) or the relation targets and related Inbox items of a ref's context: high.
+  (`resolveSempHistoryChanges`) or the relation targets and related Inbox items of a ref's context: high. So must
+  the validation of a ref at send time (`validateSempMessageRefs`): it refuses such a ref exactly as an id that names
+  nothing, so neither the answer nor a stored ref tells the person that the item exists: high.

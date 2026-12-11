@@ -62,7 +62,7 @@ export async function resolveSempItemRefs(
 }
 
 /** The item an `item`, `block` or `transcriptSegment` ref attaches, the three refs a disabled app module's items are omitted from. */
-function attachedItemId(ref: StoredRef): string | null {
+export function attachedItemId(ref: StoredRef): string | null {
   return ref.kind === "item" || ref.kind === "block" || ref.kind === "transcriptSegment" ? ref.itemId : null;
 }
 
