@@ -595,7 +595,7 @@ describe("realtime frames about the databases of a disabled app module", () => {
     it("sends the messages of a tenant in the order they arrived, the withheld ones left out", async () => {
       await startServer();
       const phone = await connect("phone", owner);
-      const itemIds = Array.from({ length: 12 }, () => randomUUID());
+      const itemIds: string[] = Array.from({ length: 12 }, () => randomUUID());
       const publish = (databaseId: string, itemId: string) =>
         runInTenant(owner.tenantId, () =>
           publishRealtimeMessage(runtimePool, {
