@@ -583,8 +583,9 @@ describe("the push of the notifications of a disabled app module", () => {
   }
 
   /**
-   * A new Book whose metadata job is already running when Books is switched off and then fails, after the first Book's
-   * problem was resolved so that the failure raises a problem and its notification instead of merging into one.
+   * A new Book whose metadata job is enqueued and runs, and fails, while Books is already off: Books is switched off
+   * first, then the whole job runs. The first Book's problem was resolved beforehand so that the failure raises a
+   * problem and its notification instead of merging into one.
    */
   async function failBookJobWhileBooksIsOff(): Promise<{ automationError: string; problem: string }> {
     const itemId = await createItem(own, own.booksDatabaseId, "Neuromancer");

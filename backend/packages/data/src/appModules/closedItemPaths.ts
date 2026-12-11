@@ -18,7 +18,10 @@ export function uuidOrNullSql(expression: string): string {
   return `CASE WHEN ${expression} ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN ${expression}::uuid END`;
 }
 
-/** The item id a `parentItemId` property names, or NULL when absent or not a UUID (never fails the cast). */
+/**
+ * The item id a `parentItemId` property names, or NULL when absent or not a UUID (never fails the cast). `expression`
+ * is SQL written by this code, never taken from a request.
+ */
 export function parentItemIdSql(expression: string): string {
   return uuidOrNullSql(`(${expression} ->> 'parentItemId')`);
 }

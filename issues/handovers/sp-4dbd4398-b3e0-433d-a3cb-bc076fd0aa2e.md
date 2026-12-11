@@ -11,6 +11,12 @@ closed database; the Library problem was closed only through its source item, so
 while the problem stayed; the architecture text for realtime did not mention the withheld `notification` frame. It also
 corrects deviation 5 (the write-safety baseline) and keeps the visit `UPDATE` visible to that gate.
 
+Review round 2 changed comments only: the doc comments of `problemSourceClosedSql`, `notificationSourceClosedSql` and
+the internal `databaseClosedSql` now say that the alias or SQL arguments are written by this code and never taken from a
+request, `parentItemIdSql` says it again (the implementation had dropped that sentence from its doc), and the comment of
+the push test's helper (`failBookJobWhileBooksIsOff`) now says what it does: Books is switched off first, then the
+metadata job is enqueued and run. No behaviour changed.
+
 A database whose `owner_module_id` belongs to an app module that is off (no row counts as off) is **closed**, as in the
 blockers. A Semp problem whose source item lies in a closed database, and the `automation_error` and `semp_problem`
 notifications that name such an item or such a problem, are no longer shown to the person: not in the status report, its
@@ -140,8 +146,10 @@ notification path (see Verification), pass unchanged.
     notification and the resolved list shows it only once Books is on; two tenants on the runtime pool and on a superuser
     pool that sees both, in both switch directions.
   - push: with Books on the problem of a Book is pushed once (a positive control) and its `automation_error` is not (its
-    policy has `push: false`); a failure whose job was running when Books was switched off writes a new problem and a new
-    `automation_error`, and `handleNotificationFanoutTask` sends nothing and claims no `push_deliveries` row for either;
+    policy has `push: false`); a metadata job that is enqueued and runs while Books is already off (Books is switched off
+    first, then the whole job runs) writes a new problem and a new `automation_error`, which stay hidden, and
+    `handleNotificationFanoutTask` sends nothing and claims no `push_deliveries` row for either (a job that was already
+    running when Books was switched off, and whether it finishes, is not exercised here);
     after Books is switched on both are listed unread, and fanning the problem out again sends once; the problem of a
     Movie is still pushed with Books off.
 - `backend/packages/realtime/src/__tests__/closedNotificationFrames.test.ts` (1 test, a real sync server and socket and

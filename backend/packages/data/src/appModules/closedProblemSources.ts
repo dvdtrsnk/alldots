@@ -30,8 +30,8 @@ function itemInClosedDatabaseSql(itemIdSql: string, tenantIdSql: string): string
 }
 
 /**
- * A boolean SQL expression: true when the database with id `databaseIdSql` in the tenant `tenantIdSql` is closed. A
- * database that does not exist is not closed.
+ * A boolean SQL expression: true when the database with id `databaseIdSql` in the tenant `tenantIdSql` is closed. Both
+ * arguments are SQL written by this code, never taken from a request. A database that does not exist is not closed.
  */
 function databaseClosedSql(databaseIdSql: string, tenantIdSql: string): string {
   return `EXISTS (
@@ -43,8 +43,8 @@ function databaseClosedSql(databaseIdSql: string, tenantIdSql: string): string {
 /**
  * A boolean SQL expression: true when the `semp_problems` row aliased `problemAlias`, active or resolved, has an item
  * of a closed database as its source, or is the Library problem of a closed database (its key `automation:<id>` names
- * the database, so it stays closed after the first failing item it names was purged). Reads the switches without a
- * lock, like the other listings.
+ * the database, so it stays closed after the first failing item it names was purged). `problemAlias` is a table alias
+ * written by the caller (`p`), never taken from a request. Reads the switches without a lock, like the other listings.
  */
 export function problemSourceClosedSql(problemAlias: string): string {
   const keyedDatabaseId = uuidOrNullSql(
@@ -59,7 +59,8 @@ export function problemSourceClosedSql(problemAlias: string): string {
 /**
  * A boolean SQL expression: true when the `notifications` row aliased `notificationAlias` is an `automation_error`
  * whose source is an item of a closed database, or a `semp_problem` whose problem has such a source
- * (`problemSourceClosedSql`). Every other notification is never closed. `notifications.source_id` is text, so it is
+ * (`problemSourceClosedSql`). Every other notification is never closed. `notificationAlias` is a table alias written by
+ * the caller (`n`, or `notifications` itself), never taken from a request. `notifications.source_id` is text, so it is
  * read as a UUID only when it is one.
  */
 export function notificationSourceClosedSql(notificationAlias: string): string {
