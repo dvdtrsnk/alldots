@@ -20,6 +20,7 @@ import { createJournalPeriodReadRouteHandler } from "../journal/journalRouteHand
 import { getProjectAgentSummary } from "../mcp/projectAgentSummary.js";
 import {
   countPendingApprovalRequests,
+  decideApprovalRequest,
   getApprovalRequestForOwner,
   listApprovalRequestsPage,
   listApprovalRequestStatesByIds,
@@ -758,7 +759,11 @@ describe("the approval requests of a run", () => {
     const LOCK_PATIENCE_MS = 10_000;
     const POLL_MS = 20;
 
-    /** Decides the request in a transaction that is held open, and rolled back by `release()` so the request stays. */
+    /**
+     * Decides the request in a transaction that is held open, and rolled back by `release()` so the request stays. The
+     * store's decision is used, not `decideAndEnqueueApprovalRequest`: that one also queues the badge refresh of the person,
+     * a job a switch queues too, so a PATCH would wait for it whatever the decision does with the switches.
+     */
     async function holdDecision(id: string) {
       let release: () => void = () => {};
       const gate = new Promise<void>((resolve) => {
@@ -769,12 +774,7 @@ describe("the approval requests of a run", () => {
         hold = resolve;
       });
       const done = observed(async (client) => {
-        const decided = await decideAndEnqueueApprovalRequest(client, {
-          approvalRequestId: id,
-          decision: "approved",
-          decidedByUserId: OWNER(),
-        });
-        expect(decided).toMatchObject({ outcome: "decided" });
+        expect((await decideApprovalRequest(client, id, "approved", OWNER()))?.id).toBe(id);
         const { rows } = await client.query<{ pid: number }>("SELECT pg_backend_pid() AS pid");
         hold(rows[0]?.pid ?? 0);
         await gate;
