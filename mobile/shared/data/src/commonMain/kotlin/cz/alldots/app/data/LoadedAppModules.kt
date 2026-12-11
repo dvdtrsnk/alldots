@@ -41,9 +41,10 @@ private fun AppModulesDto.enabledByKey(): Map<AppModuleKey, Boolean> =
  * when the lists are equal. A window's own successful `PATCH` hands the list it was answered with to [learn], so a
  * switch made here is not applied twice.
  *
- * Every store of a list keeps the one stamped highest ([keep]), and a list read is stamped with the count the request
- * went out under, not with the count after it, so nothing that was read before a switch is applied is ever trusted
- * after it, whichever of the reads and the switches finish first.
+ * Every store of a list keeps the one stamped highest ([keep]). A list read is stamped with the count its request went
+ * out under, or with the count after its own apply when that apply is the only switch since the request went out. A
+ * list read before any other switch was applied is therefore never trusted after it, whichever of the reads and the
+ * switches finish first.
  */
 @OptIn(ExperimentalAtomicApi::class)
 internal class LoadedAppModules(private val api: AuthenticatedApi) {

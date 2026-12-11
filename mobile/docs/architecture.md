@@ -419,7 +419,8 @@ with the list the windows loaded (`LoadedAppModules`, kept per account in the `O
 list for every window of the process): a list that differs is applied as a frame is, before the offline layer is told of
 the connect. The loaded list is the one the last connect read or the answer of a window's own successful `PATCH`, and it
 is trusted only while no switch was applied anywhere in the process since (`appModuleSwitches` stamps it, with the count
-its request went out under, and a list is never stored over one stamped higher), so a connect after a frame applies a
+its request went out under or, when its own apply is the only switch since, the count after it, and a list is never
+stored over one stamped higher), so a connect after a frame applies a
 switch once more, for all windows together, rather than miss one. A read that fails keeps the loaded list and drops
 nothing, and a process with no loaded list yet only loads the one it reads, so a switch made while the app was not
 running or before the first successful read of the list is not noticed. The app modules
