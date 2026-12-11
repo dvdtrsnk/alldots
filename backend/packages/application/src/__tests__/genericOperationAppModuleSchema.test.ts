@@ -511,6 +511,78 @@ describe.each(ACTORS)("the schema writes of $reader", ({ actor }) => {
   });
 });
 
+describe("database.create with a relation property into a closed database", () => {
+  const withRelationInto = (target: DatabaseRow) => ({
+    name: uniqueKey("Watch list "),
+    properties: [
+      {
+        key: uniqueKey("saw"),
+        name: "Saw",
+        type: "relation",
+        targetDatabaseId: target.id,
+        cardinality: "many_to_many",
+      },
+    ],
+  });
+
+  it("is refused to the person with app_module_disabled, creates nothing, and is served once the app module is on", async () => {
+    const input = withRelationInto(movies);
+    const before = await readSchemaState(pool, getTenantZeroId());
+
+    const refused = await attempt(() => inTenantZero(() => invoke("database.create", person(), input)));
+    expect(refused).toMatchObject({ error: APP_MODULE_DISABLED });
+    expect(await readSchemaState(pool, getTenantZeroId())).toEqual(before);
+
+    await setModules({ movies: true });
+    expect(await attempt(() => inTenantZero(() => invoke("database.create", person(), input)))).toHaveProperty("ok");
+    expect(await readSchemaState(pool, getTenantZeroId())).not.toEqual(before);
+  });
+
+  it("is served a relation into a database that no app module owns while every app module is off", async () => {
+    await expect(
+      inTenantZero(() => invoke("database.create", person(), withRelationInto(notes))),
+    ).resolves.toMatchObject({ id: expect.any(String) });
+  });
+});
+
+describe("a relation property whose target database does not exist", () => {
+  const relationTo = (targetDatabaseId: string) => ({
+    databaseId: notes.id,
+    key: uniqueKey("ghost"),
+    name: "Ghost",
+    type: "relation",
+    targetDatabaseId,
+    cardinality: "many_to_many",
+    locked: false,
+  });
+
+  // The person and an agent run carry a reader that refuses a closed database only, so a database that does not exist
+  // is answered by the creation itself, as it was before the reader was passed; an external client's reader decides it.
+  it.each([
+    { reader: "the signed-in person", actor: person, expected: { status: 400, code: "validation_failed" } },
+    {
+      reader: "an agent run",
+      actor: (): AuthenticatedActor => agent,
+      expected: { status: 400, code: "validation_failed" },
+    },
+    { reader: "an external client", actor: external, expected: { status: 404, code: "not_found" } },
+  ])("answers $reader with $expected.code", async ({ actor, expected }) => {
+    const attempted = await attempt(() =>
+      inTenantZero(() => invoke("property.create", actor(), relationTo(randomUUID()))),
+    );
+
+    expect(attempted).toMatchObject({ error: expected });
+  });
+
+  it("names the target as the invalid field when the person creates the relation", async () => {
+    const attempted = await attempt(() =>
+      inTenantZero(() => invoke("property.create", person(), relationTo(randomUUID()))),
+    );
+
+    expect(attempted).toMatchObject({ error: { details: { field: "targetDatabaseId" } } });
+  });
+});
+
 describe("the replay of an approved database.archive of an agent run", () => {
   /** Raises the request while the app module is on and approves it as the run's owner. */
   async function approvedArchiveOf(database: DatabaseRow): Promise<string> {

@@ -5,6 +5,7 @@
 import type { PoolClient } from "pg";
 import {
   assertReaderDatabaseAccess,
+  isPersonReader,
   type DatabaseReader,
   type RequiredAgentDatabaseAccess,
 } from "../agentGrants/agentDatabaseAccess.js";
@@ -112,6 +113,11 @@ export async function assertReaderDatabaseRead(
  * A schema write the reader requested on `databaseId`: refused with 403 `app_module_disabled` while an app module that
  * is off owns the database, otherwise it needs `write` on it. The app-module refusal comes first, so every reader kind
  * is told the same about a closed database.
+ *
+ * The person's reader refuses a closed database and nothing else, which the first check did, so it has no access check
+ * of its own to make. The one thing that check would add is the answer for a database that does not exist, and a write
+ * the person and an agent run carry the reader for never answered that before it was passed: the operation answers it
+ * (a relation property whose target is missing is `validation_failed`), so it is left to the operation.
  */
 export async function assertReaderDatabaseWrite(
   client: PoolClient,
@@ -119,6 +125,7 @@ export async function assertReaderDatabaseWrite(
   databaseId: string,
 ): Promise<void> {
   await assertDatabaseAppModuleOpen(client, databaseId);
+  if (isPersonReader(reader)) return;
   await assertReaderDatabaseAccess(client, reader, databaseId, "write");
 }
 

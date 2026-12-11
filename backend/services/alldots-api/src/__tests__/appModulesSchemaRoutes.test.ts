@@ -467,6 +467,28 @@ describe("the schema of a disabled app module over REST and /mcp", () => {
       },
     },
     {
+      // Only the signed-in person creates a database with properties; `/mcp` is refused it, so the case has no tool.
+      name: "creating a database with a relation property into the database",
+      prepare: async () => ({ databaseId: movies.id }),
+      rest: ({ databaseId }) => ({
+        method: "POST",
+        path: "/api/databases",
+        body: {
+          name: unique("Watch list "),
+          properties: [
+            {
+              key: unique("saw"),
+              name: "Saw",
+              type: "relation",
+              targetDatabaseId: databaseId,
+              cardinality: "many_to_many",
+            },
+          ],
+        },
+      }),
+      restStatus: 201,
+    },
+    {
       name: "patching a property",
       prepare: async () => ({ databaseId: books.id, propertyId: (await textProperty(books.id)).id }),
       rest: ({ propertyId }) => ({

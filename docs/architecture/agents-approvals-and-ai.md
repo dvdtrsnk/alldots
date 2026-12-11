@@ -195,13 +195,15 @@ The project set on a mail thread never takes part in a send decision.
   agent project, for an external `/mcp` client and for the signed-in person, ahead of grants, defaults and the per-turn
   allowance: `appModuleClosedSql` is the first branch of the access expression of every reader. For these readers it is
   omitted rather than hidden: on the guarded paths below no `{ id, hidden: true }` stands in for it and nothing says it
-  exists. The refusal of an agent's or an external client's point check is the one an ungranted sensitive database
-  gets, so it does not tell the two apart. An item or relation write the project or client requests against a closed
-  database is the exception: the app-module write check (data-model-and-writes.md, *App modules*) runs ahead of the
-  access check and answers 403 `app_module_disabled`, and the approval projection of `item.patch`, `relation.put`,
-  `relation.set`, `item.delete`, `relation.delete` and `link.unlink` answers it too, before an approval request is
-  stored. A database, property or view write is refused the same way, to all three requesters (see the person's bullet
-  below), and the approval projection of `database.archive`, `property.delete` and `view.delete` answers it too.
+  exists. The refusal of an agent's or an external client's point check of an item, a relation or a page is the one an
+  ungranted sensitive database gets, so it does not tell the two apart; the reads of a database, a property and a view
+  are not that refusal, they answer `not_found` (the person's bullet and *Guarded paths* below). An item or relation
+  write the project or client requests against a closed database is the exception: the app-module write check
+  (data-model-and-writes.md, *App modules*) runs ahead of the access check and answers 403 `app_module_disabled`, and
+  the approval projection of `item.patch`, `relation.put`, `relation.set`, `item.delete`, `relation.delete` and
+  `link.unlink` answers it too, before an approval request is stored. A database, property or view write is refused the
+  same way, to all three requesters (see the person's bullet below), and the approval projection of `database.archive`,
+  `property.delete` and `view.delete` answers it too.
 - A satellite of a disabled app module, an item of an open database that exists only for it (the system project of a
   closed database, a Files or Inbox item whose live links all lead to closed databases; data-model-and-writes.md,
   *App modules*), is hidden from all three readers in the listings and answers a point read as an item that does not
@@ -229,7 +231,8 @@ The project set on a mail thread never takes part in a send decision.
   the client. The writes of a database, a property (the options of a select property included) and a view carry the
   reader of `schemaReaderOf` and are refused with the same 403 ahead of its access check, so a closed database is told
   the same to the person, an agent run and an external client; the write of a relation property is also refused when
-  the database it points into is closed, where its paired side lives. The rollup values in the response of a write are
+  the database it points into is closed, where its paired side lives, and so is the creation of a database with a
+  relation property into one. The rollup values in the response of a write are
   hidden as in a read (`hideClosedRollupValuesForWriter`). A REST route that must find a closed object for a write of
   the person (the relation property of `PUT /api/items/:id/relations/…`, the database of a property create or delete)
   looks it up without the reader, so the refusal is not that of a lookup.

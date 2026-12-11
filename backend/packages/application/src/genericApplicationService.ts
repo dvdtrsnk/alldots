@@ -155,6 +155,7 @@ export function createGenericApplicationService(
         input.titlePropertyName ?? "Name",
         input.properties,
         actor.userId,
+        schemaReaderOf(actor),
       );
     },
 
@@ -171,8 +172,10 @@ export function createGenericApplicationService(
       return chokePoint.restoreDatabase(input.databaseId, actor.userId, schemaReaderOf(actor));
     },
 
-    // The database, property and view operations above and below pass `schemaReaderOf(actor)` for their reads and their
-    // requested writes, decided in the data layer inside the operation's transaction.
+    // Database patch, archive and restore, the creation of a database with properties, and the property and view
+    // operations that follow, pass `schemaReaderOf(actor)` for their reads and their requested writes, decided in the
+    // data layer inside the operation's transaction. `database.get` and `view.query` keep `readerOf(actor)`, which for
+    // an agent run is its project, so they are decided per grant; `view.list` lists curated views and has no reader.
     async listProperties(actor, input) {
       return chokePoint.listProperties(input.databaseId, schemaReaderOf(actor));
     },
@@ -797,12 +800,13 @@ function readerOf(actor: AuthenticatedActor): DatabaseReader | undefined {
 }
 
 /**
- * The reader of the database, property and view operations, for their reads and the writes the caller requested. An
- * external client on `/mcp` is refused closed app-module databases and sensitive ones. The signed-in person and an
- * agent run get the person's reader, which refuses closed app-module databases only: an agent's project is not its
- * reader here, so its schema reads are not decided per grant, and its destructive writes are held for approval besides.
- * `undefined` for a caller that is none of these, which the data layer treats as the system and a disabled app module
- * does not refuse.
+ * The reader of the schema operations (the property operations, `view.get`, the writes of a database and of a view), for
+ * their reads and the writes the caller requested. An external client on `/mcp` is refused closed app-module databases
+ * and sensitive ones. The signed-in person and an agent run get the person's reader, which refuses closed app-module
+ * databases only: an agent's project is not its reader here, so neither its schema reads nor its schema writes are
+ * decided per grant, and its destructive schema writes (database archive, property and view delete) are held for
+ * approval. `undefined` for a caller that is none of these, which the data layer treats as the system and a disabled
+ * app module does not refuse.
  */
 function schemaReaderOf(actor: AuthenticatedActor): DatabaseReader | undefined {
   const reader = readerOf(actor);
@@ -811,8 +815,7 @@ function schemaReaderOf(actor: AuthenticatedActor): DatabaseReader | undefined {
 
 /**
  * The reader for paths only an external client is checked on: the creation of a database under a parent item and the
- * members of a curated view. An agent's write is held for approval and checked by its approval projection, and the
- * person's writes carry no reader, so neither is a reader here. `undefined` for an agent and for the person.
+ * members of a curated view. An agent run and the person are not checked on them, so it is `undefined` for both.
  */
 function externalClientReaderOf(actor: AuthenticatedActor): DatabaseReader | undefined {
   const reader = readerOf(actor);

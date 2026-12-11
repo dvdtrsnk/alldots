@@ -8,10 +8,11 @@ import type { AppModuleKey } from "../appModules/appModuleCatalog.js";
 import { setAppModules } from "../appModules/appModulesStore.js";
 import { createUser } from "../auth/usersStore.js";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
+import type { DatabaseCreatePropertyInput } from "../chokePoint/databaseOps.js";
 import { createDatabase, getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { createViewTypeRegistry } from "../chokePoint/viewTypeRegistry.js";
 import { withTransaction } from "../db/pool.js";
-import { NotFoundError } from "../errors.js";
+import { NotFoundError, ValidationError } from "../errors.js";
 import { BOOKS_MODULE_ID, MOVIES_MODULE_ID } from "../seed/libraryModuleKeys.js";
 import { seedSystem } from "../seed/seedSystem.js";
 import { PEOPLE_MODULE_ID } from "../seed/tenDatabaseKeys.js";
@@ -89,6 +90,15 @@ async function relationPair(): Promise<{ people: PropertyRow; movies: PropertyRo
   if (!created.inverseProperty) throw new Error("The relation has no inverse side");
   return { people: created.property, movies: created.inverseProperty };
 }
+
+/** A relation property of a database that is being created, pointing into `target`. */
+const relationInto = (target: DatabaseRow): Extract<DatabaseCreatePropertyInput, { type: "relation" }> => ({
+  key: uniqueKey("saw"),
+  name: "Saw",
+  type: "relation",
+  targetDatabaseId: target.id,
+  cardinality: "many_to_many",
+});
 
 /** A database that belongs to the Books app module without being a system database, so it can be archived. */
 const booksOwnedDatabase = (): Promise<DatabaseRow> =>
@@ -293,6 +303,19 @@ const WRITES: WriteCase[] = [
       ),
   },
   {
+    name: "createDatabaseWithProperties with a relation property into the database",
+    prepare: async () => (reader) =>
+      inTenant(() =>
+        cp.createDatabaseWithProperties(
+          { name: uniqueName("Watch list") },
+          "Name",
+          [relationInto(movies)],
+          undefined,
+          reader,
+        ),
+      ),
+  },
+  {
     name: "updateProperty",
     prepare: async () => (reader) =>
       inTenant(() => cp.updateProperty(shelfNote.id, { name: uniqueName("Shelf note") }, undefined, reader)),
@@ -429,6 +452,219 @@ describe.each([
       ),
     ).resolves.toMatchObject({ databaseId: notes.id });
   });
+});
+
+describe("a schema write to a database that does not exist", () => {
+  // The person and an agent run carry the person's reader for these writes, which refuses a closed database and nothing
+  // else: a database that does not exist is answered by the operation as it is without a reader.
+  interface MissingCase {
+    name: string;
+    write: (reader: DatabaseReader | undefined, missingId: string) => Promise<unknown>;
+  }
+
+  const MISSING_WRITES: MissingCase[] = [
+    {
+      name: "createRelationProperty with a target that does not exist",
+      write: (reader, missingId) =>
+        inTenant(() =>
+          cp.createRelationProperty(
+            {
+              sourceDatabaseId: notes.id,
+              key: uniqueKey("ghost"),
+              name: "Ghost",
+              targetDatabaseId: missingId,
+              cardinality: "many_to_many",
+            },
+            undefined,
+            reader,
+          ),
+        ),
+    },
+    {
+      name: "createRelationProperty with a source that does not exist",
+      write: (reader, missingId) =>
+        inTenant(() =>
+          cp.createRelationProperty(
+            {
+              sourceDatabaseId: missingId,
+              key: uniqueKey("ghost"),
+              name: "Ghost",
+              targetDatabaseId: notes.id,
+              cardinality: "many_to_many",
+            },
+            undefined,
+            reader,
+          ),
+        ),
+    },
+    {
+      name: "createDatabaseWithProperties with a relation target that does not exist",
+      write: (reader, missingId) =>
+        inTenant(() =>
+          cp.createDatabaseWithProperties(
+            { name: uniqueName("Ghost list") },
+            "Name",
+            [{ ...relationInto(notes), targetDatabaseId: missingId }],
+            undefined,
+            reader,
+          ),
+        ),
+    },
+    {
+      name: "createProperty",
+      write: (reader, missingId) =>
+        inTenant(() =>
+          cp.createProperty(
+            { databaseId: missingId, key: uniqueKey("ghost"), name: "Ghost", type: "text" },
+            undefined,
+            reader,
+          ),
+        ),
+    },
+    {
+      name: "createView",
+      write: (reader, missingId) =>
+        inTenant(() =>
+          cp.createView(
+            { databaseId: missingId, type: "table", name: uniqueName("Ghost view") },
+            undefined,
+            undefined,
+            reader,
+          ),
+        ),
+    },
+    {
+      name: "patchDatabase",
+      write: (reader, missingId) =>
+        inTenant(() => cp.patchDatabase(missingId, { name: uniqueName("Ghost") }, undefined, undefined, reader)),
+    },
+    {
+      name: "archiveDatabase",
+      write: (reader, missingId) => inTenant(() => cp.archiveDatabase(missingId, undefined, reader)),
+    },
+    {
+      name: "restoreDatabase",
+      write: (reader, missingId) => inTenant(() => cp.restoreDatabase(missingId, undefined, reader)),
+    },
+  ];
+
+  const answerOf = async (call: () => Promise<unknown>): Promise<string> => {
+    const error = await call().then(
+      () => undefined,
+      (rejection: unknown) => rejection,
+    );
+    if (!(error instanceof Error)) throw new Error("Expected the write to fail");
+    return JSON.stringify({
+      name: error.name,
+      status: Reflect.get(error, "status"),
+      code: Reflect.get(error, "code"),
+      message: error.message,
+      details: Reflect.get(error, "details"),
+    });
+  };
+
+  it.each(MISSING_WRITES)("answers $name for the person as it does without a reader", async ({ write }) => {
+    const missingId = randomUUID();
+
+    const withoutReader = await answerOf(() => write(undefined, missingId));
+
+    expect(withoutReader).not.toContain("app_module_disabled");
+    expect(await answerOf(() => write(PERSON, missingId))).toBe(withoutReader);
+  });
+
+  it("answers a relation property with a target that does not exist as a validation failure, and for an external client as a missing database", async () => {
+    const missingId = randomUUID();
+    const [creation] = MISSING_WRITES;
+
+    await expect(creation?.write(PERSON, missingId)).rejects.toBeInstanceOf(ValidationError);
+    await expect(creation?.write(PERSON, missingId)).rejects.toMatchObject({
+      status: 400,
+      code: "validation_failed",
+      details: { field: "targetDatabaseId" },
+    });
+    await expect(creation?.write(EXTERNAL, missingId)).rejects.toBeInstanceOf(NotFoundError);
+  });
+});
+
+describe("the tenant of a schema operation", () => {
+  it(
+    "is not opened or closed by the switch of another tenant",
+    async () => {
+      const otherTenant = await createTestTenant(adminPool);
+      await runInTenant(otherTenant, () => seedSystem(dataPool, createViewTypeRegistry()));
+      const inOtherTenant = <T>(fn: () => Promise<T>): Promise<T> => runInTenant(otherTenant, fn);
+      const otherBooks = await inOtherTenant(() =>
+        withTransaction(dataPool, async (client) => {
+          const database = await getDatabaseByModuleId(client, BOOKS_MODULE_ID);
+          if (!database) throw new Error("The other tenant has no Books database");
+          return database;
+        }),
+      );
+      await adminPool.query("UPDATE databases SET schema_locked = false WHERE id = $1", [otherBooks.id]);
+      const otherShelfNote = await inOtherTenant(() =>
+        cp.createProperty({ databaseId: otherBooks.id, key: "shelfNote", name: SECRET, type: "text" }),
+      );
+      const otherShelfView = await inOtherTenant(() =>
+        cp.createView({ databaseId: otherBooks.id, type: "table", name: SECRET }),
+      );
+
+      interface Target {
+        tenant: string;
+        databaseId: string;
+        propertyId: string;
+        viewId: string;
+      }
+      const mine: Target = { tenant: tenantId, databaseId: books.id, propertyId: shelfNote.id, viewId: shelfView.id };
+      const theirs: Target = {
+        tenant: otherTenant,
+        databaseId: otherBooks.id,
+        propertyId: otherShelfNote.id,
+        viewId: otherShelfView.id,
+      };
+      const WRITES_OF_TARGET: Array<(target: Target) => Promise<unknown>> = [
+        ({ tenant, databaseId }) =>
+          runInTenant(tenant, () =>
+            cp.patchDatabase(databaseId, { name: uniqueName("Shelf") }, undefined, undefined, PERSON),
+          ),
+        ({ tenant, databaseId }) =>
+          runInTenant(tenant, () =>
+            cp.createProperty({ databaseId, key: uniqueKey("shelf"), name: "Shelf", type: "text" }, undefined, PERSON),
+          ),
+        ({ tenant, propertyId }) =>
+          runInTenant(tenant, () =>
+            cp.updateProperty(propertyId, { name: uniqueName("Shelf note") }, undefined, PERSON),
+          ),
+        ({ tenant, databaseId }) =>
+          runInTenant(tenant, () =>
+            cp.createView({ databaseId, type: "table", name: uniqueName("Shelf view") }, undefined, undefined, PERSON),
+          ),
+        ({ tenant, viewId }) =>
+          runInTenant(tenant, () =>
+            cp.patchView({ id: viewId, actor: { type: "user" }, name: uniqueName("Shelf view"), reader: PERSON }),
+          ),
+      ];
+      const writesRefusedAndServed = async (refused: Target, served: Target): Promise<void> => {
+        for (const write of WRITES_OF_TARGET) {
+          await expect(write(refused)).rejects.toMatchObject(APP_MODULE_DISABLED);
+          await expect(write(served)).resolves.toBeDefined();
+        }
+        await expect(
+          runInTenant(refused.tenant, () => cp.getDatabase(refused.databaseId, PERSON)),
+        ).rejects.toBeInstanceOf(NotFoundError);
+        await expect(
+          runInTenant(served.tenant, () => cp.getDatabase(served.databaseId, PERSON)),
+        ).resolves.toMatchObject({ id: served.databaseId });
+      };
+
+      await runInTenant(otherTenant, () => setAppModulesForTest(dataPool, { books: true }));
+      await writesRefusedAndServed(mine, theirs);
+
+      await setModules({ books: true });
+      await runInTenant(otherTenant, () => setAppModulesForTest(dataPool, { books: false }));
+      await writesRefusedAndServed(theirs, mine);
+    },
+    SEEDING_TEST_TIMEOUT_MS,
+  );
 });
 
 describe("a call without a reader", () => {

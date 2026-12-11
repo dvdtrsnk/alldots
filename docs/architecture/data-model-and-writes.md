@@ -492,7 +492,11 @@ and its gates are in
   own access check: `database.patch`, `database.archive`, `database.restore`, `property.create`, `property.patch`,
   `property.delete`, the select-option writes, `view.create`, `view.patch` and `view.delete`. A relation property is
   checked for the database it lies in and for the database it points into, where its paired side lives and which a
-  patch or delete of this side reaches; `createRelationProperty` checks its source and its target database.
+  patch or delete of this side reaches; `createRelationProperty` checks its source and its target database, and
+  `createDatabaseWithProperties` (`database.create` with `properties`, a signed-in person's alone) checks the target of
+  each relation property before it creates anything. A database that does not exist passes the check for the person
+  and an agent run, so the operation answers for it as it does without a reader (a relation property whose target is
+  missing is `validation_failed`, naming `targetDatabaseId`); an external client's reader answers it `not_found`.
   `computeDestructiveResourceProjection` runs the check for `database.archive`, `property.delete` and `view.delete`
   ahead of its other checks, so no approval request is stored for a closed database, and the replay of a request
   approved before the switch ends it as `conflict` without writing. The check takes the switch rows `FOR SHARE` in the

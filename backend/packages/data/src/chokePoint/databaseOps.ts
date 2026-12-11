@@ -78,14 +78,25 @@ const TITLE_PROPERTY_KEY = "name";
 export function createDatabaseOps(deps: Pick<ChokePointDeps, "pool" | "computedKeyRegistry">) {
   const { pool, computedKeyRegistry } = deps;
   return {
-    /** One transaction: any failure rolls back the database and every property. */
+    /**
+     * One transaction: any failure rolls back the database and every property. A `reader` is refused 403
+     * `app_module_disabled` when a relation property points into a closed app-module database, checked first and as
+     * `createRelationProperty` checks its target.
+     */
     async createDatabaseWithProperties(
       input: databasesStore.CreateDatabaseInput,
       titlePropertyName: string,
       properties: DatabaseCreatePropertyInput[],
       actingUserId?: string,
+      reader?: DatabaseReader,
     ): Promise<DatabaseRow> {
       return withTransaction(pool, async (client) => {
+        if (reader !== undefined) {
+          for (const property of properties) {
+            if (property.type !== "relation") continue;
+            await assertReaderDatabaseWrite(client, reader, property.targetDatabaseId);
+          }
+        }
         const database = await databasesStore.createDatabase(client, input);
         for (const key of [TITLE_PROPERTY_KEY, ...properties.map((property) => property.key)]) {
           assertNoComputedKeyCollision(computedKeyRegistry, key);
