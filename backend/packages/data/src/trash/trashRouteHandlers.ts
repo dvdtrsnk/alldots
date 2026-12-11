@@ -10,10 +10,15 @@ import * as itemsStore from "../chokePoint/itemsStore.js";
 import { restoreItemWithClient } from "../chokePoint/itemTrash.js";
 import type { WriterIdentity } from "../chokePoint/writerKind.js";
 import { MAX_SUBPAGE_CHAIN } from "../docs/pageOwnerDatabase.js";
-import { appModuleClosedSql, listClosedAppModuleDatabaseIds } from "../appModules/closedAppModuleDatabases.js";
+import { listAppModuleHiddenItemIds } from "../appModules/appModuleHiddenItems.js";
 import {
+  appModuleClosedSql,
+  appModuleSatelliteHiddenSql,
+  listClosedAppModuleDatabaseIds,
+} from "../appModules/closedAppModuleDatabases.js";
+import {
+  itemUnderAppModuleSatelliteSql,
   itemUnderClosedDatabaseSql,
-  listItemIdsUnderClosedDatabases,
   parentItemIdSql,
 } from "../appModules/closedItemPaths.js";
 import { hideClosedRollupValues } from "../agentGrants/closedSensitiveAggregationAccess.js";
@@ -76,9 +81,12 @@ function encodeCursor(cursor: TrashCursor): string {
  * `itemDeleteWithClient` stamps one `deleted_at` on the whole subtree, so it comes back with that item. Owners in
  * archived databases still count (`$2`), so their cascade is not listed as roots of its own. A row under a closed
  * database, a page or an item of an inline database whose host sits in one, is not a root either, whenever it was
- * trashed: it belongs to the closed database and its trash is hidden with it.
+ * trashed: it belongs to the closed database and its trash is hidden with it. So is a satellite of a disabled app
+ * module and a row under one (`appModuleSatelliteHiddenSql`). `params` holds `$1` to `$3` and gets the values of the
+ * satellite rule next, so the caller binds what it adds after them.
  */
-const ROOTS_WHERE = `i.database_id = ANY($1::uuid[])
+function rootsWhere(params: unknown[]): string {
+  return `i.database_id = ANY($1::uuid[])
   AND i.deleted_at IS NOT NULL
   AND NOT EXISTS (
     SELECT 1 FROM items owner
@@ -95,17 +103,26 @@ const ROOTS_WHERE = `i.database_id = ANY($1::uuid[])
          AND page_parent.deleted_at = i.deleted_at
     )
   )
-  AND NOT ${itemUnderClosedDatabaseSql("i")}`;
+  AND NOT ${itemUnderClosedDatabaseSql("i")}
+  AND NOT ${appModuleSatelliteHiddenSql(params, { itemId: "i.id", databaseId: "i.database_id" })}
+  AND NOT ${itemUnderAppModuleSatelliteSql(params, "i")}`;
+}
 
 /** The redundant bound on `deleted_at` alone lets the `deleted_at` index start its scan at the cursor. */
-const AFTER_CURSOR = `AND i.deleted_at <= $5::timestamptz
-  AND (i.deleted_at < $5::timestamptz OR i.id > $6::uuid)`;
+function afterCursor(params: unknown[], cursor: TrashCursor): string {
+  const at = `$${params.push(cursor.at)}`;
+  const id = `$${params.push(cursor.id)}`;
+  return `AND i.deleted_at <= ${at}::timestamptz
+  AND (i.deleted_at < ${at}::timestamptz OR i.id > ${id}::uuid)`;
+}
 
-const SELECT_ROOTS = `SELECT i.id, i.database_id, i.properties, i.computed, i.updated_at, i.deleted_at,
+function selectRoots(where: string): string {
+  return `SELECT i.id, i.database_id, i.properties, i.computed, i.updated_at, i.deleted_at,
        to_char(i.deleted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS deleted_at_exact,
        d.key AS database_key, d.owner_module_id, d.name AS database_name, d.system AS database_system
   FROM items i JOIN databases d ON d.id = i.database_id
- WHERE ${ROOTS_WHERE}`;
+ WHERE ${where}`;
+}
 
 interface TrashRootRow {
   id: string;
@@ -246,12 +263,15 @@ async function readTrashRootsPage(
 ): Promise<TrashRootsPage> {
   const databaseIds = await readDatabaseIds(client);
   const rootParams = [databaseIds.listed, databaseIds.all, PAGES_MODULE_ID];
+  const params: unknown[] = [...rootParams];
+  const selectSql = selectRoots(rootsWhere(params));
+  const after = cursor === null ? "" : afterCursor(params, cursor);
   const { rows } = await client.query<TrashRootRow>(
-    `${SELECT_ROOTS}
-  ${cursor === null ? "" : AFTER_CURSOR}
+    `${selectSql}
+  ${after}
  ORDER BY i.deleted_at DESC, i.id
- LIMIT $4`,
-    cursor === null ? [...rootParams, limit + 1] : [...rootParams, limit + 1, cursor.at, cursor.id],
+ LIMIT $${params.push(limit + 1)}`,
+    params,
   );
   const totalCount = await countRoots(client, rootParams);
   const roots = await hideClosedRollups(client, rows.slice(0, limit), databaseIds.closed);
@@ -260,9 +280,10 @@ async function readTrashRootsPage(
 }
 
 async function countRoots(client: Queryable, rootParams: unknown[]): Promise<number> {
+  const params: unknown[] = [...rootParams];
   const { rows: totals } = await client.query<{ total: number }>(
-    `SELECT count(*)::int AS total FROM items i JOIN databases d ON d.id = i.database_id WHERE ${ROOTS_WHERE}`,
-    rootParams,
+    `SELECT count(*)::int AS total FROM items i JOIN databases d ON d.id = i.database_id WHERE ${rootsWhere(params)}`,
+    params,
   );
   return totals[0]?.total ?? 0;
 }
@@ -533,10 +554,10 @@ async function restoreOneItem(
 /**
  * `POST /api/trash/restore`: one transaction, one savepoint per id, so a refusal rolls back that id alone. Databases
  * restore first, then items, so an item of a database restored by the same request restores with it. A closed
- * database, an item of one and an item under one (`itemUnderClosedDatabaseSql`) are `not_found`, and nothing of them
- * is locked or written; the transaction holds the tenant's app module switches `FOR SHARE`, so a `PATCH` that
- * disables an app module waits for it. Answers `200 { results: [{ id, kind, status }] }`; any non-refusal failure
- * aborts the whole request.
+ * database and an item a disabled app module hides (`listAppModuleHiddenItemIds`: an item of a closed database or
+ * under one, a satellite and an item under one) are `not_found`, and nothing of them is locked or written; the
+ * transaction holds the tenant's app module switches `FOR SHARE`, so a `PATCH` that disables an app module waits for
+ * it. Answers `200 { results: [{ id, kind, status }] }`; any non-refusal failure aborts the whole request.
  */
 export function createTrashRestoreRouteHandler(pool: Pool) {
   const queueAffinity = createActionQueueAffinity();
@@ -556,11 +577,11 @@ export function createTrashRestoreRouteHandler(pool: Pool) {
       const databaseIdOfItem = new Map(
         (await itemsStore.getItemsByIdsIncludingDeleted(client, itemIds)).map((item) => [item.id, item.databaseId]),
       );
-      const itemIdsUnderClosed = await listItemIdsUnderClosedDatabases(client, itemIds);
+      const hiddenItemIds = await listAppModuleHiddenItemIds(client, itemIds, { lock: " FOR SHARE" });
       for (const id of itemIds) {
         const databaseId = databaseIdOfItem.get(id);
         const status =
-          databaseId === undefined || closedDatabaseIds.has(databaseId) || itemIdsUnderClosed.has(id)
+          databaseId === undefined || closedDatabaseIds.has(databaseId) || hiddenItemIds.has(id)
             ? "not_found"
             : await restoreOneItem(client, id, databaseId, actingUserId, queueAffinity);
         outcome.push({ id, kind: "item", status });

@@ -89,6 +89,31 @@ interface ItemIdRow {
 }
 
 /**
+ * The ids among `itemIds` of the items in the scope of the closed databases `closedDatabaseIds`, in lower case: an
+ * item of one, an item under one (`itemUnderClosedDatabaseSql`), a satellite of a disabled app module
+ * (`appModuleSatelliteHiddenSql`) and an item under a satellite (`itemUnderAppModuleSatelliteSql`). An id that names no
+ * item of the tenant is not among them. The caller reads the closed databases, with the lock it needs.
+ */
+export async function listItemIdsInClosedScope(
+  client: PoolClient,
+  itemIds: readonly string[],
+  closedDatabaseIds: ReadonlySet<string>,
+): Promise<ReadonlySet<string>> {
+  if (itemIds.length === 0 || closedDatabaseIds.size === 0) return new Set();
+  const params: unknown[] = [itemIds, [...closedDatabaseIds]];
+  const satellite = appModuleSatelliteHiddenSql(params, { itemId: "i.id", databaseId: "i.database_id" });
+  const underSatellite = itemUnderAppModuleSatelliteSql(params, "i");
+  const { rows } = await client.query<ItemIdRow>(
+    `SELECT i.id FROM items i
+      WHERE i.id = ANY($1::uuid[])
+        AND (i.database_id = ANY($2::uuid[]) OR ${itemUnderClosedDatabaseSql("i")} OR ${satellite}
+             OR ${underSatellite})`,
+    params,
+  );
+  return new Set(rows.map((row) => row.id));
+}
+
+/**
  * The ids among `itemIds` of items that lie under a closed database (`itemUnderClosedDatabaseSql`); the caller adds
  * the test of the item's own database. Reads the switches without a lock.
  */

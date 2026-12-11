@@ -3,7 +3,7 @@
 // subtree.
 import type { PoolClient } from "pg";
 import { listClosedAppModuleDatabaseIds } from "../appModules/closedAppModuleDatabases.js";
-import { listItemIdsUnderClosedDatabases } from "../appModules/closedItemPaths.js";
+import { listItemIdsInClosedScope } from "../appModules/closedItemPaths.js";
 import { runAfterCommit, withTransaction } from "../db/pool.js";
 import { notifyInvalidation } from "../realtimeHook.js";
 import { ForbiddenError } from "../errors.js";
@@ -378,10 +378,10 @@ export function createItemTrashOps(deps: Pick<ChokePointDeps, "pool" | "queueAff
      * delete. Only descends into branches past `cutoff`, since only a branch trashed with the root is safe
      * to remove with it. Re-checks the root's eligibility in this transaction. Rejects, purging nothing,
      * if any database in the eligible subtree is archived. Purges nothing, like a root that is not
-     * eligible, when the root is closed: its database is one of a disabled app module, or it is a page or
-     * an item of an inline database whose host sits in one (`itemUnderClosedDatabaseSql`). The tenant's
-     * app module switches are read `FOR SHARE` for that, so a `PATCH` disabling an app module waits for
-     * this call.
+     * eligible, when a disabled app module hides the root (`listItemIdsInClosedScope`): its database is
+     * one of the app module, it is a page or an item of an inline database whose host sits in one, or it is
+     * a satellite of the app module or lies under one. The tenant's app module switches are read
+     * `FOR SHARE` for that, so a `PATCH` disabling an app module waits for this call.
      *
      * Each row is re-read with `itemsStore.lockTrashedItemBefore` immediately before its delete, so the
      * locked row is exactly what is removed. A row that no longer qualifies (gone, restored, or trashed
@@ -413,10 +413,7 @@ export function createItemTrashOps(deps: Pick<ChokePointDeps, "pool" | "queueAff
           return { purgedItemIds: [], blobStorageKeys: [] };
         }
         const closedDatabaseIds = await listClosedAppModuleDatabaseIds(client, { lock: " FOR SHARE" });
-        if (
-          closedDatabaseIds.has(root.databaseId) ||
-          (await listItemIdsUnderClosedDatabases(client, [root.id])).size > 0
-        ) {
+        if ((await listItemIdsInClosedScope(client, [root.id], closedDatabaseIds)).size > 0) {
           return { purgedItemIds: [], blobStorageKeys: [] };
         }
 
