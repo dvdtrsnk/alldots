@@ -182,10 +182,18 @@ same generic catalog.
   `closedDatabaseGate.ts` before they are sent: it reads the tenant's closed databases from the database
   in the tenant's scope, never from a cache, and drops what names one. A `relation` invalidation names
   both ends of its edge (`databaseId` and `counterpartDatabaseId`, set where the edge is announced and not
-  sent to a client) and is dropped when either end is closed, and only then. The `schema` invalidation of
-  an app module switch (`appModuleSwitch`) is never checked: it is sent at once, even for a closed
-  database, so a client drops it, and it does not depend on a read that can fail. A document invalidation
-  is dropped when the lookup that resolves it finds its item in a closed database.
+  sent to a client) and is dropped when either end is closed. An `item` or `relation` invalidation also
+  names an item (the one that holds the edge, for a relation), and the gate drops it when a disabled app
+  module hides that item although its database is open (`listAppModuleHiddenItemIds`): a Pages subpage
+  under a hidden host, a satellite such as the system project of a closed database or a Files item only it
+  links to, what hangs under a satellite, and a proposal card that writes into a closed database, trashed
+  or live. The item test is skipped while no database is closed. The other end of an
+  edge is known by its database only, so an edge from an open item to a hidden item of an open database
+  (a satellite project) is still announced as a change of the open item, which a client refetches and
+  reads without the edge. The `schema` invalidation of an app module switch (`appModuleSwitch`) is never
+  checked: it is sent at once, even for a closed database, so a client drops it, and it does not depend on
+  a read that can fail. A document invalidation is dropped when the lookup that resolves it finds its item
+  in a closed database or hidden by a disabled app module (`isPageOpenToPerson`).
 - A `notification` frame, created or read-state, is not sent for an `automation_error` or a `semp_problem` of a
   closed database: `forwardNotification` fetches the row with `getNotificationById`, which answers `null`
   for it, so the frame is dropped like one for a deleted notification. That check reads the switches without a

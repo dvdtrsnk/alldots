@@ -546,6 +546,9 @@ and its gates are in
     write to it or to one of its items is refused with 403 `app_module_disabled`. `databaseClosedSql` is what the
     access expressions of `agentGrants/agentDatabaseAccess.ts`, the write guard and `listClosedAppModuleDatabaseIds`
     (and so the realtime gate) decide by.
+  - The realtime gate asks about the item an `item` or `relation` invalidation names as well
+    (`listAppModuleHiddenItemIds`, without a lock), so a client is told nothing of a subpage or a satellite either, and
+    nothing of the page below one ([Realtime](edges-io-and-errors.md#realtime)).
   - A Pages subpage that hangs under a hidden host is a satellite: it is left out of every list, query, count, facet,
     view, relation target, search group and breadcrumb, answers a point read with `null`, has its page refused as a
     missing item, and a requested write to it is refused with 403 `app_module_disabled`, in the places
