@@ -11,6 +11,8 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlin.concurrent.atomics.AtomicReference
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 
 /** At most this many answers are kept per account; the least recently used one goes first. */
 internal const val MAX_KEPT_ANSWERS = 500
@@ -77,6 +79,13 @@ internal class OfflineStore(
     var answersCleared = 0L
         private set
 
+    /**
+     * The app modules the windows of the process last learned, stamped with the count they hold under
+     * ([answersCleared]); one for every window, as the count is ([LoadedAppModules]).
+     */
+    @OptIn(ExperimentalAtomicApi::class)
+    val loadedAppModules = AtomicReference<LoadedList?>(null)
+
     val answers = KeptAnswers(this, maxAnswers)
     val people = KeptPeople(this)
     val queue = KeptQueue(this)
@@ -111,14 +120,15 @@ internal class OfflineStore(
      * local text. The queue, the pages with a local text the server does not have yet, and the person stay. The
      * account in use goes on keeping answers and pages, except for those whose request went out before the clear
      * ([KeptAnswers.keep], [KeptPages.keep]). The count and the removal happen under one hold of the lock, so a reader
-     * of the count ([answersClearedNow]) never sees the new number before the removal is done.
+     * of the count ([answersClearedNow]) never sees the new number before the removal is done. Answers the new count.
      */
-    suspend fun clearAnswers() = withContext(dispatcher) {
+    suspend fun clearAnswers(): Long = withContext(dispatcher) {
         lock.withLock {
             answersCleared += 1
             answers.reset()
             listCacheDirectory(root).forEach { deleteCachePath("$root/$it/$ANSWERS") }
             pages.removeServerCopies()
+            answersCleared
         }
     }
 
