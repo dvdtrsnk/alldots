@@ -834,6 +834,9 @@ never locked by an Event trash (it must not wait for an open transcription match
 - Covers: bytes are staged before the transaction (`library/libraryCoverStorage.ts`, fresh `<tenant>/blobs/<uuid>`
   key, no I/O under locks). The transaction reserves automation, then the item, then the blob (item-before-blob). A
   `runAfterCommit` marker decides cleanup; an unknown commit outcome retains the bytes.
+- The custom routes (retry, cover candidates list, refresh and select) find the item with `locateLibraryItem`, which
+  answers 404 for an item of a closed database before anything is read or written (data-model-and-writes.md,
+  *App modules*).
 
 ## Blobs, uploads and files
 
@@ -861,6 +864,13 @@ never locked by an Event trash (it must not wait for an open transcription match
   blob. 55P03, a trashed Files item or a mismatch answer `409 upload_attach_conflict`; every attach failure marks the
   upload transaction rollback-only.
 - The upload media-type header only admits an upload; it never determines classification.
+
+### Serving
+
+- `GET /api/blobs/:id` answers 404, as for an unknown blob, when `isBlobHeldOnlyByHiddenItems` (`blobs/closedBlobs.ts`)
+  holds: at least one item references the blob and each of them lies in a closed database, is a satellite or lies under
+  an item of a closed database (data-model-and-writes.md, *App modules*). Any other reference serves it, a mail
+  attachment and an Inbox attachment included.
 
 ### Streams
 
