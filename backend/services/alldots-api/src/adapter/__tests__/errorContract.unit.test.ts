@@ -60,6 +60,11 @@ const FIXTURES: Array<{ code: ItemErrorCode; status: number; error: ChokePointEr
     status: 403,
     error: new ForbiddenError("computed is read-only", { field: "computed" }, "computed_readonly"),
   },
+  {
+    code: "app_module_disabled",
+    status: 403,
+    error: new ForbiddenError("The app module is switched off", { field: "databaseId" }, "app_module_disabled"),
+  },
   { code: "schema_locked", status: 403, error: new SchemaLockedError("Schema is locked") },
   { code: "property_locked", status: 403, error: new PropertyLockedError("Property is locked") },
   {

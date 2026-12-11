@@ -25,6 +25,7 @@ import * as propertiesStore from "./propertiesStore.js";
 import * as relationsStore from "./relationsStore.js";
 import { relationTargetBlock } from "./relationTargetState.js";
 import {
+  assertRelationDatabasesAppModuleOpen,
   assertRelationDatabasesNotArchived,
   assertRelationPropertyWritable,
   assertRelationValueLinkHandoff,
@@ -144,7 +145,7 @@ async function assertRelationEndpointsValid(
   await assertRelationEndpointValid(client, context.targetDatabaseId, targetItemId, "targetItemId");
 }
 
-/** Shared edge-write guards: writer access to both databases and the named items, both unarchived, and the caller's property writable. */
+/** Shared edge-write guards: for a non-system writer both databases outside a disabled app module, writer access to both databases and the named items, both unarchived, and the caller's property writable. */
 async function loadWritableRelationEdgeContext(
   client: PoolClient,
   relationPropertyId: string,
@@ -153,6 +154,7 @@ async function loadWritableRelationEdgeContext(
   endpoints?: RelationEndpointItems,
 ): Promise<RelationEdgeContext> {
   const edgeContext = await loadRelationEdgeContext(client, relationPropertyId);
+  if (writer.writerKind !== "system") await assertRelationDatabasesAppModuleOpen(client, edgeContext);
   await assertWriterRelationAccess(client, writer, edgeContext, endpoints);
   await assertRelationDatabasesNotArchived(client, edgeContext);
   assertRelationPropertyWritable(edgeContext.property, context);
@@ -493,6 +495,7 @@ export async function updateRelationWithClient(
   actingUserId?: string,
 ): Promise<RelationEdge> {
   const edgeContext = await loadRelationEdgeContext(client, input.relationPropertyId);
+  if (writer.writerKind !== "system") await assertRelationDatabasesAppModuleOpen(client, edgeContext);
   await assertWriterRelationAccess(client, writer, edgeContext, input);
   await assertRelationDatabasesNotArchived(client, edgeContext);
   assertRelationPropertyWritable(edgeContext.property, context);
@@ -793,6 +796,7 @@ export async function deleteRelationWithClient(
   actingUserId?: string,
 ): Promise<RelationEdge | null> {
   const edgeContext = await loadRelationEdgeContext(client, input.relationPropertyId);
+  if (writer.writerKind !== "system") await assertRelationDatabasesAppModuleOpen(client, edgeContext);
   await assertWriterRelationAccess(client, writer, edgeContext, input);
   await assertRelationDatabasesNotArchived(client, edgeContext);
   assertRelationPropertyWritable(edgeContext.property, context);

@@ -21,12 +21,12 @@ import * as valueLinksStore from "./valueLinksStore.js";
 import { triggerOnItemEventHeartbeats } from "../scheduler/schedulerStore.js";
 import type { ActionQueueAffinity } from "../scheduler/actions.js";
 import type { ChokePointDeps } from "./chokePointDeps.js";
-import { assertDatabaseNotArchived } from "./databaseGuards.js";
+import { assertDatabaseAppModuleOpen, assertDatabaseNotArchived } from "./databaseGuards.js";
 import { enqueueRollupRecomputeForEdge } from "../rollup/recompute.js";
 import { TRANSCRIPTION_PREPARE_COMPUTED_KEY } from "../transcription/transcriptionComputedKeys.js";
 import * as blobsStore from "../blobs/blobsStore.js";
 import * as inboxAttachmentsStore from "../inbox/inboxAttachmentsStore.js";
-import type { WriterIdentity } from "./writerKind.js";
+import { SYSTEM_WRITER, type WriterIdentity } from "./writerKind.js";
 import { assertWriterDatabaseAccess } from "../agentGrants/agentDatabaseAccess.js";
 import { hideClosedRollupValuesForWriter } from "../agentGrants/closedSensitiveAggregationAccess.js";
 import { assertWriterCascadeAccess, collectCascadeRows } from "./itemSubtreeAccess.js";
@@ -60,7 +60,9 @@ const EXACT_TRASH_EPOCH_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/;
 /**
  * Transaction-scoped counterpart to `chokePoint.softDeleteItem`, for the approved-operation executor.
  * Runs the full cascade (`collectCascadeRows`) with the `systemActive`/archived-database guards and
- * rollup/heartbeat side effects. Each row actually soft-deleted, root first, runs the delete hooks
+ * rollup/heartbeat side effects. A non-system writer is refused when the root's database belongs to a
+ * disabled app module; the cascade rows are not checked, so an item of an open database is deleted whatever
+ * the app module of the items it cascades to. Each row actually soft-deleted, root first, runs the delete hooks
  * right after; an already-trashed row runs none, and a repeat delete of a trashed root returns it. A
  * hook's rejection rolls the whole cascade back.
  *
@@ -86,6 +88,7 @@ export async function itemDeleteWithClient(
   if (options.deletedAtExact !== undefined && !EXACT_TRASH_EPOCH_RE.test(options.deletedAtExact)) {
     throw new Error("deletedAtExact must be UTC text with six fraction digits (YYYY-MM-DDTHH:MI:SS.ffffffZ)");
   }
+  if ((options.writer ?? SYSTEM_WRITER).writerKind !== "system") await assertDatabaseAppModuleOpen(client, databaseId);
   await assertWriterDatabaseAccess(client, options.writer, databaseId, "write", itemId);
   const rootDatabase = await assertDatabaseNotArchived(client, databaseId);
   // The owning module's locks come before the first lock on the trashed row.
@@ -174,8 +177,8 @@ async function lockCascadeEpochRowIds(
  *
  * Each restored row fires its database's `update` heartbeats and then the restore hooks (with
  * `deletedAtExact` and `queueAffinity`); a skipped row runs none, and restoring a live root returns
- * it. A hook's rejection rolls everything back. The module's restore pre-lock hooks run before the
- * root is locked. Exported for domain restore hooks and the bulk restore route, not the public barrel.
+ * it. A hook's rejection rolls everything back. A non-system writer is refused when the root's database
+ * belongs to a disabled app module. The module's restore pre-lock hooks run before the root is locked. Exported for domain restore hooks and the bulk restore route, not the public barrel.
  */
 export async function restoreItemWithClient(
   client: PoolClient,
@@ -186,6 +189,7 @@ export async function restoreItemWithClient(
   /** `system` when absent. */
   writer?: WriterIdentity,
 ): Promise<ItemRow | null> {
+  if ((writer ?? SYSTEM_WRITER).writerKind !== "system") await assertDatabaseAppModuleOpen(client, databaseId);
   await assertWriterDatabaseAccess(client, writer, databaseId, "write", itemId);
   const rootDatabase = await assertDatabaseNotArchived(client, databaseId);
   // The owning module's locks come before the first lock on the restored row, as on the delete side.

@@ -9,6 +9,7 @@ export const DOMAIN_ERROR_CODES = [
   "cardinality_violation",
   "not_found",
   "database_archived",
+  "app_module_disabled",
   "empty_patch",
   "relation_definition_required",
   "option_label_exists",
