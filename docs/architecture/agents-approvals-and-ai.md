@@ -163,6 +163,31 @@ The project set on a mail thread never takes part in a send decision.
   a new decision.
 - The `approval_pending` notification goes to the actor of the requesting run.
 
+### Requests that name a disabled app module's data
+
+- A request is closed while it names something a disabled app module hides (`approvalRequestClosedSql` in
+  `appModules/closedApprovalRequests.ts`): the item of an `item_delete`, `item_patch`, `link_unlink`, `relation_put`,
+  `relation_set`, `page_replace` or `page_convert` snapshot, the database of `database_archive`, the property of
+  `property_delete`, the view of `view_delete`, and the ids of a generic operation's `canonicalInput` (`itemId`,
+  `callerItemId`, `targetItemId`, `databaseId`, `propertyId`, `viewId`). An item counts when it lies in a closed
+  database, under an item of one, is a satellite or lies under one (data-model-and-writes.md, *App modules*). The
+  request's own `description` is not read. A snapshot of another kind (a `relation_delete` edge, a `page_restore`
+  document) is closed by the item ids of its operation's input, and a `journal_merge` period names none, so it is
+  never closed. Neither is a request of an external `/mcp` tool, a module tool or a mail send: their arguments are
+  opaque to the gate.
+- The person's reads of requests leave a closed one out as one that does not exist: the pending list, the page and the
+  queue (`listApprovalRequestsQueue`, `listApprovalRequestsQueuePage`, so the Inbox's approval cards as well), every
+  count (the pending count, the badge and `GET /api/badge-counts`, the project's pending approvals, and the pending
+  approval a chat thread shows in the thread list), the point read by id, the live step states, and the decision
+  (`decideApprovalRequest` and `decideAndEnqueueApprovalRequest` answer it as an unknown request, so it is neither
+  approved nor rejected). The `approval_pending` notification of such a request is closed with it
+  (`notificationSourceClosedSql`): it is not listed unread or resolved, not found by id, and the push job sends nothing
+  and claims no delivery. The per-run counts that decide how a run is displayed (`agentRuns`) are not left out: they
+  only say that the run waits for a decision, and name nothing.
+- Nothing is written: the request stays `pending`, keeps its snapshot and its notification, and is listed, counted,
+  pushed and decidable once the app module is on. A push the job skipped while it was off is sent when the job runs
+  again, not queued by the switch. The reads take no lock, as the listings do.
+
 ## Grants and sensitive data
 
 ### Capabilities and MCP grants

@@ -574,6 +574,13 @@ and its gates are in
     in the route's transaction, ahead of the job configuration, the automation row and the host calls. The select
     route's first read, of the candidate before the cover is downloaded, has no transaction, so it holds no lock; the
     write transaction that follows refuses a closed database with 403 `app_module_disabled`.
+  - Item origin (`GET /api/items/:id/origin`, `createItemOriginRouteHandler`). The origin of an item of a closed
+    database or of a satellite answers 404 "Item origin not found", as for an item that no card created. The
+    `siblings` of an item that stays visible are the other items the same card created, so each sibling a disabled app
+    module hides is left out of the list with its label. Both decisions come from `listAppModuleHiddenItemIds` in the
+    route's transaction, which takes the switch rows `FOR SHARE`, so a `PATCH /api/app-modules` that disables the app
+    module waits for a read that passed. The `item_origins` rows are not changed, and the origin is served as before
+    once the app module is on.
 - **Realtime**. A call of `setAppModules` that changes at least one value publishes after commit the tenant-wide
   scope `appModules` and `overview`, and one `schema` invalidation per database of each changed app module. A call
   that changes nothing, or whose transaction rolls back, publishes nothing. Those `schema` invalidations carry
@@ -587,8 +594,9 @@ and its gates are in
   profile's `problemCount`; a problem resolved within the last seven days is likewise left out of its
   `resolvedRecent`, whose titles name the database or the item. The Library problem is keyed per database
   (`automation:<databaseId>`) and keeps the first failing item as its source, so the database named by the key closes
-  it too: it stays closed after that item was purged. A notification is left out when it is an `automation_error` with such a source, or a
-  `semp_problem` whose problem has one: it is not in `GET /api/notifications/unread` or `/resolved`, `POST
+  it too: it stays closed after that item was purged. A notification is left out when it is an `automation_error` with such a source, a
+  `semp_problem` whose problem has one, or an `approval_pending` whose approval request names closed data (see *Approval
+  requests and their notifications* below): it is not in `GET /api/notifications/unread` or `/resolved`, `POST
   /api/notifications/mark-all-read` leaves it unread, `POST /api/notifications/:id/visit` answers it as an unknown id,
   and `getNotificationById` answers `null`, so the push job (`notificationFanoutJob.ts`) sends nothing and claims no
   delivery and the realtime server sends no `notification` frame. Every one of these reads the switch rows without a
@@ -638,3 +646,23 @@ and its gates are in
   refuses such a ref with the `validation_failed` of an id that names nothing, so the answer does not tell the person
   that the item exists and no ref to a hidden item is stored while the app module is off. A send that decided just
   before a `PATCH` switched the app module off stores a ref that every reader above omits, so nothing waits for it.
+- **Journal days** (`appModules/closedComputedValues.ts`, `inbox/journalInboxClosedTargets.ts`). The `inboxItems` that
+  a Journal day keeps in `computed` name, for an entry whose card is proposed, the item the card would write to
+  (`proposalSummary`: its name and id), and for one that is confirmed, the item it wrote (`openTarget`: its id and
+  database key). Whoever is served the day gets both as `null` for an entry whose card targets a closed database or item
+  (the rule that the Inbox list leaves a card out by, `listClosedProposalIds`); the entry itself, its text and its
+  status stay, since they are the person's own capture. The stored `computed.inboxItems` is a cache derived from the
+  cards and is not changed, so the values are served again once the app module is on. The hide is a registry
+  (`registerClosedComputedValueHider`, registered in `domainWriteHooks.ts`) that `hideClosedRollupValues` runs after
+  the rollup values, so it reaches every generic read that hides rollups (an item, a list or a query, for the person,
+  an agent's project and an external `/mcp` client), and the Journal period read
+  (`GET /api/journal/periods/:type/:period`, which serves the day's item) calls it itself. A read without a reader, the
+  compute of the day and the search index are not served this way: the search document of a day holds the text of its
+  entries only, so it names no target. The reads take no lock, as the listings do.
+- **Approval requests and their notifications** (`appModules/closedApprovalRequests.ts`). A pending request whose
+  resource snapshot or operation input names an item, a database, a property or a view that a disabled app module hides
+  is left out of the approval list and page, the queue and the Inbox's approval cards, the pending count, the badge, the
+  project's pending approvals and the pending approval of a chat thread; it answers as an unknown request by id and
+  cannot be decided; its `approval_pending` notification is left out of the unread and resolved lists, answers as an
+  unknown id and is not pushed (`notificationSourceClosedSql`). The request is not changed and shows again, decidable,
+  once the app module is on (agents-approvals-and-ai.md, *Approval requests*). The reads take no lock.

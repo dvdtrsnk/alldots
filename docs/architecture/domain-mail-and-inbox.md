@@ -1258,6 +1258,10 @@ on-demand content and attachment reads and the provider search.
   module is on. A Semp message's ref to a closed card, the cards listed as related to an Inbox item a ref names, and the
   change cards of a reply that name a closed card are left out the same way (`listAppModuleHiddenItemIds`,
   data-model-and-writes.md, *App modules*).
+- A Journal day lists the Inbox entries on it with the `proposalSummary` of each proposed card and the `openTarget`
+  of each confirmed one. For a closed card both are `null` in what a reader is served and the entry stays,
+  and the origin of an item that card created (`GET /api/items/:id/origin`) answers as for a missing item, or leaves the
+  item out of the siblings of one that stays visible (data-model-and-writes.md, *App modules*).
 - Rejecting, reopening and editing the values, options or overrides of a closed card are not refused.
 
 ### Proposal steps
