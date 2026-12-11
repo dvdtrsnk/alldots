@@ -629,7 +629,17 @@ and its gates are in
   `scheduler/heartbeatRunScope.ts`) and, keyed by the heartbeat, the manual trigger (`POST /api/heartbeats/:id/trigger`),
   which refuses a heartbeat of that project (above, *Heartbeats*). The guidance, drift and project reads decide with
   `isAppModuleSatellite`, so they hold the switch rows `FOR SHARE` like a point read, and a guidance save stores
-  nothing. The other routes keyed by a project id (the database and MCP grants, the mail signals) do not apply the rule.
+  nothing. Three of them run in an explicit isolation level, which `withTransaction` never retries, and a `PATCH` writes
+  every row it names whether or not the value changes, while the check takes every switch row of the tenant for any
+  project, so a `PATCH /api/app-modules` that commits while one of them waits for those rows makes it fail with a
+  serialization failure (`40001`), whichever app module the `PATCH` switches and whichever project the request is about.
+  The drift read (repeatable read) answers 503 `transaction_conflict`, as the delete-impact read above does. The guidance
+  save and the resolution of a drift finding (serializable) answer their existing `409 version_conflict`, whose `current`
+  is the guidance as it stands, so the version the client sent is still the current one and repeating the request
+  succeeds; when the `PATCH` switched the app module of the project off, the retry read finds the project closed and
+  the request answers 404 `not_found` instead. The reads of the summary, the heartbeats list and the guidance run in
+  read committed, which waits for the `PATCH` and then reads the new state. The other routes keyed by a project id (the
+  database and MCP grants, the mail signals) do not apply the rule.
 - **Inbox** (`inbox/proposalClosedTargets.ts`). The Inbox types and the pending proposal cards that target a closed
   database are left out of what the person sees and of what an agent reads or is told, and an action on such a card is
   refused with 403 `app_module_disabled`

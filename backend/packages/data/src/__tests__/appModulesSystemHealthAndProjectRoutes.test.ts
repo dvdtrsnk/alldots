@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import { runInTenant, type GuidanceDriftContradiction } from "@alldots/shared";
+import { setAppModules, type AppModulesPatch } from "../appModules/appModulesStore.js";
 import { createUser } from "../auth/usersStore.js";
 import { createChokePoint } from "../chokePoint/chokePoint.js";
 import type { CustomRouteResult } from "../customRoute.js";
@@ -483,22 +484,23 @@ async function findingStatus(findingId: string): Promise<string | undefined> {
   return rows[0]?.status;
 }
 
-describe("the drift findings of the system project of a disabled app module", () => {
-  const resolve = (
-    world: ProjectWorld,
-    findingId: string,
-    choice: "allow" | "forbid" | "dismiss",
-    projectItemId: string,
-  ) =>
-    runInTenant(world.tenant.id, async () => {
-      const stored = await guidanceRow(projectItemId);
-      return createResolveGuidanceDriftFindingRouteHandler(runtime)({
-        params: { id: findingId },
-        body: { choice, expectedGuidanceUpdatedAt: stored?.updated_at.toISOString() ?? null },
-        identity: identityOf(world),
-      });
+/** Resolves the finding with the guidance version stored, as the person's screen does after it read it. */
+const resolveFinding = (
+  world: ProjectWorld,
+  findingId: string,
+  choice: "allow" | "forbid" | "dismiss",
+  projectItemId: string,
+) =>
+  runInTenant(world.tenant.id, async () => {
+    const stored = await guidanceRow(projectItemId);
+    return createResolveGuidanceDriftFindingRouteHandler(runtime)({
+      params: { id: findingId },
+      body: { choice, expectedGuidanceUpdatedAt: stored?.updated_at.toISOString() ?? null },
+      identity: identityOf(world),
     });
+  });
 
+describe("the drift findings of the system project of a disabled app module", () => {
   it(
     "lists no finding for the project while its app module is off, and lists the finding again once it is on",
     async () => {
@@ -525,17 +527,17 @@ describe("the drift findings of the system project of a disabled app module", ()
     async (choice) => {
       const world = await seedProjectWorld();
       const findingId = await seedDriftFinding(world.tenant, world.booksProject);
-      const unknown = await refusalOf(() => resolve(world, randomUUID(), choice, world.booksProject));
+      const unknown = await refusalOf(() => resolveFinding(world, randomUUID(), choice, world.booksProject));
       expect(unknown).toEqual({ name: NotFoundError.name, message: "Guidance drift finding not found" });
       const guidance = await guidanceRow(world.booksProject);
       await setModules(world.tenant, { books: false });
 
-      expect(await refusalOf(() => resolve(world, findingId, choice, world.booksProject))).toEqual(unknown);
+      expect(await refusalOf(() => resolveFinding(world, findingId, choice, world.booksProject))).toEqual(unknown);
 
       expect(await findingStatus(findingId)).toBe("active");
       expect(await guidanceRow(world.booksProject)).toEqual(guidance);
       await setModules(world.tenant, { books: true });
-      expect(await resolve(world, findingId, choice, world.booksProject)).toMatchObject({ status: 200 });
+      expect(await resolveFinding(world, findingId, choice, world.booksProject)).toMatchObject({ status: 200 });
       expect(await findingStatus(findingId)).not.toBe("active");
     },
     SEEDING_TEST_TIMEOUT_MS,
@@ -548,7 +550,7 @@ describe("the drift findings of the system project of a disabled app module", ()
       const findingId = await seedDriftFinding(world.tenant, world.moviesProject);
       await setModules(world.tenant, { books: false });
 
-      expect(await resolve(world, findingId, "allow", world.moviesProject)).toMatchObject({ status: 200 });
+      expect(await resolveFinding(world, findingId, "allow", world.moviesProject)).toMatchObject({ status: 200 });
 
       expect(await findingStatus(findingId)).toBe("resolved");
     },
@@ -850,6 +852,107 @@ describe("the switch rows the routes keyed by a project id hold", () => {
         NotFoundError,
       );
       expect(await findingStatus(late)).toBe("active");
+    },
+    SEEDING_TEST_TIMEOUT_MS,
+  );
+
+  /**
+   * Holds a `PATCH /api/app-modules` that has written the switch rows and not committed it, runs `act` until it waits
+   * for those rows, and commits the PATCH then: the overlap the tests above do the other way round.
+   */
+  const duringPatch = (patch: AppModulesPatch, act: () => Promise<CustomRouteResult>) =>
+    actWhileHeld(admin, inTransaction("read committed"), (client) => setAppModules(client, patch), act);
+
+  const answerOf = (outcome: PromiseSettledResult<CustomRouteResult>): CustomRouteResult => {
+    if (outcome.status !== "fulfilled") throw new Error("The request was refused instead of answered");
+    return outcome.value;
+  };
+
+  const refusalReasonOf = (outcome: PromiseSettledResult<CustomRouteResult>): unknown => {
+    if (outcome.status !== "rejected") throw new Error("The request was answered instead of refused");
+    return outcome.reason;
+  };
+
+  it(
+    "fails the repeatable-read drift read of an open project with a serialization failure when a PATCH commits during it, and the repeated read succeeds",
+    async () => {
+      await startWithBooksOn();
+
+      const { waited, outcome } = await duringPatch({ recipes: true }, () =>
+        route(world, world.ordinaryProject, DRIFT_READ),
+      );
+
+      expect(waited).toBe(true);
+      // SQLSTATE 40001 is what `databaseErrorResponse` answers as 503 `transaction_conflict`.
+      expect(refusalReasonOf(outcome)).toMatchObject({ code: "40001" });
+      expect(await route(world, world.ordinaryProject, DRIFT_READ)).toMatchObject({ status: 200 });
+    },
+    SEEDING_TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "answers a serializable guidance save 409 version_conflict with the version unchanged when a PATCH commits during it, and 404 when that PATCH switched its app module off",
+    async () => {
+      await startWithBooksOn();
+      const stored = await guidanceRow(world.booksProject);
+      const conflict = {
+        status: 409,
+        body: {
+          error: {
+            code: "version_conflict",
+            details: { current: { updatedAt: stored?.updated_at.toISOString() } },
+          },
+        },
+      };
+
+      const unrelated = await duringPatch({ recipes: true }, () => route(world, world.booksProject, GUIDANCE_SAVE));
+
+      expect(unrelated.waited).toBe(true);
+      expect(answerOf(unrelated.outcome)).toMatchObject(conflict);
+      expect(await guidanceRow(world.booksProject)).toEqual(stored);
+      expect(await route(world, world.booksProject, GUIDANCE_SAVE)).toMatchObject({ status: 200 });
+
+      const saved = await guidanceRow(world.booksProject);
+      const closing = await duringPatch({ books: false }, () => route(world, world.booksProject, GUIDANCE_SAVE));
+
+      expect(closing.waited).toBe(true);
+      expect(refusalReasonOf(closing.outcome)).toBeInstanceOf(NotFoundError);
+      expect(await guidanceRow(world.booksProject)).toEqual(saved);
+    },
+    SEEDING_TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "answers a serializable resolution of a drift finding 409 version_conflict with the finding and the guidance unchanged when a PATCH commits during it, and 404 when that PATCH switched its app module off",
+    async () => {
+      await startWithBooksOn();
+      const findingId = await seedDriftFinding(world.tenant, world.booksProject);
+      const stored = await guidanceRow(world.booksProject);
+      const dismiss = () => resolveFinding(world, findingId, "dismiss", world.booksProject);
+
+      const unrelated = await duringPatch({ recipes: true }, dismiss);
+
+      expect(unrelated.waited).toBe(true);
+      expect(answerOf(unrelated.outcome)).toMatchObject({
+        status: 409,
+        body: {
+          error: {
+            code: "version_conflict",
+            details: { current: { updatedAt: stored?.updated_at.toISOString() } },
+          },
+        },
+      });
+      expect(await findingStatus(findingId)).toBe("active");
+      expect(await guidanceRow(world.booksProject)).toEqual(stored);
+
+      const closing = await duringPatch({ books: false }, dismiss);
+
+      expect(closing.waited).toBe(true);
+      expect(refusalReasonOf(closing.outcome)).toBeInstanceOf(NotFoundError);
+      expect(await findingStatus(findingId)).toBe("active");
+      await startWithBooksOn();
+      expect(await dismiss()).toMatchObject({ status: 200 });
+      expect(await findingStatus(findingId)).toBe("dismissed");
     },
     SEEDING_TEST_TIMEOUT_MS,
   );
