@@ -412,9 +412,15 @@ window of the process shares (`AuthenticatedApi.appModuleSwitches`), so each win
 schema again, also a window whose socket is stopped. For a frame this happens before the offline layer is told that a frame
 arrived and before every topic is raised, and for the `PATCH` before the open screens are told of the write, so each
 screen that reads again asks the server instead of a kept answer or a schema that may hold what is now closed; a read
-that went out before the clear is not kept. The server does not replay frames, so a switch made on another device
-while the socket was away drops nothing: the kept answers of what it closed stay until they are read again, which a
-connect makes stale. The app modules settings follow the window's change events like every other screen, so they
+that went out before the clear is not kept. The server does not replay frames, so every connect (a reconnect after a
+drop, and the connect of a window that comes back to the foreground, which starts its stopped socket again) first reads
+`GET /api/app-modules` from the server, past the offline layer's kept answer, and compares it with the list the window
+loaded (`LoadedAppModules`, held by the window's `AuthenticatedApi`): a list that differs is applied as a frame is,
+before the offline layer is told of the connect. The loaded list is the one the last connect read or the answer of the
+window's own successful `PATCH`, and it is trusted only while no switch was applied anywhere in the process since
+(`appModuleSwitches` stamps it), so a connect after a frame applies a switch once more rather than miss one. A read
+that fails keeps the loaded list and drops nothing, and the first connect of a window only loads it. The app modules
+settings follow the window's change events like every other screen, so they
 read again, quietly, on that frame, after a connect and when the offline layer tells the windows that an answer read
 again behind a kept one differs; they keep the value of a switch whose own write is under way. On Apple they are the
 Modules page of the profile sheet (`AppModulesSettingsScreen` of the Account feature): a switch that goes on is sent at
