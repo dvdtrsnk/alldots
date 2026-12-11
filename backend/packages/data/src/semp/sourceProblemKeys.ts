@@ -4,8 +4,11 @@ export function guidanceProblemKey(projectItemId: string, fingerprint: string): 
   return `guidance:${projectItemId}:${fingerprint}`;
 }
 
+/** The Library metadata problem of one database is keyed `<prefix><databaseId>`. */
+export const AUTOMATION_PROBLEM_KEY_PREFIX = "automation:";
+
 export function automationProblemKey(databaseId: string): string {
-  return `automation:${databaseId}`;
+  return `${AUTOMATION_PROBLEM_KEY_PREFIX}${databaseId}`;
 }
 
 /** Shared by the sync job's failure reports and the stall check, so they merge. */

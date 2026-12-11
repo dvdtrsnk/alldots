@@ -1,5 +1,6 @@
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
+import { notificationSourceClosedSql } from "../appModules/closedProblemSources.js";
 import { assertKnownValue } from "../dbRowValidation.js";
 import { runAfterCommit } from "../db/pool.js";
 import { enqueuePushDismiss } from "../push/pushDismissJob.js";
@@ -74,6 +75,19 @@ const NOTIFICATION_COLUMNS =
   "id, user_id, kind, title, body, link_href, source_table, source_id, transition_instance, payload, created_at, read_at, resolved_at";
 
 /**
+ * Leaves out the notifications of a disabled app module: an `automation_error` or a `semp_problem` whose source item
+ * lies in a closed database. Applies to a query that aliases `notifications` as `n`. Nothing is resolved or read by
+ * being left out, so the notification shows as it is once the app module is enabled.
+ */
+const NOT_CLOSED_SQL = `NOT ${notificationSourceClosedSql("n")}`;
+
+/**
+ * The same condition for an `UPDATE` that names the table as `notifications` and no alias: `check-write-safety`
+ * recognises `UPDATE <table> SET` only without one, and a written `UPDATE` must stay in its view.
+ */
+const NOT_CLOSED_UNALIASED_SQL = `NOT ${notificationSourceClosedSql("notifications")}`;
+
+/**
  * Bounds one recovery fetch or mark-all-read sweep so an unbounded backlog cannot force a huge
  * query; a user past the cap converges over further rounds.
  */
@@ -88,12 +102,12 @@ export async function listResolvedNotificationIds(
 ): Promise<Array<{ id: string; resolvedAt: string }>> {
   if (!Number.isInteger(limit) || limit < 1) throw new Error("Invalid resolved notification limit");
   const { rows } = await client.query<Record<string, unknown>>(
-    `SELECT id, to_char(resolved_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS resolved_at
-     FROM notifications
-     WHERE tenant_id = app_tenant_default() AND user_id = $1 AND resolved_at IS NOT NULL
-       AND (($3::uuid IS NULL AND resolved_at > $2::timestamptz)
-         OR ($3::uuid IS NOT NULL AND (resolved_at, id) > ($2::timestamptz, $3::uuid)))
-     ORDER BY resolved_at ASC, id ASC LIMIT $4`,
+    `SELECT n.id, to_char(n.resolved_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS resolved_at
+     FROM notifications n
+     WHERE n.tenant_id = app_tenant_default() AND n.user_id = $1 AND n.resolved_at IS NOT NULL AND ${NOT_CLOSED_SQL}
+       AND (($3::uuid IS NULL AND n.resolved_at > $2::timestamptz)
+         OR ($3::uuid IS NOT NULL AND (n.resolved_at, n.id) > ($2::timestamptz, $3::uuid)))
+     ORDER BY n.resolved_at ASC, n.id ASC LIMIT $4`,
     [userId, since, afterId ?? null, Math.min(limit, 500)],
   );
   return rows.map((row) => {
@@ -102,9 +116,10 @@ export async function listResolvedNotificationIds(
   });
 }
 
+/** `null` for an unknown id and for a notification of a disabled app module. */
 export async function getNotificationById(client: Pool | PoolClient, id: string): Promise<NotificationRow | null> {
   const { rows } = await client.query<NotificationDbRow>(
-    `SELECT ${NOTIFICATION_COLUMNS} FROM notifications WHERE id = $1`,
+    `SELECT ${NOTIFICATION_COLUMNS} FROM notifications n WHERE n.id = $1 AND ${NOT_CLOSED_SQL}`,
     [id],
   );
   return rows[0] ? mapRow(rows[0]) : null;
@@ -116,9 +131,9 @@ export async function listUnreadNotificationsForUser(
   userId: string,
 ): Promise<NotificationRow[]> {
   const { rows } = await client.query<NotificationDbRow>(
-    `SELECT ${NOTIFICATION_COLUMNS} FROM notifications
-     WHERE user_id = $1 AND read_at IS NULL
-     ORDER BY created_at, id
+    `SELECT ${NOTIFICATION_COLUMNS} FROM notifications n
+     WHERE n.user_id = $1 AND n.read_at IS NULL AND ${NOT_CLOSED_SQL}
+     ORDER BY n.created_at, n.id
      LIMIT ${MAX_UNREAD_NOTIFICATIONS_PER_QUERY}`,
     [userId],
   );
@@ -136,7 +151,8 @@ export async function visitNotification(
 ): Promise<NotificationRow | null> {
   const { rows: changed } = await client.query<NotificationDbRow>(
     `UPDATE notifications SET read_at = now()
-     WHERE id = $1 AND user_id = $2 AND read_at IS NULL
+     WHERE notifications.id = $1 AND notifications.user_id = $2 AND notifications.read_at IS NULL
+       AND ${NOT_CLOSED_UNALIASED_SQL}
      RETURNING ${NOTIFICATION_COLUMNS}`,
     [notificationId, userId],
   );
@@ -148,7 +164,7 @@ export async function visitNotification(
   }
 
   const { rows: existing } = await client.query<NotificationDbRow>(
-    `SELECT ${NOTIFICATION_COLUMNS} FROM notifications WHERE id = $1 AND user_id = $2`,
+    `SELECT ${NOTIFICATION_COLUMNS} FROM notifications n WHERE n.id = $1 AND n.user_id = $2 AND ${NOT_CLOSED_SQL}`,
     [notificationId, userId],
   );
   return existing[0] ? mapRow(existing[0]) : null;
@@ -159,9 +175,9 @@ export async function markAllNotificationsRead(client: PoolClient, userId: strin
   const { rows } = await client.query<NotificationDbRow>(
     `UPDATE notifications SET read_at = now()
      WHERE ctid IN (
-       SELECT ctid FROM notifications
-       WHERE user_id = $1 AND read_at IS NULL
-       ORDER BY created_at, id
+       SELECT n.ctid FROM notifications n
+       WHERE n.user_id = $1 AND n.read_at IS NULL AND ${NOT_CLOSED_SQL}
+       ORDER BY n.created_at, n.id
        LIMIT ${MAX_UNREAD_NOTIFICATIONS_PER_QUERY}
      )
      RETURNING ${NOTIFICATION_COLUMNS}`,

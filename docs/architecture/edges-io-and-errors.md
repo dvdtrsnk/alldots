@@ -182,6 +182,10 @@ same generic catalog.
   an app module switch (`appModuleSwitch`) is never checked: it is sent at once, even for a closed
   database, so a client drops it, and it does not depend on a read that can fail. A document invalidation
   is dropped when the lookup that resolves it finds its item in a closed database.
+- A `notification` frame, created or read-state, is not sent for an `automation_error` or a `semp_problem` of a
+  closed database: `forwardNotification` fetches the row with `getNotificationById`, which answers `null`
+  for it, so the frame is dropped like one for a deleted notification. That check reads the switches without a
+  lock, so a frame decided just before a `PATCH` closes the database can still arrive after it.
 - The gate decides the messages of a tenant in arrival order, in one read per batch that arrived while the
   previous read ran. A frame goes to the sockets that were open when its message arrived and still are, and
   nothing is read for a message that no open socket of the process would receive. A read that fails drops

@@ -485,3 +485,18 @@ and its gates are in
   `appModuleSwitch`, which makes the realtime server send them without checking the closed databases, so one
   about a database that has just closed arrives; every other invalidation about a closed database is withheld
   ([Realtime](edges-io-and-errors.md#realtime)).
+- **Problems and notifications** (`appModules/closedProblemSources.ts`). A `semp_problems` row whose `source_table` is
+  `item_automation` names an item as its source (the Library metadata and the transcription failures). While that
+  item's database is closed, the problem is left out of the active problems, the active count and the services' state
+  of `GET /api/semp-status`, and so out of `GET /api/semp-status/summary`, the Overview `problemCount` and the
+  profile's `problemCount`; a problem resolved within the last seven days is likewise left out of its
+  `resolvedRecent`, whose titles name the database or the item. The Library problem is keyed per database
+  (`automation:<databaseId>`) and keeps the first failing item as its source, so the database named by the key closes
+  it too: it stays closed after that item was purged. A notification is left out when it is an `automation_error` with such a source, or a
+  `semp_problem` whose problem has one: it is not in `GET /api/notifications/unread` or `/resolved`, `POST
+  /api/notifications/mark-all-read` leaves it unread, `POST /api/notifications/:id/visit` answers it as an unknown id,
+  and `getNotificationById` answers `null`, so the push job (`notificationFanoutJob.ts`) sends nothing and claims no
+  delivery and the realtime server sends no `notification` frame. Every one of these reads the switch rows without a
+  lock. Nothing is resolved, deleted or read by being left out, so the problem and the notification show as they are
+  once the app module is on, and `raiseProblem`, `resolveProblem` and `resolveNotificationsBySource` keep working on
+  them. A push skipped while the app module was off is not queued again when it is switched on.
