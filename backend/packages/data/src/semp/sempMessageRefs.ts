@@ -1,24 +1,42 @@
 import type { PoolClient } from "pg";
 import * as Y from "yjs";
 import { messageRefKey, type SempMessageRef } from "@alldots/shared";
+import { listAppModuleHiddenItemIds } from "../appModules/appModuleHiddenItems.js";
 import { requireManagedTransaction } from "../db/pool.js";
 import { ValidationError } from "../errors.js";
 import { getBlock } from "../docs/blocks.js";
 import { readRefDocumentStates } from "../docs/docsStore.js";
 import { validateTranscriptSegmentRefs } from "../transcription/transcriptSegmentRef.js";
 import { resolveMailThreadRefIds } from "../mail/mailThreadRef.js";
+import { attachedItemId } from "./sempRefHistory.js";
 import { validateRunAnswerRefs } from "./sempRunAnswerRef.js";
 
 const SERIES_ID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** Validates references against the tenant state observed by the send transaction. */
+/**
+ * Validates references against the tenant state observed by the send transaction. An `item`, `block` or
+ * `transcriptSegment` ref to an item a disabled app module hides is refused like a ref to an id that names nothing, so
+ * the answer does not tell the person that the id exists and no such ref is stored while the app module is off.
+ */
 export async function validateSempMessageRefs(
   client: PoolClient,
   refs: readonly SempMessageRef[],
 ): Promise<SempMessageRef[]> {
   requireManagedTransaction(client);
   const valid = new Set<number>();
-  const items = refs.flatMap((ref, index) => (ref.kind === "item" ? [{ ...ref, index }] : []));
+  // Decided first, so that nothing of a hidden item is read below. The switches are read without a lock, as the
+  // listings do: a send that decided while a `PATCH /api/app-modules` was switching the app module off stores a ref
+  // that every reader omits, so nothing has to wait for it.
+  const hiddenItemIds = await listAppModuleHiddenItemIds(
+    client,
+    refs.flatMap((ref) => attachedItemId(ref) ?? []),
+    { lock: "" },
+  );
+  const isHidden = (ref: SempMessageRef): boolean => {
+    const itemId = attachedItemId(ref);
+    return itemId !== null && hiddenItemIds.has(itemId.toLowerCase());
+  };
+  const items = refs.flatMap((ref, index) => (ref.kind === "item" && !isHidden(ref) ? [{ ...ref, index }] : []));
   if (items.length) {
     const { rows } = await client.query<{ ordinal: number }>(
       `SELECT r.ordinal::int FROM unnest($1::uuid[], $2::uuid[]) WITH ORDINALITY AS r(item_id, database_id, ordinal)
@@ -66,7 +84,9 @@ export async function validateSempMessageRefs(
     }
   }
   // One statement reads the segments of every named transcript.
-  const segments = refs.flatMap((ref, index) => (ref.kind === "transcriptSegment" ? [{ ref, index }] : []));
+  const segments = refs.flatMap((ref, index) =>
+    ref.kind === "transcriptSegment" && !isHidden(ref) ? [{ ref, index }] : [],
+  );
   if (segments.length) {
     const accepted = await validateTranscriptSegmentRefs(
       client,
@@ -74,7 +94,7 @@ export async function validateSempMessageRefs(
     );
     for (const [position, entry] of segments.entries()) if (accepted[position]) valid.add(entry.index);
   }
-  const blocks = refs.flatMap((ref, index) => (ref.kind === "block" ? [{ ...ref, index }] : []));
+  const blocks = refs.flatMap((ref, index) => (ref.kind === "block" && !isHidden(ref) ? [{ ...ref, index }] : []));
   if (blocks.length) {
     const states = await readRefDocumentStates(
       client,

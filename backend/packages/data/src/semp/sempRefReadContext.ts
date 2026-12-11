@@ -12,6 +12,7 @@ import { getBlock, listBlocks } from "../docs/blocks.js";
 import { readRefDocumentStates } from "../docs/docsStore.js";
 import { getAgentRun } from "../agentRuns/agentRunsStore.js";
 import { listUnreadableDatabaseIds } from "../agentGrants/agentDatabaseAccess.js";
+import { listAppModuleHiddenItemIds } from "../appModules/appModuleHiddenItems.js";
 import { itemIdsLinkedToDatabases } from "../agentGrants/inheritedSensitivity.js";
 import { getTaskRecurrenceBySeriesId } from "../tasks/taskRecurrenceStore.js";
 import { getApprovalRequest } from "../mcp/approvalRequestsStore.js";
@@ -51,8 +52,12 @@ async function itemTitle(client: PoolClient, item: ItemRow): Promise<string> {
 }
 
 /**
- * Targets in `unreadableDatabaseIds`, or Files/Transcripts/Inbox items linked to one, appear as
- * `{ id, hidden: true }` without a name.
+ * The names of the targets of the relations of `item` that `keys` select. A target that a disabled app module hides
+ * (`listAppModuleHiddenItemIds`: an item of a closed database or under one, a satellite such as the system project of a
+ * closed database, an item under a satellite, a card that writes to a closed database) is omitted, whoever the reader
+ * is: no name and no `{ id, hidden: true }` entry stands for it. Targets in `unreadableDatabaseIds`, or
+ * Files/Transcripts/Inbox items linked to one, appear as `{ id, hidden: true }` without a name. The switches are read
+ * without a lock, as the other listings do.
  */
 async function relatedNames(
   client: PoolClient,
@@ -70,9 +75,14 @@ async function relatedNames(
        ORDER BY id LIMIT $3`,
       [definition.id, item.id, MAX_RELATION_TARGETS + 1],
     );
+    const edgeTargetIds = rows
+      .slice(0, MAX_RELATION_TARGETS)
+      .map((edge) => (edge.item_a === item.id ? edge.item_b : edge.item_a));
+    // A hidden target is dropped before anything of it is read.
+    const hiddenTargetIds = await listAppModuleHiddenItemIds(client, edgeTargetIds, { lock: "" });
     const targets = await getItemsByIds(
       client,
-      rows.slice(0, MAX_RELATION_TARGETS).map((edge) => (edge.item_a === item.id ? edge.item_b : edge.item_a)),
+      edgeTargetIds.filter((id) => !hiddenTargetIds.has(id)),
     );
     const linkedToUnreadable = await itemIdsLinkedToDatabases(
       client,
@@ -92,6 +102,7 @@ async function relatedNames(
   return result;
 }
 
+/** The Inbox items and cards linked to `item` through `sourceInbox`, without the ones a disabled app module hides. */
 async function inboxRelatedItems(client: PoolClient, item: ItemRow, owner: string | null) {
   if (owner !== "inbox" && owner !== "processingProposals") return [];
   const proposals = await getDatabaseByModuleId(client, "processingProposals");
@@ -104,7 +115,12 @@ async function inboxRelatedItems(client: PoolClient, item: ItemRow, owner: strin
      ORDER BY id LIMIT $3`,
     [definition.id, item.id, MAX_RELATION_TARGETS + 1],
   );
-  const ids = rows.slice(0, MAX_RELATION_TARGETS).map((edge) => (edge.item_a === item.id ? edge.item_b : edge.item_a));
+  const edgeIds = rows
+    .slice(0, MAX_RELATION_TARGETS)
+    .map((edge) => (edge.item_a === item.id ? edge.item_b : edge.item_a));
+  // A related Inbox item or card that a disabled app module hides is left out, as in `relatedNames`.
+  const hiddenIds = await listAppModuleHiddenItemIds(client, edgeIds, { lock: "" });
+  const ids = edgeIds.filter((id) => !hiddenIds.has(id));
   const related = await projectItemsForRead(client, await getItemsByIds(client, ids));
   return {
     items: related.map((entry) => ({ id: entry.id, properties: entry.properties })),
@@ -227,6 +243,12 @@ export interface SempRefReadOptions {
  * `sleepNight` needs a REPEATABLE READ transaction from the caller and throws `ForbiddenError` without a grant or
  * `attachedThisTurn`. An `agentRun` ref with `messageId` is read as that answer alone, `null` unless the run
  * produced it in its thread.
+ *
+ * An `item`, `block` or `transcriptSegment` ref whose item a disabled app module hides is omitted: `null`, as for an
+ * item that does not exist, read before anything of the item and holding the app-module switches until the caller's
+ * transaction ends. The stored ref is not changed, so it reads again once the app module is on. What a visible item
+ * names through its relations, and the Inbox items and cards related to it, leave out the items a disabled app module
+ * hides the same way, for every kind of ref that reads them and whoever the reader is.
  */
 export async function readSempRefContext(
   client: PoolClient,
@@ -241,6 +263,12 @@ export async function readSempRefContext(
       agentProjectItemId: reader?.agentProjectItemId,
       attachedThisTurn: options.attachedThisTurn === true,
     });
+  }
+  if (
+    (ref.kind === "item" || ref.kind === "block" || ref.kind === "transcriptSegment") &&
+    (await listAppModuleHiddenItemIds(client, [ref.itemId], { lock: " FOR SHARE" })).size > 0
+  ) {
+    return null;
   }
   if (ref.kind === "transcriptSegment") {
     const expansion = await expandTranscriptSegmentRef(client, ref);

@@ -1,11 +1,12 @@
 import type { PoolClient } from "pg";
 import { PAGES_MODULE_ID } from "../seed/pagesModuleKey.js";
-import { appModuleClosedSql, sqlLiteral } from "./closedAppModuleDatabases.js";
+import { appModuleClosedSql, appModuleSatelliteHiddenSql, sqlLiteral } from "./closedAppModuleDatabases.js";
 
 // Some items of an open database exist only because of an item above them: a Pages subpage hangs under its host item
 // (the `parentItemId` property), and an item of an inline database hangs under the item that owns the database
 // (`databases.parent_item_id`). Such an item belongs to whatever its host belongs to, so a closed database closes it
-// too. This is the walk `getItemPath` and `assertReaderItemPathAccess` make, in SQL.
+// too, and so does a satellite of a disabled app module, as the page operations refuse "the pages below" a satellite.
+// This is the walk `getItemPath` and `assertReaderItemPathAccess` make, in SQL.
 
 /** The longest chain of pages and inline databases the walk follows; a longer one is cut there. */
 const MAX_ITEM_PATH_LENGTH = 1000;
@@ -27,16 +28,14 @@ export function parentItemIdSql(expression: string): string {
 }
 
 /**
- * A boolean SQL expression: true when a database *above* the item aliased `itemAlias` is closed (see
- * `appModuleClosedSql`), which makes the item closed although its own database is open. The item's own database is
- * not tested here. The walk goes up through trashed items like live ones, stops at an item with nothing above it, a
- * missing ancestor or a cycle, and reads the switches without a lock; a caller that decides a write takes them
- * `FOR SHARE` first (`listClosedAppModuleDatabaseIds`). `itemAlias` is a table alias written by the caller (`i`),
+ * The `WITH RECURSIVE walk(id, database_id, properties, depth, seen)` clause that lists the item aliased `itemAlias`
+ * at depth 0 and every item above it, one row each: the host of a Pages subpage, the item that owns the inline
+ * database an item lies in, and so on up. The walk goes up through trashed items like live ones and stops at an item
+ * with nothing above it, a missing ancestor or a cycle. `itemAlias` is a table alias written by the caller (`i`),
  * never a request value.
  */
-export function itemUnderClosedDatabaseSql(itemAlias: string): string {
-  return `EXISTS (
-    WITH RECURSIVE walk(id, database_id, properties, depth, seen) AS (
+function itemAncestorWalkSql(itemAlias: string): string {
+  return `WITH RECURSIVE walk(id, database_id, properties, depth, seen) AS (
       SELECT ${itemAlias}.id, ${itemAlias}.database_id, ${itemAlias}.properties, 0, ARRAY[${itemAlias}.id]
       UNION ALL
       SELECT above.id, above.database_id, above.properties, walked.depth + 1, walked.seen || above.id
@@ -48,10 +47,40 @@ export function itemUnderClosedDatabaseSql(itemAlias: string): string {
                ELSE walked_database.parent_item_id
              END
        WHERE walked.depth < ${MAX_ITEM_PATH_LENGTH} AND above.id <> ALL(walked.seen)
-    )
+    )`;
+}
+
+/**
+ * A boolean SQL expression: true when a database *above* the item aliased `itemAlias` is closed (see
+ * `appModuleClosedSql`), which makes the item closed although its own database is open. The item's own database is
+ * not tested here. The walk goes up through trashed items like live ones, stops at an item with nothing above it, a
+ * missing ancestor or a cycle, and reads the switches without a lock; a caller that decides a write takes them
+ * `FOR SHARE` first (`listClosedAppModuleDatabaseIds`). `itemAlias` is a table alias written by the caller (`i`),
+ * never a request value.
+ */
+export function itemUnderClosedDatabaseSql(itemAlias: string): string {
+  return `EXISTS (
+    ${itemAncestorWalkSql(itemAlias)}
     SELECT 1 FROM walk
       JOIN databases walk_database ON walk_database.id = walk.database_id
      WHERE walk.depth > 0 AND ${appModuleClosedSql("walk_database", "")}
+  )`;
+}
+
+/**
+ * A boolean SQL expression: true when an item *above* the item aliased `itemAlias` is a satellite of a disabled app
+ * module (`appModuleSatelliteHiddenSql`), which hides the item with it although neither its own database nor a
+ * database above it is closed: a Pages subpage hosted by the system project of a closed database or by a Files item
+ * linked only to a closed one, however deep, and an item of an inline database that such an item owns. The item itself
+ * is not tested here. The walk and the reading of the switches are those of `itemUnderClosedDatabaseSql`. Binds the
+ * satellite rule's own value into `params`, which already holds every earlier one. `itemAlias` is a table alias written
+ * by the caller (`i`), never a request value.
+ */
+export function itemUnderAppModuleSatelliteSql(params: unknown[], itemAlias: string): string {
+  const satellite = appModuleSatelliteHiddenSql(params, { itemId: "walk.id", databaseId: "walk.database_id" });
+  return `EXISTS (
+    ${itemAncestorWalkSql(itemAlias)}
+    SELECT 1 FROM walk WHERE walk.depth > 0 AND ${satellite}
   )`;
 }
 

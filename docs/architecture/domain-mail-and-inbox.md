@@ -1254,7 +1254,9 @@ on-demand content and attachment reads and the provider search.
   and the card context that every turn of the Inbox item's thread hands to the assistant
   (`loadInboxCardThreadContext`) is empty for it, whatever its status, so neither its envelope nor the items a
   confirmed card created reach the prompt. Both read the switch rows `FOR SHARE`, and give the card back once the app
-  module is on.
+  module is on. A Semp message's ref to a closed card, the cards listed as related to an Inbox item a ref names, and the
+  change cards of a reply that name a closed card are left out the same way (`listAppModuleHiddenItemIds`,
+  data-model-and-writes.md, *App modules*).
 - Rejecting, reopening and editing the values, options or overrides of a closed card are not refused.
 
 ### Proposal steps

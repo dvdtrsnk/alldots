@@ -64,8 +64,13 @@ describe("Semp reference observation", () => {
           if (original) Object.defineProperty(client, "query", original);
           else Reflect.deleteProperty(client, "query");
         }
-        expect(queries).toHaveLength(9);
+        // Three more statements decide, for the `item`, `block` and `transcriptSegment` refs of both batches at once,
+        // which of them a disabled app module hides: the closed databases, the hidden items and the proposal cards.
+        expect(queries).toHaveLength(9 + 3);
         for (const fragment of [
+          "SELECT d.id FROM databases d WHERE",
+          "AND (i.database_id = ANY($2::uuid[])",
+          "d.system AND d.owner_module_id = $2",
           "JOIN items i ON i.id = r.item_id AND i.database_id",
           "i.computed -> 'segments' AS segments",
           "SELECT d.id, d.item_id FROM docs d",

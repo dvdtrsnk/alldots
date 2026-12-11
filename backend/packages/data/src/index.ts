@@ -184,6 +184,7 @@ export {
 export * from "./manifest/fullModuleRegistry.js";
 export * from "./appModules/appModuleCatalog.js";
 export * from "./appModules/appModulesStore.js";
+export { listAppModuleHiddenItemIds } from "./appModules/appModuleHiddenItems.js";
 export {
   appModuleClosedSql,
   listClosedAppModuleDatabaseIds,
