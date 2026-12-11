@@ -6,7 +6,13 @@ import { join } from "node:path";
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Pool } from "pg";
 import { z } from "zod";
-import { getTestPool, resetDatabase, tenantForNextTestUser } from "@alldots/data/testSupport";
+import {
+  enableAppModulesForTest,
+  getTestPool,
+  inTenantZero,
+  resetDatabase,
+  tenantForNextTestUser,
+} from "@alldots/data/testSupport";
 import {
   createChokePoint,
   createUser,
@@ -957,6 +963,7 @@ describe("database routes (issue #240)", () => {
 
     it("hides recipes and shows it again, keeping its orders, its place in the list and its items, and publishes a schema invalidation each time", async () => {
       const headers = await jsonHeaders();
+      await inTenantZero(() => enableAppModulesForTest(pool, "recipes"));
       const before = await byKey(headers, "recipes");
       expect(before).toMatchObject({ overviewHidden: false, overviewOrder: 9, switcherOrder: 9 });
       const createdItem = await fetch(`${baseUrl}/api/databases/${before.id}/items`, {

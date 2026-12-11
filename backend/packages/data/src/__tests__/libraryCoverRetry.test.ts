@@ -30,7 +30,13 @@ import { generateSchemaProjection } from "../manifest/schemaProjection.js";
 import { setInvalidationHook, type InvalidationEvent } from "../realtimeHook.js";
 import { createActionRegistry } from "../scheduler/actions.js";
 import { seedSystem } from "../seed/seedSystem.js";
-import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
+import {
+  createRuntimeRolePool,
+  createTestTenant,
+  enableAppModulesForTest,
+  getTestPool,
+  resetDatabase,
+} from "../testSupport/testDb.js";
 import { LocalFsBlobStorageWriter } from "../mail/blobStorage.js";
 import { createCoreTaskList } from "../worker.js";
 import {
@@ -64,6 +70,7 @@ interface PropertySnapshot {
 async function seedTenantLibrary(id: string): Promise<SeededLibrary> {
   return runInTenant(id, async () => {
     await seedSystem(runtime);
+    await enableAppModulesForTest(runtime, "books", "movies");
     const { rows } = await runtime.query<{ id: string; owner_module_id: string }>(
       "SELECT id, owner_module_id FROM databases WHERE owner_module_id = ANY($1::text[])",
       [["books", "movies"]],

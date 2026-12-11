@@ -6,7 +6,13 @@ import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Pool } from "pg";
 import { z } from "zod";
-import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "@alldots/data/testSupport";
+import {
+  createRuntimeRolePool,
+  createTestTenant,
+  enableAppModulesForTest,
+  getTestPool,
+  resetDatabase,
+} from "@alldots/data/testSupport";
 import {
   createChokePoint,
   createUser,
@@ -76,7 +82,10 @@ async function tenant(locale: string): Promise<Tenant> {
   const email = `${randomUUID()}@example.com`;
   await createUser(pool, { tenantId: id, email, passwordHash: await hashPassword(PASSWORD), locale });
   const { token } = await login(pool, { email, password: PASSWORD, platform: "ios", ip: "127.0.0.1" });
-  await runInTenant(id, () => seedSystem(runtime, createViewTypeRegistry()));
+  await runInTenant(id, async () => {
+    await seedSystem(runtime, createViewTypeRegistry());
+    await enableAppModulesForTest(runtime, "recipes");
+  });
   return { id, headers: { Authorization: `Bearer ${token}` } };
 }
 
