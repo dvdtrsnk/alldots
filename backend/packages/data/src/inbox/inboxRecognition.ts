@@ -20,6 +20,16 @@ export function validRecognitionTypes(types: RecognitionType[]): RecognitionType
         INBOX_TYPE_TARGET_DATABASES.some((key) => key === type.targetDatabaseKey),
   );
 }
+/**
+ * The types whose target database is open. A type whose target belongs to a disabled app module is neither offered to
+ * the model nor a choice of a clarification.
+ */
+export function withoutClosedTargetTypes(
+  types: RecognitionType[],
+  closedTargetKeys: ReadonlySet<string>,
+): RecognitionType[] {
+  return types.filter((type) => type.targetDatabaseKey === null || !closedTargetKeys.has(type.targetDatabaseKey));
+}
 /** Invalid candidates are dropped individually, not allowed to invalidate another candidate. */
 export function filterRecognitionCandidates(raw: unknown, types: RecognitionType[]): RecognitionCandidate[] {
   if (!Array.isArray(raw)) return [];
