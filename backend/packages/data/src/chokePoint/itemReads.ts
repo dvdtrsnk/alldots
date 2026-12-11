@@ -49,12 +49,13 @@ async function buildFilterSqlForDatabase(
   filter: unknown,
   now: Date | undefined,
   closedDatabaseIds: ReadonlySet<string> | undefined,
+  hideSatellites: boolean,
 ): Promise<(params: unknown[]) => string> {
   const properties = await propertiesStore.listPropertiesByDatabase(client, databaseId);
   const filterProperties = await buildFilterProperties(client, properties);
   const node = parseFilterNode(filter);
   const context = await resolveFilterCompileContext(client, node, now);
-  return (params) => compileFilterNode(node, filterProperties, params, context, closedDatabaseIds);
+  return (params) => compileFilterNode(node, filterProperties, params, context, closedDatabaseIds, hideSatellites);
 }
 
 /** A longer chain is cut at its root end. */
@@ -188,7 +189,8 @@ async function countItemsEntry(
   }
   const context = filterNode ? await resolveFilterCompileContext(client, filterNode, options.now) : undefined;
   const compiledFilterSql = filterNode
-    ? (params: unknown[]) => compileFilterNode(filterNode, filterProperties, params, context, closedDatabaseIds)
+    ? (params: unknown[]) =>
+        compileFilterNode(filterNode, filterProperties, params, context, closedDatabaseIds, reader !== undefined)
     : undefined;
   const buildFilterSql = hideSatellites(
     entry.q !== undefined ? andItemSearchMatch(compiledFilterSql, database.id, entry.q) : compiledFilterSql,
@@ -215,13 +217,22 @@ async function resolveFilterSql(
     now?: Date;
     buildFilterSql?: (params: unknown[]) => string | undefined;
     closedDatabaseIds?: ReadonlySet<string>;
+    /** A reader's filter: its relation conditions ignore the edges to a satellite of a disabled app module. */
+    hideSatellites?: boolean;
   },
 ): Promise<((params: unknown[]) => string | undefined) | undefined> {
   if (options.filter === undefined) return options.buildFilterSql;
   if (options.buildFilterSql) {
     throw new ValidationError("Pass either 'filter' or 'buildFilterSql', not both", { field: "filter" });
   }
-  return buildFilterSqlForDatabase(client, databaseId, options.filter, options.now, options.closedDatabaseIds);
+  return buildFilterSqlForDatabase(
+    client,
+    databaseId,
+    options.filter,
+    options.now,
+    options.closedDatabaseIds,
+    options.hideSatellites === true,
+  );
 }
 
 /** `countItemsBatch` in the caller's transaction. */
@@ -362,6 +373,7 @@ export function createItemReadOps(deps: Pick<ChokePointDeps, "pool">) {
           now,
           buildFilterSql: rest.buildFilterSql,
           closedDatabaseIds: closed,
+          hideSatellites: reader !== undefined,
         });
         // An agent's list leaves out items linked to a sensitive record it may not read, every reader's the
         // satellites of a disabled app module.

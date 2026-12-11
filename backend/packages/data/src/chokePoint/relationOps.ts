@@ -775,7 +775,11 @@ export async function setRelationWithClient(
       removed: [existing],
       added,
     });
-    await deleteRelationWithClient(client, { ...input, targetItemId: oldTarget }, undefined, writer, actingUserId);
+    // The edge goes as a consequence of the request, which names the caller and the new target only: the old target
+    // may be a satellite of a disabled app module, and its refusal would name an item the actor never mentioned.
+    await deleteRelationEdge(client, { ...input, targetItemId: oldTarget }, undefined, writer, actingUserId, {
+      callerItemId: input.callerItemId,
+    });
   }
   if (input.targetItemId === null) return null;
   return createRelationWithClient(
@@ -793,15 +797,31 @@ export async function setRelationWithClient(
  * (Inbox type deletion, mail reconcilers) routinely delete an edge after an endpoint was soft-deleted,
  * and endpoint validity matters only for creating or moving an edge.
  */
-export async function deleteRelationWithClient(
+export function deleteRelationWithClient(
   client: PoolClient,
   input: DeleteRelationInput,
   context?: SystemRelationWriteContext,
   writer: WriterIdentity = SYSTEM_WRITER,
   actingUserId?: string,
 ): Promise<RelationEdge | null> {
+  return deleteRelationEdge(client, input, context, writer, actingUserId, input);
+}
+
+/**
+ * `deleteRelationWithClient`, where `requested` names the endpoints the actor asked for: only those are checked
+ * against the satellites of a disabled app module. An edge removed as the consequence of another request (the replaced
+ * edge of `setRelationWithClient`) leaves its other end out.
+ */
+async function deleteRelationEdge(
+  client: PoolClient,
+  input: DeleteRelationInput,
+  context: SystemRelationWriteContext | undefined,
+  writer: WriterIdentity,
+  actingUserId: string | undefined,
+  requested: RelationEndpointItems,
+): Promise<RelationEdge | null> {
   const edgeContext = await loadRelationEdgeContext(client, input.relationPropertyId);
-  if (writer.writerKind !== "system") await assertRelationDatabasesAppModuleOpen(client, edgeContext, input);
+  if (writer.writerKind !== "system") await assertRelationDatabasesAppModuleOpen(client, edgeContext, requested);
   await assertWriterRelationAccess(client, writer, edgeContext, input);
   await assertRelationDatabasesNotArchived(client, edgeContext);
   assertRelationPropertyWritable(edgeContext.property, context);

@@ -75,7 +75,7 @@ export function createChokePoint(
       /**
        * The value links for `include=links`. An agent gets no source item from a database its project may
        * not read; an external client none from a sensitive database; neither gets one from a closed app-module
-       * database.
+       * database. No reader gets a source or derived project that is a satellite of a disabled app module.
        */
       async getValueLinksForItems(
         itemIds: string[],
@@ -96,9 +96,10 @@ export function createChokePoint(
       async readAutomationForItems(itemIds: string[]): ReturnType<ItemAutomationReadPort["readAutomationForItems"]> {
         return withTransaction(pool, (client) => runAutomationBatchReader(client, itemIds));
       },
-      async getDerivedValuesForItems(itemIds: string[]) {
+      /** A reader's derived values leave out the projects that are satellites of a disabled app module. */
+      async getDerivedValuesForItems(itemIds: string[], reader?: DatabaseReader) {
         return withTransaction(pool, async (client) =>
-          getDerivedValuesForItems(client, await getItemsByIds(client, itemIds)),
+          getDerivedValuesForItems(client, await getItemsByIds(client, itemIds), reader !== undefined),
         );
       },
       listItemRelations,

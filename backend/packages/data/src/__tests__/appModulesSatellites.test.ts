@@ -6,6 +6,7 @@ import { runInTenant } from "@alldots/shared";
 import { PERSON_READER, type DatabaseReader } from "../agentGrants/agentDatabaseAccess.js";
 import { createAgentRun } from "../agentRuns/agentRunsStore.js";
 import type { AppModuleKey } from "../appModules/appModuleCatalog.js";
+import { isAppModuleSatellite } from "../appModules/closedAppModuleDatabases.js";
 import { createPatchAppModulesRouteHandler } from "../appModules/appModulesRoutes.js";
 import { setAppModules, type AppModulesPatch } from "../appModules/appModulesStore.js";
 import { createUser } from "../auth/usersStore.js";
@@ -16,17 +17,28 @@ import {
   type DestructiveOperationCheck,
 } from "../chokePoint/destructiveProjection.js";
 import { updateItemWithClient } from "../chokePoint/itemWrites.js";
+import { listRelatedWithClient } from "../chokePoint/relatedOps.js";
+import { listItemRelationsWithClient } from "../chokePoint/relationReads.js";
+import * as valueLinksStore from "../chokePoint/valueLinksStore.js";
 import { deleteRelationWithClient } from "../chokePoint/relationOps.js";
 import { createViewTypeRegistry } from "../chokePoint/viewTypeRegistry.js";
 import type { WriterIdentity } from "../chokePoint/writerKind.js";
 import { withTransaction } from "../db/pool.js";
+import { assertAgentPageAccess } from "../docs/pageOwnerDatabase.js";
 import { createDocStore } from "../docs/docStore.js";
 import { ForbiddenError, NotFoundError } from "../errors.js";
 import { INBOX_MODULE_ID } from "../seed/inboxPipelineKeys.js";
 import { BOOKS_MODULE_ID, MOVIES_MODULE_ID } from "../seed/libraryModuleKeys.js";
 import { RECIPES_MODULE_ID } from "../seed/recipesModuleKeys.js";
 import { seedSystem } from "../seed/seedSystem.js";
-import { COMPANIES_MODULE_ID, FILES_MODULE_ID, PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
+import {
+  COMPANIES_MODULE_ID,
+  EVENTS_MODULE_ID,
+  FILES_MODULE_ID,
+  PEOPLE_MODULE_ID,
+  PROJECTS_MODULE_ID,
+  TASKS_MODULE_ID,
+} from "../seed/tenDatabaseKeys.js";
 import { searchItemGroups } from "../search/searchItemsQuery.js";
 import type { CollectionMetadataResolver } from "../manifest/collectionMetadata.js";
 import {
@@ -80,11 +92,19 @@ let projects: DatabaseRow;
 let files: DatabaseRow;
 let inbox: DatabaseRow;
 let companies: DatabaseRow;
+let people: DatabaseRow;
+let tasks: DatabaseRow;
+let events: DatabaseRow;
 let filesProjects: PropertyRow;
 let filesRecipe: PropertyRow;
 let filesBook: PropertyRow;
 let inboxRecipe: PropertyRow;
 let projectCompany: PropertyRow;
+let recipeScans: PropertyRow;
+let filesPrimaryProject: PropertyRow;
+let tasksProject: PropertyRow;
+let eventsProject: PropertyRow;
+let watchedWith: PropertyRow;
 let agentProjectItemId: string;
 let person: RequestingWriter;
 let agentRun: RequestingWriter;
@@ -102,6 +122,9 @@ let file: Record<FileKey, ItemRow>;
 let inboxOnlyRecipe: ItemRow;
 let inboxCapturedWithRecipe: ItemRow;
 let inboxPlain: ItemRow;
+let alice: ItemRow;
+let booksTask: ItemRow;
+let booksEvent: ItemRow;
 
 function inTenant<T>(fn: () => Promise<T>): Promise<T> {
   return runInTenant(tenantId, fn);
@@ -148,6 +171,28 @@ const link = (property: PropertyRow, caller: ItemRow, target: ItemRow) =>
   inTenant(() =>
     cp.createRelation({ relationPropertyId: property.id, callerItemId: caller.id, targetItemId: target.id }),
   );
+
+/**
+ * A Files item that only links to a Recipe and holds an `on` link of its companies from a Project. No production write
+ * leaves a link on a hidden item (the company edge a link rule adds keeps the item visible), so the store that owns the
+ * rows makes it.
+ */
+async function hiddenFileWithCompanyLink(name: string): Promise<ItemRow> {
+  const item = await newItem(files, { name, type: "pdf" });
+  await link(filesRecipe, item, soup);
+  await inTransaction((client) =>
+    valueLinksStore.insertValueLink(client, {
+      itemId: item.id,
+      propertyKey: "companies",
+      ruleKey: "fileCompaniesFromProjects",
+      sources: [{ kind: "item", sourceItemId: garden.id, sourcePropertyKey: "company" }],
+    }),
+  );
+  return item;
+}
+
+const companyLinkOf = async (item: ItemRow) =>
+  (await inTenant(() => cp.getValueLinksForItems([item.id]))).get(item.id)?.companies;
 
 function nameOf(item: ItemRow): string {
   const name = item.properties.name;
@@ -203,6 +248,7 @@ interface StoredEdge {
   relation_definition_id: string;
   item_a: string;
   item_b: string;
+  metadata: unknown;
 }
 
 /** Everything a refused write could change in the tenant: items and relation edges. */
@@ -212,7 +258,7 @@ async function snapshot(): Promise<{ items: StoredItem[]; edges: StoredEdge[] }>
     [tenantId],
   );
   const edges = await adminPool.query<StoredEdge>(
-    "SELECT relation_definition_id, item_a, item_b FROM item_relations WHERE tenant_id = $1 ORDER BY relation_definition_id, item_a, item_b",
+    "SELECT relation_definition_id, item_a, item_b, metadata FROM item_relations WHERE tenant_id = $1 ORDER BY relation_definition_id, item_a, item_b",
     [tenantId],
   );
   return { items: items.rows, edges: edges.rows };
@@ -314,7 +360,8 @@ type FileKey =
   | "bookAndRecipe"
   | "recipeAndTrashedProject"
   | "trashedRecipeOnly"
-  | "onBooksProject";
+  | "onBooksProject"
+  | "onlyRecipeScan";
 
 const FILE_NAMES: Record<FileKey, string> = {
   onlyRecipe: "Only recipe",
@@ -325,10 +372,17 @@ const FILE_NAMES: Record<FileKey, string> = {
   recipeAndTrashedProject: "Recipe and trashed project",
   trashedRecipeOnly: "Trashed recipe only",
   onBooksProject: "On Books project",
+  onlyRecipeScan: "Only recipe scan",
 };
 
 /** The hidden ones are typed `png`, so a facet over the type tells them from the visible ones. */
-const HIDDEN_WHILE_OFF: readonly FileKey[] = ["onlyRecipe", "onlyBook", "bookAndRecipe", "recipeAndTrashedProject"];
+const HIDDEN_WHILE_OFF: readonly FileKey[] = [
+  "onlyRecipe",
+  "onlyBook",
+  "bookAndRecipe",
+  "recipeAndTrashedProject",
+  "onlyRecipeScan",
+];
 
 const namesOfFiles = (...keys: FileKey[]): string[] => keys.map((key) => FILE_NAMES[key]).sort();
 
@@ -342,6 +396,7 @@ const ALL_FILES = namesOfFiles(
   "recipeAndTrashedProject",
   "trashedRecipeOnly",
   "onBooksProject",
+  "onlyRecipeScan",
 );
 
 beforeAll(async () => {
@@ -360,11 +415,14 @@ beforeAll(async () => {
   files = await systemDatabase(FILES_MODULE_ID);
   inbox = await systemDatabase(INBOX_MODULE_ID);
   companies = await systemDatabase(COMPANIES_MODULE_ID);
+  people = await systemDatabase(PEOPLE_MODULE_ID);
+  tasks = await systemDatabase(TASKS_MODULE_ID);
+  events = await systemDatabase(EVENTS_MODULE_ID);
 
-  // The schemas of Files, Inbox, Books and Recipes are locked; the admin pool unlocks them so the relation properties
-  // below are created through the choke point.
+  // The schemas of Files, Inbox, Books, Recipes and Projects are locked; the admin pool unlocks them so the relation
+  // properties below are created through the choke point.
   await adminPool.query("UPDATE databases SET schema_locked = false WHERE id = ANY($1::uuid[])", [
-    [files.id, inbox.id, books.id, recipes.id],
+    [files.id, inbox.id, books.id, recipes.id, projects.id],
   ]);
   const createRelationProperty = async (source: DatabaseRow, target: DatabaseRow, key: string) =>
     (
@@ -381,8 +439,26 @@ beforeAll(async () => {
   filesRecipe = await createRelationProperty(files, recipes, "recipe");
   filesBook = await createRelationProperty(files, books, "book");
   inboxRecipe = await createRelationProperty(inbox, recipes, "recipe");
+  // One-directional: an edge made from the Recipe is stored with the Recipe as `item_a` and the Files item as `item_b`.
+  recipeScans = await createRelationProperty(recipes, files, "scans");
+  // `Files.primaryProject` is the single-valued side of a one-to-many from Projects, so `relation.set` reaches Files.
+  const primaryFiles = await inTenant(() =>
+    cp.createRelationProperty({
+      sourceDatabaseId: projects.id,
+      key: "primaryFiles",
+      name: "primaryFiles",
+      targetDatabaseId: files.id,
+      cardinality: "one_to_many",
+      inverse: { key: "primaryProject", name: "primaryProject" },
+    }),
+  );
+  if (!primaryFiles.inverseProperty) throw new Error("Files has no primaryProject property");
+  filesPrimaryProject = primaryFiles.inverseProperty;
   filesProjects = await propertyOf(files, "projects");
   projectCompany = await propertyOf(projects, "company");
+  tasksProject = await propertyOf(tasks, "project");
+  eventsProject = await propertyOf(events, "project");
+  watchedWith = await propertyOf(movies, "watchedWith");
 
   booksProject = await itemById(ownerProject(books));
   moviesProject = await itemById(ownerProject(movies));
@@ -409,6 +485,7 @@ beforeAll(async () => {
     recipeAndTrashedProject: await newFile("recipeAndTrashedProject"),
     trashedRecipeOnly: await newFile("trashedRecipeOnly"),
     onBooksProject: await newFile("onBooksProject"),
+    onlyRecipeScan: await newFile("onlyRecipeScan"),
   };
   await link(filesRecipe, file.onlyRecipe, soup);
   await link(filesRecipe, file.recipeAndProject, soup);
@@ -420,6 +497,7 @@ beforeAll(async () => {
   await link(filesProjects, file.recipeAndTrashedProject, oldProject);
   await link(filesRecipe, file.trashedRecipeOnly, trashedRecipe);
   await link(filesProjects, file.onBooksProject, booksProject);
+  await link(recipeScans, soup, file.onlyRecipeScan);
   await inTenant(() => cp.softDeleteItem(projects.id, oldProject.id));
   await inTenant(() => cp.softDeleteItem(recipes.id, trashedRecipe.id));
 
@@ -443,6 +521,16 @@ beforeAll(async () => {
       { ownerProcess: INBOX_MODULE_ID },
     ),
   );
+
+  // A Person whose only live edge leads to a Movie of a closed database: the rule is for Files and Inbox, not for them.
+  const heat = await newItem(movies, { name: "Heat" });
+  alice = await newItem(people, { name: "Alice" });
+  await link(watchedWith, heat, alice);
+  // A visible Task and a visible Event whose project is the system project of the Book database.
+  booksTask = await newItem(tasks, { name: "Books task" });
+  booksEvent = await newItem(events, { name: "Books meeting", date: "2026-03-02" });
+  await link(tasksProject, booksTask, booksProject);
+  await link(eventsProject, booksEvent, booksProject);
 
   agentProjectItemId = await inTenant(() => createTestProjectItem(dataPool));
   const run = await inTenant(() =>
@@ -533,6 +621,7 @@ describe.each(READERS)("the Files items linked only to a disabled app module for
         "recipeAndTrashedProject",
         "trashedRecipeOnly",
         "onBooksProject",
+        "onlyRecipeScan",
       ),
     );
 
@@ -541,7 +630,13 @@ describe.each(READERS)("the Files items linked only to a disabled app module for
   });
 
   it("answer item.get as items that do not exist, and answer it once the app module is on", async () => {
-    const hidden = [file.onlyRecipe, file.onlyBook, file.bookAndRecipe, file.recipeAndTrashedProject];
+    const hidden = [
+      file.onlyRecipe,
+      file.onlyBook,
+      file.bookAndRecipe,
+      file.recipeAndTrashedProject,
+      file.onlyRecipeScan,
+    ];
     const visible = [file.recipeAndProject, file.noEdges, file.trashedRecipeOnly, file.onBooksProject];
 
     for (const item of hidden) {
@@ -577,10 +672,10 @@ describe.each(READERS)("the Files items linked only to a disabled app module for
 
     await setModules({ recipes: true, books: true });
     const [openType, openTargets, openCompanyPath] = await facets();
-    expect(openType).toMatchObject({ all: 8 });
+    expect(openType).toMatchObject({ all: 9 });
     expect(openType?.values.filter((value) => value.count > 0)).toEqual([
       expect.objectContaining({ value: "pdf", count: 4 }),
-      expect.objectContaining({ value: "png", count: 4 }),
+      expect.objectContaining({ value: "png", count: 5 }),
     ]);
     expect(valuesOf(openTargets).sort()).toEqual([booksProject.id, home.id].sort());
     expect(valuesOf(openCompanyPath)).toEqual([acme.id]);
@@ -599,7 +694,92 @@ describe.each(READERS)("the Files items linked only to a disabled app module for
     expect(JSON.stringify(grouped?.groups)).not.toContain(booksProject.id);
 
     await setModules({ recipes: true, books: true });
-    expect((await count({ filter: png }))[0]?.count).toBe(4);
+    expect((await count({ filter: png }))[0]?.count).toBe(5);
+  });
+
+  it("leave the relation filters, the facet over the relation and its none bucket to the edges the reader sees", async () => {
+    const matching = async (filter: unknown) => {
+      const page = await inTenant(() => cp.queryDatabaseItems(files.id, { filter }, undefined, readerOf()));
+      const counted = (
+        await inTenant(() =>
+          cp.countItemsBatch([{ databaseId: files.id, filter }], { resolver: metadataResolver }, readerOf()),
+        )
+      )[0]?.count;
+      expect(counted).toBe(page.items.length);
+      const listed = await inTenant(() => cp.listItems(files.id, { filter, limit: 100, reader: readerOf() }));
+      expect(listed.items.map(nameOf).sort()).toEqual(page.items.map(nameOf).sort());
+      // The facets of the filtered database, and the items the filter marks open, count the same items.
+      const [filtered] = await inTenant(() =>
+        cp.getDatabaseFacets({ databaseId: files.id, filter, facets: ["type"] }, undefined, readerOf()),
+      );
+      const [open] = await inTenant(() =>
+        cp.getDatabaseFacets(
+          { databaseId: files.id, facets: ["type"], extra: { open: filter } },
+          undefined,
+          readerOf(),
+        ),
+      );
+      expect(filtered?.all).toBe(page.items.length);
+      expect(open?.open).toBe(page.items.length);
+      return page.items.map(nameOf).sort();
+    };
+    const projectsNone = async () => {
+      const [facet] = await inTenant(() =>
+        cp.getDatabaseFacets({ databaseId: files.id, facets: ["projects"] }, undefined, readerOf()),
+      );
+      return facet?.values.find((value) => value.value === null)?.count;
+    };
+    const filters = () => ({
+      empty: { type: "relation_is_empty", property: "projects" },
+      notEmpty: { type: "relation_is_not_empty", property: "projects" },
+      onBooks: { type: "relation_contains", property: "projects", value: booksProject.id },
+      notOnBooks: { type: "relation_not_contains", property: "projects", value: booksProject.id },
+      throughCompany: { type: "relation_path_contains", path: ["projects", "company"], value: acme.id },
+      // The second hop ends on the system project of Books: the end of a path is a hidden item too.
+      endsOnBooks: { type: "relation_path_contains", path: ["companies", "projects"], value: booksProject.id },
+    });
+    const everyName = namesOfFiles("recipeAndProject", "noEdges", "trashedRecipeOnly", "onBooksProject");
+
+    // The edge to the hidden project is no edge: the item that has only it has no project, and is on no project.
+    const closed = filters();
+    expect(await matching(closed.empty)).toEqual(namesOfFiles("noEdges", "trashedRecipeOnly", "onBooksProject"));
+    expect(await projectsNone()).toBe(3);
+    expect(await matching(closed.notEmpty)).toEqual(namesOfFiles("recipeAndProject"));
+    expect(await matching(closed.onBooks)).toEqual([]);
+    expect(await matching(closed.notOnBooks)).toEqual(everyName);
+    expect(await matching(closed.throughCompany)).toEqual([]);
+    expect(await matching(closed.endsOnBooks)).toEqual([]);
+
+    // With Books on, the Files items that link to a Book are visible too.
+    await setModules({ books: true });
+    const open = filters();
+    expect(await matching(open.empty)).toEqual(
+      namesOfFiles("noEdges", "trashedRecipeOnly", "onlyBook", "bookAndRecipe"),
+    );
+    expect(await projectsNone()).toBe(4);
+    expect(await matching(open.notEmpty)).toEqual(namesOfFiles("recipeAndProject", "onBooksProject"));
+    expect(await matching(open.onBooks)).toEqual(namesOfFiles("onBooksProject"));
+    expect(await matching(open.notOnBooks)).toEqual(
+      namesOfFiles("recipeAndProject", "noEdges", "trashedRecipeOnly", "onlyBook", "bookAndRecipe"),
+    );
+    expect(await matching(open.throughCompany)).toEqual(namesOfFiles("onBooksProject"));
+    expect(await matching(open.endsOnBooks)).toEqual(namesOfFiles("onBooksProject"));
+  });
+});
+
+describe.each(READERS)("an item of an open database other than Files and Inbox for $name", ({ reader: readerOf }) => {
+  it("stays visible while its only live link leads to a disabled app module, as before", async () => {
+    // The premise: the Person has one edge, and it comes from a Movie of the closed database.
+    const edges = (await snapshot()).edges.filter((edge) => edge.item_a === alice.id || edge.item_b === alice.id);
+    expect(edges).toEqual([expect.objectContaining({ item_b: alice.id })]);
+
+    const names = async () => (await visibleItems(people, readerOf())).map(nameOf);
+    expect(await names()).toContain("Alice");
+    expect(await inTenant(() => cp.findItem(alice.id, undefined, readerOf()))).toMatchObject({ id: alice.id });
+    expect(await inTenant(() => cp.listRelatedCollections(alice.id, metadataResolver, readerOf()))).not.toBeNull();
+
+    await setModules({ movies: true });
+    expect(await names()).toContain("Alice");
   });
 });
 
@@ -611,16 +791,28 @@ describe("the Files items for a reader that follows relations", () => {
   });
   const expansion = expansionOf("projects");
 
-  function relationTargets(item: ItemRow | null, property: string): string[] {
+  /** The field of an object read from an expansion, which is `undefined` for anything else. */
+  function fieldOf(value: unknown, key: string): unknown {
+    return typeof value === "object" && value !== null
+      ? Object.entries(value).find(([name]) => name === key)?.[1]
+      : undefined;
+  }
+
+  const idOf = (value: unknown): string => {
+    const id = fieldOf(value, "id");
+    return typeof id === "string" ? id : "?";
+  };
+
+  function expandedEntries(item: ItemRow | null, property: string): unknown[] {
     if (item === null || !("relations" in item) || typeof item.relations !== "object" || item.relations === null) {
       throw new Error("Expected an item with relations");
     }
     const entries = Object.entries(item.relations).find(([key]) => key === property)?.[1];
-    if (!Array.isArray(entries)) return [];
-    return entries.map((entry: unknown) =>
-      typeof entry === "object" && entry !== null && "id" in entry && typeof entry.id === "string" ? entry.id : "?",
-    );
+    return Array.isArray(entries) ? entries : [];
   }
+
+  const relationTargets = (item: ItemRow | null, property: string): string[] =>
+    expandedEntries(item, property).map(idOf);
 
   async function listedTargets(itemId: string, reader: DatabaseReader, propertyKey?: string): Promise<string[]> {
     const entries = (await inTenant(() => cp.listItemRelations(itemId, undefined, reader))) ?? [];
@@ -704,6 +896,96 @@ describe("the Files items for a reader that follows relations", () => {
       expect(await inTenant(() => cp.listItemRelations(file.onlyRecipe.id, undefined, reader()))).not.toBeNull();
     },
   );
+
+  it.each(READERS)(
+    "omits a hidden system project that is nested in the projection of another relation, for $name",
+    async ({ reader }) => {
+      // The Company's Files, and for each of them its Projects: the Files item that is on the Books project lists it.
+      const nested = { relations: { files: ["projects"] }, resolver: metadataResolver };
+      const nestedProjects = async (): Promise<string[]> => {
+        const company = await inTenant(() => cp.findItem(acme.id, nested, reader()));
+        const entry = expandedEntries(company, "files").find((candidate) => idOf(candidate) === file.onBooksProject.id);
+        const projects = fieldOf(fieldOf(entry, "properties"), "projects");
+        if (!Array.isArray(projects)) throw new Error("Expected the nested projects of the Files item on the Company");
+        return projects.map(idOf);
+      };
+
+      expect(await nestedProjects()).toEqual([]);
+
+      await setModules({ books: true });
+      expect(await nestedProjects()).toEqual([booksProject.id]);
+    },
+  );
+
+  it.each(READERS)(
+    "counts no task or event that reaches a Company only through a hidden system project, for $name",
+    async ({ reader }) => {
+      const routeCounts = async () => {
+        const rows = (await inTenant(() => cp.listRelatedCollections(acme.id, metadataResolver, reader()))) ?? [];
+        return {
+          tasks: rows.find((row) => row.databaseId === tasks.id)?.count,
+          events: rows.find((row) => row.databaseId === events.id)?.count,
+        };
+      };
+
+      expect(await routeCounts()).toEqual({ tasks: undefined, events: undefined });
+
+      await setModules({ books: true });
+      expect(await routeCounts()).toEqual({ tasks: 1, events: 1 });
+    },
+  );
+});
+
+describe.each(READERS)(
+  "the links and derived values of an item that stays visible for $name",
+  ({ reader: readerOf }) => {
+    const sourcesOf = (links: Map<string, Record<string, { sources: unknown[] }>>, itemId: string, key: string) =>
+      JSON.stringify(links.get(itemId)?.[key]?.sources ?? []);
+
+    it("leave out the system project of a disabled app module as the source of a link, and show it once the app module is on", async () => {
+      const links = () =>
+        inTenant(() => cp.getValueLinksForItems([file.onBooksProject.id, booksEvent.id], true, undefined, readerOf()));
+
+      const closed = await links();
+      expect(sourcesOf(closed, file.onBooksProject.id, "companies")).not.toContain(booksProject.id);
+      expect(sourcesOf(closed, booksEvent.id, "company")).not.toContain(booksProject.id);
+
+      await setModules({ books: true });
+      const open = await links();
+      expect(sourcesOf(open, file.onBooksProject.id, "companies")).toContain(booksProject.id);
+      expect(sourcesOf(open, booksEvent.id, "company")).toContain(booksProject.id);
+    });
+
+    it("leave out the system project, and the Company it leads to, of the derived values of an Event", async () => {
+      const derived = async () =>
+        (await inTenant(() => cp.getDerivedValuesForItems([booksEvent.id], readerOf()))).get(booksEvent.id);
+
+      expect(await derived()).toBeUndefined();
+
+      await setModules({ books: true });
+      expect(await derived()).toMatchObject({
+        company: { projectIds: [booksProject.id], values: [{ id: acme.id }] },
+      });
+    });
+
+    it("leave out the system project of a link source that arrives with preloaded derived values", async () => {
+      const derived = await inTenant(() => cp.getDerivedValuesForItems([booksEvent.id]));
+      const links = await inTenant(() => cp.getValueLinksForItems([booksEvent.id], true, derived, readerOf()));
+
+      expect(sourcesOf(links, booksEvent.id, "company")).not.toContain(booksProject.id);
+    });
+  },
+);
+
+describe("the links and derived values for the system", () => {
+  it("show the system project of a disabled app module, which no switch restricts", async () => {
+    const links = await inTenant(() => cp.getValueLinksForItems([file.onBooksProject.id, booksEvent.id], true));
+    const derived = await inTenant(() => cp.getDerivedValuesForItems([booksEvent.id]));
+
+    expect(JSON.stringify(links.get(file.onBooksProject.id)?.companies)).toContain(booksProject.id);
+    expect(JSON.stringify(links.get(booksEvent.id)?.company)).toContain(booksProject.id);
+    expect(derived.get(booksEvent.id)?.company?.projectIds).toEqual([booksProject.id]);
+  });
 });
 
 describe.each(READERS)("the Inbox items linked only to a disabled app module for $name", ({ reader: readerOf }) => {
@@ -792,16 +1074,25 @@ describe("a curated view", () => {
     for (const item of [home, booksProject, file.onlyRecipe, file.noEdges]) {
       await inTenant(() => cp.addViewItem({ viewId: curated.id, itemId: item.id, actor: { type: "user" } }));
     }
-    const read = () => inTenant(() => cp.queryViewItems(curated.id, { includeCount: true }, undefined, reader()));
+    // The trash listing of a curated view reads its members through another statement than its live page does.
+    const reads = [
+      { name: "the live page", input: { includeCount: true } },
+      { name: "the trash listing", input: { includeCount: true, inTrash: true } },
+    ];
 
-    const closed = await read();
-    expect(idsOf(closed.items)).toEqual([home.id, file.noEdges.id].sort());
-    expect(closed.totalCount).toBe(2);
+    for (const { name, input } of reads) {
+      const read = () => inTenant(() => cp.queryViewItems(curated.id, input, undefined, reader()));
+      const closed = await read();
+      expect(idsOf(closed.items), name).toEqual([home.id, file.noEdges.id].sort());
+      expect(closed.totalCount, name).toBe(2);
+    }
 
     await setModules({ books: true, recipes: true });
-    const open = await read();
-    expect(idsOf(open.items)).toEqual([home.id, booksProject.id, file.onlyRecipe.id, file.noEdges.id].sort());
-    expect(open.totalCount).toBe(4);
+    for (const { name, input } of reads) {
+      const open = await inTenant(() => cp.queryViewItems(curated.id, input, undefined, reader()));
+      expect(idsOf(open.items), name).toEqual([home.id, booksProject.id, file.onlyRecipe.id, file.noEdges.id].sort());
+      expect(open.totalCount, name).toBe(4);
+    }
   });
 });
 
@@ -820,6 +1111,8 @@ describe.each(WRITERS)("$name asking for a write to a hidden item", ({ writer })
     name: string;
     /** Makes the rows the write acts on as the system writer, and answers the write. */
     prepare: () => Promise<() => Promise<unknown>>;
+    /** The write changes no row once it is allowed (it repeats an edge, or clears an edge that is not there). */
+    noChange?: true;
   }
 
   const hiddenWrites: HiddenWrite[] = [
@@ -893,11 +1186,101 @@ describe.each(WRITERS)("$name asking for a write to a hidden item", ({ writer })
           );
       },
     },
+    {
+      name: "setting the single-valued relation of a Files item linked only to a Recipe",
+      prepare: async () => {
+        const item = await newItem(files, { name: "Scan thirteen", type: "pdf" });
+        await link(filesRecipe, item, soup);
+        return () =>
+          inTenant(() =>
+            cp.setRelation(
+              { relationPropertyId: filesPrimaryProject.id, callerItemId: item.id, targetItemId: home.id },
+              writer(),
+            ),
+          );
+      },
+    },
+    {
+      name: "setting the project of a visible task to the system project of a Book database",
+      prepare: async () => {
+        const task = await newItem(tasks, { name: "Task one" });
+        return () =>
+          inTenant(() =>
+            cp.setRelation(
+              { relationPropertyId: tasksProject.id, callerItemId: task.id, targetItemId: booksProject.id },
+              writer(),
+            ),
+          );
+      },
+    },
+    {
+      name: "clearing the single-valued relation of a Files item linked only to a Recipe",
+      noChange: true,
+      prepare: async () => {
+        const item = await newItem(files, { name: "Scan sixteen", type: "pdf" });
+        await link(filesRecipe, item, soup);
+        return () =>
+          inTenant(() =>
+            cp.setRelation(
+              { relationPropertyId: filesPrimaryProject.id, callerItemId: item.id, targetItemId: null },
+              writer(),
+            ),
+          );
+      },
+    },
+    {
+      name: "setting the project of a visible task again to the system project of a Book database",
+      noChange: true,
+      prepare: async () => {
+        const task = await newItem(tasks, { name: "Task three" });
+        await link(tasksProject, task, booksProject);
+        return () =>
+          inTenant(() =>
+            cp.setRelation(
+              { relationPropertyId: tasksProject.id, callerItemId: task.id, targetItemId: booksProject.id },
+              writer(),
+            ),
+          );
+      },
+    },
+    {
+      name: "updating the metadata of the relation of a Files item linked only to a Recipe",
+      prepare: async () => {
+        const item = await newItem(files, { name: "Scan fourteen", type: "pdf" });
+        await link(filesRecipe, item, soup);
+        return () =>
+          inTenant(() =>
+            cp.updateRelation(
+              { relationPropertyId: filesRecipe.id, callerItemId: item.id, targetItemId: soup.id, metadata: { n: 1 } },
+              writer(),
+            ),
+          );
+      },
+    },
+    {
+      name: "updating the metadata of the relation of a visible Files item to the system project of a Book database",
+      prepare: async () => {
+        const item = await newItem(files, { name: "Scan fifteen", type: "pdf" });
+        await link(filesProjects, item, booksProject);
+        return () =>
+          inTenant(() =>
+            cp.updateRelation(
+              {
+                relationPropertyId: filesProjects.id,
+                callerItemId: item.id,
+                targetItemId: booksProject.id,
+                metadata: { n: 1 },
+              },
+              writer(),
+            ),
+          );
+      },
+    },
   ];
 
   it.each(hiddenWrites)(
     "is refused $name while its app module is off, and changes nothing, then the call succeeds once it is on",
-    async ({ prepare }) => {
+    async ({ prepare, noChange }) => {
       const write = await prepare();
       const before = await snapshot();
 
@@ -907,7 +1290,8 @@ describe.each(WRITERS)("$name asking for a write to a hidden item", ({ writer })
 
       await setModules({ books: true, recipes: true });
       await expect(write()).resolves.toBeDefined();
-      expect(await snapshot()).not.toEqual(before);
+      if (noChange) expect(await snapshot()).toEqual(before);
+      else expect(await snapshot()).not.toEqual(before);
     },
   );
 
@@ -944,6 +1328,68 @@ describe.each(WRITERS)("$name asking for a write to a hidden item", ({ writer })
     });
     await expect(update(home, "Home, renamed")).resolves.toMatchObject({ properties: { name: "Home, renamed" } });
   });
+});
+
+describe.each(WRITERS)("$name asking to unlink or relink the link of a hidden item", ({ writer }) => {
+  const requests = [
+    {
+      name: "an unlink",
+      run: (item: ItemRow) => cp.unlinkValue({ itemId: item.id, propertyKey: "companies" }, writer()),
+    },
+    {
+      name: "a relink",
+      run: (item: ItemRow) => cp.relinkValue({ itemId: item.id, propertyKey: "companies" }, undefined, writer()),
+    },
+  ];
+
+  it.each(requests)(
+    "is refused $name while its app module is off and changes nothing, then the person is served once it is on",
+    async ({ run }) => {
+      const item = await hiddenFileWithCompanyLink("Linked scan one");
+      const before = await snapshot();
+      const linkBefore = await companyLinkOf(item);
+
+      expect(await refusalOf(() => inTenant(() => run(item)))).toMatchObject(APP_MODULE_DISABLED);
+      expect(await snapshot()).toEqual(before);
+      expect(await companyLinkOf(item)).toEqual(linkBefore);
+
+      await setModules({ recipes: true });
+      await expect(
+        inTenant(() => cp.unlinkValue({ itemId: item.id, propertyKey: "companies" }, "user")),
+      ).resolves.toMatchObject({ valueKind: "inheritedBroken" });
+    },
+  );
+});
+
+describe.each(WRITERS)("$name asking for a relation.set that replaces an edge to a hidden item", ({ writer }) => {
+  const replacements = [
+    { name: "with another project", targetItemId: () => home.id, projects: () => [home.id] },
+    { name: "with nothing", targetItemId: () => null, projects: (): string[] => [] },
+  ];
+
+  it.each(replacements)(
+    "is not refused when the old project is the system project of a disabled app module, $name",
+    async ({ targetItemId, projects: expected }) => {
+      const task = await newItem(tasks, { name: "Task two" });
+      await link(tasksProject, task, booksProject);
+      const projectsOf = async () =>
+        ((await inTenant(() => cp.listItemRelations(task.id, tasksProject.id))) ?? []).flatMap((entry) =>
+          "targetItemId" in entry ? [entry.targetItemId] : [],
+        );
+      expect(await projectsOf()).toEqual([booksProject.id]);
+
+      await expect(
+        inTenant(() =>
+          cp.setRelation(
+            { relationPropertyId: tasksProject.id, callerItemId: task.id, targetItemId: targetItemId() },
+            writer(),
+          ),
+        ),
+      ).resolves.not.toBeUndefined();
+
+      expect(await projectsOf()).toEqual(expected());
+    },
+  );
 });
 
 describe("the system writer and what an allowed write causes", () => {
@@ -996,6 +1442,34 @@ const PROJECTED_REQUESTS: ProjectedRequest[] = [
         operation: "relation.put",
         input: { relationPropertyId: filesProjects.id, callerItemId: item.id, targetItemId: home.id },
       };
+    },
+  },
+  {
+    name: "a relation.set from a Files item linked only to a Recipe",
+    prepare: async () => {
+      const item = await newItem(files, { name: "Scan sixteen", type: "pdf" });
+      await link(filesRecipe, item, soup);
+      return {
+        operation: "relation.set",
+        input: { relationPropertyId: filesPrimaryProject.id, callerItemId: item.id, targetItemId: home.id },
+      };
+    },
+  },
+  {
+    name: "a relation.set to the system project of a Book database",
+    prepare: async () => {
+      const task = await newItem(tasks, { name: "Task three" });
+      return {
+        operation: "relation.set",
+        input: { relationPropertyId: tasksProject.id, callerItemId: task.id, targetItemId: booksProject.id },
+      };
+    },
+  },
+  {
+    name: "a link.unlink of the company link of a Files item linked only to a Recipe by an agent project",
+    prepare: async () => {
+      const item = await hiddenFileWithCompanyLink("Linked scan two");
+      return { operation: "link.unlink", input: { itemId: item.id, propertyKey: "companies" }, agentProjectItemId };
     },
   },
   {
@@ -1140,5 +1614,115 @@ describe("the switch rows a write to a satellite holds", () => {
 
     expect(await outcome).toMatchObject(APP_MODULE_DISABLED);
     expect(await snapshot()).toEqual(before);
+  });
+
+  it("makes a PATCH disabling the app module wait for a write to the system project of its database", async () => {
+    await setModules({ books: true });
+    // The system project is an item of Projects, which no app module owns: only the item check holds the switches.
+    const write = await holdTransaction((client) =>
+      updateItemWithClient(
+        client,
+        { databaseId: projects.id, itemId: booksProject.id, propertiesPatch: { name: "Held project" } },
+        { writer: person },
+      ),
+    );
+    const patch = setModules({ books: false });
+
+    try {
+      expect(await waitUntilBlockedBy(write.pid, LOCK_PATIENCE_MS)).toBe(true);
+    } finally {
+      write.release();
+    }
+    await Promise.all([write.done, patch]);
+
+    await expect(
+      inTenant(() =>
+        cp.updateItem(
+          { databaseId: projects.id, itemId: booksProject.id, propertiesPatch: { name: "Late" } },
+          undefined,
+          undefined,
+          person,
+        ),
+      ),
+    ).rejects.toMatchObject(APP_MODULE_DISABLED);
+  });
+});
+
+/** How long a change that must not wait for a lock is given to complete. */
+const OPEN_WAIT_MS = 2_000;
+
+/**
+ * Runs `change` while a transaction that has done `read` is still open. "waiting" when a backend waits for a lock that
+ * transaction holds, "finished" when `change` completed first, "neither" when `patienceMs` ran out. The transaction
+ * ends afterwards either way.
+ */
+async function changeDuringRead(
+  read: (client: PoolClient) => Promise<unknown>,
+  change: () => Promise<void>,
+  patienceMs: number,
+): Promise<"finished" | "waiting" | "neither"> {
+  const reading = await holdTransaction(read);
+  const changing = change();
+  const giveUp = { set: false };
+  const waiting = (async () => {
+    const deadline = Date.now() + patienceMs;
+    while (Date.now() < deadline && !giveUp.set) {
+      if (await someoneWaitsFor(reading.pid)) return true;
+      await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+    }
+    return false;
+  })();
+  try {
+    return await Promise.race([
+      changing.then(() => "finished" as const),
+      waiting.then((blocked) => (blocked ? ("waiting" as const) : ("neither" as const))),
+    ]);
+  } finally {
+    giveUp.set = true;
+    reading.release();
+    await Promise.all([reading.done, changing, waiting]);
+  }
+}
+
+describe("the switch rows a point read of a satellite holds", () => {
+  const reads = [
+    {
+      name: "the item check of item.get and the page operations of an item",
+      read: (client: PoolClient) => isAppModuleSatellite(client, booksProject.id),
+    },
+    {
+      name: "relation.list",
+      read: (client: PoolClient) => listItemRelationsWithClient(client, booksProject.id, undefined, PERSON_READER),
+    },
+    {
+      name: "item.related",
+      read: (client: PoolClient) => listRelatedWithClient(client, booksProject.id, metadataResolver, PERSON_READER),
+    },
+    {
+      name: "the page access of an item",
+      read: (client: PoolClient) => assertAgentPageAccess(client, PERSON_READER, booksProject.id, "read"),
+    },
+  ];
+
+  it.each(reads)(
+    "makes a PATCH disabling the app module wait for a transaction that read an item of Projects through $name",
+    async ({ read }) => {
+      await setModules({ books: true });
+
+      expect(await changeDuringRead(read, () => setModules({ books: false }), LOCK_PATIENCE_MS)).toBe("waiting");
+      expect(await inTenant(() => cp.findItem(booksProject.id, undefined, PERSON_READER))).toBeNull();
+    },
+  );
+
+  it("does not make a PATCH wait for a transaction that read an item of a database that cannot hold a satellite", async () => {
+    await setModules({ books: true });
+
+    const outcome = await changeDuringRead(
+      (client) => isAppModuleSatellite(client, acme.id),
+      () => setModules({ books: false }),
+      OPEN_WAIT_MS,
+    );
+
+    expect(outcome).toBe("finished");
   });
 });

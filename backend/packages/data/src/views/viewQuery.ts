@@ -217,7 +217,14 @@ async function queryItemsCore(
   const filterContext = filterNode ? await resolveFilterCompileContext(client, filterNode, options.now) : undefined;
   const compiledFilterSql = filterNode
     ? (params: unknown[]) =>
-        compileFilterNode(filterNode, filterProperties!, params, filterContext, options.closedDatabaseIds)
+        compileFilterNode(
+          filterNode,
+          filterProperties!,
+          params,
+          filterContext,
+          options.closedDatabaseIds,
+          options.excludeAppModuleSatellites === true,
+        )
     : undefined;
   const withoutInherited =
     options.excludeInheritedSensitiveFor !== undefined

@@ -181,7 +181,14 @@ function startStatement(scope: FacetScope): FacetStatement {
   ];
   if (scope.filter) {
     conditions.push(
-      compileFilterNode(scope.filter, scope.filterProperties, params, scope.context, scope.closedDatabaseIds),
+      compileFilterNode(
+        scope.filter,
+        scope.filterProperties,
+        params,
+        scope.context,
+        scope.closedDatabaseIds,
+        scope.hideAppModuleSatellites,
+      ),
     );
   }
   if (scope.hideAppModuleSatellites) {
@@ -190,7 +197,14 @@ function startStatement(scope: FacetScope): FacetStatement {
     );
   }
   const openSql = scope.open
-    ? compileFilterNode(scope.open, scope.filterProperties, params, scope.context, scope.closedDatabaseIds)
+    ? compileFilterNode(
+        scope.open,
+        scope.filterProperties,
+        params,
+        scope.context,
+        scope.closedDatabaseIds,
+        scope.hideAppModuleSatellites,
+      )
     : "false";
   return {
     params,
@@ -421,6 +435,7 @@ async function countMatches(client: PoolClient, scope: FacetScope, conditions: F
         statement.params,
         scope.context,
         scope.closedDatabaseIds,
+        scope.hideAppModuleSatellites,
       );
       return `(${statement.bind(String(index))}::text, ${matches})`;
     }),

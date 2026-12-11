@@ -6,7 +6,6 @@ import {
   appModuleClosedSql,
   isAppModuleSatellite,
   lockAppModuleSwitchesOfDatabase,
-  lockAppModuleSwitchesOfItem,
 } from "../appModules/closedAppModuleDatabases.js";
 import * as databasesStore from "./databasesStore.js";
 
@@ -62,13 +61,12 @@ export async function assertDatabaseAppModuleOpen(client: PoolClient, databaseId
  * `app_module_disabled`. The same callers run it as run `assertDatabaseAppModuleOpen`, and it never runs for the system
  * writer or for what a hook, link rule or cascade writes.
  *
- * For an item that can be a satellite (it lies in Projects, Files or Inbox) the switch rows are first taken `FOR SHARE`
- * in `module_key` order, as `assertDatabaseAppModuleOpen` takes them, so a `PATCH /api/app-modules` that disables the
- * app module waits for this transaction and one that committed first is seen. An item that does not exist passes: the
- * checks that follow answer for it. The message names no item content.
+ * For an item that can be a satellite (it lies in Projects, Files or Inbox) `isAppModuleSatellite` first takes the switch
+ * rows `FOR SHARE` in `module_key` order, as `assertDatabaseAppModuleOpen` takes them, so a `PATCH /api/app-modules`
+ * that disables the app module waits for this transaction and one that committed first is seen. An item that does not
+ * exist passes: the checks that follow answer for it. The message names no item content.
  */
 export async function assertItemAppModuleOpen(client: PoolClient, itemId: string): Promise<void> {
-  await lockAppModuleSwitchesOfItem(client, itemId);
   if (!(await isAppModuleSatellite(client, itemId))) return;
   throw new ForbiddenError(
     `Item ${itemId} belongs to an app module that is switched off and cannot be written to`,

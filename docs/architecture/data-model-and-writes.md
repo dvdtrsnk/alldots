@@ -492,19 +492,30 @@ and its gates are in
     `item.count` (plain, filtered and grouped), `database.facets` and filtered and curated `view.query`
     (`excludeAppModuleSatellites`, or the condition of the statement itself), so a page, its cursor and its count
     cover the same items. A satellite that is the target of a relation is left out as if the edge did not exist: in
-    `relation.list`, in an expansion at the top level and nested, in the counts of `item.related`, among the values of
-    a facet over a relation and in the groups of a count by a relation. The satellite itself answers `item.get`,
+    `relation.list`, in an expansion at the top level and nested, in the counts of `item.related` (its route filters
+    compile like any filter), among the values of a facet over a relation and in the groups of a count by a relation.
+    The relation conditions of a filter (`relation_is_empty`, `relation_is_not_empty`, `relation_contains`,
+    `relation_not_contains` and `relation_path_contains`, through the intermediate item and the item the path ends
+    on) ignore such an edge too, so a filter, a facet and a count agree with the relations the reader reads. A project
+    that is a satellite is no source of a value link (`include=links`) and no project of the derived values
+    (`include=derived`): a derived Company that only it leads to is left out. The satellite itself answers `item.get`,
     `relation.list` and `item.related` with `null`, which the services turn into the 404 of an item that does not
-    exist, and every page operation refuses its page and the pages below it as a missing item. Global search lists no
-    satellite in any item group, whoever asks. These reads take no switch lock, like the other listings.
+    exist, and every page operation refuses its page and the pages below it as a missing item. That answer follows
+    the database's own access check. Global search lists no satellite in any item group, whoever asks. The listings
+    take no switch lock, like the other listings. A point read does: `isAppModuleSatellite` first takes the switch
+    rows of the tenant `FOR SHARE` in `module_key` order for an item of Projects, Files or Inbox, so a
+    `PATCH /api/app-modules` that disables the app module waits for a read that decided the item is no satellite and
+    a read that starts after it committed sees the app module off. An item of another database takes no lock.
   - Writes (`assertItemAppModuleOpen` in `chokePoint/databaseGuards.ts`). A write that a person, an agent run or an
     external client requested against a satellite is refused with 403 `app_module_disabled`, in the places
     `assertDatabaseAppModuleOpen` runs: the idempotent replay of a create (only a replay can name an existing item),
     `updateItemWithClient`, `itemDeleteWithClient`, `restoreItemWithClient`, the relation writes for the caller and
     the target the call names, link unlink and relink for the item, and `computeDestructiveResourceProjection` for
-    each kind it projects. The system writer is not refused, nor is what a hook, a link rule or a cascade writes. For
-    an item of Projects, Files or Inbox, which are the databases a satellite can lie in, the check first takes the
-    switch rows of the tenant `FOR SHARE` in `module_key` order (`lockAppModuleSwitchesOfItem`), as
+    each kind it projects. The system writer is not refused, nor is what a hook, a link rule or a cascade writes: a
+    `relation.set` checks the caller and the new target it names, and the edge it replaces goes as a consequence of
+    the request, so replacing or clearing an edge to a satellite is allowed and its refusal would name an item the
+    actor never mentioned. For an item of Projects, Files or Inbox, which are the databases a satellite can lie in,
+    the check first takes the switch rows of the tenant `FOR SHARE` in `module_key` order (`isAppModuleSatellite`), as
     `lockAppModuleSwitchesOfDatabase` does, so a `PATCH /api/app-modules` that disables the app module waits for a
     write that passed the check and a write that starts after it commits is refused; an item of another database takes
     no lock.

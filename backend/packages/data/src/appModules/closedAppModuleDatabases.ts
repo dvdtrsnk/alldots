@@ -113,7 +113,7 @@ const LINK_ONLY_SATELLITE_MODULE_IDS: readonly string[] = [FILES_MODULE_ID, INBO
  *
  * `ref` holds column expressions written by the caller (`items.id`, `i.database_id`), never values. Binds its own value
  * into `params`, which already holds every earlier one. Reads the switches without a lock, as the listings it filters
- * do; a write that must hold them takes them first (`lockAppModuleSwitchesOfItem`).
+ * do; the point reads and the write guard hold them (`isAppModuleSatellite`).
  */
 export function appModuleSatelliteHiddenSql(params: unknown[], ref: { itemId: string; databaseId: string }): string {
   params.push(LINK_ONLY_SATELLITE_MODULE_IDS);
@@ -150,8 +150,15 @@ export async function listAppModuleSatelliteIds(
   return new Set(rows.map((row) => row.id));
 }
 
-/** Whether the item is a satellite of a disabled app module; an item that does not exist is not. */
+/**
+ * Whether the item is a satellite of a disabled app module; an item that does not exist is not. For the point reads and
+ * the write guard, so it first takes the switch rows `FOR SHARE` as `lockAppModuleSwitchesOfItem` says, which makes a
+ * `PATCH /api/app-modules` that disables the app module wait for the transaction that decided "not a satellite", and a
+ * transaction that starts after the `PATCH` committed see the switch off. The listings read the switches without a
+ * lock (`appModuleSatelliteHiddenSql`).
+ */
 export async function isAppModuleSatellite(client: PoolClient, itemId: string): Promise<boolean> {
+  await lockAppModuleSwitchesOfItem(client, itemId);
   const params: unknown[] = [itemId];
   const hidden = appModuleSatelliteHiddenSql(params, { itemId: "i.id", databaseId: "i.database_id" });
   const { rows } = await client.query<ItemIdRow>(`SELECT i.id FROM items i WHERE i.id = $1 AND ${hidden}`, params);
@@ -164,7 +171,7 @@ export async function isAppModuleSatellite(client: PoolClient, itemId: string): 
  * way for a database an app module owns. An item of another database locks nothing. Catalog constants and one bound
  * id only.
  */
-export async function lockAppModuleSwitchesOfItem(client: PoolClient, itemId: string): Promise<void> {
+async function lockAppModuleSwitchesOfItem(client: PoolClient, itemId: string): Promise<void> {
   await client.query(
     `SELECT m.module_key FROM tenant_app_modules m
       WHERE m.tenant_id = (SELECT d.tenant_id FROM items i JOIN databases d ON d.id = i.database_id

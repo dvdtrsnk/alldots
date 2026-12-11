@@ -204,8 +204,10 @@ The project set on a mail thread never takes part in a send decision.
 - A satellite of a disabled app module, an item of an open database that exists only for it (the system project of a
   closed database, a Files or Inbox item whose live links all lead to closed databases; data-model-and-writes.md,
   *App modules*), is hidden from all three readers in the listings and answers a point read as an item that does not
-  exist, ahead of grants and sensitivity. A write requested against one gets the same 403 `app_module_disabled` as a
-  write to a closed database.
+  exist. That answer follows the database's own access check, so grants and inherited sensitivity decide first: an
+  agent project without `read` on Projects or Files gets the grant refusal, not the missing item. A write requested
+  against one gets the same 403 `app_module_disabled` as a write to a closed database, and that one runs ahead of the
+  access check.
 - The signed-in person is the third reader (`PERSON_READER`): a REST session that is not acting for an agent, which
   `readerOf` in `genericApplicationService.ts` maps to it. Its access is `none` for a closed database and `write`
   otherwise; sensitivity, grants and the per-turn allowance do not apply, so the person still reads every sensitive

@@ -3,7 +3,6 @@
 import type { PoolClient } from "pg";
 import {
   assertReaderDatabaseAccess,
-  excludeAppModuleSatellites,
   listUnreadableDatabaseIds,
   type DatabaseReader,
 } from "../agentGrants/agentDatabaseAccess.js";
@@ -68,7 +67,12 @@ function directFilter(propertyKeys: readonly string[], itemId: string): FilterNo
   return nodes.length === 1 ? nodes[0]! : { type: "or", nodes };
 }
 
-/** Counted by the same statement `item.count` runs, for a reader without the satellites of a disabled app module. */
+/**
+ * Counted by the statement `item.count` runs. For a reader the route's relation conditions ignore the edges to a
+ * satellite of a disabled app module, as its relation reads do. No satellite is itself counted: a route selects Tasks,
+ * Events, Files, Health records and Transcripts by an edge to a Project or a Company, which a Files item of only
+ * closed databases does not have.
+ */
 async function countSelected(
   client: PoolClient,
   databaseId: string,
@@ -79,9 +83,9 @@ async function countSelected(
     client,
     await propertiesStore.listPropertiesByDatabase(client, databaseId),
   );
-  const compiled = (params: unknown[]) => compileFilterNode(filter, properties, params);
   const { count } = await itemsStore.countItemsGrouped(client, databaseId, {
-    buildFilterSql: reader === undefined ? compiled : excludeAppModuleSatellites(compiled),
+    buildFilterSql: (params) =>
+      compileFilterNode(filter, properties, params, undefined, undefined, reader !== undefined),
   });
   return count;
 }

@@ -65,6 +65,8 @@ describe("the satellites of a disabled app module over REST", () => {
   let onlyRecipe: ItemRow;
   let recipeAndProject: ItemRow;
   let noEdges: ItemRow;
+  let onBooksProject: ItemRow;
+  let booksEvent: ItemRow;
 
   const inTenantZero = <T>(fn: () => Promise<T>): Promise<T> => runInTenant(getTenantZeroId(), fn);
 
@@ -160,6 +162,24 @@ describe("the satellites of a disabled app module over REST", () => {
     await link(filesRecipe.property.id, recipeAndProject, soup);
     await link(filesProjects.id, recipeAndProject, home);
 
+    // A visible Event whose project is the Books project, and the Company of that project: what `include=links,derived`
+    // derives for the Event leads through the system project.
+    const acme = await inTenantZero(() =>
+      cp.createItem({ databaseId: databaseOf("companies").id, properties: { name: "Acme" } }),
+    );
+    const projectCompany = await inTenantZero(() => cp.getPropertyByKey(projects.id, "company"));
+    const eventsProject = await inTenantZero(() => cp.getPropertyByKey(databaseOf("events").id, "project"));
+    if (!projectCompany || !eventsProject) throw new Error("Projects or Events lack a relation property");
+    booksEvent = await inTenantZero(() =>
+      cp.createItem({ databaseId: databaseOf("events").id, properties: { name: "Books meeting", date: "2026-03-02" } }),
+    );
+    await link(projectCompany.id, booksProject, acme);
+    await link(eventsProject.id, booksEvent, booksProject);
+    // A Files item that stays visible with the Books project as its only project, which the link rule gives the
+    // Company of that project: the Books project is the source of its `companies` link.
+    onBooksProject = await newFile("On the Books project");
+    await link(filesProjects.id, onBooksProject, booksProject);
+
     const dispatch = await createDispatcher(runtimePool, {
       passwordResetMailer: noopMailer,
       appBaseUrl: "http://localhost",
@@ -210,8 +230,10 @@ describe("the satellites of a disabled app module over REST", () => {
 
     const hidden = await call(reader.headers, "GET", `/api/items/${onlyRecipe.id}`);
     expect(hidden.status).toBe(404);
-    expect(await queriedIds(reader.headers, files)).toEqual([recipeAndProject.id, noEdges.id].sort());
-    expect(await countedItems(reader.headers, files)).toBe(2);
+    expect(await queriedIds(reader.headers, files)).toEqual(
+      [onBooksProject.id, recipeAndProject.id, noEdges.id].sort(),
+    );
+    expect(await countedItems(reader.headers, files)).toBe(3);
     const listed = await call(reader.headers, "GET", `/api/items/${recipeAndProject.id}/relations`);
     expect(
       relationsBody.parse(listed.body).relations.map((relation) => [relation.propertyKey, relation.targetItemId]),
@@ -219,8 +241,10 @@ describe("the satellites of a disabled app module over REST", () => {
 
     await setModules({ recipes: true });
     expect((await call(reader.headers, "GET", `/api/items/${onlyRecipe.id}`)).status).toBe(200);
-    expect(await queriedIds(reader.headers, files)).toEqual([onlyRecipe.id, recipeAndProject.id, noEdges.id].sort());
-    expect(await countedItems(reader.headers, files)).toBe(3);
+    expect(await queriedIds(reader.headers, files)).toEqual(
+      [onlyRecipe.id, onBooksProject.id, recipeAndProject.id, noEdges.id].sort(),
+    );
+    expect(await countedItems(reader.headers, files)).toBe(4);
     const open = await call(reader.headers, "GET", `/api/items/${recipeAndProject.id}/relations`);
     expect(
       relationsBody
@@ -248,5 +272,26 @@ describe("the satellites of a disabled app module over REST", () => {
     await setModules({ recipes: true });
     expect((await patch(onlyRecipe, "Only recipe, renamed")).status).toBe(200);
     expect(await nameOf(onlyRecipe.id)).toBe("Only recipe, renamed");
+  });
+
+  it("leaves the system project out of the links and derived values of a visible item, and shows it with books on", async () => {
+    const reads = [
+      { name: "an Event of the Books project", item: () => booksEvent, include: "links,derived" },
+      { name: "a Files item on the Books project", item: () => onBooksProject, include: "links" },
+    ];
+    const read = async (item: ItemRow, include: string) => {
+      const answer = await call(humanHeaders, "GET", `/api/items/${item.id}?include=${include}`);
+      expect(answer.status).toBe(200);
+      return JSON.stringify(answer.body);
+    };
+
+    for (const { name, item, include } of reads) {
+      expect(await read(item(), include), name).not.toContain(booksProject.id);
+    }
+
+    await setModules({ books: true });
+    for (const { name, item, include } of reads) {
+      expect(await read(item(), include), name).toContain(booksProject.id);
+    }
   });
 });
