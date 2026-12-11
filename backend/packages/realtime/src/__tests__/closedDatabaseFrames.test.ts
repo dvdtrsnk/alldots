@@ -1,7 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Pool } from "pg";
+import type { Pool, PoolClient } from "pg";
+import * as encoding from "lib0/encoding";
+import * as syncProtocol from "y-protocols/sync.js";
+import * as Y from "yjs";
 import { WebSocket, type RawData } from "ws";
 import {
   createChokePoint,
@@ -17,7 +20,9 @@ import {
 } from "@alldots/data";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "@alldots/data/testSupport";
 import { runInTenant } from "@alldots/shared";
-import { decodeDocId, parseBinaryFrame } from "../protocolV1.js";
+import { createClosedDatabaseGate, type DatabaseInvalidation } from "../closedDatabaseGate.js";
+import { createDocSyncRegistry, type DocSyncRegistry } from "../docSync.js";
+import { appendClientUpdateId, decodeDocId, parseBinaryFrame } from "../protocolV1.js";
 import { publishRealtimeMessage } from "../pgNotifyPublisher.js";
 import { createSyncServer, type SyncServer } from "../syncServer.js";
 import { wireRealtimeHooks } from "../wireHooks.js";
@@ -37,8 +42,10 @@ vi.mock("@alldots/shared", async (importOriginal) => {
 type AppModuleKey = "books" | "movies" | "recipes";
 const APP_MODULE_KEYS: readonly AppModuleKey[] = ["books", "movies", "recipes"];
 
+type Frame = Record<string, unknown>;
+
 interface Inbox {
-  frames: Array<Record<string, unknown>>;
+  frames: Frame[];
   /** The document ids of the binary frames received. */
   documents: string[];
 }
@@ -68,6 +75,10 @@ function messageBytes(data: RawData): Buffer {
 
 const messageText = (data: RawData): string => messageBytes(data).toString("utf8");
 
+function isFrame(value: unknown): value is Frame {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 async function waitUntil(predicate: () => boolean, timeoutMs = 4000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (!predicate()) {
@@ -76,8 +87,63 @@ async function waitUntil(predicate: () => boolean, timeoutMs = 4000): Promise<vo
   }
 }
 
-/** Lets frames that were going to arrive arrive, so an absence can be asserted. */
+async function waitUntilAsync(predicate: () => Promise<boolean>, timeoutMs = 4000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!(await predicate())) {
+    if (Date.now() > deadline) throw new Error("waitUntilAsync: condition never became true");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
+/** Lets frames that were going to arrive arrive, where no later frame can show that they would not. */
 const settle = (ms = 150) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** `pool` with its `connect` replaced; every other member is the pool's own. */
+function poolWithConnect(pool: Pool, connect: () => Promise<PoolClient>): Pool {
+  return new Proxy(pool, {
+    get(target, property, receiver) {
+      if (property === "connect") return connect;
+      const value: unknown = Reflect.get(target, property, receiver);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
+
+/** `pool` whose queries are handed to `record` while they run. */
+function poolRecordingQueries(pool: Pool, record: (query: Promise<unknown>) => void): Pool {
+  return new Proxy(pool, {
+    get(target, property, receiver) {
+      const value: unknown = Reflect.get(target, property, receiver);
+      if (typeof value !== "function") return value;
+      if (property !== "query") return value.bind(target);
+      return (...args: unknown[]) => {
+        const result: unknown = Reflect.apply(value, target, args);
+        if (result instanceof Promise) record(result);
+        return result;
+      };
+    },
+  });
+}
+
+/** The NOTIFYs that the fire-and-forget hooks of `wireHooks` are still sending. */
+const hookQueries = new Set<Promise<unknown>>();
+
+/**
+ * The production hooks, publishing through a pool whose queries are recorded, so `drained` can wait for the NOTIFYs of
+ * the work under test instead of for a while.
+ */
+function wireHooks(): void {
+  wireRealtimeHooks(
+    poolRecordingQueries(runtimePool, (query) => {
+      const tracked = query.then(
+        () => undefined,
+        () => undefined,
+      );
+      hookQueries.add(tracked);
+      void tracked.then(() => hookQueries.delete(tracked));
+    }),
+  );
+}
 
 async function provisionFixture(): Promise<Fixture> {
   const tenantId = await createTestTenant(adminPool);
@@ -139,7 +205,9 @@ async function connect(name: string, fixture: Fixture): Promise<Connection> {
   const connection: Connection = { socket, frames: [], documents: [] };
   socket.on("message", (data, isBinary) => {
     if (!isBinary) {
-      connection.frames.push(JSON.parse(messageText(data)) as Record<string, unknown>);
+      const frame: unknown = JSON.parse(messageText(data));
+      if (!isFrame(frame)) throw new Error("The server sent a text frame that is not an object");
+      connection.frames.push(frame);
       return;
     }
     const frame = parseBinaryFrame(Buffer.from(messageBytes(data)));
@@ -154,11 +222,12 @@ async function connect(name: string, fixture: Fixture): Promise<Connection> {
 }
 
 /**
- * Publishes a frame about an open database after the work under test and waits for every connection to receive it.
- * Messages of a tenant are decided in the order they arrived, so what was published earlier has been decided by then.
+ * Publishes a frame about an open database once the NOTIFYs of the work under test have been sent, and waits for every
+ * connection to receive it. NOTIFYs arrive in the order they were sent and the messages of a tenant are decided in the
+ * order they arrived, so whatever the work published has been sent or withheld by the time the frame arrives.
  */
 async function drained(fixture: Fixture, connections: readonly Connection[]): Promise<void> {
-  await settle();
+  while (hookQueries.size > 0) await Promise.all([...hookQueries]);
   const itemId = randomUUID();
   await runInTenant(fixture.tenantId, () =>
     publishRealtimeMessage(runtimePool, {
@@ -216,7 +285,7 @@ describe("realtime frames about the databases of a disabled app module", () => {
       const laptop = await connect("laptop", owner);
       const other = await connect("other", foreign);
       const databaseId = owner.databaseIds[key];
-      wireRealtimeHooks(runtimePool);
+      wireHooks();
 
       await inTenant(owner, (chokePoint) => chokePoint.createItem({ databaseId, properties: { name: "Closed" } }));
       await drained(owner, [phone, laptop]);
@@ -283,7 +352,7 @@ describe("realtime frames about the databases of a disabled app module", () => {
       const laptop = await connect("laptop", owner);
       const other = await connect("other", foreign);
       const { input, movie, person } = await watchedWithFixture();
-      wireRealtimeHooks(runtimePool);
+      wireHooks();
 
       await inTenant(owner, (chokePoint) => chokePoint.createRelation(input));
       await inTenant(owner, (chokePoint) => chokePoint.deleteRelation(input));
@@ -346,7 +415,7 @@ describe("realtime frames about the databases of a disabled app module", () => {
         };
       });
       const input = { relationPropertyId, callerItemId: source.id, targetItemId: target.id };
-      wireRealtimeHooks(runtimePool);
+      wireHooks();
 
       await inTenant(owner, (chokePoint) => chokePoint.createRelation(input));
       await drained(owner, [phone]);
@@ -397,7 +466,7 @@ describe("realtime frames about the databases of a disabled app module", () => {
           inverseKey: inverseProperty?.key ?? null,
         };
       });
-      wireRealtimeHooks(runtimePool);
+      wireHooks();
 
       await inTenant(owner, (chokePoint) =>
         chokePoint.createRelation({ relationPropertyId, callerItemId: from.id, targetItemId: to.id }),
@@ -411,6 +480,44 @@ describe("realtime frames about the databases of a disabled app module", () => {
         ]),
       );
     });
+
+    it("are sent for an edge between two open databases while a closed database has a one-way relation into the same target", async () => {
+      await startServer();
+      const phone = await connect("phone", owner);
+      const { from, person, relationPropertyId } = await inTenant(owner, async (chokePoint) => {
+        // Movies/TV, which is off, has the one-way relation watchedWith into People; this open database has another.
+        const watchedWith = (await chokePoint.listProperties(owner.databaseIds.movies)).find(
+          (property) => property.key === "watchedWith",
+        );
+        expect(watchedWith?.config.targetDatabaseId).toBe(owner.databaseIds.people);
+        const wishList = await chokePoint.createDatabase({ name: "Wish list" });
+        const { property } = await chokePoint.createRelationProperty({
+          sourceDatabaseId: wishList.id,
+          targetDatabaseId: owner.databaseIds.people,
+          key: "forPerson",
+          name: "For person",
+        });
+        return {
+          from: await chokePoint.createItem({ databaseId: wishList.id, properties: {} }),
+          person: await chokePoint.createItem({ databaseId: owner.databaseIds.people, properties: { name: "Alice" } }),
+          relationPropertyId: property.id,
+        };
+      });
+      wireHooks();
+
+      await inTenant(owner, (chokePoint) =>
+        chokePoint.createRelation({ relationPropertyId, callerItemId: from.id, targetItemId: person.id }),
+      );
+      await drained(owner, [phone]);
+
+      expect(ofScope(phone, "relation")).toHaveLength(2);
+      expect(ofScope(phone, "relation")).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ databaseId: from.databaseId, itemId: from.id, propertyKey: "forPerson" }),
+          expect.objectContaining({ databaseId: owner.databaseIds.people, itemId: person.id, propertyKey: null }),
+        ]),
+      );
+    });
   });
 
   describe("schema invalidations", () => {
@@ -420,7 +527,7 @@ describe("realtime frames about the databases of a disabled app module", () => {
       const laptop = await connect("laptop", owner);
       const other = await connect("other", foreign);
       const notes = await inTenant(owner, (chokePoint) => chokePoint.createDatabase({ name: "Notes" }));
-      wireRealtimeHooks(runtimePool);
+      wireHooks();
       // A system database's schema is locked, so the schema of a closed database changes through its views.
       const addView = (databaseId: string, name: string) =>
         inTenant(owner, (chokePoint) => chokePoint.createView({ databaseId, type: "table", name }));
@@ -454,7 +561,7 @@ describe("realtime frames about the databases of a disabled app module", () => {
       const phone = await connect("phone", owner);
       const laptop = await connect("laptop", owner);
       const other = await connect("other", foreign);
-      wireRealtimeHooks(runtimePool);
+      wireHooks();
       const announced = [
         { type: "invalidate", scope: "appModules" },
         { type: "invalidate", scope: "overview" },
@@ -533,7 +640,7 @@ describe("realtime frames about the databases of a disabled app module", () => {
       await startServer();
       const phone = await connect("phone", owner);
       const other = await connect("other", foreign);
-      wireRealtimeHooks(runtimePool);
+      wireHooks();
 
       const closedPage = await pageOf(owner, owner.databaseIds.recipes, { name: "Soup" });
       await edit(owner, closedPage.item.id, "closed-edit");
@@ -562,14 +669,197 @@ describe("realtime frames about the databases of a disabled app module", () => {
       expect(ofScope(phone, "doc")).toEqual([]);
       expect(ofScope(other, "doc")).toEqual([]);
     });
+
+    describe("that a socket has open when its app module is switched off", () => {
+      class FakeSocket {
+        readonly OPEN = 1;
+        readyState = 1;
+        readonly sent: Array<Buffer | string> = [];
+        send(data: Buffer | string): void {
+          this.sent.push(data);
+        }
+      }
+      // The registry takes the `ws` socket; this double implements the part of it that the registry uses.
+      const asSocket = (socket: FakeSocket) => socket as unknown as WebSocket;
+      const acks = (socket: FakeSocket): unknown[] => {
+        const parsed: unknown[] = [];
+        for (const frame of socket.sent) if (typeof frame === "string") parsed.push(JSON.parse(frame));
+        return parsed;
+      };
+      let registry: DocSyncRegistry;
+
+      beforeEach(() => {
+        registry = createDocSyncRegistry(runtimePool);
+      });
+
+      function syncStep1(): Buffer {
+        const encoder = encoding.createEncoder();
+        syncProtocol.writeSyncStep1(encoder, new Y.Doc());
+        return Buffer.from(encoding.toUint8Array(encoder));
+      }
+
+      function updateOf(text: string, clientUpdateId: string): Buffer {
+        const doc = new Y.Doc();
+        doc.gc = false;
+        const updates: Uint8Array[] = [];
+        doc.on("update", (update: Uint8Array) => updates.push(update));
+        doc.getText("body").insert(0, text);
+        const [update] = updates;
+        if (!update) throw new Error("The client document made no update");
+        const encoder = encoding.createEncoder();
+        syncProtocol.writeUpdate(encoder, update);
+        return Buffer.from(appendClientUpdateId(encoding.toUint8Array(encoder), clientUpdateId));
+      }
+
+      async function countUpdates(docId: string): Promise<number> {
+        const { rows } = await adminPool.query<{ count: string }>(
+          "SELECT count(*) FROM doc_updates WHERE doc_id = $1",
+          [docId],
+        );
+        return Number(rows[0]?.count);
+      }
+
+      /** A Recipe's page that a socket has opened while recipes is on; the socket has received the server's SyncStep1. */
+      async function openRecipePage() {
+        await setModules(owner, { recipes: true });
+        const page = await pageOf(owner, owner.databaseIds.recipes, { name: "Soup" });
+        const socket = new FakeSocket();
+        await registry.handleOpen(asSocket(socket), owner.tenantId, page.doc.id);
+        expect(socket.sent).toHaveLength(1);
+        return { socket, page };
+      }
+
+      /** The system edits the page, and its update is fanned out as the NOTIFY of the edit would do. */
+      async function editAndFanOut(page: { item: { id: string }; doc: { id: string } }, blockId: string) {
+        await edit(owner, page.item.id, blockId);
+        const { rows } = await adminPool.query<{ id: string }>(
+          "SELECT id FROM doc_updates WHERE doc_id = $1 ORDER BY id DESC LIMIT 1",
+          [page.doc.id],
+        );
+        const latest = rows[0];
+        if (!latest) throw new Error("The edit left no document update");
+        await registry.fanOutDocUpdate(owner.tenantId, page.doc.id, latest.id);
+      }
+
+      it("stops sending it the page content, and ends its subscription", async () => {
+        const { socket, page } = await openRecipePage();
+
+        await editAndFanOut(page, "while-on");
+        expect(socket.sent).toHaveLength(2);
+
+        await setModules(owner, { recipes: false });
+        await editAndFanOut(page, "while-off");
+        expect(socket.sent).toHaveLength(2);
+
+        await setModules(owner, { recipes: true });
+        await editAndFanOut(page, "on-again");
+        expect(socket.sent).toHaveLength(2);
+      });
+
+      it("stops answering its SyncStep1 with the page content, and ends its subscription", async () => {
+        const { socket, page } = await openRecipePage();
+
+        await registry.handleBinaryFrame(asSocket(socket), owner.tenantId, page.doc.id, syncStep1());
+        expect(socket.sent).toHaveLength(2);
+
+        await setModules(owner, { recipes: false });
+        await registry.handleBinaryFrame(asSocket(socket), owner.tenantId, page.doc.id, syncStep1());
+        expect(socket.sent).toHaveLength(2);
+
+        await setModules(owner, { recipes: true });
+        await registry.handleBinaryFrame(asSocket(socket), owner.tenantId, page.doc.id, syncStep1());
+        expect(socket.sent).toHaveLength(2);
+      });
+
+      it("refuses its updates to the page without acknowledging them, and ends its subscription", async () => {
+        const { socket, page } = await openRecipePage();
+
+        await registry.handleBinaryFrame(asSocket(socket), owner.tenantId, page.doc.id, updateOf("on", "while-on"));
+        expect(acks(socket)).toEqual([{ type: "doc:ack", docId: page.doc.id, clientUpdateId: "while-on" }]);
+        const stored = await countUpdates(page.doc.id);
+
+        await setModules(owner, { recipes: false });
+        await registry.handleBinaryFrame(asSocket(socket), owner.tenantId, page.doc.id, updateOf("off", "while-off"));
+        await setModules(owner, { recipes: true });
+        await registry.handleBinaryFrame(asSocket(socket), owner.tenantId, page.doc.id, updateOf("again", "on-again"));
+
+        expect(acks(socket)).toHaveLength(1);
+        expect(await countUpdates(page.doc.id)).toBe(stored);
+      });
+
+      it("refuses an update that was waiting for the switch that closes the page's database", async () => {
+        const { socket, page } = await openRecipePage();
+        const stored = await countUpdates(page.doc.id);
+        let commit: () => void = () => {};
+        const committed = new Promise<void>((resolve) => (commit = resolve));
+        let holding: () => void = () => {};
+        const held = new Promise<void>((resolve) => (holding = resolve));
+        // The PATCH of the switch, which holds the switch row until it commits.
+        const switching = runInTenant(owner.tenantId, () =>
+          withTransaction(runtimePool, async (client) => {
+            await client.query("UPDATE tenant_app_modules SET enabled = false WHERE module_key = 'recipes'");
+            holding();
+            await committed;
+          }),
+        );
+        await held;
+
+        const writing = registry.handleBinaryFrame(
+          asSocket(socket),
+          owner.tenantId,
+          page.doc.id,
+          updateOf("x", "race"),
+        );
+        try {
+          // The write passed no check yet, or it holds the switch row: it must be waiting for the PATCH.
+          await waitUntilAsync(async () => {
+            const { rows } = await adminPool.query<{ waiting: number }>(
+              "SELECT count(*)::int AS waiting FROM pg_stat_activity WHERE cardinality(pg_blocking_pids(pid)) > 0",
+            );
+            return (rows[0]?.waiting ?? 0) > 0;
+          });
+        } finally {
+          commit();
+          await switching;
+          await writing;
+        }
+
+        expect(acks(socket)).toEqual([]);
+        expect(await countUpdates(page.doc.id)).toBe(stored);
+      });
+
+      it("ends its subscription when it opens the page again after the switch", async () => {
+        const { socket, page } = await openRecipePage();
+
+        await setModules(owner, { recipes: false });
+        await registry.handleOpen(asSocket(socket), owner.tenantId, page.doc.id);
+        expect(socket.sent).toHaveLength(1);
+
+        await setModules(owner, { recipes: true });
+        await editAndFanOut(page, "on-again");
+        expect(socket.sent).toHaveLength(1);
+      });
+    });
   });
 
   describe("the check against the closed databases", () => {
+    const itemMessage = (databaseId: string, itemId: string): DatabaseInvalidation => ({
+      type: "invalidation",
+      scope: "item",
+      databaseId,
+      itemId,
+      op: "update",
+      updatedAt: new Date().toISOString(),
+    });
+
+    const publishItem = (fixture: Fixture, databaseId: string, itemId: string) =>
+      runInTenant(fixture.tenantId, () => publishRealtimeMessage(runtimePool, itemMessage(databaseId, itemId)));
+
     it("reads the switches of the tenant the message belongs to, so one tenant's switch does not open another's", async () => {
       await startServer();
       const ownerSocket = await connect("owner", owner);
       const foreignSocket = await connect("foreign", foreign);
-      wireRealtimeHooks(runtimePool);
+      wireHooks();
       await setModules(foreign, { books: true });
       await drained(owner, [ownerSocket]);
       await drained(foreign, [foreignSocket]);
@@ -592,67 +882,81 @@ describe("realtime frames about the databases of a disabled app module", () => {
       expect(aboutDatabase(ownerSocket, owner.databaseIds.books)).toEqual([]);
     });
 
-    it("sends the messages of a tenant in the order they arrived, the withheld ones left out", async () => {
-      await startServer();
-      const phone = await connect("phone", owner);
-      const itemIds: string[] = Array.from({ length: 12 }, () => randomUUID());
-      const publish = (databaseId: string, itemId: string) =>
-        runInTenant(owner.tenantId, () =>
-          publishRealtimeMessage(runtimePool, {
-            type: "invalidation",
-            scope: "item",
-            databaseId,
-            itemId,
-            op: "update",
-            updatedAt: new Date().toISOString(),
-          }),
+    it("decides the messages of a tenant in the order they arrived, the withheld ones left out, when its first read is the slowest", async () => {
+      let connects = 0;
+      let release: () => void = () => {};
+      const firstRead = new Promise<void>((resolve) => (release = resolve));
+      // Only the first read is held: a gate that started one read per message would send the later messages first.
+      const gate = createClosedDatabaseGate(
+        poolWithConnect(runtimePool, async () => {
+          connects += 1;
+          if (connects === 1) await firstRead;
+          return runtimePool.connect();
+        }),
+      );
+      const itemIds = Array.from({ length: 12 }, () => randomUUID());
+      const sent: string[] = [];
+
+      itemIds.forEach((itemId, index) => {
+        const databaseId = index % 3 === 1 ? owner.databaseIds.books : owner.databaseIds.people;
+        gate.admit(owner.tenantId, itemMessage(databaseId, itemId), () => sent.push(itemId));
+      });
+      await waitUntil(() => connects > 0);
+      release();
+      await waitUntil(() => sent.length === 8);
+      await gate.close();
+
+      expect(sent).toEqual(itemIds.filter((_, index) => index % 3 !== 1));
+    });
+
+    describe("of a relation invalidation", () => {
+      const relationMessage = (databaseId: string, counterpartDatabaseId: string): DatabaseInvalidation => ({
+        type: "invalidation",
+        scope: "relation",
+        databaseId,
+        counterpartDatabaseId,
+        itemId: randomUUID(),
+        propertyKey: null,
+        op: "put",
+      });
+
+      it.each([
+        { name: "an open database and an open one", ends: ["people", "people"], sent: true },
+        { name: "a closed database and an open one", ends: ["recipes", "people"], sent: false },
+        { name: "an open database and a closed one", ends: ["people", "recipes"], sent: false },
+        { name: "two closed databases", ends: ["books", "movies"], sent: false },
+      ] as const)("is sent only when neither end is closed: $name", async ({ ends: [from, to], sent }) => {
+        const gate = createClosedDatabaseGate(runtimePool);
+        const arrived: string[] = [];
+
+        gate.admit(owner.tenantId, relationMessage(owner.databaseIds[from], owner.databaseIds[to]), () =>
+          arrived.push("relation"),
         );
+        gate.admit(owner.tenantId, itemMessage(owner.databaseIds.people, randomUUID()), () => arrived.push("after"));
+        await waitUntil(() => arrived.includes("after"));
+        await gate.close();
 
-      for (const [index, itemId] of itemIds.entries()) {
-        await publish(index % 3 === 1 ? owner.databaseIds.books : owner.databaseIds.people, itemId);
-      }
-      await drained(owner, [phone]);
-
-      expect(
-        phone.frames.filter((frame) => itemIds.includes(String(frame.itemId))).map((frame) => frame.itemId),
-      ).toEqual(itemIds.filter((_, index) => index % 3 !== 1));
+        expect(arrived).toEqual(sent ? ["relation", "after"] : ["after"]);
+      });
     });
 
     it("reads nothing for a tenant none of whose sockets is connected, and reads for one that has a socket", async () => {
       let connects = 0;
-      const countingPool = new Proxy(runtimePool, {
-        get(target, property, receiver) {
-          const value: unknown = Reflect.get(target, property, receiver);
-          if (property === "connect") {
-            return (...args: unknown[]) => {
-              connects += 1;
-              return (value as (...a: unknown[]) => unknown).apply(target, args);
-            };
-          }
-          return typeof value === "function" ? value.bind(target) : value;
-        },
-      });
-      await startServer(countingPool);
+      await startServer(
+        poolWithConnect(runtimePool, async () => {
+          connects += 1;
+          return runtimePool.connect();
+        }),
+      );
       const phone = await connect("phone", owner);
-      const publish = (fixture: Fixture, itemId: string) =>
-        runInTenant(fixture.tenantId, () =>
-          publishRealtimeMessage(runtimePool, {
-            type: "invalidation",
-            scope: "item",
-            databaseId: fixture.databaseIds.people,
-            itemId,
-            op: "update",
-            updatedAt: new Date().toISOString(),
-          }),
-        );
 
       connects = 0;
-      await publish(foreign, randomUUID());
+      await publishItem(foreign, foreign.databaseIds.people, randomUUID());
       await settle();
       expect(connects).toBe(0);
 
       const itemId = randomUUID();
-      await publish(owner, itemId);
+      await publishItem(owner, owner.databaseIds.people, itemId);
       await waitUntil(() => phone.frames.some((frame) => frame.itemId === itemId));
       expect(connects).toBeGreaterThan(0);
     });
@@ -661,89 +965,83 @@ describe("realtime frames about the databases of a disabled app module", () => {
       let release: () => void = () => {};
       let held: Promise<void> | undefined;
       let heldConnects = 0;
-      const slowPool = new Proxy(runtimePool, {
-        get(target, property, receiver) {
-          const value: unknown = Reflect.get(target, property, receiver);
-          if (property === "connect") {
-            return async (...args: unknown[]) => {
-              if (held) {
-                heldConnects += 1;
-                await held;
-              }
-              return (value as (...a: unknown[]) => unknown).apply(target, args);
-            };
+      await startServer(
+        poolWithConnect(runtimePool, async () => {
+          if (held) {
+            heldConnects += 1;
+            await held;
           }
-          return typeof value === "function" ? value.bind(target) : value;
-        },
-      });
-      await startServer(slowPool);
+          return runtimePool.connect();
+        }),
+      );
       const phone = await connect("phone", owner);
-      const publish = (itemId: string) =>
-        runInTenant(owner.tenantId, () =>
-          publishRealtimeMessage(runtimePool, {
-            type: "invalidation",
-            scope: "item",
-            databaseId: owner.databaseIds.people,
-            itemId,
-            op: "update",
-            updatedAt: new Date().toISOString(),
-          }),
-        );
 
       held = new Promise<void>((resolve) => (release = resolve));
       const first = randomUUID();
-      await publish(first);
+      await publishItem(owner, owner.databaseIds.people, first);
       await waitUntil(() => heldConnects > 0);
       const laptop = await connect("laptop", owner);
       held = undefined;
       release();
       await waitUntil(() => phone.frames.some((frame) => frame.itemId === first));
       const second = randomUUID();
-      await publish(second);
+      await publishItem(owner, owner.databaseIds.people, second);
       await waitUntil(() => laptop.frames.some((frame) => frame.itemId === second));
 
       expect(laptop.frames.some((frame) => frame.itemId === first)).toBe(false);
     });
 
-    it("sends nothing it could not check, logs the failure, and sends the next message once the database answers again", async () => {
+    describe("when the database cannot be read", () => {
       let failing = false;
-      const flakyPool = new Proxy(runtimePool, {
-        get(target, property, receiver) {
-          const value: unknown = Reflect.get(target, property, receiver);
-          if (property === "connect") {
-            return (...args: unknown[]) =>
-              failing
-                ? Promise.reject(new Error("database unavailable"))
-                : (value as (...a: unknown[]) => unknown).apply(target, args);
-          }
-          return typeof value === "function" ? value.bind(target) : value;
-        },
+
+      async function startServerOnFlakyPool(): Promise<void> {
+        failing = false;
+        await startServer(
+          poolWithConnect(runtimePool, () =>
+            failing ? Promise.reject(new Error("database unavailable")) : runtimePool.connect(),
+          ),
+        );
+      }
+
+      it("sends nothing it could not check, logs the failure, and sends the next message once the database answers again", async () => {
+        await startServerOnFlakyPool();
+        const phone = await connect("phone", owner);
+
+        failing = true;
+        const lost = randomUUID();
+        await publishItem(owner, owner.databaseIds.people, lost);
+        await waitUntil(() => realtimeError.mock.calls.length > 0);
+        failing = false;
+        const kept = randomUUID();
+        await publishItem(owner, owner.databaseIds.people, kept);
+        await waitUntil(() => phone.frames.some((frame) => frame.itemId === kept));
+
+        expect(phone.frames.some((frame) => frame.itemId === lost)).toBe(false);
+        expect(realtimeError).toHaveBeenCalledTimes(1);
       });
-      await startServer(flakyPool);
-      const phone = await connect("phone", owner);
-      const publish = (itemId: string) =>
-        runInTenant(owner.tenantId, () =>
+
+      it("still sends the schema invalidation of an app module switch, which needs no check", async () => {
+        await startServerOnFlakyPool();
+        const phone = await connect("phone", owner);
+        const other = await connect("other", foreign);
+
+        failing = true;
+        await runInTenant(owner.tenantId, () =>
           publishRealtimeMessage(runtimePool, {
             type: "invalidation",
-            scope: "item",
-            databaseId: owner.databaseIds.people,
-            itemId,
-            op: "update",
-            updatedAt: new Date().toISOString(),
+            scope: "schema",
+            databaseId: owner.databaseIds.books,
+            appModuleSwitch: true,
           }),
         );
 
-      failing = true;
-      const lost = randomUUID();
-      await publish(lost);
-      await waitUntil(() => realtimeError.mock.calls.length > 0);
-      failing = false;
-      const kept = randomUUID();
-      await publish(kept);
-      await waitUntil(() => phone.frames.some((frame) => frame.itemId === kept));
-
-      expect(phone.frames.some((frame) => frame.itemId === lost)).toBe(false);
-      expect(realtimeError).toHaveBeenCalledTimes(1);
+        await waitUntil(() => aboutDatabase(phone, owner.databaseIds.books).length > 0);
+        expect(aboutDatabase(phone, owner.databaseIds.books)).toEqual([
+          { type: "invalidate", scope: "schema", databaseId: owner.databaseIds.books },
+        ]);
+        expect(realtimeError).not.toHaveBeenCalled();
+        expect(other.frames).toEqual([]);
+      });
     });
   });
 });

@@ -118,6 +118,7 @@ describe("relation invalidations", () => {
         {
           scope: "relation",
           databaseId: source.id,
+          counterpartDatabaseId: target.id,
           itemId: from.id,
           propertyKey: "links",
           op: "delete",
@@ -128,6 +129,7 @@ describe("relation invalidations", () => {
       expect(events).toContainEqual({
         scope: "relation",
         databaseId: target.id,
+        counterpartDatabaseId: source.id,
         itemId: firstTarget.id,
         propertyKey: null,
         op: "delete",
@@ -136,6 +138,7 @@ describe("relation invalidations", () => {
       expect(events).toContainEqual({
         scope: "relation",
         databaseId: target.id,
+        counterpartDatabaseId: source.id,
         itemId: targets[1]?.id,
         propertyKey: null,
         op: "put",
@@ -169,6 +172,7 @@ describe("relation invalidations", () => {
         {
           scope: "relation",
           databaseId: source.id,
+          counterpartDatabaseId: target.id,
           itemId: from.id,
           propertyKey: "links",
           op: "metadata",
@@ -177,6 +181,7 @@ describe("relation invalidations", () => {
         {
           scope: "relation",
           databaseId: target.id,
+          counterpartDatabaseId: source.id,
           itemId: to.id,
           propertyKey: "backlinks",
           op: "metadata",

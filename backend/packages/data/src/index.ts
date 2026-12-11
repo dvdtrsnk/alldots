@@ -91,7 +91,6 @@ export {
   getItemsByIdsIncludingDeleted,
   lockItemById,
 } from "./chokePoint/itemsStore.js";
-export { listRelationCounterpartDatabaseIds } from "./chokePoint/relationsStore.js";
 export { findFileItemByBlobId, type ListItemsOptions, writeComputed } from "./chokePoint/itemsStore.js";
 export type { CreateViewInput, PatchViewInput } from "./chokePoint/viewsStore.js";
 export * from "./chokePoint/viewTypeRegistry.js";
@@ -453,6 +452,7 @@ export {
 export {
   loadDoc as loadYDoc,
   mutateDoc as mutateYDoc,
+  mutateDocWithClient as mutateYDocWithClient,
   getDocUpdateById,
   DEFAULT_COMPACTION_THRESHOLD,
   runCompactionSweep,

@@ -1,4 +1,4 @@
-import type { Pool } from "pg";
+import type { Pool, PoolClient } from "pg";
 import type { WebSocket } from "ws";
 import * as encoding from "lib0/encoding";
 import * as decoding from "lib0/decoding";
@@ -11,8 +11,9 @@ import {
   getItemsByIdsIncludingDeleted,
   listClosedAppModuleDatabaseIds,
   loadYDoc,
-  mutateYDoc,
+  mutateYDocWithClient,
   withTransaction,
+  type AppModuleSwitchLock,
   type CreatedBy,
 } from "@alldots/data";
 import { buildBinaryFrame, readClientUpdateId, type OutboundFrame } from "./protocolV1.js";
@@ -56,6 +57,21 @@ function subscriptionKey(tenantId: string, docId: string): string {
 
 function sendFrame(ws: WebSocket, docId: string, payload: Uint8Array): void {
   sendWithBackpressure(ws, buildBinaryFrame(docId, payload));
+}
+
+/**
+ * Whether a socket may use the document: it exists, so does its item (a trashed item's page stays openable, because it
+ * is restorable), and that item's database is not closed because its app module is off. Every use of a document
+ * asks, not only `doc:open`, because the app module can be switched off while a socket has the document open. The
+ * closed databases are read from the database in the caller's tenant scope, never from a cache; `" FOR SHARE"` makes
+ * a `PATCH` that disables the app module wait for the caller's transaction.
+ */
+async function isDocAccessible(client: PoolClient, docId: string, lock: AppModuleSwitchLock): Promise<boolean> {
+  const doc = await getDocById(client, docId);
+  if (!doc) return false;
+  const [item] = await getItemsByIdsIncludingDeleted(client, [doc.itemId]);
+  if (!item) return false;
+  return !(await listClosedAppModuleDatabaseIds(client, { lock })).has(item.databaseId);
 }
 
 export function createDocSyncRegistry(pool: Pool): DocSyncRegistry {
@@ -135,19 +151,13 @@ export function createDocSyncRegistry(pool: Pool): DocSyncRegistry {
       }
 
       // An unknown docId, another tenant's (invisible under RLS) and one whose item lies in a closed database are dropped
-      // alike, and the reservation is released. A trashed item's document opens: the page stays restorable.
-      const doc = await runInTenant(tenantId, () =>
-        withTransaction(pool, async (client) => {
-          const found = await getDocById(client, docId);
-          if (!found) return null;
-          const [item] = await getItemsByIdsIncludingDeleted(client, [found.itemId]);
-          if (!item) return null;
-          const closed = await listClosedAppModuleDatabaseIds(client, { lock: "" });
-          return closed.has(item.databaseId) ? null : found;
-        }),
+      // alike. The socket ends up without the document, also when it already had it open: a re-sent `doc:open` of a
+      // document that has closed since ends that subscription.
+      const accessible = await runInTenant(tenantId, () =>
+        withTransaction(pool, (client) => isDocAccessible(client, docId, "")),
       );
-      if (!doc) {
-        openDocsByClient.get(ws)?.delete(docId);
+      if (!accessible) {
+        unsubscribe(ws, docId);
         return;
       }
 
@@ -207,6 +217,15 @@ export function createDocSyncRegistry(pool: Pool): DocSyncRegistry {
           } catch {
             return;
           }
+          // A document that closed since this socket opened it is not read: the socket loses the subscription, as for
+          // an unknown document.
+          const accessible = await runInTenant(tenantId, () =>
+            withTransaction(pool, (client) => isDocAccessible(client, docId, "")),
+          );
+          if (!accessible) {
+            unsubscribe(ws, docId);
+            return;
+          }
           // Compaction only merges content forward, so any client state vector yields a correct diff against the full
           // doc.
           const ydoc = await runInTenant(tenantId, () => loadYDoc(pool, docId));
@@ -226,13 +245,23 @@ export function createDocSyncRegistry(pool: Pool): DocSyncRegistry {
           }
           // Absent or invalid means stored but never acknowledged.
           const clientUpdateId = readClientUpdateId(decoder);
-          // `mutateYDoc` persists the diff as a `doc_updates` row before the after-commit NOTIFY that `fanOutDocUpdate`
-          // reacts to. A known or no-op update writes no row and no NOTIFY, so duplicates are idempotent.
-          await runInTenant(tenantId, () =>
-            mutateYDoc(pool, docId, DOC_SYNC_CREATED_BY, (ydoc) => {
-              Y.applyUpdate(ydoc, update, DOC_SYNC_CREATED_BY);
+          // `mutateYDocWithClient` persists the diff as a `doc_updates` row before the after-commit NOTIFY that
+          // `fanOutDocUpdate` reacts to. A known or no-op update writes no row and no NOTIFY, so duplicates are
+          // idempotent. The update is a write the person requested, so it is refused, unacknowledged, when its
+          // database is closed, and a write that passed the check holds the app module's switch until it commits.
+          const written = await runInTenant(tenantId, () =>
+            withTransaction(pool, async (client) => {
+              if (!(await isDocAccessible(client, docId, " FOR SHARE"))) return false;
+              await mutateYDocWithClient(client, docId, DOC_SYNC_CREATED_BY, (ydoc) => {
+                Y.applyUpdate(ydoc, update, DOC_SYNC_CREATED_BY);
+              });
+              return true;
             }),
           );
+          if (!written) {
+            unsubscribe(ws, docId);
+            return;
+          }
           // Reached only after the transaction committed; a replay that added nothing is durable too, so it is
           // acknowledged.
           if (clientUpdateId !== null) {
@@ -250,6 +279,16 @@ export function createDocSyncRegistry(pool: Pool): DocSyncRegistry {
     async fanOutDocUpdate(tenantId, docId, updateId) {
       const subscribers = subscribersByDoc.get(subscriptionKey(tenantId, docId));
       if (!subscribers || subscribers.size === 0) return;
+
+      // The bytes are the page's content. A document that closed since its subscribers opened it is sent to none of
+      // them, and they lose the subscription.
+      const accessible = await runInTenant(tenantId, () =>
+        withTransaction(pool, (client) => isDocAccessible(client, docId, "")),
+      );
+      if (!accessible) {
+        for (const client of [...subscribers]) unsubscribe(client, docId);
+        return;
+      }
 
       const updateBytes = await runInTenant(tenantId, () => getDocUpdateById(pool, docId, updateId));
       const encoder = encoding.createEncoder();

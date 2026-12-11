@@ -1,5 +1,5 @@
 import type { Pool, PoolClient } from "pg";
-import { listClosedAppModuleDatabaseIds, listRelationCounterpartDatabaseIds, withTransaction } from "@alldots/data";
+import { listClosedAppModuleDatabaseIds, withTransaction } from "@alldots/data";
 import { runInTenant } from "@alldots/shared";
 import type { RealtimeMessage } from "./pgNotifyPublisher.js";
 import { logger } from "./logger.js";
@@ -25,35 +25,16 @@ interface TenantQueue {
 }
 
 /**
- * A relation invalidation names one end of an edge; the other end is the target of its property, or, when it names no
- * property, a database with a one-way relation into it. It is withheld when either end is closed. A schema
- * invalidation announced by an app module switch is delivered even for a closed database: it tells the client to drop
- * the database.
+ * A message is withheld when the database it names is closed; a relation invalidation names both ends of its edge and
+ * is withheld when either is. A schema invalidation announced by an app module switch never reaches the gate, because
+ * it tells the client to drop or load the database (see `syncServer.ts`).
  */
 async function decide(client: PoolClient, messages: readonly DatabaseInvalidation[]): Promise<boolean[]> {
   const closed = await listClosedAppModuleDatabaseIds(client, { lock: "" });
-  if (closed.size === 0) return messages.map(() => false);
-  const counterpartClosed = new Map<string, boolean>();
-  const withheld: boolean[] = [];
-  for (const message of messages) {
-    if (message.scope === "schema") {
-      withheld.push(message.appModuleSwitch !== true && closed.has(message.databaseId));
-    } else if (closed.has(message.databaseId)) {
-      withheld.push(true);
-    } else if (message.scope === "item") {
-      withheld.push(false);
-    } else {
-      const key = JSON.stringify([message.databaseId, message.propertyKey]);
-      let reachesClosed = counterpartClosed.get(key);
-      if (reachesClosed === undefined) {
-        const counterparts = await listRelationCounterpartDatabaseIds(client, message.databaseId, message.propertyKey);
-        reachesClosed = counterparts.some((databaseId) => closed.has(databaseId));
-        counterpartClosed.set(key, reachesClosed);
-      }
-      withheld.push(reachesClosed);
-    }
-  }
-  return withheld;
+  return messages.map(
+    (message) =>
+      closed.has(message.databaseId) || (message.scope === "relation" && closed.has(message.counterpartDatabaseId)),
+  );
 }
 
 /**

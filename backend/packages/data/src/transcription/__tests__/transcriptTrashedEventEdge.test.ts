@@ -648,6 +648,7 @@ describe("a transcript whose Event is in the Trash (issue #1743)", () => {
           {
             scope: "relation",
             databaseId: world.schema.db.transcripts,
+            counterpartDatabaseId: world.schema.db.events,
             itemId: world.transcript,
             propertyKey: "event",
             op: "put",
@@ -656,6 +657,7 @@ describe("a transcript whose Event is in the Trash (issue #1743)", () => {
           {
             scope: "relation",
             databaseId: world.schema.db.events,
+            counterpartDatabaseId: world.schema.db.transcripts,
             itemId: world.event,
             propertyKey: "transcript",
             op: "delete",

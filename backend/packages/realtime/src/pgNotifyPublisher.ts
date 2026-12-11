@@ -29,6 +29,8 @@ export type RealtimeMessage =
       type: "invalidation";
       scope: "relation";
       databaseId: string;
+      /** The database at the other end of the edge. It is not sent to a client; the sync server checks it. */
+      counterpartDatabaseId: string;
       itemId: string;
       propertyKey: string | null;
       op: "put" | "delete" | "metadata";
@@ -189,6 +191,7 @@ export function parseRealtimeMessage(raw: unknown): RealtimeMessage | null {
       if (value.scope === "relation") {
         if (
           !isUuid(value.databaseId) ||
+          !isUuid(value.counterpartDatabaseId) ||
           !isUuid(value.itemId) ||
           !(value.propertyKey === null || typeof value.propertyKey === "string") ||
           !(value.op === "put" || value.op === "delete" || value.op === "metadata") ||
@@ -199,6 +202,7 @@ export function parseRealtimeMessage(raw: unknown): RealtimeMessage | null {
           type: "invalidation",
           scope: "relation",
           databaseId: value.databaseId,
+          counterpartDatabaseId: value.counterpartDatabaseId,
           itemId: value.itemId,
           propertyKey: value.propertyKey,
           op: value.op,

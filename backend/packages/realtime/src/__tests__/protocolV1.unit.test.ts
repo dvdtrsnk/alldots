@@ -144,6 +144,7 @@ describe("parseRealtimeMessage (issue #163)", () => {
       type: "invalidation",
       scope: "relation",
       databaseId: RUN_ID,
+      counterpartDatabaseId: DOC_ID,
       itemId: RUN_ID,
       propertyKey: "project",
       op: "put",
@@ -156,6 +157,8 @@ describe("parseRealtimeMessage (issue #163)", () => {
     });
     for (const malformed of [
       { databaseId: "bad" },
+      { counterpartDatabaseId: "bad" },
+      { counterpartDatabaseId: undefined },
       { itemId: null },
       { propertyKey: 3 },
       { propertyKey: undefined },

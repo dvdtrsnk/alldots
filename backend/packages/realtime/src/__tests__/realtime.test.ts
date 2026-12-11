@@ -216,6 +216,7 @@ describe("realtime", () => {
       type: "invalidation",
       scope: "relation",
       databaseId: randomUUID(),
+      counterpartDatabaseId: randomUUID(),
       itemId: randomUUID(),
       propertyKey: "",
       op: "metadata",

@@ -91,6 +91,7 @@ async function announceRelation(
     {
       scope: "relation",
       databaseId: context.property.databaseId,
+      counterpartDatabaseId: context.targetDatabaseId,
       itemId: input.callerItemId,
       propertyKey: context.property.key,
       op,
@@ -99,6 +100,7 @@ async function announceRelation(
     {
       scope: "relation",
       databaseId: context.targetDatabaseId,
+      counterpartDatabaseId: context.property.databaseId,
       itemId: input.targetItemId,
       propertyKey: other?.key ?? null,
       op,

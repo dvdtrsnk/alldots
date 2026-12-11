@@ -116,11 +116,13 @@ function rejectUpgrade(socket: Duplex): void {
  *   user is named; the other scopes go tenant-wide, narrowed to one user when the message names one. An `item`,
  *   `relation` or `schema` invalidation, and a document invalidation, is dropped while a database it names is closed
  *   because its app module is off; the closed databases are read from the database, in the tenant's scope, after the
- *   message arrived, never from a cache. The `schema` invalidation of an app module switch is delivered even for a
- *   closed database, so a client drops it.
+ *   message arrived, never from a cache; a `relation` one names both ends of its edge and is dropped when either is
+ *   closed. The `schema` invalidation of an app module switch is not checked: it is delivered even for a closed
+ *   database, so a client drops it.
  * - `notification_created` / `notification_read_state` fetch the current row and send it only to its own `userId`:
  *   the one place a full row is sent, because a notification's pre-rendered `title` has no second enforcement layer.
- * - `doc_update` fans out to `docSync`, which forwards it only to sockets that have that document open.
+ * - `doc_update` fans out to `docSync`, which forwards it only to sockets that have that document open, and not while
+ *   its item lies in a closed database.
  *
  * `agent:watch` creates an authorized, cursor-backed subscription: durable events are replayed from `agent_run_events`
  * and live references follow without a gap. Typing deltas arrive on `AGENT_STREAM_CHANNEL` and reach only those
@@ -517,6 +519,12 @@ export async function createSyncServer(pool: Pool, options: SyncServerOptions): 
                   updatedAt: parsed.updatedAt,
                 }
               : { type: "invalidate", scope: "schema", databaseId: parsed.databaseId };
+          if (parsed.scope === "schema" && parsed.appModuleSwitch === true) {
+            // The announcement of an app module switch: it tells a client to drop or load the database, so it is never
+            // checked against the closed databases, and it does not wait for a read that may fail.
+            sendToTenant(tenantId, frame, parsed.userId);
+            return;
+          }
           sendUnlessClosed(tenantId, parsed, frame, parsed.userId);
           return;
         }

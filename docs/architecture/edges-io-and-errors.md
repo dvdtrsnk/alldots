@@ -140,14 +140,21 @@ same generic catalog.
 - The `LISTEN` connection is opened under `runAsSystem`. Each envelope is validated and then handled
   under `runInTenant(envelope.tenantId)`. An envelope that fails validation is dropped with one
   `realtime_message_without_tenant` warning, which names the channel and type and never the content.
-- Delivery goes only through `sendToTenant(tenantId, frame, userId?)` in `syncServer.ts`, to the
-  sockets of that tenant, optionally narrowed to one user. There is no broadcast.
+- Delivery goes only to the sockets that `isRecipient(client, tenantId, userId?)` in `syncServer.ts`
+  chooses: open sockets of that tenant, optionally narrowed to one user. `sendToTenant` sends to them
+  at once; `sendUnlessClosed` sends the `item`, `relation` and `schema` invalidations to them once the
+  closed database gate has let the message through. There is no broadcast.
 - Inbound frames resolve inside the socket's tenant. `doc:open` looks up the document under RLS,
   doc-sync subscriptions are keyed by `tenantId:docId`, and agent watchers and deltas are matched on
   tenant. `forwardNotification` re-checks the fetched row's `userId` against the payload.
-- `doc:open` of a document whose item lies in a closed database (its app module is off) is dropped exactly
-  like an unknown document. A trashed item's document still opens. A socket that opened a document before
-  its database closed keeps that subscription.
+- Every use of a document asks whether its item lies in a closed database (its app module is off), not
+  only `doc:open`: the app module can be switched off while a socket has the document open. `doc:open` of
+  such a document is dropped exactly like an unknown document, and so are a SyncStep1 for it, an update
+  to it (refused without an acknowledgement, in a transaction that holds the app module's switch row
+  `FOR SHARE`, so a `PATCH` that closes the database waits for it) and the fan-out of an update of it. In
+  each case the socket also loses its subscription, a re-sent `doc:open` included. A trashed item's
+  document still opens. The closed databases are read from the database in the socket's tenant scope
+  each time, never from a cache.
 
 ### Payloads
 
@@ -164,17 +171,20 @@ same generic catalog.
   lookups it owns.
 - A database is closed while its app module is off. `item`, `relation` and `schema` invalidations pass
   `closedDatabaseGate.ts` before they are sent: it reads the tenant's closed databases from the database
-  in the tenant's scope, never from a cache, and drops what names one. A `relation` invalidation names one
-  end of an edge and is dropped when the other end is closed too: the target of its property, or, when it
-  names no property (the end of a one-way relation that has none), any database that holds a one-way
-  relation into the database it names. The `schema` invalidation of an app module switch
-  (`appModuleSwitch`) is sent even for a closed database, so a client drops it. A document invalidation is
-  dropped when the lookup that resolves it finds its item in a closed database.
+  in the tenant's scope, never from a cache, and drops what names one. A `relation` invalidation names
+  both ends of its edge (`databaseId` and `counterpartDatabaseId`, set where the edge is announced and not
+  sent to a client) and is dropped when either end is closed, and only then. The `schema` invalidation of
+  an app module switch (`appModuleSwitch`) is never checked: it is sent at once, even for a closed
+  database, so a client drops it, and it does not depend on a read that can fail. A document invalidation
+  is dropped when the lookup that resolves it finds its item in a closed database.
 - The gate decides the messages of a tenant in arrival order, in one read per batch that arrived while the
   previous read ran. A frame goes to the sockets that were open when its message arrived and still are, and
   nothing is read for a message that no open socket of the process would receive. A read that fails drops
   its messages and logs, because a frame about a database that may be closed is never sent unchecked.
-  `close` drops what is still waiting and waits for the reads running.
+  `close` drops what is still waiting and waits for the reads running. The read takes no lock: a frame is
+  a thin reference to a change that was committed while its database was open, so one decided just before
+  a `PATCH` closes the database can arrive after that `PATCH`'s own frames, as a frame waiting in a slow
+  socket's coalescer can. It carries identifiers only.
 
 ### Backpressure and outages
 

@@ -17,8 +17,9 @@ import type { CreatedBy } from "./types.js";
  * it always reaches the whole tenant.
  *
  * `item`, `relation` and `schema` invalidations are withheld while a database they name is closed because its app
- * module is off. A `schema` invalidation with `appModuleSwitch` is the announcement of that switch itself, so it is
- * delivered either way: it tells a client to drop or load the database.
+ * module is off; a `relation` one names both ends of its edge (`databaseId` and `counterpartDatabaseId`). A `schema`
+ * invalidation with `appModuleSwitch` is the announcement of that switch itself, so it is delivered either way: it
+ * tells a client to drop or load the database.
  */
 export type InvalidationEvent =
   | {
@@ -32,6 +33,8 @@ export type InvalidationEvent =
   | {
       scope: "relation";
       databaseId: string;
+      /** The database at the other end of the edge, so the realtime server can tell whether either end is closed. */
+      counterpartDatabaseId: string;
       itemId: string;
       propertyKey: string | null;
       op: "put" | "delete" | "metadata";
