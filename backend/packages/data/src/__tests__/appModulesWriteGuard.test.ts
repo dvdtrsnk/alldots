@@ -8,6 +8,7 @@ import type { AppModuleKey } from "../appModules/appModuleCatalog.js";
 import { setAppModules } from "../appModules/appModulesStore.js";
 import { createUser } from "../auth/usersStore.js";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
+import { assertItemHostAppModuleOpen } from "../chokePoint/databaseGuards.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import {
   computeDestructiveResourceProjection,
@@ -893,5 +894,57 @@ describe.each(HANGING_UNDER_A_BOOK)("the switch rows a write to $name holds", ({
 
     expect(await outcome).toMatchObject(APP_MODULE_DISABLED);
     expect(await snapshot()).toEqual(before);
+  });
+});
+
+/** How many databases hang under the item as inline databases, whatever their state. */
+async function inlineDatabaseCountOf(hostItemId: string): Promise<number> {
+  const { rows } = await adminPool.query<{ count: string }>(
+    "SELECT count(*) AS count FROM databases WHERE tenant_id = $1 AND parent_item_id = $2",
+    [tenantId, hostItemId],
+  );
+  return Number(rows[0]?.count);
+}
+
+// A database the person creates below an item (`database.create` with a `parentItemId`) is a write to what the item
+// hides, though it writes no row of the item: the guard names the item the request gave and takes the switch rows.
+describe("the switch rows a database created below a Book holds", () => {
+  it("makes a PATCH disabling the app module wait for a request that passed the guard, and refuses the next one", async () => {
+    await setModules({ books: true });
+    const book = await newItem(books, "Dune");
+    const write = await holdTransaction((client) => assertItemHostAppModuleOpen(client, book.id));
+    const patch = setModules({ books: false });
+
+    try {
+      expect(await waitUntilBlockedBy(write.pid, LOCK_PATIENCE_MS)).toBe(true);
+    } finally {
+      write.release();
+    }
+    await Promise.all([write.done, patch]);
+
+    await expect(
+      inTenant(() => cp.createDatabase({ name: `Inline ${randomUUID()}`, parentItemId: book.id })),
+    ).rejects.toMatchObject(APP_MODULE_DISABLED);
+    expect(await inlineDatabaseCountOf(book.id)).toBe(0);
+  });
+
+  it("makes a request wait for a PATCH disabling the app module, then refuses it and creates nothing", async () => {
+    await setModules({ books: true });
+    const book = await newItem(books, "Dune");
+    const disabling = await holdTransaction((client) => setAppModules(client, { books: false }));
+    const outcome = inTenant(() => cp.createDatabase({ name: `Inline ${randomUUID()}`, parentItemId: book.id })).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+
+    try {
+      expect(await waitUntilBlockedBy(disabling.pid, LOCK_PATIENCE_MS)).toBe(true);
+    } finally {
+      disabling.release();
+    }
+    await disabling.done;
+
+    expect(await outcome).toMatchObject(APP_MODULE_DISABLED);
+    expect(await inlineDatabaseCountOf(book.id)).toBe(0);
   });
 });

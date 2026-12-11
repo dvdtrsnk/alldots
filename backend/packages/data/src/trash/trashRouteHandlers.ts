@@ -12,7 +12,7 @@ import type { WriterIdentity } from "../chokePoint/writerKind.js";
 import { MAX_SUBPAGE_CHAIN } from "../docs/pageOwnerDatabase.js";
 import { listAppModuleHiddenItemIds } from "../appModules/appModuleHiddenItems.js";
 import {
-  appModuleClosedSql,
+  databaseClosedSql,
   databaseUnderClosedHostSql,
   itemUnderAppModuleSatelliteSql,
   itemUnderClosedDatabaseSql,
@@ -312,7 +312,10 @@ interface DatabaseIds {
   all: string[];
   /** The databases whose trashed items are listed and counted: neither archived nor closed. */
   listed: string[];
-  /** The closed databases, those of a disabled app module. */
+  /**
+   * The closed databases (`databaseClosedSql`): those of a disabled app module and the inline databases that hang under
+   * an item it hides. The rollups over them are hidden.
+   */
   closed: ReadonlySet<string>;
 }
 
@@ -321,7 +324,7 @@ async function readDatabaseIds(client: Queryable): Promise<DatabaseIds> {
     `SELECT coalesce(array_agg(id), '{}') AS all_ids,
             coalesce(array_agg(id) FILTER (WHERE archived_at IS NULL AND NOT closed), '{}') AS listed_ids,
             coalesce(array_agg(id) FILTER (WHERE closed), '{}') AS closed_ids
-       FROM (SELECT d.id, d.archived_at, ${appModuleClosedSql("d", "")} AS closed FROM databases d) AS flagged`,
+       FROM (SELECT d.id, d.archived_at, ${databaseClosedSql("d", "")} AS closed FROM databases d) AS flagged`,
   );
   const row = requireSingleRow(rows, "database ids");
   return { all: row.all_ids, listed: row.listed_ids, closed: new Set(row.closed_ids) };

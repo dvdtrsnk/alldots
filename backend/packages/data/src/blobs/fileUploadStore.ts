@@ -6,6 +6,7 @@ import { safeStorageFilename } from "../mail/attachments.js";
 import type { BlobStorageWriter } from "../mail/blobStorage.js";
 import { createItemWithClient } from "../chokePoint/itemWrites.js";
 import { findFileItemByBlobId } from "../chokePoint/itemsStore.js";
+import { lockAppModuleSwitchesOfTenant } from "../appModules/closedAppModuleDatabases.js";
 import { findOrCreateBlob, lockBlobById, recordDetectedBlobMimeType, tenantBlobStorageKey } from "./blobsStore.js";
 import { UnsupportedMediaTypeError, ValidationError } from "../errors.js";
 import type { BlobRow, ItemRow } from "../types.js";
@@ -115,7 +116,10 @@ export async function ingestUploadedFileWithTransaction<T>(
       }
       await recordDetectedBlobMimeType(client, blob.id, detected?.mimeType ?? UNKNOWN_CONTENT_MIME);
       // The answer reaches the person, so a Files item that only a disabled app module has is no match: the bytes
-      // get an item of their own, as they would if that item did not exist.
+      // get an item of their own, as they would if that item did not exist. The switch rows are held first, as a point
+      // read holds them, so a `PATCH /api/app-modules` that disables the app module waits for this upload and an
+      // upload that starts after it committed sees the item as a satellite.
+      await lockAppModuleSwitchesOfTenant(client);
       const existing = await findFileItemByBlobId(client, input.filesDatabaseId, blob.id, { hideSatellites: true });
       const item =
         existing ??

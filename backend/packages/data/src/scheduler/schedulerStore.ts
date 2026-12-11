@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { enqueueJob } from "@alldots/queue";
-import { appModuleClosedSql } from "../appModules/closedAppModuleDatabases.js";
+import { appModuleClosedSql, databaseClosedSql } from "../appModules/closedAppModuleDatabases.js";
 import { tenantLane } from "../tenancy/tenantLane.js";
 import { NotFoundError, ValidationError } from "../errors.js";
 import { getDatabase } from "../chokePoint/databasesStore.js";
@@ -103,7 +103,8 @@ export interface CreateHeartbeatInput {
 
 /**
  * A foreign tenant's database id fails like a missing one. With `hideClosedAppModules`, the caller is an agent and
- * the database of a disabled app module fails the same way.
+ * a closed database (`databaseClosedSql`: one a disabled app module owns, or an inline database under an item it
+ * hides) fails the same way.
  */
 async function assertOnItemEventDatabaseExists(
   client: PoolClient,
@@ -123,7 +124,7 @@ async function assertOnItemEventDatabaseExists(
 /** Reads the switches without a lock: a database that closes in the meantime leaves a hidden heartbeat that never fires. */
 async function isDatabaseClosed(client: PoolClient, databaseId: string): Promise<boolean> {
   const { rows } = await client.query<{ closed: boolean }>(
-    `SELECT ${appModuleClosedSql("d", "")} AS closed FROM databases d WHERE d.id = $1`,
+    `SELECT ${databaseClosedSql("d", "")} AS closed FROM databases d WHERE d.id = $1`,
     [databaseId],
   );
   return rows[0]?.closed === true;
@@ -279,12 +280,14 @@ const SENSITIVE_PROJECT_HEARTBEAT_EXCLUSION = `NOT EXISTS (
         AND caller_grant.access IN ('read', 'write')))`;
 
 /**
- * True for a heartbeat of a disabled app module: its project owns a closed database
- * (`databases.owner_project_item_id`), or it is an `onItemEvent` heartbeat whose rule names one. `heartbeat` is the
- * alias (or table name) of `project_heartbeats` in the surrounding statement, written by this code, never a request
- * value. The switches are read without a lock. The rule's id is compared in lower case: the rule schema accepts a
- * `uuid` in either case and stores it as written, while `uuid::text` is lower case. Casting the text to `uuid` instead
- * would raise on a malformed value wherever the planner evaluates it first.
+ * True for a heartbeat of a disabled app module: its project owns a database a disabled app module owns
+ * (`databases.owner_project_item_id`, the owner test), or it is an `onItemEvent` heartbeat whose rule names a closed
+ * database (`databaseClosedSql`: one an app module owns, or an inline database that hangs under an item it hides; a
+ * rule's `databaseId` names a database, not an owner). `heartbeat` is the alias (or table name) of `project_heartbeats`
+ * in the surrounding statement, written by this code, never a request value. The switches are read without a lock. The
+ * rule's id is compared in lower case: the rule schema accepts a `uuid` in either case and stores it as written, while
+ * `uuid::text` is lower case. Casting the text to `uuid` instead would raise on a malformed value wherever the planner
+ * evaluates it first.
  */
 function closedAppModuleHeartbeatSql(heartbeat: string): string {
   return `(EXISTS (
@@ -293,7 +296,7 @@ function closedAppModuleHeartbeatSql(heartbeat: string): string {
     OR EXISTS (
       SELECT 1 FROM databases closed_db
       WHERE ${heartbeat}.rule ->> 'kind' = 'onItemEvent' AND closed_db.id::text = lower(${heartbeat}.rule ->> 'databaseId')
-        AND ${appModuleClosedSql("closed_db", "")}))`;
+        AND ${databaseClosedSql("closed_db", "")}))`;
 }
 
 /**

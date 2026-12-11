@@ -109,11 +109,14 @@ export interface ItemColumns {
 /**
  * A boolean SQL expression: true when the item `ref` exists for a disabled app module alone: the system project that
  * owns a database of one (`databases.owner_project_item_id`), or an item of the Files or Inbox database with at least
- * one live relation edge whose every live edge leads to a live item of a database a disabled app module owns. An edge
- * is live while the item at its other end is not trashed. The rule is not transitive: one live edge to an item of an
- * open database keeps the item visible, and an item without live edges is visible. What hangs under such an item is
- * not covered here (`itemUnderAppModuleSatelliteSql`, `appModuleSatelliteHiddenSql`). `ref` holds column expressions
- * written by the caller (`items.id`, `i.database_id`), never values.
+ * one live relation edge whose every live edge leads to a live item that lies in a database a disabled app module
+ * owns or under one: an item of such a database, an item of an inline database that hangs under an item of it, a
+ * Pages subpage of such an item, however deep (`itemUnderClosedDatabaseSql`). An edge is live while the item at its
+ * other end is not trashed. The rule is not transitive: one live edge to an item of an open database keeps the item
+ * visible, and so does an edge to an item that is hidden only because it is a satellite or hangs under one (that
+ * would make the rule recurse into itself), and an item without live edges is visible. What hangs under such an item
+ * is not covered here (`itemUnderAppModuleSatelliteSql`, `appModuleSatelliteHiddenSql`). `ref` holds column
+ * expressions written by the caller (`items.id`, `i.database_id`), never values.
  */
 export function satelliteOfClosedDatabaseSql(ref: ItemColumns): string {
   const linkOnlyModules = `ARRAY[${LINK_ONLY_SATELLITE_MODULE_IDS.map(sqlLiteral).join(", ")}]::text[]`;
@@ -121,7 +124,8 @@ export function satelliteOfClosedDatabaseSql(ref: ItemColumns): string {
               WHERE sat_owned_db.owner_project_item_id = ${ref.itemId} AND ${appModuleClosedSql("sat_owned_db", "")})
     OR (${ref.databaseId} IN (SELECT sat_scope_db.id FROM databases sat_scope_db
                                WHERE sat_scope_db.system AND sat_scope_db.owner_module_id = ANY(${linkOnlyModules}))
-        AND COALESCE((SELECT bool_and(${appModuleClosedSql("sat_other_db", "")})
+        AND COALESCE((SELECT bool_and(${appModuleClosedSql("sat_other_db", "")}
+                                      OR (${someAppModuleDatabaseClosedSql()} AND ${itemUnderClosedDatabaseSql("sat_other")}))
                         FROM item_relations sat_edge
                         JOIN items sat_other ON sat_other.id = CASE WHEN sat_edge.item_a = ${ref.itemId}
                                                                     THEN sat_edge.item_b ELSE sat_edge.item_a END
@@ -232,25 +236,34 @@ export async function lockAppModuleSwitchesOfDatabase(client: PoolClient, databa
   );
 }
 
+/**
+ * Locks `FOR SHARE`, in `module_key` order and in one statement, every switch row of the tenant, for a caller whose
+ * answer reaches the person and depends on which app modules are on although no database names the app module (the
+ * upload dedup, the Inbox step that files an attachment): a `PATCH /api/app-modules` that disables one waits for the
+ * transaction, and a transaction that starts after the `PATCH` committed sees the switch off. Takes the rows in the
+ * order `lockAppModuleSwitchesOfDatabase` does, so it cannot wait on a `PATCH` naming several keys in a cycle.
+ */
+export async function lockAppModuleSwitchesOfTenant(client: PoolClient): Promise<void> {
+  // The tenant is the connection's: row-level security leaves the rows of one tenant, and a pool that sees several
+  // takes them tenant by tenant, in the same key order within each.
+  await client.query("SELECT m.module_key FROM tenant_app_modules m ORDER BY m.tenant_id, m.module_key FOR SHARE");
+}
+
 interface DatabaseIdRow {
   id: string;
 }
 
 /**
  * The ids of the tenant's closed databases (`databaseClosedSql`), archived ones included. With `" FOR SHARE"` it first
- * locks every switch row of the tenant, in `module_key` order and in one statement, as `lockAppModuleSwitchesOfDatabase`
- * does, and only then reads. The locking expression alone would take each row as the scan of `databases` reaches a
- * database of its app module, in no order, and could wait on a `PATCH` naming several keys in a cycle.
+ * locks every switch row of the tenant (`lockAppModuleSwitchesOfTenant`) and only then reads. The locking expression
+ * alone would take each row as the scan of `databases` reaches a database of its app module, in no order, and could
+ * wait on a `PATCH` naming several keys in a cycle.
  */
 export async function listClosedAppModuleDatabaseIds(
   client: PoolClient,
   { lock }: { lock: AppModuleSwitchLock },
 ): Promise<ReadonlySet<string>> {
-  if (lock === " FOR SHARE") {
-    // The tenant is the connection's: row-level security leaves the rows of one tenant, and a pool that sees several
-    // takes them tenant by tenant, in the same key order within each.
-    await client.query("SELECT m.module_key FROM tenant_app_modules m ORDER BY m.tenant_id, m.module_key FOR SHARE");
-  }
+  if (lock === " FOR SHARE") await lockAppModuleSwitchesOfTenant(client);
   const { rows } = await client.query<DatabaseIdRow>(
     `SELECT d.id FROM databases d WHERE ${databaseClosedSql("d", lock)}`,
   );

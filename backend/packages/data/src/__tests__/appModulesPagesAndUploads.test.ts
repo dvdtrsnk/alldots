@@ -6,24 +6,35 @@ import type { Pool, PoolClient } from "pg";
 import { runInTenant } from "@alldots/shared";
 import { PERSON_READER } from "../agentGrants/agentDatabaseAccess.js";
 import { APP_MODULES, type AppModuleKey } from "../appModules/appModuleCatalog.js";
-import { ingestUploadedFile, type IngestUploadedFileResult } from "../blobs/fileUploadStore.js";
+import { setAppModules } from "../appModules/appModulesStore.js";
+import { isAppModuleSatellite } from "../appModules/closedAppModuleDatabases.js";
+import {
+  ingestUploadedFile,
+  ingestUploadedFileWithTransaction,
+  type IngestUploadedFileInput,
+  type IngestUploadedFileResult,
+} from "../blobs/fileUploadStore.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { withTransaction } from "../db/pool.js";
+import { insertInboxAttachments } from "../inbox/inboxAttachmentsStore.js";
+import { createInboxItemWithClient } from "../inbox/inboxStore.js";
+import { moveAttachmentIntoFiles } from "../inbox/proposalSteps.js";
 import { listProposalOptions, type ProposalOption, type ProposalOptionField } from "../inbox/proposalOptions.js";
 import type { BlobStorageWriter } from "../mail/blobStorage.js";
-import { PROCESSING_PROPOSALS_MODULE_ID } from "../seed/inboxPipelineKeys.js";
+import { INBOX_MODULE_ID, PROCESSING_PROPOSALS_MODULE_ID } from "../seed/inboxPipelineKeys.js";
 import {
   seedAppModuleLeakData,
   seedAppModuleLeakWorld,
   type AppModuleLeakData,
   type AppModuleLeakWorld,
 } from "../testSupport/appModuleLeakFixtures.js";
+import { actWhileHeld } from "../testSupport/lockWaitFixtures.js";
 import { createRuntimeRolePool, getTestPool, resetDatabase, setAppModulesForTest } from "../testSupport/testDb.js";
 
-// Two reads that answer the person and name what a disabled app module hides, although neither is a plain read of
-// its database: the choices the proposal picker offers for a page, and the lookup that decides whether an upload of
-// bytes already held by a Files item is a new file. What hangs under the item is read and written through the leak
-// matrix (`appModulesLeakMatrix.test.ts`).
+// Reads that answer the person and name what a disabled app module hides, although none is a plain read of its
+// database: the choices the proposal picker offers for a page, and the lookup that decides whether bytes already held
+// by a Files item are a new file, for an upload and for an Inbox attachment that is moved into Files. What hangs under
+// the item is read and written through the leak matrix (`appModulesLeakMatrix.test.ts`).
 
 const SEEDING_TEST_TIMEOUT_MS = 300_000;
 const CASE_TEST_TIMEOUT_MS = 60_000;
@@ -35,6 +46,28 @@ let world: AppModuleLeakWorld;
 const fixtures = new Map<AppModuleKey, AppModuleLeakData>();
 
 const inTenant = <T>(fn: () => Promise<T>): Promise<T> => runInTenant(world.tenantId, fn);
+
+class RolledBack<T> extends Error {
+  constructor(readonly value: T) {
+    super("The transaction is only observed");
+  }
+}
+
+const inTransaction = <T>(fn: (client: PoolClient) => Promise<T>): Promise<T> =>
+  inTenant(() => withTransaction(dataPool, fn));
+
+/** What `fn` answers in a transaction that is rolled back, so the tenant keeps nothing of what it wrote. */
+async function observed<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
+  try {
+    await inTransaction(async (client) => {
+      throw new RolledBack(await fn(client));
+    });
+  } catch (error) {
+    if (error instanceof RolledBack) return error.value as T;
+    throw error;
+  }
+  throw new Error("The transaction ended without the rollback");
+}
 const setModules = (modules: Partial<Record<AppModuleKey, boolean>>): Promise<void> =>
   setAppModulesForTest(dataPool, world.tenantId, modules);
 
@@ -87,7 +120,8 @@ describe.each(APP_MODULES)("the app module $key", ({ key }) => {
       "offers no page of what the app module hides for %s, and every other page as before",
       async (_name, cardOf) => {
         const f = leakOf(key);
-        const hiddenPages = [f.subpage.id, f.satelliteSubpageId];
+        // The subpages of the item and of the satellite, and the pages two steps below the item.
+        const hiddenPages = [f.subpage.id, f.satelliteSubpageId, ...f.deepPages.map(({ page }) => page.id)];
         const open = await optionsOf(cardOf(f), "page");
         expect(idsOf(open), "the pages of the app module are offered while it is on").toEqual(
           expect.arrayContaining(hiddenPages),
@@ -98,6 +132,7 @@ describe.each(APP_MODULES)("the app module $key", ({ key }) => {
         expect(idsOf(closed).filter((id) => hiddenPages.includes(id))).toEqual([]);
         expect(JSON.stringify(closed)).not.toContain(f.subpageTitle);
         expect(JSON.stringify(closed)).not.toContain(f.satelliteSubpageTitle);
+        for (const { title } of f.deepPages) expect(JSON.stringify(closed)).not.toContain(title);
         // Everything else is offered exactly as before, in the same order.
         expect(closed).toEqual(open.filter(({ id }) => id === null || !hiddenPages.includes(id)));
 
@@ -150,44 +185,48 @@ describe.each(APP_MODULES)("the app module $key", ({ key }) => {
       }
     }
 
+    /**
+     * Uploads of bytes that no other test holds, and the first of them as a Files item whose only link leads to the
+     * app module's item, the way a file attached to an item of the app module is.
+     */
+    async function uploadsOfAHeldFile(name: string) {
+      const f = leakOf(key);
+      const storage = new MemoryStorage();
+      const bytes = Buffer.from(`Leak upload of ${key} ${f.title} ${name}`);
+      const input = (): IngestUploadedFileInput => ({
+        filesDatabaseId: world.files.id,
+        filename: "scan.txt",
+        contentType: "text/plain",
+        source: Readable.from([bytes]),
+        storageKeyPrefix: "files",
+        maxBytes: 1024,
+        storage,
+      });
+      const upload = (): Promise<IngestUploadedFileResult> => inTenant(() => ingestUploadedFile(dataPool, input()));
+      const personReadsFilesItem = async (itemId: string) =>
+        (await inTenant(() => world.chokePoint.findItem(itemId, undefined, PERSON_READER)))?.id ?? null;
+
+      const first = await upload();
+      expect(first.created).toBe(true);
+      const filesRelation = await inTenant(() =>
+        world.chokePoint.getPropertyByKey(world.files.id, f.relationProperty.key),
+      );
+      if (!filesRelation) throw new Error("Files has no relation to the app module's database");
+      await inTenant(() =>
+        world.chokePoint.createRelation({
+          relationPropertyId: filesRelation.id,
+          callerItemId: first.item.id,
+          targetItemId: f.item.id,
+        }),
+      );
+      expect(await personReadsFilesItem(first.item.id)).toBe(first.item.id);
+      return { input, upload, personReadsFilesItem, first };
+    }
+
     it(
       "creates a Files item the person can see while the app module is off, and dedups as before while it is on",
       async () => {
-        const f = leakOf(key);
-        const storage = new MemoryStorage();
-        // The bytes are told apart per app module, so no other test's Files item holds them.
-        const bytes = Buffer.from(`Leak upload of ${key} ${f.title}`);
-        const upload = (): Promise<IngestUploadedFileResult> =>
-          inTenant(() =>
-            ingestUploadedFile(dataPool, {
-              filesDatabaseId: world.files.id,
-              filename: "scan.txt",
-              contentType: "text/plain",
-              source: Readable.from([bytes]),
-              storageKeyPrefix: "files",
-              maxBytes: 1024,
-              storage,
-            }),
-          );
-        const personReadsFilesItem = async (itemId: string) =>
-          (await inTenant(() => world.chokePoint.findItem(itemId, undefined, PERSON_READER)))?.id ?? null;
-
-        // The first upload is a Files item whose only link leads to the app module's item, the way a file attached to
-        // an item of the app module is.
-        const first = await upload();
-        expect(first.created).toBe(true);
-        const filesRelation = await inTenant(() =>
-          world.chokePoint.getPropertyByKey(world.files.id, f.relationProperty.key),
-        );
-        if (!filesRelation) throw new Error("Files has no relation to the app module's database");
-        await inTenant(() =>
-          world.chokePoint.createRelation({
-            relationPropertyId: filesRelation.id,
-            callerItemId: first.item.id,
-            targetItemId: f.item.id,
-          }),
-        );
-        expect(await personReadsFilesItem(first.item.id)).toBe(first.item.id);
+        const { upload, personReadsFilesItem, first } = await uploadsOfAHeldFile("dedup");
 
         // While it is on, the same bytes are the same file.
         const reused = await upload();
@@ -220,6 +259,130 @@ describe.each(APP_MODULES)("the app module $key", ({ key }) => {
           created: false,
           itemId: lowest,
         });
+      },
+      CASE_TEST_TIMEOUT_MS,
+    );
+
+    // The two row locks conflict whichever side holds them: an upload that has to wait for the PATCH takes the lock a
+    // PATCH would wait for, and the lookup then reads the switch the PATCH committed, not the one it replaced.
+    it(
+      "waits for a PATCH that disables the app module, then creates a Files item of its own",
+      async () => {
+        const { upload, personReadsFilesItem, first } = await uploadsOfAHeldFile("waits");
+
+        const { waited, outcome } = await actWhileHeld(
+          adminPool,
+          inTransaction,
+          (client) => setAppModules(client, { [key]: false }),
+          upload,
+        );
+
+        expect(waited).toBe(true);
+        if (outcome.status !== "fulfilled") throw outcome.reason;
+        expect(outcome.value.created).toBe(true);
+        expect(outcome.value.item.id).not.toBe(first.item.id);
+        expect(await personReadsFilesItem(outcome.value.item.id)).toBe(outcome.value.item.id);
+        expect(await personReadsFilesItem(first.item.id)).toBeNull();
+      },
+      CASE_TEST_TIMEOUT_MS,
+    );
+
+    it(
+      "makes a PATCH that disables the app module wait for an upload that reused the Files item, which the person read",
+      async () => {
+        const { input, personReadsFilesItem, first } = await uploadsOfAHeldFile("holds");
+        let held: IngestUploadedFileResult | undefined;
+        // The upload is the held transaction: its own, still open once it looked the Files item up.
+        const holdingUpload = <R>(fn: (client: PoolClient) => Promise<R>): Promise<R> =>
+          inTenant(() =>
+            ingestUploadedFileWithTransaction(dataPool, input(), async (client, result) => {
+              held = result;
+              return fn(client);
+            }),
+          ).then(({ value }) => value);
+
+        const { waited, outcome } = await actWhileHeld(
+          adminPool,
+          holdingUpload,
+          async () => {},
+          () => setModules({ [key]: false }),
+        );
+
+        expect(waited).toBe(true);
+        expect(outcome.status).toBe("fulfilled");
+        expect({ created: held?.created, itemId: held?.item.id }).toEqual({ created: false, itemId: first.item.id });
+        expect(await personReadsFilesItem(first.item.id)).toBeNull();
+      },
+      CASE_TEST_TIMEOUT_MS,
+    );
+  });
+
+  describe("an Inbox attachment of bytes that only a hidden Files item holds", () => {
+    // The attachment holds the blob of the Files item that is linked to the app module's item only. Each move is
+    // rolled back, so the attachment is there again for the next one.
+    const moved = () => {
+      const f = leakOf(key);
+      return observed(async (client) => {
+        const inbox = await getDatabaseByModuleId(client, INBOX_MODULE_ID);
+        if (!inbox) throw new Error("The Inbox database was not seeded");
+        const source = await createInboxItemWithClient(client, {
+          inboxDatabaseId: inbox.id,
+          date: "2026-10-29",
+          time: "09:00",
+          text: `Leak ${key} attachment`,
+        });
+        const [attachmentId] = await insertInboxAttachments(client, source.id, [
+          { blobId: f.filesBlobId, source: "camera" },
+        ]);
+        if (attachmentId === undefined) throw new Error("The attachment was not inserted");
+        const result = await moveAttachmentIntoFiles(
+          client,
+          { attachmentId, name: `Leak ${key} moved scan` },
+          { writer: { writerKind: "user" }, sourceInboxItemId: source.id },
+        );
+        return { ...result, hidden: await isAppModuleSatellite(client, result.fileItemId) };
+      });
+    };
+
+    it(
+      "is moved into a Files item the person can see while the app module is off, and into the held one while it is on",
+      async () => {
+        const f = leakOf(key);
+        // While it is on, the same bytes are the same file.
+        expect(await moved()).toEqual({ fileItemId: f.filesItem.id, created: false, hidden: false });
+
+        // While it is off the Files item is no item for the person: the step does not name it, and the bytes get a
+        // Files item of their own that the person reads.
+        await setModules({ [key]: false });
+        const closed = await moved();
+        expect(closed.created).toBe(true);
+        expect(closed.fileItemId).not.toBe(f.filesItem.id);
+        expect(closed.hidden).toBe(false);
+
+        await setModules({ [key]: true });
+        expect(await moved()).toEqual({ fileItemId: f.filesItem.id, created: false, hidden: false });
+      },
+      CASE_TEST_TIMEOUT_MS,
+    );
+
+    // The step holds the switch rows as an upload does, so it reads the switch a PATCH committed, not the one it replaced.
+    it(
+      "waits for a PATCH that disables the app module, then moves into a Files item of its own",
+      async () => {
+        const f = leakOf(key);
+
+        const { waited, outcome } = await actWhileHeld(
+          adminPool,
+          inTransaction,
+          (client) => setAppModules(client, { [key]: false }),
+          moved,
+        );
+
+        expect(waited).toBe(true);
+        if (outcome.status !== "fulfilled") throw outcome.reason;
+        expect(outcome.value.created).toBe(true);
+        expect(outcome.value.fileItemId).not.toBe(f.filesItem.id);
+        expect(outcome.value.hidden).toBe(false);
       },
       CASE_TEST_TIMEOUT_MS,
     );

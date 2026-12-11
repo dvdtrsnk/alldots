@@ -1243,9 +1243,11 @@ on-demand content and attachment reads and the provider search.
 - `GET /api/inbox-types` leaves out an active type whose target database is closed (`listClosedInboxTargetKeys`, which
   recognition and the target catalog use as well).
 - `GET /api/proposals/:id/options` (`listProposalOptions`) offers no item a disabled app module hides
-  (`listAppModuleSatelliteIds`): not a page under a hidden host for `page`, and not the system project of a closed
-  database, even when the card's own envelope names it as the current value. It reads the switches without a lock, as
-  the listings do, and offers what it offered before once the app module is on.
+  (`listAppModuleSatelliteIds`), whatever the field: not a page under a hidden host for `page`, and not the system
+  project of a closed database for `project` and `mcpProjects`, even when the card's own envelope names it as the
+  current value. That is deliberate and not limited to `page`: an option is a listing of items, and every other
+  listing leaves a satellite out, so offering one would name an item the person cannot read. It reads the switches
+  without a lock, as the listings do, and offers what it offered before once the app module is on.
 - Confirm, recompute and revise (`proposalActions.ts`, `proposalConfirm.ts`, `proposalRecompute.ts`), and the thread
   revise and split (`proposalThreadRevision.ts`, `proposalSplit.ts`, the `inbox.proposal.revise` and
   `inbox.proposal.split` tools) answer a closed card with 403 `app_module_disabled` and write nothing, whatever the
@@ -1301,8 +1303,8 @@ on-demand content and attachment reads and the provider search.
 - Merge: thread guard → both Threads items (UUID order) → definition reservations (id order) → edges.
 - Draft writers: Emails item → `mail_drafts` row → Files item.
 - Attachment save: mail-thread guard → `mail_attachments` row → blob → Files item and its edges.
-- Inbox: source item → attachment row; source → blob; card holders never wait for the source and source
-  holders never wait for a card.
+- Inbox: source item → attachment row; source → blob (→ the switch rows `FOR SHARE`, when the step looks a Files item
+  up for the bytes); card holders never wait for the source and source holders never wait for a card.
 - Inbox card action, the app modules' switch rows being taken `FOR SHARE` in `module_key` order: confirm, recompute and
   the person's revise take the card row, then the switch rows, then the rest of the action. The thread revise and
   the `inbox.proposal.revise` tool take the card row, the `sourceInbox` edge (share), then the switch rows; the split

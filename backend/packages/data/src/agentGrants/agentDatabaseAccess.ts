@@ -357,8 +357,9 @@ interface ProjectDatabaseAccessDbRow {
 
 /**
  * Every database a grant can matter for (sensitive or user-created; non-sensitive system ones are always open)
- * with the project's effective access. Sensitive first (system before user-created), then by name. Not locked: a
- * read model.
+ * with the project's effective access, minus the closed databases (`databaseClosedSql`): a database a disabled app
+ * module owns and an inline database under an item it hides are no database for the person who reads the list, and
+ * its name and key are not told. Sensitive first (system before user-created), then by name. Not locked: a read model.
  */
 export async function listProjectDatabaseAccess(
   client: PoolClient,
@@ -367,7 +368,7 @@ export async function listProjectDatabaseAccess(
   const { rows } = await client.query<ProjectDatabaseAccessDbRow>(
     `SELECT d.id, d.key, d.name, d.sensitive, d.system, ${effectiveAccessSql("")} AS effective_access
        FROM databases d
-      WHERE d.sensitive OR NOT d.system
+      WHERE (d.sensitive OR NOT d.system) AND NOT ${databaseClosedSql("d", "")}
       ORDER BY d.sensitive DESC, d.system DESC, d.key, d.name, d.id`,
     [projectItemId],
   );

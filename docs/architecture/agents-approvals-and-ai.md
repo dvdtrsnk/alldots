@@ -191,23 +191,25 @@ The project set on a mail thread never takes part in a send decision.
   ignored); a sensitive database without a row is `none`; a user-created database without a row is `write`. Only
   `agentDatabaseGrantsAdminStore.ts` writes rows (user routes); a purged project's rows go through their foreign key
   (data-model-and-writes.md, *Storage*).
-- A closed database, one owned by a disabled app module (data-model-and-writes.md, *App modules*), is `none` for an
-  agent project, for an external `/mcp` client and for the signed-in person, ahead of grants, defaults and the per-turn
-  allowance: `appModuleClosedSql` is the first branch of the access expression of every reader. For these readers it is
-  omitted rather than hidden: on the guarded paths below no `{ id, hidden: true }` stands in for it and nothing says it
-  exists. The refusal of an agent's or an external client's point check is the one an ungranted sensitive database
-  gets, so it does not tell the two apart. An item or relation write the project or client requests against a closed
-  database is the exception: the app-module write check (data-model-and-writes.md, *App modules*) runs ahead of the
-  access check and answers 403 `app_module_disabled`, and the approval projection of `item.patch`, `relation.put`,
-  `relation.set`, `item.delete`, `relation.delete` and `link.unlink` answers it too, before an approval request is
-  stored.
+- A closed database, one owned by a disabled app module or an inline database that hangs under an item such a module
+  hides (data-model-and-writes.md, *App modules*), is `none` for an agent project, for an external `/mcp` client and
+  for the signed-in person, ahead of grants, defaults and the per-turn allowance: `databaseClosedSql` is the first
+  branch of the access expression of every reader (`appModuleClosedSql`, the owner test alone, is only for a place
+  that means the owner). For these readers it is omitted rather than hidden: on the guarded paths below no
+  `{ id, hidden: true }` stands in for it and nothing says it exists. The refusal of an agent's or an external client's
+  point check is the one an ungranted sensitive database gets, so it does not tell the two apart. An item or relation
+  write the project or client requests against a closed database is the exception: the app-module write check
+  (data-model-and-writes.md, *App modules*) runs ahead of the access check and answers 403 `app_module_disabled`, and
+  the approval projection of `item.patch`, `relation.put`, `relation.set`, `item.delete`, `relation.delete` and
+  `link.unlink` answers it too, before an approval request is stored.
 - A satellite of a disabled app module, an item of an open database that exists only for it (the system project of a
-  closed database, a Files or Inbox item whose live links all lead to closed databases; data-model-and-writes.md,
-  *App modules*), is hidden from all three readers in the listings and answers a point read as an item that does not
-  exist. That answer follows the database's own access check, so grants and inherited sensitivity decide first: an
-  agent project without `read` on Projects or Files gets the grant refusal, not the missing item. A write requested
-  against one gets the same 403 `app_module_disabled` as a write to a closed database, and that one runs ahead of the
-  access check.
+  closed database, a Files or Inbox item whose live links all lead to items that lie in or under a closed database, a
+  Pages subpage that hangs under what the module hides; data-model-and-writes.md, *App modules*), is hidden from all
+  three readers in the listings and answers a point read as an item that does not exist. That answer follows the
+  database's own access check, so grants and inherited sensitivity decide first: an agent project without `read` on
+  Projects or Files gets the grant refusal, not the missing item. A write requested against one gets the same 403
+  `app_module_disabled` as a write to a closed database, and that one runs ahead of the access check. So does the
+  creation of an inline database below an item the module hides (`database.create` with a `parentItemId`).
 - The signed-in person is the third reader (`PERSON_READER`): a REST session that is not acting for an agent, which
   `readerOf` in `genericApplicationService.ts` maps to it. Its access is `none` for a closed database and `write`
   otherwise; sensitivity, grants and the per-turn allowance do not apply, so the person still reads every sensitive
@@ -228,8 +230,8 @@ The project set on a mail thread never takes part in a send decision.
 - `assertAgentDatabaseAccess` runs in the transaction of the guarded read or write, locking the decision row
   `FOR SHARE`, so a revoke of an existing row waits for passed checks. Never pre-check in the gateway. The same point
   check reads the app-module switch rows `FOR SHARE`, so a `PATCH /api/app-modules` that disables the module waits for
-  the transactions that passed it. When an app module owns the checked database, the check first locks every switch row
-  of the tenant in `module_key` order (`lockAppModuleSwitchesOfDatabase`), the order `setAppModules` locks the rows it
+  the transactions that passed it. When an app module owns the checked database, or it is an inline database, the check
+  first locks every switch row of the tenant in `module_key` order (`lockAppModuleSwitchesOfDatabase`), the order `setAppModules` locks the rows it
   changes in, so a transaction that checks the databases of several app modules one after the other cannot deadlock
   with a `PATCH` that names several keys. Only the point check holds a switch: the listings and aggregation lists
   (`listUnreadableDatabaseIds`, `listClosedAppModuleDatabaseIds`) read without a lock, so a `PATCH` does not wait for a

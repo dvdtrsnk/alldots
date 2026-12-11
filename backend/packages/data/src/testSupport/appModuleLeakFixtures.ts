@@ -47,9 +47,19 @@ import { createTestTenant } from "./tenantFixtures.js";
 import type {
   ArchivedInlineDatabaseWithItem,
   BlobInlineDatabase,
-  InlineDatabaseHost,
+  DeepPage,
+  HostedInlineDatabase,
   LiveInlineDatabase,
 } from "./appModuleLeakInlineDatabases.js";
+import {
+  liveInlineOf,
+  seedBlobInlineDatabase,
+  seedDeepPages,
+  seedHostedInlineDatabases,
+  seedInlineRelations,
+  seedLiveInlineDatabases,
+  type InlineRelationSeed,
+} from "./appModuleLeakInlineSeeds.js";
 
 const IMAGE_BYTES = 5;
 
@@ -138,16 +148,31 @@ export interface AppModuleLeakData {
    * The archived inline databases that hang under what the app module hides without being in a closed database: the
    * Files item, the page below it, and the item's subpage.
    */
-  hostedInlineDatabases: {
-    host: Exclude<InlineDatabaseHost, "item">;
-    database: DatabaseRow;
-    name: string;
-  }[];
+  hostedInlineDatabases: HostedInlineDatabase[];
   /**
-   * The LIVE inline databases that hang under the item and under the same three things, each with an item and a block
-   * on that item's page.
+   * The LIVE inline databases that hang under the item and under the same three things, and one that hangs under the
+   * item of another of them, each with an item and a block on that item's page.
    */
   liveInlineDatabases: LiveInlineDatabase[];
+  /** The pages two steps below the item: the page of its subpage, and the page of an item of a live inline database. */
+  deepPages: DeepPage[];
+  /**
+   * The relation property from People into the live inline database below the item, the one back from it to People, a
+   * rollup of People that counts the Person's relation into it, and the relation property from Files into it. The
+   * Person is related to the item of that database in both directions.
+   */
+  inlineRelation: InlineRelationSeed["relation"];
+  /**
+   * A Files item linked only to the items of live inline databases that hang under the item: the item of the one below
+   * the item and the item of the one below that database's item's page, three steps down. It is a satellite of the app
+   * module because every live link of it leads under a closed database.
+   */
+  inlineFile: { item: ItemRow; title: string; blobId: string };
+  /**
+   * A Person that was trashed after it was related to the item and to the item of the live inline database below it,
+   * with a rollup over each relation; it lies in an open database, so the trash lists it with those two values hidden.
+   */
+  trashedPerson: ItemRow;
   /** The relation property from People into the database, and the Person's relation to the item. */
   relationProperty: PropertyRow;
   /** The relation property from the database back to People, and the item's relation to the Person. */
@@ -180,6 +205,8 @@ export interface AppModuleLeakData {
    */
   watchingHeartbeatId: string;
   systemHeartbeatId: string;
+  /** An `onItemEvent` heartbeat of the agent's project that watches the live inline database below the item. */
+  inlineWatchingHeartbeatId: string;
   heartbeatIds: string[];
   /** A pending proposal card that writes into the database. */
   card: InboxCardThread;
@@ -220,6 +247,10 @@ const BACK_RELATION_KEY = "leakPeople";
 
 function rollupKeyOf(key: AppModuleKey): string {
   return `${relationKeyOf(key)}Count`;
+}
+
+function inlineRelationKeyOf(key: AppModuleKey): string {
+  return `${relationKeyOf(key)}Inline`;
 }
 
 /**
@@ -403,6 +434,7 @@ export async function seedAppModuleLeakData(world: AppModuleLeakWorld, key: AppM
   if (!systemProject) throw new Error(`The system project of ${key} is missing`);
 
   const suffix = randomUUID().slice(0, 8);
+  const inlineScope = { world, key, suffix };
   const title = `Leak ${key} item ${suffix}`;
   const trashedTitle = `Leak ${key} trashed ${suffix}`;
   const pageText = `Leak ${key} page text ${suffix}`;
@@ -487,45 +519,14 @@ export async function seedAppModuleLeakData(world: AppModuleLeakWorld, key: AppM
   const trashedSubpage = await inTenant(() => chokePoint.findItemIncludingDeleted(trashedSubpageId));
   if (!trashedSubpage) throw new Error(`The trashed subpage of the ${key} item is missing`);
 
-  // An inline database of another page of `hostItemId`, archived once the page is trashed with an item inside it that
-  // holds a blob that only what the app module hides holds. It hangs under a trashed page, so that trashing the item
-  // above does not cascade into a database that refuses writes.
-  const seedBlobInlineDatabase = async (
-    host: BlobInlineDatabase["host"],
-    hostItemId: string,
-  ): Promise<BlobInlineDatabase> => {
-    const blobId = await newBlob(world);
-    const itemTitle = `Leak ${key} inline attachment of the ${host} ${suffix}`;
-    const name = `Leak ${key} inline of the trashed page of the ${host} ${suffix}`;
-    const pageId = (
-      await inTenant(() =>
-        withTransaction(pool, (client) =>
-          createSubpageWithClient(
-            client,
-            { parent: { itemId: hostItemId }, title: `Leak ${key} blob page of the ${host} ${suffix}` },
-            "user",
-          ),
-        ),
-      )
-    ).pages[0]?.pageItemId;
-    if (!pageId) throw new Error(`The blob page below the ${host} of ${key} was not created`);
-    const database = await inTenant(async () => {
-      const inline = await chokePoint.createDatabase({ name, parentItemId: pageId });
-      await chokePoint.createProperty({ databaseId: inline.id, key: "name", name: "Name", type: "title" });
-      await chokePoint.createProperty({ databaseId: inline.id, key: "attachment", name: "Attachment", type: "file" });
-      return inline;
-    });
-    const item = await inTenant(() =>
-      chokePoint.createItem({
-        databaseId: database.id,
-        properties: { name: itemTitle, attachment: { blobId } },
-      }),
+  const blobInline = (host: BlobInlineDatabase["host"], hostItemId: string) =>
+    seedBlobInlineDatabase(
+      inlineScope,
+      { pagesDatabaseId: subpage.databaseId, newBlob: () => newBlob(world) },
+      host,
+      hostItemId,
     );
-    await inTenant(() => chokePoint.softDeleteItem(subpage.databaseId, pageId));
-    await inTenant(() => chokePoint.archiveDatabase(database.id));
-    return { host, pageId, database, name, item, itemTitle, blobId };
-  };
-  const blobInlineDatabases = [await seedBlobInlineDatabase("item", item.id)];
+  const blobInlineDatabases = [await blobInline("item", item.id)];
 
   // An archived inline database of the system project that still holds a live item. No row trashes the system project,
   // so no write refuses on it (an archived database that holds items refuses the trashing of its owner).
@@ -623,56 +624,40 @@ export async function seedAppModuleLeakData(world: AppModuleLeakWorld, key: AppM
   await inTenant(() => chokePoint.softDeleteItem(subpage.databaseId, trashedSatelliteSubpageId));
   const trashedSatelliteSubpage = await inTenant(() => chokePoint.findItemIncludingDeleted(trashedSatelliteSubpageId));
   if (!trashedSatelliteSubpage) throw new Error(`The trashed page below the Files item of ${key} is missing`);
-  blobInlineDatabases.push(await seedBlobInlineDatabase("satellite", filesItem.id));
+  blobInlineDatabases.push(await blobInline("satellite", filesItem.id));
 
   // Archived inline databases hosted by what the app module hides: a satellite, a page below one, and the item's page.
-  const hostedInlineDatabases: AppModuleLeakData["hostedInlineDatabases"] = [];
-  for (const [host, hostItemId] of [
+  const hostedInlineDatabases = await seedHostedInlineDatabases(inlineScope, [
     ["satellite", filesItem.id],
     ["pageUnderSatellite", satelliteSubpageId],
     ["pageUnderItem", subpage.id],
-  ] as const) {
-    const name = `Leak ${key} inline of ${host} ${suffix}`;
-    const database = await inTenant(async () => {
-      const inline = await chokePoint.createDatabase({ name, parentItemId: hostItemId });
-      return chokePoint.archiveDatabase(inline.id);
-    });
-    hostedInlineDatabases.push({ host, database, name });
-  }
+  ]);
 
-  // Live inline databases hosted by the same things and by the item, each with an item and a block on its page. They
-  // lie in no database of the app module, which is why a reader that only looks at the owner of the database reads them.
-  const liveInlineDatabases: LiveInlineDatabase[] = [];
-  for (const [host, hostItemId] of [
-    ["item", item.id],
-    ["satellite", filesItem.id],
-    ["pageUnderSatellite", satelliteSubpageId],
-    ["pageUnderItem", subpage.id],
-  ] as const) {
-    const name = `Leak ${key} live inline of ${host} ${suffix}`;
-    const itemTitle = `Leak ${key} live inline item of ${host} ${suffix}`;
-    const liveText = `Leak ${key} live inline page text of ${host} ${suffix}`;
-    const liveDatabase = await inTenant(async () => {
-      const inline = await chokePoint.createDatabase({ name, parentItemId: hostItemId });
-      await chokePoint.createProperty({ databaseId: inline.id, key: "name", name: "Name", type: "title" });
-      return inline;
-    });
-    const liveItem = await inTenant(() =>
-      chokePoint.createItem({ databaseId: liveDatabase.id, properties: { name: itemTitle } }),
-    );
-    await inTenant(() =>
-      docs.putBlock(liveItem.id, { id: randomUUID(), flavour: "paragraph", fields: { text: liveText } }, "user"),
-    );
-    liveInlineDatabases.push({
-      host,
-      hostItemId,
-      database: liveDatabase,
-      name,
-      item: liveItem,
-      itemTitle,
-      pageText: liveText,
-    });
-  }
+  // Live inline databases hosted by the same things and by the item, the pages two steps below the item, and what
+  // reaches into the live inline database below the item through a relation, a rollup or a link.
+  const liveInlineDatabases = await seedLiveInlineDatabases(inlineScope, docs, {
+    item: item.id,
+    satellite: filesItem.id,
+    pageUnderSatellite: satelliteSubpageId,
+    pageUnderItem: subpage.id,
+  });
+  const shallowInline = liveInlineOf(liveInlineDatabases, "item");
+  const deepPages = await seedDeepPages(inlineScope, docs, {
+    subpageId: subpage.id,
+    inlineItemId: shallowInline.item.id,
+  });
+  const inlineSeed = await seedInlineRelations(inlineScope, {
+    rollupProperty,
+    inlineKey: inlineRelationKeyOf(key),
+    backRelationKey: BACK_RELATION_KEY,
+    shallowInline,
+    deepInline: liveInlineOf(liveInlineDatabases, "itemOfInlineDatabase"),
+    relatePerson: async (person) => {
+      await relate(world.people, person, item);
+    },
+    newBlob: () => newBlob(world),
+  });
+  const { trashedPerson } = inlineSeed;
 
   // An Event of the system project, whose derived company leads through the project, which has a company of its own.
   const projectCompany = await inTenant(() => chokePoint.getPropertyByKey(world.projects.id, "company"));
@@ -756,6 +741,18 @@ export async function seedAppModuleLeakData(world: AppModuleLeakWorld, key: AppM
     ),
     `heartbeat of ${key}`,
   );
+  // The same for the live inline database below the item, which no app module owns.
+  const inlineWatchingHeartbeatId = createdHeartbeatId(
+    await inTenant(() =>
+      createHeartbeatCreateTool(pool)(world.agent.runId, {
+        projectItemId: world.agent.projectItemId,
+        name: `Watch the notes of ${key} ${suffix}`,
+        task: "Look at what changed in the notes",
+        rule: { kind: "onItemEvent", databaseId: shallowInline.database.id, event: "create" },
+      }),
+    ),
+    `heartbeat of the inline database of ${key}`,
+  );
   // A daily heartbeat of the person's own in the system project, which no app module seeds.
   const systemHeartbeatId = (
     await inTenant(() =>
@@ -774,8 +771,8 @@ export async function seedAppModuleLeakData(world: AppModuleLeakWorld, key: AppM
     await world.adminPool.query<{ id: string }>(
       `SELECT id FROM project_heartbeats
         WHERE tenant_id = $1 AND (project_item_id = $2 OR action_config ->> 'databaseId' = $3
-              OR lower(rule ->> 'databaseId') = $3)`,
-      [tenantId, systemProject.id, database.id],
+              OR lower(rule ->> 'databaseId') = ANY($4::text[]))`,
+      [tenantId, systemProject.id, database.id, [database.id, ...liveInlineDatabases.map((live) => live.database.id)]],
     )
   ).rows.map((row) => row.id);
 
@@ -952,6 +949,14 @@ export async function seedAppModuleLeakData(world: AppModuleLeakWorld, key: AppM
       live.itemTitle,
       live.pageText,
     ]),
+    ...deepPages.flatMap((deep) => [deep.page.id, deep.title, deep.text]),
+    inlineSeed.relation.property.id,
+    inlineSeed.relation.filesProperty.id,
+    inlineSeed.relation.deepFilesProperty.id,
+    inlineSeed.file.item.id,
+    inlineSeed.file.title,
+    inlineSeed.file.blobId,
+    inlineWatchingHeartbeatId,
     ...blobInlineDatabases.flatMap((blobInline) => [
       blobInline.blobId,
       blobInline.item.id,
@@ -1022,6 +1027,10 @@ export async function seedAppModuleLeakData(world: AppModuleLeakWorld, key: AppM
     archivedInlineWithItem,
     hostedInlineDatabases,
     liveInlineDatabases,
+    deepPages,
+    inlineRelation: inlineSeed.relation,
+    inlineFile: inlineSeed.file,
+    trashedPerson,
     relationProperty,
     backProperty,
     rollupProperty,
@@ -1037,6 +1046,7 @@ export async function seedAppModuleLeakData(world: AppModuleLeakWorld, key: AppM
     event,
     watchingHeartbeatId,
     systemHeartbeatId,
+    inlineWatchingHeartbeatId,
     heartbeatIds,
     card,
     openCard,
