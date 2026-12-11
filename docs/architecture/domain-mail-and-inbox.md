@@ -1154,10 +1154,12 @@ on-demand content and attachment reads and the provider search.
   outside, and writes at READ COMMITTED (`withTickWriteTransaction`): lock source `FOR UPDATE`, re-read
   properties/type edge/attachment hashes fresh, skip on fingerprint mismatch, hold the source to commit.
 - The read phase reads the switches of the tenant's app modules (data-model-and-writes.md, *App modules*) without a
-  lock. An item whose type targets a closed database gets no snapshot: no model call, no page request and no card,
-  and the item keeps its type, so the first tick after the app module is switched on computes it. Recognition's
-  active types leave out every type whose target database is closed, for the model and for the choices of a
-  clarification. Work a tick had already started when the app module was switched off still writes its card.
+  lock. An item whose type targets a closed database gets no snapshot: no model call, no page request and no new card,
+  and the item keeps its type, so the first tick after the app module is switched on computes it. The steps before
+  that check still run: the card of a deleted source is invalidated and a `sourceDeleted` card whose source was
+  restored is reopened, so a card stays in step with its source while the app module is off.
+  Recognition's active types leave out every type whose target database is closed, for the model and for the choices
+  of a clarification. Work a tick had already started when the app module was switched off still writes its card.
 - Source-input writers (attachments, the Inbox type edge hooks, `Processing proposals.sourceInbox` association
   hooks) take the same source lock before mutating. Multi-source operations lock sources in id order.
 - Rules that keep the confirm path (card first, then source) deadlock-free:
@@ -1196,7 +1198,8 @@ on-demand content and attachment reads and the provider search.
 - The writable target catalog (`listWritableProposalTargets`) lists every non-archived system database except the
   Inbox's own and the databases of a disabled app module. An operation of a multi-step answer only creates into it,
   and a direct target of recognition that is not in it leaves the card in `needsClarification`, because the target
-  database is taken from the catalog.
+  database is taken from the catalog. The `relations` of an entry (`readProposalRelationCatalog`) leave out a relation
+  property that points into a closed database, so the model reads no property of an open database that names one.
 - Plus capture facts, `text` or `transcribedText`, and for recompute the card's previous state. Budget
   900 KiB (`REQUEST_BUDGET_BYTES`); workspace entries are dropped events → companies → people →
   projects; item text and facts are never cut.

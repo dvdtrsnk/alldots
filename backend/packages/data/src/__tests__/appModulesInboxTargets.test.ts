@@ -8,6 +8,7 @@ import type { Pool, PoolClient } from "pg";
 import { runInTenant } from "@alldots/shared";
 import { APP_MODULES, type AppModuleKey } from "../appModules/appModuleCatalog.js";
 import { createUser } from "../auth/usersStore.js";
+import { createChokePoint } from "../chokePoint/chokePoint.js";
 import * as databasesStore from "../chokePoint/databasesStore.js";
 import * as itemsStore from "../chokePoint/itemsStore.js";
 import * as relationsStore from "../chokePoint/relationsStore.js";
@@ -267,6 +268,29 @@ describe("an item that is typed", () => {
     expect(proposalEnvelopeSchema.parse(card?.properties.proposal)).toMatchObject({
       target: fixture.recipesDatabaseId,
     });
+  });
+
+  it("keeps the card it already has in step with its source while recipes is off, without computing", async () => {
+    await enableRecipes(true);
+    const fixture = await createRecipeInboxItem(dataPool, storage, tenantId, { text: LINK });
+    const compute = vi.fn<ComputeAlldotsProposalFn>(() => Promise.resolve({ properties: { name: "Beef goulash" } }));
+    const [proposed] = await tickWrote(fixture.itemId, compute);
+    expect(proposed?.properties.status).toBe("proposed");
+    expect(compute).toHaveBeenCalledTimes(1);
+    await enableRecipes(false);
+    const chokePoint = createChokePoint(dataPool);
+    // The status of the card it already has after one more tick; the tick writes no new card.
+    const statusAfterTick = async () => {
+      expect(await tickWrote(fixture.itemId, compute)).toEqual([]);
+      return (await cards()).find((card) => card.id === proposed?.id)?.properties.status;
+    };
+
+    await runInTenant(tenantId, () => chokePoint.softDeleteItem(tickConfig.inboxDatabaseId, fixture.itemId));
+    expect(await statusAfterTick()).toBe("invalid");
+
+    await runInTenant(tenantId, () => chokePoint.restoreItem(tickConfig.inboxDatabaseId, fixture.itemId));
+    expect(await statusAfterTick()).toBe("proposed");
+    expect(compute).toHaveBeenCalledTimes(1);
   });
 
   it("is computed as before while recipes is off when it targets another database", async () => {

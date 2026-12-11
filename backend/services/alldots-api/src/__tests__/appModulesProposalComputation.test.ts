@@ -45,7 +45,12 @@ const knowsNoCompany: AresClient = {
     return null;
   },
 };
-const catalogEntrySchema = z.array(z.object({ module: z.string() }));
+const catalogEntrySchema = z.array(
+  z.object({
+    module: z.string(),
+    relations: z.array(z.object({ key: z.string(), name: z.string(), targetDatabaseId: z.string() })),
+  }),
+);
 const typeCatalogSchema = z.array(z.object({ id: z.string() }));
 
 let adminPool: Pool;
@@ -55,6 +60,7 @@ let storage: LocalFsBlobStorageWriter;
 let tenantId: string;
 let config: AlldotsTickActionConfig;
 let recipesDatabaseId: string;
+let tasksDatabaseId: string;
 
 beforeAll(async () => {
   adminPool = getTestPool();
@@ -78,11 +84,13 @@ beforeAll(async () => {
           processingProposalsDatabaseId: await id("processingProposals"),
         },
         recipesDatabaseId: await id(RECIPES),
+        tasksDatabaseId: await id("tasks"),
       };
     }),
   );
   config = ids.config;
   recipesDatabaseId = ids.recipesDatabaseId;
+  tasksDatabaseId = ids.tasksDatabaseId;
 }, SEEDING_HOOK_TIMEOUT_MS);
 
 beforeEach(() => setAppModulesForTest(dataPool, tenantId, { books: false, movies: false, recipes: false }));
@@ -188,6 +196,43 @@ describe("what the model reads while recipes is off", () => {
     expect(modules).toContain("tasks");
     expect(modules.includes(RECIPES)).toBe(enabled);
     expect(typeIds.includes(recipeTypeId)).toBe(enabled);
+  });
+
+  describe("a relation property of Tasks that points into Recipes", () => {
+    const RELATION_KEY = "dinner";
+
+    // The schema of Tasks is locked, so the admin pool unlocks it; the property is made while recipes is on, as a
+    // person would, and each test then sets the switch it reads under.
+    beforeAll(async () => {
+      await adminPool.query("UPDATE databases SET schema_locked = false WHERE id = $1", [tasksDatabaseId]);
+      await enableRecipes(true);
+      await runInTenant(tenantId, () =>
+        createChokePoint(dataPool).createRelationProperty({
+          sourceDatabaseId: tasksDatabaseId,
+          key: RELATION_KEY,
+          name: "Dinner",
+          targetDatabaseId: recipesDatabaseId,
+          cardinality: "many_to_many",
+        }),
+      );
+    }, SEEDING_HOOK_TIMEOUT_MS);
+
+    it.each([
+      ["off", false],
+      ["on", true],
+    ])("is part of the catalog the model reads only while recipes is %s", async (_state, enabled) => {
+      await enableRecipes(enabled);
+      const itemId = await captureUntyped(`Dinner ${PAGE_URL}`);
+      const gateway = scriptedGateway(() => ({ properties: { name: "Beef goulash" } }));
+
+      await tickWrote(itemId, computationWith(gateway));
+
+      expect(gateway.calls).toHaveLength(1);
+      const catalog = catalogEntrySchema.parse(jsonLine(gateway, "Writable target catalog"));
+      const tasks = catalog.find((entry) => entry.module === "tasks");
+      expect(tasks?.relations.map((relation) => relation.key).includes(RELATION_KEY)).toBe(enabled);
+      expect(JSON.stringify(catalog).includes(recipesDatabaseId)).toBe(enabled);
+    });
   });
 });
 
