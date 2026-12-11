@@ -61,6 +61,8 @@ import kotlin.test.assertTrue
 private const val WAIT_MILLIS = 10_000L
 // Long enough for a reconnect after the test's 50 ms delay, which then never happens.
 private const val QUIET_MILLIS = 600L
+// Longer than a test waits for anything, so a read that is not given up on its own bound fails the test.
+private const val STALL_MILLIS = 60_000L
 private const val SCHEMA = """{"databases":[{"databaseId":"db-events","key":"events"},""" +
     """{"databaseId":"db-mailboxes","key":"mailboxes"},{"databaseId":"db-notes","key":"notes"}]}"""
 
@@ -105,7 +107,8 @@ private fun notificationFrame(kind: String) =
  * can be stopped and started on its port. With [handshakeStatus] set, the socket's handshake is refused with that
  * status instead, and [sessionStatus] is what the session check answers. [switchBooks] is the Books app module being
  * switched: the list answers it, and the query of the Books database answers its items or `404`, as the server does for
- * a closed database. With [appModulesReply] set, the read of the list answers that status and body instead.
+ * a closed database. With [appModulesReply] set, the read of the list answers that status and body instead, and with
+ * [appModulesStallMillis] set it answers only after that long.
  */
 private class FakeSyncServer(val port: Int) {
     val connections = Channel<DefaultWebSocketServerSession>(Channel.UNLIMITED)
@@ -116,6 +119,7 @@ private class FakeSyncServer(val port: Int) {
     var sessionStatus: HttpStatusCode = HttpStatusCode.OK
     @Volatile var schema = SCHEMA
     @Volatile var appModulesReply: Pair<HttpStatusCode, String>? = null
+    @Volatile var appModulesStallMillis = 0L
     @Volatile private var books = true
     val schemaReads = AtomicInteger()
     private var server: EmbeddedServer<*, *>? = null
@@ -139,6 +143,7 @@ private class FakeSyncServer(val port: Int) {
                 }
                 get("/api/auth/session") { call.respondText("{}", ContentType.Application.Json, sessionStatus) }
                 get("/api/app-modules") {
+                    if (appModulesStallMillis > 0) delay(appModulesStallMillis)
                     val (status, body) = appModulesReply ?: (HttpStatusCode.OK to appModulesBody(books))
                     call.respondText(body, ContentType.Application.Json, status)
                 }
@@ -407,11 +412,20 @@ class SyncSocketTest {
         offlineSocket.stop()
     }
 
-    private fun offlineWindow(): OfflineWindow {
+    private fun offlineWindow(readTimeoutMillis: Long = APP_MODULES_READ_TIMEOUT_MILLIS): OfflineWindow {
         val store = OfflineStore(newTestDirectory())
         val layer = OfflineLayer(store, scope)
         val api = AuthenticatedApi(ApiClient(), storage, offline = layer) { rejected += 1 }
-        return OfflineWindow(store, layer, api, SyncSocket(api, changes, scope, { 50L }, 200L, layer))
+        val socket = SyncSocket(
+            api,
+            changes,
+            scope,
+            { 50L },
+            200L,
+            layer,
+            appModulesReadTimeoutMillis = readTimeoutMillis,
+        )
+        return OfflineWindow(store, layer, api, socket)
     }
 
     private suspend fun OfflineWindow.readBooks() = api.send(HttpMethod.Post, BOOKS_QUERY, body = "{}")
@@ -501,6 +515,51 @@ class SyncSocketTest {
             assertEquals(1, window.api.appModuleSwitches())
             assertNull(window.keptBooksPage())
             assertEquals(0, rejected)
+            window.socket.stop()
+        }
+
+    @Test fun `a window whose first read of the app modules failed only loads the list at its next connect`() =
+        runBlocking<Unit> {
+            val window = offlineWindow()
+            server.appModulesReply = HttpStatusCode.InternalServerError to """{"error":"internal"}"""
+            server.start()
+            signIn()
+            window.socket.start()
+            connection()
+            everyTopicRaised()
+            assertIs<ApiResponse.Success>(window.readBooks())
+
+            // Nothing says what the kept answers reflect, so the list read at the next connect is the baseline, as it
+            // is at a first connect: the switch made while the socket was away is not noticed.
+            whileTheSocketIsDown {
+                server.switchBooks(false)
+                server.appModulesReply = null
+            }
+            assertEquals(0, window.api.appModuleSwitches())
+            assertNotNull(window.keptBooksPage())
+
+            // From then on it is: the next switch is compared with that baseline.
+            whileTheSocketIsDown { server.switchBooks(true) }
+            assertEquals(1, window.api.appModuleSwitches())
+            assertNull(window.keptBooksPage())
+            window.socket.stop()
+        }
+
+    @Test fun `a connect whose read of the app modules stalls is not held longer than the bound of the read`() =
+        runBlocking<Unit> {
+            val window = offlineWindow(readTimeoutMillis = 300L)
+            server.appModulesStallMillis = STALL_MILLIS
+            server.start()
+            signIn()
+            assertIs<ApiResponse.Success>(window.readBooks())
+            window.socket.start()
+            connection()
+
+            // The topics are raised after the offline layer is told of the connect, which waits for the read.
+            everyTopicRaised()
+
+            assertEquals(0, window.api.appModuleSwitches())
+            assertNotNull(window.keptBooksPage())
             window.socket.stop()
         }
 

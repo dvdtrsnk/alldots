@@ -7,7 +7,9 @@ import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -31,6 +33,12 @@ private val FAILING_READS = listOf(
     "a list without its modules" to (HttpStatusCode.OK to """{"switches":[]}"""),
 )
 
+/** A read of the list that the server answered and then held back: [arrived] when it did, until [release]. */
+private class HeldRead {
+    val arrived = CompletableDeferred<Unit>()
+    val release = CompletableDeferred<Unit>()
+}
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class LoadedAppModulesTest {
     private val directory = newTestDirectory()
@@ -40,8 +48,9 @@ class LoadedAppModulesTest {
     private var patched = BOOKS_OFF
     private val requests = mutableListOf<String>()
     private var rejected = 0
+    private var held: HeldRead? = null
 
-    private fun TestScope.api(offline: OfflineLayer? = layer()): AuthenticatedApi {
+    private fun TestScope.api(offline: OfflineLayer? = layer(), token: String = "tok"): AuthenticatedApi {
         val engine = MockEngine { request ->
             if (!reachable) error("no network")
             val route = "${request.method.value} ${request.url.encodedPath}"
@@ -49,6 +58,11 @@ class LoadedAppModulesTest {
             when (route) {
                 "GET $APP_MODULES" -> {
                     val (status, body) = listAnswer ?: (HttpStatusCode.OK to listed)
+                    held?.let { hold ->
+                        held = null
+                        hold.arrived.complete(Unit)
+                        hold.release.await()
+                    }
                     respond(body, status)
                 }
                 "PATCH $APP_MODULES" -> {
@@ -58,7 +72,7 @@ class LoadedAppModulesTest {
                 else -> respond("""{"n":${requests.size}}""", HttpStatusCode.OK)
             }
         }
-        val storage = InMemorySessionStorage().apply { save(StoredSession("https://s.example", "tok")) }
+        val storage = InMemorySessionStorage().apply { save(StoredSession("https://s.example", token)) }
         return AuthenticatedApi(ApiClient(engine), storage, offline = offline) { rejected += 1 }
     }
 
@@ -66,6 +80,20 @@ class LoadedAppModulesTest {
         OfflineLayer(OfflineStore(directory, StandardTestDispatcher(testScheduler)), backgroundScope)
 
     private fun count(route: String) = requests.count { it == route }
+
+    /**
+     * Runs a refresh of [api] whose read of the list is answered, with the list as it is now, and then held at the
+     * server until [during] has run.
+     */
+    private suspend fun TestScope.refreshWhile(api: AuthenticatedApi, during: suspend () -> Unit) {
+        val hold = HeldRead()
+        held = hold
+        val refreshing = launch { api.loadedAppModules.refresh() }
+        hold.arrived.await()
+        during()
+        hold.release.complete(Unit)
+        refreshing.join()
+    }
 
     /** Whether the overview is still answered from the device when the server cannot be reached. */
     private suspend fun AuthenticatedApi.overviewIsKept(): Boolean {
@@ -224,6 +252,110 @@ class LoadedAppModulesTest {
         api.loadedAppModules.refresh()
 
         assertEquals(1, api.appModuleSwitches())
+    }
+
+    @Test fun `two windows of one process apply one switch between them and then settle`() = runTest {
+        val shared = layer()
+        val first = api(shared)
+        val second = api(shared)
+        first.loadedAppModules.refresh()
+        second.loadedAppModules.refresh()
+        // A frame of a switch reached each window, and each applied it; the server holds the list it held before.
+        first.appModulesSwitched()
+        second.appModulesSwitched()
+
+        repeat(3) {
+            first.loadedAppModules.refresh()
+            second.loadedAppModules.refresh()
+        }
+
+        assertEquals(3, first.appModuleSwitches())
+    }
+
+    @Test fun `a list that another window loaded is the baseline of a window that read none`() = runTest {
+        val shared = layer()
+        val first = api(shared)
+        val second = api(shared)
+        first.loadedAppModules.refresh()
+        second.send(HttpMethod.Get, OVERVIEW)
+        listed = BOOKS_OFF
+
+        second.loadedAppModules.refresh()
+
+        assertEquals(1, second.appModuleSwitches())
+        assertFalse(second.overviewIsKept())
+    }
+
+    @Test fun `a list that another account loaded is no baseline`() = runTest {
+        val shared = layer()
+        val first = api(shared)
+        val other = api(shared, token = "other")
+        first.loadedAppModules.refresh()
+        listed = BOOKS_OFF
+
+        other.loadedAppModules.refresh()
+        other.loadedAppModules.refresh()
+
+        assertEquals(0, other.appModuleSwitches())
+        // The list of the other account is the baseline of that account from then on.
+        listed = BOOKS_ON
+        other.loadedAppModules.refresh()
+        assertEquals(1, other.appModuleSwitches())
+    }
+
+    @Test fun `a read that a switch made by the same window overtook is not trusted after it`() = runTest {
+        val api = api()
+        api.loadedAppModules.refresh()
+
+        // The list is read with Books on, then the window switches Books off and the server answers it so.
+        refreshWhile(api) { api.send(HttpMethod.Patch, APP_MODULES, body = """{"modules":{"books":false}}""") }
+        // Books is switched on again on another device, so the list equals the one the read answered.
+        listed = BOOKS_ON
+        api.loadedAppModules.refresh()
+
+        assertEquals(3, api.appModuleSwitches())
+        api.loadedAppModules.refresh()
+        assertEquals(3, api.appModuleSwitches())
+    }
+
+    @Test fun `a read that a switch of another window overtook is not trusted after it`() = runTest {
+        val shared = layer()
+        val here = api(shared)
+        val other = api(shared)
+        here.loadedAppModules.refresh()
+        listed = BOOKS_OFF
+
+        // The list is read with Books off; Books is switched on again and the other window applies the frame.
+        refreshWhile(here) {
+            listed = BOOKS_ON
+            other.appModulesSwitched()
+        }
+        // Books is switched off once more, so the list equals the one the read answered.
+        listed = BOOKS_OFF
+        here.loadedAppModules.refresh()
+
+        assertEquals(3, here.appModuleSwitches())
+        here.loadedAppModules.refresh()
+        assertEquals(3, here.appModuleSwitches())
+    }
+
+    @Test fun `a window whose first read failed only loads the list at its next read`() = runTest {
+        val api = api()
+        api.send(HttpMethod.Get, OVERVIEW)
+        listAnswer = HttpStatusCode.InternalServerError to """{"error":"internal"}"""
+        api.loadedAppModules.refresh()
+        listAnswer = null
+        listed = BOOKS_OFF
+
+        // Nothing says what the kept answers reflect, so the first list read is the baseline, as at a first connect.
+        api.loadedAppModules.refresh()
+        assertEquals(0, api.appModuleSwitches())
+        assertTrue(api.overviewIsKept())
+
+        listed = BOOKS_ON
+        api.loadedAppModules.refresh()
+        assertEquals(1, api.appModuleSwitches())
+        assertFalse(api.overviewIsKept())
     }
 
     @Test fun `without a session nothing is read`() = runTest {

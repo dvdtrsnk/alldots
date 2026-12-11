@@ -32,8 +32,9 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
  * An app module switched on or off closes or reopens databases for every read, so what the device keeps of them is
  * dropped ([appModulesSwitched]) when its own `PATCH /api/app-modules` succeeded, before the open screens are told to
  * read again, when the sync socket receives the frame of a switch made anywhere, and when the list the socket reads on
- * a connect differs from the one this window loaded ([loadedAppModules]). What is kept is shared by every window of
- * the process, and so is the count of the switches that [HttpCollectionReads] reads its schema again by.
+ * a connect differs from the one the windows of the process loaded ([loadedAppModules]). What is kept is shared by
+ * every window of the process, and so are the count of the switches that [HttpCollectionReads] reads its schema again
+ * by and the list that count is compared with.
  */
 @OptIn(ExperimentalAtomicApi::class)
 class AuthenticatedApi(
@@ -85,7 +86,7 @@ class AuthenticatedApi(
      */
     internal suspend fun appModuleSwitches(): Long = offline?.store?.answersClearedNow() ?: switches.load()
 
-    /** The app modules this window last learned, which the sync socket reads again on every connect. */
+    /** The app modules the windows of the process last learned, which the sync socket reads again on every connect. */
     internal val loadedAppModules = LoadedAppModules(this)
 
     /** The session the calls go out with, or `null` when nobody is signed in. */
@@ -104,12 +105,13 @@ class AuthenticatedApi(
 
     /**
      * Reads [path] from the server whatever the offline layer keeps for it, and does not tell the layer what came
-     * back: the caller does that once it has applied what the answer means for what is kept. A `401` signs the window
-     * out, as for [send].
+     * back: the caller does that once it has applied what the answer means for what is kept. [requestTimeoutMillis]
+     * bounds the read ([ApiClient.send]); one that is not answered in time fails as any read with no answer. A `401`
+     * signs the window out, as for [send].
      */
-    internal suspend fun readFromServer(path: String): ApiResponse {
+    internal suspend fun readFromServer(path: String, requestTimeoutMillis: Long? = null): ApiResponse {
         val session = storage.load() ?: return ApiResponse.Failure(FailureKind.UNAUTHORIZED, null)
-        val response = transmit(session, ApiRequest(HttpMethod.Get, path))
+        val response = transmit(session, ApiRequest(HttpMethod.Get, path, requestTimeoutMillis = requestTimeoutMillis))
         if (response is ApiResponse.Failure && response.status == UNAUTHORIZED_STATUS) onSessionRejected()
         return response
     }
@@ -140,7 +142,9 @@ class AuthenticatedApi(
         }
         if (response is ApiResponse.Failure && response.status == UNAUTHORIZED_STATUS) onSessionRejected()
         if (response is ApiResponse.Success) {
-            if (OfflineRoutes.switchesAppModule(method, path)) loadedAppModules.learn(response, appModulesSwitched())
+            if (OfflineRoutes.switchesAppModule(method, path)) {
+                loadedAppModules.learn(accountKey(session), response, appModulesSwitched())
+            }
             if (announces(method, path)) changes.announce()
         }
         return response

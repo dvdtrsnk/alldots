@@ -57,9 +57,10 @@ internal fun nextReconnectDelayMillis(attempt: Int, random: () -> Double): Long 
  * every answer the offline layer kept, and the schema the collection reads hold) before it tells the offline layer
  * and before it raises every topic, so the screens that read again go to the server. The server does not replay
  * frames, so each connect, which is also how a window coming to the foreground ([start] after [stop]) reconnects,
- * reads the app modules from the server before it tells the offline layer ([LoadedAppModules.refresh]): a list that
- * differs from the one the window loaded is applied as a frame is, without one. A connect that cannot read the list
- * applies nothing, and the first connect of a window only loads it.
+ * reads the app modules from the server before it tells the offline layer ([LoadedAppModules.refresh], for at most
+ * [appModulesReadTimeoutMillis]): a list that differs from the one the windows of the process loaded is applied as a
+ * frame is, without one. A connect that cannot read the list applies nothing, and a process only loads the list at
+ * the first connect that reads it.
  */
 class SyncSocket internal constructor(
     private val api: AuthenticatedApi,
@@ -69,6 +70,7 @@ class SyncSocket internal constructor(
     private val coalesceMillis: Long,
     private val offline: OfflineLayer? = null,
     private val pages: PageChanges = PageChanges(),
+    private val appModulesReadTimeoutMillis: Long = APP_MODULES_READ_TIMEOUT_MILLIS,
 ) {
     constructor(
         api: AuthenticatedApi,
@@ -115,7 +117,7 @@ class SyncSocket internal constructor(
     private suspend fun listen(session: DefaultClientWebSocketSession) = coroutineScope {
         // First of all, as for a frame: connected() ends an offline state and tells the windows to read again, and what
         // they then read must not be an answer that a switch made while the socket was away closed.
-        api.loadedAppModules.refresh()
+        api.loadedAppModules.refresh(appModulesReadTimeoutMillis)
         offline?.connected()
         val databases = databaseKeys()
         changes.raise(SyncTopic.entries.toSet())
