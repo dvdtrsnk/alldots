@@ -194,6 +194,7 @@ describe("a Semp turn with a reference to a Recipe", () => {
     await runTurn(task, "Look at it again", recipeRefs(), threadId);
     const attachedWhileOff = calls[2];
     for (const trace of RECIPE_TRACES) expect(attachedWhileOff?.prompt).not.toContain(trace);
+    expect(attachedWhileOff?.prompt).not.toContain(borscht.id);
     expect(attachedWhileOff?.allowances).toBe(0);
 
     await setModules({ recipes: true });
