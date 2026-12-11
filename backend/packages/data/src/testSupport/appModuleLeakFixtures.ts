@@ -80,6 +80,21 @@ export interface AppModuleLeakWorld {
   visibleHeartbeatId: string;
 }
 
+/** What an inline database hangs under: the app module's item, or one of the things the app module hides. */
+export type InlineDatabaseHost = "item" | "satellite" | "pageUnderSatellite" | "pageUnderItem";
+
+/** A live inline database with one item, whose page holds a block, and the texts a reader of them would see. */
+export interface LiveInlineDatabase {
+  host: InlineDatabaseHost;
+  /** The item the database hangs under (`databases.parent_item_id`). */
+  hostItemId: string;
+  database: DatabaseRow;
+  name: string;
+  item: ItemRow;
+  itemTitle: string;
+  pageText: string;
+}
+
 /** What `seedAppModuleLeakData` wrote for one app module. Every value in `secrets` must vanish while it is off. */
 export interface AppModuleLeakData {
   appModule: AppModuleKey;
@@ -133,10 +148,16 @@ export interface AppModuleLeakData {
    * Files item, the page below it, and the item's subpage.
    */
   hostedInlineDatabases: {
-    host: "satellite" | "pageUnderSatellite" | "pageUnderItem";
+    host: Exclude<InlineDatabaseHost, "item">;
     database: DatabaseRow;
     name: string;
   }[];
+  /**
+   * The LIVE inline databases that hang under the item and under the same three things, each with an item and a block
+   * on that item's page. They lie in no database of the app module, so no reader is refused them while it is off: a
+   * known gap that is pinned and not a secret (see `secrets`).
+   */
+  liveInlineDatabases: LiveInlineDatabase[];
   /** The relation property from People into the database, and the Person's relation to the item. */
   relationProperty: PropertyRow;
   /** The relation property from the database back to People, and the item's relation to the Person. */
@@ -191,10 +212,13 @@ export interface AppModuleLeakData {
    */
   semp: { threadId: string; refs: SempMessageRef[]; replyMessageId: string; changedItemIds: string[] };
   /**
-   * Ids, titles and texts that no surface may reveal while the app module is off. The live subpages are not among
-   * them, nor are their titles: an item of the Pages database answers a point read, a list and a count as it did
-   * before, and names its host as `parentItemId`, and only its page is closed. The matrix pins that as a known gap
-   * (`appModulesLeakMatrix.test.ts`, "known gaps"), so a later fix turns that test around.
+   * Ids, titles and texts that no surface may reveal while the app module is off. Two kinds of live object that hang
+   * under the item, or under what the app module hides, are not among them. The live subpages and their titles: an
+   * item of the Pages database answers a point read, a list and a count as it did before, and names its host as
+   * `parentItemId`, and only its page is closed. The `liveInlineDatabases` with their items, their titles and the text
+   * of their pages: no app module owns such a database, so its record, its listing, queries and counts, its items and
+   * their pages are read by the person, an agent's project and an external client as before. The matrix pins both as
+   * known gaps (`appModulesLeakMatrix.test.ts`, "the known gaps"), so a later fix turns that surface around.
    */
   secrets: string[];
 }
@@ -247,7 +271,8 @@ export async function seedAppModuleLeakWorld(adminPool: Pool, pool: Pool): Promi
     "the unlock of the databases that get relation properties",
   );
   for (const { key } of APP_MODULES) {
-    const target = appModuleDatabases.get(key)!;
+    const target = appModuleDatabases.get(key);
+    if (!target) throw new Error(`The ${key} database was not looked up`);
     await inTenant(() =>
       chokePoint.createRelationProperty({
         sourceDatabaseId: target.id,
@@ -383,8 +408,9 @@ export async function seedAppModuleLeakData(world: AppModuleLeakWorld, key: AppM
     throw new Error(`${key} owns ${databases.length} databases; the leak fixture seeds exactly one per app module`);
   }
   const [database] = databases;
-  if (!database?.ownerProjectItemId) throw new Error(`${key} owns no database with a system project`);
-  const systemProject = await inTenant(() => chokePoint.findItem(database.ownerProjectItemId!));
+  const systemProjectId = database?.ownerProjectItemId;
+  if (!database || !systemProjectId) throw new Error(`${key} owns no database with a system project`);
+  const systemProject = await inTenant(() => chokePoint.findItem(systemProjectId));
   if (!systemProject) throw new Error(`The system project of ${key} is missing`);
 
   const suffix = randomUUID().slice(0, 8);
@@ -404,9 +430,9 @@ export async function seedAppModuleLeakData(world: AppModuleLeakWorld, key: AppM
   const textProperty = await userProperty(world, database.id, ["text", "longText", "url"]);
   const imageProperty = await userProperty(world, database.id, ["image"]);
   const facetProperty = await userProperty(world, database.id, ["select"]);
-  const options = facetProperty?.config.options;
-  const facetChoice = Array.isArray(options) ? (options[0] as { key?: unknown } | undefined)?.key : undefined;
-  if (!facetProperty || typeof facetChoice !== "string") throw new Error(`The ${key} database has no select choice`);
+  const facetChoices = z.tuple([z.object({ key: z.string() })], z.unknown()).safeParse(facetProperty?.config.options);
+  if (!facetProperty || !facetChoices.success) throw new Error(`The ${key} database has no select choice`);
+  const facetChoice = facetChoices.data[0].key;
   const text =
     textProperty === null
       ? null
@@ -596,6 +622,40 @@ export async function seedAppModuleLeakData(world: AppModuleLeakWorld, key: AppM
       return chokePoint.archiveDatabase(inline.id);
     });
     hostedInlineDatabases.push({ host, database, name });
+  }
+
+  // Live inline databases hosted by the same things and by the item, each with an item and a block on its page. They
+  // lie in no database of the app module, which is why a reader that only looks at the owner of the database reads them.
+  const liveInlineDatabases: LiveInlineDatabase[] = [];
+  for (const [host, hostItemId] of [
+    ["item", item.id],
+    ["satellite", filesItem.id],
+    ["pageUnderSatellite", satelliteSubpageId],
+    ["pageUnderItem", subpage.id],
+  ] as const) {
+    const name = `Leak ${key} live inline of ${host} ${suffix}`;
+    const itemTitle = `Leak ${key} live inline item of ${host} ${suffix}`;
+    const liveText = `Leak ${key} live inline page text of ${host} ${suffix}`;
+    const liveDatabase = await inTenant(async () => {
+      const inline = await chokePoint.createDatabase({ name, parentItemId: hostItemId });
+      await chokePoint.createProperty({ databaseId: inline.id, key: "name", name: "Name", type: "title" });
+      return inline;
+    });
+    const liveItem = await inTenant(() =>
+      chokePoint.createItem({ databaseId: liveDatabase.id, properties: { name: itemTitle } }),
+    );
+    await inTenant(() =>
+      docs.putBlock(liveItem.id, { id: randomUUID(), flavour: "paragraph", fields: { text: liveText } }, "user"),
+    );
+    liveInlineDatabases.push({
+      host,
+      hostItemId,
+      database: liveDatabase,
+      name,
+      item: liveItem,
+      itemTitle,
+      pageText: liveText,
+    });
   }
 
   // An Event of the system project, whose derived company leads through the project, which has a company of its own.
@@ -924,6 +984,7 @@ export async function seedAppModuleLeakData(world: AppModuleLeakWorld, key: AppM
     blobInlineDatabase,
     blobInlineName,
     hostedInlineDatabases,
+    liveInlineDatabases,
     relationProperty,
     backProperty,
     rollupProperty,

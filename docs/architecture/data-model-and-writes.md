@@ -395,7 +395,7 @@ empties the write registries.
   bytes are removed after commit, best-effort, in both storage roots.
 - A purge hook failure rolls back that call; the sweep logs it and continues. The tenant erase runs
   no purge hook.
-- A closed database (one of a disabled app module, see _App modules_) has no trash for the person and none for the
+- A closed database (one of a disabled app module, see *App modules*) has no trash for the person and none for the
   sweep, and neither has what hangs under one of its items: a Pages subpage hosted by an item of a closed database, an
   item of an inline database that such an item owns, and that inline database itself once it is archived. They belong
   to the item they hang under, whether they were trashed alone or in the epoch of their host
@@ -526,6 +526,21 @@ and its gates are in
     `lockAppModuleSwitchesOfDatabase` does, so a `PATCH /api/app-modules` that disables the app module waits for a
     write that passed the check and a write that starts after it commits is refused; an item of another database takes
     no lock.
+- **What hangs under a hidden item and stays open** (known gaps, pinned by the last surface of
+  `appModulesLeakMatrix.test.ts`). The gates above decide by the database an object lies in, and an app module owns
+  only its own databases. Two kinds of live object that hang under an item of a closed database, or under a satellite,
+  lie in a database no app module owns, so the person, an agent's project and an external `/mcp` client are served them
+  as before. The Pages item of a subpage of such an item: its point read, list, query and count, which name the host as
+  `parentItemId`; only its page is closed (the page operations, the doc channel). A live inline database that such an
+  item owns, or that a page below one owns: its record (`database.get`, which names the host as `parentItemId`), its
+  place in the database listing, its items by list, query, point read and count, and the pages of those items. A
+  listing or a record therefore names the id of an item the app module hides, and a Semp ref to an item of such an
+  inline database is omitted while the same item can be read by its id. What does follow the host: the trash (the
+  items of an inline database and an archived inline database), the Semp references and the blob check (the items of
+  an inline database), as the sections of those surfaces say. Closing the live ones needs a decision of its own (no
+  database of the app module hides them, and a check of every database against its host would sit in every access
+  expression), so the matrix asserts what answers today and a change that closes one turns that surface around on
+  purpose.
 - **Routes that read outside the generic service**. These REST routes read the data layer directly, so each applies the
   person reader (`PERSON_READER`) or its checks itself.
   - Path (`GET /api/items/:id?include=path`, `getItemPath(id, expansion, reader)`). The requested item is checked like
@@ -533,10 +548,10 @@ and its gates are in
     chain, which the route turns into the same 404. An ancestor that lies in a closed database or is a satellite is left
     out of the chain, so a page under such an item keeps only the ancestors the person can read. The requested item's
     values and relation expansion follow the reader (`hideClosedRollupValues`, `expansionForReader`). A Page
-    subpage or inline-database item under a closed host answers as before; only its ancestors are filtered. Only the
-    requested item's check holds the switch rows. The ancestors are filtered with the closed databases read without a
+    subpage or inline-database item under a closed host answers as before; only its ancestors are filtered (the known
+    gaps above). Only the requested item's check holds the switch rows. The ancestors are filtered with the closed databases read without a
     lock, like the breadcrumbs of the generic page operations, the listings and the relation expansion of an item read
-    (`agents-approvals-and-ai.md`, _Per-database grants_: only the point check holds a switch), so a `PATCH` does not
+    (`agents-approvals-and-ai.md`, *Per-database grants*: only the point check holds a switch), so a `PATCH` does not
     wait for a path read that has passed the requested item and answers from the state it read.
   - Delete impact (`GET /api/items/:id/delete-impact`). `computeDeleteImpact` runs as the person: an item of a closed
     database and a satellite are left out of every count and list, and the item itself, when it is in a closed
@@ -571,7 +586,7 @@ and its gates are in
   (`automation:<databaseId>`) and keeps the first failing item as its source, so the database named by the key closes
   it too: it stays closed after that item was purged. A notification is left out when it is an `automation_error` with such a source, or a
   `semp_problem` whose problem has one: it is not in `GET /api/notifications/unread` or `/resolved`, `POST
-/api/notifications/mark-all-read` leaves it unread, `POST /api/notifications/:id/visit` answers it as an unknown id,
+  /api/notifications/mark-all-read` leaves it unread, `POST /api/notifications/:id/visit` answers it as an unknown id,
   and `getNotificationById` answers `null`, so the push job (`notificationFanoutJob.ts`) sends nothing and claims no
   delivery and the realtime server sends no `notification` frame. Every one of these reads the switch rows without a
   lock. Nothing is resolved, deleted or read by being left out, so the problem and the notification show as they are
@@ -583,7 +598,7 @@ and its gates are in
   heartbeat and `triggerOnItemEventHeartbeats` does not enqueue it, so nothing about it changes: a scheduled heartbeat
   stays enabled and keeps its `next_fire_at`, and the first sweep after the app module is on fires it once. Agents do
   not reach it: the listings and lookups of both read scopes, the manual trigger of the agent tool and the write tools
-  leave it out (agents-approvals-and-ai.md, _Sensitive databases_). The person's heartbeat routes, a manual trigger and
+  leave it out (agents-approvals-and-ai.md, *Sensitive databases*). The person's heartbeat routes, a manual trigger and
   the retry of a run included, do not apply this rule. A fire task or queued job that exists already runs: the
   occurrence is not cancelled and the Library metadata job stores its result. Unlike the gate on database content,
   none of these paths takes the switches `FOR SHARE`. A fire decided while a `PATCH` is switching the app module off is

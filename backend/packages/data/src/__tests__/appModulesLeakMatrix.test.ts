@@ -110,16 +110,24 @@ import { createRuntimeRolePool, getTestPool, resetDatabase, setAppModulesForTest
 // tests, and a gate that only they reach is not removed by a row here. The surfaces' mutation results are in the
 // handover of the issue, with the gates no row notices.
 //
-// One leak is pinned as it is and not asserted closed: the Pages item of a subpage of an item of the app module (its
-// point read, list, query and count) answers as before, naming its host. Only its page is closed. The last surface
-// pins that, so a change that closes it turns it around.
+// Two leaks are pinned as they are and not asserted closed, because the objects lie in no database the app module owns.
+// The Pages item of a subpage of an item of the app module (its point read, list, query and count) answers as before,
+// naming its host; only its page is closed. A live inline database below the item, or below a satellite or a page
+// under either, is read as before by the person, an agent's project and an external client: its record (which names
+// its host as `parentItemId`), its place in the listing, its items by list, query and point read, their count and the
+// pages of its items. The last surface pins both, so a change that closes one turns it around.
+//
+// Adding an app module to the catalog is covered by the rows, but not for free. The fixture seeds exactly one database
+// per app module and needs a select property and an item that holds a choice in it, and it throws otherwise, so an
+// app module with several databases (Transcripts and its recordings) needs the fixture extended first, and
+// `LIBRARY_APP_MODULES` names the app modules whose items the Library locate finds.
 
 const SEEDING_TEST_TIMEOUT_MS = 300_000;
 const CASE_TEST_TIMEOUT_MS = 120_000;
 const NOW = new Date("2026-12-11T10:00:00Z");
 const PERSON: DatabaseReader = PERSON_READER;
 const EXTERNAL: DatabaseReader = { externalClient: true };
-const ALL_ON = Object.fromEntries(APP_MODULES.map(({ key }) => [key, true])) as Record<AppModuleKey, boolean>;
+const ALL_ON: Partial<Record<AppModuleKey, boolean>> = Object.fromEntries(APP_MODULES.map(({ key }) => [key, true]));
 
 /** An id that names nothing, fixed so that what is said about it reads the same in every snapshot. */
 const MISSING_ID = randomUUID();
@@ -171,8 +179,15 @@ type Attempt<T> = { ok: T } | Failure;
 
 function failureOf(error: unknown): Failure {
   if (!(error instanceof Error)) throw error;
-  const { status, code, details } = error as Error & { status?: unknown; code?: unknown; details?: unknown };
-  return { error: { name: error.name, status, code, message: error.message, details } };
+  return {
+    error: {
+      name: error.name,
+      status: "status" in error ? error.status : undefined,
+      code: "code" in error ? error.code : undefined,
+      message: error.message,
+      details: "details" in error ? error.details : undefined,
+    },
+  };
 }
 
 async function attempt<T>(call: () => Promise<T>): Promise<Attempt<T>> {
@@ -199,15 +214,18 @@ async function observed<T>(call: (client: PoolClient) => Promise<T>): Promise<At
       throw new RolledBack(await call(client));
     });
   } catch (error) {
-    if (error instanceof RolledBack) return { ok: error.value as T };
+    if (error instanceof RolledBack) return { ok: error.value };
     return failureOf(error);
   }
   throw new Error("The transaction ended without the rollback");
 }
 
+/** What `JSON.stringify` makes of a `T`: a date is its ISO string, and a key that held `undefined` may be missing. */
+type Plain<T> = T extends Date ? string : T extends object ? { [Key in keyof T]: Plain<T[Key]> } : T;
+
 /** What a surface answered, as the plain data a client would receive. */
-function plain<T>(value: T): T {
-  return JSON.parse(JSON.stringify(value)) as T;
+function plain<T>(value: T): Plain<T> {
+  return JSON.parse(JSON.stringify(value));
 }
 
 function okOf<T>(value: Attempt<T>): T {
@@ -256,7 +274,7 @@ interface SurfaceDefinition<T> {
   /** The values of `f.secrets` a refusal may repeat while the app module is off, because the request named them. */
   echoes?(f: AppModuleLeakData): string[];
   /** What the surface answers while the app module is off, beyond that it names no secret. */
-  expectClosed(closed: T, open: T, f: AppModuleLeakData): void;
+  expectClosed(closed: Plain<T>, open: Plain<T>, f: AppModuleLeakData): void;
   /** More probes that only make sense while the app module is off; they must leave the observation unchanged. */
   whileClosed?(f: AppModuleLeakData): Promise<void>;
 }
@@ -309,7 +327,13 @@ async function genericReads({ reader, agent }: ReaderCase, f: AppModuleLeakData)
       }),
     );
   return {
-    databaseList: await read(() => cp.listDatabases(reader)),
+    // The live inline databases below what the app module hides are listed, naming that item as their `parentItemId`:
+    // a known gap that the last surface pins, so that this probe leaves them out.
+    databaseList: await read(async () =>
+      (await cp.listDatabases(reader)).filter(
+        ({ id }) => !f.liveInlineDatabases.some(({ database }) => database.id === id),
+      ),
+    ),
     database: await read(() => cp.getDatabase(databaseId, reader)),
     properties: await read(() => cp.listProperties(databaseId, reader)),
     itemGet: await read(() => cp.findItem(f.item.id, undefined, reader, agent?.runId)),
@@ -451,7 +475,55 @@ const FILES_FACET = "type";
 /** The changes of the last second: the pages were written long before, so the history is retained and the list empty. */
 const recentPageChanges = () => ({ since: new Date(Date.now() - 1_000), by: "user", limit: 100 }) as const;
 
-type GenericReads = Awaited<ReturnType<typeof genericReads>>;
+type GenericReads = Plain<Awaited<ReturnType<typeof genericReads>>>;
+
+const INLINE_READERS = ["person", "agent", "external"] as const satisfies readonly ReaderKind[];
+
+function readerCaseOf(kind: ReaderKind): ReaderCase {
+  switch (kind) {
+    case "person":
+      return { reader: PERSON };
+    case "agent":
+      return {
+        reader: world.agent.projectItemId,
+        agent: { projectItemId: world.agent.projectItemId, runId: world.agent.runId },
+      };
+    case "external":
+      return { reader: EXTERNAL };
+  }
+}
+
+/**
+ * What each reader reads of every live inline database of the app module: its record and its place in the listing of
+ * the databases, its items by list, query and point read, their count and the page of its item.
+ */
+async function liveInlineReads(f: AppModuleLeakData) {
+  const cp = world.chokePoint;
+  const docs = createDocStore(dataPool);
+  const answers = [];
+  for (const kind of INLINE_READERS) {
+    const { reader, agent } = readerCaseOf(kind);
+    const options = agent ? { agentProjectItemId: agent.projectItemId } : {};
+    for (const { host, database, item } of f.liveInlineDatabases) {
+      answers.push({
+        kind,
+        host,
+        reads: {
+          database: await read(() => cp.getDatabase(database.id, reader)),
+          databaseList: await read(async () => (await cp.listDatabases(reader)).filter(({ id }) => id === database.id)),
+          list: await read(() => cp.listItems(database.id, { reader })),
+          query: await read(() => cp.queryDatabaseItems(database.id, {}, undefined, reader)),
+          count: await read(() =>
+            cp.countItemsBatch([{ databaseId: database.id }], { resolver: metadataResolver, ...options }, reader),
+          ),
+          point: await read(() => cp.findItem(item.id, undefined, reader, agent?.runId)),
+          page: await read(() => docs.readPageMarkdown(item.id, reader)),
+        },
+      });
+    }
+  }
+  return answers;
+}
 
 /** The reads that name the closed database or one of its items, and what each reader is told. */
 const POINT_READS = [
@@ -564,18 +636,17 @@ function expectGenericReadsClosed(
   // an expansion as an invalid projection, a filter, a facet, a grouping and a sort as a database nobody may read.
   const INVALID_PROJECTION = { status: 400, code: "validation_failed" };
   const UNREADABLE = { status: 403, code: "forbidden" };
-  const reachingIn = {
-    personWithRelations: INVALID_PROJECTION,
-    peopleQuery: INVALID_PROJECTION,
-    peopleFilteredByRelation: UNREADABLE,
-    peopleFacetsThroughRelation: UNREADABLE,
-    countGroupedByRelation: UNREADABLE,
-    peopleSortedByRollup: UNREADABLE,
-  } as const satisfies Partial<Record<keyof GenericReads, { status: number; code: string }>>;
-  for (const [name, refusal] of Object.entries(reachingIn)) {
-    const probe = name as keyof typeof reachingIn;
-    expect(failureOfAttempt(closed[probe]), name).toMatchObject(refusal);
-    expect(open[probe], name).toMatchObject({ ok: expect.anything() });
+  const reachingIn: readonly (readonly [keyof GenericReads, { status: number; code: string }])[] = [
+    ["personWithRelations", INVALID_PROJECTION],
+    ["peopleQuery", INVALID_PROJECTION],
+    ["peopleFilteredByRelation", UNREADABLE],
+    ["peopleFacetsThroughRelation", UNREADABLE],
+    ["countGroupedByRelation", UNREADABLE],
+    ["peopleSortedByRollup", UNREADABLE],
+  ];
+  for (const [probe, refusal] of reachingIn) {
+    expect(failureOfAttempt(closed[probe]), probe).toMatchObject(refusal);
+    expect(open[probe], probe).toMatchObject({ ok: expect.anything() });
   }
   // The relations and the Projects of a Person that stays visible lose what leads into the app module.
   expectOpenShows("personRelations", open.personRelations, f.item.id);
@@ -821,7 +892,6 @@ async function purgeDeadlinePassed<T>(databaseIds: string[], whilePast: () => Pr
   }
 }
 
-/** Whether the database still exists and is archived, as the superuser reads it. */
 /** The archived inline databases that hang under what the app module hides, with their names. */
 function inlineDatabasesOf(f: AppModuleLeakData): { id: string; name: string }[] {
   return [
@@ -831,6 +901,7 @@ function inlineDatabasesOf(f: AppModuleLeakData): { id: string; name: string }[]
   ];
 }
 
+/** Whether the database still exists and is archived, as the superuser reads it. */
 async function databaseState(databaseId: string): Promise<"purged" | "archived" | "live"> {
   const { rows } = await adminPool.query<{ archived: boolean }>(
     "SELECT archived_at IS NOT NULL AS archived FROM databases WHERE id = $1",
@@ -2034,44 +2105,104 @@ const SURFACES: Surface[] = [
   },
 
   {
-    // PINNED GAP, not a rule. A subpage of an item of the app module is an item of the Pages database, which no app
-    // module owns, so its point read, its list, its query and its count answer as they did while the app module was on,
-    // and name the item below which it lies as `parentItemId`. Only its page is closed. Closing the item itself needs a
-    // decision of its own (a Pages item has no database of the app module to hide it with), so a later change that
-    // closes it makes this surface fail on purpose: it then asserts the opposite and the Pages item joins `secrets`.
-    name: "the known gap: the Pages item of a subpage of the item",
+    // PINNED GAPS, not rules. Two kinds of live object hang under an item of the app module, or under what it hides,
+    // without lying in a database the app module owns, so no reader is refused them and they answer as they did while
+    // the app module was on.
+    //  - A subpage of the item is an item of the Pages database. Its point read, its list, its query and its count
+    //    answer as before to each reader and name the item below which it lies as `parentItemId`. Only its page is
+    //    closed.
+    //  - A live inline database that the item (or a Files item, or a page below either) owns is a database that no app
+    //    module owns. Its record, its listing, queries and count, its items and the pages of its items answer as
+    //    before, to the person, to an agent's project and to an external client.
+    // Closing either needs a decision of its own (no database of the app module hides them), so a later change that
+    // closes one makes this surface fail on purpose: it then asserts the opposite and the object joins `secrets`.
+    name: "the known gaps: the Pages item of a subpage and the live inline databases below the item",
     async run(f) {
       const subpageReads = async () => {
         const docs = createDocStore(dataPool);
         const cp = world.chokePoint;
-        return {
-          point: await read(() => cp.findItem(f.subpage.id, undefined, PERSON)),
-          list: await read(() => cp.listItems(f.subpage.databaseId, { reader: PERSON })),
-          query: await read(() => cp.queryDatabaseItems(f.subpage.databaseId, {}, undefined, PERSON)),
-          count: await read(() =>
-            cp.countItemsBatch([{ databaseId: f.subpage.databaseId }], { resolver: metadataResolver }, PERSON),
-          ),
-          page: await read(() => docs.readPageMarkdown(f.subpage.id, PERSON)),
-        };
+        const answers = [];
+        for (const kind of INLINE_READERS) {
+          const { reader, agent } = readerCaseOf(kind);
+          const options = agent ? { agentProjectItemId: agent.projectItemId } : {};
+          answers.push({
+            kind,
+            reads: {
+              point: await read(() => cp.findItem(f.subpage.id, undefined, reader, agent?.runId)),
+              list: await read(() => cp.listItems(f.subpage.databaseId, { reader })),
+              query: await read(() => cp.queryDatabaseItems(f.subpage.databaseId, {}, undefined, reader)),
+              count: await read(() =>
+                cp.countItemsBatch(
+                  [{ databaseId: f.subpage.databaseId }],
+                  { resolver: metadataResolver, ...options },
+                  reader,
+                ),
+              ),
+              page: await read(() => docs.readPageMarkdown(f.subpage.id, reader)),
+            },
+          });
+        }
+        return answers;
       };
+      const observe = async () => ({ subpage: await subpageReads(), inline: await liveInlineReads(f) });
       await setModules(ALL_ON);
-      const open = plain(await subpageReads());
+      const open = plain(await observe());
       await setModules({ [f.appModule]: false });
-      const closed = plain(await subpageReads());
+      const closed = plain(await observe());
       await setModules({ [f.appModule]: true });
-      expect(plain(await subpageReads())).toEqual(open);
+      expect(plain(await observe())).toEqual(open);
 
-      // What still answers: the item, with its title and the item below which it lies, in every way it is asked for.
-      for (const name of ["point", "list", "query"] as const) {
-        const text = JSON.stringify(closed[name]);
-        expect(text, name).toContain(f.subpage.id);
-        expect(text, name).toContain(f.subpageTitle);
-        expect(text, name).toContain(f.item.id);
+      // What still answers, to each reader: the item, with its title and the item below which it lies, in every way it
+      // is asked for, and as many as there were. What is closed: the content of its page, which is told as for a page
+      // that does not exist.
+      expect(closed.subpage.map(({ kind }) => kind)).toEqual([...INLINE_READERS]);
+      for (const { kind, reads } of closed.subpage) {
+        for (const name of ["point", "list", "query"] as const) {
+          const text = JSON.stringify(reads[name]);
+          expect(text, `${kind} ${name}`).toContain(f.subpage.id);
+          expect(text, `${kind} ${name}`).toContain(f.subpageTitle);
+          expect(text, `${kind} ${name}`).toContain(f.item.id);
+        }
+        const openReads = open.subpage.find((answer) => answer.kind === kind)?.reads;
+        if (!openReads) throw new Error(`${kind} did not read the subpage while the app module was on`);
+        for (const name of ["point", "list", "query", "count"] as const) {
+          expect(reads[name], `${kind} ${name}`).toEqual(openReads[name]);
+        }
+        expect(failureOfAttempt(reads.page), kind).toMatchObject(REFUSALS[kind]);
+        expect(okOf(openReads.page).markdown, kind).toContain(f.subpageText);
       }
-      expect(okOf(closed.count)).toEqual(okOf(open.count));
-      // What is closed: the content of its page, which is told as for a page that does not exist.
-      expect(failureOfAttempt(closed.page)).toMatchObject(REFUSALS.person);
-      expect(okOf(open.page).markdown).toContain(f.subpageText);
+
+      // Each reader reads each live inline database as it did, in every way it is asked for, and the probe is no empty
+      // one: the answers name the database, its item and the text of the item's page.
+      expect(closed.inline.map(({ kind, host }) => `${kind}: ${host}`)).toEqual(
+        INLINE_READERS.flatMap((kind) => f.liveInlineDatabases.map(({ host }) => `${kind}: ${host}`)),
+      );
+      expect(closed.inline).toEqual(open.inline);
+      for (const { kind, host, reads } of closed.inline) {
+        const inline = f.liveInlineDatabases.find((candidate) => candidate.host === host);
+        if (!inline) throw new Error(`${host} was not seeded`);
+        const label = `${kind}: ${host}`;
+        // The record names the item it hangs under, which may be one the app module hides.
+        expect(okOf(reads.database)?.id, label).toBe(inline.database.id);
+        expect(okOf(reads.database)?.parentItemId, label).toBe(inline.hostItemId);
+        expect(
+          okOf(reads.databaseList).map((database) => database.id),
+          label,
+        ).toEqual([inline.database.id]);
+        expect(
+          okOf(reads.list).items.map((entry) => entry.id),
+          `${label} list`,
+        ).toEqual([inline.item.id]);
+        expect(
+          okOf(reads.query).items.map((entry) => entry.id),
+          `${label} query`,
+        ).toEqual([inline.item.id]);
+        expect(JSON.stringify(reads.list), `${label} list`).toContain(inline.itemTitle);
+        expect(JSON.stringify(reads.query), `${label} query`).toContain(inline.itemTitle);
+        expect(countOf(reads.count), label).toBe(1);
+        expect(okOf(reads.point)?.id, label).toBe(inline.item.id);
+        expect(okOf(reads.page).markdown, label).toContain(inline.pageText);
+      }
     },
   },
 ];

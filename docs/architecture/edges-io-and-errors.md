@@ -230,7 +230,6 @@ feature can avoid taking a URL at all, it does.
     `mail/mailServerConnections.ts`.
 
   Node's global `fetch` or a default agent is never used for such a host.
-
 - The lookup resolves once (`dns.lookup(…, { all: true })`), refuses the connection with
   `OutboundAddressNotAllowedError` unless every address is allowed, and pins the socket to the vetted
   address.

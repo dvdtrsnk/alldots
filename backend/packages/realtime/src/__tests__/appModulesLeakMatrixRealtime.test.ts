@@ -38,7 +38,7 @@ import { wireRealtimeHooks } from "../wireHooks.js";
 
 const SEEDING_TEST_TIMEOUT_MS = 300_000;
 const CASE_TEST_TIMEOUT_MS = 60_000;
-const ALL_ON = Object.fromEntries(APP_MODULES.map(({ key }) => [key, true])) as Record<AppModuleKey, boolean>;
+const ALL_ON: Partial<Record<AppModuleKey, boolean>> = Object.fromEntries(APP_MODULES.map(({ key }) => [key, true]));
 
 type Frame = Record<string, unknown>;
 
