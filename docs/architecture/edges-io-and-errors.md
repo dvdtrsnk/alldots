@@ -171,9 +171,10 @@ same generic catalog.
   (`appModuleSwitch`) is sent even for a closed database, so a client drops it. A document invalidation is
   dropped when the lookup that resolves it finds its item in a closed database.
 - The gate decides the messages of a tenant in arrival order, in one read per batch that arrived while the
-  previous read ran. It reads nothing for a message that no open socket of the process would receive, and
-  a read that fails drops its messages and logs, because a frame about a database that may be closed is
-  never sent unchecked. `close` drops what is still waiting and waits for the reads running.
+  previous read ran. A frame goes to the sockets that were open when its message arrived and still are, and
+  nothing is read for a message that no open socket of the process would receive. A read that fails drops
+  its messages and logs, because a frame about a database that may be closed is never sent unchecked.
+  `close` drops what is still waiting and waits for the reads running.
 
 ### Backpressure and outages
 

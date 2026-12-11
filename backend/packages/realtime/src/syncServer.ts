@@ -266,8 +266,9 @@ export async function createSyncServer(pool: Pool, options: SyncServerOptions): 
   }
 
   /**
-   * Sends an invalidation that names a database to the open sockets of `tenantId` once the gate has found that database
-   * open. Without a socket to send to nothing is read, because every process hears every tenant's messages.
+   * Sends an invalidation that names a database once the gate has found that database open, to the sockets of
+   * `tenantId` (narrowed to `userId`) that were open when the message arrived and still are. Without such a socket
+   * nothing is read, because every process hears every tenant's messages.
    */
   function sendUnlessClosed(
     tenantId: string,
@@ -275,9 +276,13 @@ export async function createSyncServer(pool: Pool, options: SyncServerOptions): 
     frame: OutboundFrame,
     userId?: string,
   ): void {
-    if ([...wss.clients].some((client) => isRecipient(client, tenantId, userId))) {
-      closedDatabaseGate.admit(tenantId, message, () => sendToTenant(tenantId, frame, userId));
-    }
+    const recipients = [...wss.clients].filter((client) => isRecipient(client, tenantId, userId));
+    if (recipients.length === 0) return;
+    closedDatabaseGate.admit(tenantId, message, () => {
+      for (const client of recipients) {
+        if (isRecipient(client, tenantId, userId)) deliver(client, frame);
+      }
+    });
   }
 
   async function resolveDocInvalidation(tenantId: string, docId: string) {

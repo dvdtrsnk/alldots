@@ -657,6 +657,54 @@ describe("realtime frames about the databases of a disabled app module", () => {
       expect(connects).toBeGreaterThan(0);
     });
 
+    it("sends a frame to the sockets that were open when its message arrived, not to one that connected while the check ran", async () => {
+      let release: () => void = () => {};
+      let held: Promise<void> | undefined;
+      let heldConnects = 0;
+      const slowPool = new Proxy(runtimePool, {
+        get(target, property, receiver) {
+          const value: unknown = Reflect.get(target, property, receiver);
+          if (property === "connect") {
+            return async (...args: unknown[]) => {
+              if (held) {
+                heldConnects += 1;
+                await held;
+              }
+              return (value as (...a: unknown[]) => unknown).apply(target, args);
+            };
+          }
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+      await startServer(slowPool);
+      const phone = await connect("phone", owner);
+      const publish = (itemId: string) =>
+        runInTenant(owner.tenantId, () =>
+          publishRealtimeMessage(runtimePool, {
+            type: "invalidation",
+            scope: "item",
+            databaseId: owner.databaseIds.people,
+            itemId,
+            op: "update",
+            updatedAt: new Date().toISOString(),
+          }),
+        );
+
+      held = new Promise<void>((resolve) => (release = resolve));
+      const first = randomUUID();
+      await publish(first);
+      await waitUntil(() => heldConnects > 0);
+      const laptop = await connect("laptop", owner);
+      held = undefined;
+      release();
+      await waitUntil(() => phone.frames.some((frame) => frame.itemId === first));
+      const second = randomUUID();
+      await publish(second);
+      await waitUntil(() => laptop.frames.some((frame) => frame.itemId === second));
+
+      expect(laptop.frames.some((frame) => frame.itemId === first)).toBe(false);
+    });
+
     it("sends nothing it could not check, logs the failure, and sends the next message once the database answers again", async () => {
       let failing = false;
       const flakyPool = new Proxy(runtimePool, {
