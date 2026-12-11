@@ -1,14 +1,15 @@
 # Handover: re-fetch the app modules when the realtime connection comes back
 
 Implementation commits on `am/g5`: `9f3ed4fde` (code), `7481ac5e4` (tests), `470e85e6f` (architecture document and ADR),
-`66c241940` (test names). All paths are under `mobile/` unless a path starts with `docs/`; every package is
+`66c241940` (test names); the review round is described at the end of "Delivered behavior" and changed the parts marked
+"(review)" below. All paths are under `mobile/` unless a path starts with `docs/`; every package is
 `cz.alldots.app.<module>`. Nothing changed in `shared/domain`, `shared/presentation`, `shared/umbrella` (production),
 `apple/` or `android/`.
 
 ## Delivered behavior
 
-Every successful connect of the sync socket now reads `GET /api/app-modules` from the server itself and compares it with
-the list the window loaded. A list that differs is applied exactly as an `appModules` frame is applied
+Every successful connect of the sync socket now reads `GET /api/app-modules` from the server itself (for 5 seconds at most)
+and compares it with the list the windows of the process loaded. A list that differs is applied exactly as an `appModules` frame is applied
 (`AuthenticatedApi.appModulesSwitched`: every kept answer of the offline layer and the kept pages without a local text
 are removed, the switch is counted, the schema the collection reads hold is read again). This happens before the offline
 layer is told of the connect (`OfflineLayer.connected()`) and before any topic is raised, so what the windows read next
@@ -17,28 +18,42 @@ comes from the server. A window that comes back to the foreground is covered by 
 modifier calls it by `scenePhase`; Android starts no socket).
 
 - **New** `shared/data/.../data/LoadedAppModules.kt`: `internal class LoadedAppModules(api: AuthenticatedApi)` with
-  `suspend fun refresh()` and `fun learn(answer: ApiResponse.Success, switches: Long)`.
-  - It keeps, in an `AtomicReference`, the list this window last learned (`Map<AppModuleKey, Boolean>`) and the stamp
-    `AuthenticatedApi.appModuleSwitches()` had when it was learned.
-  - `refresh()` takes the count first, reads the list with `api.readFromServer("/api/app-modules")` and decodes it with the
-    existing `AppModulesDto` (an entry of a key this app does not know is dropped, as everywhere). A read that fails in any
-    way (no answer, a `4xx`/`5xx`, a body that is no list) returns at once: the loaded list is kept and nothing is
-    dropped. With no loaded list (the first connect of a window) the list read becomes the loaded one and nothing is
-    dropped. Otherwise a list that differs from the loaded one, or a loaded list whose stamp is older than the count
-    taken (a frame, the window's own `PATCH` that could not be read back, or another window applied a switch since),
-    calls `api.appModulesSwitched()` and stores the list with the new count.
-  - `learn(answer, switches)` takes the list a successful own `PATCH /api/app-modules` was answered with as the loaded
-    list, stamped with the count after that switch, so a switch made in this window is not applied a second time by the
-    next connect. An answer that cannot be decoded leaves the loaded list, which the count then marks as older.
+  `suspend fun refresh(readTimeoutMillis: Long = APP_MODULES_READ_TIMEOUT_MILLIS)` and
+  `fun learn(account: String, answer: ApiResponse.Success, switches: Long)`, and `internal data class LoadedList`.
+  - It keeps, in an `AtomicReference`, the list the windows last learned (`Map<AppModuleKey, Boolean>`), the account it
+    belongs to (`accountKey` of the session) and the stamp `AuthenticatedApi.appModuleSwitches()` had when it was
+    learned (`LoadedList`). (review) With an offline layer the reference is `OfflineStore.loadedAppModules`, so it is
+    one for every window of the process, next to the count the stamp is compared with; without a layer the window has
+    its own. A list of another account is no baseline.
+  - `refresh()` takes the count first (`asked`), reads the list with `api.readFromServer("/api/app-modules", timeout)`
+    and decodes it with the existing `AppModulesDto` (an entry of a key this app does not know is dropped, as
+    everywhere). A read that fails in any way (no answer or no answer within 5 seconds, a `4xx`/`5xx`, a body that is no
+    list) returns at once: the loaded list is kept and nothing is dropped. With no loaded list (the first connect of a
+    process, or no read succeeded so far) the list read becomes the loaded one, stamped `asked`, and nothing is dropped.
+    Otherwise a list that differs from the loaded one, or a loaded list whose stamp is not the count now (a frame, the
+    window's own `PATCH` that could not be read back, or another window applied a switch since), calls
+    `api.appModulesSwitched()` and stores the list. (review) The stored stamp is the count after that switch only when
+    it is the one switch applied since `asked` (`applied == asked + 1`); otherwise it stays `asked`, which no later
+    refresh trusts, so a list read before a switch that was applied while the request was under way (the window's own
+    `PATCH`, a frame, another window) is never trusted after it. Every store goes through `keep`, a compare-and-set loop
+    that never replaces a list of the same account stamped higher, so a read that was overtaken by a `PATCH` answer
+    cannot overwrite it.
+  - `learn(account, answer, switches)` takes the list a successful own `PATCH /api/app-modules` was answered with as the
+    loaded list, stamped with the count after that switch, so a switch made in this window is not applied a second time
+    by the next connect. An answer that cannot be decoded leaves the loaded list, which the count then marks as older.
 - `AuthenticatedApi.kt`: new `internal val loadedAppModules = LoadedAppModules(this)`; new
-  `internal suspend fun readFromServer(path: String): ApiResponse` (a `GET` sent past the offline layer's kept answer; a
-  `401` runs `onSessionRejected` as for `send`; it tells the offline layer nothing, because the connect that calls it
-  does that afterwards); `appModulesSwitched()` now returns the new count (`Long`) and `send` hands the answer of an own
-  successful `PATCH /api/app-modules` and that count to `loadedAppModules.learn`.
+  `internal suspend fun readFromServer(path: String, requestTimeoutMillis: Long? = null): ApiResponse` (a `GET` sent
+  past the offline layer's kept answer; a `401` runs `onSessionRejected` as for `send`; it tells the offline layer
+  nothing, because the connect that calls it does that afterwards); `appModulesSwitched()` now returns the new count
+  (`Long`) and `send` hands the account, the answer of an own successful `PATCH /api/app-modules` and that count to
+  `loadedAppModules.learn`.
 - `OfflineStore.kt`: `suspend fun clearAnswers(): Long` answers the new `answersCleared` count (read inside the same
-  hold of the lock as the removal). Existing callers ignore the value.
-- `SyncSocket.kt`: `listen` calls `api.loadedAppModules.refresh()` as its first step, before `offline?.connected()`; the
-  class KDoc says so. `SyncSocket`'s constructors and `SyncSDK` are unchanged.
+  hold of the lock as the removal). Existing callers ignore the value. (review) New `val loadedAppModules`, the process's
+  loaded list.
+- `SyncSocket.kt`: `listen` calls `api.loadedAppModules.refresh(appModulesReadTimeoutMillis)` as its first step, before
+  `offline?.connected()`; the class KDoc says so. (review) The internal constructor has a new last parameter
+  `appModulesReadTimeoutMillis` (default `APP_MODULES_READ_TIMEOUT_MILLIS`, 5 000 ms) that tests shorten; the public
+  constructor and `SyncSDK` are unchanged.
 - `mobile/docs/architecture.md` ("Live updates"): the sentence that said a switch made while the socket was away drops
   nothing is replaced by the rule above. New ADR
   `docs/adr/2026-12-11-mobile-a-connect-reads-the-app-modules-and-applies-a-switch-no-frame-told.md` decides the paragraph
@@ -47,9 +62,10 @@ modifier calls it by `scenePhase`; Android starts no socket).
 
 ### What a later issue can rely on
 
-- `AuthenticatedApi.loadedAppModules.refresh()` and `.learn(...)` (internal to `:shared:data`), `AuthenticatedApi.readFromServer(path)`,
-  `AuthenticatedApi.appModulesSwitched(): Long`, `OfflineStore.clearAnswers(): Long`.
-- Every connect now costs one `GET /api/app-modules`. A fake server that serves `WS /api/sync` should answer that route
+- `AuthenticatedApi.loadedAppModules.refresh(readTimeoutMillis)` and `.learn(account, answer, switches)` (internal to
+  `:shared:data`), `AuthenticatedApi.readFromServer(path, requestTimeoutMillis)`, `AuthenticatedApi.appModulesSwitched():
+  Long`, `OfflineStore.clearAnswers(): Long` and `OfflineStore.loadedAppModules` (the loaded list, one for the process).
+- Every connect now costs one `GET /api/app-modules`, bounded to 5 seconds. A fake server that serves `WS /api/sync` should answer that route
   (an unknown route is an ordinary failed read and drops nothing, so no existing test needed it).
 - Nothing in the exported `SharedSDK` API changed, so no Swift or Compose consumer changed. The app modules settings
   screen needed nothing: it already follows the window's change events, which a connect raises.
@@ -67,13 +83,59 @@ modifier calls it by `scenePhase`; Android starts no socket).
 | AC 2 (failing re-fetch) | as Task 2 | as Task 2 |
 | AC 3 (`check-changed` on a reserved iOS simulator) | | see Verification |
 
-Not a defect of the design but of the loaded list (all tested): the first connect only loads
+Not a defect of the design but of the loaded list (all tested): the first read of a process only loads
 (`a connect that finds the app modules as they were leaves what is kept`, `the first read of a window only loads the app
 modules`), an equal list applies nothing, a stamp older than the count applies a switch again even for an equal list
 (`a switch that a frame or another window applied since is applied again though the lists are equal`), a switch made by
 the window itself is not applied twice (`a switch made by this window is the loaded list and the next read does not apply it
 again`, and the same switch undone by the server is applied: `a switch made by this window that the server then changed
 again is applied`), and without an offline layer the window counts for itself.
+
+### Review round
+
+Seven findings came in; two pairs are the same defect, so five defects were checked against the code, and all five were
+real. What changed, and what proves it:
+
+- **Two windows applied a switch for each other at every connect (major).** The loaded list was per window while the
+  count it is stamped with is the process's, so each window's apply made every other window's list stale for good (the
+  scratch run counted 3, 4, 5, ... for alternating refreshes). The list now lives in `OfflineStore.loadedAppModules`, per
+  account, for every window of the process; one apply by any window re-baselines all of them. Proved by
+  `LoadedAppModulesTest` `two windows of one process apply one switch between them and then settle` (count 3 and
+  stays; the old code did not settle), `a list that another window loaded is the baseline of a window that read none` and
+  `a list that another account loaded is no baseline`.
+- **A read that a switch overtook was stamped as current, and could overwrite the window's own `PATCH` answer
+  (minor, reported twice).** `refresh()` stamped the list it read before a switch with the count taken after its own
+  apply, which folded in the switch that happened while the request was under way, and stored it over the newer list the
+  `PATCH` had learned. A list is now stamped with the count its request went out under unless its own apply is the only
+  switch since (`applied == asked + 1`), and every store keeps the higher-stamped list (`keep`, compare-and-set). Proved
+  by `LoadedAppModulesTest` `a read that a switch made by the same window overtook is not trusted after it` and `a read
+  that a switch of another window overtook is not trusted after it` (a `MockEngine` that answers the list and holds the
+  answer while the switch happens; the next refresh must apply a switch although the lists are equal, which the old code
+  did not).
+- **A stalled list read held the connect for the client's 30 s (minor).** The read is bounded to 5 seconds
+  (`APP_MODULES_READ_TIMEOUT_MILLIS`, `ApiRequest.requestTimeoutMillis`); one that is not answered in time fails as any
+  read with no answer and drops nothing. Proved by `SyncSocketTest` `a connect whose read of the app modules stalls is
+  not held longer than the bound of the read` (the route answers after 60 s; the topics must be raised within the
+  test's wait; with `readFromServer` ignoring the bound the test fails).
+- **A first read that failed leaves the window without a baseline (minor).** Real, and not closed: the loaded list is
+  in memory, the next read after a failed first one is the baseline, and a switch made between them is not noticed. The
+  suggested baseline from the answer the offline layer keeps for `GET /api/app-modules` was not built: only the
+  settings screen reads that route through the offline layer (the warm-up does not read it), so the answer exists only
+  when that screen was opened since the last switch, and a read of that screen replaces it without applying a switch;
+  the ADR now says so under "Alternatives considered". A fingerprint kept on the device would close it and is not part of
+  this issue. The limit is stated in the ADR, in `mobile/docs/architecture.md` and under "Known limits", and pinned by
+  `LoadedAppModulesTest` `a window whose first read failed only loads the list at its next read` and `SyncSocketTest`
+  `a window whose first read of the app modules failed only loads the list at its next connect` (the switch made while
+  the socket was away is not noticed; the next one is).
+- **The ADR's Consequences bullet promised more than its Decision (minor, reported twice).** It said a device that was
+  offline, or whose socket was away, shows nothing of a closed app module as soon as its socket connects. The bullet now
+  limits that to a process that already read the list, and names the first read of a process, the device that is offline
+  from the start of the process and the failed first read as what a connect does not notice. The accepted
+  `2026-12-10` ADR was not edited.
+
+Mutation checks of the round: with `OfflineStore.loadedAppModules` replaced by a reference per `LoadedAppModules`, the
+two-window test and the other-window baseline test fail; with the stamp rule replaced by the count after the apply, the two
+overtaken-read tests fail; with `readFromServer` ignoring its bound, the stalled-read test fails.
 
 Mutation checks: with `api.loadedAppModules.refresh()` removed from `listen`, four `SyncSocketTest` tests fail (the AC 1
 test, the foreground test, the ordering test and the failing-read test); with it moved after `offline?.connected()`, the
@@ -83,11 +145,15 @@ ordering test fails.
 
 - `SyncSocketTest.kt` (`jvmTest`): `FakeSyncServer` now serves `GET /api/app-modules` and `POST /api/databases/{id}/query`;
   `switchBooks(on)` switches the Books app module on the fake server (the list and the Books query, which answers `404`
-  while it is off, as a closed database does) and `appModulesReply` makes the list read answer a given status and body.
-  Private `OfflineWindow` (store, layer, api, socket), `offlineWindow()`, `readBooks()`, `keptBooksPage()` and
-  `whileTheSocketIsDown { change }` (the server goes away, the change is made, the socket connects again) are test-only.
-- `LoadedAppModulesTest.kt` (`commonTest`, new, 12 tests): a `MockEngine` api over an `OfflineLayer`, with a `FAILING_READS`
-  table. Test names carry no comma because Kotlin/Native rejects one.
+  while it is off, as a closed database does), `appModulesReply` makes the list read answer a given status and body and
+  `appModulesStallMillis` makes it answer late.
+  Private `OfflineWindow` (store, layer, api, socket), `offlineWindow(readTimeoutMillis)`, `readBooks()`,
+  `keptBooksPage()` and `whileTheSocketIsDown { change }` (the server goes away, the change is made, the socket connects
+  again) are test-only.
+- `LoadedAppModulesTest.kt` (`commonTest`, new, 18 tests): a `MockEngine` api over an `OfflineLayer`, with a `FAILING_READS`
+  table; `api(offline, token)` makes a window of an account, and `refreshWhile(api) { during }` runs a refresh whose read
+  the server answers and then holds (`HeldRead`) until `during` has run. Test names carry no comma (or apostrophe)
+  because Kotlin/Native rejects them.
 - No fixture was added to the backend `testSupport`; nothing outside `mobile/` and `docs/` changed.
 
 ## Existing tests changed
@@ -100,7 +166,7 @@ No assertion was weakened and no test deleted.
   after the connect is `readsReach(3)` (was 2) and after the frame `readsReach(4)` (was 3); the comment says why. The
   assertions that the settings show `books = true` after the frame are unchanged. These counts also prove the fetch runs
   in the production composition (`HomeSDK.sync`).
-- `shared/data/src/jvmTest/.../SyncSocketTest.kt`: only additions (fake server routes, helpers, five tests, imports); no
+- `shared/data/src/jvmTest/.../SyncSocketTest.kt`: only additions (fake server routes, helpers, seven tests, imports); no
   existing test body changed, and all of them pass unchanged.
 
 ## Deviations and notes
@@ -112,9 +178,10 @@ No assertion was weakened and no test deleted.
   touch the approved record.
 - **There was no loaded list in the shared layer.** The Context says the layer "loads the app modules with the session";
   only the settings view model loads them, and only while it is open. The "loaded state" of Task 1 is therefore new:
-  `LoadedAppModules`, per window, in memory, loaded by the first connect of the window and kept up to date by the
-  window's own `PATCH`. Because of that every connect reads the list, not only a reconnect: the first connect has nothing
-  to compare with, and a window that loaded nothing could not notice a later switch.
+  `LoadedAppModules`, in memory (one list for every window of the process since the review round), loaded by the first
+  read that succeeds and kept up to date by the windows' own `PATCH`. Because of that every connect reads the list, not
+  only a reconnect: the first connect has nothing to compare with, and a process that loaded nothing could not notice a
+  later switch.
 - **The cache entries dropped are all of them.** "Applies the change exactly as it does for an `AppModulesChanged` frame"
   means `appModulesSwitched()`, which empties every kept answer, not only those of the databases of the module that
   changed (the 2026-12-10 ADR records why). A reconnect that finds a switch therefore empties the offline set the same way.
@@ -125,16 +192,20 @@ No assertion was weakened and no test deleted.
 
 ## Known limits
 
-- The first connect of a window, such as the first one after the app starts, only loads the list. A switch made on another
-  device while the app was not running is therefore still not noticed by it; the answers it closed stay until their
-  requests are read again, as before. Noticing it needs a record kept on the device (a fingerprint per account), which the
-  ADR names and does not build.
+- The first read of the list in a process, such as the one of the first connect after the app starts, only loads the
+  list, and so does the first successful read after reads that failed. A switch made on another device while the app was
+  not running, or between a connect whose read failed and the next one, is therefore still not noticed; the answers it
+  closed stay until their requests are read again, as before. Noticing it needs a record kept on the device (a
+  fingerprint per account), which the ADR names and does not build, and the answer the offline layer keeps for the route
+  is no substitute (see "Review round").
 - A connect after a frame, or after a switch another window applied, applies a switch once more even when nothing
-  changed (the loaded list is older than the count). With two windows of one process (iPad scenes) the second window does
-  the same after the first. This is the price of never trusting a list that a later switch may have made stale.
+  changed (the loaded list is older than the count); the windows of the process share that one extra apply. The same
+  happens once more when a switch is applied while the list read is under way. This is the price of never trusting a
+  list that a later switch may have made stale.
 - A device that is offline cannot know of a switch, and serves what it kept until the socket connects.
-- Each connect adds one request; the offline layer is told of the connect after it, so a slow read delays that by the
-  client's request timeout (30 s) at most. A read that gets no answer within it keeps the loaded list.
+- Each connect adds one request; the offline layer is told of the connect after it, so a slow read delays that by 5
+  seconds at most (`APP_MODULES_READ_TIMEOUT_MILLIS`). A read that gets no answer within it keeps the loaded list, so a
+  slow route on a poor network also means a switch is noticed only at a later connect.
 
 ## Verification
 
@@ -143,9 +214,10 @@ Every command ran in `mobile/` after `eval "$(bb device-lab env)"` (JDK 21, Xcod
 | Command | Result | Note |
 |---|---|---|
 | `./gradlew :shared:data:jvmTest --tests ...SyncSocketTest --rerun-tasks` (three runs in a row) | PASS | the ordering test was flaky in its first version (a failed handshake's session check can end the offline state when the server restarts); it now closes the socket from the server side and passed three runs |
-| `./gradlew :shared:data:jvmTest :shared:umbrella:jvmTest detektAll -PdetektAutoFix=false` | PASS | 826 tests in `:shared:data`, 60 in `:shared:umbrella`, 0 failures |
-| `./gradlew :shared:data:macosArm64Test :shared:umbrella:macosArm64Test detektAll -PdetektAutoFix=false` | PASS | 778 and 42 tests natively on macOS, `LoadedAppModulesTest` included |
-| `node scripts/check-changed.mjs --base bb/app-modules-plan-thr_wjc3ay93vv --ios-simulator C1C0ED72-76CF-4283-81B1-2FE039AF9027`, step `architecture rules` | PASS | |
+| `./gradlew :shared:data:jvmTest :shared:umbrella:jvmTest detektAll -PdetektAutoFix=false` | PASS | implementation round: 826 tests in `:shared:data`, 60 in `:shared:umbrella`, 0 failures; review round: 834 and 60, 0 failures |
+| `./gradlew :shared:data:macosArm64Test :shared:umbrella:macosArm64Test detektAll -PdetektAutoFix=false` | PASS | implementation round: 778 and 42 tests natively on macOS, `LoadedAppModulesTest` included; review round: see the next rows |
+| `./gradlew :shared:data:macosArm64Test :shared:umbrella:macosArm64Test :shared:data:compileKotlinIosSimulatorArm64` (review round) | PASS | 784 tests in `:shared:data` (the 18 of `LoadedAppModulesTest` among them) and 42 in `:shared:umbrella` natively on macOS, 0 failures, and the Kotlin of `:shared:data` compiled for the iOS simulator |
+| `node scripts/check-changed.mjs --base bb/app-modules-plan-thr_wjc3ay93vv --ios-simulator C1C0ED72-76CF-4283-81B1-2FE039AF9027`, step `architecture rules` | PASS | implementation round; not re-run in the review round, which changed no Swift, no exported API and no module graph |
 | same, step `gradle :shared:data:jvmTest :shared:umbrella:jvmTest :android:app:lintDebug detektAll` | PASS | |
 | same, step `tuist install + generate` | PASS | |
 | same, step `Apple tests CoreKitTests` | PASS | on the reserved iOS simulator |

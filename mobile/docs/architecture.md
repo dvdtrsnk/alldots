@@ -414,12 +414,15 @@ arrived and before every topic is raised, and for the `PATCH` before the open sc
 screen that reads again asks the server instead of a kept answer or a schema that may hold what is now closed; a read
 that went out before the clear is not kept. The server does not replay frames, so every connect (a reconnect after a
 drop, and the connect of a window that comes back to the foreground, which starts its stopped socket again) first reads
-`GET /api/app-modules` from the server, past the offline layer's kept answer, and compares it with the list the window
-loaded (`LoadedAppModules`, held by the window's `AuthenticatedApi`): a list that differs is applied as a frame is,
-before the offline layer is told of the connect. The loaded list is the one the last connect read or the answer of the
-window's own successful `PATCH`, and it is trusted only while no switch was applied anywhere in the process since
-(`appModuleSwitches` stamps it), so a connect after a frame applies a switch once more rather than miss one. A read
-that fails keeps the loaded list and drops nothing, and the first connect of a window only loads it. The app modules
+`GET /api/app-modules` from the server, past the offline layer's kept answer, for at most 5 seconds, and compares it
+with the list the windows loaded (`LoadedAppModules`, kept per account in the `OfflineStore` next to the count, so one
+list for every window of the process): a list that differs is applied as a frame is, before the offline layer is told of
+the connect. The loaded list is the one the last connect read or the answer of a window's own successful `PATCH`, and it
+is trusted only while no switch was applied anywhere in the process since (`appModuleSwitches` stamps it, with the count
+its request went out under, and a list is never stored over one stamped higher), so a connect after a frame applies a
+switch once more, for all windows together, rather than miss one. A read that fails keeps the loaded list and drops
+nothing, and a process with no loaded list yet only loads the one it reads, so a switch made while the app was not
+running or before the first successful read of the list is not noticed. The app modules
 settings follow the window's change events like every other screen, so they
 read again, quietly, on that frame, after a connect and when the offline layer tells the windows that an answer read
 again behind a kept one differs; they keep the value of a switch whose own write is under way. On Apple they are the
