@@ -128,3 +128,9 @@
 - A log line or error message carrying user content (item properties, mail subjects,
   bodies or addresses, file names, prompts, model output) is high: logs are not
   tenant-scoped. Log ids and counts.
+- A new path that exposes database content to anyone, the signed-in person included, must
+  take the databases of disabled app modules into account: through the reader's access check
+  (`assertReaderDatabaseAccess`), the unreadable and closed lists, or `appModuleClosedSql`. A path
+  that reads items, relations, counts, facets, pages or schema without one of them leaks a
+  closed database and is high (`docs/architecture/agents-approvals-and-ai.md`, *Per-database
+  grants*).
