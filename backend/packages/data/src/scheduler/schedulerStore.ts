@@ -120,6 +120,7 @@ async function assertOnItemEventDatabaseExists(
   }
 }
 
+/** Reads the switches without a lock: a database that closes in the meantime leaves a hidden heartbeat that never fires. */
 async function isDatabaseClosed(client: PoolClient, databaseId: string): Promise<boolean> {
   const { rows } = await client.query<{ closed: boolean }>(
     `SELECT ${appModuleClosedSql("d", "")} AS closed FROM databases d WHERE d.id = $1`,
@@ -278,25 +279,21 @@ const SENSITIVE_PROJECT_HEARTBEAT_EXCLUSION = `NOT EXISTS (
         AND caller_grant.access IN ('read', 'write')))`;
 
 /**
- * True for a project that owns a database of a disabled app module (`databases.owner_project_item_id`). `projectItemId`
- * is a SQL expression written by this code, never a request value. The switches are read without a lock.
- */
-function projectOwnsClosedDatabaseSql(projectItemId: string): string {
-  return `EXISTS (
-    SELECT 1 FROM databases closed_db
-    WHERE closed_db.owner_project_item_id = ${projectItemId} AND ${appModuleClosedSql("closed_db", "")})`;
-}
-
-/**
- * True for a heartbeat of a disabled app module: its project owns a closed database, or it is an `onItemEvent`
- * heartbeat whose rule names one. `heartbeat` is the alias (or table name) of `project_heartbeats` in the surrounding
- * statement, written by this code, never a request value. The switches are read without a lock.
+ * True for a heartbeat of a disabled app module: its project owns a closed database
+ * (`databases.owner_project_item_id`), or it is an `onItemEvent` heartbeat whose rule names one. `heartbeat` is the
+ * alias (or table name) of `project_heartbeats` in the surrounding statement, written by this code, never a request
+ * value. The switches are read without a lock. The rule's id is compared in lower case: the rule schema accepts a
+ * `uuid` in either case and stores it as written, while `uuid::text` is lower case. Casting the text to `uuid` instead
+ * would raise on a malformed value wherever the planner evaluates it first.
  */
 function closedAppModuleHeartbeatSql(heartbeat: string): string {
-  return `(${projectOwnsClosedDatabaseSql(`${heartbeat}.project_item_id`)} OR EXISTS (
-    SELECT 1 FROM databases closed_db
-    WHERE ${heartbeat}.rule ->> 'kind' = 'onItemEvent' AND closed_db.id::text = ${heartbeat}.rule ->> 'databaseId'
-      AND ${appModuleClosedSql("closed_db", "")}))`;
+  return `(EXISTS (
+      SELECT 1 FROM databases closed_db
+      WHERE closed_db.owner_project_item_id = ${heartbeat}.project_item_id AND ${appModuleClosedSql("closed_db", "")})
+    OR EXISTS (
+      SELECT 1 FROM databases closed_db
+      WHERE ${heartbeat}.rule ->> 'kind' = 'onItemEvent' AND closed_db.id::text = lower(${heartbeat}.rule ->> 'databaseId')
+        AND ${appModuleClosedSql("closed_db", "")}))`;
 }
 
 /**
@@ -362,7 +359,7 @@ export async function getHeartbeatVisibleToProjectRun(
   return rows[0] ? mapRow(rows[0], moduleRuleKinds, { tolerateUnknownRuleKind: true }) : null;
 }
 
-/** Same exclusions, for a project that has no heartbeat to look up yet. */
+/** Same sensitive exclusion, for a project that has no heartbeat to look up yet. */
 export async function isProjectReachableByChatRun(
   client: Pool | PoolClient,
   callingProjectItemId: string,
@@ -370,21 +367,11 @@ export async function isProjectReachableByChatRun(
 ): Promise<boolean> {
   const { rows } = await client.query<{ reachable: boolean }>(
     `SELECT EXISTS (
-       SELECT 1 FROM (SELECT $2::uuid AS project_item_id) h
-       WHERE ${SENSITIVE_PROJECT_HEARTBEAT_EXCLUSION} AND NOT ${projectOwnsClosedDatabaseSql("h.project_item_id")}
+       SELECT 1 FROM (SELECT $2::uuid AS project_item_id) h WHERE ${SENSITIVE_PROJECT_HEARTBEAT_EXCLUSION}
      ) AS reachable`,
     [callingProjectItemId, targetProjectItemId],
   );
   return rows[0]?.reachable === true;
-}
-
-/** For the run's own project, which has no sensitive exclusion: true when it owns a database of a disabled app module. */
-export async function isProjectOfClosedAppModule(client: Pool | PoolClient, projectItemId: string): Promise<boolean> {
-  const { rows } = await client.query<{ closed: boolean }>(
-    `SELECT ${projectOwnsClosedDatabaseSql("$1::uuid")} AS closed`,
-    [projectItemId],
-  );
-  return rows[0]?.closed === true;
 }
 
 /**

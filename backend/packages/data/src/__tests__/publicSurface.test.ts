@@ -716,7 +716,6 @@ const EXPECTED_RUNTIME_EXPORTS = [
   "isMcpInvokeApprovalRequestPayload",
   "isOnItemEventRule",
   "isProcessHeartbeatFresh",
-  "isProjectOfClosedAppModule",
   "isProjectReachableByChatRun",
   "isRecentlyReauthenticated",
   "isSessionActive",

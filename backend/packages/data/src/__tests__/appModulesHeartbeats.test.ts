@@ -393,6 +393,20 @@ describe("an onItemEvent heartbeat", () => {
     expect((await firedByCreateIn(booksDatabase)).sort()).toEqual([trigger, userHeartbeat].sort());
   });
 
+  it("is not fired in the system project of a disabled app module either, although it names an open database", async () => {
+    const people = await databaseId(PEOPLE_MODULE_ID);
+    const heartbeat = await newHeartbeat(await projectOf("books"), "On a new person", {
+      kind: "onItemEvent",
+      databaseId: people,
+      event: "create",
+    });
+
+    expect(await firedByCreateIn(people)).not.toContain(heartbeat);
+
+    await setModules({ books: true });
+    expect(await firedByCreateIn(people)).toContain(heartbeat);
+  });
+
   it("is still fired by a write into an open database while every app module is off", async () => {
     const people = await databaseId(PEOPLE_MODULE_ID);
     const project = await inTenant(() => createTestProjectItem(runtime));
@@ -464,6 +478,28 @@ describe("heartbeat agent tools", () => {
       for (const hidden of [fixture.booksRetry, fixture.booksTrigger, fixture.watchingBooks]) {
         expect(listed).not.toContain(hidden);
       }
+    });
+
+    it("leaves out a heartbeat whose rule names a disabled app module's database in upper case", async () => {
+      const upperCase = (await databaseId("books")).toUpperCase();
+      const watching = await newHeartbeat(fixture.userProject, "Watching the shelf", {
+        kind: "onItemEvent",
+        databaseId: upperCase,
+        event: "create",
+      });
+      // The rule schema keeps the id as written, which is what the test is about.
+      expect(await ruleOf(watching)).toMatchObject({ databaseId: upperCase });
+
+      expect(listedIds(await list(fixture.chatRun))).not.toContain(watching);
+      expect(listedIds(await list(fixture.userRun))).not.toContain(watching);
+      expect(await history(fixture.chatRun, watching)).toEqual({
+        error: true,
+        result: `Heartbeat ${watching} not found`,
+      });
+
+      await setModules({ books: true });
+
+      expect(listedIds(await list(fixture.chatRun))).toContain(watching);
     });
 
     it("lists them again once the app module is on", async () => {
@@ -562,10 +598,15 @@ describe("heartbeat agent tools", () => {
       const rule = (id: string) => ({ kind: "onItemEvent", databaseId: id, event: "create" });
 
       const refused = await create(fixture.userRun, { projectItemId: fixture.userProject, rule: rule(recipes) });
+      const refusedInUpperCase = await create(fixture.userRun, {
+        projectItemId: fixture.userProject,
+        rule: rule(recipes.toUpperCase()),
+      });
       const unknown = await create(fixture.userRun, { projectItemId: fixture.userProject, rule: rule(randomUUID()) });
 
       expect(unknown).toEqual({ error: true, result: UNKNOWN_DATABASE });
       expect(refused).toEqual(unknown);
+      expect(refusedInUpperCase).toEqual(unknown);
       expect(await heartbeatCount()).toBe(before);
 
       await setModules({ recipes: true });
@@ -573,50 +614,6 @@ describe("heartbeat agent tools", () => {
       const created = await create(fixture.userRun, { projectItemId: fixture.userProject, rule: rule(recipes) });
       expect(created.error).toBe(false);
       expect(await heartbeatCount()).toBe(before + 1);
-    });
-
-    it.each([
-      { name: "a chat run", run: "chatRun" },
-      { name: "a run in the project itself", run: "booksRun" },
-    ] as const)("refuses $name an automation in the system project of a disabled app module", async ({ run }) => {
-      const before = await heartbeatCount();
-      const args = { projectItemId: fixture.booksProject, rule: DAILY_RULE };
-
-      expect(await create(fixture[run], args)).toEqual({
-        error: true,
-        result: `Project ${fixture.booksProject} not found`,
-      });
-      expect(await heartbeatCount()).toBe(before);
-
-      await setModules({ books: true });
-
-      expect((await create(fixture[run], args)).error).toBe(false);
-      expect(await heartbeatCount()).toBe(before + 1);
-    });
-
-    it("refuses the approval request for an automation in the system project of a disabled app module", async () => {
-      const args = {
-        projectItemId: fixture.booksProject,
-        name: "Watch",
-        rule: DAILY_RULE,
-        task: "Look at what changed",
-      };
-      const describeCreate = () =>
-        inTenant(() =>
-          withTransaction(runtime, (client) =>
-            buildHeartbeatToolApprovalDescription(client, {
-              agentRunId: fixture.chatRun,
-              toolName: "heartbeat.create",
-              args,
-            }),
-          ),
-        );
-
-      await expect(describeCreate()).rejects.toBeInstanceOf(NotFoundError);
-
-      await setModules({ books: true });
-
-      await expect(describeCreate()).resolves.toMatchObject({ key: "approval.heartbeatCreate" });
     });
   });
 
@@ -703,41 +700,53 @@ describe("work that started before the app module was disabled", () => {
     return actions;
   }
 
-  async function runQueue(fetcher: LibraryMetadataFetcher): Promise<void> {
+  /** One worker pass over the queue; `only` names the tasks it may run, so a job of another task stays queued. */
+  async function runQueue(fetcher: LibraryMetadataFetcher, only?: readonly string[]): Promise<void> {
+    const taskList = createCoreTaskList(
+      runtime,
+      registry(),
+      fetcher,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      new LocalFsBlobStorageWriter(storageRoot),
+    );
     await runOnce({
       pgPool: runtime,
-      taskList: createCoreTaskList(
-        runtime,
-        registry(),
-        fetcher,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        new LocalFsBlobStorageWriter(storageRoot),
-      ),
+      taskList: only ? Object.fromEntries(only.map((name) => [name, taskList[name]!])) : taskList,
     });
   }
 
-  it("completes a heartbeat fire and a metadata job queued for a Book and stores the result, hidden", async () => {
+  const FOUND: LibraryMetadataFetcher = async () => ({
+    status: "found",
+    source: "openLibrary",
+    author: "Frank Herbert",
+    cover: { mimeType: "image/jpeg", bytes: COVER_BYTES },
+  });
+
+  /** A Book created while books is on, which queues the heartbeat fire of the seeded trigger heartbeat. */
+  async function createBook(): Promise<{ id: string; databaseId: string; trigger: string }> {
     await setModules({ books: true });
     const books = await databaseId("books");
     const book = await inTenant(() =>
       createChokePoint(runtime).createItem({ databaseId: books, properties: { name: "Dune" } }),
     );
-    const trigger = await triggerHeartbeatOf("books");
-    expect(await fireJobsOf(trigger)).toEqual([{ tenantId, payload: { heartbeatId: trigger, itemId: book.id } }]);
-    await setModules({ books: false });
+    return { id: book.id, databaseId: books, trigger: await triggerHeartbeatOf("books") };
+  }
 
-    await runQueue(async () => ({
-      status: "found",
-      source: "openLibrary",
-      author: "Frank Herbert",
-      cover: { mimeType: "image/jpeg", bytes: COVER_BYTES },
-    }));
+  async function metadataJobsOf(itemId: string): Promise<number> {
+    const { rows } = await admin.query("SELECT 1 FROM graphile_worker.jobs WHERE key = $1", [
+      `library-metadata:${itemId}`,
+    ]);
+    return rows.length;
+  }
 
-    const stored = await inTenant(() => withTransaction(runtime, (client) => getItemById(client, books, book.id)));
+  async function expectMetadataStored(book: { id: string; databaseId: string }): Promise<void> {
+    const stored = await inTenant(() =>
+      withTransaction(runtime, (client) => getItemById(client, book.databaseId, book.id)),
+    );
     expect(stored?.properties).toMatchObject({
       name: "Dune",
       author: "Frank Herbert",
@@ -749,10 +758,35 @@ describe("work that started before the app module was disabled", () => {
       status: "done",
       source: "openLibrary",
     });
-    const { rows } = await admin.query("SELECT 1 FROM graphile_worker.jobs WHERE key = $1", [
-      `library-metadata:${book.id}`,
+    expect(await metadataJobsOf(book.id)).toBe(0);
+  }
+
+  it("completes a heartbeat fire queued for a Book before the app module was disabled and stores the result", async () => {
+    const book = await createBook();
+    expect(await fireJobsOf(book.trigger)).toEqual([
+      { tenantId, payload: { heartbeatId: book.trigger, itemId: book.id } },
     ]);
-    expect(rows).toEqual([]);
+    expect(await metadataJobsOf(book.id)).toBe(0);
+    await setModules({ books: false });
+
+    await runQueue(FOUND);
+
+    expect(await fireJobsOf(book.trigger)).toEqual([]);
+    await expectMetadataStored(book);
+  });
+
+  it("completes a metadata job queued for a Book before the app module was disabled and stores the result", async () => {
+    const book = await createBook();
+    await runQueue(async () => {
+      throw new Error("the metadata job must stay queued until the app module is off");
+    }, [CORE_TASK_NAMES.HEARTBEAT_FIRE_CORE]);
+    expect(await fireJobsOf(book.trigger)).toEqual([]);
+    expect(await metadataJobsOf(book.id)).toBe(1);
+    await setModules({ books: false });
+
+    await runQueue(FOUND);
+
+    await expectMetadataStored(book);
   });
 
   it("does not cancel an occurrence the sweep queued before the app module was disabled", async () => {

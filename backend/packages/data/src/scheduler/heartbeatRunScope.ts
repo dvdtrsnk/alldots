@@ -8,7 +8,6 @@ import { NotFoundError } from "../errors.js";
 import {
   getHeartbeatVisibleToChatRun,
   getHeartbeatVisibleToProjectRun,
-  isProjectOfClosedAppModule,
   isProjectReachableByChatRun,
   type HeartbeatRow,
 } from "./schedulerStore.js";
@@ -64,8 +63,8 @@ export async function findLiveProject(client: PoolClient, projectItemId: string)
 
 /**
  * Throws `NotFoundError` (same message as a missing project) for a project the run may not create
- * automations in: any but its own for a `project` scope; for `tenant`, one the sensitive rule excludes; for both, one
- * that owns a database of a disabled app module. Existence is checked separately (`findLiveProject`).
+ * automations in: any but its own for a `project` scope; for `tenant`, one the sensitive rule excludes.
+ * Existence is checked separately (`findLiveProject`).
  */
 export async function requireProjectInRunScope(
   client: Pool | PoolClient,
@@ -74,7 +73,7 @@ export async function requireProjectInRunScope(
 ): Promise<void> {
   const reachable =
     readScope.scope === "project"
-      ? readScope.projectItemId === projectItemId && !(await isProjectOfClosedAppModule(client, projectItemId))
+      ? readScope.projectItemId === projectItemId
       : await isProjectReachableByChatRun(client, readScope.projectItemId, projectItemId);
   if (!reachable) throw new NotFoundError(`Project ${projectItemId} not found`);
 }

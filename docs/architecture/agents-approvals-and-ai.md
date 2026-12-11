@@ -253,9 +253,9 @@ The project set on a mail thread never takes part in a send decision.
   snapshot, description and handler; `heartbeat.trigger` stays own-project; system automations are out of reach. A
   new tool widening a chat run's reach records which exclusion it reuses. Both scopes also leave out the heartbeats of
   a disabled app module (data-model-and-writes.md, *App modules*): an unknown id and such a heartbeat's id answer the
-  same on `heartbeat.history`, `heartbeat.trigger`, `heartbeat.update` and `heartbeat.setEnabled`, a project that owns
-  a closed database takes no new automation, and an `onItemEvent` rule naming a closed database is refused on
-  `heartbeat.create` and `heartbeat.update` as a database that does not exist.
+  same on `heartbeat.history`, `heartbeat.trigger`, `heartbeat.update` and `heartbeat.setEnabled`, and an `onItemEvent`
+  rule naming a closed database is refused on `heartbeat.create` and `heartbeat.update` as a database that does not
+  exist.
 
 ### Redaction of stored agent history
 
