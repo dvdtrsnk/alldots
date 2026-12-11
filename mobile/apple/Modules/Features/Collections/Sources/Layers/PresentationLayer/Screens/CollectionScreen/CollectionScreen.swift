@@ -19,6 +19,8 @@ struct CollectionScreen: View {
     @State private var hasAppeared = false
     /// The ids of the list's sections whose rows are hidden.
     @State private var collapsed: Set<String> = []
+    /// The area whose sheet is open.
+    @State private var editedArea: CollectionSection?
 
     // MARK: - Init
     init(viewModel: @autoclosure @escaping () -> CollectionViewModel) {
@@ -74,6 +76,11 @@ private extension CollectionScreen {
                         .presentationDetents([.medium, .large])
                 }
             }
+            .sheet(item: $editedArea) { section in
+                AreaEditSheet(section: section, send: viewModel.send)
+                    .presentationDetents([.large])
+                    .presentationDragIndicator(.visible)
+            }
             .sheet(isPresented: $isNaming) {
                 NewItemSheet(databaseKey: state.header?.key, databaseName: state.header?.name ?? "") { title in
                     viewModel.send(.write(.create(title: title)))
@@ -118,6 +125,7 @@ private extension CollectionScreen {
                 hasMore: state.hasMore,
                 collapsed: $collapsed,
                 open: open,
+                edit: { editedArea = $0 },
                 send: viewModel.send
             )
             .overlay(alignment: .top) {

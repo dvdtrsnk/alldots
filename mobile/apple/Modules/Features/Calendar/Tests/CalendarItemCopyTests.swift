@@ -155,6 +155,12 @@ final class CalendarItemCopyTests: XCTestCase {
         XCTAssertEqual(geometry.height, 56 * 24)
         XCTAssertEqual(geometry.blockHeight(start: 600, end: 601), 22)
         XCTAssertEqual(geometry.blockHeight(start: 600, end: 660), 56)
+        // A task without an end is one line tall, whatever the hour's height; one with an end is as tall as it lasts.
+        let openTask = item(kind: .task, start: 600, end: 630, hasEnd: false)
+        let timedTask = item(kind: .task, start: 600, end: 720, hasEnd: true)
+        XCTAssertEqual(geometry.blockHeight(of: openTask, start: 600, end: 630), 22)
+        XCTAssertEqual(CalendarGeometry(hourHeight: 112).blockHeight(of: openTask, start: 600, end: 630), 22)
+        XCTAssertEqual(geometry.blockHeight(of: timedTask, start: 600, end: 720), 112)
         XCTAssertEqual(CalendarGeometry.hourId(7, day: "2026-11-18"), "2026-11-18-hour-7")
     }
 

@@ -40,6 +40,7 @@ class CollectionViewModel internal constructor(
         FlowHost<CollectionState, CollectionEffect>(viewModelScope, { state.value }, { update(it) }, { emit(it) })
     private val adding = CollectionWriteFlow(host, writes, config, { loaded?.opened?.database }, ::query)
     private val moves = CollectionSectionMoves(host, writes, { loaded }, ::show)
+    private val edits = CollectionSectionEdits(host, reads, writes, { loaded }, ::reopen)
 
     init {
         reloadOnChanges(changes) { onAction(CollectionAction.Refresh) }
@@ -61,6 +62,7 @@ class CollectionViewModel internal constructor(
             is CollectionAction.Filter -> filter(action)
             is CollectionAction.Write -> adding.handle(action)
             is CollectionAction.MoveToSection -> moves.move(action)
+            is CollectionAction.EditSection -> edits.edit(action)
         }
     }
 
@@ -71,6 +73,7 @@ class CollectionViewModel internal constructor(
         sheetJob?.cancel()
         adding.cancel()
         moves.cancel()
+        edits.cancel()
         loaded = null
         facets = emptyList()
         update { CollectionState() }
@@ -103,6 +106,22 @@ class CollectionViewModel internal constructor(
             ensureActive()
             publish(current.opened, page, previous = emptyList())
             if (state.value.filterSheet != null) loadFacets()
+        }
+    }
+
+    /** Opens the database again, for a schema that changed (a choice's colour), and runs the query over it. */
+    private fun reopen() {
+        val current = loaded ?: return
+        loadJob?.cancel()
+        moreJob?.cancel()
+        update { it.copy(refreshing = true) }
+        loadJob = viewModelScope.launch {
+            val opening = answer { openCollection(config.databaseKey, config.databaseId) }
+            ensureActive()
+            val opened = (opening as? Answer.Done)?.value ?: current.opened
+            val page = answer { reads.query(opened.database, inputs.queryOf(config, opened.database, null)) }
+            ensureActive()
+            publish(opened, page, previous = emptyList())
         }
     }
 

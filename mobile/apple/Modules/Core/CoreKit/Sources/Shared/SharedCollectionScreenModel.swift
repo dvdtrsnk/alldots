@@ -85,6 +85,8 @@ extension SharedCollectionScreenModel {
         case .dismissWriteFailure: SharedSDK.CollectionActionDismissWriteFailure.shared
         case .moveToSection(let itemId, let fromSection, let toSection):
             SharedSDK.CollectionActionMoveToSection(itemId: itemId, from: fromSection, to: toSection)
+        case .editSection(let key, let label, let color, let icon):
+            SharedSDK.CollectionActionEditSection(key: key, label: label, color: color, icon: icon)
         case .filter(let filter): filterAction(filter)
         case .write(let write): writeAction(write)
         }
@@ -202,7 +204,8 @@ extension SharedCollectionScreenModel {
             key: section.key,
             label: section.label,
             color: section.color,
-            rows: section.rows.map(row)
+            rows: section.rows.map(row),
+            icon: section.icon
         )
     }
 

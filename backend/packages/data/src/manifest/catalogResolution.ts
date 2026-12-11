@@ -13,6 +13,7 @@ export interface ResolvedOption {
   key: string;
   label: string;
   color?: string;
+  icon?: string;
 }
 
 /** Typed projection, not a dump of the stored config. Select options live in `ResolvedProperty.options`. */
@@ -99,8 +100,8 @@ function rawKeyFallback(override: string | null, key: string | null, id: string)
  * Read-side DB boundary: a directly written option without a string `key` is dropped rather than
  * resolved into a lookup key like `...option.undefined`.
  */
-function filterValidOptions(rawOptions: unknown[]): { key: string; label?: string; color?: unknown }[] {
-  return rawOptions.filter((o): o is { key: string; label?: string; color?: unknown } => {
+function filterValidOptions(rawOptions: unknown[]): { key: string; label?: string; color?: unknown; icon?: unknown }[] {
+  return rawOptions.filter((o): o is { key: string; label?: string; color?: unknown; icon?: unknown } => {
     if (typeof o !== "object" || o === null) return false;
     const { key, label } = o as Record<string, unknown>;
     if (typeof key !== "string") return false;
@@ -245,6 +246,7 @@ export function resolveProperty(
       resolved.options = filterValidOptions(rawOptions).map((option) => ({
         key: option.key,
         ...(typeof option.color === "string" && /^#[0-9a-f]{6}$/i.test(option.color) ? { color: option.color } : {}),
+        ...(typeof option.icon === "string" && option.icon.length > 0 ? { icon: option.icon } : {}),
         label: catalogs
           ? resolveCatalogLabel(
               option.label ?? null,

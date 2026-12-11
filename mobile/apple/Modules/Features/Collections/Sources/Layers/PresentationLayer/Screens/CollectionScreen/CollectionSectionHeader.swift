@@ -16,7 +16,9 @@ struct CollectionSectionHeader: View {
     // MARK: - Body
     var body: some View {
         HStack(spacing: 6) {
-            if let tint = Color(hex: section.color) {
+            if let icon = section.icon, let tint = Color(hex: section.color) {
+                AreaIcon(icon: icon, color: tint, size: 22)
+            } else if let tint = Color(hex: section.color) {
                 Circle().fill(tint).frame(width: 8, height: 8)
             }
             Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(titleColor)
@@ -53,23 +55,27 @@ private extension CollectionSectionHeader {
     }
 }
 
-/// The heading of a collapsible section: shows or hides the section's rows when tapped.
+/// The heading of a collapsible section: shows or hides the section's rows when tapped, and where `edit` is given it
+/// opens the sheet of the area the section stands for when held.
 struct CollectionSectionHeading: View {
 
     // MARK: - Dependencies
     let section: CollectionSection
     let format: FieldFormat
     let isExpanded: Bool
+    var edit: (() -> Void)?
     let toggle: () -> Void
 
     // MARK: - Body
     var body: some View {
-        Button(action: toggle) {
-            CollectionSectionHeader(section: section, format: format, isExpanded: isExpanded)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(.isHeader)
+        CollectionSectionHeader(section: section, format: format, isExpanded: isExpanded)
+            .contentShape(Rectangle())
+            .onTapGesture(perform: toggle)
+            .onLongPressGesture(minimumDuration: 0.4) { edit?() }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits([.isHeader, .isButton])
+            .accessibilityAction(named: Text("area.edit.title", bundle: .module)) { edit?() }
+            .accessibilityAction(.default, toggle)
         .accessibilityValue(Text(isExpanded ? "section.expanded" : "section.collapsed", bundle: .module))
         .accessibilityIdentifier(CollectionsIdentifiers.sectionPrefix + section.id)
     }

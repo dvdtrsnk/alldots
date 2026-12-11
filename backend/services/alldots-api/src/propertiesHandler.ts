@@ -104,6 +104,7 @@ export function createPropertyRoutes(
           propertyId,
           label: body.label,
           color: body.color,
+          icon: body.icon,
         });
         return { status: 201, body: option };
       },
@@ -120,7 +121,7 @@ export function createPropertyRoutes(
           service,
           "property.option.update",
           restActor(ctx.identity.user.id),
-          { propertyId, key, label: body.label, color: body.color },
+          { propertyId, key, label: body.label, color: body.color, icon: body.icon },
         );
         return { status: 200, body: option };
       },

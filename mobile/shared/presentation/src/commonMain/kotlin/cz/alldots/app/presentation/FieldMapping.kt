@@ -26,7 +26,7 @@ internal fun CollectionProperty.fieldKind(): FieldKind? = when (kind) {
     PropertyKind.TITLE, PropertyKind.COLOR, PropertyKind.OTHER -> null
 }
 
-internal fun CollectionProperty.optionViews(): List<OptionView> = options.map { OptionView(it.key, it.label, it.color) }
+internal fun CollectionProperty.optionViews(): List<OptionView> = options.map { OptionView(it.key, it.label, it.color, it.icon) }
 
 /** The content of [value] for [property]; a property without a value is [FieldContent.Empty]. */
 internal fun contentOf(property: CollectionProperty, value: FieldValue?): FieldContent = when (value) {
@@ -38,7 +38,7 @@ internal fun contentOf(property: CollectionProperty, value: FieldValue?): FieldC
         val options = value.keys.map { key -> property.options.firstOrNull { it.key == key } ?: optionOf(key) }
         if (options.isEmpty()) FieldContent.Empty else FieldContent.Choices(
             options.map {
-                OptionView(it.key, it.label, it.color)
+                OptionView(it.key, it.label, it.color, it.icon)
             }
         )
     }

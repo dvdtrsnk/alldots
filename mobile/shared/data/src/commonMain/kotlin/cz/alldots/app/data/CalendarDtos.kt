@@ -76,6 +76,7 @@ internal data class TimelineEntryDto(
     val attendance: String? = null,
     val tasks: List<EventTaskDto>? = null,
     val hostEvent: HostEventDto? = null,
+    val project: TimelineProjectDto? = null,
     val carriedFrom: String? = null,
     val night: String? = null,
     val bedTime: String? = null,
@@ -91,6 +92,10 @@ internal data class TimelineEntryDto(
     val outcome: TraceOutcomeDto? = null,
     val sinceTime: SinceTimeDto? = null,
 )
+
+/** The project a task of the timeline belongs to; [color] is `#RRGGBB` or `null`. */
+@Serializable
+internal data class TimelineProjectDto(val id: String, val name: String = "", val color: String? = null)
 
 @Serializable
 internal data class EventTaskDto(

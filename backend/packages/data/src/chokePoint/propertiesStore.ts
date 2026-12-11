@@ -628,7 +628,7 @@ async function writePropertyOptions(
 export async function addPropertyOption(
   client: PoolClient,
   propertyId: string,
-  input: { label: string; color?: string },
+  input: { label: string; color?: string; icon?: string },
   catalogResolver: Pick<CatalogResolver, "getCatalogsForDbKey">,
 ): Promise<PropertyOptionWrite> {
   const { property, database, options } = await lockPropertyForOptionWrite(client, propertyId);
@@ -640,20 +640,25 @@ export async function addPropertyOption(
   }
   await assertOptionLabelFree(label, options, property, database, catalogResolver);
   const optionKey = newOptionKey(label, options);
-  const option: StoredOption = { key: optionKey, label, ...(input.color !== undefined ? { color: input.color } : {}) };
+  const option: StoredOption = {
+    key: optionKey,
+    label,
+    ...(input.color !== undefined ? { color: input.color } : {}),
+    ...(input.icon !== undefined ? { icon: input.icon } : {}),
+  };
   const updated = await writePropertyOptions(client, property, [...options, option]);
   return { property: updated, database, optionKey };
 }
 
 /**
- * Writes the label, color or both of one option, also on a schema-locked database; key and position
+ * Writes the label, color, icon or any of them of one option, also on a schema-locked database; key and position
  * stay. Refuses an unknown key, an empty patch, an invalid label and a duplicate label.
  */
 export async function updatePropertyOption(
   client: PoolClient,
   propertyId: string,
   optionKey: string,
-  patch: { label?: string; color?: string },
+  patch: { label?: string; color?: string; icon?: string | null },
   catalogResolver: Pick<CatalogResolver, "getCatalogsForDbKey">,
 ): Promise<PropertyOptionWrite> {
   const { property, database, options } = await lockPropertyForOptionWrite(client, propertyId);
@@ -665,7 +670,7 @@ export async function updatePropertyOption(
       key: optionKey,
     });
   }
-  if (patch.label === undefined && patch.color === undefined) {
+  if (patch.label === undefined && patch.color === undefined && patch.icon === undefined) {
     throw new ValidationError("Patch must include at least one field", { reason: "empty_patch" });
   }
   const next: StoredOption = { ...current };
@@ -676,6 +681,8 @@ export async function updatePropertyOption(
     next.label = label;
   }
   if (patch.color !== undefined) next.color = patch.color;
+  if (patch.icon === null) delete next.icon;
+  else if (patch.icon !== undefined) next.icon = patch.icon;
   const updated = await writePropertyOptions(
     client,
     property,

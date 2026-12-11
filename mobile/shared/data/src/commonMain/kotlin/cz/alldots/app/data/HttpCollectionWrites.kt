@@ -105,10 +105,12 @@ class HttpCollectionWrites(private val api: AuthenticatedApi, private val reads:
         key: String,
         label: String?,
         color: String?,
+        icon: String?,
     ): RepositoryResult<PropertyOption> {
         val body = buildJsonObject {
             if (label != null) put("label", label)
             if (color != null) put("color", color)
+            if (icon != null) put("icon", icon)
         }
         return decodeOption(api.send(HttpMethod.Patch, optionPath(property, key), body = body.toString()))
     }

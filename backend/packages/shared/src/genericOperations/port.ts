@@ -83,6 +83,7 @@ export interface PropertyOption {
   key: string;
   label: string;
   color?: string;
+  icon?: string;
 }
 
 /** One change a stored update made to a page's blocks, as `page.changes` lists it. */

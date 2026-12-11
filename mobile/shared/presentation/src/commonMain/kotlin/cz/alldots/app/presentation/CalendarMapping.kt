@@ -25,12 +25,16 @@ internal fun monthsOf(year: Int): List<CalendarMonthState> = (1..MONTHS_IN_YEAR)
     CalendarMonthState(year, month, first.isoDayOfWeek - 1, first.lengthOfMonth())
 }
 
-/** The colour of the calendar an entry belongs to; derived entries follow the system calendar of their kind. */
+/**
+ * The colour of the calendar an event belongs to; derived entries follow the system calendar of their kind. A task
+ * takes the colour of its project, and is grey without one.
+ */
 internal class CalendarColors(calendars: List<CalendarInfo>) {
     private val byId = calendars.associateBy { it.id }
     private val bySystem = calendars.mapNotNull { calendar -> calendar.systemKey?.let { it to calendar.color } }.toMap()
 
     fun of(entry: CalendarEntry): String {
+        if (entry.kind == CalendarEntryKind.TASK) return entry.projectColor ?: DEFAULT_COLOR
         val own = entry.calendarId?.let { byId[it]?.color }
         val system = when (entry.kind) {
             CalendarEntryKind.SLEEP -> bySystem[SYSTEM_SLEEP]

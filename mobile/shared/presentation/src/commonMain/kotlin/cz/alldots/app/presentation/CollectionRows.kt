@@ -106,6 +106,7 @@ private fun byOption(rows: List<CollectionRow>, database: CollectionDatabase): L
             option.label,
             option.color,
             rows.filter { it.group?.key == option.key },
+            option.icon,
         )
     }
     val without = rows.filter { row -> options.none { it.key == row.group?.key } }

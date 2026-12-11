@@ -75,6 +75,8 @@ data class CalendarEntry(
     val travelMinutes: Int? = null,
     val notifications: Boolean = false,
     val alarm: Boolean = false,
+    /** The colour (`#RRGGBB`) of the project a task belongs to; `null` for a task without a project or a colour. */
+    val projectColor: String? = null,
 ) {
     /** Whether a task is done. */
     val isDone: Boolean get() = status == STATUS_DONE

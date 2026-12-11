@@ -24,6 +24,18 @@ sealed interface CollectionAction {
      */
     data class MoveToSection(val itemId: String, val from: String, val to: String) : CollectionAction
 
+    /**
+     * Changes the choice the section keyed [key] stands for, for every item of the database: a new [label], a new
+     * [color] (`#RRGGBB`), a new [icon] (an SF Symbol name or an emoji) or any of them; a `null` leaves that part as it
+     * is.
+     */
+    data class EditSection(
+        val key: String,
+        val label: String? = null,
+        val color: String? = null,
+        val icon: String? = null,
+    ) : CollectionAction
+
     /** The filter sheet. */
     sealed interface Filter : CollectionAction {
         /** Opens the sheet: loads the choices of every filterable property under the current filter. */

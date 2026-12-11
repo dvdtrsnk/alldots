@@ -42,6 +42,7 @@ fun entry(
     readOnly: Boolean = false,
     status: String? = null,
     seriesId: String? = null,
+    projectColor: String? = null,
 ) = CalendarEntry(
     id = id,
     kind = kind,
@@ -59,6 +60,7 @@ fun entry(
     version = "v-$id",
     seriesId = seriesId,
     occurrenceDate = schedule.date.takeIf { seriesId != null },
+    projectColor = projectColor,
 )
 
 fun sleepEntry(

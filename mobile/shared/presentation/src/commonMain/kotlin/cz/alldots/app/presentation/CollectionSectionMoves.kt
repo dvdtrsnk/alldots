@@ -46,7 +46,14 @@ internal fun sectionsByValue(
         held.forEach { option -> byKey.getOrPut(option.key) { option to mutableListOf() }.second += row }
     }
     val held = byKey.values.filter { it.second.isNotEmpty() }.map { (option, sectionRows) ->
-        CollectionSection(SectionKind.OPTION, option.key, option.label, option.color, sectionRows.byStatus())
+        CollectionSection(
+            SectionKind.OPTION,
+            option.key,
+            option.label,
+            option.color,
+            sectionRows.byStatus(),
+            option.icon,
+        )
     }
     return held + CollectionSection(SectionKind.UNSORTED, "", "", null, unsorted.byStatus())
 }

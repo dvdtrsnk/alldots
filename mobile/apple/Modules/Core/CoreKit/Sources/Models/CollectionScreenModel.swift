@@ -129,15 +129,25 @@ public struct CollectionSection: Equatable, Sendable, Identifiable {
     public let label: String
     public let color: String?
     public let rows: [CollectionRow]
+    /// The icon of an area section, an SF Symbol name or an emoji; nil when the section has none.
+    public let icon: String?
 
     public var id: String { "\(kind)-\(key)" }
 
-    public init(kind: SectionKind, key: String, label: String, color: String?, rows: [CollectionRow]) {
+    public init(
+        kind: SectionKind,
+        key: String,
+        label: String,
+        color: String?,
+        rows: [CollectionRow],
+        icon: String? = nil
+    ) {
         self.kind = kind
         self.key = key
         self.label = label
         self.color = color
         self.rows = rows
+        self.icon = icon
     }
 }
 
@@ -285,6 +295,9 @@ public enum CollectionAction: Equatable, Sendable {
     /// Moves the item from the section keyed `fromSection` to the section keyed `toSection` of the property the list
     /// is sectioned by; the unsorted section's key is empty, and moving there clears the property.
     case moveToSection(itemId: String, fromSection: String, toSection: String)
+    /// Changes the choice the section keyed `key` stands for (an area of the projects) for every item: a new name, a
+    /// colour (`#RRGGBB`), an icon (an SF Symbol name or an emoji) or any of them; nil leaves that part as it is.
+    case editSection(key: String, label: String?, color: String?, icon: String?)
     case filter(Filter)
     case write(Write)
 

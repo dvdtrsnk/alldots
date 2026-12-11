@@ -1,3 +1,4 @@
+import CoreKit
 import Foundation
 import SwiftUI
 
@@ -43,8 +44,21 @@ struct CalendarGeometry: Equatable {
 
     /// The height of a block from `start` to `end` (minutes), never thinner than a readable chip.
     func blockHeight(start: Int, end: Int) -> CGFloat {
-        max(y(minutes: end) - y(minutes: start), 22)
+        max(y(minutes: end) - y(minutes: start), Self.lineHeight)
     }
+
+    /// The height of the block of `item` from `start` to `end`: a task without an end of its own is one line of
+    /// text tall however the hour is scaled, as a reminder is in the system Calendar, while an item with an end is as
+    /// tall as it lasts. The end a task without one is drawn to is only a short block, which does not set the height.
+    func blockHeight(of item: CalendarItem, start: Int, end: Int) -> CGFloat {
+        if item.isTask, !item.hasEnd, end - start <= Self.shortBlockMinutes { return Self.lineHeight }
+        return blockHeight(start: start, end: end)
+    }
+
+    /// The height of one line of text: what a task without an end takes on the timeline and the shortest block.
+    static let lineHeight: CGFloat = 22
+    /// How long the shared layer draws an item without an end, in minutes.
+    static let shortBlockMinutes = 30
 
     /// An hour height inside the range the pinch allows.
     static func clamped(_ hourHeight: CGFloat) -> CGFloat {

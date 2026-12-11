@@ -250,7 +250,7 @@ class HttpCollectionWritesTest {
     fun aRenameOrRecolorPatchesOnlyThePartsGivenOnTheEncodedKeyOfTheOption() = runTest {
         val f = fixture { json("""{"key":"a/b c","label":"Customer","color":"#34C759"}""") }
         val tags = assertNotNull(projects(f).property("tags"))
-        val renamed = f.writes.updateOption(tags, "a/b c", "Customer", null).content()
+        val renamed = f.writes.updateOption(tags, "a/b c", "Customer", null, null).content()
         val rename = f.recorder.requests.last()
         assertEquals(HttpMethod.Patch, rename.method)
         assertEquals("/api/properties/p7/options/a%2Fb%20c", rename.url.encodedPath)
@@ -259,10 +259,15 @@ class HttpCollectionWritesTest {
         assertEquals(setOf("label"), renameBody.keys)
         assertEquals(PropertyOption("a/b c", "Customer", "#34C759"), renamed)
 
-        f.writes.updateOption(tags, "a/b c", null, "#34C759").content()
+        f.writes.updateOption(tags, "a/b c", null, "#34C759", null).content()
         val recolorBody = f.recorder.bodyJson(f.recorder.bodies.lastIndex)
         assertEquals(setOf("color"), recolorBody.keys)
         assertEquals("#34C759", recolorBody.getValue("color").jsonPrimitive.content)
+
+        f.writes.updateOption(tags, "a/b c", null, null, "house.fill").content()
+        val iconBody = f.recorder.bodyJson(f.recorder.bodies.lastIndex)
+        assertEquals(setOf("icon"), iconBody.keys)
+        assertEquals("house.fill", iconBody.getValue("icon").jsonPrimitive.content)
     }
 
     @Test
@@ -271,7 +276,7 @@ class HttpCollectionWritesTest {
         val tags = assertNotNull(projects(refused).property("tags"))
         assertEquals(
             FailureKind.REJECTED,
-            assertIs<RepositoryResult.Failure>(refused.writes.updateOption(tags, "a", "A", null)).kind,
+            assertIs<RepositoryResult.Failure>(refused.writes.updateOption(tags, "a", "A", null, null)).kind,
         )
         assertEquals(
             FailureKind.REJECTED,
@@ -280,7 +285,7 @@ class HttpCollectionWritesTest {
         val gone = fixture { respond("", HttpStatusCode.NotFound) }
         assertEquals(
             FailureKind.NOT_FOUND,
-            assertIs<RepositoryResult.Failure>(gone.writes.updateOption(tags, "a", "A", null)).kind,
+            assertIs<RepositoryResult.Failure>(gone.writes.updateOption(tags, "a", "A", null, null)).kind,
         )
         assertEquals(
             FailureKind.NOT_FOUND,
@@ -289,7 +294,7 @@ class HttpCollectionWritesTest {
         val unreadable = fixture { json("""{"label":"A"}""") }
         assertEquals(
             FailureKind.INVALID_DATA,
-            assertIs<RepositoryResult.Failure>(unreadable.writes.updateOption(tags, "a", "A", null)).kind,
+            assertIs<RepositoryResult.Failure>(unreadable.writes.updateOption(tags, "a", "A", null, null)).kind,
         )
     }
 
