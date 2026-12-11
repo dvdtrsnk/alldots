@@ -336,8 +336,6 @@ extension CalendarDayView {
             CalendarTimelineView(
                 day: dayState(key),
                 geometry: geometry,
-                isToday: key == state.today,
-                nowMinutes: state.nowMinutes,
                 selectedItemId: state.selectedItemId,
                 highlightedItemId: highlightedItemId,
                 zoomable: key == shownDay,

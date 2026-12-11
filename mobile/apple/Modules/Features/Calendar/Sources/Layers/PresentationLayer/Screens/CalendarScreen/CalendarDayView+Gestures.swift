@@ -109,9 +109,10 @@ extension CalendarDayView {
         frames.events.first { $0.key != id && $0.value.contains(location) }?.key
     }
 
-    /// The hour a day opens at: two hours before now on today, seven in the morning otherwise.
+    /// The hour a day opens at: two hours before now on the device's today, seven in the morning otherwise.
     func startHour(day key: String) -> Int {
-        key == state.today ? max(state.nowMinutes / 60 - 2, 0) : 7
+        let now = CalendarDates.deviceTime()
+        return key == now.day ? max(Int(now.minutes) / 60 - 2, 0) : 7
     }
 
     /// Where the finger carrying an item is now. It is kept outside the view's state, as is where the carried block

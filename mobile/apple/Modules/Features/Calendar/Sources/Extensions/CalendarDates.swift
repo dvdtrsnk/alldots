@@ -25,6 +25,23 @@ enum CalendarDates {
         return String(format: "%04d-%02d-%02d", parts.year ?? 1970, parts.month ?? 1, parts.day ?? 1)
     }
 
+    /// The device's clock read against the zone of the device: the day it is on and how far into it, in minutes with
+    /// the seconds as a fraction, so a line drawn from it moves smoothly instead of by the minute.
+    static func deviceTime(at now: Date = Date(), calendar: Calendar = .current) -> DeviceTime {
+        let parts = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second, .nanosecond], from: now)
+        let seconds = Double(parts.second ?? 0) + Double(parts.nanosecond ?? 0) / 1_000_000_000
+        return DeviceTime(
+            day: String(format: "%04d-%02d-%02d", parts.year ?? 1970, parts.month ?? 1, parts.day ?? 1),
+            minutes: Double((parts.hour ?? 0) * 60 + (parts.minute ?? 0)) + seconds / 60
+        )
+    }
+
+    /// A moment of the device's clock: the day it is on and the minutes into that day.
+    struct DeviceTime: Equatable {
+        let day: String
+        let minutes: Double
+    }
+
     /// Read once per day and kept: the week strip and the pages ask for the same few days on every frame.
     static func date(_ key: String) -> Date? {
         if let cached = dates[key] { return cached }
