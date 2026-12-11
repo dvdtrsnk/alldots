@@ -9,6 +9,7 @@ import { aiProposalPatch, type ProposalEntityKind, type ProposalEnvelope } from 
 import { appendHistoryEntry } from "./proposalHistory.js";
 import { referencedItemIdsOf } from "./proposalReferences.js";
 import { assertValidEnvelopeForCard, lockLiveProposal, type ProposalActionConfig } from "./proposalActions.js";
+import { assertEnvelopeTargetsOpen, assertProposalTargetsOpen } from "./proposalClosedTargets.js";
 import { assertCardOfSubject, reviseProposalFromThreadWithClient } from "./proposalThreadRevision.js";
 
 // Splits one Inbox source into several proposal cards from its item thread.
@@ -55,7 +56,8 @@ export interface SplitInboxSourceResult {
  *
  * The first entry revises the primary card as a thread revision; others become `proposed` siblings with their own
  * `sourceInbox` edge and `splitFromProposalId`, which the tick never recomputes. All envelopes are validated before
- * the first write; a later failure must roll back the caller's transaction.
+ * the first write; a later failure must roll back the caller's transaction. A card whose stored envelope writes to a
+ * database of a disabled app module, and a new envelope that does, are refused with 403 `app_module_disabled`.
  */
 export async function splitInboxSourceWithClient(
   client: PoolClient,
@@ -79,6 +81,7 @@ export async function splitInboxSourceWithClient(
     throw error;
   }
   await assertCardOfSubject(client, config, card, input.subjectItemId);
+  await assertProposalTargetsOpen(client, card);
   if (typeof card.properties.splitFromProposalId === "string") {
     throw new ValidationError("A sibling card cannot be split; split the source's primary card", {
       field: "proposalId",
@@ -89,7 +92,10 @@ export async function splitInboxSourceWithClient(
     target,
     properties,
   }));
-  for (const envelope of siblingEnvelopes) await assertValidEnvelopeForCard(client, config, card, envelope);
+  for (const envelope of siblingEnvelopes) {
+    await assertEnvelopeTargetsOpen(client, envelope);
+    await assertValidEnvelopeForCard(client, config, card, envelope);
+  }
 
   const primary = await reviseProposalFromThreadWithClient(client, config, {
     proposalId: card.id,

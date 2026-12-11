@@ -9,6 +9,7 @@ import { PROCESSING_PROPOSALS_MODULE_ID } from "../seed/inboxPipelineKeys.js";
 import { listInboxAttachments } from "./inboxAttachmentsStore.js";
 import { publishInboxCardChange } from "./inboxCardsRealtime.js";
 import { lockLiveProposal, reviseProposalFromThreadWithClient } from "./proposalActions.js";
+import { isProposalTargetClosed } from "./proposalClosedTargets.js";
 import { parseStoredProposalEnvelope, proposalEnvelopeSchema } from "./proposalEnvelope.js";
 import { proposalHistoryEntrySchema } from "./proposalHistory.js";
 import { lockInboxSource } from "./inboxSourceGuard.js";
@@ -68,6 +69,10 @@ async function findOwnThreadCard(
     : null;
 }
 
+/**
+ * A card whose stored envelope writes to a database of a disabled app module is answered as a missing one, since the
+ * agent must not be told what it holds.
+ */
 export function createInboxProposalGetTool(pool: Pool) {
   return async (runId: string, rawArgs: unknown): Promise<{ error: boolean; result: string }> => {
     const args = inboxProposalGetArgsSchema.safeParse(rawArgs);
@@ -80,6 +85,7 @@ export function createInboxProposalGetTool(pool: Pool) {
       const source = items.find((item) => item.id === row.sourceId);
       const card = items.find((item) => item.id === row.cardId);
       if (!source || !card) return notFound;
+      if (await isProposalTargetClosed(client, card)) return notFound;
       const sourceProperties = sourceSchema.parse(source.properties);
       const cardProperties = cardSchema.parse(card.properties);
       const attachments = await listInboxAttachments(client, [source.id]);
@@ -158,8 +164,9 @@ function refusal(error: ChokePointError): { error: true; result: string } {
  * confirm creates anything.
  *
  * Any other id (another card, another tenant, nothing) gets the read tool's answer, so existence is not leaked.
- * Confirmed/rejected cards, invalid envelopes and `version_conflict` write nothing. The card invalidation is
- * published after commit; the result carries the new `version` for a second revision in the same turn.
+ * Confirmed/rejected cards, invalid envelopes, `version_conflict` and a card or a revision that writes to a database
+ * of a disabled app module (`app_module_disabled`) write nothing. The card invalidation is published after commit;
+ * the result carries the new `version` for a second revision in the same turn.
  *
  * Lock order: the card `FOR UPDATE`, then its `sourceInbox` edge `FOR SHARE`; the source is never locked.
  */
