@@ -337,11 +337,12 @@ describe("the breadcrumb path of an item", () => {
     { name: "an item of a closed database", host: () => dune, on: "books" },
     { name: "a satellite", host: () => onlyRecipe, on: "recipes" },
   ] as const)(
-    "leaves $name out of the path of a page it hosts, and shows it with the app module on",
+    "answers the path of a page that $name hosts as an empty chain, and shows the whole chain with the app module on",
     async ({ host, on }) => {
       const page = await subpageOf(host().id);
 
-      expect(idsOf(await pathOf(page))).toEqual([page]);
+      // The page hangs under a host the app module hides, so it is hidden with it and no chain names the host.
+      expect(await pathOf(page)).toEqual([]);
       // The system reads the whole chain, with the app module off as on.
       expect(idsOf(await systemPathOf(page))).toEqual([host().id, page]);
 

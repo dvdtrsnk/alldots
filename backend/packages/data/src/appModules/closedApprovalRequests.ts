@@ -1,7 +1,7 @@
 import type { Queryable } from "../db/pool.js";
 import { closedAppModuleHeartbeatSql, ruleNamesClosedDatabaseSql } from "../scheduler/closedAppModuleHeartbeats.js";
-import { appModuleClosedSql, sqlLiteral, withoutBoundParameters } from "./closedAppModuleDatabases.js";
-import { itemInClosedScopeWithSql, uuidOrNullSql } from "./closedItemPaths.js";
+import { databaseClosedSql, sqlLiteral, uuidOrNullSql } from "./closedAppModuleDatabases.js";
+import { itemInClosedScopeWithSql } from "./closedItemPaths.js";
 
 // An approval request names what its operation would change, and its description, its notification and its counts tell
 // of it: "delete Soup", "archive Recipes". While the app module that owns the item or the database is off the request
@@ -115,10 +115,10 @@ export async function listDatabaseIdsNamedByApprovalRequest(
 /**
  * A boolean SQL expression: true when the `approval_requests` row aliased `requestAlias` names an item that a disabled
  * app module hides (the scope `itemInClosedScopeWithSql` decides: an item of a closed database, an item under one, a
- * satellite or an item under a satellite), a closed database (a database it archives, or the database of an item,
- * property or view it names, or one a relation property it names points into: `database_ids`, kept after the property
- * or the view is deleted), or a heartbeat tool's project, heartbeat or rule of a disabled app module
- * (`closedAppModuleHeartbeatSql`). A request that names none of them, or a snapshot or input that holds no id, is never
+ * satellite or an item under a satellite), a closed database (`databaseClosedSql`: a database it archives, or the
+ * database of an item, property or view it names, or one a relation property it names points into: `database_ids`,
+ * kept after the property or the view is deleted), or a heartbeat tool's project, heartbeat or rule of a disabled app
+ * module (`closedAppModuleHeartbeatSql`). A request that names none of them, or a snapshot or input that holds no id, is never
  * closed. A trashed item still closes it; a purged item closes it by its database, not by the walk above it. A request
  * decided before is closed the same way as one that is pending.
  *
@@ -146,9 +146,7 @@ export function approvalRequestClosedSql(requestAlias: string): string {
   const rule = `(CASE WHEN ${toolArgs(HEARTBEAT_RULE_TOOLS)} AND jsonb_typeof(${requestAlias}.payload -> 'args' -> 'rule') = 'object'
                    THEN ${requestAlias}.payload -> 'args' -> 'rule' END)`;
 
-  const itemHidden = withoutBoundParameters((params) =>
-    itemInClosedScopeWithSql(params, "named_item", appModuleClosedSql("named_item_database", "")),
-  );
+  const itemHidden = itemInClosedScopeWithSql("named_item", databaseClosedSql("named_item_database", ""));
   return `(
     EXISTS (SELECT 1 FROM items named_item
               JOIN databases named_item_database ON named_item_database.id = named_item.database_id
@@ -157,7 +155,7 @@ export function approvalRequestClosedSql(requestAlias: string): string {
                AND ${itemHidden})
     OR EXISTS (SELECT 1 FROM databases named_database
                 WHERE named_database.id = ANY(${requestAlias}.database_ids)
-                  AND ${appModuleClosedSql("named_database", "")})
+                  AND ${databaseClosedSql("named_database", "")})
     OR EXISTS (SELECT 1 FROM project_heartbeats named_heartbeat
                 WHERE named_heartbeat.tenant_id = ${requestAlias}.tenant_id
                   AND named_heartbeat.id = ${toolArgId(HEARTBEAT_ID_TOOLS, "heartbeatId")}

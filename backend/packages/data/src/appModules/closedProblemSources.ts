@@ -1,8 +1,7 @@
 import type { NotificationKind } from "../notifications/notificationKinds.js";
-import { appModuleClosedSql, sqlLiteral } from "./closedAppModuleDatabases.js";
+import { appModuleClosedSql, sqlLiteral, uuidOrNullSql } from "./closedAppModuleDatabases.js";
 import { approvalRequestClosedSql } from "./closedApprovalRequests.js";
 import { AUTOMATION_PROBLEM_KEY_PREFIX } from "../semp/sourceProblemKeys.js";
-import { uuidOrNullSql } from "./closedItemPaths.js";
 
 // A Semp problem and the notifications about it can name an item as their source: the Library metadata job and the
 // transcription job write `item_automation` with the id of the item they ran on. When that item lies in a closed
