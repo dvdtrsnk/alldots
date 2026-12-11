@@ -430,17 +430,26 @@ export async function listItemsByTextProperty(
 /**
  * The lowest-id live Files item whose `file` points at `blobId`: concurrent identical uploads dedupe
  * onto one blob and reuse the first Files item. Also resolves a download filename from a blob id.
+ *
+ * With `hideSatellites` (a lookup whose answer reaches the person) a satellite of a disabled app module is no match,
+ * so the lowest-id Files item the person can see is returned. Reads the switches without a lock, as the other
+ * satellite filters do: the caller holds them.
  */
 export async function findFileItemByBlobId(
   client: Queryable,
   databaseId: string,
   blobId: string,
+  { hideSatellites = false }: { hideSatellites?: boolean } = {},
 ): Promise<ItemRow | null> {
+  const params: unknown[] = [databaseId, blobId];
+  const notSatellite = hideSatellites
+    ? ` AND NOT ${appModuleSatelliteHiddenSql(params, { itemId: "items.id", databaseId: "items.database_id" })}`
+    : "";
   const { rows } = await client.query<ItemDbRow>(
     `SELECT id, database_id, properties, computed, created_at, updated_at, deleted_at, version FROM items
-     WHERE database_id = $1 AND deleted_at IS NULL AND properties -> 'file' ->> 'blobId' = $2
+     WHERE database_id = $1 AND deleted_at IS NULL AND properties -> 'file' ->> 'blobId' = $2${notSatellite}
      ORDER BY id ASC LIMIT 1`,
-    [databaseId, blobId],
+    params,
   );
   return rows[0] ? mapItemRow(rows[0]) : null;
 }

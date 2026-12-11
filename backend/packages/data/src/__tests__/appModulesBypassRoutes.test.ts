@@ -9,10 +9,12 @@ import { CORE_TASK_NAMES } from "@alldots/queue";
 import { runInTenant } from "@alldots/shared";
 import { PERSON_READER } from "../agentGrants/agentDatabaseAccess.js";
 import { APP_MODULES, type AppModuleKey } from "../appModules/appModuleCatalog.js";
+import { setAppModules } from "../appModules/appModulesStore.js";
 import { createBlob, tenantBlobStorageKey } from "../blobs/blobsStore.js";
 import { isBlobHeldOnlyByHiddenItems } from "../blobs/closedBlobs.js";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
+import { findFileItemByBlobId } from "../chokePoint/itemsStore.js";
 import { createViewTypeRegistry } from "../chokePoint/viewTypeRegistry.js";
 import { withTransaction } from "../db/pool.js";
 import { createDocStore } from "../docs/docStore.js";
@@ -33,11 +35,14 @@ import {
 import { LocalFsBlobStorageWriter } from "../mail/blobStorage.js";
 import type { CollectionMetadataResolver } from "../manifest/collectionMetadata.js";
 import { setInvalidationHook, type InvalidationEvent } from "../realtimeHook.js";
+import { recomputeRollupCell } from "../rollup/recompute.js";
 import { BOOKS_MODULE_ID, MOVIES_MODULE_ID } from "../seed/libraryModuleKeys.js";
 import { RECIPES_MODULE_ID } from "../seed/recipesModuleKeys.js";
 import { INBOX_MODULE_ID } from "../seed/inboxPipelineKeys.js";
 import { seedSystem } from "../seed/seedSystem.js";
 import { COMPANIES_MODULE_ID, FILES_MODULE_ID, PEOPLE_MODULE_ID, PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
+import { actWhileHeld } from "../testSupport/lockWaitFixtures.js";
+import { setupMailAttachmentWorld } from "../testSupport/mailAttachmentFixtures.js";
 import {
   createRuntimeRolePool,
   createTestTenant,
@@ -46,7 +51,7 @@ import {
   setAppModulesForTest,
 } from "../testSupport/testDb.js";
 import { computeDeleteImpact } from "../trash/deleteImpact.js";
-import type { DatabaseRow, ItemRow } from "../types.js";
+import type { DatabaseRow, ItemRow, PropertyRow } from "../types.js";
 
 // What the person is told about a disabled app module by the reads that bypass the generic application service: the
 // breadcrumb path of an item, the delete impact, the blob an item references and the Library routes. Every switch goes
@@ -91,6 +96,8 @@ let recipeAndProject: ItemRow;
 let loose: ItemRow;
 let memo: ItemRow;
 let filesRecipeKey: string;
+let watched: PropertyRow;
+let watchedCount: PropertyRow;
 
 function inTenant<T>(fn: () => Promise<T>): Promise<T> {
   return runInTenant(tenantId, fn);
@@ -109,6 +116,16 @@ async function systemDatabase(moduleId: string): Promise<DatabaseRow> {
   const database = await inTransaction((client) => getDatabaseByModuleId(client, moduleId));
   if (!database) throw new Error(`System database ${moduleId} is missing`);
   return database;
+}
+
+/** A Person who watched Heat, with the rollup over the relation computed, so a read has a value to show or to hide. */
+async function watcher(name: string): Promise<ItemRow> {
+  const person = await inTenant(() => cp.createItem({ databaseId: people.id, properties: { name } }));
+  await inTenant(() =>
+    cp.createRelation({ relationPropertyId: watched.id, callerItemId: person.id, targetItemId: heat.id }),
+  );
+  await inTenant(() => recomputeRollupCell(dataPool, watchedCount.id, person.id));
+  return person;
 }
 
 async function errorOf(call: () => Promise<unknown>): Promise<unknown> {
@@ -194,10 +211,31 @@ beforeAll(async () => {
   await link(projectCompany, home, acme);
   await link(projectCompany, booksProject, acme);
 
-  // The schema of Files is locked, so the admin pool unlocks it for the one relation the test adds.
+  // The schemas of Files, Recipes and People are locked, so the admin pool unlocks them for the properties the test adds.
   await adminPool.query("UPDATE databases SET schema_locked = false WHERE id = ANY($1::uuid[])", [
-    [files.id, recipes.id],
+    [files.id, recipes.id, people.id],
   ]);
+  // A relation from People into Movies/TV and a rollup over it, so a Person has a value that comes from a closed database.
+  watched = (
+    await inTenant(() =>
+      cp.createRelationProperty({
+        sourceDatabaseId: people.id,
+        key: "watched",
+        name: "Watched",
+        targetDatabaseId: movies.id,
+        cardinality: "many_to_many",
+      }),
+    )
+  ).property;
+  watchedCount = await inTenant(() =>
+    cp.createProperty({
+      databaseId: people.id,
+      key: "watchedCount",
+      name: "Watched count",
+      type: "rollup",
+      config: { relationPropertyKey: "watched", aggregation: "count" },
+    }),
+  );
   const filesRecipe = await inTenant(() =>
     cp.createRelationProperty({
       sourceDatabaseId: files.id,
@@ -318,6 +356,25 @@ describe("the breadcrumb path of an item", () => {
     expect(idsOf(await pathOf(page))).toEqual([home.id, page]);
   });
 
+  it("reads a rollup over a closed database as hidden in every item of the chain, and as its value with the app module on", async () => {
+    const person = await watcher("Rollup probe");
+    const page = await subpageOf(person.id);
+    const rollups = async (reader: typeof PERSON_READER | undefined): Promise<unknown[]> =>
+      (await inTenant(() => cp.getItemPath(page, undefined, reader))).map((row) => row.computed[watchedCount.key]);
+
+    // The Person is the ancestor of the requested page; the page has no such rollup.
+    expect((await rollups(PERSON_READER))[0]).toEqual({ value: null, hidden: true });
+    // The system reads the value, so the hidden answer is the person's reader and not a missing computation.
+    expect((await rollups(undefined))[0]).toBe(1);
+    const own = (await inTenant(() => cp.getItemPath(person.id, undefined, PERSON_READER))).at(-1);
+    expect(own?.computed[watchedCount.key]).toEqual({ value: null, hidden: true });
+
+    await setModulesOn(["movies"]);
+    expect((await rollups(PERSON_READER))[0]).toBe(1);
+    const open = (await inTenant(() => cp.getItemPath(person.id, undefined, PERSON_READER))).at(-1);
+    expect(open?.computed[watchedCount.key]).toBe(1);
+  });
+
   it("leaves a relation into a closed database out of the expanded last item, as an item read does", async () => {
     const expansion = { relations: true, resolver: metadataResolver } as const;
     const relationKeysOf = async (): Promise<string[]> => {
@@ -416,8 +473,29 @@ describe("the blob an item references", () => {
     | "trashedBook"
     | "satelliteFile"
     | "projectFile"
-    | "inboxAttachment"
-    | "mailAttachment";
+    | "inlineDatabaseItem"
+    | "inboxAttachment";
+
+  let mailWorld: Awaited<ReturnType<typeof setupMailAttachmentWorld>> | undefined;
+
+  /**
+   * The blob of an attachment that arrived through ingest, which also made a Files item for it and linked it to the
+   * message. The item's `file` is cleared, so that only the attachment row still names the blob.
+   */
+  async function mailAttachmentBlob(): Promise<string> {
+    mailWorld ??= await setupMailAttachmentWorld(dataPool, tenantId);
+    const message = await mailWorld.receive(`<${randomUUID()}@example.test>`, { attachments: ["a.png"] });
+    const { rows } = await inTenant(() =>
+      dataPool.query<{ blob_id: string }>("SELECT blob_id FROM mail_attachments WHERE message_item_id = $1", [
+        message.emailItemId,
+      ]),
+    );
+    const blobId = rows[0]?.blob_id;
+    const [fileId] = message.fileIds;
+    if (blobId === undefined || fileId === undefined) throw new Error("The ingested attachment has no blob or file");
+    await inTenant(() => cp.updateItem({ databaseId: files.id, itemId: fileId, propertiesPatch: { file: null } }));
+    return blobId;
+  }
 
   async function reference(kind: Reference, blobId: string): Promise<void> {
     const image = { blobId };
@@ -468,6 +546,15 @@ describe("the blob an item references", () => {
         await link(file, "projects", home);
         return;
       }
+      case "inlineDatabaseItem": {
+        // An item of an open database that lies under a Book: the database is the Book's inline database.
+        const book = await inTenant(() => cp.createItem({ databaseId: books.id, properties: { name: "A book" } }));
+        const inline = await inTenant(() => cp.createDatabase({ name: "Photos", parentItemId: book.id }));
+        await inTenant(() => cp.createProperty({ databaseId: inline.id, key: "name", name: "Name", type: "title" }));
+        await inTenant(() => cp.createProperty({ databaseId: inline.id, key: "photo", name: "Photo", type: "image" }));
+        await inTenant(() => cp.createItem({ databaseId: inline.id, properties: { name: "A photo", photo: image } }));
+        return;
+      }
       case "inboxAttachment": {
         const inbox = await systemDatabase(INBOX_MODULE_ID);
         await inTransaction(async (client) => {
@@ -481,21 +568,17 @@ describe("the blob an item references", () => {
         });
         return;
       }
-      case "mailAttachment":
-        // A mail message with its attachment needs a mailbox; the row is all that decides a blob reference.
-        await inTransaction((client) =>
-          client.query(
-            `INSERT INTO mail_attachments (message_item_id, blob_id, filename, content_type, disposition, byte_size)
-             VALUES ($1, $2, 'a.png', 'image/png', 'attachment', 5)`,
-            [home.id, blobId],
-          ),
-        );
-        return;
     }
   }
 
   // `on` lists the app modules that are switched on, the rest are off.
-  const scenarios: { name: string; references: Reference[]; states: { on: AppModuleKey[]; held: boolean }[] }[] = [
+  // `blob` names where the blob comes from: an upload nothing references yet, or a mail attachment that ingest stored.
+  const scenarios: {
+    name: string;
+    blob?: "mailAttachment";
+    references: Reference[];
+    states: { on: AppModuleKey[]; held: boolean }[];
+  }[] = [
     { name: "a blob no item references", references: [], states: [{ on: [], held: false }] },
     {
       name: "the cover of a Book",
@@ -555,24 +638,45 @@ describe("the blob an item references", () => {
       states: [{ on: [], held: false }],
     },
     {
-      name: "the photo of a Recipe and a mail attachment",
-      references: ["recipe", "mailAttachment"],
+      name: "a Files item that only links to a Recipe and a mail attachment",
+      blob: "mailAttachment",
+      references: ["satelliteFile"],
       states: [{ on: [], held: false }],
+    },
+    {
+      name: "the photo in an item under a Book",
+      references: ["inlineDatabaseItem"],
+      states: [
+        { on: [], held: true },
+        { on: ["books"], held: false },
+      ],
+    },
+    {
+      name: "the photo in an item under a Book and a Files item that links to nothing",
+      references: ["inlineDatabaseItem", "looseFile"],
+      states: [
+        { on: [], held: false },
+        { on: ["books"], held: false },
+      ],
     },
   ];
 
-  it.each(scenarios)("is held by the app modules alone for $name: $references", async ({ references, states }) => {
-    const blobId = await newBlob();
-    await setModulesOn(ALL_KEYS);
-    for (const kind of references) await reference(kind, blobId);
+  it.each(scenarios)(
+    "is held by the app modules alone for $name: $references",
+    async ({ blob, references, states }) => {
+      const blobId = blob === "mailAttachment" ? await mailAttachmentBlob() : await newBlob();
+      await setModulesOn(ALL_KEYS);
+      for (const kind of references) await reference(kind, blobId);
 
-    for (const { on, held } of states) {
-      await setModulesOn(on);
-      expect(await inTransaction((client) => isBlobHeldOnlyByHiddenItems(client, blobId)), `on: ${on.join(",")}`).toBe(
-        held,
-      );
-    }
-  });
+      for (const { on, held } of states) {
+        await setModulesOn(on);
+        expect(
+          await inTransaction((client) => isBlobHeldOnlyByHiddenItems(client, blobId)),
+          `on: ${on.join(",")}`,
+        ).toBe(held);
+      }
+    },
+  );
 
   it("matches the id of a reference written in capital letters", async () => {
     const blobId = await newBlob();
@@ -588,6 +692,52 @@ describe("the blob an item references", () => {
     await setModulesOn([]);
 
     expect(await inTransaction((client) => isBlobHeldOnlyByHiddenItems(client, blobId))).toBe(true);
+  });
+});
+
+describe("the file name of a served blob", () => {
+  const lookup = (blobId: string, hideSatellites: boolean) =>
+    inTransaction(async (client) => (await findFileItemByBlobId(client, files.id, blobId, { hideSatellites }))?.id);
+
+  /** The item then links only to a Recipe, so it is a satellite while recipes is off. */
+  async function linkToRecipe(file: ItemRow): Promise<void> {
+    const recipe = await inTenant(() => cp.createItem({ databaseId: recipes.id, properties: { name: "A recipe" } }));
+    await inTenant(() =>
+      cp.createRelation({ relationPropertyId: filesRecipeKey, callerItemId: file.id, targetItemId: recipe.id }),
+    );
+  }
+
+  it("skips a satellite Files item for the lowest-id item the person can see, and leaves the convergence lookup as it was", async () => {
+    const blobId = await newBlob();
+    await setModulesOn(ALL_KEYS);
+    const [satellite, open] = [
+      await newFile({ name: "One", file: { blobId } }),
+      await newFile({ name: "Two", file: { blobId } }),
+    ].sort((a, b) => (a.id < b.id ? -1 : 1));
+    if (satellite === undefined || open === undefined) throw new Error("Expected two Files items");
+    await linkToRecipe(satellite);
+
+    await setModulesOn([]);
+    expect(await lookup(blobId, true)).toBe(open.id);
+    // The lookup `POST /api/files` converges on is the same function without the filter, and the lower id wins there.
+    expect(await lookup(blobId, false)).toBe(satellite.id);
+
+    await setModulesOn(["recipes"]);
+    expect(await lookup(blobId, true)).toBe(satellite.id);
+  });
+
+  it("finds no item for the person when every Files item of the blob is a satellite, and finds it with the app module on", async () => {
+    const blobId = await newBlob();
+    await setModulesOn(ALL_KEYS);
+    const satellite = await newFile({ name: "Only for a recipe", file: { blobId } });
+    await linkToRecipe(satellite);
+
+    await setModulesOn([]);
+    expect(await lookup(blobId, true)).toBeUndefined();
+    expect(await lookup(blobId, false)).toBe(satellite.id);
+
+    await setModulesOn(["recipes"]);
+    expect(await lookup(blobId, true)).toBe(satellite.id);
   });
 });
 
@@ -739,5 +889,90 @@ describe("the Library routes", () => {
 
     expect(shapeOf(trashed, item.id)).toBe(shapeOf(missing, "-"));
     expect(shapeOf(other, alice.id)).toBe(shapeOf(missing, "-"));
+  });
+});
+
+describe("the switch rows the routes that bypass the generic service hold", () => {
+  async function bookWithCover(): Promise<string> {
+    const blobId = await newBlob();
+    await setModulesOn(["books"]);
+    const book = await inTenant(() => cp.createItem({ databaseId: books.id, properties: { name: "A book" } }));
+    await inTenant(() =>
+      cp.updateItem({
+        databaseId: books.id,
+        itemId: book.id,
+        propertiesPatch: { coverOverride: { blobId }, coverSource: "userPhoto" },
+      }),
+    );
+    return blobId;
+  }
+
+  it.each([
+    { name: "books is on", on: ["books"] as AppModuleKey[] },
+    // With every app module on nothing is scanned, and the switch rows are held all the same.
+    { name: "every app module is on", on: ALL_KEYS },
+  ])(
+    "makes a PATCH disabling books wait for a transaction that ran the blob check while $name, and the next check sees books closed",
+    async ({ on }) => {
+      const blobId = await bookWithCover();
+      await setModulesOn(on);
+      let seen: boolean | undefined;
+
+      const { waited, outcome } = await actWhileHeld(
+        adminPool,
+        inTransaction,
+        async (client) => {
+          seen = await isBlobHeldOnlyByHiddenItems(client, blobId);
+        },
+        () => setModulesOn([]),
+      );
+
+      expect(seen).toBe(false);
+      expect(waited).toBe(true);
+      expect(outcome.status).toBe("fulfilled");
+      expect(await inTransaction((client) => isBlobHeldOnlyByHiddenItems(client, blobId))).toBe(true);
+    },
+  );
+
+  it("makes a PATCH disabling books wait for a transaction that ran the Library lookup, and the next lookup refuses the Book", async () => {
+    await setModulesOn(["books"]);
+
+    const { waited, outcome } = await actWhileHeld(
+      adminPool,
+      inTransaction,
+      (client) => locateLibraryItem(client, dune.id),
+      () => setModulesOn([]),
+    );
+
+    expect(waited).toBe(true);
+    expect(outcome.status).toBe("fulfilled");
+    await notFoundOf(() => inTransaction((client) => locateLibraryItem(client, dune.id)));
+  });
+
+  it("makes a PATCH disabling books wait for a transaction that ran the person's delete impact, and the next one refuses the Book", async () => {
+    await setModulesOn(["books"]);
+    const impactOf = (client: PoolClient) => computeDeleteImpact(client, dune.id, metadataResolver, PERSON_READER);
+
+    const { waited, outcome } = await actWhileHeld(adminPool, inTransaction, impactOf, () => setModulesOn([]));
+
+    expect(waited).toBe(true);
+    expect(outcome.status).toBe("fulfilled");
+    await notFoundOf(() => inTransaction(impactOf));
+  });
+
+  // The path read opens its own transaction, so the PATCH is the held side here. The two row locks conflict whichever
+  // side holds them: a read that has to wait for the PATCH takes the lock a PATCH would wait for.
+  it("makes the person's item path wait for a PATCH that disables books, and answers the closed state once it commits", async () => {
+    await setModulesOn(["books"]);
+
+    const { waited, outcome } = await actWhileHeld(
+      adminPool,
+      inTransaction,
+      (client) => setAppModules(client, { books: false }),
+      () => inTenant(() => cp.getItemPath(dune.id, undefined, PERSON_READER)),
+    );
+
+    expect(waited).toBe(true);
+    expect(outcome).toMatchObject({ status: "rejected", reason: expect.any(NotFoundError) });
   });
 });

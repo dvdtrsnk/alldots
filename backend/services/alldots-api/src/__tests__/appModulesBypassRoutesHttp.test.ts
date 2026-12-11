@@ -7,9 +7,17 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import type { Pool } from "pg";
 import { z } from "zod";
 import { runInTenant } from "@alldots/shared";
-import { createRuntimeRolePool, getTenantZeroId, getTestPool, resetDatabase } from "@alldots/data/testSupport";
 import {
+  createRuntimeRolePool,
+  getTenantZeroId,
+  getTestPool,
+  resetDatabase,
+  stubDnsLookup,
+} from "@alldots/data/testSupport";
+import {
+  createActionRegistry,
   createChokePoint,
+  createCoreTaskList,
   createUser,
   createViewTypeRegistry,
   hashPassword,
@@ -22,6 +30,7 @@ import {
   type ItemRow,
   type PasswordResetMailer,
 } from "@alldots/data";
+import { CORE_TASK_NAMES, runOnce } from "@alldots/queue";
 import { createDispatcher } from "../app.js";
 
 // What the signed-in person is told about a disabled app module by the routes that read outside the generic
@@ -60,8 +69,15 @@ describe("the routes that read outside the generic service, for a disabled app m
   let dune: ItemRow;
   let alice: ItemRow;
   let heat: ItemRow;
+  let booksProject: ItemRow;
+  let booksEvent: ItemRow;
+  let onBooksProject: ItemRow;
+  let filesRecipeKey: string;
 
   const inTenantZero = <T>(fn: () => Promise<T>): Promise<T> => runInTenant(getTenantZeroId(), fn);
+
+  const newFile = (properties: Record<string, unknown>): Promise<ItemRow> =>
+    inTenantZero(() => cp.createItem({ databaseId: files.id, properties }));
 
   async function call(method: string, path: string, body?: unknown): Promise<Answer> {
     const response = await fetch(`${baseUrl}${path}`, {
@@ -98,7 +114,23 @@ describe("the routes that read outside the generic service, for a disabled app m
     const response = await fetch(`${baseUrl}/api/blobs/${blobId}`, {
       headers: { Authorization: headers.Authorization ?? "", ...extra },
     });
-    return { status: response.status, text: await response.text() };
+    return {
+      status: response.status,
+      disposition: response.headers.get("content-disposition"),
+      text: await response.text(),
+    };
+  }
+
+  /** The metadata job is the only writer of the stored cover candidates; its fetcher offers one for every Book. */
+  async function storeCoverCandidates(): Promise<void> {
+    const tasks = createCoreTaskList(runtimePool, createActionRegistry(), async (item) => ({
+      status: "found",
+      source: "openLibrary",
+      candidates: [{ title: `Candidate of ${item.id}`, coverUrl: `https://covers.example.test/${item.id}.jpg` }],
+    }));
+    const task = tasks[CORE_TASK_NAMES.LIBRARY_METADATA_PROCESS];
+    if (!task) throw new Error("Missing library metadata task");
+    await runOnce({ pgPool: runtimePool, taskList: { [CORE_TASK_NAMES.LIBRARY_METADATA_PROCESS]: task } });
   }
 
   async function queuedJobs(itemId: string): Promise<number> {
@@ -160,6 +192,46 @@ describe("the routes that read outside the generic service, for a disabled app m
     await inTenantZero(() =>
       cp.createRelation({ relationPropertyId: watchedWith.id, callerItemId: heat.id, targetItemId: alice.id }),
     );
+
+    // The schemas of Files and Recipes are locked, so the admin pool unlocks them for the one relation the test adds.
+    await adminPool.query("UPDATE databases SET schema_locked = false WHERE id = ANY($1::uuid[])", [
+      [files.id, recipes.id],
+    ]);
+    const filesRecipe = await inTenantZero(() =>
+      cp.createRelationProperty({
+        sourceDatabaseId: files.id,
+        key: "recipe",
+        name: "Recipe",
+        targetDatabaseId: recipes.id,
+        cardinality: "many_to_many",
+      }),
+    );
+    filesRecipeKey = filesRecipe.property.id;
+    // An Event whose project is the system project of Books, which has a Company, and a Files item that links to the
+    // same project: both stay visible and lead to the project through what `include=links,derived` reads.
+    const projects = databaseOf("projects");
+    const bookProjectId = books.ownerProjectItemId;
+    if (bookProjectId === null) throw new Error("Books has no owner project");
+    const foundProject = await inTenantZero(() => cp.findItem(bookProjectId));
+    if (!foundProject) throw new Error("The Books project is missing");
+    booksProject = foundProject;
+    const relationOf = async (database: DatabaseRow, key: string): Promise<string> => {
+      const property = await inTenantZero(() => cp.getPropertyByKey(database.id, key));
+      if (!property) throw new Error(`${database.key ?? database.id} has no relation ${key}`);
+      return property.id;
+    };
+    const link = (relationPropertyId: string, caller: ItemRow, target: ItemRow) =>
+      inTenantZero(() => cp.createRelation({ relationPropertyId, callerItemId: caller.id, targetItemId: target.id }));
+    const acme = await inTenantZero(() =>
+      cp.createItem({ databaseId: databaseOf("companies").id, properties: { name: "Acme" } }),
+    );
+    booksEvent = await inTenantZero(() =>
+      cp.createItem({ databaseId: databaseOf("events").id, properties: { name: "Books meeting", date: "2026-03-02" } }),
+    );
+    onBooksProject = await newFile({ name: "On the Books project", type: "pdf" });
+    await link(await relationOf(projects, "company"), booksProject, acme);
+    await link(await relationOf(databaseOf("events"), "project"), booksEvent, booksProject);
+    await link(await relationOf(files, "projects"), onBooksProject, booksProject);
     await setModules({ books: false, movies: false, recipes: false });
   }, 180_000);
 
@@ -204,6 +276,29 @@ describe("the routes that read outside the generic service, for a disabled app m
 
       await setModules({ books: false });
       expect(await pathOf()).toEqual([page]);
+    });
+  });
+
+  describe("GET /api/items/:id?include=path,links,derived", () => {
+    it("leaves the system project of a closed database out of the links and derived values of a visible item, and shows it with books on", async () => {
+      const reads = [
+        { name: "an Event of the Books project", item: () => booksEvent, include: "path,links,derived" },
+        { name: "a Files item on the Books project", item: () => onBooksProject, include: "path,links" },
+      ];
+      const read = async (item: ItemRow, include: string): Promise<string> => {
+        const answer = await call("GET", `/api/items/${item.id}?include=${include}`);
+        expect(answer.status).toBe(200);
+        return JSON.stringify(answer.body);
+      };
+
+      for (const { name, item, include } of reads) {
+        expect(await read(item(), include), name).not.toContain(booksProject.id);
+      }
+
+      await setModules({ books: true });
+      for (const { name, item, include } of reads) {
+        expect(await read(item(), include), name).toContain(booksProject.id);
+      }
     });
   });
 
@@ -281,6 +376,40 @@ describe("the routes that read outside the generic service, for a disabled app m
     });
   });
 
+  describe("the file name of GET /api/blobs/:id", () => {
+    it("names a served blob after a Files item the person can see, never after a satellite, and after the lowest id with recipes on", async () => {
+      const blobId = await uploadBlob();
+      await setModules({ recipes: true });
+      const recipe = await inTenantZero(() => cp.createItem({ databaseId: recipes.id, properties: { name: "Soup" } }));
+      const [satellite, open] = [
+        await newFile({ name: "first-written.jpg", file: { blobId } }),
+        await newFile({ name: "second-written.jpg", file: { blobId } }),
+      ].sort((a, b) => (a.id < b.id ? -1 : 1));
+      if (satellite === undefined || open === undefined) throw new Error("Expected two Files items");
+      // The item with the lower id only links to a Recipe, so it is the one a lookup by id alone would pick.
+      await inTenantZero(() =>
+        cp.createRelation({
+          relationPropertyId: filesRecipeKey,
+          callerItemId: satellite.id,
+          targetItemId: recipe.id,
+        }),
+      );
+      const filenameOf = async (): Promise<string | null> => {
+        const answer = await download(blobId);
+        expect(answer.status).toBe(200);
+        return answer.disposition;
+      };
+
+      await setModules({ recipes: false });
+      const hidden = await filenameOf();
+      expect(hidden).toContain(`filename="${String(open.properties.name)}"`);
+      expect(hidden).not.toContain(String(satellite.properties.name));
+
+      await setModules({ recipes: true });
+      expect(await filenameOf()).toContain(`filename="${String(satellite.properties.name)}"`);
+    });
+  });
+
   describe("the Library routes", () => {
     const routes = (id: string) =>
       [
@@ -290,26 +419,35 @@ describe("the routes that read outside the generic service, for a disabled app m
         ["POST", `/api/items/${id}/automation/retry`, {}],
       ] as const;
 
-    it("answers every route with 404 for a Book while books is off and enqueues nothing, and answers as before with books on", async () => {
+    it("answers every route with 404 for a Book while books is off, enqueues and downloads nothing, and answers as before with books on", async () => {
       await setModules({ books: true });
       const book = await inTenantZero(() => cp.createItem({ databaseId: books.id, properties: { name: "Probe" } }));
+      expect((await call("POST", `/api/items/${book.id}/cover-candidates/refresh`, {})).status).toBe(202);
+      await storeCoverCandidates();
       await setModules({ books: false });
       const missing = randomUUID();
+      // The candidate's host resolves to a private address, so a select that reaches the download is refused with a
+      // 400 on `index` and no image is fetched; the lookups of the stub show whether the download was reached.
+      const dns = stubDnsLookup({ "covers.example.test": ["10.0.0.1"] });
+      try {
+        for (const [index, [method, path, body]] of routes(book.id).entries()) {
+          const hidden = await call(method, path, body);
+          const absent = await call(method, routes(missing)[index]?.[1] ?? "", body);
+          expect(hidden.status, path).toBe(404);
+          expect(shapeOf(hidden, book.id), path).toBe(shapeOf(absent, missing));
+        }
+        expect(dns.calls).toEqual([]);
+        expect(await queuedJobs(book.id)).toBe(0);
 
-      for (const [index, [method, path, body]] of routes(book.id).entries()) {
-        const hidden = await call(method, path, body);
-        const absent = await call(method, routes(missing)[index]?.[1] ?? "", body);
-        expect(hidden.status, path).toBe(404);
-        expect(shapeOf(hidden, book.id), path).toBe(shapeOf(absent, missing));
+        await setModules({ books: true });
+        expect((await call("GET", `/api/items/${book.id}/cover-candidates`)).status).toBe(200);
+        expect((await call("POST", `/api/items/${book.id}/cover-candidates/refresh`, {})).status).toBe(202);
+        expect((await call("POST", `/api/items/${book.id}/automation/retry`, {})).status).toBe(202);
+        expect((await call("POST", `/api/items/${book.id}/cover-candidates/0/select`, {})).status).toBe(400);
+        expect(dns.calls).toEqual(["covers.example.test"]);
+      } finally {
+        dns.restore();
       }
-      expect(await queuedJobs(book.id)).toBe(0);
-
-      await setModules({ books: true });
-      expect((await call("GET", `/api/items/${book.id}/cover-candidates`)).status).toBe(200);
-      expect((await call("POST", `/api/items/${book.id}/cover-candidates/refresh`, {})).status).toBe(202);
-      expect((await call("POST", `/api/items/${book.id}/automation/retry`, {})).status).toBe(202);
-      // The select route downloads the candidate's image from a host, which the data-level test stubs.
-      expect((await call("POST", `/api/items/${book.id}/cover-candidates/0/select`, {})).status).toBe(404);
     });
   });
 });

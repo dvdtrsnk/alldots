@@ -14,7 +14,9 @@ interface HeldRow {
  *
  * Takes every switch row of the tenant `FOR SHARE` first, as the point reads do, so a `PATCH /api/app-modules` that
  * disables the app module waits for this transaction. With every app module on, nothing is hidden and the references
- * are not scanned.
+ * are not scanned. The references are read only from the databases that declare a `file` or `image` property (Files
+ * declares `file`): no index serves a blob id inside a property value, and this way the scan that every download makes
+ * leaves out the items of the databases that cannot name a blob, such as mail, tasks and pages.
  */
 export async function isBlobHeldOnlyByHiddenItems(client: PoolClient, blobId: string): Promise<boolean> {
   const closed = await listClosedAppModuleDatabaseIds(client, { lock: " FOR SHARE" });
@@ -25,11 +27,9 @@ export async function isBlobHeldOnlyByHiddenItems(client: PoolClient, blobId: st
   const { rows } = await client.query<HeldRow>(
     `WITH ref AS (
        SELECT i.id, i.database_id, i.properties
-         FROM items i
-        WHERE lower(i.properties #>> '{file,blobId}') = $1::text
-           OR EXISTS (SELECT 1 FROM properties p
-                       WHERE p.database_id = i.database_id AND p.type IN ('file', 'image')
-                         AND lower(i.properties -> p.key ->> 'blobId') = $1::text)
+         FROM properties p
+         JOIN items i ON i.database_id = p.database_id
+        WHERE p.type IN ('file', 'image') AND lower(i.properties -> p.key ->> 'blobId') = $1::text
      )
      SELECT EXISTS (SELECT 1 FROM ref)
         AND NOT EXISTS (SELECT 1 FROM ref

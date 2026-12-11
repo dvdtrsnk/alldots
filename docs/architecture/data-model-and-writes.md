@@ -535,7 +535,10 @@ and its gates are in
     unknown blob does, when at least one item references it and every referencing item, live or trashed, lies in a
     closed database, is a satellite or lies under an item of a closed database. A blob that a shown item, a mail
     attachment or an Inbox attachment also references is served, and so is a blob no item references. The check takes the
-    switch rows `FOR SHARE` first, as a point read does, and scans nothing while every app module is on.
+    switch rows `FOR SHARE` first, as a point read does, and scans nothing while every app module is on; otherwise it
+    reads the references only from the databases that declare a `file` or `image` property, since no index serves a blob
+    id inside a property value. The download's file name is that of the lowest-id Files item that is not a satellite,
+    so the name of an item the person cannot see does not reach the response.
   - Library custom routes (`locateLibraryItem` in `library/libraryAutomationRouteHandlers.ts`: the retry route, and
     the cover candidates list, refresh and select routes). They answer 404 for an item of a closed database before they
     read or write anything: the lookup runs the person's database access check, which takes the switch rows `FOR SHARE`
