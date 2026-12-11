@@ -9,8 +9,8 @@ import { listClosedSensitiveDatabaseIds, readerOfWriter, type DatabaseReader } f
 
 // A relation or rollup into a database the reader cannot read (a sensitive one without access, or one of a disabled
 // app module) would answer "which/how many records link to X" without returning one. The filter compiler refuses such
-// conditions (`views/filterCompiler.ts`); this module refuses the sorts and hides the rollup values. Applies to an
-// agent's project and an external client; a person has no closed databases.
+// conditions (`views/filterCompiler.ts`); this module refuses the sorts and hides the rollup values. Applies to every
+// reader: an agent's project, an external client and the signed-in person.
 
 export interface HiddenRollupValue {
   value: null;
@@ -19,8 +19,8 @@ export interface HiddenRollupValue {
 
 /**
  * The databases a filter, sort, group or rollup may not reach for `reader`. An agent's project: the sensitive
- * databases it may not read and the closed app-module databases. An external client: the closed app-module
- * databases. `undefined` for a person.
+ * databases it may not read and the closed app-module databases. An external client and the person: the closed
+ * app-module databases. `undefined` for no reader.
  */
 export async function closedAggregationDatabasesOf(
   client: PoolClient,

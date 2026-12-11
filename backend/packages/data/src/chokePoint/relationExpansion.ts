@@ -35,8 +35,8 @@ export interface RelationExpansionOptions {
 }
 /**
  * Hides relation targets in databases the reader may not read, and for an agent's project the targets
- * inheriting sensitivity from them. Leaves out the relation properties into closed app-module databases. A person
- * gets `expansion` untouched.
+ * inheriting sensitivity from them. Leaves out the relation properties into closed app-module databases. Without a
+ * reader `expansion` is untouched.
  */
 export async function expansionForReader(
   client: PoolClient,

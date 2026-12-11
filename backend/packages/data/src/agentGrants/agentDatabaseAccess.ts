@@ -26,8 +26,22 @@ export interface ExternalClientReader {
   externalClient: true;
 }
 
-/** An agent run's Projects item id, or an external client. A person or the system is passed as `undefined`. */
-export type DatabaseReader = string | ExternalClientReader;
+/**
+ * The signed-in person on a REST session. Only closed app-module databases are refused to it: sensitivity, grants,
+ * inherited sensitivity and read allowances do not apply.
+ */
+export interface PersonReader {
+  person: true;
+}
+
+export const PERSON_READER: PersonReader = { person: true };
+
+export function isPersonReader(reader: DatabaseReader): reader is PersonReader {
+  return typeof reader === "object" && "person" in reader;
+}
+
+/** An agent run's Projects item id, the external client or the signed-in person. The system is passed as `undefined`. */
+export type DatabaseReader = string | ExternalClientReader | PersonReader;
 
 const ACCESS_RANK: Readonly<Record<AgentDatabaseAccess, number>> = { none: 0, read: 1, write: 2 };
 
@@ -53,6 +67,17 @@ function effectiveAccessSql(lock: AppModuleSwitchLock, project = "$1"): string {
  */
 function externalClientAccessSql(lock: AppModuleSwitchLock): string {
   return `CASE WHEN ${appModuleClosedSql("d", lock)} THEN 'none' WHEN d.sensitive THEN 'none' ELSE 'write' END`;
+}
+
+/** The access of the person to the database aliased `d`: `none` for a closed app-module database, otherwise `write`. */
+function personAccessSql(lock: AppModuleSwitchLock): string {
+  return `CASE WHEN ${appModuleClosedSql("d", lock)} THEN 'none' ELSE 'write' END`;
+}
+
+/** The access expression of `reader` and the values it binds from `$1` on, so a caller binds the database id next. */
+function readerAccess(reader: DatabaseReader, lock: AppModuleSwitchLock): { sql: string; params: unknown[] } {
+  if (typeof reader === "string") return { sql: effectiveAccessSql(lock), params: [reader] };
+  return { sql: "externalClient" in reader ? externalClientAccessSql(lock) : personAccessSql(lock), params: [] };
 }
 
 /**
@@ -157,7 +182,8 @@ export function excludeInheritedSensitiveItems(
 /**
  * `assertAgentDatabaseAccess` for any reader. An external client is refused closed app-module databases and sensitive
  * databases and allowed every other: no decision row, no read allowance (that belongs to a run), and `itemId` is
- * ignored.
+ * ignored. The person is refused closed app-module databases only, and as `NotFoundError`: a closed database does not
+ * exist for the person. With an `itemId` the refusal is the not-found of that item, else the one of the database.
  */
 export async function assertReaderDatabaseAccess(
   client: PoolClient,
@@ -169,24 +195,22 @@ export async function assertReaderDatabaseAccess(
 ): Promise<void> {
   // First, in one fixed order, so checks of the databases of several app modules cannot deadlock with a PATCH.
   await lockAppModuleSwitchesOfDatabase(client, databaseId);
-  const closed = appModuleClosedSql("d", " FOR SHARE");
-  const { rows } =
-    typeof reader === "string"
-      ? await client.query<EffectiveAccessRow>(
-          `SELECT ${effectiveAccessSql(" FOR SHARE")} AS effective_access, ${closed} AS app_module_closed
-             FROM databases d WHERE d.id = $2`,
-          [reader, databaseId],
-        )
-      : await client.query<EffectiveAccessRow>(
-          `SELECT ${externalClientAccessSql(" FOR SHARE")} AS effective_access, ${closed} AS app_module_closed
-             FROM databases d WHERE d.id = $1`,
-          [databaseId],
-        );
+  const { sql, params } = readerAccess(reader, " FOR SHARE");
+  const { rows } = await client.query<EffectiveAccessRow>(
+    `SELECT ${sql} AS effective_access, ${appModuleClosedSql("d", " FOR SHARE")} AS app_module_closed
+       FROM databases d WHERE d.id = $${params.length + 1}`,
+    [...params, databaseId],
+  );
   const row = rows[0];
   if (!row) {
     throw new NotFoundError(`Database ${databaseId} not found`, { resource: "database", databaseId });
   }
   if (ACCESS_RANK[parseAgentDatabaseAccess(row.effective_access)] < ACCESS_RANK[access]) {
+    if (isPersonReader(reader)) {
+      throw itemId === undefined
+        ? new NotFoundError(`Database ${databaseId} not found`, { resource: "database", databaseId })
+        : new NotFoundError(`Item ${itemId} not found`, { resource: "item", itemId });
+    }
     if (!row.app_module_closed && (await allowanceOpens(client, reader, access, readAllowance))) return;
     throw new ForbiddenError(
       typeof reader === "string"
@@ -268,16 +292,12 @@ export async function assertWriterDatabaseAccess(
 }
 
 /**
- * Databases the reader may not read, closed app-module databases included. Not locked: it filters listings, the
- * point check guards the data.
+ * Databases the reader may not read, closed app-module databases included; for the person those alone. Not locked: it
+ * filters listings, the point check guards the data.
  */
 export async function listUnreadableDatabaseIds(client: PoolClient, reader: DatabaseReader): Promise<Set<string>> {
-  const { rows } =
-    typeof reader === "string"
-      ? await client.query<DatabaseIdRow>(`SELECT d.id FROM databases d WHERE ${effectiveAccessSql("")} = 'none'`, [
-          reader,
-        ])
-      : await client.query<DatabaseIdRow>(`SELECT d.id FROM databases d WHERE ${externalClientAccessSql("")} = 'none'`);
+  const { sql, params } = readerAccess(reader, "");
+  const { rows } = await client.query<DatabaseIdRow>(`SELECT d.id FROM databases d WHERE ${sql} = 'none'`, params);
   return new Set(rows.map((row) => row.id));
 }
 

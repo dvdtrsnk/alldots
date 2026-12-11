@@ -1,6 +1,14 @@
 import type { CollectionMetadataResolver } from "@alldots/data";
 import type { Pool } from "pg";
-import { computeDeleteImpact, createChokePoint, NotFoundError, ValidationError, withTransaction } from "@alldots/data";
+import {
+  computeDeleteImpact,
+  createChokePoint,
+  listClosedAppModuleDatabaseIds,
+  NotFoundError,
+  pointsIntoClosedDatabase,
+  ValidationError,
+  withTransaction,
+} from "@alldots/data";
 import type { GenericApplicationPort, Property } from "@alldots/shared";
 import type { RouteDefinition } from "./adapter/routeTable.js";
 import {
@@ -35,19 +43,18 @@ type RelationPropertyResolution = { property: Property } | { conflict: { status:
 async function resolveRelationProperty(
   service: GenericApplicationPort,
   actor: ReturnType<typeof restActor>,
-  callerItemId: string,
+  callerDatabaseId: string,
   propertyKey: string,
 ): Promise<RelationPropertyResolution> {
-  const item = await dispatchGenericOperation(service, "item.get", actor, { itemId: callerItemId });
   const matches = await dispatchGenericOperation(service, "property.getByKey", actor, {
-    databaseId: item.databaseId,
+    databaseId: callerDatabaseId,
     key: propertyKey,
     type: "relation",
   });
   if (matches.length === 0) {
     throw new NotFoundError(`Relation property '${propertyKey}' not found`, {
       resource: "relationProperty",
-      databaseId: item.databaseId,
+      databaseId: callerDatabaseId,
       propertyKey,
     });
   }
@@ -74,6 +81,16 @@ export function createItemRoutes(
   resolver: CollectionMetadataResolver,
 ): RouteDefinition[] {
   const chokePoint = createChokePoint(pool);
+
+  /**
+   * The database of the item a relation write names as its caller, found without the person's read refusal: refusing
+   * a write is the job of the write path, not of this lookup.
+   */
+  async function writeCallerDatabaseId(callerItemId: string): Promise<string> {
+    const caller = await chokePoint.findItem(callerItemId);
+    if (!caller) throw new NotFoundError(`Item ${callerItemId} not found`, { resource: "item", itemId: callerItemId });
+    return caller.databaseId;
+  }
 
   return [
     {
@@ -114,11 +131,17 @@ export function createItemRoutes(
               entries.map(([key, value]) => [key.slice("relations.".length), value === "" ? [] : value.split(",")]),
             );
           } else {
-            const existing = await chokePoint.findItem(id);
-            if (!existing) throw new NotFoundError(`Item ${id} not found`);
+            // Read as the person reads, so an item of a closed database is as missing here as below, and a relation
+            // property into a closed database, which does not exist for the person, is not named.
+            const existing = await dispatchGenericOperation(service, "item.get", restActor(ctx.identity.user.id), {
+              itemId: id,
+            });
+            const closedDatabaseIds = await withTransaction(pool, (client) =>
+              listClosedAppModuleDatabaseIds(client, { lock: "" }),
+            );
             relations = Object.fromEntries(
               (await chokePoint.listProperties(existing.databaseId))
-                .filter((p) => p.type === "relation")
+                .filter((p) => p.type === "relation" && !pointsIntoClosedDatabase(p, closedDatabaseIds))
                 .map((p) => [p.key, []]),
             );
           }
@@ -285,7 +308,8 @@ export function createItemRoutes(
         const propertyKey = requestUrl(ctx.req.url).searchParams.get("propertyKey");
         let relationPropertyId: string | undefined;
         if (propertyKey !== null) {
-          const resolution = await resolveRelationProperty(service, actor, id, propertyKey);
+          const caller = await dispatchGenericOperation(service, "item.get", actor, { itemId: id });
+          const resolution = await resolveRelationProperty(service, actor, caller.databaseId, propertyKey);
           if ("conflict" in resolution) return resolution.conflict;
           relationPropertyId = resolution.property.id;
         }
@@ -329,7 +353,7 @@ export function createItemRoutes(
         const id = requireUuidParam(ctx.params, "id");
         const propertyKey = requireStringParam(ctx.params, "propertyKey");
         const actor = restActor(ctx.identity.user.id);
-        const resolution = await resolveRelationProperty(service, actor, id, propertyKey);
+        const resolution = await resolveRelationProperty(service, actor, await writeCallerDatabaseId(id), propertyKey);
         if ("conflict" in resolution) return resolution.conflict;
         const body = requireJsonObjectBody(ctx.body);
         if (Object.keys(body).some((key) => key !== "targetItemId"))
@@ -356,7 +380,7 @@ export function createItemRoutes(
         const propertyKey = requireStringParam(ctx.params, "propertyKey");
         const targetItemId = requireUuidParam(ctx.params, "targetItemId");
         const actor = restActor(ctx.identity.user.id);
-        const resolution = await resolveRelationProperty(service, actor, id, propertyKey);
+        const resolution = await resolveRelationProperty(service, actor, await writeCallerDatabaseId(id), propertyKey);
         if ("conflict" in resolution) return resolution.conflict;
         const body = ctx.body === undefined ? {} : requireJsonObjectBody(ctx.body);
         const edge = await dispatchGenericOperation(service, "relation.put", actor, {
@@ -376,7 +400,7 @@ export function createItemRoutes(
         const propertyKey = requireStringParam(ctx.params, "propertyKey");
         const targetItemId = requireUuidParam(ctx.params, "targetItemId");
         const actor = restActor(ctx.identity.user.id);
-        const resolution = await resolveRelationProperty(service, actor, id, propertyKey);
+        const resolution = await resolveRelationProperty(service, actor, await writeCallerDatabaseId(id), propertyKey);
         if ("conflict" in resolution) return resolution.conflict;
         const edge = await dispatchGenericOperation(service, "relation.delete", actor, {
           relationPropertyId: resolution.property.id,

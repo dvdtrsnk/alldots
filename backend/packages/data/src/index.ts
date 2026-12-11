@@ -69,11 +69,13 @@ export { itemDeleteWithClient } from "./chokePoint/itemTrash.js";
 export { SYSTEM_WRITER, type WriterIdentity, type WriterKind } from "./chokePoint/writerKind.js";
 export {
   assertAgentDatabaseAccess,
+  PERSON_READER,
   readerOfWriter,
   listUnreadableDatabaseIds,
   type AssertAgentDatabaseAccessInput,
   type DatabaseReader,
   type ExternalClientReader,
+  type PersonReader,
   type RequiredAgentDatabaseAccess,
 } from "./agentGrants/agentDatabaseAccess.js";
 export { sensitiveSourceDatabaseIdsByItem } from "./agentGrants/inheritedSensitivity.js";
@@ -186,6 +188,7 @@ export {
   appModuleClosedSql,
   listClosedAppModuleDatabaseIds,
   lockAppModuleSwitchesOfDatabase,
+  pointsIntoClosedDatabase,
   type AppModuleSwitchLock,
 } from "./appModules/closedAppModuleDatabases.js";
 export { createGetAppModulesRouteHandler, createPatchAppModulesRouteHandler } from "./appModules/appModulesRoutes.js";
