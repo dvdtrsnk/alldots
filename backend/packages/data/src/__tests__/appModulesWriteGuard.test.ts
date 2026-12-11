@@ -9,6 +9,10 @@ import { setAppModules } from "../appModules/appModulesStore.js";
 import { createUser } from "../auth/usersStore.js";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
+import {
+  computeDestructiveResourceProjection,
+  type DestructiveOperationCheck,
+} from "../chokePoint/destructiveProjection.js";
 import { updateItemWithClient } from "../chokePoint/itemWrites.js";
 import { insertValueLink } from "../chokePoint/valueLinksStore.js";
 import { createViewTypeRegistry } from "../chokePoint/viewTypeRegistry.js";
@@ -61,6 +65,7 @@ let watched: PropertyRow;
 let favorite: PropertyRow;
 let watchedWith: PropertyRow;
 let notesBook: PropertyRow;
+let agentProjectItemId: string;
 let person: RequestingWriter;
 let agentRun: RequestingWriter;
 let externalClient: RequestingWriter;
@@ -200,7 +205,7 @@ beforeAll(async () => {
     )
   ).property;
 
-  const agentProjectItemId = await inTenant(() => createTestProjectItem(dataPool));
+  agentProjectItemId = await inTenant(() => createTestProjectItem(dataPool));
   const run = await inTenant(() =>
     createAgentRun(dataPool, { projectItemId: agentProjectItemId, triggeredBy: "user", task: "write guard" }),
   );
@@ -248,6 +253,27 @@ const REQUESTED_WRITES: RequestedWrite[] = [
         cp.createItem({ databaseId: database().id, properties: { name: SECRET } }, undefined, undefined, writer),
       ),
   })),
+  {
+    // The Person's own database is open and its relation points into Movies/TV: the initial relation is what is
+    // refused, and the Person is not stored.
+    name: "creating a Person with an initial relation to a Movies/TV item",
+    prepare: async () => {
+      const heat = await newItem(movies, "Heat");
+      return (writer) =>
+        inTenant(() =>
+          cp.createItemWithRelations(
+            {
+              databaseId: people.id,
+              properties: { name: SECRET },
+              relations: [{ kind: "resolved", relationPropertyId: watched.id, targetItemIds: [heat.id] }],
+            },
+            undefined,
+            undefined,
+            writer,
+          ),
+        );
+    },
+  },
   {
     name: "patching a Book",
     prepare: async () => {
@@ -495,6 +521,105 @@ describe("a relink of a link on a relation into a closed database", () => {
     );
     expect(holderEdges).toHaveLength(1);
   });
+});
+
+interface ProjectedRequest {
+  name: string;
+  /** Makes the rows the request acts on as the system writer, and answers the check the gateway projects. */
+  prepare: () => Promise<DestructiveOperationCheck>;
+}
+
+const PROJECTED_REQUESTS: ProjectedRequest[] = [
+  {
+    name: "an item.patch of a Book",
+    prepare: async () => {
+      const book = await newItem(books, "Dune");
+      return { operation: "item.patch", input: { itemId: book.id, properties: { name: SECRET } } };
+    },
+  },
+  {
+    name: "a relation.put from a Person to a Movies/TV item",
+    prepare: async () => {
+      const [alice, heat] = [await newItem(people, "Alice"), await newItem(movies, "Heat")];
+      return {
+        operation: "relation.put",
+        input: { relationPropertyId: watched.id, callerItemId: alice.id, targetItemId: heat.id },
+      };
+    },
+  },
+  {
+    name: "a relation.put of a watchedWith edge from a Movies/TV item to a Person",
+    prepare: async () => {
+      const [heat, alice] = [await newItem(movies, "Heat"), await newItem(people, "Alice")];
+      return {
+        operation: "relation.put",
+        input: { relationPropertyId: watchedWith.id, callerItemId: heat.id, targetItemId: alice.id },
+      };
+    },
+  },
+  {
+    name: "a relation.set from a Person to a Movies/TV item",
+    prepare: async () => {
+      const [alice, heat] = [await newItem(people, "Alice"), await newItem(movies, "Heat")];
+      return {
+        operation: "relation.set",
+        input: { relationPropertyId: favorite.id, callerItemId: alice.id, targetItemId: heat.id },
+      };
+    },
+  },
+  {
+    // With a project the writer's access check would answer `forbidden`, so the code shows who refused.
+    name: "an item.delete of a Book by an agent project",
+    prepare: async () => {
+      const book = await newItem(books, "Dune");
+      return { operation: "item.delete", input: { itemId: book.id }, agentProjectItemId };
+    },
+  },
+  {
+    name: "a relation.delete between a Person and a Movies/TV item by an agent project",
+    prepare: async () => {
+      const [alice, heat] = [await newItem(people, "Alice"), await newItem(movies, "Heat")];
+      await inTenant(() =>
+        cp.createRelation({ relationPropertyId: watched.id, callerItemId: alice.id, targetItemId: heat.id }),
+      );
+      return {
+        operation: "relation.delete",
+        input: { relationPropertyId: watched.id, callerItemId: alice.id, targetItemId: heat.id },
+        agentProjectItemId,
+      };
+    },
+  },
+  {
+    name: "a link.unlink of an active link of a Book by an agent project",
+    prepare: async () => {
+      const book = await newItem(books, "Dune");
+      await inTransaction((client) =>
+        insertValueLink(client, { itemId: book.id, propertyKey: "name", ruleKey: "test", sources: [] }),
+      );
+      return { operation: "link.unlink", input: { itemId: book.id, propertyKey: "name" }, agentProjectItemId };
+    },
+  },
+];
+
+describe("the approval projection of a request for a closed database", () => {
+  // The gateway projects an agent run's request in a transaction of its own, after the write's own guard has passed
+  // in another, so the projection has to answer for a closed database itself. Without its check an item.patch or a
+  // relation.put would be stored for approval, and the access check would refuse the others with `forbidden`.
+  it.each(PROJECTED_REQUESTS)(
+    "refuses $name with app_module_disabled while its app module is off, and projects it once it is on",
+    async ({ prepare }) => {
+      const check = await prepare();
+
+      await expect(
+        inTransaction((client) => computeDestructiveResourceProjection(client, check)),
+      ).rejects.toMatchObject(APP_MODULE_DISABLED);
+
+      await setModules(ALL_ON);
+      await expect(
+        inTransaction((client) => computeDestructiveResourceProjection(client, check)),
+      ).resolves.toMatchObject({ snapshot: { sha256: expect.any(String) } });
+    },
+  );
 });
 
 describe("the system writer and what an allowed write causes", () => {

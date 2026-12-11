@@ -61,8 +61,9 @@ const EXACT_TRASH_EPOCH_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/;
  * Transaction-scoped counterpart to `chokePoint.softDeleteItem`, for the approved-operation executor.
  * Runs the full cascade (`collectCascadeRows`) with the `systemActive`/archived-database guards and
  * rollup/heartbeat side effects. A non-system writer is refused when the root's database belongs to a
- * disabled app module; the cascade rows are not checked, so an item of an open database is deleted whatever
- * the app module of the items it cascades to. Each row actually soft-deleted, root first, runs the delete hooks
+ * disabled app module. That check reads the root's database only; the databases of the cascade rows are left to
+ * `assertWriterCascadeAccess`, which refuses a closed one to an agent run or an external client and does not
+ * check a person. Each row actually soft-deleted, root first, runs the delete hooks
  * right after; an already-trashed row runs none, and a repeat delete of a trashed root returns it. A
  * hook's rejection rolls the whole cascade back.
  *
@@ -178,7 +179,9 @@ async function lockCascadeEpochRowIds(
  * Each restored row fires its database's `update` heartbeats and then the restore hooks (with
  * `deletedAtExact` and `queueAffinity`); a skipped row runs none, and restoring a live root returns
  * it. A hook's rejection rolls everything back. A non-system writer is refused when the root's database
- * belongs to a disabled app module. The module's restore pre-lock hooks run before the root is locked. Exported for domain restore hooks and the bulk restore route, not the public barrel.
+ * belongs to a disabled app module. That check reads the root's database only; the databases of the cascade
+ * rows are left to `assertWriterCascadeAccess`, as on the delete side. The module's restore pre-lock hooks run
+ * before the root is locked. Exported for domain restore hooks and the bulk restore route, not the public barrel.
  */
 export async function restoreItemWithClient(
   client: PoolClient,

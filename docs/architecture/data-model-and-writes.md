@@ -450,13 +450,17 @@ and its gates are in
   (an idempotent replay included), `updateItemWithClient`, `itemDeleteWithClient` and `restoreItemWithClient` for the
   root's database, in the relation writes (`create`, `set`, `update`, `delete`, and the assertions that precede a
   create) for both endpoint databases of the edge, and in link unlink and relink (the item's database and, when the
-  relinked property is a relation, both endpoint databases). It never runs for the system writer, so a hook, a link
-  rule or a cascade that writes as a consequence of an allowed write is not refused: soft-deleting a Person that a
-  Movies/TV item links by `watchedWith` succeeds while `movies` is off, and the edge goes with the Person when it is
-  purged exactly as with `movies` on. It runs before the writer's per-database access check, so every actor gets the
-  same answer, and `computeDestructiveResourceProjection` runs it for the delete, patch, relation and unlink requests
-  an agent run holds for approval, so a request for a closed database is refused when it is made and no approval
-  request is stored. It reads the switch rows `FOR SHARE` in the write's transaction after taking them in
+  relinked property is a relation, both endpoint databases). It never runs for the system writer, so a hook or a link
+  rule that writes as a consequence of an allowed write is not refused: soft-deleting a Person that a Movies/TV item
+  links by `watchedWith` succeeds while `movies` is off, and the edge goes with the Person when it is purged exactly
+  as with `movies` on. A delete or restore reads the root's database only; the databases of its cascade rows are left
+  to the per-writer cascade access check (`assertWriterCascadeAccess`), which refuses a closed one to an agent run or
+  an external client with `forbidden` and does not check a person. It runs before the writer's per-database access
+  check, so every actor gets the same answer, and `computeDestructiveResourceProjection` runs it for each kind it
+  projects (`item.patch`, `relation.put`, `relation.set`, `item.delete`, `relation.delete`, `link.unlink`), so no
+  approval request is stored for a closed database. `item.delete` and `relation.delete` always reach the projection
+  first; the other kinds reach it after the write's own check passed, so the projection answers a switch that was
+  turned off since. It reads the switch rows `FOR SHARE` in the write's transaction after taking them in
   `module_key` order (`lockAppModuleSwitchesOfDatabase`), so a `PATCH /api/app-modules` that disables the app module
   waits for a write that passed the check and a write that starts after it commits is refused. Every caller of these
   functions with a non-system writer inherits the refusal, the Inbox confirm and the Library and Recipes routes

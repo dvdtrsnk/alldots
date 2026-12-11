@@ -18,6 +18,7 @@ import {
   createUser,
   createViewTypeRegistry,
   hashPassword,
+  insertValueLink,
   loadFullModuleRegistry,
   LocalFsBlobStorageWriter,
   login,
@@ -65,11 +66,22 @@ interface StoredEdge {
   item_b: string;
 }
 
+interface StoredLink {
+  item_id: string;
+  property_key: string;
+  state: string;
+}
+
 interface Fixture {
   book: ItemRow;
   trashedBook: ItemRow;
+  /** A Book whose `name` carries an active value link, so unlinking it ends a link. */
+  linkedBook: ItemRow;
   movie: ItemRow;
   person: ItemRow;
+  /** A Movies/TV item and a Person that a `watchedWith` edge already joins. */
+  watchedMovie: ItemRow;
+  watchedPerson: ItemRow;
 }
 
 describe("requested writes to a disabled app module over REST and /mcp", () => {
@@ -173,11 +185,22 @@ describe("requested writes to a disabled app module over REST and /mcp", () => {
       const people = (await cp.listDatabases()).find((database) => database.ownerModuleId === "people");
       if (!people) throw new Error("Missing People database");
       const person = await cp.createItem({ databaseId: people.id, properties: { name: "Alice" } });
-      return { book, trashedBook, movie, person };
+      const linkedBook = await cp.createItem({ databaseId: books.id, properties: { name: "Emma" } });
+      await withTransaction(runtimePool, (client) =>
+        insertValueLink(client, { itemId: linkedBook.id, propertyKey: "name", ruleKey: "test", sources: [] }),
+      );
+      const watchedMovie = await cp.createItem({ databaseId: movies.id, properties: { name: "Alien" } });
+      const watchedPerson = await cp.createItem({ databaseId: people.id, properties: { name: "Bob" } });
+      await cp.createRelation({
+        relationPropertyId: watchedWithId,
+        callerItemId: watchedMovie.id,
+        targetItemId: watchedPerson.id,
+      });
+      return { book, trashedBook, linkedBook, movie, person, watchedMovie, watchedPerson };
     });
   }
 
-  async function snapshot(): Promise<{ items: StoredRow[]; edges: StoredEdge[] }> {
+  async function snapshot(): Promise<{ items: StoredRow[]; edges: StoredEdge[]; links: StoredLink[] }> {
     const items = await adminPool.query<StoredRow>(
       "SELECT id, properties, deleted_at FROM items WHERE tenant_id = $1 ORDER BY id",
       [getTenantZeroId()],
@@ -186,7 +209,11 @@ describe("requested writes to a disabled app module over REST and /mcp", () => {
       "SELECT item_a, item_b FROM item_relations WHERE tenant_id = $1 ORDER BY item_a, item_b",
       [getTenantZeroId()],
     );
-    return { items: items.rows, edges: edges.rows };
+    const links = await adminPool.query<StoredLink>(
+      "SELECT item_id, property_key, state FROM value_links WHERE tenant_id = $1 ORDER BY item_id, property_key",
+      [getTenantZeroId()],
+    );
+    return { items: items.rows, edges: edges.rows, links: links.rows };
   }
 
   async function approvalRequestCount(): Promise<number> {
@@ -323,6 +350,24 @@ describe("requested writes to a disabled app module over REST and /mcp", () => {
         targetItemId: person.id,
       }),
       runCredentialOutcome: "result",
+    },
+    {
+      // Always held for approval under a run, so the approval projection answers the closed database.
+      name: "deleting a watchedWith relation",
+      tool: "alldots.relation.delete",
+      args: ({ watchedMovie, watchedPerson }) => ({
+        relationPropertyId: watchedWithId,
+        callerItemId: watchedMovie.id,
+        targetItemId: watchedPerson.id,
+      }),
+      runCredentialOutcome: "approval_required",
+    },
+    {
+      // Ending an active link asks a run for approval once the write is allowed.
+      name: "unlinking an active link of a Book",
+      tool: "alldots.link.unlink",
+      args: ({ linkedBook }) => ({ itemId: linkedBook.id, propertyKey: "name" }),
+      runCredentialOutcome: "approval_required",
     },
   ];
 
