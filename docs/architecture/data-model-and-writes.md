@@ -500,3 +500,17 @@ and its gates are in
   lock. Nothing is resolved, deleted or read by being left out, so the problem and the notification show as they are
   once the app module is on, and `raiseProblem`, `resolveProblem` and `resolveNotificationsBySource` keep working on
   them. A push skipped while the app module was off is not queued again when it is switched on.
+- **Heartbeats** (`data/scheduler/schedulerStore.ts`). A heartbeat belongs to a disabled app module when its project
+  owns a closed database (`databases.owner_project_item_id`) or it is an `onItemEvent` heartbeat whose rule names one
+  (the rule's id compared in lower case, as the rule schema keeps it as written). The sweep does not select such a
+  heartbeat and `triggerOnItemEventHeartbeats` does not enqueue it, so nothing about it changes: a scheduled heartbeat
+  stays enabled and keeps its `next_fire_at`, and the first sweep after the app module is on fires it once. Agents do
+  not reach it: the listings and lookups of both read scopes, the manual trigger of the agent tool and the write tools
+  leave it out (agents-approvals-and-ai.md, *Sensitive databases*). The person's heartbeat routes, a manual trigger and
+  the retry of a run included, do not apply this rule. A fire task or queued job that exists already runs: the
+  occurrence is not cancelled and the Library metadata job stores its result. Unlike the gate on database content,
+  none of these paths takes the switches `FOR SHARE`. A fire decided while a `PATCH` is switching the app module off is
+  work that started before it, like a job already queued, and both run whichever side of the commit they were queued
+  on, so a lock would change nothing the person can observe. The refusals of `heartbeat.create` and of the rule path
+  of `heartbeat.update` read the switches without a lock for the same reason: a heartbeat that names a database that
+  has just closed is hidden and never fires, like one written an instant earlier.
