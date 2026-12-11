@@ -1,6 +1,9 @@
 package cz.alldots.app.presentation
 
 sealed interface CollectionAction {
+    /** A change to a section of the list, moving an item between sections or editing the choice a section stands for. */
+    sealed interface SectionChange : CollectionAction
+
     data object Retry : CollectionAction
 
     /** Runs the current query again over the rows on screen, for when the screen appears again. */
@@ -22,7 +25,7 @@ sealed interface CollectionAction {
      * is sectioned by ([CollectionState.sectionsMovable]): the item loses the value [from] and gains the value [to],
      * keeping its other values. Moving it to the [SectionKind.UNSORTED] section (key `""`) clears the property.
      */
-    data class MoveToSection(val itemId: String, val from: String, val to: String) : CollectionAction
+    data class MoveToSection(val itemId: String, val from: String, val to: String) : SectionChange
 
     /**
      * Changes the choice the section keyed [key] stands for, for every item of the database: a new [label], a new
@@ -34,7 +37,7 @@ sealed interface CollectionAction {
         val label: String? = null,
         val color: String? = null,
         val icon: String? = null,
-    ) : CollectionAction
+    ) : SectionChange
 
     /** The filter sheet. */
     sealed interface Filter : CollectionAction {
