@@ -13,23 +13,13 @@ struct CalendarNowLine: View {
 
     // MARK: - Body
     var body: some View {
-        // Only the day the clock is on ticks each second; the others look once a minute, which is how one turns to
-        // the day of the clock at midnight.
-        if CalendarDates.deviceTime().day == day {
-            TimelineView(.periodic(from: Date(timeIntervalSinceReferenceDate: 0), by: 1)) { _ in
-                shown
+        // A page the clock is not on draws nothing, so its second tick costs next to nothing, and it already ticks
+        // when midnight turns the clock to its day.
+        TimelineView(.periodic(from: Date(timeIntervalSinceReferenceDate: 0), by: 1)) { _ in
+            let now = CalendarDates.deviceTime()
+            if now.day == day {
+                line(at: now.minutes)
             }
-        } else {
-            TimelineView(.everyMinute) { _ in
-                shown
-            }
-        }
-    }
-
-    @ViewBuilder private var shown: some View {
-        let now = CalendarDates.deviceTime()
-        if now.day == day {
-            line(at: now.minutes)
         }
     }
 
