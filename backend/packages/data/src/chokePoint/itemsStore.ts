@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import { appModuleClosedSql } from "../appModules/closedAppModuleDatabases.js";
 import { requireAffectedRows, requireSingleRow, TransactionLocal, type Queryable } from "../db/pool.js";
 import { ConflictError, NotFoundError } from "../errors.js";
 import type { ItemRow } from "../types.js";
@@ -444,9 +445,11 @@ export async function findFileItemByBlobId(
 }
 
 /**
- * One keyset page (on `(database_id, id)`) of items trashed before `olderThan`, in non-archived
+ * One keyset page (on `(database_id, id)`) of items trashed before `olderThan`, in non-archived, open
  * databases of the current tenant: the purge sweep's subtree roots. Items of an archived database go
- * with that database's own purge. Confined to the tenant by a database-id list resolved under RLS.
+ * with that database's own purge; items of a closed database, one of a disabled app module, are left
+ * for the sweep after its app module is enabled. Confined to the tenant by a database-id list resolved
+ * under RLS.
  */
 export async function findItemsDeletedBefore(
   client: Queryable,
@@ -455,7 +458,8 @@ export async function findItemsDeletedBefore(
   limit = 500,
 ): Promise<ItemRow[]> {
   const { rows: databaseRows } = await client.query<{ ids: string[] }>(
-    "SELECT coalesce(array_agg(id), '{}') AS ids FROM databases WHERE archived_at IS NULL",
+    `SELECT coalesce(array_agg(d.id), '{}') AS ids FROM databases d
+      WHERE d.archived_at IS NULL AND NOT ${appModuleClosedSql("d", "")}`,
   );
   const databaseIds = requireSingleRow(databaseRows, "live databases").ids;
   const { rows } = await client.query<ItemDbRow>(

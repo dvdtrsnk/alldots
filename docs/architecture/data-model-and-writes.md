@@ -392,6 +392,15 @@ empties the write registries.
   bytes are removed after commit, best-effort, in both storage roots.
 - A purge hook failure rolls back that call; the sweep logs it and continues. The tenant erase runs
   no purge hook.
+- A closed database (one of a disabled app module, see *App modules*) has no trash for the person and none for the
+  sweep. `GET /api/trash/items` and the account summary's trash count leave out its trashed items, and the path of a
+  trashed page ends before a host in a closed database. `POST /api/trash/restore` answers `not_found` for an item of
+  a closed database, as it does for an id that does not exist. The sweep does not select such an item
+  (`findItemsDeletedBefore`), and `purgeExpiredTrashSubtree` purges nothing for a root in a closed database. Retention
+  is counted from `deleted_at` alone, so the first sweep after the app module is enabled purges what expired
+  meanwhile. The trash listings read the switches without a lock. The restore and the purge hold the tenant's
+  switches `FOR SHARE` until they commit (`listClosedAppModuleDatabaseIds` with a lock), so a `PATCH` that disables an
+  app module waits for them.
 
 ### Pages and hosts (`data/docs/pageTrash.ts`)
 

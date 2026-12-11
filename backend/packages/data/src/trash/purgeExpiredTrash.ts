@@ -13,11 +13,14 @@ const CANDIDATE_PAGE_SIZE = 500;
 
 /**
  * Permanently deletes every item in scope trashed longer than `retentionDays`, with its cascade subtree, one root
- * per `chokePoint.purgeExpiredTrashSubtree` transaction (which re-checks eligibility and refuses archived
- * databases), so one bad subtree cannot fail the sweep. Items of archived databases are not candidates:
- * `purgeExpiredArchivedDatabases` deletes them with the database. Candidates are read in keyset pages of 500, so a
- * failed candidate is not re-read by this run. Blob bytes are removed only after the subtree commits; storage
- * failures are logged. Must run in a tenant scope (RLS). Returns the number of items committed as removed.
+ * per `chokePoint.purgeExpiredTrashSubtree` transaction (which re-checks eligibility, refuses archived databases and
+ * leaves a closed database's items alone), so one bad subtree cannot fail the sweep. Items of archived databases are
+ * not candidates: `purgeExpiredArchivedDatabases` deletes them with the database. Items of closed databases, those of
+ * a disabled app module, are not candidates either; they stay trashed and are purged by the first sweep after the app
+ * module is enabled again, since their retention is counted from `deleted_at` alone. Candidates are read in keyset
+ * pages of 500, so a failed candidate is not re-read by this run. Blob bytes are removed only after the subtree
+ * commits; storage failures are logged. Must run in a tenant scope (RLS). Returns the number of items committed as
+ * removed.
  */
 export async function purgeExpiredTrash(
   pool: Pool,
