@@ -57,9 +57,12 @@ function resolveRelationProperty(
 
 /**
  * Every route dispatches through `dispatchGenericOperation` against the injected
- * `GenericApplicationPort`. The `?include=path` breadcrumb (`chokePoint.getItemPath`) and the
- * delete impact (`computeDeleteImpact`) reach the data layer directly because no generic operation
- * covers them.
+ * `GenericApplicationPort`. A read is dispatched as the signed-in person, whose reader (`PERSON_READER`) refuses a
+ * database of a disabled app module: its item, relations, properties and page answer 404 as an object that does not
+ * exist. The `?include=path` breadcrumb (`chokePoint.getItemPath`), the delete impact
+ * (`computeDeleteImpact`) and the lookups of the relation write routes (`writeRelationProperty`) reach the data layer
+ * directly because no generic operation covers them, so they carry no reader: the first two do not refuse the person
+ * a closed database, and the last leaves refusing the write to the write path.
  */
 export function createItemRoutes(
   service: GenericApplicationPort,

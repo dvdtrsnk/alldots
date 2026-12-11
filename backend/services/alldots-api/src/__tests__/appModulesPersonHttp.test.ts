@@ -426,13 +426,26 @@ describe("with books off", () => {
     // taken before the fixtures finished would be answered 410 instead of 200.
     const since = () => encodeURIComponent(new Date().toISOString());
     const routes = [
-      { name: "changes", method: "GET", path: (id: string) => `/api/items/${id}/page/changes?since=${since()}` },
-      { name: "ensure", method: "PUT", path: (id: string) => `/api/items/${id}/page` },
+      {
+        name: "changes",
+        method: "GET",
+        path: (id: string) => `/api/items/${id}/page/changes?since=${since()}`,
+        open: 200,
+      },
+      { name: "ensure", method: "PUT", path: (id: string) => `/api/items/${id}/page`, open: 200 },
       {
         name: "subpages",
         method: "POST",
         path: (id: string) => `/api/items/${id}/page/subpages`,
         body: { title: "More" },
+        open: 201,
+      },
+      {
+        name: "insert",
+        method: "POST",
+        path: (id: string) => `/api/items/${id}/page/insert`,
+        body: { placement: "end", markdown: "More text" },
+        open: 200,
       },
     ];
     const onSubpage = [
@@ -459,8 +472,8 @@ describe("with books off", () => {
     }
 
     await setModules({ books: true });
-    for (const { name, method, path, body } of routes) {
-      expect([200, 201], name).toContain((await call(method, path(dunes.itemId), body)).status);
+    for (const { name, method, path, body, open } of routes) {
+      expect((await call(method, path(dunes.itemId), body)).status, name).toBe(open);
     }
   });
 
@@ -566,11 +579,23 @@ describe("with movies off", () => {
     ).toEqual([heat.itemId]);
   });
 
-  it("still finds the closed relation for a write of it, which a read of the person must not turn into a missing property", async () => {
-    const put = await call("PUT", `/api/items/${alice.itemId}/relations/${personWatchedKey}/${heat.itemId}`, {});
+  it("still finds the closed relation for a write of it, so the write check answers it and a read of the person does not turn it into a missing property", async () => {
+    const edge = `/api/items/${alice.itemId}/relations/${personWatchedKey}/${heat.itemId}`;
+    const errorCodeOf = (answer: Answer) =>
+      z.object({ error: z.object({ code: z.string() }) }).parse(answer.body).error.code;
 
-    // Whether the write goes through is the app-module write check's (403 `app_module_disabled`), not this issue's.
-    expect([200, 403]).toContain(put.status);
+    // A lookup that left the relation out for the person would answer 404 `not_found` before the write is looked at.
+    for (const [method, body] of [
+      ["PUT", {}],
+      ["DELETE", undefined],
+    ] as const) {
+      const refused = await call(method, edge, body);
+      expect(refused.status, method).toBe(403);
+      expect(errorCodeOf(refused), method).toBe("app_module_disabled");
+    }
+
+    await setModules({ movies: true });
+    expect((await call("PUT", edge, {})).status).toBe(200);
   });
 
   it("leaves the relation property into Movies/TV out of GET /api/properties, GET /api/databases/<person>/properties and GET /api/properties/<id>, and lists it with movies on", async () => {
@@ -662,8 +687,8 @@ describe("a curated view", () => {
 
 describe("a property write on a closed database", () => {
   // Refusing a write is not the job of the reads a write route makes to name the database in its answer, so those
-  // reads do not turn a write into a missing database, nor a committed one into a refusal. Whether the write goes
-  // through is not asserted: that is the write check's.
+  // reads do not turn a write into a missing database, nor a committed one into a refusal. No write check covers a
+  // property of a closed database, so both writes go through and are answered as committed.
   it("is not answered as a missing database, and a committed delete is answered as committed", async () => {
     await admin.query("UPDATE databases SET schema_locked = false WHERE id = $1", [dunes.databaseId]);
     await setModules({ books: true });
@@ -683,12 +708,12 @@ describe("a property write on a closed database", () => {
       type: "text",
     });
 
-    expect(deleted.status).not.toBe(404);
-    expect(another.status).not.toBe(404);
+    expect(deleted.status).toBe(200);
+    expect(another.status).toBe(201);
     await setModules({ books: true });
     const listed = (await ok(propertiesBody, "GET", `/api/properties?databaseId=${dunes.databaseId}`)).properties;
-    // A delete answered as done is gone, and one that was refused is still there: the answer says what was committed.
-    expect(listed.some((property) => property.id === propertyId)).toBe(deleted.status !== 200);
+    expect(listed.some((property) => property.id === propertyId)).toBe(false);
+    expect(listed.some((property) => property.key === "shelfMood")).toBe(true);
     for (const property of listed) {
       if (property.key === "shelfNote" || property.key === "shelfMood") {
         await call("DELETE", `/api/properties/${property.id}`);

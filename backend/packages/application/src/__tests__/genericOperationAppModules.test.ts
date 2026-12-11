@@ -212,6 +212,21 @@ describe.each([
 describe("the signed-in person", () => {
   const NOT_FOUND = { status: 404, code: "not_found" };
 
+  /** What a call that must be refused as a missing item answers, with the id it named masked so two refusals compare. */
+  async function refusalShapeOf(call: () => Promise<unknown>, id: string): Promise<string> {
+    const error = await call().then(
+      () => undefined,
+      (rejection: unknown) => rejection,
+    );
+    if (!(error instanceof NotFoundError)) throw new Error("Expected a NotFoundError");
+    return JSON.stringify({
+      status: error.status,
+      code: error.code,
+      message: error.message,
+      details: error.details,
+    }).replaceAll(id, "<id>");
+  }
+
   it("is told of no closed database by database.list, and of each once its app module is on", async () => {
     await inTenantZero(async () => {
       const listed = async () =>
@@ -374,27 +389,42 @@ describe("the signed-in person", () => {
             at: new Date().toISOString(),
           }),
       };
-      const shapeOf = async (call: () => Promise<unknown>, id: string): Promise<string> => {
-        const error = await call().then(
-          () => undefined,
-          (rejection: unknown) => rejection,
-        );
-        if (!(error instanceof NotFoundError)) throw new Error("Expected a NotFoundError");
-        return JSON.stringify({
-          status: error.status,
-          code: error.code,
-          message: error.message,
-          details: error.details,
-        }).replaceAll(id, "<id>");
-      };
 
       for (const [operation, call] of Object.entries(calls)) {
         const absent = randomUUID();
-        expect(await shapeOf(() => call(dune.id), dune.id), operation).toBe(await shapeOf(() => call(absent), absent));
+        expect(await refusalShapeOf(() => call(dune.id), dune.id), operation).toBe(
+          await refusalShapeOf(() => call(absent), absent),
+        );
       }
 
       await setModules({ books: true });
       await expect(calls["page.restoreVersion"](dune.id)).resolves.toMatchObject({ itemId: dune.id });
+    });
+  });
+
+  it("is refused page.insert into the page of a closed database exactly as for a missing item, writes nothing, and inserts once its app module is on", async () => {
+    await inTenantZero(async () => {
+      const inserted = "Inserted while asking";
+      const insert = (itemId: string) =>
+        gateway().invoke("page.insert", person(), ALL_CAPABILITIES, { itemId, placement: "end", markdown: inserted });
+      const textOf = async (): Promise<string> => {
+        const page = await gateway().invoke("page.get", person(), ALL_CAPABILITIES, {
+          itemId: dune.id,
+          format: "markdown",
+        });
+        if (!("markdown" in page)) throw new Error("Expected the markdown format");
+        return page.markdown;
+      };
+      const absent = randomUUID();
+
+      expect(await refusalShapeOf(() => insert(dune.id), dune.id)).toBe(
+        await refusalShapeOf(() => insert(absent), absent),
+      );
+
+      await setModules({ books: true });
+      expect(await textOf()).not.toContain(inserted);
+      await expect(insert(dune.id)).resolves.toBeDefined();
+      expect(await textOf()).toContain(inserted);
     });
   });
 
