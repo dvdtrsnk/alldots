@@ -25,7 +25,12 @@ struct CalendarGeometry: Equatable {
     // MARK: - Conversion
     /// The vertical position of `minutes` of the day, from the top of the timeline.
     func y(minutes: Int) -> CGFloat {
-        CGFloat(minutes) / 60 * hourHeight
+        y(minutes: Double(minutes))
+    }
+
+    /// The vertical position of a time of the day that is not on a whole minute.
+    func y(minutes: Double) -> CGFloat {
+        CGFloat(minutes / 60) * hourHeight
     }
 
     /// The minutes of the day at the vertical `position` of the timeline, not yet snapped, kept inside the day.

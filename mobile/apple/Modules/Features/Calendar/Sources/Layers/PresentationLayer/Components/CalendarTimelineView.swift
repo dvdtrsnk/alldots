@@ -9,8 +9,6 @@ struct CalendarTimelineView: View {
     // MARK: - Dependencies
     let day: CalendarDayState
     let geometry: CalendarGeometry
-    let isToday: Bool
-    let nowMinutes: Int
     let selectedItemId: String?
     /// The item a tap is opening, drawn in its full colour for a moment, as the system Calendar does.
     let highlightedItemId: String?
@@ -63,9 +61,7 @@ struct CalendarTimelineView: View {
                     hourLabels.zIndex(101)
                 }
                 snapLabel.zIndex(102)
-                if isToday {
-                    nowLine(width: width)
-                }
+                CalendarNowLine(day: day.date, geometry: geometry)
             }
             .frame(width: proxy.size.width, height: geometry.height, alignment: .topLeading)
             .animation(.snappy(duration: 0.28), value: timedItems.map(\.identity))
@@ -248,24 +244,30 @@ private extension CalendarTimelineView {
 
     /// The hour lines as real rows, so that scrolling to an hour finds its place in the layout.
     func hours(width: CGFloat) -> some View {
-        VStack(spacing: 0) {
-            ForEach(0..<24, id: \.self) { hour in
-                HStack(alignment: .top, spacing: 6) {
-                    hourLabel(hour)
-                    Rectangle().fill(Color.secondary.opacity(0.25)).frame(height: 0.5)
+        TimelineView(.everyMinute) { _ in
+            let now = CalendarDates.deviceTime()
+            VStack(spacing: 0) {
+                ForEach(0..<24, id: \.self) { hour in
+                    HStack(alignment: .top, spacing: 6) {
+                        hourLabel(hour, now: now)
+                        Rectangle().fill(Color.secondary.opacity(0.25)).frame(height: 0.5)
+                    }
+                    .frame(height: geometry.hourHeight, alignment: .top)
+                    .id(CalendarGeometry.hourId(hour, day: day.date))
                 }
-                .frame(height: geometry.hourHeight, alignment: .top)
-                .id(CalendarGeometry.hourId(hour, day: day.date))
             }
         }
     }
 
     /// The hour labels alone, laid over a held block that is carried across the gutter.
     var hourLabels: some View {
-        VStack(spacing: 0) {
-            ForEach(0..<24, id: \.self) { hour in
-                hourLabel(hour)
-                    .frame(height: geometry.hourHeight, alignment: .top)
+        TimelineView(.everyMinute) { _ in
+            let now = CalendarDates.deviceTime()
+            VStack(spacing: 0) {
+                ForEach(0..<24, id: \.self) { hour in
+                    hourLabel(hour, now: now)
+                        .frame(height: geometry.hourHeight, alignment: .top)
+                }
             }
         }
         .frame(width: CalendarGeometry.gutter - 6, alignment: .topTrailing)
@@ -273,7 +275,7 @@ private extension CalendarTimelineView {
         .accessibilityHidden(true)
     }
 
-    func hourLabel(_ hour: Int) -> some View {
+    func hourLabel(_ hour: Int, now: CalendarDates.DeviceTime) -> some View {
         Text(CalendarDates.hourLabel(hour))
             .font(.caption2)
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
@@ -282,33 +284,12 @@ private extension CalendarTimelineView {
             .foregroundStyle(.secondary)
             .frame(width: CalendarGeometry.gutter - 6, alignment: .trailing)
             .offset(y: -7)
-            .opacity(isCoveredByNow(hour) ? 0 : 1)
+            .opacity(isCovered(hour, by: now) ? 0 : 1)
     }
 
     /// Whether the current time's capsule sits over this hour's label, which then gives way to it.
-    func isCoveredByNow(_ hour: Int) -> Bool {
-        isToday && abs(hour * 60 - nowMinutes) < 20
-    }
-
-    /// The current time in a capsule over the hour labels, and the line from it across the day, in the gold that marks
-    /// today wherever the app shows dates.
-    func nowLine(width: CGFloat) -> some View {
-        HStack(spacing: 0) {
-            Text(CalendarDates.clock(minutes: nowMinutes))
-                .font(.caption2.weight(.bold).monospacedDigit())
-                .lineLimit(1)
-                .minimumScaleFactor(0.6)
-                .foregroundStyle(.white)
-                .padding(.horizontal, 5)
-                .padding(.vertical, 2)
-                .background(Capsule().fill(Theme.Colors.today))
-                .frame(width: CalendarGeometry.gutter, alignment: .trailing)
-            Rectangle().fill(Theme.Colors.today).frame(height: 1)
-        }
-        .frame(height: 18)
-        .offset(y: geometry.y(minutes: nowMinutes) - 9)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
+    func isCovered(_ hour: Int, by now: CalendarDates.DeviceTime) -> Bool {
+        now.day == day.date && abs(Double(hour * 60) - now.minutes) < 20
     }
 }
 
