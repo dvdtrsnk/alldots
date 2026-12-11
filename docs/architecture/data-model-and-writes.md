@@ -485,3 +485,13 @@ and its gates are in
   `appModuleSwitch`, which makes the realtime server send them without checking the closed databases, so one
   about a database that has just closed arrives; every other invalidation about a closed database is withheld
   ([Realtime](edges-io-and-errors.md#realtime)).
+- **Heartbeats** (`data/scheduler/schedulerStore.ts`). A heartbeat belongs to a disabled app module when its project
+  owns a closed database (`databases.owner_project_item_id`) or it is an `onItemEvent` heartbeat whose rule names one.
+  The sweep does not select such a heartbeat and `triggerOnItemEventHeartbeats` does not enqueue it, so nothing about
+  it changes: a scheduled heartbeat stays enabled and keeps its `next_fire_at`, and the first sweep after the app
+  module is on fires it once. Agents do not reach it: the listings and lookups of both read scopes, the manual
+  trigger of the agent tool and the write tools leave it out (agents-approvals-and-ai.md, *Sensitive databases*). The
+  person's heartbeat routes do not apply this rule. A fire task or queued job that exists already runs: the occurrence
+  is not cancelled and the Library metadata job stores its result. The sweep, the trigger and the agent reads take the
+  switches without a lock, so a fire decided while a `PATCH` is switching the app module off is work that started
+  before it.

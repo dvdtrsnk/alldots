@@ -17,18 +17,16 @@ import {
   type AgentRunRow,
 } from "../agentRuns/agentRunsStore.js";
 import {
-  getHeartbeatForProject,
-  getHeartbeatVisibleToChatRun,
   hasWaitingHeartbeatFireJob,
-  listHeartbeatsByProject,
   listHeartbeatsVisibleToChatRun,
+  listHeartbeatsVisibleToProjectRun,
   lockHeartbeatForManualFire,
   manualHeartbeatFireJobKey,
   type HeartbeatRow,
 } from "./schedulerStore.js";
 import { resolveAgentRunLane, resolveHeartbeatFireTaskName } from "./actions.js";
 import { isOnItemEventRule, type HeartbeatRuleKindRegistry } from "./rule.js";
-import { resolveHeartbeatReadScope } from "./heartbeatRunScope.js";
+import { findHeartbeatInScope, resolveHeartbeatReadScope } from "./heartbeatRunScope.js";
 
 export const HEARTBEAT_HISTORY_DEFAULT_LIMIT = 10;
 export const HEARTBEAT_HISTORY_MAX_LIMIT = 100;
@@ -124,7 +122,8 @@ async function toTenantListEntries(pool: Pool, heartbeats: HeartbeatRow[]): Prom
 
 /**
  * `heartbeat.list`: the heartbeats of the calling run's own project; the scope comes only from persisted
- * rows. A Semp chat run lists every project's, minus those with a sensitive grant its project lacks.
+ * rows. A Semp chat run lists every project's, minus those with a sensitive grant its project lacks. Neither lists a
+ * heartbeat of a disabled app module.
  */
 export function createHeartbeatListTool(
   pool: Pool,
@@ -146,7 +145,7 @@ export function createHeartbeatListTool(
       return { error: false, result: JSON.stringify(await toTenantListEntries(pool, visible)) };
     }
 
-    const heartbeats = await listHeartbeatsByProject(pool, readScope.projectItemId, moduleRuleKinds);
+    const heartbeats = await listHeartbeatsVisibleToProjectRun(pool, readScope.projectItemId, moduleRuleKinds);
     const entries: HeartbeatListEntry[] = heartbeats.map(toListEntry);
 
     return { error: false, result: JSON.stringify(entries) };
@@ -169,15 +168,7 @@ export function createHeartbeatHistoryTool(
       return { error: true, result: `No project context for run ${currentRunId}` };
     }
 
-    const heartbeat =
-      readScope.scope === "tenant"
-        ? await getHeartbeatVisibleToChatRun(
-            pool,
-            readScope.projectItemId,
-            parsedArgs.data.heartbeatId,
-            moduleRuleKinds,
-          )
-        : await getHeartbeatForProject(pool, readScope.projectItemId, parsedArgs.data.heartbeatId, moduleRuleKinds);
+    const heartbeat = await findHeartbeatInScope(pool, readScope, parsedArgs.data.heartbeatId, moduleRuleKinds);
     if (!heartbeat) {
       return { error: true, result: `Heartbeat ${parsedArgs.data.heartbeatId} not found` };
     }
@@ -225,6 +216,7 @@ export function createHeartbeatTriggerTool(
             projectItemId,
             trigger: { triggeredByRunId: currentRunId },
             refuseWhileActive: options.refuseWhileActive ?? false,
+            hideClosedAppModules: true,
           },
           moduleRuleKinds,
         ),
@@ -258,6 +250,8 @@ export interface ManualHeartbeatFireRequest {
   trigger: ManualHeartbeatFireTrigger;
   /** `true` on the HTTP route (an active run or waiting job refuses); `false` on the agent tool (repeats merge). */
   refuseWhileActive: boolean;
+  /** `true` on the agent tool, which may not reach a heartbeat of a disabled app module; the HTTP routes may. */
+  hideClosedAppModules?: boolean;
   /** Defaults to `manualHeartbeatFireJobKey` of the heartbeat. */
   jobKey?: string;
   /** Defaults to 3, like every other heartbeat fire. */
@@ -281,8 +275,8 @@ function summarizeActiveRun(run: AgentRunRow): ActiveHeartbeatRunSummary {
 
 /**
  * The one enqueue behind every manual fire, in the caller's transaction. Refuses with `NotFoundError`
- * (unknown or out of scope), `HeartbeatEventTriggeredError`, `HeartbeatDisabledError`, or, with
- * `refuseWhileActive`, `HeartbeatRunningError`.
+ * (unknown, out of scope or, with `hideClosedAppModules`, of a disabled app module), `HeartbeatEventTriggeredError`,
+ * `HeartbeatDisabledError`, or, with `refuseWhileActive`, `HeartbeatRunningError`.
  *
  * The row is locked `FOR UPDATE`, so a concurrent disable or second trigger waits and sees this result. The
  * manual job key differs from the sweep's, so attributions never overwrite each other while repeated manual
@@ -298,6 +292,7 @@ export async function enqueueManualHeartbeatFire(
     request.heartbeatId,
     request.projectItemId,
     moduleRuleKinds,
+    { hideClosedAppModules: request.hideClosedAppModules },
   );
   if (!heartbeat) throw new NotFoundError(`Heartbeat ${request.heartbeatId} not found`);
 

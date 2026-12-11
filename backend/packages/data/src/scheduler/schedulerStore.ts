@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { enqueueJob } from "@alldots/queue";
+import { appModuleClosedSql } from "../appModules/closedAppModuleDatabases.js";
 import { tenantLane } from "../tenancy/tenantLane.js";
 import { NotFoundError, ValidationError } from "../errors.js";
 import { getDatabase } from "../chokePoint/databasesStore.js";
@@ -100,14 +101,31 @@ export interface CreateHeartbeatInput {
   origin?: HeartbeatOrigin;
 }
 
-/** A foreign tenant's database id fails like a missing one. */
-async function assertOnItemEventDatabaseExists(client: PoolClient, rule: AnyHeartbeatRule): Promise<void> {
+/**
+ * A foreign tenant's database id fails like a missing one. With `hideClosedAppModules`, the caller is an agent and
+ * the database of a disabled app module fails the same way.
+ */
+async function assertOnItemEventDatabaseExists(
+  client: PoolClient,
+  rule: AnyHeartbeatRule,
+  options: { hideClosedAppModules?: boolean },
+): Promise<void> {
   if (!isOnItemEventRule(rule)) return;
-  if (!(await getDatabase(client, (rule as OnItemEventRule).databaseId))) {
+  const { databaseId } = rule as OnItemEventRule;
+  const exists = (await getDatabase(client, databaseId)) !== null;
+  if (!exists || (options.hideClosedAppModules === true && (await isDatabaseClosed(client, databaseId)))) {
     throw new ValidationError("'rule.databaseId' does not reference an existing database", {
       field: "rule.databaseId",
     });
   }
+}
+
+async function isDatabaseClosed(client: PoolClient, databaseId: string): Promise<boolean> {
+  const { rows } = await client.query<{ closed: boolean }>(
+    `SELECT ${appModuleClosedSql("d", "")} AS closed FROM databases d WHERE d.id = $1`,
+    [databaseId],
+  );
+  return rows[0]?.closed === true;
 }
 
 /** Announced after commit; `system` heartbeats (seeds, internal upserts) announce nothing. */
@@ -120,9 +138,10 @@ export async function createHeartbeat(
   client: PoolClient,
   input: CreateHeartbeatInput,
   moduleRuleKinds: HeartbeatRuleKindRegistry = new Map(),
+  options: { hideClosedAppModules?: boolean } = {},
 ): Promise<HeartbeatRow> {
   const rule = parseHeartbeatRule(input.rule, moduleRuleKinds);
-  await assertOnItemEventDatabaseExists(client, rule);
+  await assertOnItemEventDatabaseExists(client, rule, options);
   const enabled = input.enabled ?? true;
   const nextFireAt =
     enabled && !isOnItemEventRule(rule) ? await computeNextFireAtNow(client, rule, moduleRuleKinds) : null;
@@ -258,7 +277,32 @@ const SENSITIVE_PROJECT_HEARTBEAT_EXCLUSION = `NOT EXISTS (
       WHERE caller_grant.project_item_id = $1 AND caller_grant.database_id = own_grant.database_id
         AND caller_grant.access IN ('read', 'write')))`;
 
-/** Oldest first, minus the sensitive exclusion; tenant isolation is the table's RLS. */
+/**
+ * True for a project that owns a database of a disabled app module (`databases.owner_project_item_id`). `projectItemId`
+ * is a SQL expression written by this code, never a request value. The switches are read without a lock.
+ */
+function projectOwnsClosedDatabaseSql(projectItemId: string): string {
+  return `EXISTS (
+    SELECT 1 FROM databases closed_db
+    WHERE closed_db.owner_project_item_id = ${projectItemId} AND ${appModuleClosedSql("closed_db", "")})`;
+}
+
+/**
+ * True for a heartbeat of a disabled app module: its project owns a closed database, or it is an `onItemEvent`
+ * heartbeat whose rule names one. `heartbeat` is the alias (or table name) of `project_heartbeats` in the surrounding
+ * statement, written by this code, never a request value. The switches are read without a lock.
+ */
+function closedAppModuleHeartbeatSql(heartbeat: string): string {
+  return `(${projectOwnsClosedDatabaseSql(`${heartbeat}.project_item_id`)} OR EXISTS (
+    SELECT 1 FROM databases closed_db
+    WHERE ${heartbeat}.rule ->> 'kind' = 'onItemEvent' AND closed_db.id::text = ${heartbeat}.rule ->> 'databaseId'
+      AND ${appModuleClosedSql("closed_db", "")}))`;
+}
+
+/**
+ * Oldest first, minus the sensitive exclusion and the heartbeats of a disabled app module; tenant isolation is the
+ * table's RLS.
+ */
 export async function listHeartbeatsVisibleToChatRun(
   client: Pool | PoolClient,
   callingProjectItemId: string,
@@ -266,14 +310,14 @@ export async function listHeartbeatsVisibleToChatRun(
 ): Promise<HeartbeatRow[]> {
   const { rows } = await client.query<HeartbeatDbRow>(
     `SELECT ${COLUMNS} FROM project_heartbeats h
-     WHERE ${SENSITIVE_PROJECT_HEARTBEAT_EXCLUSION}
+     WHERE ${SENSITIVE_PROJECT_HEARTBEAT_EXCLUSION} AND NOT ${closedAppModuleHeartbeatSql("h")}
      ORDER BY h.created_at ASC`,
     [callingProjectItemId],
   );
   return rows.map((row) => mapRow(row, moduleRuleKinds, { tolerateUnknownRuleKind: true }));
 }
 
-/** One statement; unknown, other-tenant and excluded ids all give `null`. */
+/** One statement; unknown, other-tenant, excluded and disabled-app-module ids all give `null`. */
 export async function getHeartbeatVisibleToChatRun(
   client: Pool | PoolClient,
   callingProjectItemId: string,
@@ -282,13 +326,43 @@ export async function getHeartbeatVisibleToChatRun(
 ): Promise<HeartbeatRow | null> {
   const { rows } = await client.query<HeartbeatDbRow>(
     `SELECT ${COLUMNS} FROM project_heartbeats h
-     WHERE h.id = $2 AND ${SENSITIVE_PROJECT_HEARTBEAT_EXCLUSION}`,
+     WHERE h.id = $2 AND ${SENSITIVE_PROJECT_HEARTBEAT_EXCLUSION} AND NOT ${closedAppModuleHeartbeatSql("h")}`,
     [callingProjectItemId, heartbeatId],
   );
   return rows[0] ? mapRow(rows[0], moduleRuleKinds, { tolerateUnknownRuleKind: true }) : null;
 }
 
-/** Same sensitive exclusion, for a project that has no heartbeat to look up yet. */
+/** The run's own project's heartbeats, oldest first, minus those of a disabled app module. */
+export async function listHeartbeatsVisibleToProjectRun(
+  client: Pool | PoolClient,
+  projectItemId: string,
+  moduleRuleKinds: HeartbeatRuleKindRegistry = new Map(),
+): Promise<HeartbeatRow[]> {
+  const { rows } = await client.query<HeartbeatDbRow>(
+    `SELECT ${COLUMNS} FROM project_heartbeats h
+     WHERE h.project_item_id = $1 AND NOT ${closedAppModuleHeartbeatSql("h")}
+     ORDER BY h.created_at ASC`,
+    [projectItemId],
+  );
+  return rows.map((row) => mapRow(row, moduleRuleKinds, { tolerateUnknownRuleKind: true }));
+}
+
+/** One `WHERE` on id and project; another project's, an unknown and a disabled app module's id all give `null`. */
+export async function getHeartbeatVisibleToProjectRun(
+  client: Pool | PoolClient,
+  projectItemId: string,
+  heartbeatId: string,
+  moduleRuleKinds: HeartbeatRuleKindRegistry = new Map(),
+): Promise<HeartbeatRow | null> {
+  const { rows } = await client.query<HeartbeatDbRow>(
+    `SELECT ${COLUMNS} FROM project_heartbeats h
+     WHERE h.id = $1 AND h.project_item_id = $2 AND NOT ${closedAppModuleHeartbeatSql("h")}`,
+    [heartbeatId, projectItemId],
+  );
+  return rows[0] ? mapRow(rows[0], moduleRuleKinds, { tolerateUnknownRuleKind: true }) : null;
+}
+
+/** Same exclusions, for a project that has no heartbeat to look up yet. */
 export async function isProjectReachableByChatRun(
   client: Pool | PoolClient,
   callingProjectItemId: string,
@@ -296,26 +370,39 @@ export async function isProjectReachableByChatRun(
 ): Promise<boolean> {
   const { rows } = await client.query<{ reachable: boolean }>(
     `SELECT EXISTS (
-       SELECT 1 FROM (SELECT $2::uuid AS project_item_id) h WHERE ${SENSITIVE_PROJECT_HEARTBEAT_EXCLUSION}
+       SELECT 1 FROM (SELECT $2::uuid AS project_item_id) h
+       WHERE ${SENSITIVE_PROJECT_HEARTBEAT_EXCLUSION} AND NOT ${projectOwnsClosedDatabaseSql("h.project_item_id")}
      ) AS reachable`,
     [callingProjectItemId, targetProjectItemId],
   );
   return rows[0]?.reachable === true;
 }
 
+/** For the run's own project, which has no sensitive exclusion: true when it owns a database of a disabled app module. */
+export async function isProjectOfClosedAppModule(client: Pool | PoolClient, projectItemId: string): Promise<boolean> {
+  const { rows } = await client.query<{ closed: boolean }>(
+    `SELECT ${projectOwnsClosedDatabaseSql("$1::uuid")} AS closed`,
+    [projectItemId],
+  );
+  return rows[0]?.closed === true;
+}
+
 /**
  * `FOR UPDATE`, scoped to `projectItemId` or (when `null`) the tenant, so the enabled check and enqueue hold
- * against `setHeartbeatEnabled`. Must run inside `withTransaction`.
+ * against `setHeartbeatEnabled`. With `hideClosedAppModules` a heartbeat of a disabled app module is not found. Must
+ * run inside `withTransaction`.
  */
 export async function lockHeartbeatForManualFire(
   client: PoolClient,
   heartbeatId: string,
   projectItemId: string | null,
   moduleRuleKinds: HeartbeatRuleKindRegistry = new Map(),
+  options: { hideClosedAppModules?: boolean } = {},
 ): Promise<HeartbeatRow | null> {
+  const hideClosed = options.hideClosedAppModules ? `AND NOT ${closedAppModuleHeartbeatSql("project_heartbeats")}` : "";
   const { rows } = await client.query<HeartbeatDbRow>(
     `SELECT ${COLUMNS} FROM project_heartbeats
-     WHERE id = $1 AND ($2::uuid IS NULL OR project_item_id = $2::uuid)
+     WHERE id = $1 AND ($2::uuid IS NULL OR project_item_id = $2::uuid) ${hideClosed}
      FOR UPDATE`,
     [heartbeatId, projectItemId],
   );
@@ -328,6 +415,7 @@ export async function updateHeartbeatRule(
   id: string,
   rawRule: unknown,
   moduleRuleKinds: HeartbeatRuleKindRegistry = new Map(),
+  options: { hideClosedAppModules?: boolean } = {},
 ): Promise<HeartbeatRow> {
   const { rows: existingRows } = await client.query<{ enabled: boolean }>(
     `SELECT enabled FROM project_heartbeats WHERE id = $1`,
@@ -335,7 +423,7 @@ export async function updateHeartbeatRule(
   );
   if (!existingRows[0]) throw new NotFoundError(`Heartbeat ${id} not found`);
   const rule = parseHeartbeatRule(rawRule, moduleRuleKinds);
-  await assertOnItemEventDatabaseExists(client, rule);
+  await assertOnItemEventDatabaseExists(client, rule, options);
   const nextFireAt =
     existingRows[0].enabled && !isOnItemEventRule(rule)
       ? await computeNextFireAtNow(client, rule, moduleRuleKinds)
@@ -538,13 +626,15 @@ export async function triggerOnItemEventHeartbeats(
   itemId: string,
   queueAffinity: ActionQueueAffinity = createActionQueueAffinity(),
 ): Promise<void> {
-  // Served by project_heartbeats_on_item_event_idx: its partial predicate must match this WHERE verbatim.
+  // Served by project_heartbeats_on_item_event_idx: its partial predicate must match this WHERE verbatim. A heartbeat
+  // of a disabled app module is not triggered.
   const { rows } = await client.query<{ id: string; action_id: string }>(
     `SELECT id, action_id FROM project_heartbeats
      WHERE enabled
        AND rule ->> 'kind' = 'onItemEvent'
        AND rule ->> 'databaseId' = $1
-       AND rule ->> 'event' = $2`,
+       AND rule ->> 'event' = $2
+       AND NOT ${closedAppModuleHeartbeatSql("project_heartbeats")}`,
     [databaseId, event],
   );
   for (const row of rows) {
@@ -671,6 +761,9 @@ async function insertHeartbeatOccurrence(
  * Fixed rules move to their next calendar time here; floating rules get `NULL` until the first attempt
  * computes it from the real start. Paginated by `id`, not `next_fire_at`, so rows deliberately left due
  * do not head every page. Times use the row's `db_now`, never the app clock, which could lag and stall a rule.
+ *
+ * A heartbeat of a disabled app module is not selected, so nothing about it changes (it stays enabled and due) and
+ * the first sweep after the app module is on fires it once.
  */
 export async function sweepDueHeartbeats(
   client: PoolClient,
@@ -686,6 +779,7 @@ export async function sweepDueHeartbeats(
   }>(
     `SELECT id, rule, next_fire_at, action_id, now() AS db_now FROM project_heartbeats
      WHERE enabled AND next_fire_at IS NOT NULL AND next_fire_at <= now()
+       AND NOT ${closedAppModuleHeartbeatSql("project_heartbeats")}
        AND ($1::uuid IS NULL OR id > $1)
      ORDER BY id
      LIMIT $2

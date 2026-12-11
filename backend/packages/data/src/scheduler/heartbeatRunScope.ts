@@ -6,8 +6,9 @@ import { PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import type { ItemRow } from "../types.js";
 import { NotFoundError } from "../errors.js";
 import {
-  getHeartbeatForProject,
   getHeartbeatVisibleToChatRun,
+  getHeartbeatVisibleToProjectRun,
+  isProjectOfClosedAppModule,
   isProjectReachableByChatRun,
   type HeartbeatRow,
 } from "./schedulerStore.js";
@@ -40,7 +41,7 @@ export async function resolveHeartbeatReadScope(
   return { scope: rows[0]?.is_chat === true ? "tenant" : "project", projectItemId: run.projectItemId };
 }
 
-/** One statement; unknown, out-of-scope and excluded ids all give the same `null`. */
+/** One statement; unknown, out-of-scope, excluded and disabled-app-module ids all give the same `null`. */
 export function findHeartbeatInScope(
   client: Pool | PoolClient,
   readScope: HeartbeatReadScope,
@@ -49,7 +50,7 @@ export function findHeartbeatInScope(
 ): Promise<HeartbeatRow | null> {
   return readScope.scope === "tenant"
     ? getHeartbeatVisibleToChatRun(client, readScope.projectItemId, heartbeatId, moduleRuleKinds)
-    : getHeartbeatForProject(client, readScope.projectItemId, heartbeatId, moduleRuleKinds);
+    : getHeartbeatVisibleToProjectRun(client, readScope.projectItemId, heartbeatId, moduleRuleKinds);
 }
 
 /** Unknown ids, other databases' items, trashed projects and other tenants' projects all give `null`. */
@@ -63,8 +64,8 @@ export async function findLiveProject(client: PoolClient, projectItemId: string)
 
 /**
  * Throws `NotFoundError` (same message as a missing project) for a project the run may not create
- * automations in: any but its own for a `project` scope; for `tenant`, one the sensitive rule excludes.
- * Existence is checked separately (`findLiveProject`).
+ * automations in: any but its own for a `project` scope; for `tenant`, one the sensitive rule excludes; for both, one
+ * that owns a database of a disabled app module. Existence is checked separately (`findLiveProject`).
  */
 export async function requireProjectInRunScope(
   client: Pool | PoolClient,
@@ -73,7 +74,7 @@ export async function requireProjectInRunScope(
 ): Promise<void> {
   const reachable =
     readScope.scope === "project"
-      ? readScope.projectItemId === projectItemId
+      ? readScope.projectItemId === projectItemId && !(await isProjectOfClosedAppModule(client, projectItemId))
       : await isProjectReachableByChatRun(client, readScope.projectItemId, projectItemId);
   if (!reachable) throw new NotFoundError(`Project ${projectItemId} not found`);
 }
