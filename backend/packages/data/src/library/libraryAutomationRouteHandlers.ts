@@ -1,5 +1,6 @@
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
+import { assertReaderDatabaseAccess, PERSON_READER } from "../agentGrants/agentDatabaseAccess.js";
 import * as databasesStore from "../chokePoint/databasesStore.js";
 import { updateItemWithClient } from "../chokePoint/itemWrites.js";
 import * as itemsStore from "../chokePoint/itemsStore.js";
@@ -32,6 +33,35 @@ export async function readJobConfig(client: PoolClient, database: DatabaseRow): 
   return libraryMetadataJobConfigSchema.parse(heartbeat.actionConfig);
 }
 
+/**
+ * The database of a live Books or Movies/TV item. A missing id, another tenant's id, a trashed item, an item of another
+ * database and an item of a closed database (its app module is off) are the same 404. Every Library route runs it
+ * before it reads or writes anything, in the caller's transaction, so the switch rows it takes stay held until that
+ * transaction ends.
+ */
+export async function locateLibraryItem(client: PoolClient, itemId: string): Promise<DatabaseRow> {
+  const [located] = await itemsStore.getItemsByIdsIncludingDeleted(client, [itemId]);
+  const database = located ? await databasesStore.getDatabase(client, located.databaseId) : null;
+  if (
+    !located ||
+    !database ||
+    (database.ownerModuleId !== BOOKS_MODULE_ID && database.ownerModuleId !== MOVIES_MODULE_ID)
+  ) {
+    throw new NotFoundError("Item not found");
+  }
+  await assertReaderDatabaseAccess(
+    client,
+    PERSON_READER,
+    database.id,
+    "read",
+    undefined,
+    itemId,
+    () => new NotFoundError("Item not found"),
+  );
+  if (located.deletedAt) throw new NotFoundError("Item not found");
+  return database;
+}
+
 /** Empty when the item holds no manual cover choice. */
 function clearingPatch(properties: Record<string, unknown>): Record<string, unknown> {
   const patch: Record<string, unknown> = {};
@@ -53,18 +83,9 @@ export function createLibraryAutomationRetryRouteHandler(pool: Pool) {
     const itemId = parsed.data;
     const userId = ctx.identity.user.id;
     await withTransaction(pool, async (client) => {
-      const [located] = await itemsStore.getItemsByIdsIncludingDeleted(client, [itemId]);
-      const database = located ? await databasesStore.getDatabase(client, located.databaseId) : null;
-      if (
-        !located ||
-        !database ||
-        (database.ownerModuleId !== BOOKS_MODULE_ID && database.ownerModuleId !== MOVIES_MODULE_ID)
-      ) {
-        throw new NotFoundError("Item not found");
-      }
-      // Answered before any lock: the purge locks the item row before its `item_automation` row, so taking the
-      // automation lock below on a trashed item could deadlock with it.
-      if (located.deletedAt) throw new NotFoundError("Item not found");
+      // Answered before any lock on the item or its automation row: the purge locks the item row before its
+      // `item_automation` row, so taking the automation lock below on a trashed item could deadlock with it.
+      const database = await locateLibraryItem(client, itemId);
       const config = await readJobConfig(client, database);
       // The locked read below catches an item trashed meanwhile; the throw rolls back the enqueue and the reset.
       await enqueueLibraryMetadataProcessing(client, { itemId, databaseId: database.id, config });

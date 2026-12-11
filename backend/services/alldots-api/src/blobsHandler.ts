@@ -9,6 +9,7 @@ import {
   getDatabaseByModuleId,
   findFileItemByBlobId,
   getBlob,
+  isBlobHeldOnlyByHiddenItems,
   openBlobFromRoots,
   primaryRootForBlob,
   type BlobRootName,
@@ -92,8 +93,8 @@ function contentDispositionHeader(kind: "inline" | "attachment", filename: strin
 
 /**
  * `null` when the blob is not visible in the caller's tenant, so a foreign and an unknown id take
- * the same path. The filename is the `name` of the lowest-id Files item pointing at the blob (the
- * convergence lookup `POST /api/files` dedup uses).
+ * the same path, and when only a disabled app module holds it (`isBlobHeldOnlyByHiddenItems`). The filename is the
+ * `name` of the lowest-id Files item pointing at the blob (the convergence lookup `POST /api/files` dedup uses).
  */
 async function resolveDownload(
   pool: Pool,
@@ -101,7 +102,7 @@ async function resolveDownload(
 ): Promise<{ blob: BlobRow; filename: string; primaryRoot: BlobRootName } | null> {
   return withTransaction(pool, async (client) => {
     const blob = await getBlob(client, blobId);
-    if (!blob) return null;
+    if (!blob || (await isBlobHeldOnlyByHiddenItems(client, blob.id))) return null;
     const filesDatabase = await getDatabaseByModuleId(client, FILES_MODULE_ID);
     const item = filesDatabase ? await findFileItemByBlobId(client, filesDatabase.id, blob.id) : null;
     const name = item && typeof item.properties.name === "string" ? item.properties.name : undefined;

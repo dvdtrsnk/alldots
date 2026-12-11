@@ -703,6 +703,7 @@ const EXPECTED_RUNTIME_EXPORTS = [
   "isAgentRunReplyHistoryTruncated",
   "isAgentRunStepReadSettled",
   "isAppModuleKey",
+  "isBlobHeldOnlyByHiddenItems",
   "isBuiltinViewType",
   "isConversionSupported",
   "isCoreHeartbeatRuleKind",

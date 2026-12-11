@@ -1,6 +1,13 @@
 import type { CollectionMetadataResolver } from "@alldots/data";
 import type { Pool } from "pg";
-import { computeDeleteImpact, createChokePoint, NotFoundError, ValidationError, withTransaction } from "@alldots/data";
+import {
+  computeDeleteImpact,
+  createChokePoint,
+  NotFoundError,
+  PERSON_READER,
+  ValidationError,
+  withTransaction,
+} from "@alldots/data";
 import type { GenericApplicationPort, Property } from "@alldots/shared";
 import type { RouteDefinition } from "./adapter/routeTable.js";
 import {
@@ -59,10 +66,9 @@ function resolveRelationProperty(
  * Every route dispatches through `dispatchGenericOperation` against the injected
  * `GenericApplicationPort`. A read is dispatched as the signed-in person, whose reader (`PERSON_READER`) refuses a
  * database of a disabled app module: its item, relations, properties and page answer 404 as an object that does not
- * exist. The `?include=path` breadcrumb (`chokePoint.getItemPath`), the delete impact
- * (`computeDeleteImpact`) and the lookups of the relation write routes (`writeRelationProperty`) reach the data layer
- * directly because no generic operation covers them, so they carry no reader: the first two do not refuse the person
- * a closed database, and the last leaves refusing the write to the write path.
+ * exist. The `?include=path` breadcrumb (`chokePoint.getItemPath`) and the delete impact (`computeDeleteImpact`) reach
+ * the data layer directly because no generic operation covers them, and pass `PERSON_READER` themselves. The lookups
+ * of the relation write routes (`writeRelationProperty`) carry no reader and leave refusing the write to the write path.
  */
 export function createItemRoutes(
   service: GenericApplicationPort,
@@ -137,12 +143,16 @@ export function createItemRoutes(
           }
         }
         if (includePath) {
-          const path = await chokePoint.getItemPath(id, relations === undefined ? undefined : { relations, resolver });
+          const path = await chokePoint.getItemPath(
+            id,
+            relations === undefined ? undefined : { relations, resolver },
+            PERSON_READER,
+          );
           const last = path.at(-1);
-          if (!last) throw new NotFoundError(`Item ${id} not found`);
-          const projection = includeDerived ? await chokePoint.getDerivedValuesForItems([id]) : undefined;
+          if (!last) throw new NotFoundError(`Item ${id} not found`, { resource: "item", itemId: id });
+          const projection = includeDerived ? await chokePoint.getDerivedValuesForItems([id], PERSON_READER) : undefined;
           const links = includeLinks
-            ? ((await chokePoint.getValueLinksForItems([id], includeDerived, projection)).get(id) ?? {})
+            ? ((await chokePoint.getValueLinksForItems([id], includeDerived, projection, PERSON_READER)).get(id) ?? {})
             : undefined;
           const derived = projection !== undefined ? (projection.get(id) ?? {}) : undefined;
           const automation = includeAutomation ? (await chokePoint.readAutomationForItems([id])).get(id) : undefined;
@@ -335,9 +345,9 @@ export function createItemRoutes(
       handler: async (ctx) => {
         const id = requireUuidParam(ctx.params, "id");
         // Same permission as `GET /api/items/:id`; an unknown, trashed and other-tenant id answer
-        // alike. Several statements share one repeatable-read snapshot, because under READ
-        // COMMITTED the four parts could disagree.
-        const impact = await withTransaction(pool, (client) => computeDeleteImpact(client, id, resolver), {
+        // alike, and so does an item in a closed database or a satellite. Several statements share one
+        // repeatable-read snapshot, because under READ COMMITTED the four parts could disagree.
+        const impact = await withTransaction(pool, (client) => computeDeleteImpact(client, id, resolver, PERSON_READER), {
           isolation: "repeatable_read",
         });
         if (!impact) throw new NotFoundError(`Item ${id} not found`, { resource: "item", itemId: id });

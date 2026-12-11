@@ -3,9 +3,11 @@ import {
   assertReaderDatabaseAccess,
   excludeAppModuleSatellites,
   excludeInheritedSensitiveItems,
+  listUnreadableDatabaseIds,
   type DatabaseReader,
+  type PersonReader,
 } from "../agentGrants/agentDatabaseAccess.js";
-import { isAppModuleSatellite } from "../appModules/closedAppModuleDatabases.js";
+import { isAppModuleSatellite, listAppModuleSatelliteIds } from "../appModules/closedAppModuleDatabases.js";
 import {
   closedAggregationDatabasesOf,
   hideClosedRollupValues,
@@ -251,6 +253,29 @@ export async function countItemsBatchWithClient(
   return counts;
 }
 
+/**
+ * The chain the person may see: empty when the requested item (the last one) is a satellite of a disabled app module,
+ * `NotFoundError` when it lies in a closed database, and otherwise the chain without the ancestors that lie in a closed
+ * database or are satellites. The requested item's checks hold the switch rows; the ancestors are read without a lock,
+ * like the other listings.
+ */
+async function chainForReader(client: PoolClient, reader: PersonReader, walked: ItemRow[]): Promise<ItemRow[]> {
+  const requested = walked.at(-1);
+  if (requested === undefined) return walked;
+  await assertReaderDatabaseAccess(client, reader, requested.databaseId, "read", undefined, requested.id);
+  if (await isAppModuleSatellite(client, requested.id)) return [];
+  const ancestors = walked.slice(0, -1);
+  const unreadable = await listUnreadableDatabaseIds(client, reader);
+  const satellites = await listAppModuleSatelliteIds(
+    client,
+    ancestors.map((ancestor) => ancestor.id),
+  );
+  return [
+    ...ancestors.filter((ancestor) => !unreadable.has(ancestor.databaseId) && !satellites.has(ancestor.id)),
+    requested,
+  ];
+}
+
 export function createItemReadOps(deps: Pick<ChokePointDeps, "pool">) {
   const { pool } = deps;
   return {
@@ -331,18 +356,24 @@ export function createItemReadOps(deps: Pick<ChokePointDeps, "pool">) {
      *
      * A database cycle is stopped by tracking every database walked; otherwise it would hang the request.
      * An iterative per-level walk rather than a recursive CTE (docs/architecture/data-model-and-writes.md#reads).
+     *
+     * For the person (`reader`) the requested item is read as `findItem` reads it: an item of a closed app-module
+     * database is `NotFoundError` and a satellite of a disabled app module an empty chain, the answers for an item that
+     * does not exist. An ancestor in a closed database or a satellite is left out of the chain, a rollup over a closed
+     * database reads as `{ value: null, hidden: true }`, and the expansion of the last item leaves out what the person
+     * does not see (`expansionForReader`).
      */
-    async getItemPath(itemId: string, expansion?: RelationExpansionOptions): Promise<ItemRow[]> {
+    async getItemPath(itemId: string, expansion?: RelationExpansionOptions, reader?: PersonReader): Promise<ItemRow[]> {
       return withTransaction(pool, async (client) => {
-        const chain: ItemRow[] = [];
+        const walked: ItemRow[] = [];
         const visitedDatabaseIds = new Set<string>();
         const visitedItemIds = new Set<string>();
         let currentId: string | undefined = itemId;
-        while (currentId && chain.length < MAX_ITEM_PATH_LENGTH && !visitedItemIds.has(currentId)) {
+        while (currentId && walked.length < MAX_ITEM_PATH_LENGTH && !visitedItemIds.has(currentId)) {
           visitedItemIds.add(currentId);
           const [item] = await itemsStore.getItemsByIds(client, [currentId]);
           if (!item) break;
-          chain.unshift(item);
+          walked.unshift(item);
           const database = await databasesStore.getDatabase(client, item.databaseId);
           if (database?.system && database.ownerModuleId === PAGES_MODULE_ID) {
             const parent: unknown = item.properties.parentItemId;
@@ -353,10 +384,16 @@ export function createItemReadOps(deps: Pick<ChokePointDeps, "pool">) {
           visitedDatabaseIds.add(item.databaseId);
           currentId = database?.parentItemId ?? undefined;
         }
-        const projected = await projectItemsForRead(client, chain);
+        const chain = reader === undefined ? walked : await chainForReader(client, reader, walked);
+        const projected = await hideClosedRollupValues(
+          client,
+          await projectItemsForRead(client, chain),
+          await closedAggregationDatabasesOf(client, reader),
+        );
+        const readerExpansion = await expansionForReader(client, expansion, reader);
         const last = projected.at(-1);
-        if (!expansion || !last) return projected;
-        const expanded = await expandItemRelations(client, [last], expansion);
+        if (!readerExpansion || !last) return projected;
+        const expanded = await expandItemRelations(client, [last], readerExpansion);
         return [...projected.slice(0, -1), ...expanded];
       });
     },
