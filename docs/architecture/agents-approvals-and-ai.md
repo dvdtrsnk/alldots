@@ -279,7 +279,7 @@ The project set on a mail thread never takes part in a send decision.
   settles (`backend/services/alldots-agents/src/sempTurnReadAllowances.ts`). The check honours it for a `read` of that
   item only, after the project's access refused; never for writes, lists or related items, and never for an item of a
   closed database. A ref to an item a disabled app module hides (a closed database's item, an item under one, a
-  satellite) gets no allowance and gives the turn nothing to read: its expansion is `null`, which `expandSempRefs`
+  satellite, a proposal card that writes to a closed database) gets no allowance and gives the turn nothing to read: its expansion is `null`, which `expandSempRefs`
   renders as it does an item that no longer exists (data-model-and-writes.md, *App modules*).
 - Heartbeat read scope (`resolveHeartbeatReadScope`): a run on a Semp `chat` thread reads every project's heartbeats,
   minus those of a project holding a sensitive grant the caller lacks (`SENSITIVE_PROJECT_HEARTBEAT_EXCLUSION`); other

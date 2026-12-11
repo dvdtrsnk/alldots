@@ -561,13 +561,20 @@ and its gates are in
 - **Semp references** (`appModules/appModuleHiddenItems.ts`). A message the person sent to Semp stores refs. An `item`,
   `block` or `transcriptSegment` ref whose item a disabled app module hides is omitted: the item lies in a closed
   database, hangs under an item of one (a Pages subpage, or an item of an inline database that such an item owns,
-  trashed or live) or is a satellite (`listAppModuleHiddenItemIds`). `readSempRefContext` answers `null` for it, as for
-  an item that does not exist, before it reads anything of the item, so neither a wake's refs nor the replay of an
-  earlier turn's history gives the agent a title, a property or a block of it. `openTurnReadAllowances` inserts no
-  per-turn allowance for it. `resolveSempHistoryContexts`, which `listSempThreadMessages` calls for the messages a
-  client receives, leaves the ref out of the served `context`. The stored `semp_messages.context` and the run events are
-  not changed, so everything is read and served again once the app module is on. The text of messages, run events,
-  checkpoints and thread titles stays as it was written, and so do `agentRun` refs. The
-  read of one ref holds the tenant's switches `FOR SHARE` until its transaction ends, so a `PATCH /api/app-modules`
-  that disables the app module waits for a read that found the item open; the allowances and the served history read
+  trashed or live), is a satellite, or is a proposal card whose stored envelope writes to a closed database, which lies
+  in the open Processing proposals database and is told to nobody while its app module is off
+  (`listAppModuleHiddenItemIds`). `readSempRefContext` answers `null` for it, as for an item that does not exist, before
+  it reads anything of the item, so neither a wake's refs nor the replay of an earlier turn's history gives the agent a
+  title, a property or a block of it. What a visible item names is left out the same way, whoever the reader is: the
+  relation targets that `relatedNames` lists (for an `item`, `taskTrace` or `taskOccurrence` ref) and the Inbox items
+  and cards that `inboxRelatedItems` hands over skip every hidden item, and an omitted target leaves no
+  `{ id, hidden: true }` entry. `openTurnReadAllowances` inserts no per-turn allowance for a hidden item.
+  `listSempThreadMessages`, which serves the messages a client receives, leaves two things out for it:
+  `resolveSempHistoryContexts` the ref in the served `context`, and `resolveSempHistoryChanges` the change card in the
+  served `changes` (a card names its item and resolves its current title and values), so a message whose cards are all
+  hidden is served without `changes`. The stored `semp_messages.context` and `changes` and the run events are not
+  changed, so everything is read and served again once the app module is on. The text of messages, the steps of a reply,
+  run events, checkpoints and thread titles stays as it was written, and so do `agentRun` refs. The read of one ref holds
+  the tenant's switches `FOR SHARE` until its transaction ends, so a `PATCH /api/app-modules` that disables the app
+  module waits for a read that found the item open; the relation targets, the allowances and the served history read
   the switches without a lock, as the listings do.

@@ -2,6 +2,7 @@ import "../domainWriteHooks.js";
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Pool, PoolClient } from "pg";
+import { z } from "zod";
 import { runInTenant, type SempMessageRef } from "@alldots/shared";
 import { listAppModuleHiddenItemIds } from "../appModules/appModuleHiddenItems.js";
 import type { AppModuleKey } from "../appModules/appModuleCatalog.js";
@@ -12,14 +13,32 @@ import { writeComputed } from "../chokePoint/itemsStore.js";
 import { withTransaction } from "../db/pool.js";
 import { createDocStore } from "../docs/docStore.js";
 import { createSubpageWithClient } from "../docs/pageOperations.js";
-import { readSempRefContext } from "../semp/sempRefReadContext.js";
+import { readSempRefContext, type SempRefReader } from "../semp/sempRefReadContext.js";
 import { validateSempMessageRefs } from "../semp/sempMessageRefs.js";
 import { BOOKS_MODULE_ID } from "../seed/libraryModuleKeys.js";
 import { RECIPES_MODULE_ID } from "../seed/recipesModuleKeys.js";
 import { seedSystem } from "../seed/seedSystem.js";
-import { FILES_MODULE_ID, PROJECTS_MODULE_ID, TRANSCRIPTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
+import {
+  FILES_MODULE_ID,
+  PROJECTS_MODULE_ID,
+  TASKS_MODULE_ID,
+  TRANSCRIPTS_MODULE_ID,
+} from "../seed/tenDatabaseKeys.js";
+import {
+  finishPlayedTurn,
+  playTurn,
+  toolResultEvent,
+  toolUseEvent,
+  turnEndEvent,
+  turnStartEvent,
+  userMessageEvent,
+  type PlayedTurn,
+  type TurnSetup,
+} from "../semp/__tests__/sempReplyTestSupport.js";
 import { resolveSempHistoryContexts } from "../semp/sempRefHistory.js";
 import { listSempThreadMessages, sendSempMessage } from "../sempThreads/sempThreadsStore.js";
+import { createInboxCardThread } from "../testSupport/inboxCardThreadFixtures.js";
+import { startTaskSeries } from "../testSupport/taskSeriesFixtures.js";
 import {
   createRuntimeRolePool,
   createTestTenant,
@@ -46,6 +65,8 @@ let adminPool: Pool;
 let dataPool: Pool;
 let cp: ChokePoint;
 let tenantId: string;
+let books: DatabaseRow;
+let recipes: DatabaseRow;
 let projects: DatabaseRow;
 let files: DatabaseRow;
 let filesRecipe: PropertyRow;
@@ -60,6 +81,11 @@ let scanOfBorscht: ItemRow;
 let scanOfBorschtAndHome: ItemRow;
 let notesUnderBorscht: ItemRow;
 let transcript: ItemRow;
+/** A Task whose project is the system project of the Book database, and the repeating series that starts on it. */
+let taskOfBooksProject: ItemRow;
+let seriesOfBooksProject: string;
+/** A visible Files item that also names a Recipe through a relation whose key a Semp ref reads. */
+let scanNamingBorscht: ItemRow;
 let borschtStep: string;
 let homeNote: string;
 let notesBlock: string;
@@ -131,7 +157,8 @@ const VISIBLE_REFS: VisibleRefCase[] = [
   { name: "an item ref to a Files item that is also linked to a Project", ref: () => itemRef(scanOfBorschtAndHome) },
 ];
 
-const readRef = (ref: SempMessageRef) => inTransaction((client) => readSempRefContext(client, ref));
+const readRef = (ref: SempMessageRef, reader?: SempRefReader) =>
+  inTransaction((client) => readSempRefContext(client, ref, reader));
 
 beforeAll(async () => {
   adminPool = getTestPool();
@@ -141,8 +168,8 @@ beforeAll(async () => {
   await createUser(adminPool, { tenantId, email: `${randomUUID()}@example.test`, passwordHash: "unused" });
   await inTenant(() => seedSystem(dataPool));
   cp = createChokePoint(dataPool);
-  const books = await systemDatabase(BOOKS_MODULE_ID);
-  const recipes = await systemDatabase(RECIPES_MODULE_ID);
+  books = await systemDatabase(BOOKS_MODULE_ID);
+  recipes = await systemDatabase(RECIPES_MODULE_ID);
   projects = await systemDatabase(PROJECTS_MODULE_ID);
   files = await systemDatabase(FILES_MODULE_ID);
   const transcripts = await systemDatabase(TRANSCRIPTS_MODULE_ID);
@@ -189,6 +216,38 @@ beforeAll(async () => {
   await link(filesRecipe, scanOfBorscht, borscht);
   await link(filesRecipe, scanOfBorschtAndHome, borscht);
   await link(filesProjects, scanOfBorschtAndHome, home);
+
+  // What a visible item names through the relation keys a Semp ref reads: a Files item that names an open Project, the
+  // system project of the Book database and a Recipe (Files has no `people` property; its schema is unlocked above),
+  // and a Task whose project is the system project of the Book database.
+  const filesPeople = (
+    await inTenant(() =>
+      cp.createRelationProperty({
+        sourceDatabaseId: files.id,
+        key: "people",
+        name: "people",
+        targetDatabaseId: recipes.id,
+        cardinality: "many_to_many",
+      }),
+    )
+  ).property;
+  scanNamingBorscht = await newItem(files, { name: "Scan that names a Recipe", type: "pdf" });
+  await link(filesProjects, scanNamingBorscht, home);
+  await link(filesProjects, scanNamingBorscht, booksProject);
+  await link(filesPeople, scanNamingBorscht, borscht);
+  const tasks = await systemDatabase(TASKS_MODULE_ID);
+  const tasksProject = await inTenant(() => cp.getPropertyByKey(tasks.id, "project"));
+  if (!tasksProject) throw new Error("Tasks has no project property");
+  taskOfBooksProject = await newItem(tasks, { name: "Read Dune", date: "2026-11-02" });
+  await link(tasksProject, taskOfBooksProject, booksProject);
+  seriesOfBooksProject = await inTenant(() =>
+    startTaskSeries(dataPool, {
+      databaseId: tasks.id,
+      itemId: taskOfBooksProject.id,
+      mode: "fixed",
+      rule: { kind: "weekdays", days: ["mon"] },
+    }),
+  );
   borschtStep = await writeStep(borscht.id, "Simmer the beets");
   homeNote = await writeStep(home.id, "Paint the fence");
   await inTenant(() => cp.softDeleteItem(recipes.id, trashedStew.id));
@@ -534,4 +593,397 @@ describe("the items a disabled app module hides", () => {
 
     expect(hidden).toEqual(new Set([borscht.id]));
   });
+});
+
+const relationsSchema = z.object({
+  relations: z.record(
+    z.string(),
+    z.object({
+      names: z.array(z.string()),
+      truncated: z.boolean(),
+      hidden: z.array(z.object({ id: z.string(), hidden: z.literal(true) })).optional(),
+    }),
+  ),
+});
+
+/** The relation `key` of what a read of a reference handed over. */
+function relationOf(context: Awaited<ReturnType<typeof readRef>>, key: string) {
+  const relation = relationsSchema.parse(context?.details).relations[key];
+  if (!relation) throw new Error(`The context lists no relation ${key}`);
+  return relation;
+}
+
+const nameOf = (item: ItemRow): string => z.string().parse(item.properties.name);
+
+interface RelationCase {
+  name: string;
+  /** The app module whose switch hides the target. */
+  module: AppModuleKey;
+  /** A visible item, read through one kind of ref. */
+  ref: () => SempMessageRef;
+  key: string;
+  hiddenTarget: () => ItemRow;
+  /** The names of the targets that no app module hides. */
+  kept: string[];
+}
+
+const RELATION_CASES: RelationCase[] = [
+  {
+    name: "the system project of the Book database that a Files item names",
+    module: "books",
+    ref: () => itemRef(scanNamingBorscht),
+    key: "projects",
+    hiddenTarget: () => booksProject,
+    kept: ["Home"],
+  },
+  {
+    name: "a Recipe that a Files item names",
+    module: "recipes",
+    ref: () => itemRef(scanNamingBorscht),
+    key: "people",
+    hiddenTarget: () => borscht,
+    kept: [],
+  },
+  {
+    name: "the system project of the Book database that a Task names",
+    module: "books",
+    ref: () => itemRef(taskOfBooksProject),
+    key: "project",
+    hiddenTarget: () => booksProject,
+    kept: [],
+  },
+  {
+    name: "the system project of the Book database that a Task names, read as a trace",
+    module: "books",
+    ref: () => ({
+      kind: "taskTrace",
+      itemId: taskOfBooksProject.id,
+      databaseId: taskOfBooksProject.databaseId,
+      traceDay: "2026-11-02",
+    }),
+    key: "project",
+    hiddenTarget: () => booksProject,
+    kept: [],
+  },
+  {
+    name: "the system project of the Book database that a Task names, read as an occurrence",
+    module: "books",
+    ref: () => ({ kind: "taskOccurrence", seriesId: seriesOfBooksProject, occurrenceDate: "2026-11-09" }),
+    key: "project",
+    hiddenTarget: () => booksProject,
+    kept: [],
+  },
+];
+
+const READERS = [
+  { name: "no reader", reader: (): SempRefReader | undefined => undefined },
+  { name: "an agent project", reader: (): SempRefReader | undefined => ({ agentProjectItemId: home.id }) },
+];
+
+describe.each(READERS)("the relations of a Semp reference to a visible item, read by $name", ({ reader }) => {
+  it.each(RELATION_CASES)(
+    "leave out $name while its app module is off and name it again, unchanged, once it is on",
+    async ({ module, ref, key, hiddenTarget, kept }) => {
+      await setModules(ALL_ON);
+      const whileOn = await readRef(ref(), reader());
+      expect(relationOf(whileOn, key).names).toContain(nameOf(hiddenTarget()));
+
+      await setModules({ [module]: false });
+      const whileOff = await readRef(ref(), reader());
+      // Omitted, not marked: no `hidden` entry stands for the target either.
+      expect(relationOf(whileOff, key)).toEqual({ names: kept, truncated: false });
+      expect(JSON.stringify(whileOff)).not.toContain(hiddenTarget().id);
+
+      await setModules({ [module]: true });
+      await expect(readRef(ref(), reader())).resolves.toEqual(whileOn);
+    },
+  );
+});
+
+const inboxRelatedSchema = z.object({ inboxRelated: z.object({ items: z.array(z.object({ id: z.string() })) }) });
+
+describe("a proposal card that writes to a database of a disabled app module", () => {
+  let recipeCard: { sourceId: string; cardId: string };
+  let projectCard: { sourceId: string; cardId: string };
+  let recipeCardRef: SempMessageRef;
+  let projectCardRef: SempMessageRef;
+
+  beforeAll(async () => {
+    // A revise validates the envelope as the route does, so the cards are written while their targets are open.
+    await setModules(ALL_ON);
+    recipeCard = await createInboxCardThread(dataPool, tenantId, {
+      target: recipes.id,
+      properties: { name: "Beef goulash" },
+    });
+    projectCard = await createInboxCardThread(dataPool, tenantId, {
+      target: projects.id,
+      properties: { name: "Garden shed" },
+    });
+    const refTo = async (cardId: string): Promise<SempMessageRef> => {
+      const card = await inTenant(() => cp.findItem(cardId));
+      if (!card) throw new Error("The card is missing");
+      return itemRef(card);
+    };
+    recipeCardRef = await refTo(recipeCard.cardId);
+    projectCardRef = await refTo(projectCard.cardId);
+  }, SEEDING_TEST_TIMEOUT_MS);
+
+  it("is omitted from the context of a ref to it while its app module is off and read again once it is on", async () => {
+    await setModules(ALL_ON);
+    const whileOn = await readRef(recipeCardRef);
+    expect(JSON.stringify(whileOn)).toContain("Beef goulash");
+
+    await setModules({ recipes: false });
+    await expect(readRef(recipeCardRef)).resolves.toBeNull();
+    // A card that writes to an open database is read as before.
+    await expect(readRef(projectCardRef)).resolves.toMatchObject({ state: "active" });
+
+    await setModules({ recipes: true });
+    await expect(readRef(recipeCardRef)).resolves.toEqual(whileOn);
+  });
+
+  it("is omitted from the refs served to clients while its app module is off, and served again once it is on", async () => {
+    await setModules(ALL_ON);
+    const threadId = await sendThread([[recipeCardRef, projectCardRef]]);
+    const whileOn = await servedMessages(threadId);
+    expect(whileOn.map(({ context }) => itemIdsOf(context))).toEqual([[recipeCard.cardId, projectCard.cardId]]);
+
+    await setModules({ recipes: false });
+    const whileOff = await servedMessages(threadId);
+    expect(whileOff.map(({ context }) => itemIdsOf(context))).toEqual([[projectCard.cardId]]);
+    expect(await storedContexts(threadId)).toEqual([[recipeCardRef, projectCardRef]]);
+
+    await setModules({ recipes: true });
+    expect(await servedMessages(threadId)).toEqual(whileOn);
+  });
+
+  it("is one of the items the app module hides, and a card that writes to an open database is not", async () => {
+    const ids = [recipeCard.cardId, projectCard.cardId, recipeCard.sourceId, projectCard.sourceId];
+    await setModules(ALL_ON);
+    await expect(inTransaction((client) => listAppModuleHiddenItemIds(client, ids, { lock: "" }))).resolves.toEqual(
+      new Set(),
+    );
+
+    await setModules({ recipes: false });
+    for (const lock of ["", " FOR SHARE"] as const) {
+      await expect(inTransaction((client) => listAppModuleHiddenItemIds(client, ids, { lock }))).resolves.toEqual(
+        new Set([recipeCard.cardId]),
+      );
+    }
+  });
+
+  it("is left out of the related items of the Inbox item it was written for while its app module is off, and listed again once it is on", async () => {
+    await setModules(ALL_ON);
+    const sourceRef = async (sourceId: string): Promise<SempMessageRef> => {
+      const source = await inTenant(() => cp.findItem(sourceId));
+      if (!source) throw new Error("The Inbox item is missing");
+      return itemRef(source);
+    };
+    const relatedIds = (context: Awaited<ReturnType<typeof readRef>>) =>
+      inboxRelatedSchema.parse(context?.details).inboxRelated.items.map((item) => item.id);
+    const whileOn = await readRef(await sourceRef(recipeCard.sourceId));
+    expect(relatedIds(whileOn)).toEqual([recipeCard.cardId]);
+    expect(JSON.stringify(whileOn)).toContain("Beef goulash");
+
+    await setModules({ recipes: false });
+    const whileOff = await readRef(await sourceRef(recipeCard.sourceId));
+    expect(relatedIds(whileOff)).toEqual([]);
+    expect(JSON.stringify(whileOff)).not.toContain(recipeCard.cardId);
+    expect(JSON.stringify(whileOff)).not.toContain("Beef goulash");
+    // The Inbox item of a card that writes to an open database lists it as before.
+    expect(relatedIds(await readRef(await sourceRef(projectCard.sourceId)))).toEqual([projectCard.cardId]);
+
+    await setModules({ recipes: true });
+    await expect(readRef(await sourceRef(recipeCard.sourceId))).resolves.toEqual(whileOn);
+  });
+});
+
+describe("the change cards served with a reply", () => {
+  interface Cast {
+    goulash: ItemRow;
+    emma: ItemRow;
+    goulashScan: ItemRow;
+    garden: ItemRow;
+  }
+
+  const turnSetup = (): TurnSetup => ({ admin: adminPool, runtime: dataPool, tenant: tenantId });
+
+  /** A Recipe, a Book, a Files item linked only to the Recipe and a Project, each its own. */
+  async function newCast(): Promise<Cast> {
+    const goulash = await newItem(recipes, { name: "Goulash" });
+    const goulashScan = await newItem(files, { name: "Goulash scan", type: "png" });
+    await inTenant(() =>
+      cp.createRelation({
+        relationPropertyId: filesRecipe.id,
+        callerItemId: goulashScan.id,
+        targetItemId: goulash.id,
+      }),
+    );
+    return {
+      goulash,
+      goulashScan,
+      emma: await newItem(books, { name: "Emma" }),
+      garden: await newItem(projects, { name: "Garden" }),
+    };
+  }
+
+  /**
+   * A reply that renamed `items`: the items are renamed through the choke point, then the reply that says so is played
+   * and finished with the production writers and the production projector, which store its change cards.
+   */
+  async function replyThatRenamed(items: readonly ItemRow[]): Promise<PlayedTurn> {
+    const renamed = items.map((item) => ({ item, from: nameOf(item), to: `${nameOf(item)} (renamed)` }));
+    for (const { item, to } of renamed) {
+      await inTenant(() =>
+        cp.updateItem({ databaseId: item.databaseId, itemId: item.id, propertiesPatch: { name: to } }),
+      );
+    }
+    const calls = renamed.flatMap(({ item, from, to }, index) => {
+      const call = {
+        toolCallId: `rename-${index}`,
+        name: "item_patch",
+        operation: "item.patch",
+        targetItemId: item.id,
+      };
+      return [
+        toolUseEvent({ ...call, args: { itemId: item.id, properties: { name: to }, ifVersion: "v" } }, 5 + index * 10),
+        toolResultEvent(call, 9 + index * 10, {
+          text: JSON.stringify({ id: item.id, databaseId: item.databaseId, properties: { name: to } }),
+          details: { error: false, changes: [{ key: "name", before: from, after: to }] },
+        }),
+      ];
+    });
+    const turn = await playTurn(turnSetup(), [
+      userMessageEvent(),
+      turnStartEvent(1),
+      ...calls,
+      turnEndEvent(20 + items.length * 10),
+    ]);
+    await finishPlayedTurn(turnSetup(), turn, "done");
+    return turn;
+  }
+
+  /** The reply as the route serves it. */
+  async function servedReply(turn: PlayedTurn) {
+    const page = await inTransaction((client) => listSempThreadMessages(client, turn.threadId, 50, null));
+    const row = page.rows.find((candidate) => candidate.id === turn.messageId);
+    if (!row) throw new Error("The reply is missing from the history");
+    return row;
+  }
+
+  async function storedChanges(turn: PlayedTurn): Promise<unknown> {
+    const { rows } = await adminPool.query<{ changes: unknown }>("SELECT changes FROM semp_messages WHERE id = $1", [
+      turn.messageId,
+    ]);
+    if (!rows[0]) throw new Error("The stored reply is missing");
+    return rows[0].changes;
+  }
+
+  const idsOf = (reply: Awaited<ReturnType<typeof servedReply>>): string[] =>
+    (reply.changes ?? []).map((card) => card.itemId);
+
+  it("omit the cards of the items that disabled app modules hide, keep the stored cards and serve them again once the app modules are on", async () => {
+    await setModules(ALL_ON);
+    const cast = await newCast();
+    const turn = await replyThatRenamed([cast.goulash, cast.emma, cast.goulashScan, cast.garden]);
+    const stored = await storedChanges(turn);
+    const whileOn = await servedReply(turn);
+    expect(idsOf(whileOn)).toEqual([cast.goulash.id, cast.emma.id, cast.goulashScan.id, cast.garden.id]);
+
+    await setModules({ books: false, recipes: false });
+    const whileOff = await servedReply(turn);
+
+    expect(idsOf(whileOff)).toEqual([cast.garden.id]);
+    // Nothing of a hidden item is in a card: not its id, its title before or after the reply, or its values.
+    const served = JSON.stringify(whileOff.changes);
+    for (const hidden of [cast.goulash, cast.emma, cast.goulashScan]) {
+      expect(served).not.toContain(hidden.id);
+      expect(served).not.toContain(nameOf(hidden));
+    }
+    expect(await storedChanges(turn)).toEqual(stored);
+
+    await setModules(ALL_ON);
+    expect((await servedReply(turn)).changes).toEqual(whileOn.changes);
+    expect(await storedChanges(turn)).toEqual(stored);
+  });
+
+  it.each([
+    { off: { books: false, recipes: true }, served: ["goulash", "goulashScan", "garden"] as const },
+    { off: { books: true, recipes: false }, served: ["emma", "garden"] as const },
+  ])("omit only the cards of the app module that is off: $off", async ({ off, served }) => {
+    await setModules(ALL_ON);
+    const cast = await newCast();
+    const turn = await replyThatRenamed([cast.goulash, cast.emma, cast.goulashScan, cast.garden]);
+
+    await setModules(off);
+
+    expect(idsOf(await servedReply(turn))).toEqual(served.map((name) => cast[name].id));
+  });
+
+  it("serve a reply whose cards are all hidden without a changes key, and with its cards once the app module is on", async () => {
+    await setModules(ALL_ON);
+    const cast = await newCast();
+    const turn = await replyThatRenamed([cast.goulash, cast.goulashScan]);
+
+    await setModules({ recipes: false });
+    expect(Object.hasOwn(await servedReply(turn), "changes")).toBe(false);
+
+    await setModules({ recipes: true });
+    expect(idsOf(await servedReply(turn))).toEqual([cast.goulash.id, cast.goulashScan.id]);
+  });
+});
+
+describe("the switches and items of another tenant", () => {
+  let otherTenantId: string;
+  let lentils: ItemRow;
+
+  const inOtherTenant = <T>(fn: (client: PoolClient) => Promise<T>): Promise<T> =>
+    runInTenant(otherTenantId, () => withTransaction(dataPool, fn));
+
+  beforeAll(async () => {
+    otherTenantId = await createTestTenant(adminPool);
+    await createUser(adminPool, {
+      tenantId: otherTenantId,
+      email: `${randomUUID()}@example.test`,
+      passwordHash: "unused",
+    });
+    await runInTenant(otherTenantId, () => seedSystem(dataPool));
+    const otherRecipes = await runInTenant(otherTenantId, () =>
+      withTransaction(dataPool, (client) => getDatabaseByModuleId(client, RECIPES_MODULE_ID)),
+    );
+    if (!otherRecipes) throw new Error("The other tenant has no Recipes database");
+    lentils = await runInTenant(otherTenantId, () =>
+      cp.createItem({ databaseId: otherRecipes.id, properties: { name: "Lentils" } }),
+    );
+  }, SEEDING_TEST_TIMEOUT_MS);
+
+  it.each([
+    { own: true, other: false },
+    { own: false, other: true },
+  ])(
+    "read and serve a Recipe as the switch of its own tenant says (recipes on: $own), whatever the switch of another tenant says (recipes on: $other)",
+    async ({ own, other }) => {
+      await setModules({ recipes: own });
+      await setAppModulesForTest(dataPool, otherTenantId, { recipes: other });
+
+      const ownRead = await readRef(itemRef(borscht));
+      const otherRead = await inOtherTenant((client) => readSempRefContext(client, itemRef(lentils)));
+      const ownServed = await inTransaction((client) => resolveSempHistoryContexts(client, [[itemRef(borscht)]]));
+      const otherServed = await inOtherTenant((client) => resolveSempHistoryContexts(client, [[itemRef(lentils)]]));
+
+      expect(ownRead === null).toBe(!own);
+      expect(otherRead === null).toBe(!other);
+      expect(ownServed.flat().length).toBe(own ? 1 : 0);
+      expect(otherServed.flat().length).toBe(other ? 1 : 0);
+      // An id of the other tenant names no item here: it is in no set, whatever either switch says.
+      for (const lock of ["", " FOR SHARE"] as const) {
+        await expect(
+          inTransaction((client) => listAppModuleHiddenItemIds(client, [borscht.id, lentils.id], { lock })),
+        ).resolves.toEqual(own ? new Set() : new Set([borscht.id]));
+        await expect(
+          inOtherTenant((client) => listAppModuleHiddenItemIds(client, [borscht.id, lentils.id], { lock })),
+        ).resolves.toEqual(other ? new Set() : new Set([lentils.id]));
+      }
+    },
+  );
 });

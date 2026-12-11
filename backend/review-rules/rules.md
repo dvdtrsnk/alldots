@@ -139,4 +139,6 @@
   project and a linked-only Files or Inbox item show through it: high.
   A new reader of the refs stored on Semp messages (an agent's context, a read allowance, a payload a client
   receives) must also leave out the `item`, `block` and `transcriptSegment` refs whose item a disabled app module
-  hides (`listAppModuleHiddenItemIds`), or the ref shows an item of a closed database through it: high.
+  hides (`listAppModuleHiddenItemIds`), or the ref shows an item of a closed database through it: high. So must
+  a path that resolves a stored item id into a payload for a client or an agent, such as the change cards of a reply
+  (`resolveSempHistoryChanges`) or the relation targets and related Inbox items of a ref's context: high.

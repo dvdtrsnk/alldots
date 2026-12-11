@@ -8,6 +8,7 @@ import {
   createAgentRun,
   createChokePoint,
   createDocStore,
+  createItemWithClient,
   createUser,
   getDatabaseByModuleId,
   loadFullModuleRegistry,
@@ -43,6 +44,11 @@ let borschtStep: string;
 let home: ItemRow;
 let scanOfBorscht: ItemRow;
 let scanOfBorschtAndHome: ItemRow;
+/** A pending proposal card of the open Processing proposals database whose envelope creates a Recipe. */
+let recipeCard: ItemRow;
+/** Another tenant, with a Recipe of its own. */
+let otherTenant: string;
+let lentils: ItemRow;
 
 const inTenant = <T>(fn: () => Promise<T>) => runInTenant(tenant, fn);
 const setModules = (modules: AppModulesPatch) => setAppModulesForTest(runtime, tenant, modules);
@@ -155,6 +161,31 @@ beforeAll(async () => {
       cp.createRelation({ relationPropertyId: property.id, callerItemId: caller.id, targetItemId: target.id }),
     );
   }
+  const proposals = await database("processingProposals");
+  if (!proposals) throw new Error("The Processing proposals database is missing");
+  const envelope = { entityKind: "database", target: recipes.id, properties: { name: "Beef goulash" } };
+  recipeCard = await inTenant(() =>
+    withTransaction(runtime, (client) =>
+      createItemWithClient(
+        client,
+        {
+          databaseId: proposals.id,
+          properties: { kind: "inbox", status: "proposed", proposal: envelope, aiProposal: envelope },
+        },
+        { allowedSystemKeys: ["kind", "status", "proposal", "aiProposal"] },
+      ),
+    ),
+  );
+  otherTenant = await createTestTenant(admin);
+  await createUser(admin, { tenantId: otherTenant, email: `${randomUUID()}@example.test`, passwordHash: "unused" });
+  await runInTenant(otherTenant, () => seedSystem(runtime));
+  const otherRecipes = await runInTenant(otherTenant, () =>
+    withTransaction(runtime, (client) => getDatabaseByModuleId(client, "recipes")),
+  );
+  if (!otherRecipes) throw new Error("The other tenant has no Recipes database");
+  lentils = await runInTenant(otherTenant, () =>
+    cp.createItem({ databaseId: otherRecipes.id, properties: { name: "Lentils" } }),
+  );
   borschtStep = randomUUID();
   await inTenant(() =>
     createDocStore(runtime).putBlock(
@@ -207,15 +238,17 @@ describe("a Semp turn with a reference to a Recipe", () => {
 
 describe("the per-turn read allowances of the refs of a message", () => {
   /** One allowance row per item the message attaches that no disabled app module hides. */
-  async function allowedItemIds(refs: readonly SempMessageRef[]): Promise<string[]> {
-    const projectItemId = await inTenant(() => createTestProjectItem(runtime));
-    const run = await inTenant(() =>
+  async function allowedItemIds(refs: readonly SempMessageRef[], tenantId = tenant): Promise<string[]> {
+    const projectItemId = await runInTenant(tenantId, () => createTestProjectItem(runtime));
+    const run = await runInTenant(tenantId, () =>
       createAgentRun(runtime, { projectItemId, triggeredBy: "user", task: "attach items" }),
     );
-    await inTenant(() => withTransaction(runtime, (client) => openTurnReadAllowances(client, run.id, refs)));
+    await runInTenant(tenantId, () =>
+      withTransaction(runtime, (client) => openTurnReadAllowances(client, run.id, refs)),
+    );
     const { rows } = await admin.query<{ item_id: string }>(
       "SELECT item_id FROM agent_run_read_allowances WHERE tenant_id = $1 AND agent_run_id = $2 ORDER BY item_id",
-      [tenant, run.id],
+      [tenantId, run.id],
     );
     return rows.map((row) => row.item_id);
   }
@@ -236,6 +269,7 @@ describe("the per-turn read allowances of the refs of a message", () => {
     it.each([
       { name: "a Recipe", item: () => borscht },
       { name: "a Files item linked only to a Recipe", item: () => scanOfBorscht },
+      { name: "a proposal card that creates a Recipe", item: () => recipeCard },
     ])("opens no allowance for $name while recipes is off and opens it once recipes is on", async ({ item }) => {
       await setModules({ recipes: false });
       await expect(allowedItemIds([ref(item())])).resolves.toEqual([]);
@@ -259,4 +293,18 @@ describe("the per-turn read allowances of the refs of a message", () => {
 
     await expect(allowedItemIds([itemRef(borscht), itemRef(home), itemRef(scanOfBorscht)])).resolves.toEqual([home.id]);
   });
+
+  it.each([
+    { own: true, other: false },
+    { own: false, other: true },
+  ])(
+    "opens the allowance of a Recipe as the switch of its own tenant says (recipes on: $own), whatever the switch of another tenant says (recipes on: $other)",
+    async ({ own, other }) => {
+      await setModules({ recipes: own });
+      await setAppModulesForTest(runtime, otherTenant, { recipes: other });
+
+      await expect(allowedItemIds([itemRef(borscht)])).resolves.toEqual(own ? [borscht.id] : []);
+      await expect(allowedItemIds([itemRef(lentils)], otherTenant)).resolves.toEqual(other ? [lentils.id] : []);
+    },
+  );
 });
