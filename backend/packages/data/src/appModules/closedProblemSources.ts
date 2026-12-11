@@ -1,12 +1,14 @@
 import type { NotificationKind } from "../notifications/notificationKinds.js";
 import { appModuleClosedSql, sqlLiteral } from "./closedAppModuleDatabases.js";
+import { AUTOMATION_PROBLEM_KEY_PREFIX } from "../semp/sourceProblemKeys.js";
 import { uuidOrNullSql } from "./closedItemPaths.js";
 
 // A Semp problem and the notifications about it can name an item as their source: the Library metadata job and the
 // transcription job write `item_automation` with the id of the item they ran on. When that item lies in a closed
-// database, the person is not shown the problem or its notifications, whose texts and links name the item. A problem
-// of another source table and a notification of another kind name no item of an app module's databases, so they are
-// never closed here.
+// database, the person is not shown the problem or its notifications, whose texts and links name the item. The Library
+// problem is keyed per database (`automation:<databaseId>`) and keeps the first failing item as its source, which may
+// be purged while the problem stays, so the database named by the key closes it as well. A problem of another source
+// table and a notification of another kind name no item of an app module's databases, so they are never closed here.
 
 const ITEM_SOURCE_TABLE = "item_automation";
 const PROBLEM_SOURCE_TABLE = "semp_problems";
@@ -28,12 +30,30 @@ function itemInClosedDatabaseSql(itemIdSql: string, tenantIdSql: string): string
 }
 
 /**
- * A boolean SQL expression: true when the `semp_problems` row aliased `problemAlias` has an item of a closed database
- * as its source. Reads the switches without a lock, like the other listings.
+ * A boolean SQL expression: true when the database with id `databaseIdSql` in the tenant `tenantIdSql` is closed. A
+ * database that does not exist is not closed.
+ */
+function databaseClosedSql(databaseIdSql: string, tenantIdSql: string): string {
+  return `EXISTS (
+    SELECT 1 FROM databases keyed_database
+     WHERE keyed_database.id = ${databaseIdSql} AND keyed_database.tenant_id = ${tenantIdSql}
+       AND ${appModuleClosedSql("keyed_database", "")})`;
+}
+
+/**
+ * A boolean SQL expression: true when the `semp_problems` row aliased `problemAlias`, active or resolved, has an item
+ * of a closed database as its source, or is the Library problem of a closed database (its key `automation:<id>` names
+ * the database, so it stays closed after the first failing item it names was purged). Reads the switches without a
+ * lock, like the other listings.
  */
 export function problemSourceClosedSql(problemAlias: string): string {
+  const keyedDatabaseId = uuidOrNullSql(
+    `substring(${problemAlias}.dedupe_key from ${AUTOMATION_PROBLEM_KEY_PREFIX.length + 1})`,
+  );
   return `(${problemAlias}.source_table = ${sqlLiteral(ITEM_SOURCE_TABLE)}
-    AND ${itemInClosedDatabaseSql(`${problemAlias}.source_id`, `${problemAlias}.tenant_id`)})`;
+    AND (${itemInClosedDatabaseSql(`${problemAlias}.source_id`, `${problemAlias}.tenant_id`)}
+      OR (starts_with(${problemAlias}.dedupe_key, ${sqlLiteral(AUTOMATION_PROBLEM_KEY_PREFIX)})
+        AND ${databaseClosedSql(keyedDatabaseId, `${problemAlias}.tenant_id`)})))`;
 }
 
 /**

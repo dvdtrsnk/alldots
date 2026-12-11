@@ -489,7 +489,10 @@ and its gates are in
   `item_automation` names an item as its source (the Library metadata and the transcription failures). While that
   item's database is closed, the problem is left out of the active problems, the active count and the services' state
   of `GET /api/semp-status`, and so out of `GET /api/semp-status/summary`, the Overview `problemCount` and the
-  profile's `problemCount`. A notification is left out when it is an `automation_error` with such a source, or a
+  profile's `problemCount`; a problem resolved within the last seven days is likewise left out of its
+  `resolvedRecent`, whose titles name the database or the item. The Library problem is keyed per database
+  (`automation:<databaseId>`) and keeps the first failing item as its source, so the database named by the key closes
+  it too: it stays closed after that item was purged. A notification is left out when it is an `automation_error` with such a source, or a
   `semp_problem` whose problem has one: it is not in `GET /api/notifications/unread` or `/resolved`, `POST
   /api/notifications/mark-all-read` leaves it unread, `POST /api/notifications/:id/visit` answers it as an unknown id,
   and `getNotificationById` answers `null`, so the push job (`notificationFanoutJob.ts`) sends nothing and claims no

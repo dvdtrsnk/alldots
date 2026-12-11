@@ -82,6 +82,12 @@ const NOTIFICATION_COLUMNS =
 const NOT_CLOSED_SQL = `NOT ${notificationSourceClosedSql("n")}`;
 
 /**
+ * The same condition for an `UPDATE` that names the table as `notifications` and no alias: `check-write-safety`
+ * recognises `UPDATE <table> SET` only without one, and a written `UPDATE` must stay in its view.
+ */
+const NOT_CLOSED_UNALIASED_SQL = `NOT ${notificationSourceClosedSql("notifications")}`;
+
+/**
  * Bounds one recovery fetch or mark-all-read sweep so an unbounded backlog cannot force a huge
  * query; a user past the cap converges over further rounds.
  */
@@ -144,8 +150,9 @@ export async function visitNotification(
   notificationId: string,
 ): Promise<NotificationRow | null> {
   const { rows: changed } = await client.query<NotificationDbRow>(
-    `UPDATE notifications n SET read_at = now()
-     WHERE n.id = $1 AND n.user_id = $2 AND n.read_at IS NULL AND ${NOT_CLOSED_SQL}
+    `UPDATE notifications SET read_at = now()
+     WHERE notifications.id = $1 AND notifications.user_id = $2 AND notifications.read_at IS NULL
+       AND ${NOT_CLOSED_UNALIASED_SQL}
      RETURNING ${NOTIFICATION_COLUMNS}`,
     [notificationId, userId],
   );

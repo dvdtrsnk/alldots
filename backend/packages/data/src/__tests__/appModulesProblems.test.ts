@@ -14,6 +14,7 @@ import {
   type LibraryMetadataFetcher,
   type LibraryMetadataJobConfig,
 } from "../library/libraryMetadataJob.js";
+import type { BlobStorageWriter } from "../mail/blobStorage.js";
 import { handleNotificationFanoutTask } from "../notifications/notificationFanoutJob.js";
 import {
   getNotificationById,
@@ -42,6 +43,7 @@ import {
   resetDatabase,
   setAppModulesForTest,
 } from "../testSupport/testDb.js";
+import { purgeExpiredTrash } from "../trash/purgeExpiredTrash.js";
 
 const BOOKS_CONFIG: LibraryMetadataJobConfig = { source: "openLibrary", coverKey: "cover" };
 const MOVIES_CONFIG: LibraryMetadataJobConfig = { source: "tmdb", coverKey: "cover" };
@@ -237,6 +239,52 @@ async function sourcesOfReport(world: World): Promise<string[]> {
   return (await reportOf(world)).problems.map((problem) => problem.source.id ?? "").sort();
 }
 
+/** The Library problem of a database recovers, as the metadata job resolves it once no item of it is in error. */
+function recoverAutomationProblem(world: Pick<World, "id">, databaseId: string): Promise<void> {
+  return inTenant(world, () =>
+    withTransaction(runtime, async (client) => {
+      await resolveProblem(client, { dedupeKey: automationProblemKey(databaseId), resolutionKind: "recovered" });
+    }),
+  );
+}
+
+/** The ids of the problems the status report lists as resolved, newest first. */
+async function resolvedRecentIdsOf(world: World): Promise<string[]> {
+  return (await reportOf(world)).resolvedRecent.map((entry) => entry.id);
+}
+
+async function problemIdOf(world: World, itemId: string): Promise<string> {
+  const { rows } = await admin.query<{ id: string }>(
+    "SELECT id FROM semp_problems WHERE tenant_id = $1 AND source_id = $2",
+    [world.id, itemId],
+  );
+  const row = rows[0];
+  if (!row) throw new Error(`No problem of ${itemId}`);
+  return row.id;
+}
+
+function fakeStorage(): BlobStorageWriter {
+  return {
+    writeStream: () => Promise.reject(new Error("not used by the purge")),
+    readStream: () => {
+      throw new Error("not used by the purge");
+    },
+    delete: async () => {},
+  };
+}
+
+/**
+ * Trashes the item, ages it past the retention (raw SQL: the choke point stamps the transaction's `now()`) and runs
+ * the production purge sweep, which deletes it and its `item_automation` row. The Library problem keeps naming it.
+ */
+async function purgeItem(world: Pick<World, "id">, databaseId: string, itemId: string): Promise<void> {
+  await inTenant(world, () => createChokePoint(runtime).softDeleteItem(databaseId, itemId));
+  await admin.query("UPDATE items SET deleted_at = now() - interval '31 days' WHERE id = $1", [itemId]);
+  expect(await inTenant(world, () => purgeExpiredTrash(runtime, fakeStorage()))).toBe(1);
+  const { rows } = await admin.query("SELECT 1 FROM items WHERE id = $1", [itemId]);
+  expect(rows).toEqual([]);
+}
+
 beforeAll(async () => {
   admin = getTestPool();
   runtime = await createRuntimeRolePool(admin, "alldots_data");
@@ -324,6 +372,77 @@ describe("the problems of a disabled app module", () => {
       expect(await count(own)).toBe(2);
       expect(await count(foreign)).toBe(3);
     }
+  });
+});
+
+describe("the resolved problems of a disabled app module", () => {
+  it("leaves the recovered Book problem out of resolvedRecent and lists it again unchanged once Books is on", async () => {
+    await recoverAutomationProblem(own, own.booksDatabaseId);
+    await recoverAutomationProblem(own, own.moviesDatabaseId);
+    const bookProblemId = await problemIdOf(own, own.bookId);
+    const movieProblemId = await problemIdOf(own, own.movieId);
+    const before = (await reportOf(own)).resolvedRecent;
+    expect(before.map((entry) => entry.id).sort()).toEqual([bookProblemId, movieProblemId].sort());
+
+    await setModules(own, { books: false });
+    const closed = (await reportOf(own)).resolvedRecent;
+    expect(closed).toEqual(before.filter((entry) => entry.id !== bookProblemId));
+
+    await setModules(own, { books: true });
+    expect((await reportOf(own)).resolvedRecent).toEqual(before);
+  });
+
+  it("follows the switch of its own tenant only", async () => {
+    await recoverAutomationProblem(own, own.booksDatabaseId);
+    await recoverAutomationProblem(foreign, foreign.booksDatabaseId);
+
+    await setModules(own, { books: false });
+
+    expect(await resolvedRecentIdsOf(own)).toEqual([]);
+    expect(await resolvedRecentIdsOf(foreign)).toEqual([await problemIdOf(foreign, foreign.bookId)]);
+  });
+});
+
+describe("the Library problem of a disabled app module whose first failing item was purged", () => {
+  beforeEach(async () => {
+    await purgeItem(own, own.booksDatabaseId, own.bookId);
+  });
+
+  it("leaves the problem, its count and its notification out while Books is off and brings them back once it is on", async () => {
+    const problemId = await problemIdOf(own, own.bookId);
+    expect(await activeProblemCountOf(own, own.bookId)).toBe(1);
+    for (const count of Object.values(PROBLEM_COUNTS)) expect(await count(own)).toBe(3);
+    expect((await reportOf(own)).problems.map((problem) => problem.id)).toContain(problemId);
+    expect(await unreadIdsOf(own)).toContain(ownNotifications.bookProblem);
+
+    await setModules(own, { books: false });
+    expect((await reportOf(own)).problems.map((problem) => problem.id)).not.toContain(problemId);
+    for (const count of Object.values(PROBLEM_COUNTS)) expect(await count(own)).toBe(2);
+    expect(await unreadIdsOf(own)).not.toContain(ownNotifications.bookProblem);
+    expect(await inTenant(own, () => getNotificationById(runtime, ownNotifications.bookProblem))).toBeNull();
+    expect(await activeProblemCountOf(own, own.bookId)).toBe(1);
+
+    await setModules(own, { books: true });
+    expect((await reportOf(own)).problems.map((problem) => problem.id)).toContain(problemId);
+    for (const count of Object.values(PROBLEM_COUNTS)) expect(await count(own)).toBe(3);
+    expect(await unreadIdsOf(own)).toContain(ownNotifications.bookProblem);
+  });
+
+  it("leaves the recovered problem out of resolvedRecent while Books is off", async () => {
+    await recoverAutomationProblem(own, own.booksDatabaseId);
+    const problemId = await problemIdOf(own, own.bookId);
+    expect(await resolvedRecentIdsOf(own)).toEqual([problemId]);
+
+    await setModules(own, { books: false });
+    expect(await resolvedRecentIdsOf(own)).toEqual([]);
+
+    await setModules(own, { books: true });
+    expect(await resolvedRecentIdsOf(own)).toEqual([problemId]);
+  });
+
+  it("leaves the problem of the other app module listed", async () => {
+    await setModules(own, { books: false });
+    expect(await sourcesOfReport(own)).toContain(own.movieId);
   });
 });
 
