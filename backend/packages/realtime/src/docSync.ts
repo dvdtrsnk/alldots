@@ -141,8 +141,9 @@ export function createDocSyncRegistry(pool: Pool): DocSyncRegistry {
           const found = await getDocById(client, docId);
           if (!found) return null;
           const [item] = await getItemsByIdsIncludingDeleted(client, [found.itemId]);
+          if (!item) return null;
           const closed = await listClosedAppModuleDatabaseIds(client, { lock: "" });
-          return item && closed.has(item.databaseId) ? null : found;
+          return closed.has(item.databaseId) ? null : found;
         }),
       );
       if (!doc) {
