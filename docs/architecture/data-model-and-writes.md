@@ -582,11 +582,14 @@ and its gates are in
     module waits for a read that passed. The `item_origins` rows are not changed, and the origin is served as before
     once the app module is on.
 - **Realtime**. A call of `setAppModules` that changes at least one value publishes after commit the tenant-wide
-  scope `appModules` and `overview`, and one `schema` invalidation per database of each changed app module. A call
-  that changes nothing, or whose transaction rolls back, publishes nothing. Those `schema` invalidations carry
-  `appModuleSwitch`, which makes the realtime server send them without checking the closed databases, so one
-  about a database that has just closed arrives; every other invalidation about a closed database is withheld
-  ([Realtime](edges-io-and-errors.md#realtime)).
+  scope `appModules` and `overview`, and one `schema` invalidation per database of each changed app module. It also
+  refreshes the badge of the tenant's person, because the pending approvals the badge counts leave out those of a
+  disabled app module: after commit a `badgeCounts` invalidation scoped to that person, and, in the call's own
+  transaction, the debounced device badge refresh job (`badge-refresh:<userId>`). A tenant without a person gets
+  neither. A call that changes nothing, or whose transaction rolls back, publishes and queues nothing. Those `schema`
+  invalidations carry `appModuleSwitch`, which makes the realtime server send them without checking the closed
+  databases, so one about a database that has just closed arrives; every other invalidation about a closed database is
+  withheld ([Realtime](edges-io-and-errors.md#realtime)).
 - **Problems and notifications** (`appModules/closedProblemSources.ts`). A `semp_problems` row whose `source_table` is
   `item_automation` names an item as its source (the Library metadata and the transcription failures). While that
   item's database is closed, the problem is left out of the active problems, the active count and the services' state
