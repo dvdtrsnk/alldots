@@ -50,8 +50,8 @@ export interface IngestUploadedFileResult {
 
 /**
  * `POST /api/files`: streams bytes to storage, then dedupes by content hash and reuses or creates the Files item in
- * one transaction. The blob is locked before checking for an existing Files item, so a concurrent filing waits and
- * then sees the committed item.
+ * one transaction. A Files item that is a satellite of a disabled app module is never reused. The blob is locked
+ * before checking for an existing Files item, so a concurrent filing waits and then sees the committed item.
  *
  * Bytes must be written before the transaction because the hash only exists afterwards. On rollback they are garbage
  * and deleted from the `catch`; on a dedup hit they are deleted after commit, because a failed delete inside the
@@ -114,7 +114,9 @@ export async function ingestUploadedFileWithTransaction<T>(
         throw new ValidationError("Invalid blob reference", { field: "file" });
       }
       await recordDetectedBlobMimeType(client, blob.id, detected?.mimeType ?? UNKNOWN_CONTENT_MIME);
-      const existing = await findFileItemByBlobId(client, input.filesDatabaseId, blob.id);
+      // The answer reaches the person, so a Files item that only a disabled app module has is no match: the bytes
+      // get an item of their own, as they would if that item did not exist.
+      const existing = await findFileItemByBlobId(client, input.filesDatabaseId, blob.id, { hideSatellites: true });
       const item =
         existing ??
         (await createItemWithClient(client, {

@@ -1242,6 +1242,10 @@ on-demand content and attachment reads and the provider search.
   on again it is listed, counted and confirmable.
 - `GET /api/inbox-types` leaves out an active type whose target database is closed (`listClosedInboxTargetKeys`, which
   recognition and the target catalog use as well).
+- `GET /api/proposals/:id/options` (`listProposalOptions`) offers no item a disabled app module hides
+  (`listAppModuleSatelliteIds`): not a page under a hidden host for `page`, and not the system project of a closed
+  database, even when the card's own envelope names it as the current value. It reads the switches without a lock, as
+  the listings do, and offers what it offered before once the app module is on.
 - Confirm, recompute and revise (`proposalActions.ts`, `proposalConfirm.ts`, `proposalRecompute.ts`), and the thread
   revise and split (`proposalThreadRevision.ts`, `proposalSplit.ts`, the `inbox.proposal.revise` and
   `inbox.proposal.split` tools) answer a closed card with 403 `app_module_disabled` and write nothing, whatever the

@@ -856,9 +856,11 @@ never locked by an Event trash (it must not wait for an open transcription match
 
 ### Uploads and attach
 
-- An upload streams outside the transaction, then takes the blob `FOR UPDATE`, looks for the live Files item and
-  creates it through the choke point if absent. Duplicate bytes are cleaned after commit; a failed transaction deletes
-  only its own new bytes.
+- An upload streams outside the transaction, then takes the blob `FOR UPDATE`, looks for the lowest-id live Files item
+  that is not a satellite of a disabled app module (`findFileItemByBlobId` with `hideSatellites`) and creates it through
+  the choke point if absent, so bytes that only a hidden item holds get an item of their own while the app module is
+  off and reuse the first item again once it is on. Duplicate bytes are cleaned after commit; a failed transaction
+  deletes only its own new bytes.
 - Attach (`blobs/uploadAttachTarget.ts`, `attachUploadedFileWithClient`), still under the blob lock: target row
   `FOR UPDATE NOWAIT`, then the Files row `NOWAIT`, then a recheck that the Files item's `file.blobId` is the ingested
   blob. 55P03, a trashed Files item or a mismatch answer `409 upload_attach_conflict`; every attach failure marks the
