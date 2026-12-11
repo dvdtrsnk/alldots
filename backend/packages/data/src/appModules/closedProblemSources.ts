@@ -2,10 +2,11 @@ import type { NotificationKind } from "../notifications/notificationKinds.js";
 import { appModuleClosedSql, sqlLiteral } from "./closedAppModuleDatabases.js";
 import { uuidOrNullSql } from "./closedItemPaths.js";
 
-// A Semp problem and the notifications about it can name an item as their source. When that item lies in a closed
-// database, the person is not shown the problem or the notification: their titles and links name the item. Only
-// `item_automation` rows carry an item id as their source (the Library metadata job and the transcription job);
-// every other source table names something outside the databases of an app module.
+// A Semp problem and the notifications about it can name an item as their source: the Library metadata job and the
+// transcription job write `item_automation` with the id of the item they ran on. When that item lies in a closed
+// database, the person is not shown the problem or its notifications, whose texts and links name the item. A problem
+// of another source table and a notification of another kind name no item of an app module's databases, so they are
+// never closed here.
 
 const ITEM_SOURCE_TABLE = "item_automation";
 const PROBLEM_SOURCE_TABLE = "semp_problems";
