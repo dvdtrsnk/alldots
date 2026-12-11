@@ -56,8 +56,10 @@ internal fun nextReconnectDelayMillis(attempt: Int, random: () -> Double): Long 
  * switched drops what the window kept of the databases it closes or reopens ([AuthenticatedApi.appModulesSwitched]:
  * every answer the offline layer kept, and the schema the collection reads hold) before it tells the offline layer
  * and before it raises every topic, so the screens that read again go to the server. The server does not replay
- * frames, so a switch made on another device while the socket was away is not seen as one: the answers kept stay
- * until they are read again.
+ * frames, so each connect, which is also how a window coming to the foreground ([start] after [stop]) reconnects,
+ * reads the app modules from the server before it tells the offline layer ([LoadedAppModules.refresh]): a list that
+ * differs from the one the window loaded is applied as a frame is, without one. A connect that cannot read the list
+ * applies nothing, and the first connect of a window only loads it.
  */
 class SyncSocket internal constructor(
     private val api: AuthenticatedApi,
@@ -111,6 +113,9 @@ class SyncSocket internal constructor(
     }
 
     private suspend fun listen(session: DefaultClientWebSocketSession) = coroutineScope {
+        // First of all, as for a frame: connected() ends an offline state and tells the windows to read again, and what
+        // they then read must not be an answer that a switch made while the socket was away closed.
+        api.loadedAppModules.refresh()
         offline?.connected()
         val databases = databaseKeys()
         changes.raise(SyncTopic.entries.toSet())

@@ -111,14 +111,15 @@ internal class OfflineStore(
      * local text. The queue, the pages with a local text the server does not have yet, and the person stay. The
      * account in use goes on keeping answers and pages, except for those whose request went out before the clear
      * ([KeptAnswers.keep], [KeptPages.keep]). The count and the removal happen under one hold of the lock, so a reader
-     * of the count ([answersClearedNow]) never sees the new number before the removal is done.
+     * of the count ([answersClearedNow]) never sees the new number before the removal is done. Answers the new count.
      */
-    suspend fun clearAnswers() = withContext(dispatcher) {
+    suspend fun clearAnswers(): Long = withContext(dispatcher) {
         lock.withLock {
             answersCleared += 1
             answers.reset()
             listCacheDirectory(root).forEach { deleteCachePath("$root/$it/$ANSWERS") }
             pages.removeServerCopies()
+            answersCleared
         }
     }
 

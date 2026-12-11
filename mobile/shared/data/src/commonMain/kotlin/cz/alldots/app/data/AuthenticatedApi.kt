@@ -31,8 +31,9 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
  *
  * An app module switched on or off closes or reopens databases for every read, so what the device keeps of them is
  * dropped ([appModulesSwitched]) when its own `PATCH /api/app-modules` succeeded, before the open screens are told to
- * read again, and when the sync socket receives the frame of a switch made anywhere. What is kept is shared by every
- * window of the process, and so is the count of the switches that [HttpCollectionReads] reads its schema again by.
+ * read again, when the sync socket receives the frame of a switch made anywhere, and when the list the socket reads on
+ * a connect differs from the one this window loaded ([loadedAppModules]). What is kept is shared by every window of
+ * the process, and so is the count of the switches that [HttpCollectionReads] reads its schema again by.
  */
 @OptIn(ExperimentalAtomicApi::class)
 class AuthenticatedApi(
@@ -84,6 +85,9 @@ class AuthenticatedApi(
      */
     internal suspend fun appModuleSwitches(): Long = offline?.store?.answersClearedNow() ?: switches.load()
 
+    /** The app modules this window last learned, which the sync socket reads again on every connect. */
+    internal val loadedAppModules = LoadedAppModules(this)
+
     /** The session the calls go out with, or `null` when nobody is signed in. */
     fun session(): StoredSession? = storage.load()
 
@@ -91,11 +95,23 @@ class AuthenticatedApi(
      * Drops what the device kept of the databases an app module closes or reopens: the answers and the pages the
      * offline layer keeps are removed and the switch is counted ([appModuleSwitches]) in one step
      * ([OfflineStore.clearAnswers]). A part that stamps its copy with the new number therefore read it after the
-     * removal, from the server and not from a kept answer.
+     * removal, from the server and not from a kept answer. Answers the new number.
      */
-    internal suspend fun appModulesSwitched() {
-        val store = offline?.store
-        if (store == null) switches.addAndFetch(1L) else store.clearAnswers()
+    internal suspend fun appModulesSwitched(): Long {
+        val store = offline?.store ?: return switches.addAndFetch(1L)
+        return store.clearAnswers()
+    }
+
+    /**
+     * Reads [path] from the server whatever the offline layer keeps for it, and does not tell the layer what came
+     * back: the caller does that once it has applied what the answer means for what is kept. A `401` signs the window
+     * out, as for [send].
+     */
+    internal suspend fun readFromServer(path: String): ApiResponse {
+        val session = storage.load() ?: return ApiResponse.Failure(FailureKind.UNAUTHORIZED, null)
+        val response = transmit(session, ApiRequest(HttpMethod.Get, path))
+        if (response is ApiResponse.Failure && response.status == UNAUTHORIZED_STATUS) onSessionRejected()
+        return response
     }
 
     suspend fun send(
@@ -124,7 +140,7 @@ class AuthenticatedApi(
         }
         if (response is ApiResponse.Failure && response.status == UNAUTHORIZED_STATUS) onSessionRejected()
         if (response is ApiResponse.Success) {
-            if (OfflineRoutes.switchesAppModule(method, path)) appModulesSwitched()
+            if (OfflineRoutes.switchesAppModule(method, path)) loadedAppModules.learn(response, appModulesSwitched())
             if (announces(method, path)) changes.announce()
         }
         return response
