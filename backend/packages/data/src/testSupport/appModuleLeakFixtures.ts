@@ -14,6 +14,7 @@ import { insertValueLink } from "../chokePoint/valueLinksStore.js";
 import { requireAffectedRows, withTransaction } from "../db/pool.js";
 import { createDocStore } from "../docs/docStore.js";
 import { createSubpageWithClient } from "../docs/pageOperations.js";
+import { ensureItemAutomation, markItemAutomationError } from "../library/itemAutomationStore.js";
 import { COVER_OVERRIDE_KEY, COVER_SOURCE_KEY } from "../library/libraryModuleContract.js";
 import { recomputeRollupCell } from "../rollup/recompute.js";
 import { PROCESSING_PROPOSALS_MODULE_ID } from "../seed/inboxPipelineKeys.js";
@@ -447,6 +448,13 @@ export async function seedAppModuleLeakData(world: AppModuleLeakWorld, key: AppM
   }
 
   const item = await inTenant(() => chokePoint.createItem({ databaseId: database.id, properties }));
+  // The failure the Library's metadata job stores for an item it could not enrich, which the system health report counts.
+  await inTenant(() =>
+    withTransaction(pool, async (client) => {
+      await ensureItemAutomation(client, item.id);
+      await markItemAutomationError(client, item.id, `Leak ${key} failure ${suffix}`, "providerFailed");
+    }),
+  );
   const trashedItem = await inTenant(() =>
     chokePoint.createItem({ databaseId: database.id, properties: { name: trashedTitle } }),
   );
