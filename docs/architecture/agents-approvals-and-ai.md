@@ -207,15 +207,17 @@ The project set on a mail thread never takes part in a send decision.
   database. A closed database and what is in it answers `not_found`, as an object that does not exist, naming the item,
   property, view or database the request asked for, not `forbidden` like the agent's refusal; the refusal is built by
   the operation (`asMissing` of `assertReaderDatabaseAccess`), so it is the answer that operation gives for an object
-  it cannot find. That holds for the item, relation, property and view reads and for the page operations, the page
-  writes among them (ensure, subpage, duplicate, rename, insert, changes). A page whose host cannot be reached (purged
-  ancestor, cycle) belongs to no closed database, so it is not refused to the person, as it is to an agent. The
-  person's item and relation writes carry no reader: the app-module write check refuses them with 403
-  `app_module_disabled`, as it does for the agent and the client, nor do `page.replace` and the restore of a page
-  version, and the rollup values in the response of a write are hidden as in a read
-  (`hideClosedRollupValuesForWriter`). A REST route
-  that must find a closed object for a write of the person (the relation property of `PUT /api/items/:id/relations/…`,
-  the database of a property create or delete) looks it up without the reader, so the refusal is not that of a lookup.
+  it cannot find. That holds for the item, relation, property and view reads and for every page operation, the page
+  writes among them (ensure, subpage, duplicate, rename, insert, replace, convert, restore of a version, changes). The
+  check runs first, before the page's etag, a block or a version the call names is looked at, so a closed page answers
+  as a missing one to a stale etag, an unknown block or a version too, and a restore answers as the page it cannot
+  find, `Page for item <id> not found`. A page whose host cannot be reached (purged ancestor, cycle) belongs to no
+  closed database, so it is not refused to the person, as it is to an agent. The person's item and relation writes
+  carry no reader: the app-module write check refuses them with 403 `app_module_disabled`, as it does for the agent and
+  the client. The rollup values in the response of a write are hidden as in a read
+  (`hideClosedRollupValuesForWriter`). A REST route that must find a closed object for a write of the person (the
+  relation property of `PUT /api/items/:id/relations/…`, the database of a property create or delete) looks it up
+  without the reader, so the refusal is not that of a lookup.
 - `assertAgentDatabaseAccess` runs in the transaction of the guarded read or write, locking the decision row
   `FOR SHARE`, so a revoke of an existing row waits for passed checks. Never pre-check in the gateway. The same point
   check reads the app-module switch rows `FOR SHARE`, so a `PATCH /api/app-modules` that disables the module waits for

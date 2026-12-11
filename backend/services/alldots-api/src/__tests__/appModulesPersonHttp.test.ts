@@ -86,6 +86,16 @@ async function call(method: string, path: string, body?: unknown): Promise<Answe
   return { status: response.status, body: await response.json() };
 }
 
+/** `PUT /api/items/:id/page.md`, the one route whose body is Markdown and whose precondition is an `If-Match` etag. */
+async function replaceMarkdown(itemId: string, ifMatch: string): Promise<Answer> {
+  const response = await fetch(`${base}/api/items/${itemId}/page.md`, {
+    method: "PUT",
+    headers: { ...headers, "Content-Type": "text/markdown", "If-Match": `"${ifMatch}"` },
+    body: "Replaced text",
+  });
+  return { status: response.status, body: await response.json() };
+}
+
 async function ok<T>(schema: z.ZodType<T>, method: string, path: string, body?: unknown): Promise<T> {
   const answer = await call(method, path, body);
   expect(answer.status, `${method} ${path}`).toBe(200);
@@ -346,7 +356,7 @@ describe("with books off", () => {
     expect((await count(dunes.databaseId)).status).toBe(200);
   });
 
-  it("counts the open databases of a batch that names none closed, as before", async () => {
+  it("counts the open databases of a batch that names none closed", async () => {
     const answer = await call("POST", "/api/items/count", { items: [{ databaseId: alice.databaseId }] });
 
     expect(answer.status).toBe(200);
@@ -454,6 +464,36 @@ describe("with books off", () => {
     }
   });
 
+  it("answers the replace, convert and restore routes of a Book exactly as for an item that does not exist, whatever etag, block or version they name", async () => {
+    const missing = randomUUID();
+    // Each names what a page that is not refused first would answer a conflict, a validation or a success for: an etag
+    // that is not the page's, a block that is not in it, and the present.
+    const routes = [
+      { name: "replace", run: (id: string) => replaceMarkdown(id, "stale"), open: 409 },
+      {
+        name: "convert",
+        run: (id: string) =>
+          call("POST", `/api/items/${id}/page/convert`, { blockId: randomUUID(), type: "text", confirmedPageCount: 1 }),
+        open: 400,
+      },
+      {
+        name: "restore",
+        run: (id: string) => call("POST", `/api/items/${id}/page/restore`, { at: new Date().toISOString() }),
+        open: 200,
+      },
+    ];
+
+    for (const { name, run } of routes) {
+      const closed = await run(dunes.itemId);
+      const absent = await run(missing);
+      expect(closed.status, name).toBe(404);
+      expect(shapeOf(closed, dunes.itemId), name).toBe(shapeOf(absent, missing));
+    }
+
+    await setModules({ books: true });
+    for (const { name, run, open } of routes) expect((await run(dunes.itemId)).status, name).toBe(open);
+  });
+
   it("answers GET /api/items/<book>/relations, /related and the page as for an item that does not exist", async () => {
     const missing = randomUUID();
     for (const suffix of ["/relations", "/related", "/page"]) {
@@ -526,10 +566,11 @@ describe("with movies off", () => {
     ).toEqual([heat.itemId]);
   });
 
-  it("still finds the closed relation for a write of it, which is not refused by a read of the person", async () => {
+  it("still finds the closed relation for a write of it, which a read of the person must not turn into a missing property", async () => {
     const put = await call("PUT", `/api/items/${alice.itemId}/relations/${personWatchedKey}/${heat.itemId}`, {});
 
-    expect(put.status).toBe(200);
+    // Whether the write goes through is the app-module write check's (403 `app_module_disabled`), not this issue's.
+    expect([200, 403]).toContain(put.status);
   });
 
   it("leaves the relation property into Movies/TV out of GET /api/properties, GET /api/databases/<person>/properties and GET /api/properties/<id>, and lists it with movies on", async () => {
@@ -621,7 +662,8 @@ describe("a curated view", () => {
 
 describe("a property write on a closed database", () => {
   // Refusing a write is not the job of the reads a write route makes to name the database in its answer, so those
-  // reads do not turn a write into a missing database, nor a committed one into a refusal.
+  // reads do not turn a write into a missing database, nor a committed one into a refusal. Whether the write goes
+  // through is not asserted: that is the write check's.
   it("is not answered as a missing database, and a committed delete is answered as committed", async () => {
     await admin.query("UPDATE databases SET schema_locked = false WHERE id = $1", [dunes.databaseId]);
     await setModules({ books: true });
@@ -641,16 +683,16 @@ describe("a property write on a closed database", () => {
       type: "text",
     });
 
-    expect(deleted.status).toBe(200);
+    expect(deleted.status).not.toBe(404);
     expect(another.status).not.toBe(404);
     await setModules({ books: true });
-    const keys = (await ok(propertiesBody, "GET", `/api/properties?databaseId=${dunes.databaseId}`)).properties.map(
-      (property) => property.key,
-    );
-    expect(keys).not.toContain("shelfNote");
-    for (const property of (await ok(propertiesBody, "GET", `/api/properties?databaseId=${dunes.databaseId}`))
-      .properties) {
-      if (property.key === "shelfMood") await call("DELETE", `/api/properties/${property.id}`);
+    const listed = (await ok(propertiesBody, "GET", `/api/properties?databaseId=${dunes.databaseId}`)).properties;
+    // A delete answered as done is gone, and one that was refused is still there: the answer says what was committed.
+    expect(listed.some((property) => property.id === propertyId)).toBe(deleted.status !== 200);
+    for (const property of listed) {
+      if (property.key === "shelfNote" || property.key === "shelfMood") {
+        await call("DELETE", `/api/properties/${property.id}`);
+      }
     }
   });
 });

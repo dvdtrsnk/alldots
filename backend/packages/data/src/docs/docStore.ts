@@ -22,7 +22,7 @@ import * as canvas from "./canvas.js";
 import type { CanvasElementInput, CanvasElementData } from "./canvas.js";
 import { openDocVersionAt } from "./docHistory.js";
 import { readPageSummary } from "./pageSummary.js";
-import { restorePageVersionWithClient } from "./docPageRestore.js";
+import { pageNotFound, restorePageVersionWithClient } from "./docPageRestore.js";
 import {
   convertPageToBlockWithClient,
   createSubpageWithClient,
@@ -129,8 +129,8 @@ export function createDocStore(pool: Pool) {
       });
     },
 
-    async replacePageMarkdown(itemId: string, input: ReplacePageMarkdownInput) {
-      return withTransaction(pool, (client) => replacePageMarkdown(client, itemId, input));
+    async replacePageMarkdown(itemId: string, input: ReplacePageMarkdownInput, reader?: DatabaseReader) {
+      return withTransaction(pool, (client) => replacePageMarkdown(client, itemId, input, reader));
     },
 
     /**
@@ -200,8 +200,9 @@ export function createDocStore(pool: Pool) {
     async convertPageToBlock(
       input: PageConvertToBlockInput,
       options: ConvertPageToBlockOptions,
+      reader?: DatabaseReader,
     ): Promise<PageConvertToBlockOutput> {
-      return withTransaction(pool, (client) => convertPageToBlockWithClient(client, input, options));
+      return withTransaction(pool, (client) => convertPageToBlockWithClient(client, input, options, reader));
     },
 
     // ---- page content (blocks) ----
@@ -273,7 +274,7 @@ export function createDocStore(pool: Pool) {
 
     async restoreVersion(itemId: string, at: Date, reader?: DatabaseReader): Promise<PageRestoreOutput> {
       return withTransaction(pool, async (client) => {
-        await assertAgentPageAccess(client, reader, itemId, "write");
+        await assertAgentPageAccess(client, reader, itemId, "write", () => pageNotFound(itemId));
         return restorePageVersionWithClient(client, itemId, at);
       });
     },

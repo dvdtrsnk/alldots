@@ -22,14 +22,17 @@ export interface PageRestoreCheck {
   agentProjectItemId?: string;
 }
 
+/** What a restore answers for an item that has no page, and what the person is told for the page of a closed database. */
+export function pageNotFound(itemId: string): NotFoundError {
+  return new NotFoundError(`Page for item ${itemId} not found`, { resource: "page", itemId });
+}
+
 /** Unknown, trashed, foreign and non-page items answer the same not-found. */
 async function requirePageDoc(client: PoolClient, itemId: string): Promise<DocRow> {
   const [item] = await getItemsByIds(client, [itemId]);
   const locked = item ? await lockItemById(client, item.databaseId, itemId) : null;
   const doc = locked && !locked.deletedAt ? await docsStore.getDocByItemId(client, itemId) : null;
-  if (!doc || doc.kind !== "page") {
-    throw new NotFoundError(`Page for item ${itemId} not found`, { resource: "page", itemId });
-  }
+  if (!doc || doc.kind !== "page") throw pageNotFound(itemId);
   return doc;
 }
 

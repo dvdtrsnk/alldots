@@ -13,6 +13,7 @@ import {
   resetDatabase,
 } from "@alldots/data/testSupport";
 import {
+  appModuleClosedSql,
   createUser,
   hashPassword,
   loadFullModuleRegistry,
@@ -112,7 +113,7 @@ describe("invitation acceptance, end to end (issue #1087)", () => {
     expect(sessionUser["displayName"]).toBe("Ada");
   });
 
-  it("creates the invitee's own tenant and shows the invitee only that tenant's system databases", async () => {
+  it("creates the invitee's own tenant and shows the invitee only that tenant's open system databases", async () => {
     const adminEmail = `admin-${randomUUID()}@example.test`;
     const inviteeEmail = `novak-${randomUUID()}@example.cz`;
     await createUser(adminPool, {
@@ -166,12 +167,21 @@ describe("invitation acceptance, end to end (issue #1087)", () => {
     const newTenantId = tenantRows[0]?.tenant_id;
     if (!newTenantId || newTenantId === getTenantZeroId())
       throw new Error("the invitee must have a tenant of their own");
+    // A new tenant starts with every app module off, and a disabled app module's databases are closed to the person.
     const { rows: ownRows } = await adminPool.query<{ id: string }>(
-      "SELECT id FROM databases WHERE tenant_id = $1 AND system ORDER BY id",
+      `SELECT d.id FROM databases d
+        WHERE d.tenant_id = $1 AND d.system AND NOT ${appModuleClosedSql("d", "")} ORDER BY d.id`,
+      [newTenantId],
+    );
+    const { rows: closedRows } = await adminPool.query<{ id: string }>(
+      `SELECT d.id FROM databases d
+        WHERE d.tenant_id = $1 AND d.system AND ${appModuleClosedSql("d", "")} ORDER BY d.id`,
       [newTenantId],
     );
     expect(ownRows.length).toBeGreaterThan(0);
+    expect(closedRows.length).toBeGreaterThan(0);
     expect([...listedIds].sort()).toEqual(ownRows.map((row) => row.id).sort());
+    for (const closed of closedRows) expect(listedIds).not.toContain(closed.id);
 
     const { rows: adminDatabaseRows } = await adminPool.query<{ database_id: string }>(
       "SELECT database_id FROM items WHERE id = $1",

@@ -96,7 +96,9 @@ export async function assertAgentPageAccess(
   if (reader === undefined) return;
   const walked = await walkPageOwner(client, itemId);
   if ("unreachable" in walked) {
-    // A page without a reachable host is not a page of a closed database, so the person reads it as before.
+    // A page whose host cannot be reached (cycle, chain over the limit, purged or invalid parent) belongs to no closed
+    // database, so the person is not refused it; an agent and an external client keep the error `resolvePageOwner`
+    // throws.
     if (isPersonReader(reader)) return;
     throw walked.unreachable;
   }

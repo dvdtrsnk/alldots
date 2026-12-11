@@ -48,6 +48,8 @@ const LOCK_PATIENCE_MS = 10_000;
 const OPEN_WAIT_MS = 5_000;
 const POLL_MS = 20;
 const PERSON: DatabaseReader = PERSON_READER;
+/** The writer identity of a REST session, which carries no reader of its own. */
+const USER_WRITER: WriterIdentity = { writerKind: "user" };
 
 const metadataResolver: CollectionMetadataResolver = {
   resolve: () => ({
@@ -103,6 +105,11 @@ async function systemDatabase(moduleId: string): Promise<DatabaseRow> {
   const database = await inTransaction((client) => getDatabaseByModuleId(client, moduleId));
   if (!database) throw new Error(`System database ${moduleId} is missing`);
   return database;
+}
+
+async function databaseNow(): Promise<Date> {
+  const { rows } = await adminPool.query<{ now: Date }>("SELECT clock_timestamp() AS now");
+  return rows[0]!.now;
 }
 
 async function errorOf(call: () => Promise<unknown>): Promise<unknown> {
@@ -372,7 +379,7 @@ describe("a database of a disabled app module", () => {
     await expect(inTenant(() => cp.findItem(dune.id, undefined, PERSON))).rejects.toBeInstanceOf(NotFoundError);
   });
 
-  it("does not refuse a sensitive database, which the person reads as before", async () => {
+  it("does not refuse a sensitive database, which sensitivity does not close to the person", async () => {
     const reads: (() => Promise<unknown>)[] = [
       () => cp.findItem(diagnosis.id, undefined, PERSON),
       () => cp.getDatabase(health.id, PERSON),
@@ -425,8 +432,15 @@ describe("the page of an item", () => {
     await expect(inTenant(() => docs().getPageSummary(alice.id, "en", undefined, PERSON))).resolves.toBeDefined();
   });
 
-  // A duplicate and a rename name a subpage of the closed item; the others name the item that holds the page.
-  const pageOperations: { name: string; onSubpage: boolean; run: (itemId: string) => Promise<unknown> }[] = [
+  // A duplicate and a rename name a subpage of the closed item; the others name the item that holds the page. The
+  // refusal comes before the content of the page or the arguments of the call are looked at: a replace names an etag
+  // that is not the page's, a conversion a block that is not in it, and a restore needs a page that has a document.
+  const pageOperations: {
+    name: string;
+    onSubpage: boolean;
+    prepare?: (itemId: string) => Promise<unknown>;
+    run: (itemId: string) => Promise<unknown>;
+  }[] = [
     {
       name: "its changes",
       onSubpage: false,
@@ -453,11 +467,37 @@ describe("the page of an item", () => {
       onSubpage: true,
       run: (id) => docs().renamePage({ pageItemId: id, title: "Renamed" }, "user", PERSON),
     },
+    {
+      name: "a replaced Markdown",
+      onSubpage: false,
+      run: (id) =>
+        docs().replacePageMarkdown(
+          id,
+          { markdown: "Text", expectedEtag: "stale", origin: "user", writer: USER_WRITER },
+          PERSON,
+        ),
+    },
+    {
+      name: "a converted block",
+      onSubpage: false,
+      run: (id) =>
+        docs().convertPageToBlock(
+          { parentItemId: id, blockId: randomUUID(), type: "text", confirmedPageCount: 1 },
+          { origin: "user", writer: USER_WRITER },
+          PERSON,
+        ),
+    },
+    {
+      name: "a restored version",
+      onSubpage: false,
+      prepare: (id) => docs().ensurePage(id),
+      run: async (id) => docs().restoreVersion(id, await databaseNow(), PERSON),
+    },
   ];
 
   it.each(pageOperations)(
     "answers $name of a page of a closed database exactly as for an item that does not exist",
-    async ({ onSubpage, run }) => {
+    async ({ onSubpage, prepare, run }) => {
       const created = await inTenant(() =>
         docs().createSubpage({ parent: { itemId: dune.id }, title: "Notes" }, "user"),
       );
@@ -465,6 +505,7 @@ describe("the page of an item", () => {
       if (!subpage) throw new Error("Missing created subpage");
       const closedId = onSubpage ? subpage.pageItemId : dune.id;
       const missing = randomUUID();
+      await inTenant(async () => prepare?.(closedId));
 
       const closed = await notFoundOf(() => inTenant(() => run(closedId)));
       const absent = await notFoundOf(() => inTenant(() => run(missing)));
@@ -473,6 +514,35 @@ describe("the page of an item", () => {
       expect(shapeOf(closed, closedId)).toBe(shapeOf(absent, missing));
     },
   );
+
+  it("serves a replace, a conversion and a restore of the page once its app module is on", async () => {
+    await setModules({ books: true });
+    await inTenant(() => docs().ensurePage(dune.id));
+    const { etag } = await inTenant(() => docs().readPageMarkdown(dune.id, PERSON));
+
+    await expect(
+      inTenant(() =>
+        docs().replacePageMarkdown(
+          dune.id,
+          { markdown: "Text", expectedEtag: etag, origin: "user", writer: USER_WRITER },
+          PERSON,
+        ),
+      ),
+    ).resolves.toMatchObject({ etag: expect.any(String) });
+    await expect(
+      inTenant(async () => docs().restoreVersion(dune.id, await databaseNow(), PERSON)),
+    ).resolves.toMatchObject({ itemId: dune.id });
+    // The block is not in the page, which is the conversion's own refusal and not a missing page.
+    await expect(
+      inTenant(() =>
+        docs().convertPageToBlock(
+          { parentItemId: dune.id, blockId: randomUUID(), type: "text", confirmedPageCount: 1 },
+          { origin: "user", writer: USER_WRITER },
+          PERSON,
+        ),
+      ),
+    ).rejects.toBeInstanceOf(ValidationError);
+  });
 
   it("is served when the page has no reachable host, which belongs to no closed database", async () => {
     const created = await inTenant(() =>
@@ -788,7 +858,6 @@ describe("filters, sorts, groupings and rollups over a disabled app module", () 
 });
 
 describe("the response to a person's write", () => {
-  const USER_WRITER: WriterIdentity = { writerKind: "user" };
   const rollupOf = (item: ItemRow | null) => item?.computed[watchedCount.key];
 
   /** A Person who watched Heat, with the rollup computed, so a response has a value to show or to hide. */
@@ -841,8 +910,8 @@ describe("the response to a person's write", () => {
       cp.createItemWithRelations(
         {
           databaseId: people.id,
-          properties: { name: "Created with a movie" },
-          relations: [{ kind: "resolved", relationPropertyId: watched.id, targetItemIds: [heat.id] }],
+          properties: { name: "Created with a record" },
+          relations: [{ kind: "resolved", relationPropertyId: records.id, targetItemIds: [diagnosis.id] }],
         },
         undefined,
         userId,

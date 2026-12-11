@@ -10,6 +10,7 @@ import {
   createPatchAppModulesRouteHandler,
   createViewTypeRegistry,
   getDatabaseByModuleId,
+  NotFoundError,
   seedSystem,
   withTransaction,
   type AppModuleKey,
@@ -342,6 +343,58 @@ describe("the signed-in person", () => {
 
       await setModules({ books: true });
       for (const [format, call] of Object.entries(calls)) await expect(call(), format).resolves.toBeDefined();
+    });
+  });
+
+  it("is refused page.replace, page.convertToBlock and page.restoreVersion of the page of a closed database exactly as for a missing item", async () => {
+    await inTenantZero(async () => {
+      // A restore answers for a page that has a document, so the Book gets one while its app module is on.
+      await setModules({ books: true });
+      await gateway().invoke("page.ensure", person(), ALL_CAPABILITIES, { itemId: dune.id });
+      await setModules({ books: false });
+
+      const calls = {
+        // The etag is not the page's: a page that is not refused first answers a conflict that carries its etag.
+        "page.replace": (itemId: string) =>
+          gateway().invoke("page.replace", person(), ALL_CAPABILITIES, {
+            itemId,
+            markdown: "Text",
+            expectedEtag: "stale",
+          }),
+        "page.convertToBlock": (itemId: string) =>
+          gateway().invoke("page.convertToBlock", person(), ALL_CAPABILITIES, {
+            parentItemId: itemId,
+            blockId: randomUUID(),
+            type: "text",
+            confirmedPageCount: 1,
+          }),
+        "page.restoreVersion": (itemId: string) =>
+          gateway().invoke("page.restoreVersion", person(), ALL_CAPABILITIES, {
+            itemId,
+            at: new Date().toISOString(),
+          }),
+      };
+      const shapeOf = async (call: () => Promise<unknown>, id: string): Promise<string> => {
+        const error = await call().then(
+          () => undefined,
+          (rejection: unknown) => rejection,
+        );
+        if (!(error instanceof NotFoundError)) throw new Error("Expected a NotFoundError");
+        return JSON.stringify({
+          status: error.status,
+          code: error.code,
+          message: error.message,
+          details: error.details,
+        }).replaceAll(id, "<id>");
+      };
+
+      for (const [operation, call] of Object.entries(calls)) {
+        const absent = randomUUID();
+        expect(await shapeOf(() => call(dune.id), dune.id), operation).toBe(await shapeOf(() => call(absent), absent));
+      }
+
+      await setModules({ books: true });
+      await expect(calls["page.restoreVersion"](dune.id)).resolves.toMatchObject({ itemId: dune.id });
     });
   });
 

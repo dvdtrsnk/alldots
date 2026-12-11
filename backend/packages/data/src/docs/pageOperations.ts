@@ -33,7 +33,7 @@ import { loadDocWithClient, mutateDocWithClient } from "./docPersistence.js";
 import { getDocByItemId, getOrCreateDoc, readPageStatesForItems } from "./docsStore.js";
 import { lockLiveItem } from "./lockLiveItem.js";
 import { normalizePageTitle, PAGE_TITLE_MAX_LENGTH } from "./pageTitle.js";
-import type { DatabaseReader } from "../agentGrants/agentDatabaseAccess.js";
+import { readerOfWriter, type DatabaseReader } from "../agentGrants/agentDatabaseAccess.js";
 import { assertAgentPageAccess, MAX_SUBPAGE_CHAIN, pageItemNotFound, UUID_RE } from "./pageOwnerDatabase.js";
 import { ensurePagesDatabase, PAGES_MODULE_ID } from "./pagesDatabase.js";
 import { collectSubpageTree, lockLiveChildPageIds, readTrashedPagePosition } from "./pageTrash.js";
@@ -472,14 +472,18 @@ export interface PageConvertPlan {
  * `blockId` must be the first block naming the subpage, because the trash hook removes the first block naming a page.
  * The tree is locked before it is counted against `confirmedPageCount`, so a concurrent subpage creation either
  * committed first and is counted, or waits and then finds its parent trashed.
+ *
+ * `reader`'s `write` access to the parent page's owner database is checked first, before the block, the subpage or the
+ * confirmed count is looked at, so a refused reader learns nothing from those refusals. The signed-in person is refused
+ * a page of a closed app-module database as a missing item.
  */
 export async function planPageConvertToBlock(
   client: PoolClient,
   input: PageConvertToBlockInput,
-  agentProjectItemId: string | undefined,
+  reader: DatabaseReader | undefined,
 ): Promise<PageConvertPlan> {
   const parent = await lockLiveItem(client, input.parentItemId);
-  await assertAgentPageAccess(client, agentProjectItemId, parent.id, "write");
+  await assertAgentPageAccess(client, reader, parent.id, "write", () => pageItemNotFound(parent.id));
 
   const parentDoc = await getDocByItemId(client, parent.id);
   const blocks = parentDoc?.kind === "page" ? await readStoredPageBlocks(client, parent.id) : [];
@@ -521,16 +525,20 @@ export async function planPageConvertToBlock(
  * `page.convertToBlock`: trashes the page tree through the choke point (its Pages hook removes the block and records
  * where it stood), then inserts a new block with a new id at that recorded place. A later restore puts the page block
  * back; the new block stays. One transaction, so no page is trashed unless the new block is written.
+ *
+ * The parent page is checked for `reader` when given (the signed-in person's reader, which a writer identity cannot
+ * derive), else for the reader of `options.writer`.
  */
 export async function convertPageToBlockWithClient(
   client: PoolClient,
   input: PageConvertToBlockInput,
   options: ConvertPageToBlockOptions,
+  reader?: DatabaseReader,
 ): Promise<PageConvertToBlockOutput> {
   const { parentDocId, block, page, title, trashedPageCount } = await planPageConvertToBlock(
     client,
     input,
-    options.writer.agentProjectItemId,
+    reader ?? readerOfWriter(options.writer),
   );
   await itemDeleteWithClient(client, page.databaseId, page.id, {
     queueAffinity: createActionQueueAffinity(),

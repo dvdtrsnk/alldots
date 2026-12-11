@@ -601,10 +601,9 @@ export function createGenericApplicationService(
     // on the page's owner database (`resolvePageOwner`), plus the grant on a sensitive record's database when the host
     // item is a file, transcript or Inbox entry linked to one; an external client on `/mcp` is refused a sensitive
     // owner database. Every reader is refused the page of a closed app-module database, the person as a missing item.
-    // Each method passes `readerOf(actor)` to the document store, checked in the operation's transaction;
-    // `replacePage` passes its writer, which maps an agent's project and an external client to a reader and a person to
-    // none. `restorePageVersion` passes only an external client's reader, since an agent's call is held for approval and
-    // checked by its approval projection.
+    // Each method passes `readerOf(actor)` to the document store, checked in the operation's transaction, before the
+    // operation looks at the page's content or its etag. An agent's destructive call (`page.replace`,
+    // `page.convertToBlock`, `page.restoreVersion`) is held for approval first and checked by its approval projection.
     async getPage(actor, input) {
       const item = await requireItem(input.itemId);
       const reader = readerOf(actor);
@@ -720,11 +719,15 @@ export function createGenericApplicationService(
      * see who asked. An agent run's call is held for approval by the gateway first.
      */
     async convertPageToBlock(actor, input) {
-      return docStore.convertPageToBlock(input, {
-        origin: toActor(actor).type,
-        writer: writerIdentityOf(actor),
-        actingUserId: actor.userId,
-      });
+      return docStore.convertPageToBlock(
+        input,
+        {
+          origin: toActor(actor).type,
+          writer: writerIdentityOf(actor),
+          actingUserId: actor.userId,
+        },
+        readerOf(actor),
+      );
     },
 
     /** Authored like `createSubpage`. */
@@ -739,18 +742,22 @@ export function createGenericApplicationService(
 
     /** Authored like `insertPage`; subpages it trashes are trashed with the caller's writer identity and user. */
     async replacePage(actor, input) {
-      return docStore.replacePageMarkdown(input.itemId, {
-        markdown: input.markdown,
-        expectedEtag: input.expectedEtag,
-        origin: toActor(actor).type,
-        writer: writerIdentityOf(actor),
-        actingUserId: actor.userId,
-      });
+      return docStore.replacePageMarkdown(
+        input.itemId,
+        {
+          markdown: input.markdown,
+          expectedEtag: input.expectedEtag,
+          origin: toActor(actor).type,
+          writer: writerIdentityOf(actor),
+          actingUserId: actor.userId,
+        },
+        readerOf(actor),
+      );
     },
 
     /** The docs module refuses an unknown or non-page item (404), a future `at` (400) and an `at` outside the retained window (410). */
     async restorePageVersion(actor, input) {
-      return docStore.restoreVersion(input.itemId, new Date(input.at), externalClientReaderOf(actor));
+      return docStore.restoreVersion(input.itemId, new Date(input.at), readerOf(actor));
     },
   } satisfies GenericApplicationPort;
 }
@@ -800,9 +807,8 @@ function schemaReaderOf(actor: AuthenticatedActor): DatabaseReader | undefined {
 
 /**
  * The reader for paths only an external client is checked on: the writes of databases, properties, views and view
- * members, and the restore of a page version. An agent's write is held for approval and checked by its approval
- * projection, and the person's writes carry no reader, so neither is a reader here. `undefined` for an agent and for
- * the person.
+ * members. An agent's write is held for approval and checked by its approval projection, and the person's writes carry
+ * no reader, so neither is a reader here. `undefined` for an agent and for the person.
  */
 function externalClientReaderOf(actor: AuthenticatedActor): DatabaseReader | undefined {
   const reader = readerOf(actor);
