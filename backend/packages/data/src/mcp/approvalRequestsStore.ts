@@ -2,6 +2,7 @@ import type { PoolClient } from "pg";
 import { requireAffectedRows, requireSingleRow, type Queryable } from "../db/pool.js";
 import { RISK_CLASSES, type RiskClass } from "@alldots/shared";
 import { AGENT_RUN_ROOT_MAX_HOPS } from "../agentRuns/agentRunsStore.js";
+import { approvalRequestClosedSql } from "../appModules/closedApprovalRequests.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { assertKnownValue, assertShape } from "../dbRowValidation.js";
 import { ValidationError } from "../errors.js";
@@ -486,20 +487,28 @@ function rowToApprovalRequestState(row: ApprovalRequestStateRow): ApprovalReques
   };
 }
 
-/** One query. Invisible ids are absent; `ids` must be uuids (the caller checks). */
+/**
+ * One query. Invisible ids are absent, and so are the requests that name what a disabled app module hides; `ids` must
+ * be uuids (the caller checks).
+ */
 export async function listApprovalRequestStatesByIds(
   client: Queryable,
   ids: readonly string[],
 ): Promise<ApprovalRequestStateView[]> {
   if (ids.length === 0) return [];
   const { rows } = await client.query<ApprovalRequestStateRow>(
-    `SELECT id, status, execution_status, execution_result_jsonb FROM approval_requests WHERE id = ANY($1::uuid[])`,
+    `SELECT ar.id, ar.status, ar.execution_status, ar.execution_result_jsonb
+       FROM approval_requests ar
+      WHERE ar.id = ANY($1::uuid[]) AND NOT ${approvalRequestClosedSql("ar")}`,
     [ids],
   );
   return rows.map(rowToApprovalRequestState);
 }
 
-/** Another user's request and an unknown id are both absent, so the caller cannot tell them apart. */
+/**
+ * Another user's request, an unknown id and a request that names what a disabled app module hides are all absent, so
+ * the caller cannot tell them apart.
+ */
 export async function listApprovalRequestStatesByIdsForOwner(
   client: Queryable,
   ids: readonly string[],
@@ -510,18 +519,21 @@ export async function listApprovalRequestStatesByIdsForOwner(
     `SELECT ar.id, ar.status, ar.execution_status, ar.execution_result_jsonb
        FROM approval_requests ar
        JOIN agent_runs r ON r.id = ar.agent_run_id
-      WHERE ar.id = ANY($1::uuid[]) AND r.actor_user_id = $2`,
+      WHERE ar.id = ANY($1::uuid[]) AND r.actor_user_id = $2 AND NOT ${approvalRequestClosedSql("ar")}`,
     [ids, ownerUserId],
   );
   return rows.map(rowToApprovalRequestState);
 }
 
-/** Oldest first. Decided requests never appear. */
+/**
+ * Oldest first. Decided requests never appear, and neither do the requests that name what a disabled app module hides:
+ * they are kept and listed again once the app module is on.
+ */
 export async function listPendingApprovalRequests(client: Queryable, ownerUserId: string): Promise<ApprovalRequest[]> {
   const { rows } = await client.query<ApprovalRequestRow>(
     `SELECT ar.* FROM approval_requests ar
        JOIN agent_runs r ON r.id = ar.agent_run_id
-      WHERE ar.status = 'pending' AND r.actor_user_id = $1
+      WHERE ar.status = 'pending' AND r.actor_user_id = $1 AND NOT ${approvalRequestClosedSql("ar")}
       ORDER BY ar.requested_at ASC`,
     [ownerUserId],
   );
@@ -616,6 +628,8 @@ const LIST_ORDER_SQL = {
  * Ordered by `input.status`/`input.order` with the id as tie-break. `sourceKinds` and `search` apply before the
  * page is cut, so a page is short only when nothing more matches.
  *
+ * A request that names what a disabled app module hides is in neither list, whatever its status.
+ *
  * `search` is an `unaccent` + `ILIKE` substring match over: `tool_name`, string values in `description.params`,
  * the chat thread title, the item thread's Inbox text, and the tick thread's (or root run's) heartbeat name. Never
  * `payload` (no argument value), nor the template key, parameter names or `endsInheritance`. The text is bound,
@@ -648,6 +662,7 @@ export async function listApprovalRequestsPage(
               AND subject.id = t.subject_inbox_item_id AND subject.deleted_at IS NULL
       WHERE r.actor_user_id = $1
         AND ${predicate}
+        AND NOT ${approvalRequestClosedSql("ar")}
         AND ($2::text[] IS NULL OR ${SOURCE_KIND_SQL} = ANY($2::text[]))
         AND ($3::timestamptz IS NULL OR (${orderedAt}, ar.id) ${after} ($3::timestamptz, $4::uuid))
         AND (needle.pattern IS NULL
@@ -694,13 +709,17 @@ export async function countPendingApprovalRequests(
        ${sourceJoinSql("$3")}
       WHERE r.actor_user_id = $1
         AND ${LIST_STATUS_SQL.pending.predicate}
+        AND NOT ${approvalRequestClosedSql("ar")}
         AND ($2::text[] IS NULL OR ${SOURCE_KIND_SQL} = ANY($2::text[]))`,
     [input.ownerUserId, input.sourceKinds === null ? null : [...input.sourceKinds], AGENT_RUN_ROOT_MAX_HOPS],
   );
   return requireSingleRow(rows, "approval_requests pending count").count;
 }
 
-/** A foreign or unknown id both return `null`, so the caller cannot tell them apart. */
+/**
+ * A foreign id, an unknown id and a request that names what a disabled app module hides all return `null`, so the
+ * caller cannot tell them apart.
+ */
 export async function getApprovalRequestForOwner(
   client: Queryable,
   id: string,
@@ -709,7 +728,7 @@ export async function getApprovalRequestForOwner(
   const { rows } = await client.query<ApprovalRequestRow>(
     `SELECT ar.* FROM approval_requests ar
        JOIN agent_runs r ON r.id = ar.agent_run_id
-      WHERE ar.id = $1 AND r.actor_user_id = $2`,
+      WHERE ar.id = $1 AND r.actor_user_id = $2 AND NOT ${approvalRequestClosedSql("ar")}`,
     [id, ownerUserId],
   );
   return rows[0] ? rowToApprovalRequest(rows[0]) : null;
@@ -718,7 +737,8 @@ export async function getApprovalRequestForOwner(
 /**
  * A single `UPDATE ... WHERE status = 'pending'` also conditioned on `decidedBy` being the run's actor, so two
  * concurrent decisions race on one row and only one wins. `null` when unknown, no longer pending, or not the
- * actor (the caller re-reads with `getApprovalRequestForOwner` if needed).
+ * actor (the caller re-reads with `getApprovalRequestForOwner` if needed). A request that names what a disabled app
+ * module hides is unknown here too, and stays pending.
  *
  * Not re-exported from `index.ts`: only `approvalDecisionAction.ts` (which enqueues execution in the same
  * transaction) is reachable from a route, so an agent has no path to decide its own request.
@@ -738,6 +758,7 @@ export async function decideApprovalRequest(
           SELECT 1 FROM agent_runs r
            WHERE r.id = approval_requests.agent_run_id AND r.actor_user_id = $3
         )
+        AND NOT ${approvalRequestClosedSql("approval_requests")}
       RETURNING *`,
     [id, decision, decidedBy],
   );

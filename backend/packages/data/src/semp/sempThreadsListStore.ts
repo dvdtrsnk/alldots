@@ -1,6 +1,7 @@
 import type { PoolClient } from "pg";
 import { stripMarkdown } from "@alldots/block-model";
 import { loadModuleCatalogs, resolveCatalogLabel } from "@alldots/module-registry";
+import { approvalRequestClosedSql } from "../appModules/closedApprovalRequests.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { getItemsByIds } from "../chokePoint/itemsStore.js";
 import { assertKnownValue } from "../dbRowValidation.js";
@@ -227,7 +228,7 @@ export async function listSempThreads(
                    ELSE 'mcpInvoke' END AS source_kind
          FROM approval_requests a
          JOIN agent_runs r ON r.tenant_id = a.tenant_id AND r.id = a.agent_run_id
-        WHERE a.status = 'pending' AND r.thread_id IS NOT NULL
+        WHERE a.status = 'pending' AND r.thread_id IS NOT NULL AND NOT ${approvalRequestClosedSql("a")}
         ORDER BY r.thread_id, a.requested_at DESC, a.id DESC
      ),
      needle AS MATERIALIZED (

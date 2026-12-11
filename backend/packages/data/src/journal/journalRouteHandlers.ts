@@ -3,6 +3,7 @@ import * as Y from "yjs";
 import { readPageBlocks, serializeBlocks } from "@alldots/block-model";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
+import { hideClosedComputedValues } from "../appModules/closedComputedValues.js";
 import { readCalendarTimeline } from "../calendar/timelineRead.js";
 import type { CalendarBirthdayTimelineItem, CalendarTimelineItem } from "../calendar/timelineSources.js";
 import { getItemsByIds } from "../chokePoint/itemsStore.js";
@@ -151,7 +152,10 @@ export function createJournalPeriodReadRouteHandler(pool: Pool) {
       if (!journal) throw new NotFoundError("Journal database not found");
       const path = describeJournalPeriods(parsed.reference.toJSDate(), timezone);
       const range = (value: { from: string; to: string }) => ({ from: value.from, to: value.to });
-      const entry = (await findJournalPeriodEntries(client, journal.id, type.data, [key])).get(key);
+      const found = (await findJournalPeriodEntries(client, journal.id, type.data, [key])).get(key);
+      // The Inbox entries of a day quote the proposals of a disabled app module, which the person is told nothing of.
+      const [shownItem] = found ? await hideClosedComputedValues(client, [found.item]) : [];
+      const entry = found && shownItem ? { ...found, item: shownItem } : undefined;
       const weeks = type.data === "day" ? [path.week] : type.data === "month" ? weeksOfMonth(key) : [];
       const weekEntries = await findJournalPeriodEntries(
         client,

@@ -271,6 +271,41 @@ async function buildProposalSummary(
   };
 }
 
+/**
+ * The card each entry of the Journal reports on: the first live card that an Inbox item's `sourceInbox` edges lead to.
+ * An Inbox item without a live card is absent.
+ */
+export async function listJournalEntryCards(
+  client: PoolClient,
+  processingProposalsDatabaseId: string,
+  inboxItemIds: readonly string[],
+): Promise<Map<string, ItemRow>> {
+  const cards = new Map<string, ItemRow>();
+  const sourceInboxProperty = await propertiesStore.getPropertyByKey(
+    client,
+    processingProposalsDatabaseId,
+    "sourceInbox",
+  );
+  const relationDefinition = sourceInboxProperty
+    ? await relationsStore.getRelationDefinitionByPropertyId(client, sourceInboxProperty.id)
+    : null;
+  if (!relationDefinition) return cards;
+  for (const inboxItemId of inboxItemIds) {
+    for (const edge of await relationsStore.listRelationsForItem(client, relationDefinition.id, inboxItemId)) {
+      const proposal = await itemsStore.getItemById(
+        client,
+        processingProposalsDatabaseId,
+        relationsStore.otherSide(edge, inboxItemId),
+      );
+      if (proposal && !proposal.deletedAt) {
+        cards.set(inboxItemId, proposal);
+        break;
+      }
+    }
+  }
+  return cards;
+}
+
 /** Reads Inbox purely through the `journalDay` relation. */
 async function computeJournalInboxItems(
   client: PoolClient,
@@ -297,14 +332,11 @@ async function computeJournalInboxItems(
     ? await relationsStore.getRelationDefinitionByPropertyId(client, typeProperty.id)
     : null;
 
-  const sourceInboxProperty = await propertiesStore.getPropertyByKey(
+  const cardsByInboxItem = await listJournalEntryCards(
     client,
     databases.processingProposals.id,
-    "sourceInbox",
+    items.map((item) => item.id),
   );
-  const sourceInboxRelationDefinition = sourceInboxProperty
-    ? await relationsStore.getRelationDefinitionByPropertyId(client, sourceInboxProperty.id)
-    : null;
 
   const attachmentsByItem = await listInboxAttachmentSummaries(
     client,
@@ -333,21 +365,7 @@ async function computeJournalInboxItems(
       }
     }
 
-    let card: ItemRow | null = null;
-    if (sourceInboxRelationDefinition) {
-      const edges = await relationsStore.listRelationsForItem(client, sourceInboxRelationDefinition.id, item.id);
-      for (const edge of edges) {
-        const proposal = await itemsStore.getItemById(
-          client,
-          databases.processingProposals.id,
-          relationsStore.otherSide(edge, item.id),
-        );
-        if (proposal && !proposal.deletedAt) {
-          card = proposal;
-          break;
-        }
-      }
-    }
+    const card = cardsByInboxItem.get(item.id) ?? null;
     const status = card && typeof card.properties.status === "string" ? card.properties.status : null;
 
     summaries.push({

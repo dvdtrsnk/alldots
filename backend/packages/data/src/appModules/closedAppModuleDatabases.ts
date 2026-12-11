@@ -131,6 +131,23 @@ export function appModuleSatelliteHiddenSql(params: unknown[], ref: { itemId: st
                        WHERE sat_edge.item_a = ${ref.itemId} OR sat_edge.item_b = ${ref.itemId}), false)))`;
 }
 
+/**
+ * The SQL that `build` returns, with each parameter it bound into the list it was given written in as a literal. For a
+ * fragment that is spliced into a statement whose parameters are fixed, such as the condition of a notification, built
+ * from the builders that bind their module ids (`appModuleSatelliteHiddenSql`, `itemUnderAppModuleSatelliteSql`). Only a
+ * list of module ids, which is all they bind, is written in; any other value throws.
+ */
+export function withoutBoundParameters(build: (params: unknown[]) => string): string {
+  const params: unknown[] = [];
+  return build(params).replace(/\$(\d+)/g, (_match, position: string) => {
+    const value = params[Number(position) - 1];
+    if (!Array.isArray(value) || !value.every((entry): entry is string => typeof entry === "string")) {
+      throw new Error(`The parameter $${position} is not a list of module ids, so it cannot be written into the SQL`);
+    }
+    return `ARRAY[${value.map(sqlLiteral).join(", ")}]`;
+  });
+}
+
 interface ItemIdRow {
   id: string;
 }
