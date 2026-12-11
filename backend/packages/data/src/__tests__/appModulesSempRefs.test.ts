@@ -80,6 +80,17 @@ let home: ItemRow;
 let scanOfBorscht: ItemRow;
 let scanOfBorschtAndHome: ItemRow;
 let notesUnderBorscht: ItemRow;
+/** What hangs under a satellite of a disabled app module, and under a Files item that also names a Project. */
+interface Hanging {
+  /** A Pages subpage hosted by the item, with a block of its page. */
+  page: ItemRow;
+  block: string;
+  /** An item of an inline database that the item owns. */
+  inlineItem: ItemRow;
+}
+let underBooksProject: Hanging;
+let underScanOfBorscht: Hanging & { deepPage: ItemRow; deepBlock: string };
+let underScanOfBorschtAndHome: Hanging;
 let transcript: ItemRow;
 /** A Task whose project is the system project of the Book database, and the repeating series that starts on it. */
 let taskOfBooksProject: ItemRow;
@@ -115,6 +126,31 @@ async function writeStep(itemId: string, text: string): Promise<string> {
 
 const itemRef = (item: ItemRow): SempMessageRef => ({ kind: "item", itemId: item.id, databaseId: item.databaseId });
 
+/** A page below `host` lies in the Pages database, which no app module owns, and belongs to the item it hangs under. */
+async function subpageUnder(host: ItemRow, title: string): Promise<ItemRow> {
+  const created = await inTransaction((client) =>
+    createSubpageWithClient(client, { parent: { itemId: host.id }, title }, "user"),
+  );
+  const pageId = created.pages[0]?.pageItemId;
+  if (!pageId) throw new Error(`The page below ${host.id} was not created`);
+  const page = await inTenant(() => cp.findItem(pageId));
+  if (!page) throw new Error(`The page below ${host.id} is missing`);
+  return page;
+}
+
+/** An item of an inline database that `host` owns; the database hangs under the host (`databases.parent_item_id`). */
+async function inlineItemUnder(host: ItemRow, name: string): Promise<ItemRow> {
+  const inline = await inTenant(() => cp.createDatabase({ name: `Notes of ${name}`, parentItemId: host.id }));
+  await inTenant(() => cp.createProperty({ databaseId: inline.id, key: "name", name: "Name", type: "title" }));
+  return inTenant(() => cp.createItem({ databaseId: inline.id, properties: { name } }));
+}
+
+/** A page and an inline-database item below `host`, the page with a block. */
+async function hangUnder(host: ItemRow, name: string): Promise<Hanging> {
+  const page = await subpageUnder(host, `${name} page`);
+  return { page, block: await writeStep(page.id, `${name} block`), inlineItem: await inlineItemUnder(host, name) };
+}
+
 /** The refs that go dark with an app module, whichever kind of item they name. */
 interface HiddenRefCase {
   name: string;
@@ -144,6 +180,31 @@ const HIDDEN_REFS: HiddenRefCase[] = [
     module: "recipes",
     ref: () => ({ kind: "transcriptSegment", itemId: transcript.id, startsAt: 1, endsAt: 2 }),
   },
+  {
+    name: "a block ref to a page under the system project of the Book database",
+    module: "books",
+    ref: () => ({ kind: "block", itemId: underBooksProject.page.id, blockId: underBooksProject.block }),
+  },
+  {
+    name: "an item ref to an inline-database item under the system project of the Book database",
+    module: "books",
+    ref: () => itemRef(underBooksProject.inlineItem),
+  },
+  {
+    name: "a block ref to a page under a Files item linked only to a Recipe",
+    module: "recipes",
+    ref: () => ({ kind: "block", itemId: underScanOfBorscht.page.id, blockId: underScanOfBorscht.block }),
+  },
+  {
+    name: "a block ref to a page two levels under a Files item linked only to a Recipe",
+    module: "recipes",
+    ref: () => ({ kind: "block", itemId: underScanOfBorscht.deepPage.id, blockId: underScanOfBorscht.deepBlock }),
+  },
+  {
+    name: "an item ref to an inline-database item under a Files item linked only to a Recipe",
+    module: "recipes",
+    ref: () => itemRef(underScanOfBorscht.inlineItem),
+  },
 ];
 
 interface VisibleRefCase {
@@ -155,6 +216,14 @@ const VISIBLE_REFS: VisibleRefCase[] = [
   { name: "an item ref to a Project", ref: () => itemRef(home) },
   { name: "a block ref to a Project's page", ref: () => ({ kind: "block", itemId: home.id, blockId: homeNote }) },
   { name: "an item ref to a Files item that is also linked to a Project", ref: () => itemRef(scanOfBorschtAndHome) },
+  {
+    name: "a block ref to a page under a Files item that is also linked to a Project",
+    ref: () => ({ kind: "block", itemId: underScanOfBorschtAndHome.page.id, blockId: underScanOfBorschtAndHome.block }),
+  },
+  {
+    name: "an item ref to an inline-database item under a Files item that is also linked to a Project",
+    ref: () => itemRef(underScanOfBorschtAndHome.inlineItem),
+  },
 ];
 
 const readRef = (ref: SempMessageRef, reader?: SempRefReader) =>
@@ -252,16 +321,17 @@ beforeAll(async () => {
   homeNote = await writeStep(home.id, "Paint the fence");
   await inTenant(() => cp.softDeleteItem(recipes.id, trashedStew.id));
 
-  // A page below a Recipe lies in the Pages database, which no app module owns, and belongs to the item it hangs under.
-  const created = await inTransaction((client) =>
-    createSubpageWithClient(client, { parent: { itemId: borscht.id }, title: "Beet notes" }, "user"),
-  );
-  const notesId = created.pages[0]?.pageItemId;
-  if (!notesId) throw new Error("The page below the Recipe was not created");
-  const notes = await inTenant(() => cp.findItem(notesId));
-  if (!notes) throw new Error("The page below the Recipe is missing");
-  notesUnderBorscht = notes;
-  notesBlock = await writeStep(notes.id, "Peel first");
+  notesUnderBorscht = await subpageUnder(borscht, "Beet notes");
+  notesBlock = await writeStep(notesUnderBorscht.id, "Peel first");
+
+  // Whatever hangs under a satellite belongs to the satellite as what hangs under a closed item belongs to it: the
+  // system project of the Book database, a Files item linked only to a Recipe, and one that also names a Project.
+  underBooksProject = await hangUnder(booksProject, "Book plans");
+  const scanHanging = await hangUnder(scanOfBorscht, "Scan");
+  // A page two levels below the Files item: the page of a page of it.
+  const deepPage = await subpageUnder(await subpageUnder(scanOfBorscht, "Scan folder"), "Scan deep page");
+  underScanOfBorscht = { ...scanHanging, deepPage, deepBlock: await writeStep(deepPage.id, "Scan deep block") };
+  underScanOfBorschtAndHome = await hangUnder(scanOfBorschtAndHome, "Shared scan");
 
   // No production state closes a recording yet: Transcripts is no app module. Hanging the Transcripts database under a
   // Recipe closes every recording with it, the way an inline database is closed with its host, which is the one state
@@ -457,6 +527,13 @@ describe("the message refs served to clients", () => {
     { kind: "transcriptSegment", itemId: transcript.id, startsAt: 1, endsAt: 2 },
     itemRef(dune),
     itemRef(booksProject),
+    { kind: "block", itemId: underBooksProject.page.id, blockId: underBooksProject.block },
+    itemRef(underBooksProject.inlineItem),
+    { kind: "block", itemId: underScanOfBorscht.page.id, blockId: underScanOfBorscht.block },
+    { kind: "block", itemId: underScanOfBorscht.deepPage.id, blockId: underScanOfBorscht.deepBlock },
+    itemRef(underScanOfBorscht.inlineItem),
+    { kind: "block", itemId: underScanOfBorschtAndHome.page.id, blockId: underScanOfBorschtAndHome.block },
+    itemRef(underScanOfBorschtAndHome.inlineItem),
   ];
 
   it("omit the refs to hidden items while their app modules are off, keep the stored refs and serve them again once the app modules are on", async () => {
@@ -479,6 +556,13 @@ describe("the message refs served to clients", () => {
         transcript.id,
         dune.id,
         booksProject.id,
+        underBooksProject.page.id,
+        underBooksProject.inlineItem.id,
+        underScanOfBorscht.page.id,
+        underScanOfBorscht.deepPage.id,
+        underScanOfBorscht.inlineItem.id,
+        underScanOfBorschtAndHome.page.id,
+        underScanOfBorschtAndHome.inlineItem.id,
       ],
       [borscht.id],
       [],
@@ -489,17 +573,30 @@ describe("the message refs served to clients", () => {
     const whileOff = await servedMessages(threadId);
 
     expect(whileOff.map(({ context }) => itemIdsOf(context))).toEqual([
-      [home.id],
+      [home.id, underScanOfBorschtAndHome.page.id, underScanOfBorschtAndHome.inlineItem.id],
       [],
       [],
       [home.id, scanOfBorschtAndHome.id],
     ]);
     const served = JSON.stringify(whileOff);
-    for (const hidden of [borscht, trashedStew, dune, booksProject, scanOfBorscht, notesUnderBorscht, transcript]) {
-      expect(served).not.toContain(hidden.id);
+    const hiddenItems = [
+      borscht,
+      trashedStew,
+      dune,
+      booksProject,
+      scanOfBorscht,
+      notesUnderBorscht,
+      transcript,
+      underBooksProject.page,
+      underBooksProject.inlineItem,
+      underScanOfBorscht.page,
+      underScanOfBorscht.deepPage,
+      underScanOfBorscht.inlineItem,
+    ];
+    for (const hidden of hiddenItems) expect(served).not.toContain(hidden.id);
+    for (const title of ["Borscht scan", "Kitchen recording", "Book plans", "Scan page", "Scan deep page"]) {
+      expect(served).not.toContain(title);
     }
-    expect(served).not.toContain("Borscht scan");
-    expect(served).not.toContain("Kitchen recording");
     expect(await storedContexts(threadId)).toEqual(stored);
 
     await setModules(ALL_ON);
@@ -549,15 +646,10 @@ describe("the message refs served to clients", () => {
 });
 
 describe("the items a disabled app module hides", () => {
-  async function inlineItemUnder(host: ItemRow): Promise<ItemRow> {
-    const inline = await inTenant(() => cp.createDatabase({ name: "Margin", parentItemId: host.id }));
-    await inTenant(() => cp.createProperty({ databaseId: inline.id, key: "name", name: "Name", type: "title" }));
-    return inTenant(() => cp.createItem({ databaseId: inline.id, properties: { name: "Margin note" } }));
-  }
-
-  it("are the items of a closed database, the items under one, the satellites and nothing else", async () => {
-    const marginNote = await inlineItemUnder(borscht);
-    const ids = [
+  it("are the items of a closed database, the items under one, the items under a satellite, the satellites and nothing else", async () => {
+    const marginNote = await inlineItemUnder(borscht, "Margin note");
+    const hangingUnder = (hanging: Hanging): ItemRow[] => [hanging.page, hanging.inlineItem];
+    const hiddenItems = [
       borscht,
       trashedStew,
       dune,
@@ -565,9 +657,12 @@ describe("the items a disabled app module hides", () => {
       scanOfBorscht,
       notesUnderBorscht,
       marginNote,
-      home,
-      scanOfBorschtAndHome,
-    ].map((item) => item.id);
+      ...hangingUnder(underBooksProject),
+      ...hangingUnder(underScanOfBorscht),
+      underScanOfBorscht.deepPage,
+    ];
+    const visibleItems = [home, scanOfBorschtAndHome, ...hangingUnder(underScanOfBorschtAndHome)];
+    const ids = [...hiddenItems, ...visibleItems].map((item) => item.id);
     await setModules(ALL_ON);
     await expect(inTransaction((client) => listAppModuleHiddenItemIds(client, ids, { lock: "" }))).resolves.toEqual(
       new Set(),
@@ -577,9 +672,7 @@ describe("the items a disabled app module hides", () => {
     const hidden = await inTransaction((client) => listAppModuleHiddenItemIds(client, ids, { lock: "" }));
     const locked = await inTransaction((client) => listAppModuleHiddenItemIds(client, ids, { lock: " FOR SHARE" }));
 
-    const expected = new Set(
-      [borscht, trashedStew, dune, booksProject, scanOfBorscht, notesUnderBorscht, marginNote].map((item) => item.id),
-    );
+    const expected = new Set(hiddenItems.map((item) => item.id));
     expect(hidden).toEqual(expected);
     expect(locked).toEqual(expected);
   });
@@ -804,11 +897,13 @@ describe("the change cards served with a reply", () => {
     emma: ItemRow;
     goulashScan: ItemRow;
     garden: ItemRow;
+    /** An item of an inline database that the Files item owns. */
+    goulashMargin: ItemRow;
   }
 
   const turnSetup = (): TurnSetup => ({ admin: adminPool, runtime: dataPool, tenant: tenantId });
 
-  /** A Recipe, a Book, a Files item linked only to the Recipe and a Project, each its own. */
+  /** A Recipe, a Book, a Files item linked only to the Recipe, a Project and an inline-database item of the Files item. */
   async function newCast(): Promise<Cast> {
     const goulash = await newItem(recipes, { name: "Goulash" });
     const goulashScan = await newItem(files, { name: "Goulash scan", type: "png" });
@@ -824,6 +919,7 @@ describe("the change cards served with a reply", () => {
       goulashScan,
       emma: await newItem(books, { name: "Emma" }),
       garden: await newItem(projects, { name: "Garden" }),
+      goulashMargin: await inlineItemUnder(goulashScan, "Goulash margin"),
     };
   }
 
@@ -885,10 +981,16 @@ describe("the change cards served with a reply", () => {
   it("omit the cards of the items that disabled app modules hide, keep the stored cards and serve them again once the app modules are on", async () => {
     await setModules(ALL_ON);
     const cast = await newCast();
-    const turn = await replyThatRenamed([cast.goulash, cast.emma, cast.goulashScan, cast.garden]);
+    const turn = await replyThatRenamed([cast.goulash, cast.emma, cast.goulashScan, cast.garden, cast.goulashMargin]);
     const stored = await storedChanges(turn);
     const whileOn = await servedReply(turn);
-    expect(idsOf(whileOn)).toEqual([cast.goulash.id, cast.emma.id, cast.goulashScan.id, cast.garden.id]);
+    expect(idsOf(whileOn)).toEqual([
+      cast.goulash.id,
+      cast.emma.id,
+      cast.goulashScan.id,
+      cast.garden.id,
+      cast.goulashMargin.id,
+    ]);
 
     await setModules({ books: false, recipes: false });
     const whileOff = await servedReply(turn);
@@ -896,7 +998,7 @@ describe("the change cards served with a reply", () => {
     expect(idsOf(whileOff)).toEqual([cast.garden.id]);
     // Nothing of a hidden item is in a card: not its id, its title before or after the reply, or its values.
     const served = JSON.stringify(whileOff.changes);
-    for (const hidden of [cast.goulash, cast.emma, cast.goulashScan]) {
+    for (const hidden of [cast.goulash, cast.emma, cast.goulashScan, cast.goulashMargin]) {
       expect(served).not.toContain(hidden.id);
       expect(served).not.toContain(nameOf(hidden));
     }
@@ -908,12 +1010,12 @@ describe("the change cards served with a reply", () => {
   });
 
   it.each([
-    { off: { books: false, recipes: true }, served: ["goulash", "goulashScan", "garden"] as const },
+    { off: { books: false, recipes: true }, served: ["goulash", "goulashScan", "garden", "goulashMargin"] as const },
     { off: { books: true, recipes: false }, served: ["emma", "garden"] as const },
   ])("omit only the cards of the app module that is off: $off", async ({ off, served }) => {
     await setModules(ALL_ON);
     const cast = await newCast();
-    const turn = await replyThatRenamed([cast.goulash, cast.emma, cast.goulashScan, cast.garden]);
+    const turn = await replyThatRenamed([cast.goulash, cast.emma, cast.goulashScan, cast.garden, cast.goulashMargin]);
 
     await setModules(off);
 
@@ -923,13 +1025,13 @@ describe("the change cards served with a reply", () => {
   it("serve a reply whose cards are all hidden without a changes key, and with its cards once the app module is on", async () => {
     await setModules(ALL_ON);
     const cast = await newCast();
-    const turn = await replyThatRenamed([cast.goulash, cast.goulashScan]);
+    const turn = await replyThatRenamed([cast.goulash, cast.goulashScan, cast.goulashMargin]);
 
     await setModules({ recipes: false });
     expect(Object.hasOwn(await servedReply(turn), "changes")).toBe(false);
 
     await setModules({ recipes: true });
-    expect(idsOf(await servedReply(turn))).toEqual([cast.goulash.id, cast.goulashScan.id]);
+    expect(idsOf(await servedReply(turn))).toEqual([cast.goulash.id, cast.goulashScan.id, cast.goulashMargin.id]);
   });
 });
 

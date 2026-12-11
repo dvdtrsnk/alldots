@@ -6,7 +6,7 @@ import {
   listClosedAppModuleDatabaseIds,
   type AppModuleSwitchLock,
 } from "./closedAppModuleDatabases.js";
-import { itemUnderClosedDatabaseSql } from "./closedItemPaths.js";
+import { itemUnderAppModuleSatelliteSql, itemUnderClosedDatabaseSql } from "./closedItemPaths.js";
 
 interface ItemIdRow {
   id: string;
@@ -19,9 +19,10 @@ interface CardRow extends ItemIdRow {
 /**
  * The ids among `itemIds` of the items a disabled app module hides, in lower case: an item of a closed database, an
  * item under one (a Pages subpage or an inline-database item hosted by an item of a closed database, trashed or live),
- * a satellite (`appModuleSatelliteHiddenSql`) and a proposal card whose stored envelope writes to a closed database
- * (`listClosedProposalIds`), which is an item of the open Processing proposals database but is told to nobody while its
- * app module is off. An id that names no item of the tenant is not among them.
+ * a satellite (`appModuleSatelliteHiddenSql`), an item under a satellite (the same two kinds of item, hosted by a
+ * satellite, however deep: `itemUnderAppModuleSatelliteSql`) and a proposal card whose stored envelope writes to a
+ * closed database (`listClosedProposalIds`), which is an item of the open Processing proposals database but is told to
+ * nobody while its app module is off. An id that names no item of the tenant is not among them.
  *
  * With `" FOR SHARE"` the switch rows are taken first, in `module_key` order, and held until the transaction ends, so a
  * `PATCH /api/app-modules` that disables the app module waits for the transaction that decided the item is not hidden.
@@ -38,10 +39,12 @@ export async function listAppModuleHiddenItemIds(
   if (closedDatabaseIds.size === 0) return new Set();
   const params: unknown[] = [itemIds, [...closedDatabaseIds]];
   const satellite = appModuleSatelliteHiddenSql(params, { itemId: "i.id", databaseId: "i.database_id" });
+  const underSatellite = itemUnderAppModuleSatelliteSql(params, "i");
   const { rows } = await client.query<ItemIdRow>(
     `SELECT i.id FROM items i
       WHERE i.id = ANY($1::uuid[])
-        AND (i.database_id = ANY($2::uuid[]) OR ${itemUnderClosedDatabaseSql("i")} OR ${satellite})`,
+        AND (i.database_id = ANY($2::uuid[]) OR ${itemUnderClosedDatabaseSql("i")} OR ${satellite}
+             OR ${underSatellite})`,
     params,
   );
   const { rows: cards } = await client.query<CardRow>(

@@ -10,8 +10,10 @@ import {
   createDocStore,
   createItemWithClient,
   createUser,
+  ensurePagesDatabase,
   getDatabaseByModuleId,
   loadFullModuleRegistry,
+  PAGES_MODULE_ID,
   seedSystem,
   sendSempMessage,
   withTransaction,
@@ -44,6 +46,16 @@ let borschtStep: string;
 let home: ItemRow;
 let scanOfBorscht: ItemRow;
 let scanOfBorschtAndHome: ItemRow;
+/** The system project that owns the Book database, a satellite while books is off. */
+let booksProject: ItemRow;
+/** A Pages subpage and an item of an inline database below each of the satellites and the open Files item. */
+interface Hanging {
+  page: ItemRow;
+  inlineItem: ItemRow;
+}
+let underBooksProject: Hanging;
+let underScanOfBorscht: Hanging;
+let underScanOfBorschtAndHome: Hanging;
 /** A pending proposal card of the open Processing proposals database whose envelope creates a Recipe. */
 let recipeCard: ItemRow;
 /** Another tenant, with a Recipe of its own. */
@@ -128,8 +140,13 @@ beforeAll(async () => {
   registry = await loadFullModuleRegistry();
   const database = (moduleId: string) =>
     inTenant(() => withTransaction(runtime, (client) => getDatabaseByModuleId(client, moduleId)));
-  const [recipes, projects, files] = await Promise.all([database("recipes"), database("projects"), database("files")]);
-  if (!recipes || !projects || !files) throw new Error("System databases are missing");
+  const [recipes, projects, files, books] = await Promise.all([
+    database("recipes"),
+    database("projects"),
+    database("files"),
+    database("books"),
+  ]);
+  if (!recipes || !projects || !files || !books) throw new Error("System databases are missing");
   const cp = createChokePoint(runtime);
   const newItem = (databaseId: string, properties: Record<string, unknown>) =>
     inTenant(() => cp.createItem({ databaseId, properties }));
@@ -161,6 +178,29 @@ beforeAll(async () => {
       cp.createRelation({ relationPropertyId: property.id, callerItemId: caller.id, targetItemId: target.id }),
     );
   }
+  const booksProjectId = books.ownerProjectItemId;
+  const owner = booksProjectId === null ? null : await inTenant(() => cp.findItem(booksProjectId));
+  if (!owner) throw new Error("The Book database has no owner project");
+  booksProject = owner;
+  // What a page below an item and an item of an inline database it owns are written through, as the page operations do.
+  const pages = await inTenant(() => withTransaction(runtime, (client) => ensurePagesDatabase(client)));
+  const hangUnder = async (host: ItemRow, name: string): Promise<Hanging> => {
+    const page = await inTenant(() =>
+      withTransaction(runtime, (client) =>
+        createItemWithClient(
+          client,
+          { databaseId: pages.id, properties: { title: `${name} page`, parentItemId: host.id } },
+          { allowedSystemKeys: ["title", "parentItemId"], systemOwnerProcess: PAGES_MODULE_ID },
+        ),
+      ),
+    );
+    const inline = await inTenant(() => cp.createDatabase({ name: `Notes of ${name}`, parentItemId: host.id }));
+    await inTenant(() => cp.createProperty({ databaseId: inline.id, key: "name", name: "Name", type: "title" }));
+    return { page, inlineItem: await newItem(inline.id, { name: `${name} note` }) };
+  };
+  underBooksProject = await hangUnder(booksProject, "Book plans");
+  underScanOfBorscht = await hangUnder(scanOfBorscht, "Scan");
+  underScanOfBorschtAndHome = await hangUnder(scanOfBorschtAndHome, "Shared scan");
   const proposals = await database("processingProposals");
   if (!proposals) throw new Error("The Processing proposals database is missing");
   const envelope = { entityKind: "database", target: recipes.id, properties: { name: "Beef goulash" } };
@@ -267,20 +307,52 @@ describe("the per-turn read allowances of the refs of a message", () => {
 
   describe.each(KINDS)("for $kind", ({ ref }) => {
     it.each([
-      { name: "a Recipe", item: () => borscht },
-      { name: "a Files item linked only to a Recipe", item: () => scanOfBorscht },
-      { name: "a proposal card that creates a Recipe", item: () => recipeCard },
-    ])("opens no allowance for $name while recipes is off and opens it once recipes is on", async ({ item }) => {
-      await setModules({ recipes: false });
-      await expect(allowedItemIds([ref(item())])).resolves.toEqual([]);
+      { name: "a Recipe", module: "recipes" as const, item: () => borscht },
+      { name: "a Files item linked only to a Recipe", module: "recipes" as const, item: () => scanOfBorscht },
+      { name: "a proposal card that creates a Recipe", module: "recipes" as const, item: () => recipeCard },
+      { name: "the system project of the Book database", module: "books" as const, item: () => booksProject },
+      {
+        name: "a page below the system project of the Book database",
+        module: "books" as const,
+        item: () => underBooksProject.page,
+      },
+      {
+        name: "an inline-database item below the system project of the Book database",
+        module: "books" as const,
+        item: () => underBooksProject.inlineItem,
+      },
+      {
+        name: "a page below a Files item linked only to a Recipe",
+        module: "recipes" as const,
+        item: () => underScanOfBorscht.page,
+      },
+      {
+        name: "an inline-database item below a Files item linked only to a Recipe",
+        module: "recipes" as const,
+        item: () => underScanOfBorscht.inlineItem,
+      },
+    ])(
+      "opens no allowance for $name while its app module is off and opens it once it is on",
+      async ({ module, item }) => {
+        await setModules({ [module]: false });
+        await expect(allowedItemIds([ref(item())])).resolves.toEqual([]);
 
-      await setModules({ recipes: true });
-      await expect(allowedItemIds([ref(item())])).resolves.toEqual([item().id]);
-    });
+        await setModules({ [module]: true });
+        await expect(allowedItemIds([ref(item())])).resolves.toEqual([item().id]);
+      },
+    );
 
     it.each([
       { name: "a Project", item: () => home },
       { name: "a Files item that is also linked to a Project", item: () => scanOfBorschtAndHome },
+      {
+        name: "a page below a Files item that is also linked to a Project",
+        item: () => underScanOfBorschtAndHome.page,
+      },
+      {
+        name: "an inline-database item below a Files item that is also linked to a Project",
+        item: () => underScanOfBorschtAndHome.inlineItem,
+      },
     ])("opens the allowance for $name while every app module is off", async ({ item }) => {
       await setModules({ books: false, movies: false, recipes: false });
 
