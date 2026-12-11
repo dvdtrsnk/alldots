@@ -123,7 +123,7 @@ class LoadedAppModulesTest {
         assertEquals(3, count("GET $APP_MODULES"))
     }
 
-    @Test fun `a read that fails keeps the loaded list and the kept answers, and a later one still sees the switch`() =
+    @Test fun `a read that fails keeps the loaded list and the kept answers so a later read still sees the switch`() =
         runTest {
             val api = api()
             api.loadedAppModules.refresh()
@@ -163,7 +163,7 @@ class LoadedAppModulesTest {
         assertTrue(api.overviewIsKept())
     }
 
-    @Test fun `a switch made by this window is the loaded list, so the next read does not apply it again`() = runTest {
+    @Test fun `a switch made by this window is the loaded list and the next read does not apply it again`() = runTest {
         val api = api()
         api.loadedAppModules.refresh()
 
