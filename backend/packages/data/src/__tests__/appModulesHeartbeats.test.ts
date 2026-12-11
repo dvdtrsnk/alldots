@@ -42,6 +42,7 @@ import {
   createHeartbeat,
   manualHeartbeatFireJobKey,
   triggerOnItemEventHeartbeats,
+  type HeartbeatOrigin,
 } from "../scheduler/schedulerStore.js";
 import { handleHeartbeatSweepTask } from "../scheduler/sweep.js";
 import { seedSystem } from "../seed/seedSystem.js";
@@ -143,16 +144,17 @@ async function triggerHeartbeatOf(moduleId: string, scope = tenantId): Promise<s
   }, scope);
 }
 
-/** A heartbeat of an ordinary project (one that owns no database). */
+/** A heartbeat of an ordinary project (one that owns no database), of the `system` origin unless `origin` says so. */
 function newHeartbeat(
   projectItemId: string,
   name: string,
   rule: unknown = DAILY_RULE,
   actionId = "core.agentRun",
+  origin: HeartbeatOrigin = "system",
 ): Promise<string> {
   return inTenant(async () => {
     const heartbeat = await withTransaction(runtime, (client) =>
-      createHeartbeat(client, { projectItemId, name, rule, actionId }),
+      createHeartbeat(client, { projectItemId, name, rule, actionId, origin }),
     );
     return heartbeat.id;
   });
@@ -654,9 +656,8 @@ describe("heartbeat agent tools", () => {
     });
 
     it("refuses to move an automation onto a disabled app module's database as onto an unknown one", async () => {
-      const ordinary = await newHeartbeat(fixture.userProject, "Ordinary");
       // `update` and `setEnabled` act on user automations only.
-      await admin.query("UPDATE project_heartbeats SET origin = 'user' WHERE id = $1", [ordinary]);
+      const ordinary = await newHeartbeat(fixture.userProject, "Ordinary", DAILY_RULE, "core.agentRun", "user");
       const moved = { rule: { kind: "onItemEvent", databaseId: await databaseId("recipes"), event: "create" } };
       const unknown = { rule: { kind: "onItemEvent", databaseId: randomUUID(), event: "create" } };
 
