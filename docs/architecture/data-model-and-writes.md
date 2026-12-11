@@ -514,3 +514,7 @@ and its gates are in
   on, so a lock would change nothing the person can observe. The refusals of `heartbeat.create` and of the rule path
   of `heartbeat.update` read the switches without a lock for the same reason: a heartbeat that names a database that
   has just closed is hidden and never fires, like one written an instant earlier.
+- **Inbox** (`inbox/proposalClosedTargets.ts`). The Inbox types and the pending proposal cards that target a closed
+  database are left out of what the person sees and of what an agent reads or is told, and an action on such a card is
+  refused with 403 `app_module_disabled`
+  ([Inbox](domain-mail-and-inbox.md#proposals-and-types-of-a-disabled-app-module)). The stored cards are not changed.
