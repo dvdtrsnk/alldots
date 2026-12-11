@@ -526,7 +526,11 @@ and its gates are in
     chain, which the route turns into the same 404. An ancestor that lies in a closed database or is a satellite is left
     out of the chain, so a page under such an item keeps only the ancestors the person can read. The requested item's
     values and relation expansion follow the reader (`hideClosedRollupValues`, `expansionForReader`). A Page
-    subpage or inline-database item under a closed host answers as before; only its ancestors are filtered.
+    subpage or inline-database item under a closed host answers as before; only its ancestors are filtered. Only the
+    requested item's check holds the switch rows. The ancestors are filtered with the closed databases read without a
+    lock, like the breadcrumbs of the generic page operations, the listings and the relation expansion of an item read
+    (`agents-approvals-and-ai.md`, *Per-database grants*: only the point check holds a switch), so a `PATCH` does not
+    wait for a path read that has passed the requested item and answers from the state it read.
   - Delete impact (`GET /api/items/:id/delete-impact`). `computeDeleteImpact` runs as the person: an item of a closed
     database and a satellite are left out of every count and list, and the item itself, when it is in a closed
     database or is a satellite, answers 404. It reads in one repeatable-read transaction that is not retried, so a
