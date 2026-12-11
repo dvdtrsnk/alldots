@@ -1,6 +1,6 @@
 import type { Queryable } from "../db/pool.js";
-import { closedAppModuleHeartbeatSql, ruleNamesClosedDatabaseSql } from "../scheduler/closedAppModuleHeartbeats.js";
-import { databaseClosedSql, sqlLiteral, uuidOrNullSql } from "./closedAppModuleDatabases.js";
+import { closedProjectHeartbeatSql, onItemEventDatabaseIdSql } from "../scheduler/closedAppModuleHeartbeats.js";
+import { appModuleClosedSql, databaseClosedSql, sqlLiteral, uuidOrNullSql } from "./closedAppModuleDatabases.js";
 import { itemInClosedScopeWithSql } from "./closedItemPaths.js";
 
 // An approval request names what its operation would change, and its description, its notification and its counts tell
@@ -114,17 +114,21 @@ export async function listDatabaseIdsNamedByApprovalRequest(
 
 /**
  * A boolean SQL expression: true when the `approval_requests` row aliased `requestAlias` names an item that a disabled
- * app module hides (the scope `itemInClosedScopeWithSql` decides: an item of a closed database, an item under one, a
- * satellite or an item under a satellite), a closed database (`databaseClosedSql`: a database it archives, or the
- * database of an item, property or view it names, or one a relation property it names points into: `database_ids`,
- * kept after the property or the view is deleted), or a heartbeat tool's project, heartbeat or rule of a disabled app
- * module (`closedAppModuleHeartbeatSql`). A request that names none of them, or a snapshot or input that holds no id, is never
- * closed. A trashed item still closes it; a purged item closes it by its database, not by the walk above it. A request
- * decided before is closed the same way as one that is pending.
+ * app module hides (the scope `itemInClosedScopeWithSql` decides: an item of a database a disabled app module owns, an
+ * item under one, a satellite or an item under a satellite), a closed database (`databaseClosedSql`: a database it
+ * archives, or the database of an item, property or view it names, or one a relation property it names points into:
+ * `database_ids`, kept after the property or the view is deleted; or the database the rule of a heartbeat tool names,
+ * or the rule of the heartbeat that tool changes), or the project of a heartbeat that tool changes when a disabled app
+ * module owns a database of it (`closedProjectHeartbeatSql`). A request that names none of them, or a snapshot or input
+ * that holds no id, is never closed. A trashed item still closes it; a purged item closes it by its database, not by
+ * the walk above it. A request decided before is closed the same way as one that is pending.
  *
  * It binds no parameter, so it is spliced into a statement whatever its parameters are. `requestAlias` is a table alias
  * written by the caller (`ar`, or `approval_requests` itself), never taken from a request. Reads the switches without a
  * lock, as the listings do; `decideApprovalRequest` takes them `FOR SHARE` first.
+ *
+ * The named databases are tested by one `databaseClosedSql`: it is large, and this expression is spliced into every
+ * notification query.
  */
 export function approvalRequestClosedSql(requestAlias: string): string {
   const snapshotId = (kinds: readonly string[]) =>
@@ -146,7 +150,10 @@ export function approvalRequestClosedSql(requestAlias: string): string {
   const rule = `(CASE WHEN ${toolArgs(HEARTBEAT_RULE_TOOLS)} AND jsonb_typeof(${requestAlias}.payload -> 'args' -> 'rule') = 'object'
                    THEN ${requestAlias}.payload -> 'args' -> 'rule' END)`;
 
-  const itemHidden = itemInClosedScopeWithSql("named_item", databaseClosedSql("named_item_database", ""));
+  const itemHidden = itemInClosedScopeWithSql("named_item", appModuleClosedSql("named_item_database", ""));
+  const storedHeartbeatId = toolArgId(HEARTBEAT_ID_TOOLS, "heartbeatId");
+  // Every database the request names is tested by one `databaseClosedSql`, which is large: the stored ones, the one the
+  // rule of a heartbeat tool names, and the one the rule of the heartbeat that tool changes names.
   return `(
     EXISTS (SELECT 1 FROM items named_item
               JOIN databases named_item_database ON named_item_database.id = named_item.database_id
@@ -154,12 +161,16 @@ export function approvalRequestClosedSql(requestAlias: string): string {
                AND named_item.id IN (${namedItemIds})
                AND ${itemHidden})
     OR EXISTS (SELECT 1 FROM databases named_database
-                WHERE named_database.id = ANY(${requestAlias}.database_ids)
+                WHERE (named_database.id = ANY(${requestAlias}.database_ids)
+                       OR named_database.id::text = ${onItemEventDatabaseIdSql(rule)}
+                       OR named_database.id::text IN (
+                            SELECT ${onItemEventDatabaseIdSql("stored_heartbeat.rule")} FROM project_heartbeats stored_heartbeat
+                             WHERE stored_heartbeat.tenant_id = ${requestAlias}.tenant_id
+                               AND stored_heartbeat.id = ${storedHeartbeatId}))
                   AND ${databaseClosedSql("named_database", "")})
     OR EXISTS (SELECT 1 FROM project_heartbeats named_heartbeat
                 WHERE named_heartbeat.tenant_id = ${requestAlias}.tenant_id
-                  AND named_heartbeat.id = ${toolArgId(HEARTBEAT_ID_TOOLS, "heartbeatId")}
-                  AND ${closedAppModuleHeartbeatSql("named_heartbeat")})
-    OR ${ruleNamesClosedDatabaseSql(rule)}
+                  AND named_heartbeat.id = ${storedHeartbeatId}
+                  AND ${closedProjectHeartbeatSql("named_heartbeat")})
   )`;
 }

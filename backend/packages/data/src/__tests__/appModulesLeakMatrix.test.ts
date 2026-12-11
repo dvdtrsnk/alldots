@@ -2502,13 +2502,15 @@ const SURFACES: Surface[] = [
         inTransaction((client) => generatePermissionManifest(client, world.agent.projectItemId)),
       ),
     }),
-    shows: (f) => [f.watchingHeartbeatId],
+    shows: (f) => [f.watchingHeartbeatId, f.inlineWatchingHeartbeatId],
     expectClosed: ({ manifest }, open, f) => {
       const listed = (answer: typeof manifest) => okOf(answer).heartbeats.map((heartbeat) => heartbeat.id);
-      expect(listed(open.manifest)).toContain(f.watchingHeartbeatId);
-      // Only the heartbeat that watches the closed database is gone: the daily one that names no database stays.
+      const watching = [f.watchingHeartbeatId, f.inlineWatchingHeartbeatId];
+      for (const id of watching) expect(listed(open.manifest)).toContain(id);
+      // Only the heartbeats that watch a closed database, an inline one included, are gone: the daily one that names no
+      // database stays.
       expect(listed(manifest)).toContain(world.visibleHeartbeatId);
-      expect(listed(manifest)).toEqual(listed(open.manifest).filter((id) => id !== f.watchingHeartbeatId));
+      expect(listed(manifest)).toEqual(listed(open.manifest).filter((id) => !watching.includes(id)));
     },
   }),
 
@@ -3049,7 +3051,9 @@ const SURFACES: Surface[] = [
         const name = `${kind}: ${label}`;
         expect(okOf(reads.databaseList), name).toEqual([]);
         for (const probe of ["database", "list", "query", "count", "point", "page"] as const) {
-          expect(failureOfAttempt(reads[probe] ?? failedProbe(name)), `${name} ${probe}`).toMatchObject(REFUSALS[kind]);
+          // The record is read as a schema is: every reader is told it does not exist.
+          const refusal = probe === "database" ? REFUSALS.person : REFUSALS[kind];
+          expect(failureOfAttempt(reads[probe] ?? failedProbe(name)), `${name} ${probe}`).toMatchObject(refusal);
         }
       }
 
@@ -3090,7 +3094,8 @@ const SURFACES: Surface[] = [
         const name = `${kind}: ${label}`;
         expect(okOf(reads.databaseList), name).toEqual([]);
         for (const probeName of ["database", "list", "query", "count"] as const) {
-          expect(failureOfAttempt(reads[probeName]), `${name} ${probeName}`).toMatchObject(REFUSALS[kind]);
+          const refusal = probeName === "database" ? REFUSALS.person : REFUSALS[kind];
+          expect(failureOfAttempt(reads[probeName]), `${name} ${probeName}`).toMatchObject(refusal);
         }
         if (probe.item !== null) {
           const point = reads.point ?? failedProbe(name);
