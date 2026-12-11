@@ -38,7 +38,7 @@ final class SharedCollectionMappingTests: XCTestCase {
         ]
         for (kotlin, native) in kinds {
             let section = SharedSDK.CollectionSection(
-                kind: kotlin, key: "k", label: "l", color: nil, icon: nil, rows: []
+                kind: kotlin, key: "k", label: "l", color: nil, rows: [], icon: nil
             )
             XCTAssertEqual(SharedCollectionScreenModel.section(section).kind, native)
         }
@@ -164,7 +164,7 @@ private extension SharedCollectionMappingTests {
             layout: .board,
             sections: [
                 SharedSDK.CollectionSection(
-                    kind: .option, key: "inProgress", label: "In progress", color: "#007AFF", rows: [row]
+                    kind: .option, key: "inProgress", label: "In progress", color: "#007AFF", rows: [row], icon: nil
                 )
             ],
             filterSheet: sheet(),

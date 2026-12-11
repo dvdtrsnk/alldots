@@ -74,6 +74,7 @@ final class SharedTasksMappingTests: XCTestCase {
             timeTo: "15:30",
             movedFrom: "2026-10-13",
             projectTitle: "Účetnictví",
+            projectColor: nil,
             repeat: .daily,
             repeatRule: nil,
             overdue: true,
