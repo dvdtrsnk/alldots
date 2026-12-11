@@ -444,4 +444,6 @@ and its gates are in
   agent proposes.
 - **Realtime**. A call of `setAppModules` that changes at least one value publishes after commit the tenant-wide
   scope `appModules` and `overview`, and one `schema` invalidation per database of each changed app module. A call
-  that changes nothing, or whose transaction rolls back, publishes nothing.
+  that changes nothing, or whose transaction rolls back, publishes nothing. Those `schema` invalidations carry
+  `appModuleSwitch`, which makes the realtime server send them for a database that has just closed; every other
+  invalidation about a closed database is withheld ([Realtime](edges-io-and-errors.md#realtime)).
