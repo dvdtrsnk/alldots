@@ -74,8 +74,10 @@ async function readAiBudgetProblem(
  * banner from this same read, so count, order and text have one source.
  *
  * The AI budget problem comes first, then stored active problems (`critical` first, latest `last_seen_at`);
- * `activeCount` counts both. A stored problem whose source item lies in a closed database (or the Library problem of
- * a closed database) is left out of the list, the count and the services' state, and stays stored and active.
+ * `activeCount` counts both. A stored problem a disabled app module hides (`problemSourceClosedSql`: its item or
+ * database is closed, or its heartbeat or project belongs to the app module) is left out of the list, the count, the
+ * services' state and, since the heartbeats, runs, project names and actions below are read for the listed problems
+ * only, of those too; it stays stored and active.
  * Services take their state from stored problems only; `transcription` also carries its queue counts as `detail`.
  * `resolvedRecent` is left to `getSempStatusReport` (which leaves out the same problems), so summary and overview
  * never run that read.

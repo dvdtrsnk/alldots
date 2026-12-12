@@ -59,10 +59,10 @@ function keyedId(key: string, prefix: string): string | null {
 }
 
 /**
- * The tenant's recently resolved problems, newest first, without `sourceDeleted` ones and without those of a closed
- * database (a disabled app module's: their titles name the database or the item), which are listed again once the
- * app module is enabled. A problem resolved and raised again appears here under its resolved row's id and as an
- * active problem under another.
+ * The tenant's recently resolved problems, newest first, without `sourceDeleted` ones and without those a disabled app
+ * module hides (`problemSourceClosedSql`: their titles name the database, the item, the heartbeat or the project),
+ * which are listed again once the app module is enabled. A problem resolved and raised again appears here under its
+ * resolved row's id and as an active problem under another.
  *
  * Titles are rendered at read time from kinds and source names, so no user text is stored. Names are read in
  * batches per source type, only when needed, so the statement count is bounded independent of the problem
