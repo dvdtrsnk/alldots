@@ -121,7 +121,8 @@ private data class KeptPageFile(
  *
  * A read returns the kept page without a request while no change signal came since it was kept, and without a
  * connection; otherwise it reads the server, which becomes the base, unless a local text waits, which is written
- * first. A write names the Markdown it was edited from: when the device holds another text of the page by then (a
+ * first. While the app modules are not loaded ([UnloadedAppModules]) the server's copy of the page of an item in an
+ * app module's database is not returned, and the read goes to the server alone. A write names the Markdown it was edited from: when the device holds another text of the page by then (a
  * write in the background or from another window came meanwhile), the write is merged three ways with that text
  * first. The text is kept, then written as [PageSync] describes. A page of an item the device created and the server
  * has not answered yet waits for the server's id; the queue's map of ids names it afterwards. [changed] emits the
@@ -134,6 +135,7 @@ class OfflinePages internal constructor(
 ) {
     private val lock = Mutex()
     private val sync = PageSync(store, state)
+    private val unloaded = UnloadedAppModules(store)
     private val mutableChanged = MutableSharedFlow<String>(
         extraBufferCapacity = WAITING_PAGE_CHANGES,
         onBufferOverflow = BufferOverflow.DROP_OLDEST,
@@ -147,7 +149,12 @@ class OfflinePages internal constructor(
         val account = sender?.account() ?: return@withLock RepositoryResult.Failure(FailureKind.UNAUTHORIZED)
         val queued = store.queue.state(account)
         val target = queued.serverIdOf(itemId)
-        val kept = store.pages.page(account, target) ?: store.pages.page(account, itemId)
+        // Taken before the page is read. Until the first list of the app modules is loaded the server's copy of a page
+        // of an item in an app module's database is not answered from the device, as its other reads are not; a page
+        // with a local text is what the person wrote and is.
+        val gate = unloaded.gate(account)
+        val kept = (store.pages.page(account, target) ?: store.pages.page(account, itemId))
+            ?.takeUnless { page -> page.local == null && gate?.holdsBackPage(target, itemId) == true }
         val served = state.locked { state.connectivity.offline || state.freshness.isFresh(account, pageKey(target)) }
         when {
             kept != null && served -> RepositoryResult.Content(kept.document())

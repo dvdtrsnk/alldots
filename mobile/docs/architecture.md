@@ -422,9 +422,25 @@ is trusted only while no switch was applied anywhere in the process since (`appM
 its request went out under or, when its own apply is the only switch since, the count after it, and a list is never
 stored over one stamped higher), so a connect after a frame applies a
 switch once more, for all windows together, rather than miss one. A read that fails keeps the loaded list and drops
-nothing, and a process with no loaded list yet only loads the one it reads, so a switch made while the app was not
-running or before the first successful read of the list is not noticed. The app modules
-settings follow the window's change events like every other screen, so they
+nothing. Every list that becomes the loaded one is also kept on the device, per account, next to the answers
+(`KeptAppModules`), even when the window that read it ends meanwhile, and the first list a process loads is compared
+with it: an app module the kept list has on and the list read has off applies the switch, so a switch made while the
+app was not running is noticed for the app modules it
+switched off (`docs/adr/2026-12-12-mobile-the-first-load-after-a-launch-compares-with-the-list-the-device-kept.md`).
+A frame leaves the list kept saying that every app module may be on, as the answers read after it are under a list
+nobody read, until the socket has read the list after the frame (`switchedByFrame`, which also applies the switch once
+more) and the device keeps that one; the echo of the window's own switch is such a frame. A connect whose read of the list
+failed reads it again, with the backoff of a reconnect, while the socket is up and no list is loaded, and tells the windows
+when it is (`SyncSocket`); what a window kept in memory of a read made before the list (`HttpCollectionReads`' schema, which
+`LoadedAppModules.isLoaded` stamps) is read again once the list is loaded, switch or not. Until the first list is
+loaded the offline layer does not answer from what the device kept of a database an
+app module owns (`UnloadedAppModules`: a read of such a database, or of an item in it, or the server's copy of its note
+page, goes to the server alone) and
+answers every other kept answer without what names one, as the server does for an app module that is off (the entries
+of the catalog, the schema and the overview, the relation targets of an item, the related collections). The databases
+are the ones a `GET /api/databases` answer ever gave an app module as their owner; the device keeps their ids and keys
+(`app-module-databases.json`), because the server's own catalog stops naming them once the app module is off. The app
+modules settings follow the window's change events like every other screen, so they
 read again, quietly, on that frame, after a connect and when the offline layer tells the windows that an answer read
 again behind a kept one differs; they keep the value of a switch whose own write is under way. On Apple they are the
 Modules page of the profile sheet (`AppModulesSettingsScreen` of the Account feature): a switch that goes on is sent at

@@ -104,7 +104,7 @@ class LoadedAppModulesTest {
         return answer is ApiResponse.Success
     }
 
-    @Test fun `the first read of a window only loads the app modules`() = runTest {
+    @Test fun `the first read of a window that kept no list only loads the app modules`() = runTest {
         val api = api()
         api.send(HttpMethod.Get, OVERVIEW)
 
@@ -347,7 +347,8 @@ class LoadedAppModulesTest {
         listAnswer = null
         listed = BOOKS_OFF
 
-        // Nothing says what the kept answers reflect, so the first list read is the baseline, as at a first connect.
+        // Nothing says what the kept answers reflect, so the first list read is the baseline, as at a first connect of a
+        // device that kept no list.
         api.loadedAppModules.refresh()
         assertEquals(0, api.appModuleSwitches())
         assertTrue(api.overviewIsKept())
