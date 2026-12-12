@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { appModuleClosedSql, appModuleSatelliteHiddenSql } from "../appModules/closedAppModuleDatabases.js";
-import { itemUnderClosedDatabaseSql } from "../appModules/closedItemPaths.js";
+import { itemUnderAppModuleSatelliteSql, itemUnderClosedDatabaseSql } from "../appModules/closedItemPaths.js";
 import { requireAffectedRows, requireSingleRow, TransactionLocal, type Queryable } from "../db/pool.js";
 import { ConflictError, NotFoundError } from "../errors.js";
 import type { ItemRow } from "../types.js";
@@ -457,9 +457,10 @@ export async function findFileItemByBlobId(
 /**
  * One keyset page (on `(database_id, id)`) of items trashed before `olderThan`, in non-archived, open
  * databases of the current tenant: the purge sweep's subtree roots. Items of an archived database go
- * with that database's own purge; closed items, those of a disabled app module's database and the pages
- * and inline-database items under one (`itemUnderClosedDatabaseSql`), are left for the sweep after its
- * app module is enabled. Confined to the tenant by a database-id list resolved under RLS.
+ * with that database's own purge; closed items, those of a disabled app module's database, the pages
+ * and inline-database items under one (`itemUnderClosedDatabaseSql`), and the satellites of a disabled app
+ * module and the items under one, are left for the sweep after its app module is enabled. Confined to the
+ * tenant by a database-id list resolved under RLS.
  */
 export async function findItemsDeletedBefore(
   client: Queryable,
@@ -472,6 +473,9 @@ export async function findItemsDeletedBefore(
       WHERE d.archived_at IS NULL AND NOT ${appModuleClosedSql("d", "")}`,
   );
   const databaseIds = requireSingleRow(databaseRows, "live databases").ids;
+  const params: unknown[] = [olderThan, after?.databaseId ?? null, after?.id ?? null, limit, databaseIds];
+  const satellite = appModuleSatelliteHiddenSql(params, { itemId: "i.id", databaseId: "i.database_id" });
+  const underSatellite = itemUnderAppModuleSatelliteSql(params, "i");
   const { rows } = await client.query<ItemDbRow>(
     `SELECT id, database_id, properties, computed, created_at, updated_at, deleted_at, version
      FROM items i
@@ -479,9 +483,11 @@ export async function findItemsDeletedBefore(
        AND database_id = ANY($5::uuid[])
        AND ($2::uuid IS NULL OR (database_id, id) > ($2::uuid, $3::uuid))
        AND NOT ${itemUnderClosedDatabaseSql("i")}
+       AND NOT ${satellite}
+       AND NOT ${underSatellite}
      ORDER BY database_id, id
      LIMIT $4`,
-    [olderThan, after?.databaseId ?? null, after?.id ?? null, limit, databaseIds],
+    params,
   );
   return rows.map(mapItemRow);
 }

@@ -869,9 +869,10 @@ never locked by an Event trash (it must not wait for an open transcription match
 
 - `GET /api/blobs/:id` answers 404, as for an unknown blob, when `isBlobHeldOnlyByHiddenItems` (`blobs/closedBlobs.ts`)
   holds: at least one item references the blob and each of them lies in a closed database, is a satellite or lies under
-  an item of a closed database (data-model-and-writes.md, *App modules*). Any other reference serves it, a mail
-  attachment and an Inbox attachment included. The `Content-Disposition` file name comes from the lowest-id live Files
-  item that is not a satellite of a disabled app module (`findFileItemByBlobId` with `hideSatellites`), else the blob id.
+  an item of a closed database or under a satellite (data-model-and-writes.md, *App modules*). Any other reference
+  serves it, a mail attachment and an Inbox attachment included. The `Content-Disposition` file name comes from the
+  lowest-id live Files item that is not a satellite of a disabled app module (`findFileItemByBlobId` with
+  `hideSatellites`), else the blob id.
 
 ### Streams
 

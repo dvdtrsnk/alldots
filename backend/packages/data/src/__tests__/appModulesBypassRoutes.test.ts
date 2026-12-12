@@ -474,6 +474,7 @@ describe("the blob an item references", () => {
     | "satelliteFile"
     | "projectFile"
     | "inlineDatabaseItem"
+    | "inlineDatabaseItemUnderSatellite"
     | "inboxAttachment";
 
   let mailWorld: Awaited<ReturnType<typeof setupMailAttachmentWorld>> | undefined;
@@ -550,6 +551,16 @@ describe("the blob an item references", () => {
         // An item of an open database that lies under a Book: the database is the Book's inline database.
         const book = await inTenant(() => cp.createItem({ databaseId: books.id, properties: { name: "A book" } }));
         const inline = await inTenant(() => cp.createDatabase({ name: "Photos", parentItemId: book.id }));
+        await inTenant(() => cp.createProperty({ databaseId: inline.id, key: "name", name: "Name", type: "title" }));
+        await inTenant(() => cp.createProperty({ databaseId: inline.id, key: "photo", name: "Photo", type: "image" }));
+        await inTenant(() => cp.createItem({ databaseId: inline.id, properties: { name: "A photo", photo: image } }));
+        return;
+      }
+      case "inlineDatabaseItemUnderSatellite": {
+        // An item of an open database that lies under a Files item that only links to a Recipe, which is a satellite.
+        const scan = await newFile({});
+        await link(scan, "recipe", soup);
+        const inline = await inTenant(() => cp.createDatabase({ name: "Photos", parentItemId: scan.id }));
         await inTenant(() => cp.createProperty({ databaseId: inline.id, key: "name", name: "Name", type: "title" }));
         await inTenant(() => cp.createProperty({ databaseId: inline.id, key: "photo", name: "Photo", type: "image" }));
         await inTenant(() => cp.createItem({ databaseId: inline.id, properties: { name: "A photo", photo: image } }));
@@ -649,6 +660,22 @@ describe("the blob an item references", () => {
       states: [
         { on: [], held: true },
         { on: ["books"], held: false },
+      ],
+    },
+    {
+      name: "the photo in an item under a satellite (a Files item that only links to a Recipe)",
+      references: ["inlineDatabaseItemUnderSatellite"],
+      states: [
+        { on: [], held: true },
+        { on: ["recipes"], held: false },
+      ],
+    },
+    {
+      name: "the photo in an item under a satellite and a Files item that links to nothing",
+      references: ["inlineDatabaseItemUnderSatellite", "looseFile"],
+      states: [
+        { on: [], held: false },
+        { on: ["recipes"], held: false },
       ],
     },
     {

@@ -1,5 +1,11 @@
 import type { Pool, PoolClient } from "pg";
-import { allowItemsForTurn, clearForRun, listSleepNightReadItemIds, withTransaction } from "@alldots/data";
+import {
+  allowItemsForTurn,
+  clearForRun,
+  listAppModuleHiddenItemIds,
+  listSleepNightReadItemIds,
+  withTransaction,
+} from "@alldots/data";
 import { labeledSempMessageRefSchema, sempMessageRefSchema, type SempMessageRef } from "@alldots/shared";
 
 // Items a user attached to a message are readable by the agent for that turn only, without a database grant.
@@ -36,12 +42,17 @@ export function readAttachedSleepNights(stored: unknown): string[] {
 
 /**
  * Clears rows a crashed earlier turn left, then allows this message's refs. Ids come from the
- * persisted refs, never from a tool argument.
+ * persisted refs, never from a tool argument. An `item`, `block` or `transcriptSegment` ref whose item a disabled app
+ * module hides gets no allowance.
  */
 export async function openTurnReadAllowances(client: PoolClient, runId: string, stored: unknown): Promise<void> {
   await clearForRun(client, runId);
   const sleepItemIds = await listSleepNightReadItemIds(client, readAttachedSleepNights(stored));
-  await allowItemsForTurn(client, runId, [...new Set([...readAllowedItemIds(stored), ...sleepItemIds])]);
+  const attachedItemIds = readAllowedItemIds(stored);
+  const hiddenItemIds = await listAppModuleHiddenItemIds(client, attachedItemIds, { lock: "" });
+  await allowItemsForTurn(client, runId, [
+    ...new Set([...attachedItemIds.filter((id) => !hiddenItemIds.has(id)), ...sleepItemIds]),
+  ]);
 }
 
 /** Ends the turn's allowances: deletes every row of the run, in its own transaction. */
