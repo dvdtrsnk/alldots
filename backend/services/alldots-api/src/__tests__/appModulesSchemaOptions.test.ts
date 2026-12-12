@@ -55,7 +55,9 @@ const propertyWithOptionsSchema = z.looseObject({ key: z.string(), options: opti
 const schemaBodySchema = z.looseObject({
   databases: z.array(z.looseObject({ databaseId: z.string(), properties: z.array(propertyWithOptionsSchema) })),
 });
-const restErrorBodySchema = z.object({ error: z.object({ code: z.string() }) });
+const restErrorBodySchema = z.object({
+  error: z.object({ code: z.string(), details: z.looseObject({ key: z.string().optional() }).optional() }),
+});
 const rpcBodySchema = z.object({
   result: z.object({ content: z.array(z.object({ text: z.string() })) }).optional(),
   error: z.unknown().optional(),
@@ -320,6 +322,13 @@ describe("the options of the Inbox item type targets over REST and /mcp", () => 
         statusWhenOn: 409,
       },
       {
+        name: "PATCH /api/properties/:id/options/:key of another option with the label of the option",
+        call: (key) =>
+          send("PATCH", `/api/properties/${targetProperty.id}/options/tasks`, { label: OPTION_LABELS[key] }),
+        // The label is still taken.
+        statusWhenOn: 409,
+      },
+      {
         name: "PATCH /api/properties/:id/options/:key",
         call: (key) => send("PATCH", `/api/properties/${targetProperty.id}/options/${key}`, { color: "#336699" }),
         statusWhenOn: 200,
@@ -342,11 +351,20 @@ describe("the options of the Inbox item type targets over REST and /mcp", () => 
           const refused = await call(moduleKey);
 
           expect(refused.status).toBe(403);
-          expect(restErrorBodySchema.parse(JSON.parse(refused.text)).error.code).toBe("app_module_disabled");
+          const refusal = restErrorBodySchema.parse(JSON.parse(refused.text)).error;
+          expect(refusal.code).toBe("app_module_disabled");
+          // The refusal does not name the option.
+          expect(refusal.details?.key).toBeUndefined();
           await setModules({ [moduleKey]: true });
           expect(await toldOptions()).toEqual(before);
 
-          expect((await call(moduleKey)).status).toBe(statusWhenOn);
+          const served = await call(moduleKey);
+          expect(served.status).toBe(statusWhenOn);
+          if (statusWhenOn === 409) {
+            const conflict = restErrorBodySchema.parse(JSON.parse(served.text)).error;
+            expect(conflict.code).toBe("option_label_exists");
+            expect(conflict.details?.key).toBe(moduleKey);
+          }
           if (statusWhenOn === 204) {
             // Put it back with the key and label it had, for the tests that follow.
             const restored = await rest("POST", `/api/properties/${targetProperty.id}/options`, {

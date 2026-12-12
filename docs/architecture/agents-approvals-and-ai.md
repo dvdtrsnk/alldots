@@ -317,8 +317,9 @@ The project set on a mail thread never takes part in a send decision.
   property reports and of the permission manifest the guidance drift check reads (`appModules/closedDatabaseOptions.ts`);
   the stored property keeps every option, so it is listed again once the app module is on, and the request's snapshot
   hashes the stored property, so a switch never makes it conflict. An option write the person requests that names such
-  an option (`property.option.update`, `property.option.remove`, and `property.option.add` with a label the option
-  stores) is refused 403 `app_module_disabled` (`assertPropertyOptionAppModuleOpen`) and writes nothing. A live Semp
+  an option (`property.option.update` and `property.option.remove`, and `property.option.add` and `property.option.update`
+  with a label the option stores) is refused 403 `app_module_disabled` (`assertPropertyOptionAppModuleOpen`) and writes
+  nothing, so the 409 `option_label_exists` of a taken label never carries the key of a hidden option. A live Semp
   conversation keeps the prompt it was woken with, so the Semp message task adds the sorted ids of the closed databases
   to the token `SempConversation.ensureFresh` compares: a switch pauses the idle conversation and the next turn wakes
   it with a rebuilt schema. The person takes the reads and page operations among these paths, and `GET /api/schema` omits as the

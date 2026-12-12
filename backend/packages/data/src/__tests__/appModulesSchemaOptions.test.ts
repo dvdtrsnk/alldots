@@ -14,8 +14,9 @@ import { computeDestructiveResourceProjection } from "../chokePoint/destructiveP
 import { getProperty } from "../chokePoint/propertiesStore.js";
 import { createViewTypeRegistry } from "../chokePoint/viewTypeRegistry.js";
 import { withTransaction } from "../db/pool.js";
-import { ForbiddenError, OptionLabelExistsError } from "../errors.js";
+import { ForbiddenError, OptionLabelExistsError, ValidationError } from "../errors.js";
 import { RECOGNITION_TARGETS } from "../inbox/inboxRecognition.js";
+import { INBOX_TYPE_TARGET_DATABASES } from "../inbox/inboxTypeTargets.js";
 import { listOpenRecognitionTargets } from "../inbox/proposalOperations.js";
 import { generatePermissionManifest } from "../manifest/permissionManifest.js";
 import { generateSchemaProjection, type GenerateSchemaProjectionOptions } from "../manifest/schemaProjection.js";
@@ -419,6 +420,26 @@ describe("a write that names the option of a database of a disabled app module",
       },
     },
     {
+      name: "renaming another option to the label of the option",
+      write: (key) =>
+        inTenant(() =>
+          cp.updatePropertyOption(
+            targetProperty.id,
+            "tasks",
+            { label: OPTION_LABELS[key] },
+            "en",
+            undefined,
+            PERSON_READER,
+          ),
+        ),
+      whenOn: (key, { error }) => {
+        // The label is still taken.
+        expect(error).toBeInstanceOf(OptionLabelExistsError);
+        expect(error).toMatchObject({ details: { key } });
+        return Promise.resolve();
+      },
+    },
+    {
       name: "changing the color of the option",
       write: (key) =>
         inTenant(() =>
@@ -462,6 +483,37 @@ describe("a write that names the option of a database of a disabled app module",
         await whenOn(moduleKey, await attempt(() => write(moduleKey)));
       },
     );
+  });
+
+  it.each([
+    {
+      name: "adding an option with the label of a visible option",
+      write: (label: string) =>
+        inTenant(() => cp.addPropertyOption(targetProperty.id, { label }, undefined, PERSON_READER)),
+    },
+    {
+      name: "renaming another option to the label of a visible option",
+      write: (label: string) =>
+        inTenant(() => cp.updatePropertyOption(targetProperty.id, "tasks", { label }, "en", undefined, PERSON_READER)),
+    },
+  ])("still answers $name with option_label_exists and its key while every app module is off", async ({ write }) => {
+    await setModules(ALL_OFF);
+    const before = await storedOptions();
+    const visible = await inTenant(() =>
+      cp.addPropertyOption(targetProperty.id, { label: "Scratch" }, undefined, PERSON_READER),
+    );
+    try {
+      const refused = await attempt(() => write("Scratch"));
+
+      expect(refused.value).toBeUndefined();
+      expect(refused.error).toBeInstanceOf(OptionLabelExistsError);
+      expect(refused.error).toMatchObject({ code: "option_label_exists", details: { key: visible.key } });
+    } finally {
+      await inTenant(() => cp.removePropertyOption(targetProperty.id, visible.key, undefined, PERSON_READER));
+    }
+    await setModules(ALL_ON);
+
+    expect(await storedOptions()).toEqual(before);
   });
 
   it("still lets the person write the other options with every app module off, and keeps the options of the app modules as stored", async () => {
@@ -528,6 +580,59 @@ describe("an Inbox item type write", () => {
     );
 
     expect(type.properties.targetDatabase).toBe(RECIPES_MODULE_ID);
+  });
+
+  const typeProperties = (patch: Record<string, unknown>) => ({
+    name: `Type ${randomUUID()}`,
+    emoji: "📌",
+    status: "active",
+    ...patch,
+  });
+
+  // The write of a target that is none of the targets is refused with the list of the targets it accepts, which leaves
+  // out the one of an app module that is off: the list is a channel that tells what the schema does not.
+  describe.each([
+    { state: "off", enabled: false },
+    { state: "on", enabled: true },
+  ])("that names no target while recipes is $state", ({ enabled }) => {
+    const NO_TARGET = { processingMethod: "database", targetDatabase: "nonsense" };
+    const WRITES: { name: string; write: () => Promise<unknown> }[] = [
+      {
+        name: "a create",
+        write: () =>
+          inTenant(() => cp.createItem({ databaseId: inboxTypes.id, properties: typeProperties(NO_TARGET) })),
+      },
+      {
+        name: "an update",
+        write: async () => {
+          const type = await inTenant(() =>
+            cp.createItem({
+              databaseId: inboxTypes.id,
+              properties: typeProperties({ processingMethod: "pageContent" }),
+            }),
+          );
+          return inTenant(() =>
+            cp.updateItem({ databaseId: inboxTypes.id, itemId: type.id, propertiesPatch: NO_TARGET }),
+          );
+        },
+      },
+    ];
+
+    it.each(WRITES)("refuses $name with the targets of the app modules that are on", async ({ write }) => {
+      await setModules({ recipes: enabled });
+
+      const refused = await write().then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+
+      expect(refused).toBeInstanceOf(ValidationError);
+      expect(refused).toMatchObject({
+        message: `processingMethod 'database' requires 'targetDatabase' to be one of ${INBOX_TYPE_TARGET_DATABASES.filter(
+          (target) => enabled || target !== RECIPES_MODULE_ID,
+        ).join(", ")}`,
+      });
+    });
   });
 });
 

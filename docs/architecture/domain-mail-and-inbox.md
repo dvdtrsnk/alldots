@@ -1202,7 +1202,9 @@ on-demand content and attachment reads and the provider search.
   property that points into a closed database, so the model reads no property of an open database that names one.
   The response schema of the call lists the direct targets a candidate may name (`candidates[].targetDatabaseKey`) without
   the databases of a disabled app module (`listOpenRecognitionTargets`). An answer that names one anyway is still read,
-  and the card then waits for a clarification.
+  and the card then waits for a clarification. The refusal of an Inbox type write that names no target
+  (`assertValidProcessingConfig`) lists the targets whose database is open and not the ones of a disabled app module,
+  although the write accepts them; the list is built on the refusal alone, so a write that passes runs no extra query.
 - Plus capture facts, `text` or `transcribedText`, and for recompute the card's previous state. Budget
   900 KiB (`REQUEST_BUDGET_BYTES`); workspace entries are dropped events → companies → people →
   projects; item text and facts are never cut.

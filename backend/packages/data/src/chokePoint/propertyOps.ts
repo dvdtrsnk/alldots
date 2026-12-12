@@ -99,6 +99,31 @@ async function finishOptionWrite(
   return option;
 }
 
+/**
+ * The store write of an option (`write`) for a reader. A label another option already has is `option_label_exists`
+ * with that option's key; when that option names a database of a disabled app module the reader is not told it, so the
+ * conflict is refused as a write to that option (`assertPropertyOptionAppModuleOpen`: 403 `app_module_disabled`) and the
+ * key stays out of the answer. Both option writes that check a label (`add`, `update`) go through here. The check runs
+ * after the store took the property row and, for the one property that can name databases, takes the switch rows `FOR
+ * SHARE` then; `setAppModules` locks the switch rows and no property row, so the order cannot deadlock. Without a reader
+ * the conflict is the system writer's and passes as it is.
+ */
+async function writeOptionRefusingHiddenLabelConflict(
+  client: PoolClient,
+  reader: DatabaseReader | undefined,
+  propertyId: string,
+  write: () => Promise<propertiesStore.PropertyOptionWrite>,
+): Promise<propertiesStore.PropertyOptionWrite> {
+  try {
+    return await write();
+  } catch (error) {
+    if (reader !== undefined && error instanceof OptionLabelExistsError) {
+      await assertPropertyOptionAppModuleOpen(client, propertyId, error.details.key);
+    }
+    throw error;
+  }
+}
+
 /** Transaction-scoped counterpart to `chokePoint.deleteProperty`, for `ApprovedOperationExecutor`'s locked transaction. */
 export async function propertyDeleteWithClient(
   client: PoolClient,
@@ -238,8 +263,8 @@ export function createPropertyOps(deps: Pick<ChokePointDeps, "pool" | "computedK
      * `findPropertiesByKey` also leave out a relation property into a closed app-module database for a reader: it
      * does not exist for it, as in the schema. They and the answer of `updateProperty` and
      * `updatePropertyWithDatabase` leave out the options that name a closed app-module database too, and
-     * `addPropertyOption` (for a label such an option has), `updatePropertyOption` and `removePropertyOption` refuse a
-     * write that names one with 403 `app_module_disabled`. The stored property keeps every option.
+     * `addPropertyOption` and `updatePropertyOption` (each for a label such an option has) and `removePropertyOption`
+     * refuse a write that names one with 403 `app_module_disabled`. The stored property keeps every option.
      */
     async listProperties(databaseId: string, reader?: DatabaseReader): Promise<PropertyRow[]> {
       return withTransaction(pool, async (client) => {
@@ -420,17 +445,9 @@ export function createPropertyOps(deps: Pick<ChokePointDeps, "pool" | "computedK
       const catalogResolver = await getOptionCatalogResolver();
       return withTransaction(pool, async (client) => {
         if (reader !== undefined) await assertReaderPropertyWrite(client, reader, propertyId);
-        let written: propertiesStore.PropertyOptionWrite;
-        try {
-          written = await propertiesStore.addPropertyOption(client, propertyId, input, catalogResolver);
-        } catch (error) {
-          // A label taken by an option of a disabled app module is refused as a write to that option, so the refusal
-          // does not name its key.
-          if (reader !== undefined && error instanceof OptionLabelExistsError) {
-            await assertPropertyOptionAppModuleOpen(client, propertyId, error.details.key);
-          }
-          throw error;
-        }
+        const written = await writeOptionRefusingHiddenLabelConflict(client, reader, propertyId, () =>
+          propertiesStore.addPropertyOption(client, propertyId, input, catalogResolver),
+        );
         return finishOptionWrite(client, written, catalogResolver, "en", actingUserId);
       });
     },
@@ -450,12 +467,8 @@ export function createPropertyOps(deps: Pick<ChokePointDeps, "pool" | "computedK
       const catalogResolver = await getOptionCatalogResolver();
       return withTransaction(pool, async (client) => {
         if (reader !== undefined) await assertReaderPropertyOptionWrite(client, reader, propertyId, optionKey);
-        const written = await propertiesStore.updatePropertyOption(
-          client,
-          propertyId,
-          optionKey,
-          patch,
-          catalogResolver,
+        const written = await writeOptionRefusingHiddenLabelConflict(client, reader, propertyId, () =>
+          propertiesStore.updatePropertyOption(client, propertyId, optionKey, patch, catalogResolver),
         );
         return finishOptionWrite(client, written, catalogResolver, locale, actingUserId);
       });
