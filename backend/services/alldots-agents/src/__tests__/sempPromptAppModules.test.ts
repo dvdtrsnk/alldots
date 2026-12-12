@@ -21,15 +21,16 @@ import { createSempMessageTask } from "../sempMessageTask.js";
 import { createInFlightAgentRuns } from "../inFlightAgentRuns.js";
 import { systemPromptOf } from "./transcriptContext.js";
 
-// The `Data schema` of a Semp prompt lists what the run's project may read. A disabled app module's databases, and the
-// relation properties of open databases that point into them, are not part of it.
+// The `Data schema` of a Semp prompt lists what the run's project may read. A disabled app module's databases, the
+// relation properties of open databases that point into them and the options that name them are not part of it.
 
 const SEEDING_TEST_TIMEOUT_MS = 180_000;
 
 interface PromptDatabase {
   databaseId: string;
   key: string | null;
-  properties: { key: string; type: string }[];
+  name: string;
+  properties: { key: string; type: string; options: string[] }[];
 }
 
 let admin: Pool;
@@ -52,7 +53,12 @@ function dataSchemaOf(prompt: string): PromptDatabase[] {
   const parsed: unknown = JSON.parse(line.slice("Data schema: ".length));
   if (!Array.isArray(parsed)) throw new Error("The data schema is not a list");
   return parsed.map((entry: unknown): PromptDatabase => {
-    if (!isRecord(entry) || typeof entry.databaseId !== "string" || !Array.isArray(entry.properties)) {
+    if (
+      !isRecord(entry) ||
+      typeof entry.databaseId !== "string" ||
+      typeof entry.name !== "string" ||
+      !Array.isArray(entry.properties)
+    ) {
       throw new Error("A database entry is malformed");
     }
     const key = entry.key;
@@ -60,11 +66,19 @@ function dataSchemaOf(prompt: string): PromptDatabase[] {
     return {
       databaseId: entry.databaseId,
       key,
+      name: entry.name,
       properties: entry.properties.map((property: unknown) => {
         if (!isRecord(property) || typeof property.key !== "string" || typeof property.type !== "string") {
           throw new Error("A property is malformed");
         }
-        return { key: property.key, type: property.type };
+        const options = Array.isArray(property.options) ? property.options : [];
+        return {
+          key: property.key,
+          type: property.type,
+          options: options.flatMap((option: unknown) =>
+            isRecord(option) && typeof option.key === "string" ? [option.key] : [],
+          ),
+        };
       }),
     };
   });
@@ -171,6 +185,25 @@ describe("the Data schema of a Semp prompt and the app modules", () => {
     expect(keys(open)).toEqual(expect.arrayContaining(["people", "books", "movies"]));
     expect(keys(open)).not.toContain("recipes");
     expect(peopleProperties(open)).toContain("watched");
+  });
+
+  it("leaves out the option of a closed database from the Inbox item types, and lists it once its app module is on", async () => {
+    const { prompts, chat } = await startConversation(2);
+    const optionsOf = (schema: PromptDatabase[]) =>
+      schema
+        .find((database) => database.name === "Inbox item types")
+        ?.properties.find((property) => property.key === "targetDatabase")?.options;
+
+    await chat("with every app module off");
+    await setModules({ recipes: true });
+    await chat("with recipes on");
+
+    const [closed, open] = prompts.map((prompt) => dataSchemaOf(prompt));
+    if (closed === undefined || open === undefined) throw new Error("Expected two prompts");
+    expect(optionsOf(closed)).toContain("tasks");
+    expect(optionsOf(closed)).not.toContain("recipes");
+    expect(optionsOf(open)).toContain("recipes");
+    expect(optionsOf(open)?.filter((key) => key !== "recipes")).toEqual(optionsOf(closed));
   });
 
   it("rebuilds the session of a conversation that is still live when an app module is switched, and keeps it when nothing changed", async () => {
