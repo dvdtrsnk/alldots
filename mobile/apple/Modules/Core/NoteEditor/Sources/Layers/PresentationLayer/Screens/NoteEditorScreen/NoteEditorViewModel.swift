@@ -78,6 +78,13 @@ final class NoteEditorViewModel: ObservableObject {
         apply(model.state)
     }
 
+    /// Takes the model's state as it is now. A page another screen covered is not observed, so when it is revealed it
+    /// still holds what it had published when it was covered, which the shared ViewModel can have left since: one that
+    /// finished goes back to its start, so nothing of its page is shown while the screen dismisses itself.
+    func takeCurrentState() {
+        apply(model.state)
+    }
+
     func typing(_ typing: NoteEditorTyping) {
         send(.typing(typing))
     }

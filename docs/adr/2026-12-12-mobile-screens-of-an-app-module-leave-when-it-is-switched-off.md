@@ -75,8 +75,8 @@ databases, stays what it was before the switch.
   is therefore the one exception to leaving at once, against the issue's wording that every such screen leaves the
   stack on its own: removing it from the middle is not possible, and dismissing it from above would take the screens
   above it with it. What the covered screen shows is not left to its observer: a screen that appears takes the state of
-  its shared ViewModel at once (`takeCurrentState` of the collection and item screens; the note editor applies the
-  model's state in the refresh it sends when it appears), which the shared model offers synchronously, before its
+  its shared ViewModel at once (`takeCurrentState` of the collection, item and note editor screens, called from their
+  `onAppear`), which the shared model offers synchronously, before its
   observer restarts, and that state is the one of a screen that finished, so nothing of the module is rendered for it
   beyond the one render pass that can precede the screen's `onAppear`.
 - **Android: nothing to do yet.** The Android app has no profile, collection or item screen. The shared ViewModels do

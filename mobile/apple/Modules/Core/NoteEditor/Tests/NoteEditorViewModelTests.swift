@@ -106,7 +106,7 @@ final class NoteEditorViewModelTests: XCTestCase {
         XCTAssertNil(viewModel.editingBlockId)
     }
 
-    func testARevealedPageTakesTheModelsStateWithTheRefreshItSendsWithoutBeingObserved() {
+    func testARevealedPageTakesTheModelsStateWithoutBeingObservedAndAsksItForNothing() {
         let model = ScriptedNoteEditorScreenModel(
             state: NoteEditorState(phase: .content, blocks: [NoteEditorBlock(id: "a", type: .text)])
         )
@@ -121,12 +121,12 @@ final class NoteEditorViewModelTests: XCTestCase {
         model.publish(NoteEditorState(phase: .loading))
         XCTAssertEqual(viewModel.state.blocks.count, 1, "Nothing observes, so the copy is still the old one")
 
-        // The screen sends this when it appears again.
-        viewModel.send(.refresh)
+        viewModel.takeCurrentState()
 
         XCTAssertEqual(viewModel.state, NoteEditorState(phase: .loading))
         XCTAssertTrue(viewModel.state.blocks.isEmpty, "Nothing of the finished page is left to render")
         XCTAssertEqual(model.observations, 0)
+        XCTAssertTrue(model.actions.isEmpty, "Taking the state is not an action of the shared ViewModel")
     }
 
     private func eventually(_ condition: @MainActor () -> Bool) async throws {
