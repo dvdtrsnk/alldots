@@ -64,7 +64,9 @@ internal fun nextReconnectDelayMillis(attempt: Int, random: () -> Double): Long 
  * frame is, without one. A connect that cannot read the list applies nothing. The first list a process loads, at the
  * first connect that reads it, is compared with the list the device kept from the launches before, and applies a
  * switch when an app module that list has on is off in it; a device that kept no list only loads it
- * ([LoadedAppModules.refresh]).
+ * ([LoadedAppModules.refresh]). Until a list is loaded the offline layer holds back what the device kept of the
+ * databases of the app modules ([UnloadedAppModules]), so a connect that could not read it reads it again, with the
+ * backoff of a reconnect, for as long as the socket stays up, and tells the windows when it was loaded.
  */
 class SyncSocket internal constructor(
     private val api: AuthenticatedApi,
@@ -134,6 +136,7 @@ class SyncSocket internal constructor(
                 changes.raise(topics)
             }
         }
+        val loading = launch { loadAppModules() }
         try {
             for (frame in session.incoming) {
                 if (frame !is Frame.Text) continue
@@ -151,6 +154,28 @@ class SyncSocket internal constructor(
             }
         } finally {
             raised.close()
+            loading.cancel()
+        }
+    }
+
+    /**
+     * Reads the list of the app modules again while none of the account is loaded, which is when the first read of the
+     * connect failed or stalled ([LoadedAppModules.refresh]): the offline layer answers nothing of the databases of an
+     * app module until it is loaded, and the sync socket is the only one that reads it, on a connect and for a frame.
+     * It waits as a reconnect does ([reconnectDelay]), and stops when the list is loaded, by it or by anything else,
+     * when nobody is signed in, and with the socket. The list it loaded may have applied a switch, and in any case
+     * opens what the offline layer held back, so the windows are told as for a frame, and every topic is raised.
+     */
+    private suspend fun loadAppModules() {
+        var attempt = 0
+        while (api.session() != null && !api.loadedAppModules.isLoaded()) {
+            delay(reconnectDelay(attempt))
+            attempt += 1
+            api.loadedAppModules.refresh(appModulesReadTimeoutMillis)
+            if (api.loadedAppModules.isLoaded()) {
+                offline?.frameArrived()
+                changes.raise(SyncTopic.entries.toSet())
+            }
         }
     }
 

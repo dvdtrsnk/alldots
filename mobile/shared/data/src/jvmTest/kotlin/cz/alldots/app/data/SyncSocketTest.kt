@@ -124,6 +124,7 @@ private class FakeSyncServer(val port: Int) {
     @Volatile var appModulesStallMillis = 0L
     @Volatile private var books = true
     val schemaReads = AtomicInteger()
+    val appModulesReads = AtomicInteger()
     private var server: EmbeddedServer<*, *>? = null
 
     fun start() {
@@ -145,6 +146,7 @@ private class FakeSyncServer(val port: Int) {
                 }
                 get("/api/auth/session") { call.respondText("{}", ContentType.Application.Json, sessionStatus) }
                 get("/api/app-modules") {
+                    appModulesReads.incrementAndGet()
                     if (appModulesStallMillis > 0) delay(appModulesStallMillis)
                     val (status, body) = appModulesReply ?: (HttpStatusCode.OK to appModulesBody(books))
                     call.respondText(body, ContentType.Application.Json, status)
@@ -588,6 +590,102 @@ class SyncSocketTest {
             assertNull(window.keptBooksPage())
             window.socket.stop()
         }
+
+    /**
+     * A window that starts after an earlier run of the app kept an answer of Books and a list with Books on, and whose
+     * connect finds the read of the list failing: no list of the process is loaded and nothing is applied. Answers the
+     * window and the server's end of its socket.
+     */
+    @OptIn(ExperimentalAtomicApi::class)
+    private suspend fun windowWhoseFirstListFails(): Pair<OfflineWindow, DefaultWebSocketServerSession> {
+        val directory = newTestDirectory()
+        val earlier = offlineWindow(directory = directory)
+        server.start()
+        signIn()
+        earlier.socket.start()
+        connection()
+        everyTopicRaised()
+        assertIs<ApiResponse.Success>(earlier.readBooks())
+        earlier.socket.stop()
+        assertEquals(CloseReason.Codes.NORMAL.code, withTimeout(WAIT_MILLIS) { server.closes.receive() }?.code)
+        server.appModulesReply = HttpStatusCode.InternalServerError to """{"error":"internal"}"""
+        val window = offlineWindow(directory = directory)
+        window.socket.start()
+        val session = connection()
+        everyTopicRaised()
+        assertNull(window.store.loadedAppModules.load())
+        assertEquals(0, window.api.appModuleSwitches())
+        return window to session
+    }
+
+    @OptIn(ExperimentalAtomicApi::class)
+    private suspend fun OfflineWindow.waitForTheList() =
+        withTimeout(WAIT_MILLIS) { while (store.loadedAppModules.load() == null) delay(10L) }
+
+    @OptIn(ExperimentalAtomicApi::class)
+    @Test fun `a first read of the app modules that failed is read again while the socket stays up`() =
+        runBlocking<Unit> {
+            val (window, _) = windowWhoseFirstListFails()
+            // The server goes on failing: the socket reads again, and nothing is loaded or dropped meanwhile.
+            val reads = server.appModulesReads.get()
+            withTimeout(WAIT_MILLIS) { while (server.appModulesReads.get() < reads + 3) delay(10L) }
+            assertNull(window.store.loadedAppModules.load())
+            assertNotNull(window.keptBooksPage())
+
+            // Books was switched off while the app was closed; the read that succeeds is compared with the list kept.
+            server.switchBooks(false)
+            server.appModulesReply = null
+            window.waitForTheList()
+            everyTopicRaised()
+
+            assertTrue(window.api.loadedAppModules.isLoaded())
+            assertEquals(1, window.api.appModuleSwitches())
+            assertNull(window.keptBooksPage())
+            // No reconnect loaded it, and nothing is read once it is.
+            assertNull(withTimeoutOrNull(QUIET_MILLIS) { server.connections.receive() })
+            val loadedAt = server.appModulesReads.get()
+            assertNull(withTimeoutOrNull(QUIET_MILLIS) { server.connections.receive() })
+            assertEquals(loadedAt, server.appModulesReads.get())
+            window.socket.stop()
+        }
+
+    @OptIn(ExperimentalAtomicApi::class)
+    @Test fun `a first read of the app modules that failed and is then read unchanged opens the kept answers`() =
+        runBlocking<Unit> {
+            val (window, _) = windowWhoseFirstListFails()
+
+            server.appModulesReply = null
+            window.waitForTheList()
+            // The windows read again, as they do after a frame: what was held back is answered now.
+            everyTopicRaised()
+
+            assertTrue(window.api.loadedAppModules.isLoaded())
+            assertEquals(0, window.api.appModuleSwitches())
+            assertNotNull(window.keptBooksPage())
+            window.socket.stop()
+        }
+
+    @OptIn(ExperimentalAtomicApi::class)
+    @Test fun `a read of the app modules that is read again ends with the socket`() = runBlocking<Unit> {
+        val (window, session) = windowWhoseFirstListFails()
+        val reads = server.appModulesReads.get()
+        withTimeout(WAIT_MILLIS) { while (server.appModulesReads.get() < reads + 2) delay(10L) }
+
+        // The server ends the socket: the socket connects again, which it does only when what it read again ended too.
+        session.close(CloseReason(CloseReason.Codes.SERVICE_RESTART, "restart"))
+        connection()
+        everyTopicRaised()
+        assertEquals(CloseReason.Codes.SERVICE_RESTART.code, withTimeout(WAIT_MILLIS) { server.closes.receive() }?.code)
+
+        window.socket.stop()
+        assertEquals(CloseReason.Codes.NORMAL.code, withTimeout(WAIT_MILLIS) { server.closes.receive() }?.code)
+        delay(100L)
+        val stopped = server.appModulesReads.get()
+        assertNull(withTimeoutOrNull(QUIET_MILLIS) { server.connections.receive() })
+
+        assertEquals(stopped, server.appModulesReads.get())
+        assertNull(window.store.loadedAppModules.load())
+    }
 
     @Test fun `a connect whose read of the app modules stalls is not held longer than the bound of the read`() =
         runBlocking<Unit> {

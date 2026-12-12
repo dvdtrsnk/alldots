@@ -64,6 +64,13 @@ is restated here.
   switch would leave the list kept as every app module being on, as the echo of the window's own `PATCH` comes after the
   list that `PATCH` answered with, and the next launch, with nothing changed while the app was closed, would drop every
   kept answer of the account. A read that fails leaves the list untrusted, as above.
+- **A first list that could not be read is read again.** The connect reads the list once, and a read that fails or
+  stalls would otherwise leave the databases of every app module closed to the offline layer for the life of the
+  socket, although the device is online and the app modules are on. While the socket is up and no list of the account
+  is loaded, it reads the list again, waiting as it does before a reconnect (from 1 second, doubling to 30 seconds,
+  jittered) and with the bound of a connect's read. When a read loads the list, the windows are told as for a frame
+  (every kept answer turns stale and every topic is raised), because what was held back is answered now. It stops when
+  the list is loaded, by it or by anything else, when nobody is signed in, and with the socket.
 - **Until the list is loaded, the databases of the app modules are closed.** While no list of the account is loaded in
   the process the offline layer treats every app module as off, the way the server answers for one that is. Before it
   reads a kept answer it takes a gate that stays closed for that read even when the list is loaded meanwhile
@@ -90,7 +97,12 @@ is restated here.
     to the server alone. A page that holds a local text is what the person wrote and the server does not have, so it
     is answered, as the first list's drop leaves it. An item that no kept answer places, such as one the device made and
     the server has not answered for, is not held back here: its page may be the person's only copy.
-  The gate opens when the first list is loaded, after the comparison above.
+  The gate opens when the first list is loaded, after the comparison above. What a window keeps in memory of an answer
+  it read while the gate was closed is therefore read again once it opens, whether or not the first list switched
+  anything: `HttpCollectionReads` stamps its schema with whether the list was loaded when the request went out
+  (`LoadedAppModules.isLoaded`, taken before the request), and a copy read while it was not is stale as soon as
+  it is. A first list that changes no switch moves no count (`AuthenticatedApi.appModuleSwitches`) to tell the copy by,
+  and without this rule the schema of the window would lack an app module that is on for the rest of the process.
 
 ## Alternatives considered
 
@@ -111,6 +123,13 @@ is restated here.
   one keeps the rest.
 - **Applying the switch for every difference.** An app module that was switched on elsewhere closes nothing: what the
   device kept is a database fewer than the server holds, which the answers read again fix, so it is not dropped.
+- **Not keeping the schema in memory while the list is not loaded.** It would need no stamp, but every read that
+  decodes an item or opens a collection would then read the schema through the offline layer again, and the layer
+  would parse the kept answer to leave the closed databases out of it each time, for as long as a device that starts
+  offline stays without a list. Reading it again once, when the list is loaded, costs one read.
+- **Reading the list again from the offline layer when it finds the gate closed.** A read of any screen would then
+  start a request for the list, with no bound on how many do at once and no backoff; the socket already owns the
+  reads of the list and its reconnects.
 - **Finding the databases of the app modules in the kept catalog when the gate needs them.** The server's catalog for
   an app module that is off omits its databases and replaces the kept one as soon as a screen reads it, so the gate
   would fail open for the databases it exists for.
@@ -119,7 +138,8 @@ is restated here.
 
 - Every connect and every frame of a switch makes one more request, and the offline layer is told of it after the
   request, so a slow or failing read delays that by its own time, 5 seconds at most. Offline the device cannot know of a
-  switch, and serves what it kept.
+  switch, and serves what it kept. While no list is loaded and the socket is up, the socket makes one more request at
+  most every 30 seconds until one succeeds, which is as often as it reconnects against a server that is down.
 - A device that starts offline answers nothing of the databases of an app module from what it kept, until a list is
   read, and its catalog, schema and overview show none of them. Everything else it kept is answered as before, with
   one exception: the related collections and the note text (`/related`, `/page`) of an item that no kept answer places

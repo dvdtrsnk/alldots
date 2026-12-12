@@ -429,8 +429,11 @@ app was not running is noticed for the app modules it
 switched off (`docs/adr/2026-12-12-mobile-the-first-load-after-a-launch-compares-with-the-list-the-device-kept.md`).
 A frame leaves the list kept saying that every app module may be on, as the answers read after it are under a list
 nobody read, until the socket has read the list after the frame (`switchedByFrame`, which also applies the switch once
-more) and the device keeps that one; the echo of the window's own switch is such a frame. Until the first list is loaded
-the offline layer does not answer from what the device kept of a database an
+more) and the device keeps that one; the echo of the window's own switch is such a frame. A connect whose read of the list
+failed reads it again, with the backoff of a reconnect, while the socket is up and no list is loaded, and tells the windows
+when it is (`SyncSocket`); what a window kept in memory of a read made before the list (`HttpCollectionReads`' schema, which
+`LoadedAppModules.isLoaded` stamps) is read again once the list is loaded, switch or not. Until the first list is
+loaded the offline layer does not answer from what the device kept of a database an
 app module owns (`UnloadedAppModules`: a read of such a database, or of an item in it, or the server's copy of its note
 page, goes to the server alone) and
 answers every other kept answer without what names one, as the server does for an app module that is off (the entries

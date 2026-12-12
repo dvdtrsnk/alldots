@@ -3,6 +3,7 @@ package cz.alldots.app.data
 import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.core.InMemorySessionStorage
 import cz.alldots.app.core.StoredSession
+import cz.alldots.app.domain.CollectionSchema
 import cz.alldots.app.domain.RepositoryResult
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.MockEngineConfig
@@ -30,6 +31,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 private const val APP_MODULES = "/api/app-modules"
@@ -56,6 +58,12 @@ private const val CATALOG_WITH_BOOKS = """{"databases":[{"id":"tasks-db","key":"
     {"id":"books-db","key":"books","ownerModuleId":"books"}],"nextCursor":null}"""
 private const val CATALOG_WITHOUT_BOOKS = """{"databases":[{"id":"tasks-db","key":"tasks"}],"nextCursor":null}"""
 
+private const val LAUNCH_SCHEMA_WITH_BOOKS = """{"tenant":{"timezone":"Europe/Prague","today":"2026-12-10"},
+    "databases":[{"databaseId":"tasks-db","key":"tasks","name":"Tasks","quickFilters":[],"properties":[]},
+    {"databaseId":"books-db","key":"books","name":"Books","quickFilters":[],"properties":[]}]}"""
+private const val LAUNCH_SCHEMA_WITHOUT_BOOKS = """{"tenant":{"timezone":"Europe/Prague","today":"2026-12-10"},
+    "databases":[{"databaseId":"tasks-db","key":"tasks","name":"Tasks","quickFilters":[],"properties":[]}]}"""
+
 private val BOOKS_ON_LIST =
     mapOf(AppModuleKey.BOOKS to true, AppModuleKey.MOVIES to true, AppModuleKey.RECIPES to false)
 
@@ -79,6 +87,7 @@ private val CATALOG_READ = read(HttpMethod.Get, "/api/databases", listOf("limit"
 private val TASK_READ = read(HttpMethod.Get, "/api/items/t1", listOf("include" to "links,relations"))
 private val OVERVIEW_READ = read(HttpMethod.Get, "/api/overview")
 private val RELATED_READ = read(HttpMethod.Get, "/api/items/t1/related")
+private val SCHEMA_READ = read(HttpMethod.Get, "/api/schema")
 
 /** The reads of other databases and the ones that only list databases, which the offline layer keeps too. */
 private val OTHER_READS = listOf(
@@ -87,6 +96,7 @@ private val OTHER_READS = listOf(
     CATALOG_READ,
     OVERVIEW_READ,
     RELATED_READ,
+    SCHEMA_READ,
 )
 
 /** What the device answers the reads that name Books with while the list is not loaded: what the server omits. */
@@ -95,6 +105,7 @@ private val WITHOUT_BOOKS = mapOf(
     OVERVIEW_READ to OVERVIEW_WITHOUT_BOOKS,
     TASK_READ to TASK_WITHOUT_BOOK,
     RELATED_READ to RELATED_WITHOUT_BOOKS,
+    SCHEMA_READ to LAUNCH_SCHEMA_WITHOUT_BOOKS,
 )
 
 /** What the device answers the same reads with once the list is loaded and Books is on. */
@@ -103,6 +114,7 @@ private val WITH_BOOKS = mapOf(
     OVERVIEW_READ to OVERVIEW_WITH_BOOKS,
     TASK_READ to TASK_WITH_BOOK,
     RELATED_READ to RELATED_WITH_BOOKS,
+    SCHEMA_READ to LAUNCH_SCHEMA_WITH_BOOKS,
 )
 
 /** A dispatcher that runs [onDispatch] before it hands each task to [delegate]. */
@@ -116,6 +128,12 @@ private class HookedDispatcher(private val delegate: CoroutineDispatcher) : Coro
         delegate.dispatch(context, block)
     }
 }
+
+/** The schema the collection reads of a window answer with, which they keep for the session. */
+private suspend fun HttpCollectionReads.kept(): CollectionSchema =
+    assertIs<RepositoryResult.Content<CollectionSchema>>(schema()).value
+
+private suspend fun HttpCollectionReads.databaseIds(): List<String> = kept().databases.map { it.id }
 
 /** What the server answers a read of the list that fails, as a status and a body. */
 private val FAILING_READS = listOf(
@@ -182,6 +200,7 @@ private class LaunchServer {
         "GET /api/items/t1/related" -> respond(if (books) RELATED_WITH_BOOKS else RELATED_WITHOUT_BOOKS)
         "POST /api/databases/tasks-db/query" -> respond("""{"items":[$TASK_ITEM],"nextCursor":null}""")
         "GET /api/items/t1" -> respond(if (books) TASK_WITH_BOOK else TASK_WITHOUT_BOOK)
+        "GET /api/schema" -> respond(if (books) LAUNCH_SCHEMA_WITH_BOOKS else LAUNCH_SCHEMA_WITHOUT_BOOKS)
         else -> respond("""{"n":1}""")
     }
 }
@@ -318,6 +337,46 @@ class AppModulesLaunchTest {
                 assertEquals(Json.parseToJsonElement(shown), launch.keptBody(request), "${request.path} after")
             }
         }
+
+    @Test fun `a schema that a window kept before the first list is read again once the list is loaded`() = runTest {
+        // Books stays on, or is switched off elsewhere while the app is closed: either way the copy that was read
+        // while the list was not loaded, without the databases of the app modules, is not the one to keep.
+        mapOf(true to listOf("tasks-db", "books-db"), false to listOf("tasks-db")).forEach { (books, expected) ->
+            val directory = newTestDirectory()
+            val server = LaunchServer()
+            val first = launchOver(directory, server)
+            listOf(CATALOG_READ, SCHEMA_READ).forEach { first.api.send(it.method, it.path, it.query) }
+            first.api.loadedAppModules.refresh()
+            server.books = books
+            val launch = launchOver(directory, server)
+            val reads = HttpCollectionReads(launch.api)
+            // The device starts offline: what a screen reads before the first list is what the gate leaves of the
+            // kept schema.
+            server.reachable = false
+            assertEquals(listOf("tasks-db"), reads.databaseIds(), "Books $books, before the list")
+            server.reachable = true
+
+            launch.api.loadedAppModules.refresh()
+
+            assertEquals(expected, reads.databaseIds(), "Books $books, after the list")
+            assertSame(reads.kept(), reads.kept(), "Books $books, the copy read after the list is kept")
+        }
+    }
+
+    @Test fun `a schema that a window read after the first list is kept until a switch`() = runTest {
+        firstLaunch()
+        val launch = launch()
+        val reads = HttpCollectionReads(launch.api)
+        launch.api.loadedAppModules.refresh()
+        val schema = reads.kept()
+        assertEquals(listOf("tasks-db", "books-db"), schema.databases.map { it.id })
+
+        // A list that changes nothing leaves the copy as it is, and so does a second read of it.
+        launch.api.loadedAppModules.refresh()
+
+        assertSame(schema, reads.kept())
+        assertEquals(0, launch.api.appModuleSwitches())
+    }
 
     @Test fun `an item that a list holds is not answered from that copy while its database is held back`() = runTest {
         firstLaunch()

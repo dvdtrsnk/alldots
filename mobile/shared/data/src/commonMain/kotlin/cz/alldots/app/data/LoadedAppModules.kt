@@ -56,15 +56,28 @@ internal class LoadedAppModules(private val api: AuthenticatedApi) {
     private val loaded: AtomicReference<LoadedList?> = api.offline?.store?.loadedAppModules ?: AtomicReference(null)
 
     /**
+     * Whether the offline layer answers from what the device kept of the databases an app module owns: the list of the
+     * account signed in is loaded in this process, or the window has no offline layer, which keeps nothing to hold
+     * back. Until then the offline layer answers without what names these databases ([UnloadedAppModules]). A part
+     * that keeps such an answer in memory, the schema of [HttpCollectionReads], stamps its copy with this before its
+     * request goes out and reads again once the copy was read while it was `false` and it is `true`: a first list
+     * that changes no switch moves no count ([AuthenticatedApi.appModuleSwitches]) to tell the copy by.
+     */
+    fun isLoaded(): Boolean {
+        val account = api.session()?.let(::accountKey)
+        return api.offline == null || (account != null && loaded.load()?.account == account)
+    }
+
+    /**
      * Reads the app modules from the server, past what the offline layer keeps of them and for no longer than
      * [readTimeoutMillis], and applies a switch when they differ from the loaded ones or the loaded ones are not
      * trusted. A read that fails keeps the loaded list, the list kept on the device and the answers, applies nothing,
-     * and the next connect reads again. A process that has no list yet, because no read of it succeeded so far, loads
-     * the one it reads, whatever the reads that failed before it, and applies a switch when an app module that the
-     * list kept on the device has on is off in it. Until the list is loaded the offline layer holds back the kept
-     * answers of the databases an app module owns ([UnloadedAppModules]), so the loaded list is stored after the
-     * switch is applied. The offline layer is not told what the read answered: the connect that calls this tells it,
-     * after the switch is applied.
+     * and is read again: at the next connect, and by the sync socket while it is up and no list is loaded. A process
+     * that has no list yet, because no read of it succeeded so far, loads the one it reads, whatever the reads that
+     * failed before it, and applies a switch when an app module that the list kept on the device has on is off in it.
+     * Until the list is loaded the offline layer holds back the kept answers of the databases an app module owns
+     * ([UnloadedAppModules]), so the loaded list is stored after the switch is applied. The offline layer is not told
+     * what the read answered: the caller tells it, after the switch is applied.
      */
     suspend fun refresh(readTimeoutMillis: Long = APP_MODULES_READ_TIMEOUT_MILLIS) {
         val account = api.session()?.let(::accountKey) ?: return
