@@ -135,10 +135,12 @@
   closed database and is high (`docs/architecture/agents-approvals-and-ai.md`, *Per-database
   grants*). A new listing, count or lookup of items of Projects, Files or Inbox, and a new path that
   resolves one as a relation target, a link source, a derived project or the operand of a relation filter,
-  must also leave out the satellites of a disabled app module (`appModuleSatelliteHiddenSql`), or a system
-  project and a linked-only Files or Inbox item show through it: high. A route that reads the data layer outside the
-  generic service (the item path, the delete impact, a blob download, a Library custom route) must pass the person's
-  reader or run the same checks (`isBlobHeldOnlyByHiddenItems`, `locateLibraryItem`): high.
+  must also leave out the satellites of a disabled app module (`appModuleSatelliteHiddenSql`). A satellite exists
+  only for its app module, so a system project or a linked-only Files or Inbox item that shows through discloses a
+  module the person switched off: high. A route that reads the data layer outside the generic
+  service (the item path, the delete impact, a blob download, a Library custom route) must pass the person's
+  reader or run the same checks (`isBlobHeldOnlyByHiddenItems`, `locateLibraryItem`), because none of the generic
+  service's reader checks run on it and a closed database, a satellite or a blob only they hold would be served: high.
   A new reader of the refs stored on Semp messages (an agent's context, a read allowance, a payload a client
   receives) must also leave out the `item`, `block` and `transcriptSegment` refs whose item a disabled app module
   hides (`listAppModuleHiddenItemIds`), or the ref shows an item of a closed database through it: high. So must
