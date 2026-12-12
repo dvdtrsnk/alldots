@@ -57,7 +57,7 @@ export interface CalendarTimelineItem {
   place: string | null;
   project: { id: string; name: string; color: string | null } | null;
   people: { id: string; name: string }[];
-  /** Of several live transcripts, the first in relation order. */
+  /** Of several live transcripts, the first in relation order; `null` while the `transcripts` app module is off. */
   transcript: { id: string; status: string | null } | null;
   hostEvent: CalendarTimelineHostEvent | null;
   /**
