@@ -19,6 +19,7 @@ import {
   createChokePoint,
   createFilesTranscriptionTriggerAction,
   createUser,
+  FILES_MODULE_ID,
   getDatabaseByModuleId,
   getItemAutomation,
   hashPassword,
@@ -106,6 +107,85 @@ function rejectBeforeBody(auth: string, eventId: string): Promise<{ status: numb
     });
     req.flushHeaders();
   });
+}
+
+const refusalSchema = z.object({ error: z.object({ code: z.string() }) });
+
+/** The stored files, not the directories that a stored file left behind. */
+async function storedFiles(): Promise<string[]> {
+  const entries = await readdir(root, { recursive: true, withFileTypes: true });
+  return entries
+    .filter((entry) => entry.isFile())
+    .map((entry) => join(entry.parentPath, entry.name))
+    .sort();
+}
+
+/** What an upload leaves behind: the stored bytes, the blobs, the Files items and the queued transcription jobs. */
+async function stored() {
+  return {
+    files: await storedFiles(),
+    rows: await runAsSystem("count what recordings leave behind", async () => ({
+      blobs: (await admin.query<{ count: string }>("SELECT count(*)::text AS count FROM blobs")).rows,
+      items: (
+        await admin.query<{ count: string }>(
+          "SELECT count(*)::text AS count FROM items i JOIN databases d ON d.id = i.database_id WHERE d.owner_module_id = $1",
+          [FILES_MODULE_ID],
+        )
+      ).rows,
+      jobs: (
+        await admin.query<{ count: string }>(
+          "SELECT count(*)::text AS count FROM graphile_worker.jobs WHERE key LIKE 'transcription-%'",
+        )
+      ).rows,
+    })),
+  };
+}
+
+/**
+ * An upload whose body is held back: the headers and the first chunk are sent, `streaming` resolves once the server
+ * has passed its preflight and started to store the bytes (a file the storage did not hold before appears), and
+ * `finish` sends the rest and resolves with the answer.
+ */
+function holdUploadBody(auth: string, firstChunk: string, knownFiles: readonly string[]) {
+  const req = request(`${baseUrl}/api/recordings`, {
+    method: "POST",
+    headers: {
+      Authorization: auth,
+      "Content-Type": "video/mp4",
+      "X-Filename": "recording.mp4",
+      "Transfer-Encoding": "chunked",
+    },
+  });
+  req.setTimeout(10_000, () => req.destroy(new Error("Held recording upload timed out")));
+  const answer = new Promise<{ status: number | undefined; body: string }>((resolve, reject) => {
+    req.on("error", reject);
+    req.on("response", (res) => {
+      let body = "";
+      res.setEncoding("utf8");
+      res.on("data", (chunk: string) => {
+        body += chunk;
+      });
+      res.on("error", reject);
+      res.on("end", () => resolve({ status: res.statusCode, body }));
+    });
+  });
+  req.write(firstChunk);
+  const streaming = (async () => {
+    const known = new Set(knownFiles);
+    const deadline = Date.now() + 10_000;
+    for (;;) {
+      if ((await storedFiles()).some((file) => !known.has(file))) return;
+      if (Date.now() > deadline) throw new Error("The recording upload never started to store its bytes");
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+  })();
+  return {
+    streaming,
+    finish: (rest: string) => {
+      req.end(rest);
+      return answer;
+    },
+  };
 }
 
 describe("POST /api/recordings through the dispatcher", () => {
@@ -294,6 +374,65 @@ describe("POST /api/recordings through the dispatcher", () => {
         else Reflect.deleteProperty(client, "query");
       }
     }
+  });
+
+  it("refuses an upload with 403 app_module_disabled before it reads the body or looks up the Event, and stores and queues nothing, while transcripts is off, and accepts it once on", async () => {
+    await setAppModulesForTest(runtime, tenantA, { transcripts: false });
+    const before = await stored();
+
+    // An Event that does not exist is answered 404 while the app module is on, so a 403 shows the app module is checked
+    // first, and the request never sent a body.
+    const early = await rejectBeforeBody(authA, randomUUID());
+    expect(early.status).toBe(403);
+    expect(refusalSchema.parse(JSON.parse(early.body))).toEqual({ error: { code: "app_module_disabled" } });
+    const refused = await upload(authA, "recording of a tenant with transcripts off");
+    expect(refused.status).toBe(403);
+    expect(refusalSchema.parse(await refused.json())).toEqual({ error: { code: "app_module_disabled" } });
+    expect(await stored()).toEqual(before);
+
+    // Another tenant's switch is its own.
+    expect((await upload(authB, "recording of a tenant with transcripts on")).status).toBe(201);
+
+    await setAppModulesForTest(runtime, tenantA, { transcripts: true });
+    const accepted = await upload(authA, "recording of a tenant with transcripts off");
+    expect(accepted.status).toBe(201);
+    const { fileItemId } = responseSchema.parse(await accepted.json());
+    const keys = [`transcription-create:${fileItemId}`, `transcription-job:${fileItemId}`];
+    const jobs = await runAsSystem("read the queued transcription jobs", () =>
+      admin.query<{ key: string }>("SELECT key FROM graphile_worker.jobs WHERE key = ANY($1::text[]) ORDER BY key", [
+        keys,
+      ]),
+    );
+    expect(jobs.rows.map((row) => row.key)).toEqual(keys);
+  });
+
+  it("refuses an upload that passed the preflight when transcripts is switched off while its body streams, and stores and queues nothing, and accepts one the switch did not touch", async () => {
+    const before = await stored();
+
+    // The preflight commits with the app module on and the body is still on its way: the switch is then turned off,
+    // so only the transaction that stores the item and queues the jobs can still see it.
+    const held = holdUploadBody(authA, "the first part of a recording ", before.files);
+    await held.streaming;
+    await setAppModulesForTest(runtime, tenantA, { transcripts: false });
+    const refused = await held.finish("and the rest of it");
+    expect(refused.status).toBe(403);
+    expect(refusalSchema.parse(JSON.parse(refused.body))).toEqual({ error: { code: "app_module_disabled" } });
+    expect(await stored()).toEqual(before);
+
+    // The same held upload with the switch left on is accepted, so the refusal is the switch and not the held body.
+    await setAppModulesForTest(runtime, tenantA, { transcripts: true });
+    const kept = holdUploadBody(authA, "the first part of a recording ", before.files);
+    await kept.streaming;
+    const accepted = await kept.finish("and the rest of it");
+    expect(accepted.status).toBe(201);
+    const { fileItemId } = responseSchema.parse(JSON.parse(accepted.body));
+    const keys = [`transcription-create:${fileItemId}`, `transcription-job:${fileItemId}`];
+    const jobs = await runAsSystem("read the transcription jobs of a held upload", () =>
+      admin.query<{ key: string }>("SELECT key FROM graphile_worker.jobs WHERE key = ANY($1::text[]) ORDER BY key", [
+        keys,
+      ]),
+    );
+    expect(jobs.rows.map((row) => row.key)).toEqual(keys);
   });
 
   it("treats a trashed event as absent and rejects invalid headers", async () => {

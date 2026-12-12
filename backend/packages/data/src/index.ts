@@ -260,6 +260,7 @@ export {
   createTranscriptListRouteHandler,
   createTranscriptSummariesRouteHandler,
 } from "./transcription/transcriptionRouteHandlers.js";
+export { assertTranscriptsAppModuleOpen } from "./transcription/transcriptsAppModule.js";
 export {
   createTranscriptEventCard,
   matchTranscriptToEvent,

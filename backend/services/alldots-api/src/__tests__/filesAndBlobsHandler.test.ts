@@ -218,6 +218,8 @@ describe("files and blobs routes (issue #158)", () => {
     }
 
     it("enqueues transcription through the heartbeat after an audio upload", async () => {
+      // The heartbeat enqueues nothing while Transcripts is off, and a new tenant starts with it off.
+      await inTenantZero(() => enableAppModulesForTest(pool, "transcripts"));
       vi.stubEnv("AI_GATEWAY_INTERNAL_TOKEN", "local-test-token");
       try {
         const response = await uploadFile(ftyp("M4A "), { filename: "recording.m4a", contentType: "audio/mp4" });

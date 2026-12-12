@@ -14,7 +14,7 @@ import { listInboxAttachments, recordInboxAttachmentMetadata } from "../inbox/in
 import { createInboxItemWithClient } from "../inbox/inboxStore.js";
 import { createAlldotsTickAction, type ComputeAlldotsProposalFn } from "../inbox/inboxTickAction.js";
 import { seedSystem } from "../seed/seedSystem.js";
-import { getTenantZeroId, getTestPool, resetDatabase } from "../testSupport/testDb.js";
+import { enableAppModulesForTest, getTenantZeroId, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 import type { ItemRow } from "../types.js";
 
 // The Inbox tick routes an item holding a long recording to the recording card before the model
@@ -104,6 +104,7 @@ beforeEach(async () => {
   pool ??= getTestPool();
   await resetDatabase(pool);
   await seedSystem(pool, createViewTypeRegistry());
+  await enableAppModulesForTest(pool, "transcripts");
   databaseIds = {
     inboxDatabaseId: await databaseIdFor("inbox"),
     inboxItemTypesDatabaseId: await databaseIdFor("inboxItemTypes"),

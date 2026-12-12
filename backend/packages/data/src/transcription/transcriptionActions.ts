@@ -14,6 +14,7 @@ import {
   enqueueTranscriptionJob,
   readTranscriptionSourceFileItemId,
 } from "./transcriptionJob.js";
+import { isTranscriptsAppModuleClosed } from "./transcriptsAppModule.js";
 
 export const FILES_TRANSCRIPTION_TRIGGER_ACTION_ID = "core.filesTranscriptionTrigger";
 export const TRANSCRIPTION_REQUEUE_SWEEP_ACTION_ID = "core.transcriptionRequeueSweep";
@@ -44,7 +45,8 @@ export function readBlobId(properties: Record<string, unknown>): string | undefi
  * `onItemEvent` ('create') action on Files: enqueues `transcriptionJob` for a standalone audio
  * recording and writes no item. A candidate is an `audio/*` blob with no Emails.attachments edge, no
  * Files.events edge and no Inbox origin (transcribing an Inbox file is proposed explicitly). Anything
- * else is silently skipped.
+ * else is silently skipped, and so is everything while the `transcripts` app module is off: nothing is enqueued, and
+ * a file created meanwhile gets no job when the app module is switched on.
  */
 export function createFilesTranscriptionTriggerAction(pool: Pool): ActionHandler {
   return async (actionConfig: Record<string, unknown>, context: ActionContext) => {
@@ -52,6 +54,7 @@ export function createFilesTranscriptionTriggerAction(pool: Pool): ActionHandler
     const itemId = context.itemId;
     const config = filesTranscriptionTriggerConfigSchema.parse(actionConfig);
     await withTransaction(pool, async (client) => {
+      if (await isTranscriptsAppModuleClosed(client)) return;
       const fileItem = await itemsStore.lockItemById(client, config.filesDatabaseId, itemId);
       if (!fileItem) return;
       if (await readRecordingRequest(client, fileItem.id)) return;
@@ -100,12 +103,14 @@ const transcriptionRequeueSweepConfigSchema = z.object({ transcriptsDatabaseId: 
  * no second row is created and no paid stage repeats. The sweep writes nothing itself (never sets
  * `locked`), so a row is swept daily until it succeeds or a user locks it; re-enqueuing replaces a
  * still-queued job under the same key. A row whose `link` is not a Files link is skipped with a
- * warning.
+ * warning. While the `transcripts` app module is off it enqueues nothing: the failed rows stay as they are and the
+ * first sweep after the app module is switched on queues them. A job queued or running before the switch finishes.
  */
 export function createTranscriptionRequeueSweepAction(pool: Pool): ActionHandler {
   return async (actionConfig: Record<string, unknown>) => {
     const config = transcriptionRequeueSweepConfigSchema.parse(actionConfig);
     await withTransaction(pool, async (client) => {
+      if (await isTranscriptsAppModuleClosed(client)) return;
       const errored = await listErroredItemAutomationForDatabases(client, [config.transcriptsDatabaseId]);
       const transcripts = await itemsStore.getItemsByIds(
         client,

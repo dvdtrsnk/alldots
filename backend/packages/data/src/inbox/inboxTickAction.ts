@@ -83,6 +83,7 @@ import { assertValidJournalEntryEnvelope } from "./journalEntryEnvelope.js";
 import { resolveTickTarget } from "./inboxTickTarget.js";
 import { assertNoDerivedRelations } from "./proposalDerivedRelations.js";
 import { buildRecordingCard } from "./recordingCardProducer.js";
+import { isTranscriptsAppModuleClosed } from "../transcription/transcriptsAppModule.js";
 import { routeInboxAttachments } from "./attachmentRouting.js";
 import { hasAttachmentAwaitingMetadata, listInboxAttachments } from "./inboxAttachmentsStore.js";
 import { assertNoRefCycle, selectActiveSteps, stepError } from "./proposalStepGraph.js";
@@ -629,9 +630,10 @@ async function reopenRestoredSourceProposal(
 
 /**
  * The read phase, through the fingerprint gate, in one transaction. Outcomes needing no model call (deleted or empty
- * source, locked or unchanged card, a long recording) are written here and return `null`. A `sourceDeleted` card with
- * a live source is reopened first, and the gate applies to it as it now stands. Otherwise returns a snapshot with the
- * resolved target for the external call and the write transaction.
+ * source, locked or unchanged card, a long recording) are written here and return `null`; the recording card is
+ * written only while `transcripts` is on, and while it is off a long recording writes nothing and returns `null`. A
+ * `sourceDeleted` card with a live source is reopened first, and the gate applies to it as it now stands. Otherwise
+ * returns a snapshot with the resolved target for the external call and the write transaction.
  */
 async function readTickSnapshot(
   client: PoolClient,
@@ -674,10 +676,12 @@ async function readTickSnapshot(
   }
 
   // A long recording gets the recording card without a model call; audio without metadata gets nothing until the
-  // metadata job runs the tick again.
+  // metadata job runs the tick again. While `transcripts` is off it gets nothing either, and an existing card stays as
+  // it is, so the first tick after the app module is switched on proposes or revises it.
   const route = routeInboxAttachments(await listInboxAttachments(client, [item.id]));
   if (route === "notReady") return null;
   if (route !== "compute") {
+    if (await isTranscriptsAppModuleClosed(client)) return null;
     const { envelope, context } = await buildRecordingCard(client, item, route.recording);
     const snapshot = { item, type, sourceTypeId, processingMethod, entityKind: "pageContent" as const };
     const locale = (await getTenantUserLocale(client)) ?? "cs";

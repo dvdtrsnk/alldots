@@ -53,8 +53,8 @@ async function readLiveSource(
  * Values and overrides stay. An already `computing` card is returned unchanged before the `ifVersion` check, unless
  * past `COMPUTING_TIMEOUT_MS` (then this is its retry).
  *
- * A card whose envelope writes to a database of a disabled app module is refused with 403 `app_module_disabled` once
- * it is locked, whatever its status: it keeps its status and the tick is not queued.
+ * A card that targets a closed database (`assertProposalTargetsOpen`) is refused with 403 `app_module_disabled` once it
+ * is locked, whatever its status: it keeps its status and the tick is not queued.
  *
  * The card is locked first and the source is not locked (read only to name it), like the other card actions. The
  * tick and the type change take the source first but reserve the card without waiting, so neither waits for this

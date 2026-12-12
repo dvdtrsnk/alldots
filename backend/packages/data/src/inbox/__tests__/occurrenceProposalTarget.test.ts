@@ -12,7 +12,13 @@ import type { WriterIdentity } from "../../chokePoint/writerKind.js";
 import { withTransaction } from "../../db/pool.js";
 import { ValidationError } from "../../errors.js";
 import { seedSystem } from "../../seed/seedSystem.js";
-import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../../testSupport/testDb.js";
+import {
+  createRuntimeRolePool,
+  createTestTenant,
+  enableAppModulesForTest,
+  getTestPool,
+  resetDatabase,
+} from "../../testSupport/testDb.js";
 import { matchTranscriptToEvent } from "../../transcription/transcriptEventMatch.js";
 import { TRANSCRIPTION_OWNER_PROCESS } from "../../transcription/transcriptionJob.js";
 import { assertValidProposalEnvelope, type ProposalEnvelope } from "../inboxTickAction.js";
@@ -194,6 +200,8 @@ describe("a synthetic occurrence id as the target of a proposal (issue gh-1850)"
     }));
 
   describe("revising a transcript card", () => {
+    beforeEach(() => runInTenant(tenant, () => enableAppModulesForTest(runtime, "transcripts")));
+
     it("accepts a link to an occurrence in place of the new meeting it proposed", () =>
       runInTenant(tenant, async () => {
         const f = await setup();

@@ -754,10 +754,15 @@ and its gates are in
   details the route gives for an id that does not exist, for every id (`GET /api/transcripts`, `GET` and
   `DELETE /api/transcripts/:id`, the speaker, speaker-candidate and action-item routes under `/api/transcripts/:id/`,
   `POST /api/transcriptions/:id/rerun`, and `GET /api/events/:id/transcript-action-items`, which says the Event is not
-  found), and `POST /api/transcriptions` is refused with 403 `app_module_disabled`, as every requested write to a
-  closed database is. `GET /api/transcript-summaries` counts no transcript, so every id it is asked for has zero.
+  found), and `POST /api/transcriptions` and `POST /api/recordings` (the upload of a recording, refused before its body
+  is read) are refused with 403 `app_module_disabled`, as every requested write to a closed database is.
+  `GET /api/transcript-summaries` counts no transcript, so every id it is asked for has zero.
   These routes take the switch row `FOR SHARE` in their own transaction, so a `PATCH /api/app-modules` that disables
-  the app module waits for one that passed; the summaries read it without a lock, like the listings. The agent tools
+  the app module waits for one that passed; the summaries read it without a lock, like the listings. The upload of a
+  recording streams its body between two transactions, so it checks the switch twice: in the preflight transaction that
+  refuses before the body is read, and again as the first statement of the transaction that stores the item and queues
+  the jobs, which is the one a `PATCH` waits for and which a `PATCH` that committed during the body fails, rolling the
+  item and the bytes back. The agent tools
   `transcript.get` and `transcript.segment.get` answer as for a transcript that does not exist, before they read the
   transcript or the run's grants. While Transcripts is on, the routes still leave out what another disabled app module
   hides: the system project of a closed Books, Movies or Recipes is no project of a transcript (`context.project`, the
@@ -766,7 +771,12 @@ and its gates are in
   timeline and the Journal day leave the transcript of an Event out (*Calendar timeline* above). The related
   collections (`GET /api/items/:id/related`) list no Transcripts collection: the database is one the person may not
   read, and for such a reader `listRelatedWithClient` neither counts its route in `relatedRoutes.ts` nor ranks its key
-  in the declared related order.
+  in the declared related order. The work the app module would start on its own does not start while it is off, and
+  work that already started finishes: the Files transcription trigger and the requeue sweep enqueue nothing
+  (`isTranscriptsAppModuleClosed`, read without a lock, as the heartbeat paths read the switch), the Inbox tick writes
+  no recording card, and a job queued or running is neither cancelled nor refused, so the transcript it stores is
+  hidden until the app module is on
+  ([Transcription and recordings](domain-calendar-tasks-and-media.md#transcription-and-recordings)).
 - **Last contact** (`people/lastContact.ts`). A person's stored `lastContact` counts the transcripts the person speaks
   in only while the `transcripts` app module is on: the statement that reads a person's sources leaves out a source
   whose database a disabled app module owns, reading the switch without a lock. The value is stored, so it changes when
@@ -785,14 +795,17 @@ and its gates are in
   whether or not the app module is on; while it is off, that recompute ignores the transcript.
 - **Inbox** (`inbox/proposalClosedTargets.ts`). The Inbox types and the pending proposal cards that target a closed
   database are left out of what the person sees and of what an agent reads or is told, and an action on such a card is
-  refused with 403 `app_module_disabled`
+  refused with 403 `app_module_disabled`. While Transcripts is off that includes the recording cards and the Event and
+  speaker cards of a transcript
   ([Inbox](domain-mail-and-inbox.md#proposals-and-types-of-a-disabled-app-module)). The stored cards are not changed.
 - **Semp references** (`appModules/appModuleHiddenItems.ts`). A message the person sent to Semp stores refs. An `item`,
   `block` or `transcriptSegment` ref whose item a disabled app module hides is omitted: the item lies in a closed
   database, hangs under an item of one or under a satellite (a Pages subpage, or an item of an inline database that such
   an item owns, at any depth, trashed or live; the page operations refuse "the pages below" a satellite the same way),
-  is a satellite, or is a proposal card whose stored envelope writes to a closed database, which lies in the open
-  Processing proposals database and is told to nobody while its app module is off (`listAppModuleHiddenItemIds`).
+  is a satellite, or is a proposal card that targets a closed database (`listClosedProposalIds`: the databases its
+  stored envelope writes to, and the Transcripts database for a recording card and a card of a transcript), which lies
+  in the open Processing proposals database and is told to nobody while its app module is off
+  (`listAppModuleHiddenItemIds`).
   `readSempRefContext` answers `null` for it, as for an item that does not exist, before it reads anything of the
   item, so neither a wake's refs nor the replay of an earlier turn's history gives the agent a title, a property or a
   block of it. What a visible item names is left out the same way, whoever the reader is: the relation targets that

@@ -54,7 +54,7 @@ async function itemTitle(client: PoolClient, item: ItemRow): Promise<string> {
 /**
  * The names of the targets of the relations of `item` that `keys` select. A target that a disabled app module hides
  * (`listAppModuleHiddenItemIds`: an item of a closed database or under one, a satellite such as the system project of a
- * closed database, an item under a satellite, a card that writes to a closed database) is omitted, whoever the reader
+ * closed database, an item under a satellite, a card that targets a closed database) is omitted, whoever the reader
  * is: no name and no `{ id, hidden: true }` entry stands for it. Targets in `unreadableDatabaseIds`, or
  * Files/Transcripts/Inbox items linked to one, appear as `{ id, hidden: true }` without a name. The switches are read
  * without a lock, as the other listings do.
