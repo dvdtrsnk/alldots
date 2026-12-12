@@ -196,10 +196,12 @@ same generic catalog.
   in a closed database or hidden by a disabled app module (`isPageOpenToPerson`).
 - A `notification` frame, created or read-state, is not sent for a notification that a disabled app module hides:
   `forwardNotification` fetches the row with `getNotificationById`, which answers `null` for it, so the frame is
-  dropped like one for a deleted notification. Those are an `automation_error` or an `approval_pending` of a closed
-  database, a `heartbeat_error`, `agent_run_error`, `agent_guidance_drift` or `agent_guidance_drift_resolved` of a
-  heartbeat or project that a disabled app module owns, and a `semp_problem` about any of them, a failed reply in the
-  tick thread of such a heartbeat included (the *Problems and notifications* bullet of
+  dropped like one for a deleted notification. Those are an `automation_error` of a closed database, an
+  `approval_pending` whose approval request names data a disabled app module hides (an item, a database, a property, a
+  view, a heartbeat or a rule of it), a `heartbeat_error`, `agent_run_error`, `agent_guidance_drift` or
+  `agent_guidance_drift_resolved` of a heartbeat or project that a disabled app module owns, and a `semp_problem`
+  about any of them, a failed reply in the tick thread of such a heartbeat included (the *Problems and notifications*
+  and *Approval requests and their notifications* bullets of
   [data-model-and-writes.md](data-model-and-writes.md#app-modules)). That check reads the switches without a lock, so
   a frame decided just before a `PATCH` closes the database can still arrive after it.
 - The gate decides the messages of a tenant in arrival order, in one read per batch that arrived while the
