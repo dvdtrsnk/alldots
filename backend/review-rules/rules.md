@@ -151,3 +151,9 @@
   (`resolveSempHistoryChanges`) or the relation targets and related Inbox items of a ref's context: high. So must
   the validation of a ref at send time (`validateSempMessageRefs`): it refuses such a ref exactly as an id that names
   nothing, so neither the answer nor a stored ref tells the person that the item exists: high.
+  A new reader of approval requests (the pending list, the queue, a count, the badge, a description, a notification, a
+  ref on a Semp message or a lookup by id) must also leave out a request that names something a disabled app module
+  hides (`approvalRequestClosedSql`), and answer a lookup or a decision by id as for an unknown request, or it tells the
+  person the name of an item of a closed database: high (`docs/architecture/agents-approvals-and-ai.md`, *Requests
+  that name a disabled app module's data*). The one count that does not ask is a run's display status, which names no
+  request (`readPendingApprovalCounts`).
