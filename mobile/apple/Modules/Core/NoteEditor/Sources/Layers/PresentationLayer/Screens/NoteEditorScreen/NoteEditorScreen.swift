@@ -55,14 +55,14 @@ struct NoteEditorScreen: View {
             .foldFeedback(folds)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(NoteEditorIdentifiers.editor)
-            .task { await viewModel.observe() }
+            .observing(leavingWhen: viewModel.isClosing) { await viewModel.observe() }
             .onChange(of: text) { _, text in
                 if let text { viewModel.send(.showText(text)) }
             }
             .onAppear {
-                // A page shown again reads what its subpages changed in it.
-                if hasAppeared { viewModel.send(.refresh) }
-                hasAppeared = true
+                // A page shown again takes its shared ViewModel's state and reads what its subpages changed in it.
+                viewModel.takeCurrentState()
+                if hasAppeared { viewModel.send(.refresh) } else { hasAppeared = true }
             }
             .onDisappear {
                 // A note that goes while it is edited or its blocks are selected no longer holds the focus it set: the

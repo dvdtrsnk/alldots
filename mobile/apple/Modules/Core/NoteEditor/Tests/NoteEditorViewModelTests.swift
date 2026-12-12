@@ -83,4 +83,57 @@ final class NoteEditorViewModelTests: XCTestCase {
         XCTAssertEqual(model.actions, [.blocks(.delete(blockIds: ["a"])), .flush])
         XCTAssertNil(viewModel.editingBlockId)
     }
+
+    func testTheCloseEffectEndsEditingAndMarksTheScreenAsClosing() async throws {
+        let model = ScriptedNoteEditorScreenModel(
+            state: NoteEditorState(phase: .content, blocks: [NoteEditorBlock(id: "a", type: .text)]),
+            effects: [.close]
+        )
+        let viewModel = NoteEditorViewModel(
+            variant: .full,
+            model: model,
+            router: NoSubpagesRouter(),
+            onTextChanged: { _ in }
+        )
+        viewModel.beginEditing("a", at: 0)
+        XCTAssertFalse(viewModel.isClosing, "An effect nobody observed yet closes nothing")
+
+        let observing = Task { await viewModel.observe() }
+        defer { observing.cancel() }
+        try await eventually { viewModel.isClosing }
+
+        XCTAssertTrue(viewModel.isClosing)
+        XCTAssertNil(viewModel.editingBlockId)
+    }
+
+    func testARevealedPageTakesTheModelsStateWithoutBeingObservedAndAsksItForNothing() {
+        let model = ScriptedNoteEditorScreenModel(
+            state: NoteEditorState(phase: .content, blocks: [NoteEditorBlock(id: "a", type: .text)])
+        )
+        let viewModel = NoteEditorViewModel(
+            variant: .full,
+            model: model,
+            router: NoSubpagesRouter(),
+            onTextChanged: { _ in }
+        )
+        XCTAssertEqual(viewModel.state.blocks.count, 1)
+        // The shared ViewModel finished while the page was covered and nobody observed it.
+        model.publish(NoteEditorState(phase: .loading))
+        XCTAssertEqual(viewModel.state.blocks.count, 1, "Nothing observes, so the copy is still the old one")
+
+        viewModel.takeCurrentState()
+
+        XCTAssertEqual(viewModel.state, NoteEditorState(phase: .loading))
+        XCTAssertTrue(viewModel.state.blocks.isEmpty, "Nothing of the finished page is left to render")
+        XCTAssertEqual(model.observations, 0)
+        XCTAssertTrue(model.actions.isEmpty, "Taking the state is not an action of the shared ViewModel")
+    }
+
+    private func eventually(_ condition: @MainActor () -> Bool) async throws {
+        for _ in 0..<200 {
+            if condition() { return }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTFail("The condition did not hold in time")
+    }
 }

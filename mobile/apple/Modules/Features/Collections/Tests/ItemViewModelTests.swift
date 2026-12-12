@@ -36,6 +36,20 @@ final class ItemViewModelTests: XCTestCase {
     }
 
     @MainActor
+    func testARevealedScreenTakesTheModelsStateWithoutBeingObserved() {
+        let model = ScriptedItemScreenModel(state: state(databaseKey: "books"))
+        let viewModel = ItemViewModel(itemId: "i1", model: model, router: RouterSpy())
+        XCTAssertEqual(viewModel.state.header?.title, "T")
+        // The shared ViewModel finished while the screen was covered and nobody observed it.
+        model.publish(ItemState(deleted: true))
+        XCTAssertFalse(viewModel.state.deleted, "Nothing observes, so the copy is still the old one")
+        viewModel.takeCurrentState()
+        XCTAssertEqual(viewModel.state, ItemState(deleted: true))
+        XCTAssertNil(viewModel.state.header, "Nothing of the finished item is left to render")
+        XCTAssertEqual(model.observations, 0)
+    }
+
+    @MainActor
     func testIntentsAreForwarded() {
         let model = ScriptedItemScreenModel(state: state(databaseKey: "people"))
         let viewModel = ItemViewModel(itemId: "i1", model: model, router: RouterSpy())

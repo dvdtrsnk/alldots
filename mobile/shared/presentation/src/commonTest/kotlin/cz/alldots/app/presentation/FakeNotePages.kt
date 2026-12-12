@@ -34,6 +34,15 @@ class FakeNotePages : NotePageRepository {
     /** When set, a read takes the page at once but answers only once it completes, as a slow server does. */
     var readGate: CompletableDeferred<Unit>? = null
 
+    /** When set, the summary of a page answers only once it completes, as a slow server does. */
+    var infoGate: CompletableDeferred<Unit>? = null
+
+    /**
+     * The pages the server answers not found for, as it does for a page that was deleted and for the page of an item
+     * that an app module's switch hides.
+     */
+    val gone = mutableSetOf<String>()
+
     /**
      * When set, a replacement answers what it returns for the page and the Markdown sent, instead of writing it; a
      * [PageWrite.Merged] answer becomes the page, as the server then holds the merge.
@@ -60,7 +69,7 @@ class FakeNotePages : NotePageRepository {
     override suspend fun read(itemId: String): RepositoryResult<PageDocument> {
         val document = answer("read $itemId") { PageDocument(markdown[itemId].orEmpty(), etag(itemId)) }
         readGate?.await()
-        return document
+        return if (itemId in gone) RepositoryResult.Failure(FailureKind.NOT_FOUND) else document
     }
 
     override suspend fun replace(
@@ -89,9 +98,13 @@ class FakeNotePages : NotePageRepository {
             }
         }
 
-    override suspend fun info(itemId: String): RepositoryResult<NotePageInfo> = answer("info $itemId") {
-        val count = if (markdown[itemId].isNullOrBlank()) 0 else blocks(itemId).size
-        NotePageInfo("Title of $itemId", List(count) { "s$it" }, "2026-11-01T10:00:00Z")
+    override suspend fun info(itemId: String): RepositoryResult<NotePageInfo> {
+        val summary = answer("info $itemId") {
+            val count = if (markdown[itemId].isNullOrBlank()) 0 else blocks(itemId).size
+            NotePageInfo("Title of $itemId", List(count) { "s$it" }, "2026-11-01T10:00:00Z")
+        }
+        infoGate?.await()
+        return if (itemId in gone) RepositoryResult.Failure(FailureKind.NOT_FOUND) else summary
     }
 
     override suspend fun subpageFromBlock(itemId: String, blockId: String): RepositoryResult<Unit> =

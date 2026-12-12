@@ -1,5 +1,6 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.domain.CollectionReads
 import cz.alldots.app.domain.CollectionWrites
 import cz.alldots.app.domain.FindRelationTargets
@@ -20,10 +21,11 @@ class CollectionViewModelFactory(
     private val reads: CollectionReads,
     private val writes: CollectionWrites,
     private val changes: Flow<Unit> = emptyFlow(),
+    private val switchedOff: Flow<Set<AppModuleKey>> = emptyFlow(),
 ) {
     /** One new ViewModel per call; the caller owns it (see [ScreenViewModel]). */
     fun collectionViewModel(target: CollectionTarget): CollectionViewModel =
-        CollectionViewModel(target.toConfig(), OpenCollection(reads), reads, writes, changes)
+        CollectionViewModel(target.toConfig(), OpenCollection(reads), reads, writes, changes, switchedOff)
 
     /** One new ViewModel per call; the caller owns it. [databaseKeyHint] is the key of the item's database. */
     fun itemViewModel(itemId: String, databaseKeyHint: String?): ItemViewModel =
@@ -35,5 +37,6 @@ class CollectionViewModelFactory(
             reads,
             writes,
             changes,
+            switchedOff,
         )
 }

@@ -2,6 +2,7 @@ package cz.alldots.app.presentation
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import cz.alldots.app.core.AppModuleKey
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -26,6 +27,15 @@ import kotlinx.coroutines.launch
 abstract class ScreenViewModel<State : Any, Action : Any, Effect : Any>(initialState: State) : ViewModel() {
     private val mutableState = MutableStateFlow(initialState)
     private val effectChannel = Channel<Effect>(Channel.UNLIMITED)
+
+    /** The app modules the window last reported as switched off to [finishWhenSwitchedOff]; `null` before the first. */
+    private var reportedOff: Set<AppModuleKey>? = null
+
+    /** The app modules that were off when the window first reported and have not been on since. */
+    private var offAtOpening: Set<AppModuleKey> = emptySet()
+
+    /** How [finishWhenSwitchedOff] ends this screen; `null` for a screen that does not. */
+    private var departure: (() -> Unit)? = null
 
     /** Current screen state. Collectors always receive the latest value first. */
     val state: StateFlow<State> = mutableState.asStateFlow()
@@ -93,4 +103,72 @@ abstract class ScreenViewModel<State : Any, Action : Any, Effect : Any>(initialS
     protected fun reloadOnChanges(changes: Flow<Unit>, reload: () -> Unit) {
         viewModelScope.launch { changes.collect { reload() } }
     }
+
+    /**
+     * Ends the screen on its own, for a screen whose owner is to remove it from its stack: shows [last], sends
+     * [farewell] once and closes this ViewModel ([close]), so nothing runs for the screen any more and the effect is
+     * still handed to the host. [last] shows nothing of what the screen showed.
+     */
+    protected fun finish(last: State, farewell: Effect) {
+        update { last }
+        emit(farewell)
+        close()
+    }
+
+    /**
+     * Ends the screen ([finish]) when the window reports the app module [module] names as switched off
+     * ([switchedOff]), for as long as the screen lives. [module] is the app module the screen shows data of right now,
+     * or `null` while it shows none, so a screen that has not read its data yet, or whose database belongs to no app
+     * module, never ends this way: a screen that is still reading asks [finishIfSwitchedOff] when its read answers,
+     * because the report this collects has come and gone by then.
+     */
+    protected fun finishWhenSwitchedOff(
+        switchedOff: Flow<Set<AppModuleKey>>,
+        module: () -> AppModuleKey?,
+        last: State,
+        farewell: Effect,
+    ) {
+        departure = { finish(last, farewell) }
+        followSwitchedOff(switchedOff) { off -> if (module()?.let { it in off } == true) departure?.invoke() }
+    }
+
+    /**
+     * Follows the app modules the window reports as switched off ([switchedOff]) for as long as the screen lives,
+     * without ending it, for a screen that cannot tell which app module it belongs to: it asks
+     * [anAppModuleWentOffSinceOpening] when something it reads says its data is gone. [reported] runs on every report.
+     */
+    protected fun followSwitchedOff(
+        switchedOff: Flow<Set<AppModuleKey>>,
+        reported: (Set<AppModuleKey>) -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            switchedOff.collect { off ->
+                offAtOpening = reportedOff?.let { offAtOpening intersect off } ?: off
+                reportedOff = off
+                reported(off)
+            }
+        }
+    }
+
+    /**
+     * Ends the screen as [finishWhenSwitchedOff] does when the window last reported [module] as switched off, and says
+     * whether it did. With [sinceOpening] only an app module that was reported off after this screen opened counts,
+     * so the screen was reading it, or showing it, when it went off: a module that was off already when the screen
+     * opened and has not been on since does not, because the failure of such a screen's read is the answer it was
+     * opened for, and stays shown.
+     */
+    protected fun finishIfSwitchedOff(module: AppModuleKey?, sinceOpening: Boolean = false): Boolean {
+        val leave = departure
+        val off = module != null && reportedOff?.contains(module) == true && (!sinceOpening || module !in offAtOpening)
+        if (leave != null && off) leave()
+        return leave != null && off
+    }
+
+    /**
+     * Whether the window reported an app module as switched off that was not off, without a break, since this screen
+     * opened: what a screen that cannot name its app module knows about why its data may be gone. `false` before the
+     * window reported anything and for the app modules that were off when the screen opened, as for
+     * [finishIfSwitchedOff] with `sinceOpening`.
+     */
+    protected fun anAppModuleWentOffSinceOpening(): Boolean = reportedOff?.any { it !in offAtOpening } == true
 }

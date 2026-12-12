@@ -5,11 +5,15 @@ import cz.alldots.app.domain.CollectionQuery
 import cz.alldots.app.domain.CollectionScope
 import cz.alldots.app.domain.SortSpec
 
-/** Which collection a screen shows: a database by key or id, narrowed by a scope. */
+/**
+ * Which collection a screen shows: a database by key or id, narrowed by a scope. [ownerModuleId] is the module that owns
+ * it when the target says so ([CollectionTarget.ownerModuleId]).
+ */
 internal data class CollectionConfig(
     val databaseKey: String?,
     val databaseId: String?,
     val scope: CollectionScope,
+    val ownerModuleId: String? = null,
 )
 
 /** What the person chose on screen; every query is built from this and the database. */

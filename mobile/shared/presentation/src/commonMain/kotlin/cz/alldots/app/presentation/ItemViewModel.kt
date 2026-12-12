@@ -1,6 +1,7 @@
 package cz.alldots.app.presentation
 
 import androidx.lifecycle.viewModelScope
+import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.CollectionReads
 import cz.alldots.app.domain.CollectionWrites
@@ -22,6 +23,15 @@ import kotlinx.coroutines.launch
  * link, as the server decides. The page, the preview, the picker, the deletion and the writes of choices are flows
  * of their own over this ViewModel's state. A newer read supersedes an older one, and an answer that arrives after the
  * ViewModel was closed or superseded is dropped.
+ *
+ * An item of an app module's database leaves when the app module is switched off ([switchedOff]), unless it is gone
+ * already: the state goes back to its start with [ItemState.deleted] set, so nothing of the item is shown,
+ * [ItemEffect.Close] is sent once, and the ViewModel closes. An item that is still being read when its app module goes
+ * off leaves when the read answers, with the item read before the switch or with not found, and never shows either;
+ * one that was opened while its app module was off already shows the failure of its read. While the first read is
+ * under way the app module of the item is known only from [databaseKeyHint], the key of the database the caller
+ * expects it in, which every route that opens an item from a collection or a relation passes; an item opened without
+ * one is attributed to its app module once its read has answered with it.
  */
 class ItemViewModel internal constructor(
     private val itemId: String,
@@ -31,6 +41,7 @@ class ItemViewModel internal constructor(
     reads: CollectionReads,
     private val writes: CollectionWrites,
     changes: Flow<Unit> = emptyFlow(),
+    switchedOff: Flow<Set<AppModuleKey>> = emptyFlow(),
 ) : ScreenViewModel<ItemState, ItemAction, ItemEffect>(ItemState()) {
     private var detail: ItemDetail? = null
     private var loadJob: Job? = null
@@ -46,6 +57,12 @@ class ItemViewModel internal constructor(
 
     init {
         reloadOnChanges(changes) { onAction(ItemAction.Refresh) }
+        finishWhenSwitchedOff(
+            switchedOff,
+            module = { detail?.takeIf { !state.value.deleted }?.let { AppModuleKey.owningDatabase(it.database.key) } },
+            last = ItemState(deleted = true),
+            farewell = ItemEffect.Close,
+        )
         load(quiet = false)
     }
 
@@ -82,9 +99,13 @@ class ItemViewModel internal constructor(
                         emit(ItemEffect.Close)
                     }
                     quiet -> update { it.copy(saving = false) }
+                    // The first read of an item whose app module went off meanwhile: the switch is the answer.
+                    answered.kind == FailureKind.NOT_FOUND &&
+                        finishIfSwitchedOff(AppModuleKey.owningDatabase(databaseKeyHint), sinceOpening = true) -> Unit
                     else -> update { itemFailure(answered.kind) }
                 }
-                is Answer.Done -> {
+                // An item read before the switch, arriving after it, is not shown.
+                is Answer.Done -> if (!finishIfSwitchedOff(AppModuleKey.owningDatabase(answered.value.database.key))) {
                     detail = answered.value
                     update { itemState(answered.value, it) }
                     if (quiet) page.reread() else page.load()

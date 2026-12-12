@@ -30,8 +30,11 @@ extension AppOverviewRouter: OverviewRouting {
         case .allProjects:
             context.push(.collection(.whole(databaseKey: "projects", databaseId: nil)), in: .overview)
         case .project(let id): context.push(.collectionItem(itemId: id, databaseKey: "projects"), in: .overview)
-        case .collection(_, let databaseId):
-            context.push(.collection(.whole(databaseKey: nil, databaseId: databaseId)), in: .overview)
+        case .collection(let ownerModuleId, let databaseId):
+            context.push(
+                .collection(.whole(databaseKey: nil, databaseId: databaseId, ownerModuleId: ownerModuleId)),
+                in: .overview
+            )
         }
     }
 

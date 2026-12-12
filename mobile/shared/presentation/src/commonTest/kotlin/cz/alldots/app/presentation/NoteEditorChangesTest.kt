@@ -1,7 +1,11 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.core.AppModuleKey
+import cz.alldots.app.core.FailureKind
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -17,6 +21,7 @@ import kotlin.test.assertTrue
 class NoteEditorChangesTest : NoteEditorTest() {
     private val pageChanges = MutableSharedFlow<String>(extraBufferCapacity = 4)
     private val itemChanges = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
+    private val switched = SwitchedOff()
 
     private fun TestScope.following(source: NoteEditorSource = NoteEditorSource.Page("p1", titleEditable = true)) =
         NoteEditorViewModel(
@@ -26,6 +31,7 @@ class NoteEditorChangesTest : NoteEditorTest() {
             NoteEditorSettings(saveDelayMillis = 700, now = { "NOW" }),
             pageChanges,
             itemChanges,
+            switched.flow,
         ).also { runCurrent() }
 
     private fun reads() = pages.calls.count { it == "read p1" }
@@ -81,6 +87,169 @@ class NoteEditorChangesTest : NoteEditorTest() {
         runCurrent()
         assertEquals("Theirs", vm.texts().last())
         assertEquals("2026-11-01T10:00:00Z", vm.state.value.lastEditedAt)
+        vm.close()
+    }
+
+    @Test fun `a page the server no longer has ends the screen when it is read again after a module went off`() =
+        runTest(dispatcher) {
+            val vm = following()
+            val received = effects(vm)
+            assertEquals(NoteEditorPhase.CONTENT, vm.state.value.phase)
+            switched.switchOff(AppModuleKey.BOOKS)
+            pages.gone += "p1"
+            itemChanges.emit(Unit)
+            runCurrent()
+            assertEquals(NoteEditorState(), vm.state.value)
+            assertEquals(listOf<NoteEditorEffect>(NoteEditorEffect.Close), received)
+            assertTrue(vm.isClosed)
+        }
+
+    @Test fun `a page that is gone with no app module switched off was deleted and stays on screen`() =
+        runTest(dispatcher) {
+            val vm = following()
+            val received = effects(vm)
+            val before = vm.texts()
+            pages.gone += "p1"
+            itemChanges.emit(Unit)
+            pageChanges.emit("p1")
+            vm.onAction(NoteEditorAction.Refresh)
+            runCurrent()
+            assertEquals(NoteEditorPhase.CONTENT, vm.state.value.phase)
+            assertEquals(before, vm.texts())
+            assertTrue(received.isEmpty())
+            assertTrue(!vm.isClosed)
+            vm.close()
+        }
+
+    @Test fun `a page that is gone ignores an app module that was off when it opened until it goes on and off again`() =
+        runTest(dispatcher) {
+            switched.switchOff(AppModuleKey.MOVIES)
+            val vm = following()
+            val received = effects(vm)
+            pages.gone += "p1"
+            itemChanges.emit(Unit)
+            runCurrent()
+            assertEquals(NoteEditorPhase.CONTENT, vm.state.value.phase)
+            assertTrue(received.isEmpty())
+            switched.switchOn(AppModuleKey.MOVIES)
+            runCurrent()
+            itemChanges.emit(Unit)
+            runCurrent()
+            assertTrue(received.isEmpty())
+            assertTrue(!vm.isClosed)
+            switched.switchOff(AppModuleKey.MOVIES)
+            runCurrent()
+            itemChanges.emit(Unit)
+            runCurrent()
+            assertEquals(listOf<NoteEditorEffect>(NoteEditorEffect.Close), received)
+        }
+
+    @Test fun `a page that is first read after a module went off and is gone ends the screen without an error`() =
+        runTest(dispatcher) {
+            val gate = CompletableDeferred<Unit>()
+            pages.readGate = gate
+            pages.infoGate = gate
+            pages.gone += "p1"
+            val vm = following()
+            val received = effects(vm)
+            val shown = mutableListOf<NoteEditorState>()
+            backgroundScope.launch { vm.state.collect { shown += it } }
+            runCurrent()
+            switched.switchOff(AppModuleKey.BOOKS)
+            runCurrent()
+            assertTrue(received.isEmpty(), "nothing is sent before the read answers")
+            gate.complete(Unit)
+            runCurrent()
+            assertEquals(NoteEditorState(), vm.state.value)
+            assertEquals(listOf<NoteEditorEffect>(NoteEditorEffect.Close), received)
+            assertTrue(vm.isClosed)
+            assertTrue(shown.none { it.phase == NoteEditorPhase.ERROR || it.failure != null })
+        }
+
+    @Test fun `a page that is gone when it is tried again after a module went off ends the screen`() =
+        runTest(dispatcher) {
+            pages.failing = "read"
+            val vm = following()
+            val received = effects(vm)
+            assertEquals(NoteEditorPhase.ERROR, vm.state.value.phase)
+            switched.switchOff(AppModuleKey.BOOKS)
+            runCurrent()
+            assertTrue(received.isEmpty())
+            pages.failing = null
+            pages.gone += "p1"
+            vm.onAction(NoteEditorAction.Retry)
+            runCurrent()
+            assertEquals(NoteEditorState(), vm.state.value)
+            assertEquals(listOf<NoteEditorEffect>(NoteEditorEffect.Close), received)
+        }
+
+    @Test fun `a page that is gone when it is first read with no module switched off shows the failure`() =
+        runTest(dispatcher) {
+            pages.gone += "p1"
+            val vm = following()
+            val received = effects(vm)
+            assertEquals(NoteEditorPhase.ERROR, vm.state.value.phase)
+            assertEquals(FailureKind.NOT_FOUND, vm.state.value.failure)
+            assertTrue(received.isEmpty())
+            vm.close()
+        }
+
+    @Test fun `a change of the page shown that finds it gone ends the screen once`() = runTest(dispatcher) {
+        val vm = following()
+        val received = effects(vm)
+        switched.switchOff(AppModuleKey.BOOKS)
+        pages.gone += "p1"
+        pageChanges.emit("p1")
+        itemChanges.emit(Unit)
+        runCurrent()
+        itemChanges.emit(Unit)
+        vm.onAction(NoteEditorAction.Refresh)
+        runCurrent()
+        assertEquals(listOf<NoteEditorEffect>(NoteEditorEffect.Close), received)
+        assertEquals(NoteEditorState(), vm.state.value)
+    }
+
+    @Test fun `a page that fails to be read for another reason stays on screen`() = runTest(dispatcher) {
+        val vm = following()
+        val received = effects(vm)
+        val before = vm.texts()
+        pages.failing = "info"
+        itemChanges.emit(Unit)
+        runCurrent()
+        assertEquals(NoteEditorPhase.CONTENT, vm.state.value.phase)
+        assertEquals(before, vm.texts())
+        assertTrue(received.isEmpty())
+        assertTrue(!vm.isClosed)
+        vm.close()
+    }
+
+    @Test fun `a page gone for the server that was typed in meanwhile does not end the screen`() = runTest(dispatcher) {
+        val vm = following()
+        val received = effects(vm)
+        val gate = CompletableDeferred<Unit>()
+        pages.infoGate = gate
+        switched.switchOff(AppModuleKey.BOOKS)
+        pages.gone += "p1"
+        itemChanges.emit(Unit)
+        runCurrent()
+        typed(vm, 1, "Mine")
+        gate.complete(Unit)
+        runCurrent()
+        assertTrue(received.isEmpty())
+        assertEquals("Mine", vm.texts()[1])
+        assertTrue(!vm.isClosed)
+        vm.close()
+    }
+
+    @Test fun `a Journal period that cannot be found is not a page gone and stays on screen`() = runTest(dispatcher) {
+        val vm = following(NoteEditorSource.Journal(JournalPeriodKind.DAY, "2026-11-19"))
+        val received = effects(vm)
+        journal.onPeriod = { failure(FailureKind.NOT_FOUND) }
+        itemChanges.emit(Unit)
+        runCurrent()
+        assertEquals(NoteEditorPhase.CONTENT, vm.state.value.phase)
+        assertTrue(received.isEmpty())
+        assertTrue(!vm.isClosed)
         vm.close()
     }
 

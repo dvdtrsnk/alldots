@@ -72,7 +72,11 @@ final class OverviewRoutingTests: XCTestCase {
         context.register(overview, for: .overview)
         let router = AppOverviewRouter(context: context)
         router.show(.collection(ownerModuleId: "books", databaseId: "d1"))
-        XCTAssertEqual(overview.pushed, [.collection(.whole(databaseKey: nil, databaseId: "d1"))])
+        XCTAssertEqual(
+            overview.pushed,
+            [.collection(.whole(databaseKey: nil, databaseId: "d1", ownerModuleId: "books"))],
+            "The row names its module, so the screen knows whose switch it leaves for before it has read the schema"
+        )
     }
 
     @MainActor
