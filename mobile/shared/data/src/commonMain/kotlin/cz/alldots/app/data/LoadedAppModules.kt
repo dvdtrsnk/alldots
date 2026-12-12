@@ -3,9 +3,11 @@ package cz.alldots.app.data
 import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.domain.RepositoryResult
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
-import kotlin.concurrent.atomics.AtomicReference
-import kotlin.concurrent.atomics.ExperimentalAtomicApi
 
 private const val APP_MODULES_PATH = "/api/app-modules"
 
@@ -24,6 +26,24 @@ internal data class LoadedList(val account: String, val enabled: Map<AppModuleKe
 
 private fun AppModulesDto.enabledByKey(): Map<AppModuleKey, Boolean> =
     toModules().associate { it.key to it.enabled }
+
+/**
+ * The list the windows of a process last loaded, which a part may also observe ([flow]). Atomic as an atomic reference
+ * is: [compareAndSet] stores only when the list is still the one the caller read.
+ */
+internal class LoadedListRef {
+    private val state = MutableStateFlow<LoadedList?>(null)
+
+    val flow: Flow<LoadedList?> get() = state
+
+    fun load(): LoadedList? = state.value
+
+    fun store(list: LoadedList?) {
+        state.value = list
+    }
+
+    fun compareAndSet(expected: LoadedList?, list: LoadedList?): Boolean = state.compareAndSet(expected, list)
+}
 
 /**
  * The app modules as the windows of a process last learned them, which is how a switch that no frame told is noticed:
@@ -51,9 +71,22 @@ private fun AppModulesDto.enabledByKey(): Map<AppModuleKey, Boolean> =
  * list read before any other switch was applied is therefore never trusted after it, whichever of the reads and the
  * switches finish first.
  */
-@OptIn(ExperimentalAtomicApi::class)
 internal class LoadedAppModules(private val api: AuthenticatedApi) {
-    private val loaded: AtomicReference<LoadedList?> = api.offline?.store?.loadedAppModules ?: AtomicReference(null)
+    private val loaded: LoadedListRef = api.offline?.store?.loadedAppModules ?: LoadedListRef()
+
+    /**
+     * The app modules the list of the account signed in has off, each time that changes: empty while no list of the
+     * account is loaded, so nothing counts as switched off before the window has learned it. It follows every list
+     * that becomes the loaded one, whichever window of the process read it, and emits it before the windows are told
+     * to read again ([SyncSocket]), so a screen knows its app module is off before it reads what the server then
+     * answers for it.
+     */
+    val switchedOff: Flow<Set<AppModuleKey>> = loaded.flow
+        .map { list ->
+            val account = api.session()?.let(::accountKey)
+            list?.takeIf { it.account == account }?.enabled?.filterValues { !it }?.keys.orEmpty()
+        }
+        .distinctUntilChanged()
 
     /**
      * Whether the offline layer answers from what the device kept of the databases an app module owns: the list of the

@@ -1,6 +1,8 @@
 package cz.alldots.app.presentation
 
 import androidx.lifecycle.viewModelScope
+import cz.alldots.app.core.AppModuleKey
+import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.CollectionItem
 import cz.alldots.app.domain.CollectionPage
 import cz.alldots.app.domain.CollectionReads
@@ -22,6 +24,11 @@ import kotlinx.coroutines.launch
  * sectioned by that property's values, and moving a row between those sections writes the item's new value at once
  * on screen, puts the item back as it was when the write fails, and takes the saved item when it succeeds. A newer
  * query supersedes an older one, and an answer that arrives after the ViewModel was closed or superseded is dropped.
+ *
+ * A collection of an app module's database that is showing items leaves when the app module is switched off
+ * ([switchedOff]), or when the server stops answering its quiet reload because it was ([FailureKind.NOT_FOUND]): the
+ * state goes back to its start, so nothing of the collection and no error is shown, [CollectionEffect.Close] is sent
+ * once, and the ViewModel closes.
  */
 class CollectionViewModel internal constructor(
     private val config: CollectionConfig,
@@ -29,6 +36,7 @@ class CollectionViewModel internal constructor(
     private val reads: CollectionReads,
     writes: CollectionWrites,
     changes: Flow<Unit> = emptyFlow(),
+    switchedOff: Flow<Set<AppModuleKey>> = emptyFlow(),
 ) : ScreenViewModel<CollectionState, CollectionAction, CollectionEffect>(CollectionState()) {
     private var inputs = Inputs()
     private var loaded: CollectionLoaded? = null
@@ -43,6 +51,12 @@ class CollectionViewModel internal constructor(
 
     init {
         reloadOnChanges(changes) { onAction(CollectionAction.Refresh) }
+        finishWhenSwitchedOff(
+            switchedOff,
+            module = { loaded?.let { AppModuleKey.owningDatabase(it.opened.database.key) } },
+            last = CollectionState(),
+            farewell = CollectionEffect.Close,
+        )
         load()
     }
 
@@ -185,7 +199,12 @@ class CollectionViewModel internal constructor(
 
     private fun publish(opened: OpenedCollection, page: Answer<CollectionPage>, previous: List<CollectionItem>) {
         when (page) {
-            is Answer.Rejected -> update { collectionFailure(page.kind, opened.database) }
+            is Answer.Rejected -> when {
+                page.kind == FailureKind.NOT_FOUND && loaded != null &&
+                    AppModuleKey.owningDatabase(opened.database.key) != null ->
+                    finish(CollectionState(), CollectionEffect.Close)
+                else -> update { collectionFailure(page.kind, opened.database) }
+            }
             is Answer.Done -> {
                 val now = CollectionLoaded(opened, previous + page.value.items, page.value.nextCursor)
                 loaded = now

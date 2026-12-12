@@ -1,6 +1,7 @@
 package cz.alldots.app.presentation
 
 import androidx.lifecycle.viewModelScope
+import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.CollectionReads
 import cz.alldots.app.domain.CollectionWrites
@@ -22,6 +23,10 @@ import kotlinx.coroutines.launch
  * link, as the server decides. The page, the preview, the picker, the deletion and the writes of choices are flows
  * of their own over this ViewModel's state. A newer read supersedes an older one, and an answer that arrives after the
  * ViewModel was closed or superseded is dropped.
+ *
+ * An item of an app module's database that is showing leaves when the app module is switched off ([switchedOff]),
+ * unless it is gone already: the state goes back to its start with [ItemState.deleted] set, so nothing of the item is
+ * shown, [ItemEffect.Close] is sent once, and the ViewModel closes.
  */
 class ItemViewModel internal constructor(
     private val itemId: String,
@@ -31,6 +36,7 @@ class ItemViewModel internal constructor(
     reads: CollectionReads,
     private val writes: CollectionWrites,
     changes: Flow<Unit> = emptyFlow(),
+    switchedOff: Flow<Set<AppModuleKey>> = emptyFlow(),
 ) : ScreenViewModel<ItemState, ItemAction, ItemEffect>(ItemState()) {
     private var detail: ItemDetail? = null
     private var loadJob: Job? = null
@@ -46,6 +52,12 @@ class ItemViewModel internal constructor(
 
     init {
         reloadOnChanges(changes) { onAction(ItemAction.Refresh) }
+        finishWhenSwitchedOff(
+            switchedOff,
+            module = { detail?.takeIf { !state.value.deleted }?.let { AppModuleKey.owningDatabase(it.database.key) } },
+            last = ItemState(deleted = true),
+            farewell = ItemEffect.Close,
+        )
         load(quiet = false)
     }
 

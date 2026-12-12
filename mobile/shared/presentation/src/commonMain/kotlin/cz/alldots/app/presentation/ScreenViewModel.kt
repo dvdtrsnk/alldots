@@ -2,6 +2,7 @@ package cz.alldots.app.presentation
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import cz.alldots.app.core.AppModuleKey
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -92,5 +93,33 @@ abstract class ScreenViewModel<State : Any, Action : Any, Effect : Any>(initialS
      */
     protected fun reloadOnChanges(changes: Flow<Unit>, reload: () -> Unit) {
         viewModelScope.launch { changes.collect { reload() } }
+    }
+
+    /**
+     * Ends the screen on its own, for a screen whose owner is to remove it from its stack: shows [last], sends
+     * [farewell] once and closes this ViewModel ([close]), so nothing runs for the screen any more and the effect is
+     * still handed to the host. [last] shows nothing of what the screen showed.
+     */
+    protected fun finish(last: State, farewell: Effect) {
+        update { last }
+        emit(farewell)
+        close()
+    }
+
+    /**
+     * Ends the screen ([finish]) when the window reports the app module [module] names as switched off
+     * ([switchedOff]), for as long as the screen lives. [module] is the app module the screen shows data of right now,
+     * or `null` while it shows none, so a screen that has not read its data yet, or whose database belongs to no app
+     * module, never ends this way.
+     */
+    protected fun finishWhenSwitchedOff(
+        switchedOff: Flow<Set<AppModuleKey>>,
+        module: () -> AppModuleKey?,
+        last: State,
+        farewell: Effect,
+    ) {
+        viewModelScope.launch {
+            switchedOff.collect { off -> if (module()?.let { it in off } == true) finish(last, farewell) }
+        }
     }
 }

@@ -1,5 +1,6 @@
 package cz.alldots.app.data
 
+import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.SessionStorage
 import cz.alldots.app.core.StoredSession
@@ -7,6 +8,7 @@ import cz.alldots.app.domain.ItemChanges
 import io.ktor.client.plugins.websocket.DefaultClientWebSocketSession
 import io.ktor.http.ContentType
 import io.ktor.http.HttpMethod
+import kotlinx.coroutines.flow.Flow
 import kotlin.concurrent.atomics.AtomicLong
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 
@@ -92,6 +94,13 @@ class AuthenticatedApi(
      * the offline layer waits for before it answers from what the device kept of the databases an app module owns.
      */
     internal val loadedAppModules = LoadedAppModules(this)
+
+    /**
+     * The app modules the signed-in account has switched off, as the windows of the process last learned the list,
+     * each time that changes; empty until a list is learned ([LoadedAppModules.switchedOff]). A screen of an app module
+     * closes when its module appears here.
+     */
+    val switchedOffAppModules: Flow<Set<AppModuleKey>> get() = loadedAppModules.switchedOff
 
     /** The session the calls go out with, or `null` when nobody is signed in. */
     fun session(): StoredSession? = storage.load()
