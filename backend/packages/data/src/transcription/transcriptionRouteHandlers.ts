@@ -27,6 +27,8 @@ import { TRANSCRIPT_MEETING_NOTES_COMPUTED_KEY } from "./transcriptionComputedKe
 import { clearActionItemState, listActionItemStates, setActionItemState } from "./transcriptActionItemStates.js";
 import { createActionItemTask, listEventActionItemProposals, removeActionItemTask } from "./transcriptActionItems.js";
 import { assignTranscriptSpeaker, listSpeakerCandidates } from "./transcriptSpeakerAssignment.js";
+import { assertTranscriptsAppModuleOpen, openTranscriptsDatabase } from "./transcriptsAppModule.js";
+import { appModuleClosedSql } from "../appModules/closedAppModuleDatabases.js";
 import type { CustomRouteResult, RouteParams, RouteBody, RouteUser, RouteLocale, RouteUrl } from "../customRoute.js";
 import { requestUrl, requireUuidParam } from "../customRoute.js";
 
@@ -49,12 +51,14 @@ function requireFileItemId(body: unknown): string {
 /**
  * `POST /api/transcriptions` for an `audio/*` or `video/*` file, not gated on attachment edges since
  * the caller asks for this file on purpose. The enqueue is idempotent on its key; the existing-job
- * check in the same transaction only turns an obvious repeat into a `409`.
+ * check in the same transaction only turns an obvious repeat into a `409`. While the `transcripts` app module is
+ * off it is refused with 403 `app_module_disabled` before anything is read.
  */
 export function createCreateTranscriptionRouteHandler(pool: Pool) {
   return async (ctx: RouteParams & RouteBody): Promise<CustomRouteResult> => {
     const fileItemId = requireFileItemId(ctx.body);
     return withTransaction(pool, async (client) => {
+      await assertTranscriptsAppModuleOpen(client);
       const filesDatabaseId = await resolveFilesDatabaseId(client);
       const fileItem = await itemsStore.getItemById(client, filesDatabaseId, fileItemId);
       if (!fileItem) {
@@ -94,16 +98,12 @@ export function createCreateTranscriptionRouteHandler(pool: Pool) {
 export function createRerunTranscriptionRouteHandler(pool: Pool) {
   return async (ctx: RouteParams & RouteBody): Promise<CustomRouteResult> => {
     const transcriptId = requireUuidParam(ctx.params, "id");
+    const notFound = () =>
+      new NotFoundError(`Transcriptions item '${transcriptId}' not found`, { resource: "item", itemId: transcriptId });
     return withTransaction(pool, async (client) => {
-      const transcripts = await getDatabaseByModuleId(client, TRANSCRIPTS_MODULE_ID);
-      if (!transcripts) throw new NotFoundError(`Database for module '${TRANSCRIPTS_MODULE_ID}' not found`);
+      const transcripts = await openTranscriptsDatabase(client, notFound);
       const transcript = await itemsStore.getItemById(client, transcripts.id, transcriptId);
-      if (!transcript) {
-        throw new NotFoundError(`Transcriptions item '${transcriptId}' not found`, {
-          resource: "item",
-          itemId: transcriptId,
-        });
-      }
+      if (!transcript) throw notFound();
 
       const automation = await lockItemAutomation(client, transcriptId);
       const fileItemId = readTranscriptionSourceFileItemId(transcript.properties.link);
@@ -131,7 +131,10 @@ export function createRerunTranscriptionRouteHandler(pool: Pool) {
 export function createTranscriptSpeakersRouteHandler(pool: Pool) {
   return async (ctx: RouteParams & RouteLocale): Promise<CustomRouteResult> => {
     const id = requireUuidParam(ctx.params, "id");
-    const speakers = await withTransaction(pool, (client) => listTranscriptSpeakers(client, id));
+    const speakers = await withTransaction(pool, async (client) => {
+      await openTranscriptsDatabase(client);
+      return listTranscriptSpeakers(client, id);
+    });
 
     const labeled = await labelTranscriptSpeakers(speakers, ctx.identity.user.locale);
     const body = { speakers: labeled.map(({ speaker, label, personId }) => ({ speaker, label, personId })) };
@@ -144,7 +147,10 @@ export function createTranscriptDetailRouteHandler(pool: Pool) {
     const id = requireUuidParam(ctx.params, "id");
     return {
       status: 200,
-      body: await withTransaction(pool, (client) => readTranscriptDetail(client, id, ctx.identity.user.locale)),
+      body: await withTransaction(pool, async (client) => {
+        await openTranscriptsDatabase(client);
+        return readTranscriptDetail(client, id, ctx.identity.user.locale);
+      }),
     };
   };
 }
@@ -181,8 +187,8 @@ export function createTranscriptActionItemStateRouteHandler(pool: Pool) {
         actionItemId,
       });
     return withTransaction(pool, async (client) => {
-      const transcripts = await getDatabaseByModuleId(client, TRANSCRIPTS_MODULE_ID);
-      const transcript = transcripts && (await itemsStore.lockItemById(client, transcripts.id, transcriptId));
+      const transcripts = await openTranscriptsDatabase(client, notFound);
+      const transcript = await itemsStore.lockItemById(client, transcripts.id, transcriptId);
       if (!transcript || transcript.deletedAt) throw notFound();
       const notes = parseStoredMeetingNotes(transcript.computed[TRANSCRIPT_MEETING_NOTES_COMPUTED_KEY]);
       const actionItem = notes?.actionItems[actionItemId];
@@ -240,9 +246,10 @@ export function createTranscriptActionItemTaskRouteHandler(pool: Pool) {
       });
     }
     const { id: userId, locale } = ctx.identity.user;
-    const { taskId, created } = await withTransaction(pool, (client) =>
-      createActionItemTask(client, { ...path, ...parsedBody.data, locale, userId, queueAffinity }),
-    );
+    const { taskId, created } = await withTransaction(pool, async (client) => {
+      await openTranscriptsDatabase(client);
+      return createActionItemTask(client, { ...path, ...parsedBody.data, locale, userId, queueAffinity });
+    });
     return { status: created ? 201 : 200, body: { taskId } };
   };
 }
@@ -252,21 +259,30 @@ export function createTranscriptActionItemTaskRemoveRouteHandler(pool: Pool) {
   const queueAffinity = createActionQueueAffinity();
   return async (ctx: RouteParams & RouteBody & RouteUser & RouteLocale): Promise<CustomRouteResult> => {
     const path = readActionItemTaskPath(ctx.params);
-    const body = await withTransaction(pool, (client) =>
-      removeActionItemTask(client, { ...path, userId: ctx.identity.user.id, queueAffinity }),
-    );
+    const body = await withTransaction(pool, async (client) => {
+      await openTranscriptsDatabase(client);
+      return removeActionItemTask(client, { ...path, userId: ctx.identity.user.id, queueAffinity });
+    });
     return { status: 200, body };
   };
 }
 
-/** Other-tenant, unknown and trashed Events answer the same `not_found`. */
+function eventNotFound(): NotFoundError {
+  return new NotFoundError("Event not found");
+}
+
+/**
+ * Other-tenant, unknown and trashed Events answer the same `not_found`, and so does every Event while the
+ * `transcripts` app module is off.
+ */
 export function createEventTranscriptActionItemsRouteHandler(pool: Pool) {
   return async (ctx: RouteParams & RouteLocale): Promise<CustomRouteResult> => {
     const id = requireUuidParam(ctx.params, "id");
-    const proposals = await withTransaction(pool, (client) =>
-      listEventActionItemProposals(client, id, ctx.identity.user.locale),
-    );
-    if (proposals === null) throw new NotFoundError("Event not found");
+    const proposals = await withTransaction(pool, async (client) => {
+      await openTranscriptsDatabase(client, eventNotFound);
+      return listEventActionItemProposals(client, id, ctx.identity.user.locale);
+    });
+    if (proposals === null) throw eventNotFound();
     return { status: 200, body: proposals };
   };
 }
@@ -293,14 +309,15 @@ export function createTranscriptSpeakerAssignRouteHandler(pool: Pool) {
         field: typeof field === "string" ? field : "body",
       });
     }
-    const speakers = await withTransaction(pool, (client) =>
-      assignTranscriptSpeaker(client, {
+    const speakers = await withTransaction(pool, async (client) => {
+      await openTranscriptsDatabase(client);
+      return assignTranscriptSpeaker(client, {
         transcriptId,
         speaker: parsedSpeaker.data,
         personId: parsedBody.data.personId,
         userId: ctx.identity.user.id,
-      }),
-    );
+      });
+    });
     const labeled = (await labelTranscriptSpeakers(speakers, ctx.identity.user.locale)).find(
       (entry) => entry.speaker === parsedSpeaker.data,
     );
@@ -314,7 +331,10 @@ export function createTranscriptSpeakerAssignRouteHandler(pool: Pool) {
 export function createTranscriptSpeakerCandidatesRouteHandler(pool: Pool) {
   return async (ctx: RouteParams & RouteLocale): Promise<CustomRouteResult> => {
     const id = requireUuidParam(ctx.params, "id");
-    const candidates = await withTransaction(pool, (client) => listSpeakerCandidates(client, id));
+    const candidates = await withTransaction(pool, async (client) => {
+      await openTranscriptsDatabase(client);
+      return listSpeakerCandidates(client, id);
+    });
     return { status: 200, body: candidates };
   };
 }
@@ -362,15 +382,16 @@ export function createTranscriptListRouteHandler(pool: Pool) {
     const rawPairing = url.searchParams.get("pairing");
     const pairing = rawPairing === null ? null : TRANSCRIPT_PAIRINGS.find((value) => value === rawPairing);
     if (pairing === undefined) throw new ValidationError("Invalid pairing", { field: "pairing" });
-    const rows = await withTransaction(pool, (client) =>
-      listTranscriptsPage(client, {
+    const rows = await withTransaction(pool, async (client) => {
+      await openTranscriptsDatabase(client);
+      return listTranscriptsPage(client, {
         limit,
         order: rawOrder,
         cursor,
         filters: { eventId, personId, projectId, pairing },
         locale: ctx.identity.user.locale,
-      }),
-    );
+      });
+    });
     const page = rows.slice(0, limit);
     const last = page.at(-1);
     const nextCursor =
@@ -409,13 +430,16 @@ interface TranscriptSummary {
 
 /**
  * One statement. Counts live transcripts (and `done` ones) per live Event of the tenant in scope;
- * keyed by lower-case event id, only for events with at least one transcript.
+ * keyed by lower-case event id, only for events with at least one transcript. While the `transcripts` app module is
+ * off the statement finds no Transcripts database, so it counts nothing; like every listing it reads the switch
+ * without a lock.
  */
 async function countTranscriptsByEvent(client: Queryable, eventIds: string[]): Promise<Map<string, TranscriptSummary>> {
   const { rows } = await client.query<{ eventId: string; count: number; doneCount: number }>(
     `
 WITH schema_ids AS (
-  SELECT (SELECT id FROM databases WHERE tenant_id = app_tenant_default() AND system AND owner_module_id = $2) AS transcripts,
+  SELECT (SELECT d.id FROM databases d WHERE d.tenant_id = app_tenant_default() AND d.system AND d.owner_module_id = $2
+            AND NOT ${appModuleClosedSql("d", "")}) AS transcripts,
          (SELECT id FROM databases WHERE tenant_id = app_tenant_default() AND system AND owner_module_id = $3) AS events
 ), event_relation AS (
   SELECT rd.id, rd.property_id_a = p.id AS transcript_is_a
@@ -438,7 +462,10 @@ GROUP BY event.id
   return new Map(rows.map((row) => [row.eventId, { count: row.count, doneCount: row.doneCount }]));
 }
 
-/** One key per requested id as written; an unknown, other-tenant, trashed or non-Event id answers zeros. */
+/**
+ * One key per requested id as written; an unknown, other-tenant, trashed or non-Event id answers zeros, and so does
+ * every id while the `transcripts` app module is off.
+ */
 export function createTranscriptSummariesRouteHandler(pool: Pool) {
   return async (ctx: RouteUrl): Promise<CustomRouteResult> => {
     const eventIds = readSummaryEventIds(requestUrl(ctx.req));
@@ -492,16 +519,16 @@ export function createTranscriptDeleteRouteHandler(
   return async (ctx: RouteParams & RouteUser): Promise<CustomRouteResult> => {
     const transcriptId = requireUuidParam(ctx.params, "id");
     const options = { queueAffinity, actingUserId: ctx.identity.user.id, writer: { writerKind: "user" as const } };
+    const notFound = () => new NotFoundError("Transcript not found", { resource: "item", itemId: transcriptId });
     return withTransaction(pool, async (client) => {
-      const transcripts = await getDatabaseByModuleId(client, TRANSCRIPTS_MODULE_ID);
-      if (!transcripts) throw new NotFoundError(`Database for module '${TRANSCRIPTS_MODULE_ID}' not found`);
+      const transcripts = await openTranscriptsDatabase(client, notFound);
       const transcript = await itemsStore.getItemById(client, transcripts.id, transcriptId);
-      if (!transcript) throw new NotFoundError("Transcript not found", { resource: "item", itemId: transcriptId });
+      if (!transcript) throw notFound();
       const fileItemId = readTranscriptionSourceFileItemId(transcript.properties.link);
       if (fileItemId) await itemDeleteWithClient(client, await resolveFilesDatabaseId(client), fileItemId, options);
       await rejectOpenTranscriptCards(client, transcriptId);
       const deleted = await itemDeleteWithClient(client, transcripts.id, transcriptId, options);
-      if (!deleted) throw new NotFoundError("Transcript not found", { resource: "item", itemId: transcriptId });
+      if (!deleted) throw notFound();
       if (readTranscriptionSourceFileItemId(deleted.properties.link) !== fileItemId) {
         throw new ConflictError("The transcript's source file changed during the delete", { field: "link" });
       }

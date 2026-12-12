@@ -6,6 +6,7 @@ import { currentTenantScope } from "@alldots/shared";
 import { assertAgentDatabaseAccess } from "../agentGrants/agentDatabaseAccess.js";
 import { sensitiveSourceDatabaseIds } from "../agentGrants/inheritedSensitivity.js";
 import { getAgentRun } from "../agentRuns/agentRunsStore.js";
+import { isDatabaseAppModuleClosed } from "../chokePoint/databaseGuards.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { getItemById } from "../chokePoint/itemsStore.js";
 import { withTransaction } from "../db/pool.js";
@@ -114,10 +115,11 @@ interface TranscriptRead {
 
 /**
  * One transaction. `null` without a run of the tenant in scope; `"notFound"` is the same for unknown,
- * other-tenant and trashed ids (RLS shows only the caller's rows); `"forbidden"` when the transcript
- * is linked to a sensitive database the run's project cannot read. The check is the one `item.get`
- * makes, including the per-turn allowance for a user-attached transcript; a run with no project holds
- * no grant. No argument chooses the tenant.
+ * other-tenant and trashed ids (RLS shows only the caller's rows) and for every id while the `transcripts` app
+ * module is off, whatever the run's project holds: that check comes before the grants and reads nothing of the
+ * transcript; `"forbidden"` when the transcript is linked to a sensitive database the run's project cannot read.
+ * The check is the one `item.get` makes, including the per-turn allowance for a user-attached transcript; a run
+ * with no project holds no grant. No argument chooses the tenant.
  */
 async function readForRun(pool: Pool, runId: string, transcriptId: string) {
   if (!z.uuid().safeParse(runId).success || currentTenantScope()?.kind !== "tenant") return null;
@@ -125,8 +127,9 @@ async function readForRun(pool: Pool, runId: string, transcriptId: string) {
     const run = await getAgentRun(client, runId);
     if (!run) return null;
     const transcripts = await getDatabaseByModuleId(client, TRANSCRIPTS_MODULE_ID);
-    const transcript = transcripts && (await getItemById(client, transcripts.id, transcriptId));
-    if (!transcripts || !transcript || transcript.deletedAt) return "notFound";
+    if (!transcripts || (await isDatabaseAppModuleClosed(client, transcripts.id))) return "notFound";
+    const transcript = await getItemById(client, transcripts.id, transcriptId);
+    if (!transcript || transcript.deletedAt) return "notFound";
     const linked = (await sensitiveSourceDatabaseIds(client, transcriptId)).length > 0;
     if (run.projectItemId === null) {
       if (linked) return "forbidden";
