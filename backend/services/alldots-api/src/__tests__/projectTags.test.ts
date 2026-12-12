@@ -34,7 +34,12 @@ const tenants = { a: { Authorization: "" }, b: { Authorization: "" } };
 
 type Headers = { Authorization: string };
 
-const optionBody = z.strictObject({ key: z.string(), label: z.string(), color: z.string().optional() });
+const optionBody = z.strictObject({
+  key: z.string(),
+  label: z.string(),
+  color: z.string().optional(),
+  icon: z.string().optional(),
+});
 const schemaBody = z.object({
   databases: z.array(
     z.object({
@@ -124,6 +129,11 @@ async function addTag(headers: Headers, propertyId: string, label: string): Prom
   const answer = await send(headers, "POST", `/api/properties/${propertyId}/options`, { label });
   expect(answer.status, answer.text).toBe(201);
   return optionBody.parse(JSON.parse(answer.text)).key;
+}
+
+async function projectColor(headers: Headers, projectId: string): Promise<unknown> {
+  const item = itemBody.parse(JSON.parse(await sendOk(headers, "GET", `/api/items/${projectId}`)));
+  return item.properties.color ?? null;
 }
 
 async function createProject(headers: Headers, databaseId: string, name: string, tags?: string[]): Promise<string> {
@@ -222,6 +232,62 @@ describe("tags on Projects", () => {
     });
     const stored = itemBody.parse(JSON.parse(await sendOk(tenants.a, "GET", `/api/items/${projectId}`)));
     expect([stored.version, stored.properties.tags]).toEqual([tagged.version, [garden]]);
+  });
+
+  it("gives a project the color of the area it is put into, unless the write sets a color of its own", async () => {
+    const { databaseId, tags } = await projectsSchema(tenants.a);
+    const home = await addTag(tenants.a, tags.id, "Home");
+    const plain = await addTag(tenants.a, tags.id, "Plain");
+    const colored = await send(tenants.a, "PATCH", `/api/properties/${tags.id}/options/${home}`, {
+      color: "#eb4d3d",
+      icon: "house.fill",
+    });
+    expect(colored.status, colored.text).toBe(200);
+    expect(JSON.parse(colored.text)).toEqual({ key: home, label: "Home", color: "#EB4D3D", icon: "house.fill" });
+
+    const created = await createProject(tenants.a, databaseId, "Hugo", [home]);
+    expect(await projectColor(tenants.a, created)).toBe("#EB4D3D");
+
+    const noColorArea = await createProject(tenants.a, databaseId, "Misc", [plain]);
+    expect(await projectColor(tenants.a, noColorArea)).toBeNull();
+
+    const own = await sendOk(tenants.a, "POST", `/api/databases/${databaseId}/items`, {
+      properties: { name: "Own", tags: [home], color: "#007AFF" },
+    });
+    expect(await projectColor(tenants.a, itemBody.parse(JSON.parse(own)).id)).toBe("#007AFF");
+
+    const later = await createProject(tenants.a, databaseId, "Later");
+    expect(await projectColor(tenants.a, later)).toBeNull();
+    const version = itemBody.parse(JSON.parse(await sendOk(tenants.a, "GET", `/api/items/${later}`))).version;
+    await sendOk(tenants.a, "PATCH", `/api/items/${later}`, { properties: { tags: [home] }, ifVersion: version });
+    expect(await projectColor(tenants.a, later)).toBe("#EB4D3D");
+  });
+
+  it("shows a task's project in the colour of the project's area, and follows a recolour of the area", async () => {
+    const { databaseId, tags } = await projectsSchema(tenants.a);
+    const schema = schemaBody.parse(JSON.parse(await sendOk(tenants.a, "GET", "/api/schema")));
+    const tasksDatabaseId = schema.databases.find((database) => database.key === "tasks")?.databaseId;
+    if (tasksDatabaseId === undefined) throw new Error("The schema lists no Tasks database");
+    const home = await addTag(tenants.a, tags.id, "Recolour");
+    await sendOk(tenants.a, "PATCH", `/api/properties/${tags.id}/options/${home}`, { color: "#eb4d3d" });
+    const project = await createProject(tenants.a, databaseId, "Hugo", [home]);
+    const task = itemBody.parse(
+      JSON.parse(
+        await sendOk(tenants.a, "POST", `/api/databases/${tasksDatabaseId}/items`, { properties: { name: "Feed" } }),
+      ),
+    ).id;
+    await sendOk(tenants.a, "PUT", `/api/items/${task}/relations/project/${project}`);
+    const shownColor = async (): Promise<unknown> =>
+      z
+        .object({ relations: z.object({ project: z.array(z.object({ color: z.string().optional() })) }) })
+        .parse(JSON.parse(await sendOk(tenants.a, "GET", `/api/items/${task}?include=relations&relations.project=`)))
+        .relations.project[0]?.color;
+
+    expect(await shownColor()).toBe("#EB4D3D");
+
+    await sendOk(tenants.a, "PATCH", `/api/properties/${tags.id}/options/${home}`, { color: "#007aff" });
+
+    expect(await shownColor()).toBe("#007AFF");
   });
 
   it("queries exactly the projects having any of the listed tags, and counts each tag in the facets", async () => {

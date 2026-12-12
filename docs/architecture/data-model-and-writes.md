@@ -634,6 +634,13 @@ and its gates are in
     route's transaction, which takes the switch rows `FOR SHARE`, so a `PATCH /api/app-modules` that disables the app
     module waits for a read that passed. The `item_origins` rows are not changed, and the origin is served as before
     once the app module is on.
+  - Calendar timeline (`GET /api/calendar/timeline`, `readCalendarTimeline`, which the `calendar.timeline` agent tool
+    and `/mcp` tool call too). The project and people an Event or a Task shows are read through the timeline lookups'
+    `itemsByIds`, which leaves out a satellite (`getItemsByIdsAmong` with `hideSatellites`, in the statement itself): an
+    Event or a Task that links to the system project of a disabled app module shows no project, and so does every
+    occurrence of a recurring series, whose Project is the one of its latest-edited stored occurrence, looked up the
+    same way. The switches are read without a lock, like the listings. The Events, Tasks and Calendars databases belong
+    to no app module, so no database of the timeline is closed yet.
 - **Realtime**. A call of `setAppModules` that changes at least one value publishes after commit the tenant-wide
   scope `appModules` and `overview`, and one `schema` invalidation per database of each changed app module. It also
   refreshes the badge of the tenant's person, because the pending approvals the badge counts leave out those of a

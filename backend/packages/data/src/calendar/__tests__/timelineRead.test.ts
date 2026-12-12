@@ -1175,6 +1175,7 @@ describe("calendar timeline read (issue #1717)", () => {
           locale: expect.any(Function),
           hostEventsRelation: expect.any(Function),
           itemsByIds: expect.any(Function),
+          areaColors: expect.any(Function),
         },
       },
     ]);

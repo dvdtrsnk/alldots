@@ -6,6 +6,7 @@ import cz.alldots.app.domain.CollectionItem
 import cz.alldots.app.domain.CollectionSchema
 import cz.alldots.app.domain.FieldValue
 import cz.alldots.app.domain.PropertyKind
+import cz.alldots.app.domain.PropertyOption
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.ValueKind
 import cz.alldots.app.domain.ValueOrigin
@@ -121,6 +122,104 @@ class CollectionSectionsTest : MainDispatcherTest() {
         runCurrent()
         assertTrue(fake.updates.isEmpty())
         assertEquals(FailureKind.REJECTED, vm.state.value.writeFailure?.kind)
+        vm.close()
+    }
+
+    private fun schemaWithTag(
+        key: String,
+        label: String,
+        color: String? = null,
+        icon: String? = null,
+    ): CollectionSchema = testSchema.with(
+        taggedProjects.copy(
+            properties = taggedProjects.properties.map { property ->
+                if (property.key != "tags") {
+                    property
+                } else {
+                    property.copy(
+                        options = property.options.map {
+                            if (it.key == key) it.copy(label = label, color = color ?: it.color, icon = icon) else it
+                        },
+                    )
+                }
+            },
+        ),
+    )
+
+    @Test fun `editing an area writes the changed fields and shows the database again with the choice changed`() =
+        runTest(dispatcher) {
+            val vm = open(tagged("p1", "Alpha", "a"))
+            fake.schemaAnswer = { RepositoryResult.Content(schemaWithTag("a", "Home", "#FF3B30", "house.fill")) }
+            vm.onAction(CollectionAction.EditSection("a", " Home ", "#FF3B30", "house.fill"))
+            runCurrent()
+            assertEquals(
+                listOf("updateOption:id-tags:a:Home:#FF3B30:icon=house.fill", "refreshSchema"),
+                fake.calls.take(2),
+            )
+            val section = vm.state.value.sections.first { it.key == "a" }
+            assertEquals("Home", section.label)
+            assertEquals("#FF3B30", section.color)
+            assertEquals("house.fill", section.icon)
+            assertEquals(listOf("p1"), section.rows.map { it.id })
+            assertNull(vm.state.value.writeFailure)
+            vm.close()
+        }
+
+    @Test fun `a refused edit of an area reports the failure and leaves the sections`() = runTest(dispatcher) {
+        fake.updateOptionAnswer = { _, _, _ -> failure(FailureKind.REJECTED) }
+        val vm = open(tagged("p1", "Alpha", "a"))
+        val before = vm.layout()
+        vm.onAction(CollectionAction.EditSection("a", "Home", null, null))
+        runCurrent()
+        assertEquals(before, vm.layout())
+        assertEquals(FailureKind.REJECTED, vm.state.value.writeFailure?.kind)
+        assertEquals("A", vm.state.value.sections.first { it.key == "a" }.label)
+        vm.close()
+    }
+
+    @Test fun `an edit that went through but whose database could not be opened again reports the failure`() =
+        runTest(dispatcher) {
+            val vm = open(tagged("p1", "Alpha", "a"))
+            fake.schemaAnswer = { failure(FailureKind.UNAVAILABLE) }
+            vm.onAction(CollectionAction.EditSection("a", "Home", null, null))
+            runCurrent()
+            assertEquals(listOf("updateOption:id-tags:a:Home:null", "refreshSchema"), fake.calls.take(2))
+            assertEquals(FailureKind.UNAVAILABLE, vm.state.value.writeFailure?.kind)
+            assertEquals(listOf("p1"), vm.state.value.sections.first { it.key == "a" }.rows.map { it.id })
+            vm.close()
+        }
+
+    @Test fun `an edit of a choice the section property does not have is rejected without a write`() =
+        runTest(dispatcher) {
+            val vm = open(tagged("p1", "Alpha", "a"))
+            vm.onAction(CollectionAction.EditSection("missing", "Home", null, null))
+            runCurrent()
+            assertTrue(fake.calls.none { it.startsWith("updateOption") })
+            assertEquals(FailureKind.REJECTED, vm.state.value.writeFailure?.kind)
+            vm.close()
+        }
+
+    @Test fun `an edit that changes nothing or has an empty name writes nothing`() = runTest(dispatcher) {
+        val vm = open(tagged("p1", "Alpha", "a"))
+        vm.onAction(CollectionAction.EditSection("a", null, null, null))
+        vm.onAction(CollectionAction.EditSection("a", "   ", null, null))
+        runCurrent()
+        assertTrue(fake.calls.none { it.startsWith("updateOption") })
+        assertNull(vm.state.value.writeFailure)
+        vm.close()
+    }
+
+    @Test fun `a second edit while one is being written is ignored`() = runTest(dispatcher) {
+        val answer = CompletableDeferred<RepositoryResult<PropertyOption>>()
+        fake.updateOptionAnswer = { _, _, _ -> answer.await() }
+        val vm = open(tagged("p1", "Alpha", "a"))
+        vm.onAction(CollectionAction.EditSection("a", "Home", null, null))
+        runCurrent()
+        vm.onAction(CollectionAction.EditSection("a", "Garden", null, null))
+        runCurrent()
+        assertEquals(1, fake.calls.count { it.startsWith("updateOption") })
+        answer.complete(RepositoryResult.Content(PropertyOption("a", "Home", null)))
+        runCurrent()
         vm.close()
     }
 
@@ -261,6 +360,18 @@ class CollectionSectionsTest : MainDispatcherTest() {
         vm.onAction(CollectionAction.MoveToSection("p1", "a", "b"))
         runCurrent()
         assertTrue(fake.updates.isEmpty())
+        assertEquals(FailureKind.REJECTED, vm.state.value.writeFailure?.kind)
+        vm.close()
+    }
+
+    @Test fun `a system section property cannot be edited`() = runTest(dispatcher) {
+        val system = taggedProjects.copy(
+            properties = taggedProjects.properties.map { if (it.key == "tags") it.copy(system = true) else it },
+        )
+        val vm = open(tagged("p1", "Alpha", "a"), schema = testSchema.with(system))
+        vm.onAction(CollectionAction.EditSection("a", "Home", null, null))
+        runCurrent()
+        assertTrue(fake.calls.none { it.startsWith("updateOption") })
         assertEquals(FailureKind.REJECTED, vm.state.value.writeFailure?.kind)
         vm.close()
     }

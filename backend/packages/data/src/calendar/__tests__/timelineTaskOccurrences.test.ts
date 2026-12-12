@@ -676,7 +676,36 @@ describe("calendar timeline: recurring task occurrences (issue gh-1886)", () => 
       project: { id: project, name: "Health", color: "#34C759" },
       people: [{ id: person, name: "Jana Kovářová" }],
     });
-    expect(virtual).toMatchObject({ overridden: false, project: null, people: [] });
+    expect(virtual).toMatchObject({
+      overridden: false,
+      project: { id: project, name: "Health", color: "#34C759" },
+      people: [],
+    });
+  });
+
+  it("shows every occurrence of a series, done, missed and virtual, in the project of its latest-edited occurrence, in its Area's colour", async () => {
+    const w = world(await seededTenant());
+    const { seriesId } = await stretchFixture(w);
+    const projectsDatabase = await w.inTenant(() =>
+      withTransaction(pool, async (client) => getDatabaseByModuleId(client, PROJECTS_MODULE_ID)),
+    );
+    if (!projectsDatabase) throw new Error("Projects not seeded");
+    const tags = (await w.inTenant(() => cp.listProperties(projectsDatabase.id))).find((entry) => entry.key === "tags");
+    if (!tags) throw new Error("No projects.tags");
+    const area = await w.inTenant(() => cp.addPropertyOption(tags.id, { label: "Home", color: "#FF3B30" }));
+    const project = await w.create(PROJECTS_MODULE_ID, { name: "Hugo", color: "#34C759", tags: [area.key] });
+    const itemId = await w.occurrenceItemId(seriesId, "2026-10-16");
+    if (itemId === null) throw new Error("No stored occurrence on 2026-10-16");
+    await w.link(itemId, "project", project);
+
+    const shown = async () => (await w.occurrences("2026-10-12", "2026-10-20")).map((entry) => entry.project);
+    const everyOne = (color: string | null) => Array(9).fill({ id: project, name: "Hugo", color });
+
+    expect(await shown()).toEqual(everyOne("#FF3B30"));
+
+    await w.inTenant(() => cp.updatePropertyOption(tags.id, area.key, { color: "#007AFF" }, "en"));
+
+    expect(await shown()).toEqual(everyOne("#007AFF"));
   });
 
   it("shows a stored occurrence that will not be done as itself, and does not show its date as virtual", async () => {

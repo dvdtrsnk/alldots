@@ -171,6 +171,25 @@ function text(value: unknown): string | null {
   return typeof value === "string" ? value : null;
 }
 
+/**
+ * The colour a Project shows with: that of its first Area that has one, otherwise its own `color`. Read live, so
+ * recolouring an Area recolours every item of its Projects, past and future, without rewriting any of them.
+ */
+export async function resolveProjectColors(
+  lookups: CalendarTimelineLookups,
+  projects: { id: string; properties: Record<string, unknown> }[],
+): Promise<Map<string, string | null>> {
+  const resolved = new Map<string, string | null>();
+  if (projects.length === 0) return resolved;
+  const areaColors = await lookups.areaColors();
+  for (const { id, properties } of projects) {
+    const keys = Array.isArray(properties.tags) ? (properties.tags as unknown[]) : [];
+    const areaColor = keys.flatMap((key) => (typeof key === "string" ? [areaColors.get(key)] : [])).find(Boolean);
+    resolved.set(id, areaColor ?? text(properties.color));
+  }
+  return resolved;
+}
+
 function minutes(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
@@ -300,6 +319,15 @@ export async function toTimelineItems(
       const properties = live.get(id);
       return properties === undefined ? [] : [{ id, properties }];
     });
+  const projectColors = await resolveProjectColors(
+    context.lookups,
+    edges
+      .filter((edge) => edge.property_key === "project")
+      .flatMap((edge) => {
+        const properties = live.get(edge.target_id);
+        return properties === undefined ? [] : [{ id: edge.target_id, properties }];
+      }),
+  );
   const calendars = await context.lookups.calendarIds();
   const tasksCalendarId = calendars.systemCalendarIds.get("tasks") ?? null;
 
@@ -327,7 +355,7 @@ export async function toTimelineItems(
       project:
         project === undefined
           ? null
-          : { id: project.id, name: text(project.properties.name) ?? "", color: text(project.properties.color) },
+          : { id: project.id, name: text(project.properties.name) ?? "", color: projectColors.get(project.id) ?? null },
       people: liveTargets(row.id, "people").map(({ id, properties }) => ({ id, name: text(properties.name) ?? "" })),
       transcript: null,
       attendance: null,

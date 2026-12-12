@@ -4,7 +4,7 @@ package cz.alldots.app.presentation
 enum class FieldKind { TEXT, LONG_TEXT, NUMBER, SELECT, MULTI_SELECT, DATE, TIME, CHECKBOX, RELATION, FILE, URL }
 
 /** A choice of a select property, its label already in the language of the signed-in person. */
-data class OptionView(val key: String, val label: String, val color: String?)
+data class OptionView(val key: String, val label: String, val color: String?, val icon: String? = null)
 
 /** An item another item points at. [databaseKey] is `null` for a database a person created. */
 data class TargetView(val id: String, val databaseKey: String?, val title: String, val color: String?)

@@ -39,7 +39,17 @@ class CollectionViewModel internal constructor(
     private val host =
         FlowHost<CollectionState, CollectionEffect>(viewModelScope, { state.value }, { update(it) }, { emit(it) })
     private val adding = CollectionWriteFlow(host, writes, config, { loaded?.opened?.database }, ::query)
-    private val moves = CollectionSectionMoves(host, writes, { loaded }, ::show)
+    private val sections = CollectionSectionChanges(
+        CollectionSectionMoves(host, writes, { loaded }, ::show),
+        CollectionSectionEdits(
+            host,
+            { openCollection(config.databaseKey, config.databaseId) },
+            reads,
+            writes,
+            { loaded },
+            ::show,
+        ),
+    )
 
     init {
         reloadOnChanges(changes) { onAction(CollectionAction.Refresh) }
@@ -60,7 +70,7 @@ class CollectionViewModel internal constructor(
             CollectionAction.DismissWriteFailure -> update { it.copy(writeFailure = null) }
             is CollectionAction.Filter -> filter(action)
             is CollectionAction.Write -> adding.handle(action)
-            is CollectionAction.MoveToSection -> moves.move(action)
+            is CollectionAction.SectionChange -> sections.handle(action)
         }
     }
 
@@ -70,7 +80,7 @@ class CollectionViewModel internal constructor(
         moreJob?.cancel()
         sheetJob?.cancel()
         adding.cancel()
-        moves.cancel()
+        sections.cancel()
         loaded = null
         facets = emptyList()
         update { CollectionState() }

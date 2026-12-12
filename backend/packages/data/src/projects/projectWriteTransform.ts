@@ -1,3 +1,4 @@
+import type { PoolClient } from "pg";
 import { requireSingleRow } from "../db/pool.js";
 import type { ItemRow } from "../types.js";
 import type { ItemPreWritePreparation, ItemPreWriteTransform } from "../chokePoint/hooks.js";
@@ -39,6 +40,7 @@ export const projectWriteTransform: ItemPreWriteTransform = async (context) => {
   const prepared = await prepareProjectWrite(context);
   let patch = prepared.patch;
   const stored = context.stored;
+  patch = await withAreaColor(context.client, context.database.id, stored, context.patch, patch);
   const status = Object.hasOwn(context.patch, "status") ? context.patch.status : stored?.properties.status;
   const wasTerminal = stored?.properties.status === "done" || stored?.properties.status === "archived";
   const terminal = status === "done" || status === "archived";
@@ -82,4 +84,33 @@ function unpinTerminalProject(stored: ItemRow | null, patch: Record<string, unkn
   if (!Object.hasOwn(patch, "status")) return patch;
   const pinned = stored?.properties.pinned === true;
   return pinned ? { ...patch, pinned: false } : patch;
+}
+
+/**
+ * A project put into an area takes that area's color: when the write adds an area (a `tags` option) the project did not
+ * have and does not set a `color` of its own, the color of the first added area that has one becomes the project's.
+ */
+async function withAreaColor(
+  client: PoolClient,
+  databaseId: string,
+  stored: ItemRow | null,
+  original: Record<string, unknown>,
+  patch: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  if (!Array.isArray(original.tags) || Object.hasOwn(original, "color")) return patch;
+  const held = new Set(Array.isArray(stored?.properties.tags) ? stored.properties.tags : []);
+  const added = original.tags.filter((key): key is string => typeof key === "string" && !held.has(key));
+  if (added.length === 0) return patch;
+  const { rows } = await client.query<{ config: Record<string, unknown> }>(
+    "SELECT config FROM properties WHERE database_id = $1 AND key = 'tags'",
+    [databaseId],
+  );
+  const options: unknown[] = Array.isArray(rows[0]?.config.options) ? rows[0].config.options : [];
+  for (const key of added) {
+    const color = options
+      .filter((option): option is { key: string; color?: unknown } => typeof option === "object" && option !== null)
+      .find((option) => option.key === key)?.color;
+    if (typeof color === "string" && /^#[0-9a-f]{6}$/i.test(color)) return { ...patch, color: color.toUpperCase() };
+  }
+  return patch;
 }

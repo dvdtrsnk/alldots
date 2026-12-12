@@ -17,6 +17,16 @@ struct CalendarAutoScroll {
     static var none: CalendarAutoScroll { CalendarAutoScroll(speed: 0, onStep: {}) }
 }
 
+/// How far the day is scrolled, shared by every day's timeline of a pager so that a day swiped or switched to
+/// shows the same time as the day left, not its own start hour. The shown day writes it as the person scrolls; the
+/// others follow it. It counts from the top of the content, below the room kept for the header.
+@Observable
+final class CalendarSharedScroll {
+
+    /// `nil` until a day was scrolled or placed, when every day opens at its start hour.
+    var contentY: CGFloat?
+}
+
 struct CalendarZoomableTimeline<Content: View>: View {
 
     // MARK: - Dependencies
@@ -33,6 +43,8 @@ struct CalendarZoomableTimeline<Content: View>: View {
     let paper: PaperScroll?
     /// The scroll the day makes by itself while an item is held at its edge.
     let autoScroll: CalendarAutoScroll
+    /// The scroll every day of the pager shares; only the shown day writes it.
+    let sharedScroll: CalendarSharedScroll
     let content: (CalendarGeometry) -> Content
 
     // MARK: - Init
@@ -45,6 +57,7 @@ struct CalendarZoomableTimeline<Content: View>: View {
         startRequests: Int,
         paper: PaperScroll?,
         autoScroll: CalendarAutoScroll,
+        sharedScroll: CalendarSharedScroll,
         @ViewBuilder content: @escaping (CalendarGeometry) -> Content
     ) {
         self.hourHeight = hourHeight
@@ -54,8 +67,10 @@ struct CalendarZoomableTimeline<Content: View>: View {
         self.startRequests = startRequests
         self.paper = paper
         self.autoScroll = autoScroll
+        self.sharedScroll = sharedScroll
         self.content = content
-        _position = State(initialValue: ScrollPosition(id: startId, anchor: .top))
+        let start = ScrollPosition(id: startId, anchor: .top)
+        _position = State(initialValue: sharedScroll.contentY.map { ScrollPosition(y: $0) } ?? start)
     }
 
     // MARK: - State
@@ -91,6 +106,8 @@ struct CalendarZoomableTimeline<Content: View>: View {
             action: { _, new in
                 place.offset = new.offset
                 place.range = new.low...max(new.high, new.low)
+                // Only the shown day sets the time the others show.
+                if paper != nil { sharedScroll.contentY = new.offset - new.low }
             }
         )
         // A held item at the edge carries the day on, a step for every frame, until it is let go or moved away; a
@@ -119,10 +136,15 @@ struct CalendarZoomableTimeline<Content: View>: View {
             // count: the day stays where it was put when the header changes height afterwards.
             if phase == .interacting || phase == .decelerating || phase == .animating { hasScrolled = true }
         }
-        .onAppear { scrollToStart() }
+        .onAppear { restore() }
         // The header is measured after the first page appears; its start then moves below the header.
         .onChange(of: topInset) {
-            if !hasScrolled { scrollToStart() }
+            if !hasScrolled { restore() }
+        }
+        // A day beside the shown one follows its scroll, so it is already at that time when it comes into view.
+        .onChange(of: sharedScroll.contentY) { _, new in
+            guard paper == nil, let new, abs(new - (place.offset - place.range.lowerBound)) > 0.5 else { return }
+            position.scrollTo(y: new)
         }
         .onChange(of: startRequests) {
             withAnimation(.smooth(duration: 0.4)) { scrollToStart() }
@@ -166,6 +188,15 @@ private extension CalendarZoomableTimeline {
     }
 
     var geometry: CalendarGeometry { CalendarGeometry(hourHeight: CGFloat(hourHeight)) }
+
+    /// Puts the day at the time the shown day is scrolled to, or at its start hour when none was scrolled yet.
+    func restore() {
+        if let shared = sharedScroll.contentY {
+            position.scrollTo(y: shared)
+        } else {
+            scrollToStart()
+        }
+    }
 
     /// Puts the start hour just below the header.
     func scrollToStart() {

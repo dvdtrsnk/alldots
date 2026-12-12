@@ -81,8 +81,13 @@ internal data class SchemaPropertyDto(
 internal data class PropertyConfigDto(val targetDatabaseId: String? = null)
 
 @Serializable
-internal data class OptionDto(val key: String, val label: String = "", val color: String? = null) {
-    fun toDomain(): PropertyOption = PropertyOption(key, label, color)
+internal data class OptionDto(
+    val key: String,
+    val label: String = "",
+    val color: String? = null,
+    val icon: String? = null,
+) {
+    fun toDomain(): PropertyOption = PropertyOption(key, label, color, icon)
 }
 
 @Serializable

@@ -133,7 +133,7 @@ final class SharedItemMappingTests: XCTestCase {
 private extension SharedItemMappingTests {
 
     func statusField() -> SharedSDK.FieldView {
-        let option = SharedSDK.OptionView(key: "done", label: "Done", color: nil)
+        let option = SharedSDK.OptionView(key: "done", label: "Done", color: nil, icon: nil)
         return SharedSDK.FieldView(
             propertyKey: "status",
             name: "Status",

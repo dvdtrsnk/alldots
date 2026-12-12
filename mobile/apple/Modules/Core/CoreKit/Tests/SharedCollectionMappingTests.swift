@@ -37,7 +37,9 @@ final class SharedCollectionMappingTests: XCTestCase {
             (.letter, .letter), (.past, .past), (.noValue, .noValue), (.unsorted, .unsorted)
         ]
         for (kotlin, native) in kinds {
-            let section = SharedSDK.CollectionSection(kind: kotlin, key: "k", label: "l", color: nil, rows: [])
+            let section = SharedSDK.CollectionSection(
+                kind: kotlin, key: "k", label: "l", color: nil, rows: [], icon: nil
+            )
             XCTAssertEqual(SharedCollectionScreenModel.section(section).kind, native)
         }
     }
@@ -131,7 +133,7 @@ final class SharedCollectionMappingTests: XCTestCase {
 private extension SharedCollectionMappingTests {
 
     func fullState() -> SharedSDK.CollectionState {
-        let option = SharedSDK.OptionView(key: "inProgress", label: "In progress", color: "#007AFF")
+        let option = SharedSDK.OptionView(key: "inProgress", label: "In progress", color: "#007AFF", icon: nil)
         let row = SharedSDK.CollectionRow(
             id: "p1",
             title: "Alldots",
@@ -162,7 +164,7 @@ private extension SharedCollectionMappingTests {
             layout: .board,
             sections: [
                 SharedSDK.CollectionSection(
-                    kind: .option, key: "inProgress", label: "In progress", color: "#007AFF", rows: [row]
+                    kind: .option, key: "inProgress", label: "In progress", color: "#007AFF", rows: [row], icon: nil
                 )
             ],
             filterSheet: sheet(),

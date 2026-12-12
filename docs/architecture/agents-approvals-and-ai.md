@@ -261,7 +261,9 @@ The project set on a mail thread never takes part in a send decision.
   database's own access check, so grants and inherited sensitivity decide first: an agent project without `read` on
   Projects or Files gets the grant refusal, not the missing item. A write requested against one gets the same 403
   `app_module_disabled` as a write to a closed database, and that one runs ahead of the access check. So does the
-  creation of an inline database below an item the module hides (`database.create` with a `parentItemId`).
+  creation of an inline database below an item the module hides (`database.create` with a `parentItemId`). The
+  calendar timeline, which the person's route, the `calendar.timeline` agent tool and its `/mcp` tool read alike, shows
+  no project that is a satellite on an Event, a Task or an occurrence (data-model-and-writes.md, *App modules*).
 - The signed-in person is the third reader (`PERSON_READER`): a REST session that is not acting for an agent, which
   `readerOf` in `genericApplicationService.ts` maps to it. Its access is `none` for a closed database and `write`
   otherwise; sensitivity, grants and the per-turn allowance do not apply, so the person still reads every sensitive

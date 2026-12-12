@@ -89,3 +89,35 @@ final class CalendarDatesTests: XCTestCase {
         XCTAssertNotNil(CalendarDates.date(today))
     }
 }
+
+// MARK: - Device clock
+@MainActor
+final class CalendarDeviceTimeTests: XCTestCase {
+
+    private func calendar(_ zone: String) throws -> Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: zone))
+        return calendar
+    }
+
+    func testTheSecondsMoveTheTimeByAFractionOfAMinute() throws {
+        let calendar = try calendar("Europe/Prague")
+        let moment = try XCTUnwrap(calendar.date(from: DateComponents(
+            year: 2026, month: 12, day: 11, hour: 13, minute: 24, second: 30)))
+        let now = CalendarDates.deviceTime(at: moment, calendar: calendar)
+        XCTAssertEqual(now.day, "2026-12-11")
+        XCTAssertEqual(now.minutes, 13 * 60 + 24.5, accuracy: 0.0001)
+        let later = CalendarDates.deviceTime(at: moment.addingTimeInterval(1), calendar: calendar)
+        XCTAssertEqual(later.minutes - now.minutes, 1.0 / 60, accuracy: 0.0001)
+    }
+
+    func testTheDayAndTimeFollowTheZoneOfTheDeviceNotTheServer() throws {
+        let moment = Date(timeIntervalSince1970: 1_797_033_600) // 2026-12-12T00:00:00Z
+        let prague = CalendarDates.deviceTime(at: moment, calendar: try calendar("Europe/Prague"))
+        let newYork = CalendarDates.deviceTime(at: moment, calendar: try calendar("America/New_York"))
+        XCTAssertEqual(prague.day, "2026-12-12")
+        XCTAssertEqual(prague.minutes, 60, accuracy: 0.0001)
+        XCTAssertEqual(newYork.day, "2026-12-11")
+        XCTAssertEqual(newYork.minutes, 19 * 60, accuracy: 0.0001)
+    }
+}

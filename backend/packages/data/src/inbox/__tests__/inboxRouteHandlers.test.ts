@@ -3943,11 +3943,11 @@ describe("inbox custom route handlers", () => {
     it("offers a project card the project's tags as a multi field labelled in the user's language", async () => {
       const card = await createCard("Kitchen renovation", "projects", { name: "Kitchen renovation" });
 
-      expect(fieldOf(await listedCard(card.cardId), "tags")).toEqual({ key: "tags", control: "multi", label: "Tags" });
+      expect(fieldOf(await listedCard(card.cardId), "tags")).toEqual({ key: "tags", control: "multi", label: "Areas" });
       expect(fieldOf(await listedCard(card.cardId, "cs"), "tags")).toEqual({
         key: "tags",
         control: "multi",
-        label: "Štítky",
+        label: "Oblasti",
       });
     });
 

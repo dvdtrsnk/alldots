@@ -12,11 +12,14 @@ public struct FieldOption: Equatable, Sendable, Hashable {
     public let key: String
     public let label: String
     public let color: String?
+    /// An SF Symbol name (`house.fill`) or an emoji; nil for a choice without an icon.
+    public let icon: String?
 
-    public init(key: String, label: String, color: String?) {
+    public init(key: String, label: String, color: String?, icon: String? = nil) {
         self.key = key
         self.label = label
         self.color = color
+        self.icon = icon
     }
 }
 

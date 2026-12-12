@@ -16,6 +16,16 @@ enum CollectionsIdentifiers {
     static let loadMore = "collection.loadMore"
     /// Followed by the section's id (its kind and key), e.g. `collection.section.option-client`.
     static let sectionPrefix = "collection.section."
+    static let areaSheet = "collection.area.sheet"
+    static let areaCancel = "collection.area.cancel"
+    static let areaDone = "collection.area.done"
+    static let areaName = "collection.area.name"
+    /// Followed by the colour's key, e.g. `collection.area.color.red`.
+    static let areaColorPrefix = "collection.area.color."
+    /// Followed by the SF Symbol's name, e.g. `collection.area.icon.house.fill`.
+    static let areaIconPrefix = "collection.area.icon."
+    static let areaEmojiButton = "collection.area.emojiButton"
+    static let areaEmojiField = "collection.area.emojiField"
 
     // MARK: - Item
     static let itemScreen = "item.screen"

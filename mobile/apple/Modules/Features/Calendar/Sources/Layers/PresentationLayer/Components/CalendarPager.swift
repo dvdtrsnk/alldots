@@ -46,6 +46,8 @@ struct CalendarPager<Page: View>: View {
     @State private var isPlaced = false
     /// The slide to a `current` set from outside, while it runs.
     @State private var slide: Slide?
+    /// The wait that follows the lift of a finger that caught a move; a later lift replaces it.
+    @State private var releaseTask: Task<Void, Never>?
 
     // MARK: - Init
     /// The pager is laid out around `current` from the start.
@@ -95,6 +97,7 @@ struct CalendarPager<Page: View>: View {
                 placeIfResting()
             },
             onMoveEnd: { ended, isCaught in moveEnded(ended, isCaught: isCaught) },
+            onRelease: { settleAfterRelease() },
             content: pages
         )
         // Hidden until it rests on `current`: the scroll opens on its first page and is moved to `current` once its
@@ -232,7 +235,7 @@ private extension CalendarPager {
             onTurn(index - from)
         }
         let goal = CGFloat(index) * pageWidth
-        let distance = goal - tracker.offset
+        let distance = goal - (tracker.liveOffset() ?? tracker.offset)
         // The speed counts towards the page: positive when the pages already move towards it.
         let towards = distance < 0 ? -speed : speed
         let curve: any CalendarPageCurve = switch settling {
@@ -261,6 +264,25 @@ private extension CalendarPager {
             moveScroll(to: CGFloat(from) * pageWidth, along: CalendarPageSlide(), then: .nothing)
         } else {
             recenterIfResting(at: tracker.offset)
+        }
+    }
+
+    /// A finger that caught a move under way has lifted. Had it dragged the pages, the lift is decided as any other, or
+    /// the scroll's rest settles it; one that only touched them left the pages where the move had them, between two
+    /// pages, with nothing to move them on, so they slide to the page they were bound for.
+    func settleAfterRelease() {
+        releaseTask?.cancel()
+        releaseTask = Task { @MainActor in
+            // The lift of a drag reaches the pager on the next turn; whatever it left is settled by it.
+            do { try await Task.sleep(for: .milliseconds(60)) } catch { return }
+            guard isPlaced, slide == nil, !isSettling, !isUndecidedDrag, !tracker.isDragging,
+                !tracker.isLiftPending, !tracker.isPlaying, pageWidth > 0 else { return }
+            let keys = keys
+            let base = turnedTo ?? current
+            guard let from = keys.firstIndex(of: base) else { return }
+            let offset = tracker.liveOffset() ?? tracker.offset
+            guard abs(offset - CGFloat(from) * pageWidth) > 0.5 else { return }
+            moveScroll(to: CGFloat(from) * pageWidth, along: CalendarPageSlide(), then: .nothing)
         }
     }
 

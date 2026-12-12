@@ -260,7 +260,7 @@ export function createGenericApplicationService(
     async addPropertyOption(actor, input) {
       return chokePoint.addPropertyOption(
         input.propertyId,
-        { label: input.label, color: input.color },
+        { label: input.label, color: input.color, icon: input.icon },
         actor.userId,
         schemaReaderOf(actor),
       );
@@ -274,7 +274,7 @@ export function createGenericApplicationService(
       return chokePoint.updatePropertyOption(
         input.propertyId,
         input.key,
-        { label: input.label, color: input.color },
+        { label: input.label, color: input.color, icon: input.icon },
         (await chokePoint.findUserLocale(actor.userId)) ?? "en",
         actor.userId,
         schemaReaderOf(actor),

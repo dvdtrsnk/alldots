@@ -14,6 +14,8 @@ struct CollectionSectionedListView: View {
     let hasMore: Bool
     @Binding var collapsed: Set<String>
     let open: (CollectionRow) -> Void
+    /// Opens the sheet of the area a section stands for; a section that is no area is not offered.
+    let edit: (CollectionSection) -> Void
     let send: (CollectionAction) -> Void
 
     // MARK: - Body
@@ -43,7 +45,12 @@ private extension CollectionSectionedListView {
     func sectionView(_ section: CollectionSection) -> some View {
         let isExpanded = !collapsed.contains(section.id)
         return VStack(alignment: .leading, spacing: Theme.Spacing.small) {
-            CollectionSectionHeading(section: section, format: appearance.format, isExpanded: isExpanded) {
+            CollectionSectionHeading(
+                section: section,
+                format: appearance.format,
+                isExpanded: isExpanded,
+                edit: section.kind == .option ? { edit(section) } : nil
+            ) {
                 withAnimation { collapsed.formSymmetricDifference([section.id]) }
             }
             .padding(.horizontal, Theme.Spacing.medium)

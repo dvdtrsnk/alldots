@@ -26,7 +26,7 @@ enum class PropertyKind {
 }
 
 /** One choice of a select property; [label] is already in the language of the signed-in person. */
-data class PropertyOption(val key: String, val label: String, val color: String?)
+data class PropertyOption(val key: String, val label: String, val color: String?, val icon: String? = null)
 
 /**
  * One property of a database. [system] is true for a property the system or a module owns: the person does not

@@ -304,8 +304,9 @@ class FakeCollections : CollectionReads, CollectionWrites {
         key: String,
         label: String?,
         color: String?,
+        icon: String?,
     ): RepositoryResult<PropertyOption> {
-        calls += "updateOption:${property.id}:$key:$label:$color"
+        calls += "updateOption:${property.id}:$key:$label:$color" + (icon?.let { ":icon=$it" } ?: "")
         return updateOptionAnswer(key, label, color)
     }
 

@@ -3,8 +3,8 @@ import Foundation
 /// How the day settles onto a page once the finger lifts, as the system Calendar's day view does, measured frame by
 /// frame on its slides. The page sets off from nearly at rest, keeping a tenth of the finger's speed, and springs into
 /// place: after a slow lift softly, with no overshoot; after a fast flick quicker, past its place by a few points and
-/// back. Like the system's, the settling ends 0.455 s after the lift, when the page lies a hair from its place, and the
-/// page settles there at once.
+/// back. Like the system's, the settling ends 0.455 s after the lift; the last of it is eased so that the page lies in
+/// its place right then, rather than being set there from a hair away.
 struct CalendarPageSettle: CalendarPageCurve {
 
     // MARK: - Properties
@@ -34,6 +34,11 @@ struct CalendarPageSettle: CalendarPageCurve {
     func progress(at time: TimeInterval) -> Double? {
         guard time < Self.cutoff else { return nil }
         let time = max(time, 0)
+        return Self.landing(spring(at: time), rawAtEnd: spring(at: Self.cutoff), time: time, end: Self.cutoff)
+    }
+
+    /// The spring itself, which at the cutoff is still a few points short of or past its place.
+    private func spring(at time: TimeInterval) -> Double {
         let damped = omega * (1 - zeta * zeta).squareRoot()
         let decay = exp(-zeta * omega * time)
         let sine = (zeta * omega - initialVelocity) / damped

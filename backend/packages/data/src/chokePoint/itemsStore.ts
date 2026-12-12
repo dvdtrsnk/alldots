@@ -761,16 +761,24 @@ export async function getItemsByIds(client: Queryable, itemIds: string[]): Promi
   return getItemsByIdsAmong(client, itemIds, await visibleDatabaseIds(client));
 }
 
-/** `getItemsByIds` with the `visibleDatabaseIds` a caller reading several batches already read. */
+/**
+ * `getItemsByIds` with the `visibleDatabaseIds` a caller reading several batches already read. With `hideSatellites`
+ * (a read whose answer reaches a reader the disabled app modules are hidden from) a satellite of a disabled app module
+ * is no match, as if it did not exist. Reads the switches without a lock, as the listings that filter satellites do.
+ */
 export async function getItemsByIdsAmong(
   client: Queryable,
   itemIds: string[],
   databaseIds: readonly string[],
+  { hideSatellites = false }: { hideSatellites?: boolean } = {},
 ): Promise<ItemRow[]> {
   if (itemIds.length === 0) return [];
+  const notSatellite = hideSatellites
+    ? ` AND NOT ${appModuleSatelliteHiddenSql({ itemId: "items.id", databaseId: "items.database_id" })}`
+    : "";
   const { rows } = await client.query<ItemDbRow>(
     `SELECT id, database_id, properties, computed, created_at, updated_at, deleted_at, version
-     FROM items WHERE id = ANY($1::uuid[]) AND database_id = ANY($2::uuid[]) AND deleted_at IS NULL`,
+     FROM items WHERE id = ANY($1::uuid[]) AND database_id = ANY($2::uuid[]) AND deleted_at IS NULL${notSatellite}`,
     [itemIds, databaseIds],
   );
   return rows.map(mapItemRow);
