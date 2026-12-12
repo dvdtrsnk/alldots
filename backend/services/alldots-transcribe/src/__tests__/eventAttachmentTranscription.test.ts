@@ -15,7 +15,13 @@ import {
   seedSystem,
   withTransaction,
 } from "@alldots/data";
-import { createRuntimeRolePool, getTenantZeroId, getTestPool, resetDatabase } from "@alldots/data/testSupport";
+import {
+  createRuntimeRolePool,
+  enableAppModulesForTest,
+  getTenantZeroId,
+  getTestPool,
+  resetDatabase,
+} from "@alldots/data/testSupport";
 import { CORE_TASK_NAMES, registerTask, runOnce } from "@alldots/queue";
 import { runAsSystem, runInTenant } from "@alldots/shared";
 import { createTranscriptionCreateTask } from "../transcriptionTask.js";
@@ -46,6 +52,7 @@ describe("Transcriptions row for an audio file attached to an Event (issue #1698
     await resetDatabase(admin);
     tenant = getTenantZeroId();
     await runInTenant(tenant, () => seedSystem(runtime, createViewTypeRegistry()));
+    await runInTenant(tenant, () => enableAppModulesForTest(runtime, "transcripts"));
     ids = await inTenant(async (client) => {
       const databaseId = async (moduleId: string): Promise<string> => {
         const database = await getDatabaseByModuleId(client, moduleId);
