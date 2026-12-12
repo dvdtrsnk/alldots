@@ -660,11 +660,10 @@ and its gates are in
   disabled app module: after commit a `badgeCounts` invalidation scoped to that person, and, in the call's own
   transaction, the debounced device badge refresh job (`badge-refresh:<userId>`). A tenant without a person gets
   neither. A changed `transcripts` value also queues, in that same transaction, the recompute of people's last contact
-  (*Last contact* above). A call that changes nothing, or whose transaction rolls back, publishes and queues nothing.
-  Those `schema`
-  invalidations carry `appModuleSwitch`, which makes the realtime server send them without checking the closed
-  databases, so one about a database that has just closed arrives; every other invalidation about a closed database is
-  withheld ([Realtime](edges-io-and-errors.md#realtime)).
+  (the *Last contact* bullet below). A call that changes nothing, or whose transaction rolls back, publishes and queues
+  nothing. Those `schema` invalidations carry `appModuleSwitch`, which makes the realtime server send them without
+  checking the closed databases, so one about a database that has just closed arrives; every other invalidation about a
+  closed database is withheld ([Realtime](edges-io-and-errors.md#realtime)).
 - **Problems and notifications** (`appModules/closedProblemSources.ts`). A `semp_problems` row whose `source_table` is
   `item_automation` names an item as its source (the Library metadata and the transcription failures). While that
   item's database is closed, the problem is left out of the active problems, the active count and the services' state
@@ -765,12 +764,14 @@ and its gates are in
   a job has recomputed it, not in the transaction of the `PATCH`. A changed `transcripts` value makes `setAppModules`
   queue, in its own transaction, one `peopleLastContactTranscriptsRecompute` job for the tenant (job key
   `people-last-contact-transcripts:<tenantId>`, on the tenant's `people-last-contact` lane, which the per-person
-  recomputes share). The job lists every person with a relation edge to a transcript, trashed ones included, and
+  recomputes share). The job lists every person with a relation edge to a transcript (a trashed transcript counts) and
   recomputes each in its own transaction through `recomputePersonLastContact`, the one writer of `lastContact`, which
-  writes only when the value changes. Each recompute reads the switch when it runs, so changes made in a row collapse
+  writes only when the value changes and leaves a trashed person as it is. Restoring a person queues that person's
+  recompute (`peopleLastContactItemRestoreHook`), so a person who was in the trash when the switch changed shows the
+  value the switch gives at the restore. Each recompute reads the switch when it runs, so changes made in a row collapse
   onto the one pending job and the last one decides; a switch change that happens while the job runs queues another. A
-  rolled-back change queues nothing. The write hooks of a transcript still queue the recompute of its speakers while the
-  app module is off (the recording intake is not gated); that recompute ignores the transcript.
+  rolled-back change queues nothing. The write hooks of a transcript queue the recompute of its speakers whether or not
+  the app module is on; while it is off, that recompute ignores the transcript.
 - **Inbox** (`inbox/proposalClosedTargets.ts`). The Inbox types and the pending proposal cards that target a closed
   database are left out of what the person sees and of what an agent reads or is told, and an action on such a card is
   refused with 403 `app_module_disabled`

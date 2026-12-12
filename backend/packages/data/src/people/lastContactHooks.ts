@@ -3,7 +3,7 @@
 import type { ItemDeleteHook, ItemRestoreHook, ItemUpdateHook, RelationEdgeChangedHook } from "../chokePoint/hooks.js";
 import type { DatabaseRow } from "../types.js";
 import { EMAILS_MODULE_ID } from "../seed/emailModuleKeys.js";
-import { EVENTS_MODULE_ID, TRANSCRIPTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
+import { EVENTS_MODULE_ID, PEOPLE_MODULE_ID, TRANSCRIPTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import {
   enqueueLinkedPeopleLastContactRecompute,
   enqueuePersonLastContactRecompute,
@@ -14,6 +14,10 @@ const SOURCE_MODULE_IDS: ReadonlySet<string> = new Set([EVENTS_MODULE_ID, EMAILS
 
 function isSourceDatabase(database: DatabaseRow): boolean {
   return database.system && database.ownerModuleId !== null && SOURCE_MODULE_IDS.has(database.ownerModuleId);
+}
+
+function isPeopleDatabase(database: DatabaseRow): boolean {
+  return database.system && database.ownerModuleId === PEOPLE_MODULE_ID;
 }
 
 /** Enqueues the person on the People side of a source relation edge that was written or deleted. */
@@ -38,7 +42,16 @@ export const peopleLastContactItemDeleteHook: ItemDeleteHook = async ({ client, 
   await enqueueLinkedPeopleLastContactRecompute(client, item.id);
 };
 
+/**
+ * A restored source returns to the people it names. A restored person is recomputed too: the recompute skips a trashed
+ * person, so a source that changed while the person was in the trash (a switch of an app module that owns a source
+ * database, an Event or an edge written meanwhile) left the stored value as it was.
+ */
 export const peopleLastContactItemRestoreHook: ItemRestoreHook = async ({ client, database, item }) => {
+  if (isPeopleDatabase(database)) {
+    await enqueuePersonLastContactRecompute(client, item.id);
+    return;
+  }
   if (!isSourceDatabase(database)) return;
   await enqueueLinkedPeopleLastContactRecompute(client, item.id);
 };

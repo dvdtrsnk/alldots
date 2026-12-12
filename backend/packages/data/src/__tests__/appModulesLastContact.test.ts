@@ -9,7 +9,10 @@ import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { createRelationWithClient } from "../chokePoint/relationOps.js";
 import { getPropertyByKey } from "../chokePoint/propertiesStore.js";
 import { withTransaction } from "../db/pool.js";
-import { peopleLastContactTranscriptsJobKey } from "../people/lastContact.js";
+import {
+  enqueueTranscriptPeopleLastContactRecompute,
+  peopleLastContactTranscriptsJobKey,
+} from "../people/lastContact.js";
 import { createViewTypeRegistry } from "../chokePoint/viewTypeRegistry.js";
 import { createActionRegistry } from "../scheduler/actions.js";
 import { seedSystem } from "../seed/seedSystem.js";
@@ -115,6 +118,14 @@ async function recordTranscript(tenant: string, c: Catalog, date: string, person
       }
     });
   });
+}
+
+async function trashPerson(tenant: string, c: Catalog, personId: string): Promise<void> {
+  await runInTenant(tenant, () => chokePoint.softDeleteItem(c.peopleId, personId));
+}
+
+async function restorePerson(tenant: string, c: Catalog, personId: string): Promise<void> {
+  await runInTenant(tenant, () => chokePoint.restoreItem(c.peopleId, personId));
 }
 
 async function lastContactOf(tenant: string, c: Catalog, personId: string): Promise<unknown> {
@@ -262,6 +273,11 @@ describe("lastContact while the transcripts app module is off", () => {
     await switchTranscripts(tenantB, true);
     await runJobs();
 
+    // Tenant B's value goes stale on purpose: its switch is off, but the job that change queued is thrown away, so
+    // only a recompute of B's person could move it from 3 March to empty.
+    await switchTranscripts(tenantB, false);
+    await discardQueuedJobs();
+
     await switchTranscripts(tenantA, false);
     expect(await queuedTenantRecomputes()).toEqual([
       { key: peopleLastContactTranscriptsJobKey(tenantA), queue_name: `people-last-contact:${tenantA}` },
@@ -269,24 +285,54 @@ describe("lastContact while the transcripts app module is off", () => {
     await runJobs();
     expect(await lastContactOf(tenantA, cA, personA)).toBeNull();
     expect(await lastContactOf(tenantB, cB, personB)).toBe(MARCH_3);
+
+    // The premise: a recompute of tenant B's people does move its stale value.
+    await runInTenant(tenantB, () => withTransaction(pool, enqueueTranscriptPeopleLastContactRecompute));
+    await runJobs();
+    expect(await lastContactOf(tenantB, cB, personB)).toBeNull();
+  });
+});
+
+describe("a person in the trash while the transcripts switch changes", () => {
+  // A recompute leaves a trashed person as it is, so the restore has to queue it again.
+  it.each([
+    { name: "the app module goes off", startsOn: true, afterRestore: null },
+    { name: "the app module goes on", startsOn: false, afterRestore: MARCH_3 },
+  ])("is recomputed when restored ($name)", async ({ startsOn, afterRestore }) => {
+    const c = await catalog(tenantA);
+    const person = await createPerson(tenantA, c, "Contact");
+    if (startsOn) await switchTranscripts(tenantA, true);
+    await recordTranscript(tenantA, c, MARCH_3, [person]);
+    await runJobs();
+    expect(await lastContactOf(tenantA, c, person)).toBe(startsOn ? MARCH_3 : null);
+
+    await trashPerson(tenantA, c, person);
+    await switchTranscripts(tenantA, !startsOn);
+    await runJobs();
+    await restorePerson(tenantA, c, person);
+    await runJobs();
+    expect(await lastContactOf(tenantA, c, person)).toBe(afterRestore);
   });
 });
 
 describe("the recompute job of the transcripts switch", () => {
+  // The two longer rows end on a value the stored one differs from, so only the tenant job can move it; the two shorter
+  // ones are not palindromes, so a job that kept the first change instead of the last would end on the other value.
   it.each([
-    { name: "on, off, on", changes: [true, false, true], expected: MARCH_3, startsOn: false },
-    { name: "off, on, off", changes: [false, true, false], expected: null, startsOn: true },
+    { name: "on, off, on from an empty value", startsOn: false, changes: [true, false, true], expected: MARCH_3 },
+    { name: "off, on, off from a settled value", startsOn: true, changes: [false, true, false], expected: null },
+    { name: "off, on from a settled value", startsOn: true, changes: [false, true], expected: MARCH_3 },
+    { name: "on, off from an empty value", startsOn: false, changes: [true, false], expected: null },
   ])(
     "changes made in a row ($name) queue one job and end with the last one",
     async ({ changes, expected, startsOn }) => {
       const c = await catalog(tenantA);
       const person = await createPerson(tenantA, c, "Contact");
+      if (startsOn) await switchTranscripts(tenantA, true);
       await recordTranscript(tenantA, c, MARCH_3, [person]);
-      if (startsOn) {
-        await switchTranscripts(tenantA, true);
-        await runJobs();
-        expect(await lastContactOf(tenantA, c, person)).toBe(MARCH_3);
-      }
+      // The speaker edge queued a recompute of the person: run it now, so that it cannot supply the final value.
+      await runJobs();
+      expect(await lastContactOf(tenantA, c, person)).toBe(startsOn ? MARCH_3 : null);
 
       for (const enabled of changes) await switchTranscripts(tenantA, enabled);
       expect(await queuedTenantRecomputes()).toEqual([

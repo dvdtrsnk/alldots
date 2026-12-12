@@ -217,7 +217,8 @@ interface SourceDateRow {
  * A source in a database a disabled app module owns (the Transcripts database while it is off) is left out. The switch
  * is read in this statement without a lock: a change of the `transcripts` switch queues the recompute of the people a
  * transcript names, which runs after the change committed and reads the switch again, so a value computed from the old
- * switch is replaced.
+ * switch is replaced. A trashed person is skipped by that recompute; restoring the person queues it again
+ * (`peopleLastContactItemRestoreHook`).
  */
 async function latestContact(
   client: PoolClient,
@@ -333,7 +334,8 @@ const transcriptsRecomputePayloadSchema = z.object({}).strict();
 /**
  * Recomputes, one transaction per person, every person a transcript names, through the one writer of `lastContact`.
  * Run after the `transcripts` switch changed: the recompute of each person reads the switch then, so the people end
- * up with the value of the last change however many jobs ran. A person whose value does not change is not written.
+ * up with the value of the last change however many jobs ran. A person whose value does not change is not written, and
+ * a trashed person is left as it is until it is restored.
  */
 export async function handlePeopleLastContactTranscriptsRecomputeTask(pool: Pool, payload: unknown): Promise<void> {
   transcriptsRecomputePayloadSchema.parse(payload);

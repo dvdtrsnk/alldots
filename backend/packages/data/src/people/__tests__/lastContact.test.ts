@@ -921,6 +921,30 @@ describe("People lastContact (issue #1660)", () => {
     expect(await allQueuedJobs()).toEqual([]);
   });
 
+  it("restoring a person recomputes it, so a source that moved while the person was in the trash counts", async () => {
+    const c = await catalog(tenantA);
+    const person = await createPerson(tenantA, c);
+    const older = dayFromToday(-20);
+    const newer = dayFromToday(-5);
+    await linkEvent(tenantA, c, await createEvent(tenantA, c, older), person);
+    const newerEvent = await createEvent(tenantA, c, newer);
+    await linkEvent(tenantA, c, newerEvent, person);
+    await runRecomputes();
+    expect(await lastContactOf(tenantA, c, person)).toBe(newer);
+
+    await runInTenant(tenantA, () => chokePoint.softDeleteItem(c.peopleId, person));
+    await runInTenant(tenantA, () => chokePoint.softDeleteItem(c.eventsId, newerEvent));
+    // The recompute the Event's deletion queued skips the trashed person.
+    await runRecomputes();
+
+    await runInTenant(tenantA, () => chokePoint.restoreItem(c.peopleId, person));
+    expect(await queuedRecomputes()).toEqual([
+      { key: peopleLastContactJobKey(person), queue_name: `people-last-contact:${tenantA}` },
+    ]);
+    await runRecomputes();
+    expect(await lastContactOf(tenantA, c, person)).toBe(older);
+  });
+
   it("the registered sweep queues every person of a source dated within the last day, across sweep batches and in each person's tenant", async () => {
     const a = await catalog(tenantA);
     const b = await catalog(tenantB);
