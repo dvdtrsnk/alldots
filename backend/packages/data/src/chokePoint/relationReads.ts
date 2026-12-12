@@ -12,7 +12,11 @@ import {
   type DatabaseReader,
 } from "../agentGrants/agentDatabaseAccess.js";
 import { itemIdsLinkedToDatabases } from "../agentGrants/inheritedSensitivity.js";
-import { listClosedAppModuleDatabaseIds } from "../appModules/closedAppModuleDatabases.js";
+import {
+  isAppModuleSatellite,
+  listAppModuleSatelliteIds,
+  listClosedAppModuleDatabaseIds,
+} from "../appModules/closedAppModuleDatabases.js";
 
 /** One live edge seen from the listed item's own relation property. */
 export interface VisibleItemRelationEntry {
@@ -54,10 +58,11 @@ function byPropertyKeyThenTarget(a: ItemRelationEntry, b: ItemRelationEntry): nu
  * `relationPropertyId`, when given, must be one of the item's own relation properties, else
  * `validation_failed` on that field. Edges to trashed targets or archived databases are omitted.
  *
- * `null` when the item does not exist, is trashed, or belongs to another tenant, indistinguishably. A
- * `reader` needs `read` on the item's database (else `forbidden`, for the person the `NotFoundError` of an item that
- * does not exist) and sees edges into databases it may not read as `HiddenItemRelationEntry`; edges into a closed
- * app-module database are left out.
+ * `null` when the item does not exist, is trashed, or belongs to another tenant, indistinguishably, and for a
+ * `reader` when it is a satellite of a disabled app module. A `reader` needs `read` on the item's database (else
+ * `forbidden`, for the person the `NotFoundError` of an item that does not exist) and sees edges into databases it may
+ * not read as `HiddenItemRelationEntry`; edges into a closed app-module database and to a satellite of a disabled app
+ * module are left out.
  *
  * A fixed number of queries whatever the number of relation properties.
  */
@@ -82,6 +87,7 @@ export async function listItemRelationsWithClient(
   if (!item) return null;
   if (reader !== undefined) {
     await assertReaderDatabaseAccess(client, reader, item.databaseId, "read", undefined, item.id);
+    if (await isAppModuleSatellite(client, item.id)) return null;
   }
 
   const relationProperties = (await propertiesStore.listPropertiesByDatabase(client, item.databaseId)).filter(
@@ -140,6 +146,8 @@ export async function listItemRelationsWithClient(
   const unreadable = reader !== undefined ? await listUnreadableDatabaseIds(client, reader) : undefined;
   const closedAppModules =
     reader !== undefined ? await listClosedAppModuleDatabaseIds(client, { lock: "" }) : undefined;
+  const satellites =
+    reader !== undefined ? await listAppModuleSatelliteIds(client, [...liveTargets.keys()]) : undefined;
   // A target inheriting sensitivity from a database the agent may not read is hidden as if in it.
   const hiddenInherited =
     typeof reader === "string" && unreadable !== undefined
@@ -148,7 +156,9 @@ export async function listItemRelationsWithClient(
   const entries: ItemRelationEntry[] = [];
   for (const { side, edge, targetItemId } of candidates) {
     const targetDatabaseId = liveTargets.get(targetItemId);
-    if (targetDatabaseId === undefined || closedAppModules?.has(targetDatabaseId)) continue;
+    if (targetDatabaseId === undefined || closedAppModules?.has(targetDatabaseId) || satellites?.has(targetItemId)) {
+      continue;
+    }
     if (unreadable?.has(targetDatabaseId) || hiddenInherited.has(targetItemId)) {
       entries.push({
         relationPropertyId: side.property.id,

@@ -133,4 +133,9 @@
   (`assertReaderDatabaseAccess`), the unreadable and closed lists, or `appModuleClosedSql`. A path
   that reads items, relations, counts, facets, pages or schema without one of them leaks a
   closed database and is high (`docs/architecture/agents-approvals-and-ai.md`, *Per-database
-  grants*).
+  grants*). A new listing, count or lookup of items of Projects, Files or Inbox, and a new path that
+  resolves one as a relation target, a link source, a derived project or the operand of a relation filter,
+  must also leave out the satellites of a disabled app module (`appModuleSatelliteHiddenSql`), or a system
+  project and a linked-only Files or Inbox item show through it: high. A route that reads the data layer outside the
+  generic service (the item path, the delete impact, a blob download, a Library custom route) must pass the person's
+  reader or run the same checks (`isBlobHeldOnlyByHiddenItems`, `locateLibraryItem`): high.

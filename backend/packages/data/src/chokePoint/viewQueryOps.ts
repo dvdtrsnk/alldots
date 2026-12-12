@@ -63,6 +63,7 @@ export function createViewQueryOps(deps: Pick<ChokePointDeps, "pool">) {
             input,
             typeof reader === "string" ? reader : undefined,
             closed,
+            reader !== undefined,
           ),
         );
         const page = { ...queried, items: await hideClosedRollupValues(client, queried.items, closed) };
@@ -118,6 +119,7 @@ export function createViewQueryOps(deps: Pick<ChokePointDeps, "pool">) {
             unreadable,
             typeof reader === "string" ? reader : undefined,
             closed,
+            reader !== undefined,
           ),
         );
         const page = { ...queried, items: await hideClosedRollupValues(client, queried.items, closed) };

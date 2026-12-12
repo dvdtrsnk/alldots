@@ -478,7 +478,77 @@ and its gates are in
   `module_key` order (`lockAppModuleSwitchesOfDatabase`), so a `PATCH /api/app-modules` that disables the app module
   waits for a write that passed the check and a write that starts after it commits is refused. Every caller of these
   functions with a non-system writer inherits the refusal, the Inbox confirm and the Library and Recipes routes
-  included.
+  included. The same callers refuse a write to a satellite (next bullet).
+- **Satellites** (`appModuleSatelliteHiddenSql` in `appModules/closedAppModuleDatabases.ts`). Some items of open
+  databases exist only for an app module: the system project that owns a closed database
+  (`databases.owner_project_item_id`), and an item of the Files or Inbox database that has at least one live relation
+  edge, every live edge of which leads to a live item of a closed database. An edge is live while the item at its
+  other end is not trashed. The rule is not transitive: one live edge to an item of an open database keeps the item
+  visible, and so does having no live edge. An Inbox item that capture created is always linked to the Journal day of
+  its date, an item of an open database, so it stays visible. `systemActive` plays no part: clearing it would make the
+  project deletable and searchable.
+  - Reads. A satellite is hidden from every reader, the person, an agent run and an external `/mcp` client; a call
+    without a reader (the system) sees it. The filter is part of the SQL of `item.list`, `database.query`,
+    `item.count` (plain, filtered and grouped), `database.facets` and filtered and curated `view.query`
+    (`excludeAppModuleSatellites`, or the condition of the statement itself), so a page, its cursor and its count
+    cover the same items. A satellite that is the target of a relation is left out as if the edge did not exist: in
+    `relation.list`, in an expansion at the top level and nested, in the counts of `item.related` (its route filters
+    compile like any filter), among the values of a facet over a relation and in the groups of a count by a relation.
+    The relation conditions of a filter (`relation_is_empty`, `relation_is_not_empty`, `relation_contains`,
+    `relation_not_contains` and `relation_path_contains`, through the intermediate item and the item the path ends
+    on) ignore such an edge too, so a filter, a facet and a count agree with the relations the reader reads. A project
+    that is a satellite is no source of a value link (`include=links`) and no project of the derived values
+    (`include=derived`): a derived Company that only it leads to is left out. The satellite itself answers `item.get`,
+    `relation.list` and `item.related` with `null`, which the services turn into the 404 of an item that does not
+    exist, and every page operation refuses its page and the pages below it as a missing item. That answer follows
+    the database's own access check. Global search lists no satellite in any item group, whoever asks. The listings
+    take no switch lock, like the other listings. A point read does: `isAppModuleSatellite` first takes the switch
+    rows of the tenant `FOR SHARE` in `module_key` order for an item of Projects, Files or Inbox, so a
+    `PATCH /api/app-modules` that disables the app module waits for a read that decided the item is no satellite and
+    a read that starts after it committed sees the app module off. An item of another database takes no lock.
+  - Writes (`assertItemAppModuleOpen` in `chokePoint/databaseGuards.ts`). A write that a person, an agent run or an
+    external client requested against a satellite is refused with 403 `app_module_disabled`, in the places
+    `assertDatabaseAppModuleOpen` runs: the idempotent replay of a create (only a replay can name an existing item),
+    `updateItemWithClient`, `itemDeleteWithClient`, `restoreItemWithClient`, the relation writes for the caller and
+    the target the call names, link unlink and relink for the item, and `computeDestructiveResourceProjection` for
+    each kind it projects. The system writer is not refused, nor is what a hook, a link rule or a cascade writes: a
+    `relation.set` checks the caller and the new target it names, and the edge it replaces goes as a consequence of
+    the request, so replacing or clearing an edge to a satellite is allowed and its refusal would name an item the
+    actor never mentioned. For an item of Projects, Files or Inbox, which are the databases a satellite can lie in,
+    the check first takes the switch rows of the tenant `FOR SHARE` in `module_key` order (`isAppModuleSatellite`), as
+    `lockAppModuleSwitchesOfDatabase` does, so a `PATCH /api/app-modules` that disables the app module waits for a
+    write that passed the check and a write that starts after it commits is refused; an item of another database takes
+    no lock.
+- **Routes that read outside the generic service**. These REST routes read the data layer directly, so each applies the
+  person reader (`PERSON_READER`) or its checks itself.
+  - Path (`GET /api/items/:id?include=path`, `getItemPath(id, expansion, reader)`). The requested item is checked like
+    a point read: an item of a closed database answers as an item that does not exist, and a satellite answers an empty
+    chain, which the route turns into the same 404. An ancestor that lies in a closed database or is a satellite is left
+    out of the chain, so a page under such an item keeps only the ancestors the person can read. The requested item's
+    values and relation expansion follow the reader (`hideClosedRollupValues`, `expansionForReader`). A Page
+    subpage or inline-database item under a closed host answers as before; only its ancestors are filtered. Only the
+    requested item's check holds the switch rows. The ancestors are filtered with the closed databases read without a
+    lock, like the breadcrumbs of the generic page operations, the listings and the relation expansion of an item read
+    (`agents-approvals-and-ai.md`, *Per-database grants*: only the point check holds a switch), so a `PATCH` does not
+    wait for a path read that has passed the requested item and answers from the state it read.
+  - Delete impact (`GET /api/items/:id/delete-impact`). `computeDeleteImpact` runs as the person: an item of a closed
+    database and a satellite are left out of every count and list, and the item itself, when it is in a closed
+    database or is a satellite, answers 404. It reads in one repeatable-read transaction that is not retried, so a
+    `PATCH /api/app-modules` that commits during the read can make it answer 503 `transaction_conflict`.
+  - Blobs (`GET /api/blobs/:id`, `isBlobHeldOnlyByHiddenItems` in `blobs/closedBlobs.ts`). A blob answers 404, as an
+    unknown blob does, when at least one item references it and every referencing item, live or trashed, lies in a
+    closed database, is a satellite or lies under an item of a closed database. A blob that a shown item, a mail
+    attachment or an Inbox attachment also references is served, and so is a blob no item references. The check takes the
+    switch rows `FOR SHARE` first, as a point read does, and scans nothing while every app module is on; otherwise it
+    reads the references only from the databases that declare a `file` or `image` property, since no index serves a blob
+    id inside a property value. The download's file name is that of the lowest-id Files item that is not a satellite,
+    so the name of an item the person cannot see does not reach the response.
+  - Library custom routes (`locateLibraryItem` in `library/libraryAutomationRouteHandlers.ts`: the retry route, and
+    the cover candidates list, refresh and select routes). They answer 404 for an item of a closed database before they
+    read or write anything: the lookup runs the person's database access check, which takes the switch rows `FOR SHARE`
+    in the route's transaction, ahead of the job configuration, the automation row and the host calls. The select
+    route's first read, of the candidate before the cover is downloaded, has no transaction, so it holds no lock; the
+    write transaction that follows refuses a closed database with 403 `app_module_disabled`.
 - **Realtime**. A call of `setAppModules` that changes at least one value publishes after commit the tenant-wide
   scope `appModules` and `overview`, and one `schema` invalidation per database of each changed app module. A call
   that changes nothing, or whose transaction rolls back, publishes nothing. Those `schema` invalidations carry
