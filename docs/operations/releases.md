@@ -42,3 +42,17 @@ Pushing a tag does not deploy anything by itself. A tag is deployed by hand with
 `deploy/deploy.sh <tag>` ([deploy/README.md](../../deploy/README.md#deploying-a-release-issue-190)).
 Rolling back to the previous release is `deploy/deploy.sh --rollback <tag>`; when it is safe is in
 [migrations.md](migrations.md#rollback).
+
+## Deployment workflows (placeholders)
+
+Two GitHub Actions workflows mark where automated deployment will run. Neither deploys
+anything yet; each only records a deployment of its GitHub environment and writes what it
+would have deployed to its run summary.
+
+| Workflow                                                                          | Runs on                                      | Environment   |
+| --------------------------------------------------------------------------------- | -------------------------------------------- | ------------- |
+| [`deploy-development.yml`](../../.github/workflows/deploy-development.yml)        | every push to `develop`, or a manual dispatch | `development` |
+| [`deploy-production.yml`](../../.github/workflows/deploy-production.yml)          | a pushed `v*.*.*` tag, or a manual dispatch with a tag | `production`  |
+
+Until they are filled in, `develop` is deployed nowhere and a release reaches production only
+through `deploy/deploy.sh <tag>` run by hand.

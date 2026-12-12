@@ -1,0 +1,35 @@
+name: Deploy production
+
+# Placeholder. A release is a `vMAJOR.MINOR.PATCH` tag on `main` created by the guarded
+# release command (docs/operations/releases.md), and today it is deployed by hand with
+# `deploy/deploy.sh <tag>` on the host. This workflow deploys nothing: it only records, in
+# the `production` GitHub environment, which tag a deployment would have taken. Replace the
+# step below once automated production deployment is decided.
+on:
+  push:
+    tags: ['v*.*.*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to deploy (vMAJOR.MINOR.PATCH)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: production
+    steps:
+      - name: Deploy (not configured yet)
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          echo "No production deployment is configured; ${TAG} was not deployed. Deploy it by hand with deploy/deploy.sh." | tee -a "$GITHUB_STEP_SUMMARY"
