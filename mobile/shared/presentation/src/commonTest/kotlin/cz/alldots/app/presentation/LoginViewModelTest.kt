@@ -92,15 +92,23 @@ class LoginViewModelTest : MainDispatcherTest() {
             vm.close()
         }
 
-    @Test fun `the debug code keeps a shown failure as it is`() = runTest(dispatcher) {
-        val vm = login(FakeAuthRepository(signInAnswer = unauthorized))
-        vm.onAction(signIn())
-        runCurrent()
-        repeat(9) { vm.onAction(debugCode) }
-        runCurrent()
-        assertEquals(LoginState(LoginPhase.FAILED, FailureKind.UNAUTHORIZED), vm.state.value)
-        vm.close()
-    }
+    @Test fun `the debug code keeps a shown failure as it is also when it opens the debug menu`() =
+        runTest(dispatcher) {
+            val vm = login(FakeAuthRepository(signInAnswer = unauthorized))
+            val effects = collectEffects(vm)
+            vm.onAction(signIn())
+            runCurrent()
+            val failed = LoginState(LoginPhase.FAILED, FailureKind.UNAUTHORIZED)
+            repeat(9) { vm.onAction(debugCode) }
+            runCurrent()
+            assertEquals(failed, vm.state.value)
+            assertTrue(effects.isEmpty())
+            vm.onAction(debugCode)
+            runCurrent()
+            assertEquals(listOf<LoginEffect>(LoginEffect.OpenDebugMenu), effects)
+            assertEquals(failed, vm.state.value)
+            vm.close()
+        }
 
     @Test fun `another e-mail in between starts the count over`() = runTest(dispatcher) {
         val interruptions = listOf<(LoginViewModel) -> Unit>(

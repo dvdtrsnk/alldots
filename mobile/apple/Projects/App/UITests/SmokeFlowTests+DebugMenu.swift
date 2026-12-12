@@ -4,8 +4,9 @@ extension SmokeFlowTests {
 
     // MARK: - Tests
     /// The sign-in form hides the debug menu: with `0000` as the e-mail, nine taps on Sign in show nothing, the tenth
-    /// opens the menu. Development picked there stays picked after the app restarts, and the test picks Production
-    /// again at the end. It needs the sign-in form, so it is skipped on a simulator that is signed in.
+    /// opens the menu. Development picked there stays picked after the app restarts. Once Development is picked, a
+    /// teardown block picks Production again, also when the test failed before its end. It needs the sign-in form, so it
+    /// is skipped on a simulator that is signed in.
     @MainActor
     func testTheTenthSignInWithTheDebugCodeOpensTheDebugMenuWhoseChoiceOutlivesARestart() throws {
         let app = XCUIApplication()
@@ -17,6 +18,7 @@ extension SmokeFlowTests {
         XCTAssertFalse(development.isSelected)
 
         development.tap()
+        addTeardownBlock { @MainActor in self.restoreProduction() }
         XCTAssertTrue(waitUntilSelected(development), "Development must be picked")
         XCTAssertFalse(production.isSelected)
         element(app, AuthIdentifiers.serverEnvironmentDone).tap()
@@ -29,9 +31,6 @@ extension SmokeFlowTests {
             element(app, AuthIdentifiers.serverEnvironmentDevelopment).isSelected,
             "The choice must outlive a restart"
         )
-        element(app, AuthIdentifiers.serverEnvironmentProduction).tap()
-        XCTAssertTrue(waitUntilSelected(element(app, AuthIdentifiers.serverEnvironmentProduction)))
-        element(app, AuthIdentifiers.serverEnvironmentDone).tap()
     }
 
     /// Another e-mail between the taps starts the count over: nine taps, the e-mail edited to `00000` and back, one tap
@@ -62,6 +61,23 @@ extension SmokeFlowTests {
 
 // MARK: - Helpers
 private extension SmokeFlowTests {
+
+    /// Relaunches the app and picks Production in the debug menu, so a later run starts on the default deployment.
+    @MainActor
+    func restoreProduction() {
+        let app = XCUIApplication()
+        app.launch()
+        do {
+            try openDebugMenu(app)
+        } catch {
+            XCTFail("The debug menu must open to restore Production: \(error)")
+            return
+        }
+        let production = element(app, AuthIdentifiers.serverEnvironmentProduction)
+        production.tap()
+        XCTAssertTrue(waitUntilSelected(production), "Production must be picked again")
+        element(app, AuthIdentifiers.serverEnvironmentDone).tap()
+    }
 
     func element(_ app: XCUIApplication, _ identifier: String) -> XCUIElement {
         app.descendants(matching: .any)[identifier].firstMatch
