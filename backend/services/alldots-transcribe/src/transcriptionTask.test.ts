@@ -55,6 +55,7 @@ import {
   resetDatabase,
   withTenantTransaction,
   enableAppModulesForTest,
+  setAppModulesForTest,
 } from "@alldots/data/testSupport";
 import { runInTenant } from "@alldots/shared";
 import { wireRealtimeHooks } from "@alldots/realtime";
@@ -1727,6 +1728,20 @@ describe("transcription steps 4-8 (merge, summarize, match, suggest speakers, fi
     const day = recordingDay(recordedAt, await withTransaction(pool, (client) => getSystemTimezone(client)));
     expect(day).not.toBeNull();
     expect(content).toContain(`Recording date: ${day?.date} (${day?.weekday})`);
+  });
+
+  it("finishes a job queued before the app module was switched off, and stores its result", async () => {
+    const { file } = await createSourceFile();
+    const key = await enqueuePipeline(file.id);
+    await setAppModulesForTest(pool, { transcripts: false });
+
+    await runPipelineJobs();
+
+    const transcript = await readTranscript(file.id);
+    expect(transcript.properties.status).toBe("done");
+    expect(transcript.computed.segments).toHaveLength(2);
+    expect(await readAutomation(transcript.id)).toMatchObject({ status: "done" });
+    expect(await readJobs(key, true)).toEqual([]);
   });
 
   it("merges overlapping ASR chunks without duplicating the overlap band", async () => {
