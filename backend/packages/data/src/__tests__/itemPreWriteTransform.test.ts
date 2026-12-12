@@ -567,6 +567,9 @@ describe("choke-point item pre-write transforms (issue #1422)", () => {
 
   it("replays an idempotent create without running the transform or create side effects again", async () => {
     const databaseId = await makeProbeDatabase();
+    // Not a seeded project: the one of an app module that is off would keep its heartbeats from firing.
+    // Created before the create hook is registered so that the hook only sees the probe's items.
+    const projectItemId = await inTenantZero(() => createTestProjectItem(pool));
     let transformCalls = 0;
     registerItemPreWriteTransform(PROBE_MODULE, async ({ patch }) => {
       transformCalls += 1;
@@ -576,10 +579,6 @@ describe("choke-point item pre-write transforms (issue #1422)", () => {
     registerItemCreateHook(async ({ properties }) => {
       createHookProperties.push(properties);
     });
-    const projectDb = await databaseIdFor("projects");
-    const { rows } = await pool.query<{ id: string }>("SELECT id FROM items WHERE database_id = $1", [projectDb]);
-    const project = rows[0];
-    if (!project) throw new Error("Missing seeded project");
     let heartbeatRuns = 0;
     const actions = createActionRegistry();
     actions.set("replayProbe", async () => {
@@ -588,7 +587,7 @@ describe("choke-point item pre-write transforms (issue #1422)", () => {
     await inTenantZero(() =>
       withTransaction(pool, (client) =>
         schedulerStore.createHeartbeat(client, {
-          projectItemId: project.id,
+          projectItemId,
           name: "Replay probe",
           rule: { kind: "onItemEvent", databaseId, event: "create" },
           actionId: "replayProbe",

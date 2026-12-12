@@ -69,8 +69,6 @@ export const RULES = Object.freeze([
   { pattern: ".github/workflows/ci.yml", areas: ["backend", "web"] },
   // Actions the backend and web jobs may use.
   { pattern: ".github/actions/", areas: ["backend", "web"] },
-  // A backend unit test reads the release workflow.
-  { pattern: ".github/workflows/release.yml", areas: ["backend"] },
   // The review bot's workflow and policy, which the bot's own run on the pull request exercises.
   { pattern: ".github/", areas: NONE },
   { pattern: "docs/", areas: NONE },

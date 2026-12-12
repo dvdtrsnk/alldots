@@ -6,8 +6,8 @@ import { z } from "zod";
 
 /**
  * The monorepo's only version is its `vMAJOR.MINOR.PATCH` release tag. A package.json may carry only
- * the `0.0.0` placeholder; a real version would be a second, per-package version that
- * `.github/workflows/release.yml` would tag from outside the guarded release command.
+ * the `0.0.0` placeholder; a real version would be a second, per-package version beside the tag
+ * the guarded release command creates.
  */
 const PLACEHOLDER_VERSION = "0.0.0";
 const SKIPPED_DIRECTORIES = new Set(["node_modules", "dist", "build", ".git"]);

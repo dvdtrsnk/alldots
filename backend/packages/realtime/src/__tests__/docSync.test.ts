@@ -553,6 +553,7 @@ describe("createDocSyncRegistry doc:ack (issue #1362)", () => {
   });
 
   afterEach(async () => {
+    vi.useRealTimers();
     await runtimePool.end();
   });
 
@@ -761,6 +762,10 @@ describe("createDocSyncRegistry doc:ack (issue #1362)", () => {
   });
 
   it("sends no ack for a frame over the per-socket rate limit", async () => {
+    // The limiter counts frames per one-second window of `Date.now()`, and every frame does database work first, so on a
+    // slow runner 51 real-time frames can span two windows. Only `Date` is faked and it stands still, so all 51 frames
+    // fall in one window however long each takes; timers and the database's own clock are untouched.
+    vi.useFakeTimers({ toFake: ["Date"] });
     const socket = new FakeSocket();
     await registry.handleOpen(socket as unknown as never, tenantA, docId);
     for (let i = 0; i < 50; i++) {
