@@ -11,8 +11,6 @@ struct CollectionScreen: View {
 
     // MARK: - Dependencies
     @StateObject private var viewModel: CollectionViewModel
-    @Environment(\.dismiss)
-    private var dismiss
 
     // MARK: - State
     @State private var query = ""
@@ -36,11 +34,8 @@ struct CollectionScreen: View {
             .navigationSubtitle(selectedQuickFilterLabel)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(CollectionsIdentifiers.collectionScreen)
-            .task { await viewModel.observe() }
+            .observing(leavingWhen: viewModel.isClosing) { await viewModel.observe() }
             .onAppear(perform: refreshWhenReturning)
-            .onChange(of: viewModel.isClosing) { _, isClosing in
-                if isClosing { dismiss() }
-            }
     }
 }
 

@@ -461,9 +461,10 @@ the page of an item an app module owns as not found, as for one that was deleted
 on a read that finds the page gone only when an app module was switched off since the editor opened
 (`ScreenViewModel.anAppModuleWentOffSinceOpening`), whether it is the first read, a retry or a reread, and a page found
 gone with no switch stays as it was. On Apple the collection screen and the note editor dismiss themselves on that effect
-and the item screen on `deleted`; a screen that another covers leaves when it is revealed, and takes the state of its
-shared ViewModel the moment it appears (`takeCurrentState` of the collection, item and note editor screens, called from
-their `onAppear`), before its observer restarts, so it shows the state
+and the item screen on `deleted`; a screen that another covers (the stack of a tab holds more screens than it did when
+the screen appeared, `isCovered`) neither observes nor dismisses itself, so it leaves when it is revealed, and takes the
+state of its shared ViewModel the moment it appears (`takeCurrentState` of the collection, item and note editor screens,
+called from their `onAppear`) or, where it was never reported as gone, when its observer restarts, so it shows the state
 of a screen that finished and not what it had when it was covered
 (`docs/adr/2026-12-12-mobile-screens-of-an-app-module-leave-when-it-is-switched-off.md`).
 Frames within 300 ms of each other raise once. The topics are revisions of

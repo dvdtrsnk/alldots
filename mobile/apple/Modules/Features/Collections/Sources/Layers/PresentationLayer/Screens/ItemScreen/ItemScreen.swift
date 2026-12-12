@@ -8,8 +8,6 @@ struct ItemScreen: View {
 
     // MARK: - Dependencies
     @StateObject private var viewModel: ItemViewModel
-    @Environment(\.dismiss)
-    private var dismiss
 
     // MARK: - State
     @State private var hasAppeared = false
@@ -26,13 +24,10 @@ struct ItemScreen: View {
             .inlineNavigationTitle()
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(CollectionsIdentifiers.itemScreen)
-            .task { await viewModel.observe() }
+            .observing(leavingWhen: viewModel.state.deleted) { await viewModel.observe() }
             .onAppear {
                 viewModel.takeCurrentState()
                 if hasAppeared { viewModel.send(.refresh) } else { hasAppeared = true }
-            }
-            .onChange(of: viewModel.state.deleted, initial: true) { _, deleted in
-                if deleted { dismiss() }
             }
     }
 }

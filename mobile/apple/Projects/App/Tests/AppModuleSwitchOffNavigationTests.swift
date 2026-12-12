@@ -134,6 +134,35 @@ final class AppModuleSwitchOffNavigationTests: XCTestCase {
         window.close()
     }
 
+    @MainActor
+    func testACoveredItemLeavesOnceTheScreenAboveItIsGoneAndNothingElseIsTouched() async throws {
+        let bookModel = ScriptedItemScreenModel(state: ItemState())
+        let models = SignedInModels()
+        models.scriptedItems = ["b1": bookModel]
+        let window = try SceneWindow()
+        let scene = AppComposition(models: models)
+        try await window.show(AppScene(composition: scene))
+        let overview = try await registeredStack(of: scene)
+        scene.navigation.push(.collectionItem(itemId: "b1", databaseKey: "books"), in: .overview)
+        try await eventually { bookModel.observations > 0 }
+        scene.navigation.push(.pending(title: "Other"), in: .overview)
+        try await eventually { window.stackTitle == "Other" }
+        let observedWhileOnTop = bookModel.observations
+
+        bookModel.publish(ItemState(deleted: true))
+        // Nothing is to happen, so there is no condition to wait for.
+        try await Task.sleep(for: .milliseconds(800))
+
+        XCTAssertEqual(bookModel.observations, observedWhileOnTop, "A covered item must not observe")
+        XCTAssertEqual(overview.navigator.count, 2, "The screen above the item stays")
+        XCTAssertEqual(window.stackTitle, "Other")
+        overview.navigator.pop()
+        try await eventually { self.depth(of: overview) == 0 }
+        XCTAssertGreaterThan(bookModel.observations, observedWhileOnTop, "A revealed item observes again")
+        XCTAssertEqual(overview.navigator.count, 0, "The item must leave once it is revealed")
+        window.close()
+    }
+
     // MARK: - Pages
     @MainActor
     func testThePageOfAnItemThatIsGoneLeavesTheStackAndTheScreenBelowItStays() async throws {
@@ -155,6 +184,36 @@ final class AppModuleSwitchOffNavigationTests: XCTestCase {
         XCTAssertEqual(overview.navigator.count, 1, "Only the page leaves")
         try await eventually { window.stackTitle == "Other" }
         XCTAssertEqual(window.stackTitle, "Other")
+        window.close()
+    }
+
+    @MainActor
+    func testACoveredPageLeavesOnceTheScreenAboveItIsGoneAndNothingElseIsTouched() async throws {
+        let page = NoteEditorSource.page(itemId: "p1", titleEditable: false)
+        let pageModel = ScriptedNoteEditorScreenModel(state: NoteEditorState(phase: .loading))
+        let models = SignedInModels()
+        models.scriptedNotes = [page: pageModel]
+        let window = try SceneWindow()
+        let scene = AppComposition(models: models)
+        try await window.show(AppScene(composition: scene))
+        let overview = try await registeredStack(of: scene)
+        scene.navigation.push(.notes(itemId: "p1", tab: .overview), in: .overview)
+        try await eventually { pageModel.observations > 0 }
+        scene.navigation.push(.pending(title: "Other"), in: .overview)
+        try await eventually { window.stackTitle == "Other" }
+        let observedWhileOnTop = pageModel.observations
+
+        pageModel.emit(.close)
+        // Nothing is to happen, so there is no condition to wait for.
+        try await Task.sleep(for: .milliseconds(800))
+
+        XCTAssertEqual(pageModel.observations, observedWhileOnTop, "A covered page must not observe")
+        XCTAssertEqual(overview.navigator.count, 2, "The screen above the page stays")
+        XCTAssertEqual(window.stackTitle, "Other")
+        overview.navigator.pop()
+        try await eventually { self.depth(of: overview) == 0 }
+        XCTAssertGreaterThan(pageModel.observations, observedWhileOnTop, "A revealed page observes again")
+        XCTAssertEqual(overview.navigator.count, 0, "The page must leave once it is revealed")
         window.close()
     }
 }

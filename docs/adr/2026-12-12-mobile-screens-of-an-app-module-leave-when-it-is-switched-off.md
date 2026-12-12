@@ -69,16 +69,27 @@ databases, stays what it was before the switch.
   switched, so a read the server answered before the window knew of the switch is made again.
 - **Apple: the screen leaves the stack by itself.** The collection screen dismisses itself when the effect reaches it,
   the note editor of a page likewise, the item screen when its state says it is deleted, as it does for an item deleted
-  here; the items of an app module open in a sheet, which that closes. NavigatorUI removes entries only from the end of a
-  stack's path, so nothing removes an entry in the middle: a screen that another covers has no observer, its effect
-  waits for the next one, and it leaves when it is revealed. The screens above it are never touched. A covered screen
-  is therefore the one exception to leaving at once, against the issue's wording that every such screen leaves the
-  stack on its own: removing it from the middle is not possible, and dismissing it from above would take the screens
-  above it with it. What the covered screen shows is not left to its observer: a screen that appears takes the state of
-  its shared ViewModel at once (`takeCurrentState` of the collection, item and note editor screens, called from their
-  `onAppear`), which the shared model offers synchronously, before its
-  observer restarts, and that state is the one of a screen that finished, so nothing of the module is rendered for it
-  beyond the one render pass that can precede the screen's `onAppear`.
+  here, and one that is created already deleted leaves too; the items of an app module open in a sheet, which that
+  closes. NavigatorUI removes entries only from the end of a stack's path, so nothing removes an entry in the middle: a
+  screen that another covers does not observe, its effect waits for the next observer, and it leaves when it is
+  revealed. The screens above it are never touched. A covered screen is therefore the one exception to leaving at once,
+  against the issue's wording that every such screen leaves the stack on its own: removing it from the middle is not
+  possible, and dismissing it from above would take the screens above it with it.
+- **Apple: the depth of the stack says that a screen is covered.** The screen's own disappearance does not: macOS
+  reports no disappearance for a screen another one covers and no appearance when it is revealed, and iOS reports the
+  disappearance only once the push has finished. The navigation stack of a tab (`TabStack`) therefore tells the screens
+  it shows how many screens it holds, and a screen is covered (`isCovered`, set by `coveredByLaterScreens()` and read
+  from `DesignSystem`) while its stack holds more screens than it held when the screen appeared. The collection, item
+  and note editor screens observe their shared ViewModel only while they are not covered, and dismiss themselves only
+  while they are not covered (`observing(leavingWhen:)`), the same on both platforms: a covered screen takes no effect,
+  what it was asked while covered is done when it is revealed, and its dismissal never reaches the screen above it. A
+  stack that is not a tab's, such as the one of a sheet, does not tell its depth, so its screens are never covered.
+- **Apple: a revealed screen shows what finished.** What the covered screen shows is not left to its observer: a screen
+  that appears takes the state of its shared ViewModel at once (`takeCurrentState` of the collection, item and note
+  editor screens, called from their `onAppear`), which the shared model offers synchronously, before its observer
+  restarts. A screen that was never reported as gone, as on macOS, takes it from the first value of its restarted
+  observer. That state is the one of a screen that finished, so nothing of the module is rendered for it beyond the one
+  render pass that precedes it.
 - **Android: nothing to do yet.** The Android app has no profile, collection or item screen. The shared ViewModels do
   all of it, so a screen added there collects the effect and closes the entry.
 
@@ -97,6 +108,9 @@ databases, stays what it was before the switch.
 - **Observing a screen while another covers it.** Its state would be reset before it is revealed, but every covered screen
   would then map each state of its shared ViewModel, and its effects would need a second consumer that dismisses only
   when the screen is visible. Reading the state once when the screen appears costs one read.
+- **Taking a screen to be covered when it disappears.** A covered collection on macOS then kept its observer, took the
+  effect and dismissed itself from below, which removed the screen above it and left the collection on the stack; on iOS
+  an effect that came while the push was still running was taken and its dismissal was lost.
 
 ## Consequences
 
@@ -104,9 +118,9 @@ databases, stays what it was before the switch.
   that follow their window.
 - A collection that another screen covers leaves when that screen is gone. It holds the state it had when it was covered
   (the title and the rows of the module) until it is revealed, as nothing observes it, and takes the state of its shared
-  ViewModel when it appears, which is the state of a screen that finished, without a title, while it dismisses itself
-  once its observer has restarted and taken the effect. What can still be rendered is the render pass before the
-  screen's `onAppear` runs; hiding what a covered screen holds for every screen that is revealed would blank each one
+  ViewModel when it is revealed, which is the state of a screen that finished, without a title, while it dismisses itself
+  once its observer has restarted and taken the effect. What can still be rendered is the render pass before the screen
+  takes that state; hiding what a covered screen holds for every screen that is revealed would blank each one
   that is returned to, and keeping every covered screen observed would map each of its states for nothing. The stack
   entry of such a screen stays until it is revealed, which no one sees; this stays a deviation from the issue's wording
   that the screen leaves the stack on its own, which only the issue's author can accept, as a screen cannot be removed
