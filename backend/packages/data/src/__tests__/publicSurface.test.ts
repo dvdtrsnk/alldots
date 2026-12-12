@@ -751,6 +751,7 @@ const EXPECTED_RUNTIME_EXPORTS = [
   "listLastFinishedOccurrenceRuns",
   "listMcpToolGrantsForProject",
   "listMcpToolRegistrationsForServer",
+  "listOpenRecognitionTargets",
   "listPageChanges",
   "listPendingApprovalRequests",
   "listProjectAgentRuns",

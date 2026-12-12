@@ -312,17 +312,27 @@ The project set on a mail thread never takes part in a send decision.
   Relation targets and breadcrumb ancestors in unreadable databases come back as `{ id, hidden: true }`, except those in
   a closed database, which are left out. The schema projection (the Semp prompt's data schema) omits a closed database
   and every relation property of an open database that points into one; so does relation expansion, where such a
-  property has no key in `relations` and naming it is `validation_failed` like an unknown key. A live Semp conversation
-  keeps the prompt it was woken with, so the Semp message task adds the sorted ids of the closed databases to the token
-  `SempConversation.ensureFresh` compares: a switch pauses the idle conversation and the next turn wakes it with a
-  rebuilt schema. The person takes the reads and page operations among these paths, and `GET /api/schema` omits as the
+  property has no key in `relations` and naming it is `validation_failed` like an unknown key. The option keys of one
+  select are `databases.owner_module_id` values: `targetDatabase` of the Inbox item types lists the databases a type may
+  target. The option that names a closed database is left out of the schema projection, of `property.list`,
+  `property.get` and `property.getByKey`, of the answer of `property.patch`, of what an approval request to delete the
+  property reports and of the permission manifest the guidance drift check reads (`appModules/closedDatabaseOptions.ts`);
+  the stored property keeps every option, so it is listed again once the app module is on, and the request's snapshot
+  hashes the stored property, so a switch never makes it conflict. An option write the person requests that names such
+  an option (`property.option.update` and `property.option.remove`, and `property.option.add` and `property.option.update`
+  with a label the option stores) is refused 403 `app_module_disabled` (`assertPropertyOptionAppModuleOpen`) and writes
+  nothing, so the 409 `option_label_exists` of a taken label never carries the key of a hidden option. A live Semp
+  conversation keeps the prompt it was woken with, so the Semp message task adds the sorted ids of the closed databases
+  to the token `SempConversation.ensureFresh` compares: a switch pauses the idle conversation and the next turn wakes
+  it with a rebuilt schema. The person takes the reads and page operations among these paths, and `GET /api/schema` omits as the
   schema projection does; `GET /api/overview` leaves a closed database out of its collections. The database, property
   and view reads (`database.get`, `property.list`, `property.get`, `property.getByKey`, `view.get`) answer a closed
   database as one that does not exist, `not_found`, to the person, an agent run and an external client alike, and
   `property.list`, `property.get` and `property.getByKey` leave out a relation property that points into one
-  (`leaveOutClosedRelationProperties`), as the schema projection does. An agent's property and view reads are not
-  checked beyond that; `view.query` is refused for a closed database to an external client and an agent run, and
-  `not_found` for the person. `view.list` lists curated views only, which belong to no database.
+  (`leaveOutClosedRelationProperties`) and an option that names one (`leaveOutClosedDatabaseOptionsOfProperties`), as the
+  schema projection does. An agent's property and view reads are not checked beyond those two leave-outs; `view.query`
+  is refused for a closed database to an external client and an agent run, and `not_found` for the person. `view.list`
+  lists curated views only, which belong to no database.
 - A new path that exposes database content to an agent, an external client or the person must call the check or the
   list of unreadable or closed databases, or it is a leak.
 
