@@ -371,14 +371,15 @@ export async function lockItemsHoldingOption(
 
 /**
  * Sets one key of a trashed row's `properties` and advances `updated_at` and `version`, in the caller's transaction.
- * Throws when the row is gone or live.
+ * Throws when the row is gone or live. It runs no hook, so only the owner of the key calls it, for a value that has to
+ * change while the row is in the trash: the option removal (a select value) and People's derived `lastContact`.
  */
 export async function setTrashedItemProperty(
   client: Queryable,
   databaseId: string,
   itemId: string,
   key: string,
-  value: unknown[] | null,
+  value: unknown,
 ): Promise<void> {
   requireAffectedRows(
     await client.query(

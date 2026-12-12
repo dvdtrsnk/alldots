@@ -43,9 +43,10 @@ export const peopleLastContactItemDeleteHook: ItemDeleteHook = async ({ client, 
 };
 
 /**
- * A restored source returns to the people it names. A restored person is recomputed too: the recompute skips a trashed
- * person, so a source that changed while the person was in the trash (a switch of an app module that owns a source
- * database, an Event or an edge written meanwhile) left the stored value as it was.
+ * A restored source returns to the people it names. A restored person is recomputed too: the recompute a write queues
+ * skips a trashed person, so a source that changed while the person was in the trash (an Event or an edge written
+ * meanwhile) left the stored value as it was. The recompute the switch of an app module queues writes a trashed person
+ * itself, so a hidden source's date does not stay readable in the Trash.
  */
 export const peopleLastContactItemRestoreHook: ItemRestoreHook = async ({ client, database, item }) => {
   if (isPeopleDatabase(database)) {

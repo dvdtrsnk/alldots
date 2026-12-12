@@ -396,7 +396,8 @@ empties the write registries.
 - Trash is a soft delete (`deleted_at`) of the item and its cascade (inline databases owned by it,
   plus module cascade expansions); restore brings back the rows of the same deletion epoch.
   `deletedAtExact` lets a trash join an earlier epoch.
-- The choke point never updates a trashed row.
+- The choke point's item update never updates a trashed row. Two owners write one key of a trashed row directly
+  (`setTrashedItemProperty`, no hook, in their own transaction): the select option removal and People's `lastContact`.
 - The permanent purge (`purgeExpiredTrashSubtree`, nightly `handleItemTrashPurgeSweepTask`) removes
   rows trashed longer than `RETENTION_DAYS` (`data/trashRetention.ts`). It locks each row with
   `lockTrashedItemBefore` (still trashed and older than the cutoff, decided by the locking statement),
@@ -765,10 +766,14 @@ and its gates are in
   queue, in its own transaction, one `peopleLastContactTranscriptsRecompute` job for the tenant (job key
   `people-last-contact-transcripts:<tenantId>`, on the tenant's `people-last-contact` lane, which the per-person
   recomputes share). The job lists every person with a relation edge to a transcript (a trashed transcript counts) and
+  every trashed person that holds a stored value (the edge may be gone while the person was in the trash), and
   recomputes each in its own transaction through `recomputePersonLastContact`, the one writer of `lastContact`, which
-  writes only when the value changes and leaves a trashed person as it is. Restoring a person queues that person's
-  recompute (`peopleLastContactItemRestoreHook`), so a person who was in the trash when the switch changed shows the
-  value the switch gives at the restore. Each recompute reads the switch when it runs, so changes made in a row collapse
+  writes only when the value changes. The recompute a write queues leaves a trashed person as it is, because the
+  choke point's item update refuses a trashed row; the job's recompute (`includeTrashedPerson`) writes it with
+  `setTrashedItemProperty`, so the Trash list (`GET /api/trash/items` lists a trashed person's properties) never shows
+  the date of a recording the switch hides. Restoring a person queues that person's recompute
+  (`peopleLastContactItemRestoreHook`), so a source that changed while the person was in the trash counts at the
+  restore. Each recompute reads the switch when it runs, so changes made in a row collapse
   onto the one pending job and the last one decides; a switch change that happens while the job runs queues another. A
   rolled-back change queues nothing. The write hooks of a transcript queue the recompute of its speakers whether or not
   the app module is on; while it is off, that recompute ignores the transcript.

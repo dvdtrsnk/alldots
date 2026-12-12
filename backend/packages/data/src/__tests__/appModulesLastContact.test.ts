@@ -1,6 +1,7 @@
 import "../domainWriteHooks.js";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Pool } from "pg";
+import { z } from "zod";
 import { runInTenant } from "@alldots/shared";
 import { CORE_TASK_NAMES, runOnce, type TaskList } from "@alldots/queue";
 import { setAppModules } from "../appModules/appModulesStore.js";
@@ -18,6 +19,7 @@ import { createActionRegistry } from "../scheduler/actions.js";
 import { seedSystem } from "../seed/seedSystem.js";
 import { EVENTS_MODULE_ID, PEOPLE_MODULE_ID, TRANSCRIPTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { createTranscriptRecord } from "../testSupport/transcriptFixtures.js";
+import { createTrashItemsRouteHandler } from "../trash/trashRouteHandlers.js";
 import {
   createRuntimeRolePool,
   createTestTenant,
@@ -47,6 +49,8 @@ interface Catalog {
   transcriptsId: string;
   eventsPeoplePropertyId: string;
   speakersPropertyId: string;
+  /** The recording's participants (`Transcripts.people`), which are not the speakers of its segments. */
+  participantsPropertyId: string;
 }
 
 async function catalog(tenant: string): Promise<Catalog> {
@@ -71,6 +75,7 @@ async function catalog(tenant: string): Promise<Catalog> {
         transcriptsId,
         eventsPeoplePropertyId: await propertyId(eventsId, "people"),
         speakersPropertyId: await propertyId(transcriptsId, "speakers"),
+        participantsPropertyId: await propertyId(transcriptsId, "people"),
       };
     }),
   );
@@ -94,9 +99,18 @@ async function linkEvent(tenant: string, c: Catalog, personId: string, date: str
   });
 }
 
-/** One transcript recorded on `date`, in which every given person speaks, written as the pipeline writes it. */
-async function recordTranscript(tenant: string, c: Catalog, date: string, personIds: string[]): Promise<void> {
-  await runInTenant(tenant, async () => {
+/**
+ * One transcript recorded on `date`, in which every given person speaks, written as the pipeline writes it, and
+ * with the given participants. Returns its id.
+ */
+async function recordTranscript(
+  tenant: string,
+  c: Catalog,
+  date: string,
+  personIds: string[],
+  participantIds: string[] = [],
+): Promise<string> {
+  return runInTenant(tenant, async () => {
     const transcript = await createTranscriptRecord(pool, c.transcriptsId, {
       name: "Call",
       date: `${date}T10:00:00.000Z`,
@@ -116,7 +130,15 @@ async function recordTranscript(tenant: string, c: Catalog, date: string, person
           metadata: { speaker: `SPEAKER_0${index}` },
         });
       }
+      for (const personId of participantIds) {
+        await createRelationWithClient(client, {
+          relationPropertyId: c.participantsPropertyId,
+          callerItemId: transcript.id,
+          targetItemId: personId,
+        });
+      }
     });
+    return transcript.id;
   });
 }
 
@@ -132,6 +154,22 @@ async function lastContactOf(tenant: string, c: Catalog, personId: string): Prom
   const person = await runInTenant(tenant, () => chokePoint.getItem(c.peopleId, personId));
   if (!person) throw new Error("person not found");
   return person.properties.lastContact ?? null;
+}
+
+const trashListSchema = z.object({
+  items: z.array(z.object({ item: z.object({ id: z.string(), properties: z.record(z.string(), z.unknown()) }) })),
+});
+
+/** The stored `lastContact` of a person in the Trash, as `GET /api/trash/items` lists it. */
+async function lastContactInTrash(tenant: string, personId: string): Promise<unknown> {
+  const result = await runInTenant(tenant, () =>
+    createTrashItemsRouteHandler(pool)({ req: { url: "/api/trash/items" }, identity: { user: { locale: "en" } } }),
+  );
+  expect(result.status).toBe(200);
+  const listed = trashListSchema.parse(JSON.parse(JSON.stringify(result.body))).items;
+  const row = listed.find((entry) => entry.item.id === personId);
+  if (!row) throw new Error("the person is not listed in the Trash");
+  return row.item.properties.lastContact ?? null;
 }
 
 interface QueuedJob {
@@ -239,27 +277,31 @@ describe("lastContact while the transcripts app module is off", () => {
     expect(await lastContactOf(tenantA, c, person)).toBe(MARCH_3);
   });
 
-  it("recomputes every speaker of every transcript and leaves the people no transcript names as they were", async () => {
+  it("recomputes every speaker and participant of every transcript and no other person", async () => {
     const c = await catalog(tenantA);
-    const [alice, bob, carol, dave] = await Promise.all(
-      ["Alice", "Bob", "Carol", "Dave"].map((name) => createPerson(tenantA, c, name)),
+    const [alice, bob, carol, dave, erin] = await Promise.all(
+      ["Alice", "Bob", "Carol", "Dave", "Erin"].map((name) => createPerson(tenantA, c, name)),
     );
-    if (!alice || !bob || !carol || !dave) throw new Error("people were not created");
-    await recordTranscript(tenantA, c, MARCH_3, [alice, bob]);
-    await recordTranscript(tenantA, c, APRIL_4, [bob, carol]);
+    if (!alice || !bob || !carol || !dave || !erin) throw new Error("people were not created");
+    // Dave and Erin each have an Event contact whose recompute is thrown away, so their stored value is stale (empty)
+    // until a job visits them. A transcript names Erin only as a participant, and none names Dave.
     await linkEvent(tenantA, c, dave, JUNE_15);
+    await linkEvent(tenantA, c, erin, JANUARY_10);
+    await discardQueuedJobs();
+    await recordTranscript(tenantA, c, MARCH_3, [alice, bob]);
+    await recordTranscript(tenantA, c, APRIL_4, [bob, carol], [erin]);
     await switchTranscripts(tenantA, true);
     await runJobs();
-    const lastContacts = () => Promise.all([alice, bob, carol, dave].map((id) => lastContactOf(tenantA, c, id)));
-    expect(await lastContacts()).toEqual([MARCH_3, APRIL_4, APRIL_4, JUNE_15]);
+    const lastContacts = () => Promise.all([alice, bob, carol, dave, erin].map((id) => lastContactOf(tenantA, c, id)));
+    expect(await lastContacts()).toEqual([MARCH_3, APRIL_4, APRIL_4, null, JANUARY_10]);
 
     await switchTranscripts(tenantA, false);
     await runJobs();
-    expect(await lastContacts()).toEqual([null, null, null, JUNE_15]);
+    expect(await lastContacts()).toEqual([null, null, null, null, JANUARY_10]);
 
     await switchTranscripts(tenantA, true);
     await runJobs();
-    expect(await lastContacts()).toEqual([MARCH_3, APRIL_4, APRIL_4, JUNE_15]);
+    expect(await lastContacts()).toEqual([MARCH_3, APRIL_4, APRIL_4, null, JANUARY_10]);
   });
 
   it("leaves another tenant's people as they were", async () => {
@@ -294,24 +336,57 @@ describe("lastContact while the transcripts app module is off", () => {
 });
 
 describe("a person in the trash while the transcripts switch changes", () => {
-  // A recompute leaves a trashed person as it is, so the restore has to queue it again.
+  // The Trash lists a trashed person's stored properties, so the job writes the value of a trashed person too, and the
+  // restore queues the recompute a write's recompute skipped.
   it.each([
-    { name: "the app module goes off", startsOn: true, afterRestore: null },
-    { name: "the app module goes on", startsOn: false, afterRestore: MARCH_3 },
-  ])("is recomputed when restored ($name)", async ({ startsOn, afterRestore }) => {
+    { name: "the app module goes off", startsOn: true, inTrash: null, afterRestore: null },
+    { name: "the app module goes on", startsOn: false, inTrash: MARCH_3, afterRestore: MARCH_3 },
+  ])(
+    "shows the value of the switch in the Trash and after the restore ($name)",
+    async ({ startsOn, inTrash, afterRestore }) => {
+      const c = await catalog(tenantA);
+      const person = await createPerson(tenantA, c, "Contact");
+      if (startsOn) await switchTranscripts(tenantA, true);
+      await recordTranscript(tenantA, c, MARCH_3, [person]);
+      await runJobs();
+      expect(await lastContactOf(tenantA, c, person)).toBe(startsOn ? MARCH_3 : null);
+
+      await trashPerson(tenantA, c, person);
+      expect(await lastContactInTrash(tenantA, person)).toBe(startsOn ? MARCH_3 : null);
+      await switchTranscripts(tenantA, !startsOn);
+      await runJobs();
+      expect(await lastContactInTrash(tenantA, person)).toBe(inTrash);
+
+      await restorePerson(tenantA, c, person);
+      await runJobs();
+      expect(await lastContactOf(tenantA, c, person)).toBe(afterRestore);
+    },
+  );
+
+  it("clears the value of a trashed person whose transcript is no longer linked to it", async () => {
     const c = await catalog(tenantA);
     const person = await createPerson(tenantA, c, "Contact");
-    if (startsOn) await switchTranscripts(tenantA, true);
-    await recordTranscript(tenantA, c, MARCH_3, [person]);
+    await switchTranscripts(tenantA, true);
+    const transcript = await recordTranscript(tenantA, c, MARCH_3, [person]);
     await runJobs();
-    expect(await lastContactOf(tenantA, c, person)).toBe(startsOn ? MARCH_3 : null);
+    expect(await lastContactOf(tenantA, c, person)).toBe(MARCH_3);
 
+    // The edge goes while the person is in the trash, where the recompute it queues leaves the person alone, so no
+    // edge leads the job to the person any more and the stored date of the recording stays.
     await trashPerson(tenantA, c, person);
-    await switchTranscripts(tenantA, !startsOn);
+    await runInTenant(tenantA, () =>
+      chokePoint.deleteRelation({
+        relationPropertyId: c.speakersPropertyId,
+        callerItemId: transcript,
+        targetItemId: person,
+      }),
+    );
     await runJobs();
-    await restorePerson(tenantA, c, person);
+    expect(await lastContactInTrash(tenantA, person)).toBe(MARCH_3);
+
+    await switchTranscripts(tenantA, false);
     await runJobs();
-    expect(await lastContactOf(tenantA, c, person)).toBe(afterRestore);
+    expect(await lastContactInTrash(tenantA, person)).toBeNull();
   });
 });
 

@@ -1,7 +1,8 @@
 // People's derived `lastContact`: the tenant-zone date of the latest past Event, Email or Transcript a person
 // took part in. A source in a database a disabled app module owns (Transcripts while it is off) counts for nothing.
 // Only `recomputePersonLastContact` writes it (as the `people` owner process); the hooks, the daily sweep and the
-// switch of an app module only queue that recompute.
+// switch of an app module only queue that recompute. The recompute a write queues leaves a trashed person alone; the
+// one the switch of an app module queues writes it too, so the Trash never shows the date of a hidden recording.
 import type { Pool, PoolClient } from "pg";
 import { DateTime } from "luxon";
 import { z } from "zod";
@@ -9,7 +10,7 @@ import { CORE_TASK_NAMES, enqueueJob } from "@alldots/queue";
 import { requireSingleRow, withTransaction, type Queryable } from "../db/pool.js";
 import { appModuleClosedSql } from "../appModules/closedAppModuleDatabases.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
-import { lockItemById } from "../chokePoint/itemsStore.js";
+import { lockItemById, setTrashedItemProperty } from "../chokePoint/itemsStore.js";
 import { getPropertyByKey } from "../chokePoint/propertiesStore.js";
 import { updateItemWithClient } from "../chokePoint/itemWrites.js";
 import { dayBounds, instantToWallClock, wallClockToInstant } from "../calendarTime.js";
@@ -217,7 +218,8 @@ interface SourceDateRow {
  * A source in a database a disabled app module owns (the Transcripts database while it is off) is left out. The switch
  * is read in this statement without a lock: a change of the `transcripts` switch queues the recompute of the people a
  * transcript names, which runs after the change committed and reads the switch again, so a value computed from the old
- * switch is replaced. A trashed person is skipped by that recompute; restoring the person queues it again
+ * switch is replaced. The recompute a write queues skips a trashed person; the one the switch queues writes it too
+ * (`handlePeopleLastContactTranscriptsRecomputeTask`), and restoring the person queues it again
  * (`peopleLastContactItemRestoreHook`).
  */
 async function latestContact(
@@ -266,21 +268,30 @@ export interface LastContactClockOptions {
   now?: Date;
 }
 
+export interface RecomputeLastContactOptions extends LastContactClockOptions {
+  /**
+   * Also writes the value of a trashed person, which the choke point's item update refuses: the one allowed write of
+   * a trashed row (`setTrashedItemProperty`, no hooks) for the key this process owns. For the recompute the switch of
+   * an app module queues, since a stored value that came from a hidden source is readable in the Trash.
+   */
+  includeTrashedPerson?: boolean;
+}
+
 /**
- * One transaction under the person row lock; writes only when the value changes. A missing or trashed person is
- * a no-op; a People database without the property is an error.
+ * One transaction under the person row lock; writes only when the value changes. A missing person is a no-op, and so
+ * is a trashed one unless `includeTrashedPerson`; a People database without the property is an error.
  */
 export async function recomputePersonLastContact(
   pool: Pool,
   personId: string,
-  options: LastContactClockOptions = {},
+  options: RecomputeLastContactOptions = {},
 ): Promise<void> {
   const nowMs = (options.now ?? new Date()).getTime();
   await withTransaction(pool, async (client) => {
     const sources = await resolveLastContactSources(client);
     if (!sources) return;
     const person = await lockItemById(client, sources.peopleDatabaseId, personId);
-    if (!person || person.deletedAt) return;
+    if (!person || (person.deletedAt && !options.includeTrashedPerson)) return;
     if (!(await getPropertyByKey(client, sources.peopleDatabaseId, LAST_CONTACT_PROPERTY_KEY))) {
       throw new Error("The People database has no lastContact property");
     }
@@ -290,6 +301,10 @@ export async function recomputePersonLastContact(
     const stored = person.properties[LAST_CONTACT_PROPERTY_KEY];
     const current = typeof stored === "string" ? stored : null;
     if (next === current) return;
+    if (person.deletedAt) {
+      await setTrashedItemProperty(client, sources.peopleDatabaseId, personId, LAST_CONTACT_PROPERTY_KEY, next);
+      return;
+    }
     await updateItemWithClient(
       client,
       {
@@ -329,18 +344,44 @@ async function listTranscriptPeopleIds(client: Queryable): Promise<string[]> {
   return rows.map((row) => row.person_id);
 }
 
+/**
+ * The people in the trash that hold a stored `lastContact`. A write's recompute leaves them as they are, so one whose
+ * transcript edge is gone (removed or purged while the person was in the trash) can still hold the date of a recording
+ * that is now hidden, and no edge leads the job to it.
+ */
+async function listTrashedPeopleWithLastContactIds(client: Queryable): Promise<string[]> {
+  const { rows } = await client.query<{ person_id: string }>(
+    `SELECT p.id AS person_id
+     FROM items p
+     JOIN databases pd ON pd.tenant_id = p.tenant_id AND pd.id = p.database_id AND pd.system
+       AND pd.owner_module_id = $1
+     WHERE p.tenant_id = app_tenant_default() AND p.deleted_at IS NOT NULL AND p.properties ->> $2 IS NOT NULL
+     ORDER BY person_id`,
+    [PEOPLE_MODULE_ID, LAST_CONTACT_PROPERTY_KEY],
+  );
+  return rows.map((row) => row.person_id);
+}
+
+async function listPeopleOfTranscriptsRecompute(client: Queryable): Promise<string[]> {
+  const personIds = new Set(await listTranscriptPeopleIds(client));
+  for (const personId of await listTrashedPeopleWithLastContactIds(client)) personIds.add(personId);
+  return [...personIds].sort();
+}
+
 const transcriptsRecomputePayloadSchema = z.object({}).strict();
 
 /**
- * Recomputes, one transaction per person, every person a transcript names, through the one writer of `lastContact`.
- * Run after the `transcripts` switch changed: the recompute of each person reads the switch then, so the people end
- * up with the value of the last change however many jobs ran. A person whose value does not change is not written, and
- * a trashed person is left as it is until it is restored.
+ * Recomputes, one transaction per person, every person a transcript names and every trashed person that holds a value,
+ * through the one writer of `lastContact`. Run after the `transcripts` switch changed: the recompute of each person
+ * reads the switch then, so the people end up with the value of the last change however many jobs ran. A person whose
+ * value does not change is not written. A trashed person is written too (`includeTrashedPerson`), so the Trash does
+ * not keep showing the date of a recording the switch hides; the recompute a write queues leaves it alone, and
+ * restoring it queues one.
  */
 export async function handlePeopleLastContactTranscriptsRecomputeTask(pool: Pool, payload: unknown): Promise<void> {
   transcriptsRecomputePayloadSchema.parse(payload);
-  const personIds = await withTransaction(pool, listTranscriptPeopleIds);
-  for (const personId of personIds) await recomputePersonLastContact(pool, personId);
+  const personIds = await withTransaction(pool, listPeopleOfTranscriptsRecompute);
+  for (const personId of personIds) await recomputePersonLastContact(pool, personId, { includeTrashedPerson: true });
 }
 
 const SWEEP_BATCH_SIZE = 500;
