@@ -35,13 +35,13 @@ Issue #243. Two roles, created by the baseline migration `0001_baseline.sql`
 Only `alldots-api`, `alldots-transcribe` and `alldots-agents` are configured with the
 `alldots_data` connection string (`docs/architecture/agents-approvals-and-ai.md`). Each service's `.env.example` documents which role its `DATABASE_URL` must
 authenticate as, for local development. In production, the actual per-environment connection
-strings (with real passwords) live in the secret group files under `/opt/alldots/shared/env/`
+strings (with real passwords) live in the secret group files under `/srv/alldots/<env>/env/`
 (templates in `deploy/shared/env/`) — never committed here. `ALLDOTS_API_DATABASE_URL`
 (`alldots_data`) is in `data-role.env`, loaded by `alldots-api`, `alldots-agents` and
 `alldots-transcribe`. `ALLDOTS_SIDE_DATABASE_URL` (`alldots_side`, shared by every
 side-table-only process) is in `side-role.env`, loaded by `alldots-ai-gateway` and
-`alldots-restore-test`. The roles created by this migration have no password until an operator
-sets one with `ALTER ROLE ... WITH PASSWORD`, using the distinct `ALLDOTS_DATA_DB_PASSWORD` (in
+`alldots-restore-test`. The roles created by this migration have no password until the deploy's
+one-shot `db-roles` container sets them with `ALTER ROLE ... PASSWORD`, using the distinct `ALLDOTS_DATA_DB_PASSWORD` (in
 `data-role.env`) / `ALLDOTS_SIDE_DB_PASSWORD` (in `side-role.env`) values.
 
 ## Extending the grants

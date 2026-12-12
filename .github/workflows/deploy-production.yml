@@ -1,19 +1,15 @@
 name: Deploy production
 
-# Placeholder. A release is a `vMAJOR.MINOR.PATCH` tag on `main` created by the guarded
-# release command (docs/operations/releases.md), and today it is deployed by hand with
-# `deploy/deploy.sh <tag>` on the host. This workflow deploys nothing: it only records, in
-# the `production` GitHub environment, which tag a deployment would have taken. Replace the
-# step below once automated production deployment is decided.
+# A release is a `vMAJOR.MINOR.PATCH` annotated tag on `main` created by the guarded release
+# command (docs/operations/releases.md). Pushing one deploys it to production
+# (https://api.alldots.app) on the Docker host through deploy/docker/ship.sh and the
+# `alldots-prod` deploy user, whose forced command accepts nothing but a release tag. The deploy key
+# is the `production` environment's DEPLOY_SSH_PRIVATE_KEY, which only `v*.*.*` tags may use.
 on:
   push:
     tags: ["v*.*.*"]
+  # Redeploys a release: run it on the tag (`gh workflow run deploy-production.yml --ref vX.Y.Z`).
   workflow_dispatch:
-    inputs:
-      tag:
-        description: Release tag to deploy (vMAJOR.MINOR.PATCH)
-        required: true
-        type: string
 
 permissions:
   contents: read
@@ -25,11 +21,43 @@ concurrency:
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
-    environment: production
+    timeout-minutes: 30
+    environment:
+      name: production
+      url: https://api.alldots.app
     steps:
-      - name: Deploy (not configured yet)
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check the release tag
         env:
-          TAG: ${{ inputs.tag || github.ref_name }}
+          TAG: ${{ github.ref_name }}
         run: |
-          echo "No production deployment is configured; ${TAG} was not deployed. Deploy it by hand with deploy/deploy.sh." | tee -a "$GITHUB_STEP_SUMMARY"
+          set -euo pipefail
+          if ! [[ "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::${TAG} is not a vMAJOR.MINOR.PATCH release tag."
+            exit 1
+          fi
+          if [[ "$(git cat-file -t "refs/tags/${TAG}")" != tag ]]; then
+            echo "::error::${TAG} is not an annotated tag."
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "${TAG}^{commit}" origin/main; then
+            echo "::error::${TAG} does not point at a commit on main."
+            exit 1
+          fi
+      - name: Install the deploy key
+        env:
+          DEPLOY_SSH_PRIVATE_KEY: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          install -d -m 0700 ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_PRIVATE_KEY" > ~/.ssh/deploy
+          chmod 0600 ~/.ssh/deploy
+          echo "159.195.254.7 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGq9nEDWu69sMzW1g/yYuVA7lsFlp4cd4Ig3zYC9ofr4" > ~/.ssh/known_hosts
+      - name: Deploy and check health
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          deploy/docker/ship.sh prod "$TAG" -i ~/.ssh/deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes
+          echo "Deployed ${TAG} to https://api.alldots.app" >> "$GITHUB_STEP_SUMMARY"

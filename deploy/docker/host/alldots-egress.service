@@ -1,0 +1,13 @@
+[Unit]
+Description=Alldots container egress rules
+After=docker.service
+Requires=docker.service
+PartOf=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/alldots-egress
+
+[Install]
+WantedBy=docker.service

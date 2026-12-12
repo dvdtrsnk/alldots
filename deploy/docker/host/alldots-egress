@@ -1,0 +1,14 @@
+#!/bin/sh
+# Keeps the containers of both environments away from private, link-local (cloud metadata) and
+# CGNAT addresses, which includes the other environment's networks. Tenants choose outbound
+# targets (MCP, IMAP, SMTP, web push), so this is the host layer behind the in-code address
+# checks. Rules live in Docker's DOCKER-USER chain, which Docker never flushes; the unit
+# alldots-egress.service reapplies them whenever docker.service starts.
+set -eu
+for bridge in br-adprod-edge br-addev-edge; do
+  for net in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 100.64.0.0/10; do
+    rule="-i $bridge -d $net -m conntrack --ctstate NEW -j REJECT --reject-with icmp-admin-prohibited"
+    # shellcheck disable=SC2086
+    iptables -C DOCKER-USER $rule 2>/dev/null || iptables -I DOCKER-USER $rule
+  done
+done

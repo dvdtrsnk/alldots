@@ -1,0 +1,233 @@
+#!/usr/bin/env bash
+# Deploys and inspects one Alldots environment on the Docker host. Runs as root: either an
+# operator directly, or a deploy key through alldots-ssh-entry and the sudoers rule that pins the
+# environment name of that key's user (deploy/docker/README.md).
+#
+#   alldots-deploy <prod|dev> deploy <label>   < source.tar.gz
+#   alldots-deploy <prod|dev> status
+#   alldots-deploy <prod|dev> reset-database   (operator only, no deploy key may run it)
+#
+# `deploy` reads a gzip'ed `git archive` of backend/, shared/ and deploy/ from stdin, builds the
+# backend image from it, migrates, seeds and verifies tenancy, starts the services, waits until
+# they are healthy, and creates the environment's first account when a bootstrap file exists.
+# The compose file is the one installed on the host, never one from the uploaded source, so an
+# upload cannot change what a container may mount or reach.
+set -euo pipefail
+umask 077
+
+readonly MAX_SOURCE_BYTES=$((256 * 1024 * 1024))
+readonly COMPOSE_FILE=/usr/local/lib/alldots/compose.yml
+readonly KEEP_IMAGES=3
+readonly RELEASE_TAG_RE='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+readonly COMMIT_RE='^[0-9a-f]{40}$'
+
+die() {
+  echo "alldots-deploy: $*" >&2
+  exit 1
+}
+
+usage() {
+  echo "usage: alldots-deploy <prod|dev> deploy <label> | status | reset-database" >&2
+  exit 64
+}
+
+[[ $# -ge 2 ]] || usage
+readonly ENV_NAME="$1" ACTION="$2"
+shift 2
+
+case "$ENV_NAME" in
+  prod)
+    readonly HOST_PORT=18080 DOMAIN=api.alldots.app
+    ;;
+  dev)
+    readonly HOST_PORT=18081 DOMAIN=api-dev.alldots.app
+    ;;
+  *) usage ;;
+esac
+
+readonly ROOT="/srv/alldots/$ENV_NAME"
+readonly PROJECT="alldots-$ENV_NAME"
+readonly SERVICE_USER="alldots-$ENV_NAME"
+readonly REPOSITORY="alldots-$ENV_NAME/backend"
+readonly STATE="$ROOT/state"
+
+[[ -d "$ROOT/env" ]] || die "$ROOT is not provisioned; run deploy/docker/host/provision.sh"
+
+compose() {
+  docker compose -f "$COMPOSE_FILE" -p "$PROJECT" --env-file "$COMPOSE_ENV" "$@"
+}
+
+env_value() {
+  # The last `KEY=value` of a group file, without the key. Group files hold plain values only.
+  sed -n "s/^$2=//p" "$ROOT/env/$1.env" | tail -n 1
+}
+
+ai_profile() {
+  local key
+  for key in ANTHROPIC_API_KEY OPENAI_API_KEY DEEPINFRA_API_KEY PYANNOTEAI_API_KEY; do
+    [[ -n "$(env_value ai-gateway "$key")" ]] || return 0
+  done
+  echo ai
+}
+
+write_compose_env() {
+  # $1 file, $2 backend image, $3 Postgres image, $4 version. Nothing here is a secret.
+  cat >"$1" <<EOF
+ALLDOTS_ENV=$ENV_NAME
+ALLDOTS_IMAGE=$2
+ALLDOTS_POSTGRES_IMAGE=$3
+APP_VERSION=$4
+ALLDOTS_UID=$(id -u "$SERVICE_USER")
+ALLDOTS_GID=$(id -g "$SERVICE_USER")
+ALLDOTS_API_HOST_PORT=$HOST_PORT
+COMPOSE_PROFILES=$(ai_profile)
+EOF
+}
+
+pgdata_exists() {
+  docker volume inspect "${PROJECT}_pgdata" >/dev/null 2>&1
+}
+
+wait_healthy() {
+  local i code
+  for i in $(seq 1 60); do
+    code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "http://127.0.0.1:$HOST_PORT/healthz" || true)"
+    [[ "$code" == 200 ]] && return 0
+    sleep 3
+  done
+  return 1
+}
+
+bootstrap_account() {
+  # Creates the first account through POST /api/setup when bootstrap-user.env exists. The route
+  # answers 404 once any user exists, so this is a no-op on every deploy after the first.
+  local file="$ROOT/env/bootstrap-user.env" email password token code headers body
+  [[ -f "$file" ]] || return 0
+  email="$(sed -n 's/^EMAIL=//p' "$file")"
+  password="$(sed -n 's/^PASSWORD=//p' "$file")"
+  token="$(env_value api SETUP_TOKEN)"
+  headers="$(mktemp)"
+  body="$(mktemp)"
+  printf 'Authorization: Bearer %s\nContent-Type: application/json\n' "$token" >"$headers"
+  jq -cn --arg email "$email" --arg password "$password" '{email: $email, password: $password}' >"$body"
+  code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 -X POST -H "@$headers" \
+    --data-binary "@$body" "http://127.0.0.1:$HOST_PORT/api/setup" || true)"
+  rm -f "$headers" "$body"
+  case "$code" in
+    200) echo "first account created" ;;
+    404) echo "first account already exists" ;;
+    *) die "first-account setup answered HTTP $code" ;;
+  esac
+}
+
+prune_images() {
+  # Keeps the newest images of this environment; an image a container still uses is not removed.
+  local repository image
+  for repository in "$REPOSITORY" "alldots-$ENV_NAME/postgres"; do
+    docker image ls "$repository" --format '{{.Repository}}:{{.Tag}}' |
+      tail -n +$((KEEP_IMAGES + 1)) |
+      while read -r image; do
+        docker image rm "$image" >/dev/null 2>&1 || true
+      done
+  done
+  docker image prune -f >/dev/null
+}
+
+deploy() {
+  [[ $# -eq 1 ]] || usage
+  local label="$1"
+  if [[ "$ENV_NAME" == prod && -n "${SUDO_USER:-}" ]]; then
+    # A deploy key reaches prod only with a release tag; an operator running this as root may
+    # also deploy a commit SHA, for bringing up a host before a release can run on it.
+    [[ "$label" =~ $RELEASE_TAG_RE ]] || die "prod deploys a vMAJOR.MINOR.PATCH release tag, got '$label'"
+  else
+    [[ "$label" =~ $RELEASE_TAG_RE || "$label" =~ $COMMIT_RE ]] ||
+      die "deploys a full commit SHA or a release tag, got '$label'"
+  fi
+
+  local work
+  work="$(mktemp -d "$ROOT/build/deploy.XXXXXX")"
+  chown "$SERVICE_USER:" "$work"
+  # shellcheck disable=SC2064
+  trap "rm -rf '$work'" EXIT
+
+  head -c $((MAX_SOURCE_BYTES + 1)) >"$work/source.tar.gz"
+  [[ "$(stat -c %s "$work/source.tar.gz")" -le $MAX_SOURCE_BYTES ]] || die "source archive exceeds $MAX_SOURCE_BYTES bytes"
+  [[ -s "$work/source.tar.gz" ]] || die "no source archive on stdin"
+  # Unpacked as the environment's unprivileged user, so the archive cannot write outside $work.
+  runuser -u "$SERVICE_USER" -- mkdir "$work/context"
+  # The image keeps these modes and its services run unprivileged, so the tree must be world-readable.
+  runuser -u "$SERVICE_USER" -- sh -c 'umask 022 && exec tar -xzf - -C "$1" --no-same-owner --no-same-permissions' \
+    sh "$work/context" <"$work/source.tar.gz"
+  local context="$work/context"
+  [[ -f "$context/deploy/docker/backend.Dockerfile" && -d "$context/backend" && -d "$context/shared" ]] ||
+    die "the archive must contain backend/, shared/ and deploy/docker/backend.Dockerfile"
+
+  local image="$REPOSITORY:$label" postgres_image="alldots-$ENV_NAME/postgres:$label"
+  echo "building $image and $postgres_image"
+  docker build --pull -q -f "$context/deploy/docker/backend.Dockerfile" -t "$image" "$context" >/dev/null
+  docker build --pull -q -f "$context/deploy/docker/postgres.Dockerfile" -t "$postgres_image" "$context/deploy/docker" >/dev/null
+
+  local baseline
+  baseline="$(cat "$context"/backend/packages/data/src/db/migrations/*.sql | sha256sum | cut -d' ' -f1)"
+  COMPOSE_ENV="$work/compose.env"
+  write_compose_env "$COMPOSE_ENV" "$image" "$postgres_image" "$label"
+
+  if pgdata_exists && [[ "$(cat "$STATE/baseline.sha256" 2>/dev/null)" != "$baseline" ]]; then
+    # The backend carries no migrations: a changed baseline needs a fresh database
+    # (docs/architecture/migrations-and-seeding.md).
+    if [[ "$ENV_NAME" != dev ]]; then
+      die "the baseline schema changed; an operator must run 'alldots-deploy $ENV_NAME reset-database' first"
+    fi
+    echo "baseline schema changed: recreating the dev database and its data"
+    reset_database
+  fi
+
+  compose up -d --wait postgres
+  compose run --rm --no-deps migrate
+  compose run --rm --no-deps db-roles
+  # These share the api container's network namespace: stopped first, while it still exists,
+  # they shut down gracefully instead of losing their network when api is recreated.
+  compose --profile ai stop agents transcribe ai-gateway
+  compose up -d --remove-orphans --wait --wait-timeout 240
+  wait_healthy || die "http://127.0.0.1:$HOST_PORT/healthz did not answer 200"
+
+  install -m 0644 "$COMPOSE_ENV" "$ROOT/compose.env"
+  echo "$baseline" >"$STATE/baseline.sha256"
+  bootstrap_account
+  prune_images
+  echo "deployed $label to $ENV_NAME (https://$DOMAIN)"
+}
+
+reset_database() {
+  docker compose -f "$COMPOSE_FILE" -p "$PROJECT" --env-file "${COMPOSE_ENV:-$ROOT/compose.env}" \
+    --profile ai down --volumes --remove-orphans
+  find "$ROOT/data/files" "$ROOT/data/mail-attachments" -mindepth 1 -delete
+  rm -f "$STATE/baseline.sha256"
+}
+
+status() {
+  [[ -f "$ROOT/compose.env" ]] || die "nothing is deployed to $ENV_NAME yet"
+  COMPOSE_ENV="$ROOT/compose.env"
+  sed -n 's/^APP_VERSION=/version: /p' "$COMPOSE_ENV"
+  compose ps --format 'table {{.Service}}\t{{.State}}\t{{.Status}}'
+  echo "healthz: $(curl -s --max-time 5 "http://127.0.0.1:$HOST_PORT/healthz" || echo unreachable)"
+}
+
+exec 9>"$ROOT/.deploy.lock"
+flock -n 9 || die "another deploy of $ENV_NAME is running"
+
+case "$ACTION" in
+  deploy) deploy "$@" ;;
+  status)
+    [[ $# -eq 0 ]] || usage
+    status
+    ;;
+  reset-database)
+    [[ $# -eq 0 && -z "${SUDO_USER:-}" ]] || die "reset-database is run by an operator as root, not through a deploy key"
+    [[ -f "$ROOT/compose.env" ]] || die "nothing is deployed to $ENV_NAME yet"
+    reset_database
+    echo "$ENV_NAME database and data removed"
+    ;;
+  *) usage ;;
+esac

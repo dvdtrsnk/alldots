@@ -344,8 +344,8 @@ Test it through the real route, not a shared test transaction.
   `@alldots/data` `./testSupport`).
 - The three backend Vitest configs alias each such root, spelled exactly `^@alldots/<name>$`, to its
   `src/index.ts`, so the test tiers run against source.
-- `backend/scripts/check-native-entrypoints.mjs`, run by `deploy/deploy.sh` after the build and
-  before migrations or promotion, starts every compiled entry with only `PATH` and `HOME` set. Each
+- `backend/scripts/check-native-entrypoints.mjs`, run as the last step of the backend image build
+  (`deploy/docker/backend.Dockerfile`), starts every compiled entry with only `PATH` and `HOME` set. Each
   entry must reach its own configuration refusal without a module-resolution failure.
   `nativeEntrypoints.e2e.test.ts` fails when a deployed entry is missing from the checker's table.
   A package that an entry newly reaches gets the manifest contract in the same change.

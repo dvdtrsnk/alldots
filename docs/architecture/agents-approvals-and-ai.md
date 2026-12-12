@@ -473,7 +473,7 @@ The project set on a mail thread never takes part in a send decision.
 - API shutdown: close the sync server and voice channel first (close 1012), then HTTP drain, then queue runtime stop,
   then `pool.end()`. Any new long-lived upgraded protocol is closed before the HTTP drain.
 - `alldots-agents` assumes one owning instance per database with its predecessor quiesced before startup repair
-  (`TimeoutStopSec=120` in `deploy/systemd/alldots-agents.service`; Semp turn grace 90 s, 30 s cleanup margin). Startup
+  (`stop_grace_period: 120s` in `deploy/docker/compose.yml`; Semp turn grace 90 s, 30 s cleanup margin). Startup
   never force-unlocks graphile-worker locks or infers worker death; a dead chat owner holds its lane until Graphile's
   own expiry.
 
