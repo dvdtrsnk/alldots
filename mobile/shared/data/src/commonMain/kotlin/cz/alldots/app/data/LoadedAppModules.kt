@@ -28,8 +28,8 @@ private fun AppModulesDto.enabledByKey(): Map<AppModuleKey, Boolean> =
     toModules().associate { it.key to it.enabled }
 
 /**
- * The list the windows of a process last loaded, which a part may also observe ([flow]). Atomic as an atomic reference
- * is: [compareAndSet] stores only when the list is still the one the caller read.
+ * The list the windows of a process last loaded, which a part may also observe ([flow]). [compareAndSet] stores only
+ * when the list is still equal to the one the caller read.
  */
 internal class LoadedListRef {
     private val state = MutableStateFlow<LoadedList?>(null)
@@ -77,9 +77,9 @@ internal class LoadedAppModules(private val api: AuthenticatedApi) {
     /**
      * The app modules the list of the account signed in has off, each time that changes: empty while no list of the
      * account is loaded, so nothing counts as switched off before the window has learned it. It follows every list
-     * that becomes the loaded one, whichever window of the process read it, and emits it before the windows are told
-     * to read again ([SyncSocket]), so a screen knows its app module is off before it reads what the server then
-     * answers for it.
+     * that becomes the loaded one, whichever window of the process read it. The answer of the window's own `PATCH`
+     * and the list read after a frame become the loaded one before the windows are told to read again
+     * ([SyncSocket]), so a screen knows its app module is off before it reads what the server then answers for it.
      */
     val switchedOff: Flow<Set<AppModuleKey>> = loaded.flow
         .map { list ->
