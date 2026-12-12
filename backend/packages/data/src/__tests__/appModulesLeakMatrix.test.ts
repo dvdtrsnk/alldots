@@ -149,8 +149,8 @@ import type { DatabaseRow, ItemRow } from "../types.js";
 // write while it is on.
 //
 // What this proves, and what it does not. The surfaces are the service calls an entry point makes (the generic reads of
-// the person, of an agent run's project and of an external client, the requested and the projected writes, the page
-// calls, the Inbox card actions, the heartbeat tools, the trash, the Semp history and status, search, delete impact,
+// the person, of an agent run's project and of an external client, the requested and the projected writes, the
+// membership writes of a curated view, the page calls, the Inbox card actions, the heartbeat tools, the trash, the Semp history and status, search, delete impact,
 // the Library locate, the origin of an item, the Inbox entries of a Journal day, the approval requests of a run with
 // their notifications, the system health report, the permission manifest of a project and the route handlers keyed by
 // the id of a system project, of one of its heartbeats or of one of its drift findings), so a gate removed from one of
@@ -932,7 +932,11 @@ async function storedState(): Promise<unknown> {
       ORDER BY relation_definition_id, item_a, item_b`,
     [world.tenantId],
   );
-  return plain({ items: items.rows, edges: edges.rows });
+  const members = await adminPool.query(
+    "SELECT view_id, item_id, position FROM view_items WHERE tenant_id = $1 ORDER BY view_id, item_id",
+    [world.tenantId],
+  );
+  return plain({ items: items.rows, edges: edges.rows, members: members.rows });
 }
 
 /** The writers that ask for a write on someone's behalf: a person, an agent run and an external `/mcp` client. */
@@ -1239,6 +1243,96 @@ async function hangingWrites(
     );
     writes[`trashBelow:${host}`] = await observed((client) =>
       itemDeleteWithClient(client, database.id, item.id, { queueAffinity, writer }).then(accepted),
+    );
+  }
+  return writes;
+}
+
+interface StoredMember {
+  item_id: string;
+  position: number;
+}
+
+/** What a membership write answered, and whether it left the view with other members than it had. */
+interface MembershipAttempt {
+  answer: Attempt<string>;
+  changed: boolean;
+}
+
+/**
+ * A membership write of the fixture's curated view, asked as the service asks the choke point for it. The choke point
+ * commits an accepted write, so the members it left are read for `changed` and then put back as they were, positions
+ * included.
+ */
+async function membershipWrite(f: AppModuleLeakData, write: () => Promise<unknown>): Promise<MembershipAttempt> {
+  const viewId = f.curatedView.id;
+  const membersOf = async (): Promise<StoredMember[]> =>
+    (
+      await adminPool.query<StoredMember>(
+        "SELECT item_id, position FROM view_items WHERE view_id = $1 ORDER BY item_id",
+        [viewId],
+      )
+    ).rows;
+  const before = await membersOf();
+  const answer = await read(() => write().then(() => "accepted"));
+  const changed = JSON.stringify(await membersOf()) !== JSON.stringify(before);
+  // The positions a probe moved cannot be put back through the choke point, which shifts its neighbours.
+  await adminPool.query("DELETE FROM view_items WHERE view_id = $1", [viewId]);
+  for (const { item_id, position } of before) {
+    await adminPool.query("INSERT INTO view_items (view_id, item_id, position, tenant_id) VALUES ($1, $2, $3, $4)", [
+      viewId,
+      item_id,
+      position,
+      world.tenantId,
+    ]);
+  }
+  return { answer, changed };
+}
+
+/**
+ * The readers the service gives a membership write: the person and an agent run the person's, an external client its own.
+ */
+const MEMBERSHIP_READERS: Record<string, DatabaseReader> = {
+  person: PERSON,
+  agentRun: PERSON,
+  externalClient: EXTERNAL,
+};
+
+/**
+ * The membership writes of the fixture's curated view that name what the app module hides: an item it owns, its system
+ * project, a Files item linked only to it, the pages below them and an item of an inline database below its item, each
+ * as an add, and the members it holds, live and trashed, as a removal and a move.
+ */
+async function membershipWritesOf(
+  f: AppModuleLeakData,
+  reader: DatabaseReader,
+): Promise<Record<string, MembershipAttempt>> {
+  const { chokePoint } = world;
+  const viewId = f.curatedView.id;
+  const actor = { type: "user" } as const;
+  const adds: Record<string, string> = {
+    item: f.item.id,
+    subpage: f.subpage.id,
+    satelliteSubpage: f.satelliteSubpageId,
+    inlineItem: inlineTargetOf(f).item.id,
+  };
+  const members: Record<string, string> = {
+    item: f.item.id,
+    trashedItem: f.trashedItem.id,
+    systemProject: f.systemProject.id,
+    filesItem: f.filesItem.id,
+    trashedFilesItem: f.trashedFilesItem.id,
+  };
+  const writes: Record<string, MembershipAttempt> = {};
+  for (const [name, itemId] of Object.entries(adds)) {
+    writes[`add:${name}`] = await membershipWrite(f, () => chokePoint.addViewItem({ viewId, itemId, actor, reader }));
+  }
+  for (const [name, itemId] of Object.entries(members)) {
+    writes[`remove:${name}`] = await membershipWrite(f, () =>
+      chokePoint.removeViewItem({ viewId, itemId, actor, reader }),
+    );
+    writes[`reorder:${name}`] = await membershipWrite(f, () =>
+      chokePoint.reorderViewItem({ viewId, itemId, position: 0, actor, reader }),
     );
   }
   return writes;
@@ -2142,6 +2236,46 @@ const SURFACES: Surface[] = [
       expect(refusalShape(closed.heartbeats.fired, f.systemHeartbeatId)).toBe(
         refusalShape(closed.heartbeats.switchedMissing, MISSING_ID),
       );
+    },
+  }),
+
+  defineSurface({
+    name: "the membership writes of a curated view",
+    observe: async (f) => {
+      const writes: Record<string, Record<string, MembershipAttempt>> = {};
+      for (const [who, reader] of Object.entries(MEMBERSHIP_READERS)) writes[who] = await membershipWritesOf(f, reader);
+      return { writes };
+    },
+    shows: () => [],
+    // A refusal names the item the request named, never the database it lies in.
+    echoes: (f) => [
+      f.item.id,
+      f.trashedItem.id,
+      f.systemProject.id,
+      f.filesItem.id,
+      f.trashedFilesItem.id,
+      f.subpage.id,
+      f.satelliteSubpageId,
+      inlineTargetOf(f).item.id,
+    ],
+    expectClosed: (closed, open) => {
+      const attempts = (observation: typeof open) =>
+        Object.values(observation.writes).flatMap((byWriter) => Object.entries(byWriter));
+      const countsOf = (observation: typeof open) =>
+        Object.fromEntries(
+          Object.entries(observation.writes).map(([who, byName]) => [who, Object.keys(byName).length]),
+        );
+      // Four adds, and a removal and a move of each of the five members, asked by each reader.
+      expect(countsOf(open)).toEqual({ person: 14, agentRun: 14, externalClient: 14 });
+      expect(countsOf(closed)).toEqual(countsOf(open));
+      for (const [name, { answer }] of attempts(open)) expect(answer, name).toEqual({ ok: "accepted" });
+      // An accepted add of an item that is no member yet changes the members, so the probe sees a change when there is one.
+      for (const byName of Object.values(open.writes)) expect(byName["add:subpage"]?.changed).toBe(true);
+      for (const [name, { answer, changed }] of attempts(closed)) {
+        expect(failureOfAttempt(answer), name).toMatchObject({ status: 403, code: "app_module_disabled" });
+        // A refused write left the members as they were.
+        expect(changed, name).toBe(false);
+      }
     },
   }),
 
