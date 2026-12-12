@@ -295,3 +295,26 @@ describe("parseServerFrame mcpServers invalidation (issue #2025)", () => {
     expect(parseServerFrame(JSON.stringify(frame))).toBeNull();
   });
 });
+
+describe("parseServerFrame appModules invalidation", () => {
+  it("parses an appModules invalidate frame and round-trips what the server sends", () => {
+    const frame = { type: "invalidate", scope: "appModules" } as const;
+    expect(parseServerFrame(JSON.stringify(frame))).toEqual(frame);
+  });
+
+  it("keeps nothing but the scope of the frame", () => {
+    expect(parseServerFrame(JSON.stringify({ type: "invalidate", scope: "appModules", key: "books" }))).toEqual({
+      type: "invalidate",
+      scope: "appModules",
+    });
+  });
+
+  it.each([
+    ["an unknown scope", { type: "invalidate", scope: "appModule" }],
+    ["a scope in another case", { type: "invalidate", scope: "AppModules" }],
+    ["a null scope", { type: "invalidate", scope: null }],
+    ["a non-string scope", { type: "invalidate", scope: 7 }],
+  ])("ignores %s", (_label, frame) => {
+    expect(parseServerFrame(JSON.stringify(frame))).toBeNull();
+  });
+});

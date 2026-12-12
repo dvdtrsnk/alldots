@@ -131,6 +131,7 @@ export function parseServerFrame(raw: string): OutboundFrame | null {
       if (parsed.scope === "sempStatus") return { type: "invalidate", scope: "sempStatus" };
       if (parsed.scope === "overview") return { type: "invalidate", scope: "overview" };
       if (parsed.scope === "mcpServers") return { type: "invalidate", scope: "mcpServers" };
+      if (parsed.scope === "appModules") return { type: "invalidate", scope: "appModules" };
       if (parsed.scope === "notificationPreferences" || parsed.scope === "badgeCounts" || parsed.scope === "account") {
         return { type: "invalidate", scope: parsed.scope };
       }

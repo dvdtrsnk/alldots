@@ -35,6 +35,20 @@ final class AccountBridgeTests: XCTestCase {
         XCTAssertEqual(usageState?.periods.first, .week)
     }
 
+    // Without a session the answer comes at once, so a retry is seen as another Kotlin state object, not as loading.
+    @MainActor
+    func testTheAppModulesSettingsWithoutASessionEndInTheUnauthorizedFailureAndRetryLoadsAgain() async throws {
+        let model = try XCTUnwrap(isolatedFactory().makeAppModulesSettings() as? SharedAppModulesSettingsScreenModel)
+        let state = await firstState(of: model) { $0.phase != .loading }
+        XCTAssertEqual(state, AppModulesSettingsState(phase: .error, failure: .unauthorized))
+
+        let loaded = model.viewModel.state.value
+        model.send(.retry)
+        XCTAssertFalse(model.viewModel.state.value === loaded, "Retry must start a new load of the Kotlin ViewModel")
+        let reloaded = await firstState(of: model) { $0.phase != .loading }
+        XCTAssertEqual(reloaded?.failure, .unauthorized)
+    }
+
     // A retry replaces the Kotlin state with a new value (through loading), so a state that is another object than
     // the one before shows that the Kotlin ViewModel loaded again.
     @MainActor
@@ -101,12 +115,16 @@ final class AccountBridgeTests: XCTestCase {
         var trash: SharedTrashScreenModel? = try XCTUnwrap(
             isolatedFactory().makeTrash() as? SharedTrashScreenModel
         )
+        var appModules: SharedAppModulesSettingsScreenModel? = try XCTUnwrap(
+            isolatedFactory().makeAppModulesSettings() as? SharedAppModulesSettingsScreenModel
+        )
         let leases = try [
             XCTUnwrap(profile?.lease),
             XCTUnwrap(devices?.lease),
             XCTUnwrap(notifications?.lease),
             XCTUnwrap(usage?.lease),
-            XCTUnwrap(trash?.lease)
+            XCTUnwrap(trash?.lease),
+            XCTUnwrap(appModules?.lease)
         ]
         XCTAssertTrue(leases.allSatisfy { !$0.isClosed })
         profile = nil
@@ -114,6 +132,7 @@ final class AccountBridgeTests: XCTestCase {
         notifications = nil
         usage = nil
         trash = nil
+        appModules = nil
         XCTAssertTrue(leases.allSatisfy(\.isClosed))
     }
 }

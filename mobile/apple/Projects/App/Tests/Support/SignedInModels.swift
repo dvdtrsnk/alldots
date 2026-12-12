@@ -109,6 +109,8 @@ final class SignedInModels: ScreenModelFactory {
 
     func makeNotificationSettings() -> any NotificationSettingsScreenModel { real.makeNotificationSettings() }
 
+    func makeAppModulesSettings() -> any AppModulesSettingsScreenModel { real.makeAppModulesSettings() }
+
     func makeAiUsage() -> any AiUsageScreenModel { real.makeAiUsage() }
 
     func makeTrash() -> any TrashScreenModel { real.makeTrash() }

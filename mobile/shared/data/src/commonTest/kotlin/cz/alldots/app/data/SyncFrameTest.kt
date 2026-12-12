@@ -106,6 +106,26 @@ class SyncFrameTest {
         }
     }
 
+    @Test fun `a frame that an app module was switched is kept and raises every topic`() {
+        val raw = """{"type":"invalidate","scope":"appModules"}"""
+
+        assertEquals(SyncFrame.AppModulesChanged, parseSyncFrame(raw))
+        assertEquals(SyncFrame.AppModulesChanged, parseSyncFrame(raw.replace("}", ",\"since\":\"2026-12-10\"}")))
+        assertEquals(SyncTopic.entries.toSet(), SyncFrame.AppModulesChanged.topics(mapOf(DB to "notes")))
+        assertEquals(SyncTopic.entries.toSet(), SyncFrame.AppModulesChanged.topics(null))
+    }
+
+    @Test fun `a frame that only looks like the app module one is dropped`() {
+        listOf(
+            """{"type":"invalidate","scope":"appModule"}""",
+            """{"type":"invalidate","scope":"AppModules"}""",
+            """{"type":"invalidate","scope":["appModules"]}""",
+            """{"type":"invalidate"}""",
+            """{"type":"notification","scope":"appModules"}""",
+            """{"scope":"appModules"}""",
+        ).forEach { raw -> assertNull(parseSyncFrame(raw), raw) }
+    }
+
     @Test fun `without the schema a database change raises every topic`() {
         assertEquals(SyncTopic.entries.toSet(), SyncFrame.DatabaseChanged("e").topics(null))
         assertEquals(setOf(SyncTopic.INVITATIONS), SyncFrame.Notified("calendar_invitation").topics(null))

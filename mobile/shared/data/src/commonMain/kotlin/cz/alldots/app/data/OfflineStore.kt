@@ -69,6 +69,14 @@ internal class OfflineStore(
     private var othersRemoved = false
     private val ended = HashSet<String>()
 
+    /**
+     * How many times [clearAnswers] ran, which is how many app module switches the windows of the process learned of
+     * ([AuthenticatedApi.appModuleSwitches]). Read it inside [using], or through [answersClearedNow], never without the
+     * lock: a request that went out under a number lower than this one answers what the clear removed.
+     */
+    var answersCleared = 0L
+        private set
+
     val answers = KeptAnswers(this, maxAnswers)
     val people = KeptPeople(this)
     val queue = KeptQueue(this)
@@ -92,6 +100,25 @@ internal class OfflineStore(
                 othersRemoved = true
             }
             block()
+        }
+    }
+
+    /** [answersCleared] for a reader that holds no lock, which sends its request under the number it gets. */
+    suspend fun answersClearedNow(): Long = lock.withLock { answersCleared }
+
+    /**
+     * Removes what the server answered and the device kept for every account: the answers, and the pages that hold no
+     * local text. The queue, the pages with a local text the server does not have yet, and the person stay. The
+     * account in use goes on keeping answers and pages, except for those whose request went out before the clear
+     * ([KeptAnswers.keep], [KeptPages.keep]). The count and the removal happen under one hold of the lock, so a reader
+     * of the count ([answersClearedNow]) never sees the new number before the removal is done.
+     */
+    suspend fun clearAnswers() = withContext(dispatcher) {
+        lock.withLock {
+            answersCleared += 1
+            answers.reset()
+            listCacheDirectory(root).forEach { deleteCachePath("$root/$it/$ANSWERS") }
+            pages.removeServerCopies()
         }
     }
 
@@ -137,10 +164,15 @@ internal class KeptAnswers(private val store: OfflineStore, private val maxAnswe
         KeptAnswer(file.status, file.body, file.etag).also { remember(key, it) }
     }
 
-    /** Keeps [answer] for [key]; an answer too long to keep leaves the one kept before. */
-    suspend fun keep(account: String, key: String, answer: KeptAnswer) {
+    /**
+     * Keeps [answer] for [key]; an answer too long to keep leaves the one kept before. With [clears], the
+     * [OfflineStore.answersCleared] its request went out under, an answer is not kept when the answers were cleared
+     * since: it may hold what the clear removed.
+     */
+    suspend fun keep(account: String, key: String, answer: KeptAnswer, clears: Long? = null) {
         if (answer.isTooLong()) return
         store.using(account, keeping = true) {
+            if (clears != null && clears != store.answersCleared) return@using
             // Read before the file is written: reading the index deletes the files it does not name.
             val names = indexOf(account)
             val name = keptAnswerFileName(key)

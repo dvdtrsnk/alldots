@@ -2715,6 +2715,45 @@ const ROUTE_CASES: Record<string, RouteCase> = {
       await sendOk(b.member, PATCH("/api/notification-preferences", { approvals: true, badgeApprovals: true }));
     }
   },
+  // The switches hold no ids, so these cases compare values: A switches an app module on, and B must read
+  // its own switches and change only its own rows.
+  "get app modules": async () => {
+    await sendOk(a.member, PATCH("/api/app-modules", { modules: { books: true } }));
+    try {
+      expect(JSON.parse(await sendOk(a.member, GET("/api/app-modules")))).toEqual({
+        modules: [
+          { key: "books", enabled: true },
+          { key: "movies", enabled: false },
+          { key: "recipes", enabled: false },
+        ],
+      });
+      const foreign = await expectExcludesA(b.member, GET("/api/app-modules"));
+      expect(JSON.parse(foreign.text)).toEqual({
+        modules: [
+          { key: "books", enabled: false },
+          { key: "movies", enabled: false },
+          { key: "recipes", enabled: false },
+        ],
+      });
+    } finally {
+      await sendOk(a.member, PATCH("/api/app-modules", { modules: { books: false } }));
+    }
+  },
+  "patch app modules": async () => {
+    const aBefore = await sendOk(a.member, GET("/api/app-modules"));
+    try {
+      expect(JSON.parse(await sendOk(b.member, PATCH("/api/app-modules", { modules: { movies: true } })))).toEqual({
+        modules: [
+          { key: "books", enabled: false },
+          { key: "movies", enabled: true },
+          { key: "recipes", enabled: false },
+        ],
+      });
+      expect(await sendOk(a.member, GET("/api/app-modules"))).toEqual(aBefore);
+    } finally {
+      await sendOk(b.member, PATCH("/api/app-modules", { modules: { movies: false } }));
+    }
+  },
   // The lookup is tenant-scoped and a refused trigger writes nothing.
   "trigger heartbeat": () =>
     leavesAUnchanged(async () => {
@@ -8317,6 +8356,45 @@ describe("two-tenant isolation over every REST route and MCP operation (issue #1
       }
     } finally {
       await sendOk(a.member, PATCH(path, { approvals: before.approvals }));
+    }
+  });
+
+  it("serves app modules to a user session only, refuses an invalid PATCH without changing stored values and never echoes an unknown key", async () => {
+    const path = "/api/app-modules";
+    for (const caller of [null, mcpRunCredential]) {
+      const attempts = [await send(caller, GET(path)), await send(caller, PATCH(path, { modules: { books: true } }))];
+      expect(attempts.map((attempt) => attempt.status)).toEqual([401, 401]);
+    }
+    expect(JSON.parse(await sendOk(a.member, GET(path)))).toEqual({
+      modules: [
+        { key: "books", enabled: false },
+        { key: "movies", enabled: false },
+        { key: "recipes", enabled: false },
+      ],
+    });
+
+    const persisted = await sendOk(a.member, GET(path));
+    for (const [body, field] of [
+      [{ modules: { books: "yes" } }, "modules.books"],
+      [{ modules: {} }, "modules"],
+      [{ modules: { books: true, "private-key-sentinel": true } }, "modules"],
+      [{ modules: { books: true }, mode: "all" }, "body"],
+    ] as const) {
+      const errorLog = vi.spyOn(logger, "error");
+      const warnLog = vi.spyOn(logger, "warn");
+      let answer: Awaited<ReturnType<typeof send>>;
+      try {
+        answer = await send(a.member, PATCH(path, body));
+        expect(errorLog).not.toHaveBeenCalled();
+        expect(warnLog).not.toHaveBeenCalled();
+      } finally {
+        errorLog.mockRestore();
+        warnLog.mockRestore();
+      }
+      expect(answer.status).toBe(400);
+      expect(JSON.parse(answer.text)).toMatchObject({ error: { code: "validation_failed", details: { field } } });
+      expectText(answer.text, [], ["private-key-sentinel"]);
+      expect(await sendOk(a.member, GET(path))).toBe(persisted);
     }
   });
 

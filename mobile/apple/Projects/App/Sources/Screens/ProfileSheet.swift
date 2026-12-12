@@ -91,6 +91,8 @@ extension ProfileSheet {
             AccountScreenFactory.devices { models.makeDevices() }
         case .notifications:
             AccountScreenFactory.notificationSettings(makeModel: { models.makeNotificationSettings() }, router: router)
+        case .modules:
+            AccountScreenFactory.appModulesSettings { models.makeAppModulesSettings() }
         case .aiUsage:
             AccountScreenFactory.aiUsage { models.makeAiUsage() }
         case .trash:

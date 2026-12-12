@@ -7,6 +7,8 @@ import cz.alldots.app.domain.ItemChanges
 import io.ktor.client.plugins.websocket.DefaultClientWebSocketSession
 import io.ktor.http.ContentType
 import io.ktor.http.HttpMethod
+import kotlin.concurrent.atomics.AtomicLong
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 
 /**
  * The calls of a signed-in person: every request goes to the stored server with the stored token. A `401` means
@@ -26,7 +28,13 @@ import io.ktor.http.HttpMethod
  * A window's api ([takesOverSender] `true`) attaches its sender to [offline] and replaces the one attached before; an
  * entry without a window (`false`, `InboxCaptureSDK`) attaches its sender only when none is attached yet
  * (docs/adr/2026-11-27-apple-system-entry-points-run-in-the-app-over-a-headless-sdk.md).
+ *
+ * An app module switched on or off closes or reopens databases for every read, so what the device keeps of them is
+ * dropped ([appModulesSwitched]) when its own `PATCH /api/app-modules` succeeded, before the open screens are told to
+ * read again, and when the sync socket receives the frame of a switch made anywhere. What is kept is shared by every
+ * window of the process, and so is the count of the switches that [HttpCollectionReads] reads its schema again by.
  */
+@OptIn(ExperimentalAtomicApi::class)
 class AuthenticatedApi(
     private val client: ApiClient,
     private val storage: SessionStorage,
@@ -63,8 +71,32 @@ class AuthenticatedApi(
         if (takesOverSender) offline?.writes?.attach(queueSender) else offline?.writes?.attachIfNone(queueSender)
     }
 
+    /** The switches counted without an [offline] layer, which has no store the windows share. */
+    private val switches = AtomicLong(0)
+
+    /**
+     * How many app module switches the device knows of ([appModulesSwitched]). A part that keeps what the databases of
+     * an app module held in memory, the schema, stamps its copy with this number before its request goes out and
+     * reads again once the number moved. The count is kept where the answers are removed: with an [offline] layer, in
+     * its store, which every window of the process shares, so a switch that another window made or learned of, while
+     * this window's socket was stopped, moves it here too. Without a layer nothing is shared, and the window counts
+     * the switches it learned of itself.
+     */
+    internal suspend fun appModuleSwitches(): Long = offline?.store?.answersClearedNow() ?: switches.load()
+
     /** The session the calls go out with, or `null` when nobody is signed in. */
     fun session(): StoredSession? = storage.load()
+
+    /**
+     * Drops what the device kept of the databases an app module closes or reopens: the answers and the pages the
+     * offline layer keeps are removed and the switch is counted ([appModuleSwitches]) in one step
+     * ([OfflineStore.clearAnswers]). A part that stamps its copy with the new number therefore read it after the
+     * removal, from the server and not from a kept answer.
+     */
+    internal suspend fun appModulesSwitched() {
+        val store = offline?.store
+        if (store == null) switches.addAndFetch(1L) else store.clearAnswers()
+    }
 
     suspend fun send(
         method: HttpMethod,
@@ -91,7 +123,10 @@ class AuthenticatedApi(
             }
         }
         if (response is ApiResponse.Failure && response.status == UNAUTHORIZED_STATUS) onSessionRejected()
-        if (response is ApiResponse.Success && announces(method, path)) changes.announce()
+        if (response is ApiResponse.Success) {
+            if (OfflineRoutes.switchesAppModule(method, path)) appModulesSwitched()
+            if (announces(method, path)) changes.announce()
+        }
         return response
     }
 

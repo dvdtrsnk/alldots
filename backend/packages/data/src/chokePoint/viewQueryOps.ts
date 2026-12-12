@@ -5,7 +5,10 @@ import {
   listUnreadableDatabaseIds,
   type DatabaseReader,
 } from "../agentGrants/agentDatabaseAccess.js";
-import { closedSensitiveDatabasesOf, hideClosedRollupValues } from "../agentGrants/closedSensitiveAggregationAccess.js";
+import {
+  closedAggregationDatabasesOf,
+  hideClosedRollupValues,
+} from "../agentGrants/closedSensitiveAggregationAccess.js";
 import { projectItemsForRead } from "./itemReadProjection.js";
 // The choke point's read-through-a-view operations: querying a stored view, and raw request-shaped
 // queries against a database or a view. Nothing here writes.
@@ -35,11 +38,12 @@ export function createViewQueryOps(deps: Pick<ChokePointDeps, "pool">) {
 
     /**
      * `POST /api/databases/:id/query`. A `reader` needs `read` on the database (checked in this
-     * transaction) and sees relation targets in databases it may not read as `{ id, hidden: true }`. For
-     * an agent, items of a sensitivity-inheriting database (Files, Transcripts, Inbox) linked to a
-     * sensitive record it may not read are left out of the page and `totalCount`; filtering on a relation
-     * into, or a rollup over, such a database (or sorting by such a rollup) is a `ForbiddenError`, and such
-     * rollups read as `{ value: null, hidden: true }`.
+     * transaction) and sees relation targets in databases it may not read as `{ id, hidden: true }`, except
+     * those in a closed app-module database, which are left out. For an agent, items of a
+     * sensitivity-inheriting database (Files, Transcripts, Inbox) linked to a sensitive record it may not
+     * read are left out of the page and `totalCount`. For a `reader`, filtering on a relation into, or a
+     * rollup over, a sensitive database it may not read or a closed app-module database (or sorting by such
+     * a rollup) is a `ForbiddenError`, and such rollups read as `{ value: null, hidden: true }`.
      */
     async queryDatabaseItems(
       databaseId: string,
@@ -49,7 +53,7 @@ export function createViewQueryOps(deps: Pick<ChokePointDeps, "pool">) {
     ): Promise<viewQuery.QueryViewResult> {
       return withTransaction(pool, async (client) => {
         if (reader !== undefined) await assertReaderDatabaseAccess(client, reader, databaseId, "read");
-        const closed = await closedSensitiveDatabasesOf(client, reader);
+        const closed = await closedAggregationDatabasesOf(client, reader);
         const queried = await stampFromInbox(
           client,
           await viewQuery.queryDatabaseItems(
@@ -94,7 +98,7 @@ export function createViewQueryOps(deps: Pick<ChokePointDeps, "pool">) {
           reader !== undefined && view?.databaseId === null
             ? await listUnreadableDatabaseIds(client, reader)
             : undefined;
-        const closed = await closedSensitiveDatabasesOf(client, reader);
+        const closed = await closedAggregationDatabasesOf(client, reader);
         const queried = await stampFromInbox(
           client,
           await viewQuery.queryViewItems(

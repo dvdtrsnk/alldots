@@ -195,7 +195,10 @@ export function createDatabaseOps(deps: Pick<ChokePointDeps, "pool" | "computedK
         return database;
       });
     },
-    /** `forbidden` for a database the agent's project may not read, or a sensitive one for an external client. */
+    /**
+     * `forbidden` for a database the agent's project may not read, or a sensitive one for an external client; a
+     * closed app-module database is refused to both.
+     */
     async getDatabase(id: string, reader?: DatabaseReader): Promise<DatabaseRow | null> {
       return withTransaction(pool, async (client) => {
         if (reader !== undefined) await assertReaderDatabaseAccess(client, reader, id, "read");

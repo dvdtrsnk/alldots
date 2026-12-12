@@ -68,6 +68,7 @@ class TrashViewModelTest : MainDispatcherTest() {
             AccountUnusedUsage,
             trash,
             FakeAuthRepository(),
+            AccountUnusedAppModules,
         ).trashViewModel()
 
     private suspend fun kotlinx.coroutines.test.TestScope.effectsOf(vm: TrashViewModel): List<TrashEffect> {
@@ -348,6 +349,7 @@ class TrashViewModelTest : MainDispatcherTest() {
                     AccountUnusedUsage,
                     stored,
                     FakeAuthRepository(),
+                    AccountUnusedAppModules,
                 ).trashViewModel()
             }
             runCurrent()
@@ -389,6 +391,7 @@ class TrashViewModelTest : MainDispatcherTest() {
             AccountUnusedUsage,
             trash,
             FakeAuthRepository(),
+            AccountUnusedAppModules,
             changes,
         ).trashViewModel()
         runCurrent()

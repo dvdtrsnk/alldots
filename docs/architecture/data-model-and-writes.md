@@ -411,3 +411,37 @@ empties the write registries.
   transaction that removes dependent schema in other databases (rollups over it, paired relation
   sides, one-directional relations targeting it) and deletes the database. Every
   deleting transaction first re-checks the database under `FOR NO KEY UPDATE`.
+
+## App modules
+
+An app module is an optional part of Alldots (Books, Movies/TV, Recipes) that the signed-in person switches on or
+off. It is not a module-registry manifest: the `library` manifest declares both Books and Movies. The decision
+and its gates are in
+[a disabled app module closes its databases to every reader](../adr/2026-12-10-a-disabled-app-module-closes-its-databases-to-every-reader.md).
+
+- **Catalog** (`data/appModules/appModuleCatalog.ts`). `APP_MODULES` is a constant, ordered list of
+  `{ key, databaseModuleIds }`: a canonical camelCase key and the `owner_module_id` values of the databases the app
+  module owns. `AppModuleKey` is the union of the keys. The catalog is code, so adding an app module is a code change.
+- **Table**. `tenant_app_modules (tenant_id, module_key, enabled, updated_at)` holds one row per catalog key per
+  tenant, primary key `(tenant_id, module_key)`, under the same row-level security as every tenant table. The
+  seed (`seedAppModules`, called by `seedSystem`) inserts every catalog key with `enabled = false`, so a new account
+  starts with every app module off. A catalog key without a row counts as off.
+- **Store** (`data/appModules/appModulesStore.ts`) owns the table: other code calls its functions and writes no SQL
+  against it. The one exception is read-only: `appModules/closedAppModuleDatabases.ts` reads the switch rows
+  (`appModuleClosedSql` is spliced into the access expressions of `agentGrants/agentDatabaseAccess.ts` so one statement
+  decides and locks, `listClosedAppModuleDatabaseIds` and `lockAppModuleSwitchesOfDatabase`), and nothing there writes.
+  A locking `listClosedAppModuleDatabaseIds` first takes every switch row in `module_key` order, as `setAppModules`
+  does, so the scan of `databases` does not decide the order the rows are taken in.
+  `getAppModules` answers every catalog key in catalog order. `setAppModules` works in the caller's transaction: it
+  first inserts a named key that has no row (off), because `FOR UPDATE` locks only rows that exist and the insert waits
+  for a concurrent insert of the same key; it then locks the named rows `FOR UPDATE` in `module_key` order, writes them
+  and returns the state after the write. A value counts as changed when it differs from the locked row.
+- **API** (`data/appModules/appModulesRoutes.ts`). `GET /api/app-modules` answers `{ modules: [{ key, enabled }] }`.
+  `PATCH /api/app-modules` takes `{ modules: { <key>: boolean, … } }`, refuses an unknown key, a non-boolean value, an
+  empty or missing `modules` object and any other top-level field with 400 before writing, and answers the same body as
+  `GET` from the transaction of the write. Both routes answer a signed-in person only. They are custom routes: no
+  generic operation, agent tool or `/mcp` tool exposes them, because a switch is a user preference and not data an
+  agent proposes.
+- **Realtime**. A call of `setAppModules` that changes at least one value publishes after commit the tenant-wide
+  scope `appModules` and `overview`, and one `schema` invalidation per database of each changed app module. A call
+  that changes nothing, or whose transaction rolls back, publishes nothing.

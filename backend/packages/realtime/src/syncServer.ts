@@ -430,6 +430,10 @@ export async function createSyncServer(pool: Pool, options: SyncServerOptions): 
             sendToTenant(tenantId, { type: "invalidate", scope: "mcpServers" });
             return;
           }
+          if (parsed.scope === "appModules") {
+            sendToTenant(tenantId, { type: "invalidate", scope: "appModules" });
+            return;
+          }
           if (
             parsed.scope === "notificationPreferences" ||
             parsed.scope === "badgeCounts" ||

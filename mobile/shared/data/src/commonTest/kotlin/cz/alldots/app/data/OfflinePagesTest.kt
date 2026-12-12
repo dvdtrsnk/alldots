@@ -6,8 +6,10 @@ import cz.alldots.app.domain.PageDocument
 import cz.alldots.app.domain.PageWrite
 import cz.alldots.app.domain.RepositoryResult
 import io.ktor.http.HttpMethod
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -29,8 +31,8 @@ private const val DAY_PATH = "/api/journal/periods/day/2026-11-23"
 /**
  * A server of note pages: each page has Markdown and a version; a `PUT` against another version answers `409`.
  * [down] makes every request go unanswered, [scripted] answers the request of that number (1 for the first) instead,
- * [gone] answers `404` for those items, and [refusing] answers that failure to every `PUT`. An ensured diary page is
- * the item `server-day`.
+ * [gone] answers `404` for those items, and [refusing] answers that failure to every `PUT`. A read waits for [gate]
+ * while one is set. An ensured diary page is the item `server-day`.
  */
 private class PageServer : QueueSender {
     val pages = mutableMapOf<String, String>()
@@ -41,6 +43,7 @@ private class PageServer : QueueSender {
     var down = false
     var refusing: ApiResponse.Failure? = null
     var alwaysStale = false
+    var gate: CompletableDeferred<Unit>? = null
 
     fun put(itemId: String, markdown: String) {
         pages[itemId] = markdown
@@ -60,6 +63,7 @@ private class PageServer : QueueSender {
         sent += "${request.method.value} $itemId"
         val script = scripted[sent.size]
         val refused = refusing
+        if (request.method == HttpMethod.Get) gate?.await()
         return when {
             down -> NO_PAGE_ANSWER
             script != null -> script
@@ -127,6 +131,51 @@ class OfflinePagesTest {
         layer.observed(NO_PAGE_ANSWER)
         assertEquals(PLAN, layer.pages.read("p1").content().markdown)
         assertEquals(listOf("GET p1"), server.sent)
+    }
+
+    @Test fun `a page read from the server that went out before the answers were cleared is answered but not kept`() =
+        runTest {
+            val layer = layer()
+            val gate = CompletableDeferred<Unit>().also { server.gate = it }
+            val read = async { layer.pages.read("p1") }
+            runCurrent()
+
+            layer.store.clearAnswers()
+            gate.complete(Unit)
+
+            assertEquals(PLAN, read.await().content().markdown)
+            server.down = true
+            layer.observed(NO_PAGE_ANSWER)
+            assertEquals(FailureKind.UNAVAILABLE, layer.pages.read("p1").failure())
+        }
+
+    @Test fun `a page read after the answers were cleared is kept again`() = runTest {
+        val layer = layer()
+        layer.pages.read("p1")
+        layer.store.clearAnswers()
+        server.down = true
+        layer.observed(NO_PAGE_ANSWER)
+        assertEquals(FailureKind.UNAVAILABLE, layer.pages.read("p1").failure())
+
+        server.down = false
+        layer.frameArrived()
+        assertEquals(PLAN, layer.pages.read("p1").content().markdown)
+        server.down = true
+        layer.observed(NO_PAGE_ANSWER)
+        assertEquals(PLAN, layer.pages.read("p1").content().markdown)
+    }
+
+    @Test fun `a page with text that waits for the server stays when the answers are cleared`() = runTest {
+        val layer = layer()
+        layer.pages.read("p1")
+        server.down = true
+        layer.observed(NO_PAGE_ANSWER)
+        layer.pages.write("p1", "# Plan\n\nWritten offline", "\"v1\"", PLAN)
+
+        layer.store.clearAnswers()
+
+        assertEquals("# Plan\n\nWritten offline", layer.pages.localText("p1"))
+        assertEquals("# Plan\n\nWritten offline", layer.pages.read("p1").content().markdown)
     }
 
     @Test fun `a frame after a request without an answer reads the changed page from the server`() = runTest {

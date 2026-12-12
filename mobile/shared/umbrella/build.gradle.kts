@@ -21,6 +21,11 @@ kotlin {
             api(project(":shared:core"))
         }
         commonTest.dependencies { implementation(libs.coroutines.test) }
+        // A real WebSocket server on the loopback interface, for the tests that run the window's sync socket on the JVM.
+        jvmTest.dependencies {
+            implementation(libs.ktor.server.cio)
+            implementation(libs.ktor.server.websockets)
+        }
     }
 }
 skie { analytics.enabled.set(false) }

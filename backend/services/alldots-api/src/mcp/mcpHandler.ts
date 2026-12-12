@@ -106,7 +106,7 @@ function readClientName(clientInfo: unknown): string | null {
  * capability subset.
  * 2. A human session: `{ userId, externalClient: true }` with no `runId`, so the approval gate is a
  * no-op as on REST. `externalClient` makes the data layer refuse every sensitive database, which a
- * REST call of the same user still reads.
+ * REST call of the same user still reads, and every database of a disabled app module.
  * Module tools follow the same split: a run credential sees `mcp`-declared tools of modules its
  * project holds grants for and its list names; a human session sees the `mcp`-declared tools of the
  * active modules, each running as its user without approval. An ungranted and an unknown tool name

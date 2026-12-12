@@ -173,7 +173,10 @@ export interface PageSummary {
     title: string;
     databaseKey: string | null;
     journal?: { type: string; period: string };
-    /** An ancestor in a database the agent's project may not read: only its id, no title and no database key. */
+    /**
+     * An ancestor in a database the agent's project may not read: only its id, no title and no database key. An
+     * ancestor in a closed app-module database is left out of the trail.
+     */
     hidden?: true;
   }> | null;
 }
