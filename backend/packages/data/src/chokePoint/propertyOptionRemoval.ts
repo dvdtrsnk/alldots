@@ -9,7 +9,7 @@ import * as itemsStore from "./itemsStore.js";
 import { updateItemWithClient } from "./itemWrites.js";
 import * as propertiesStore from "./propertiesStore.js";
 import { enqueuePropertySearchReindex } from "./propertyOps.js";
-import { assertReaderPropertyWrite } from "./readerObjectAccess.js";
+import { assertReaderPropertyOptionWrite } from "./readerObjectAccess.js";
 import { SYSTEM_WRITER } from "./writerKind.js";
 
 /** `value` holds `optionKey` (as itself or in an array); a select is left empty, a multi_select without the key. */
@@ -40,7 +40,7 @@ export function createPropertyOptionRemovalOps(deps: Pick<ChokePointDeps, "pool"
       reader?: DatabaseReader,
     ): Promise<void> {
       await withTransaction(pool, async (client) => {
-        if (reader !== undefined) await assertReaderPropertyWrite(client, reader, propertyId);
+        if (reader !== undefined) await assertReaderPropertyOptionWrite(client, reader, propertyId, optionKey);
         const { property } = await propertiesStore.removePropertyOption(client, propertyId, optionKey);
         const holders = await itemsStore.lockItemsHoldingOption(client, property.databaseId, property.key, optionKey);
         for (const item of holders) {

@@ -30,12 +30,14 @@ import { createDispatcher } from "../app.js";
 // The options of the databases an Inbox item type may target, as the schema routes tell them over REST on the person's
 // session and the property tools over `/mcp` on a person's own token (an external client) and on an agent run's
 // credential: the option of a database a disabled app module owns is left out, and told again, unchanged, once the app
-// module is on. The switches are written by the production route, `PATCH /api/app-modules`; a new tenant starts with
-// every app module off.
+// module is on. An option route that names such an option is refused 403 `app_module_disabled` on the person's session
+// (the option operations are REST only). The switches are written by the production route, `PATCH /api/app-modules`;
+// a new tenant starts with every app module off.
 
 const PASSWORD = "s3cret-password";
 const TARGET_KEY = "targetDatabase";
 const MODULE_KEYS: readonly AppModuleKey[] = APP_MODULES.map(({ key }) => key);
+const OPTION_LABELS: Record<AppModuleKey, string> = { books: "Books", movies: "Movies", recipes: "Recipes" };
 const tmpBlobDir = join(tmpdir(), `alldots-test-blobs-${randomUUID()}`);
 
 const noopMailer: PasswordResetMailer = {
@@ -53,6 +55,7 @@ const propertyWithOptionsSchema = z.looseObject({ key: z.string(), options: opti
 const schemaBodySchema = z.looseObject({
   databases: z.array(z.looseObject({ databaseId: z.string(), properties: z.array(propertyWithOptionsSchema) })),
 });
+const restErrorBodySchema = z.object({ error: z.object({ code: z.string() }) });
 const rpcBodySchema = z.object({
   result: z.object({ content: z.array(z.object({ text: z.string() })) }).optional(),
   error: z.unknown().optional(),
@@ -136,6 +139,13 @@ describe("the options of the Inbox item type targets over REST and /mcp", () => 
       const answer = await rest("POST", `/api/properties/${targetProperty.id}/options`, { label });
       expect(answer.status).toBe(201);
     }
+    // Every option of an app module then has a stored label, so a label can be taken by one. The option of Recipes is
+    // written while the app module is on: a write that names it is refused while it is off.
+    await setModules({ recipes: true });
+    const labelled = await rest("PATCH", `/api/properties/${targetProperty.id}/options/recipes`, {
+      label: OPTION_LABELS.recipes,
+    });
+    expect(labelled.status).toBe(200);
   }, 180_000);
 
   afterAll(async () => {
@@ -155,6 +165,16 @@ describe("the options of the Inbox item type targets over REST and /mcp", () => 
   /** The production write of the switches. */
   async function setModules(modules: Partial<Record<AppModuleKey, boolean>>): Promise<void> {
     expect((await rest("PATCH", "/api/app-modules", { modules })).status).toBe(200);
+  }
+
+  /** The status and the text of an answer, for routes that answer no JSON body. */
+  async function send(method: string, path: string, body?: unknown): Promise<{ status: number; text: string }> {
+    const response = await fetch(`${baseUrl}${path}`, {
+      method,
+      headers: humanHeaders,
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    return { status: response.status, text: await response.text() };
   }
 
   async function okBody(method: string, path: string, body?: unknown): Promise<unknown> {
@@ -281,5 +301,61 @@ describe("the options of the Inbox item type targets over REST and /mcp", () => 
         expect(await optionKeys()).toEqual(open);
       },
     );
+  });
+
+  describe("the option routes", () => {
+    /** The options of `targetDatabase` the person is told, in full. */
+    const toldOptions = async (): Promise<unknown> =>
+      propertyWithConfigOptionsSchema.parse(await okBody("GET", `/api/properties/${targetProperty.id}`)).config.options;
+
+    const WRITES: {
+      name: string;
+      call: (key: AppModuleKey) => Promise<{ status: number; text: string }>;
+      statusWhenOn: number;
+    }[] = [
+      {
+        name: "POST /api/properties/:id/options with the label of the option",
+        call: (key) => send("POST", `/api/properties/${targetProperty.id}/options`, { label: OPTION_LABELS[key] }),
+        // The label is still taken.
+        statusWhenOn: 409,
+      },
+      {
+        name: "PATCH /api/properties/:id/options/:key",
+        call: (key) => send("PATCH", `/api/properties/${targetProperty.id}/options/${key}`, { color: "#336699" }),
+        statusWhenOn: 200,
+      },
+      {
+        name: "DELETE /api/properties/:id/options/:key",
+        call: (key) => send("DELETE", `/api/properties/${targetProperty.id}/options/${key}`),
+        statusWhenOn: 204,
+      },
+    ];
+
+    describe.each(MODULE_KEYS)("the option of %s", (moduleKey) => {
+      it.each(WRITES)(
+        "answers 403 app_module_disabled to $name while the app module is off, writes nothing, and serves it once it is on",
+        async ({ call, statusWhenOn }) => {
+          await setModules({ books: true, movies: true, recipes: true });
+          const before = await toldOptions();
+
+          await setModules({ [moduleKey]: false });
+          const refused = await call(moduleKey);
+
+          expect(refused.status).toBe(403);
+          expect(restErrorBodySchema.parse(JSON.parse(refused.text)).error.code).toBe("app_module_disabled");
+          await setModules({ [moduleKey]: true });
+          expect(await toldOptions()).toEqual(before);
+
+          expect((await call(moduleKey)).status).toBe(statusWhenOn);
+          if (statusWhenOn === 204) {
+            // Put it back with the key and label it had, for the tests that follow.
+            const restored = await rest("POST", `/api/properties/${targetProperty.id}/options`, {
+              label: OPTION_LABELS[moduleKey],
+            });
+            expect(restored.status).toBe(201);
+          }
+        },
+      );
+    });
   });
 });

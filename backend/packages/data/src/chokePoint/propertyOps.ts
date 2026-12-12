@@ -5,7 +5,7 @@
 import type { PoolClient } from "pg";
 import { runAfterCommit, withTransaction } from "../db/pool.js";
 import { notifyInvalidation } from "../realtimeHook.js";
-import { ForbiddenError, NotFoundError, ValidationError } from "../errors.js";
+import { ForbiddenError, NotFoundError, OptionLabelExistsError, ValidationError } from "../errors.js";
 import type { DatabaseRow, PropertyRow, PropertyType } from "../types.js";
 import type { ChokePointDeps } from "./chokePointDeps.js";
 import * as propertiesStore from "./propertiesStore.js";
@@ -25,10 +25,12 @@ import {
   leaveOutClosedDatabaseOptionsOfProperties,
   leaveOutClosedDatabaseOptionsOfProperty,
 } from "../appModules/closedDatabaseOptions.js";
+import { assertPropertyOptionAppModuleOpen } from "./databaseGuards.js";
 import {
   assertReaderDatabaseRead,
   assertReaderDatabaseWrite,
   assertReaderPropertyAccess,
+  assertReaderPropertyOptionWrite,
   assertReaderPropertyWrite,
 } from "./readerObjectAccess.js";
 import {
@@ -235,7 +237,9 @@ export function createPropertyOps(deps: Pick<ChokePointDeps, "pool" | "computedK
      * `app_module_disabled`, also when the other side of a relation lies in it. `listProperties`, `getProperty` and
      * `findPropertiesByKey` also leave out a relation property into a closed app-module database for a reader: it
      * does not exist for it, as in the schema. They and the answer of `updateProperty` and
-     * `updatePropertyWithDatabase` leave out the options that name a closed app-module database too.
+     * `updatePropertyWithDatabase` leave out the options that name a closed app-module database too, and
+     * `addPropertyOption` (for a label such an option has), `updatePropertyOption` and `removePropertyOption` refuse a
+     * write that names one with 403 `app_module_disabled`. The stored property keeps every option.
      */
     async listProperties(databaseId: string, reader?: DatabaseReader): Promise<PropertyRow[]> {
       return withTransaction(pool, async (client) => {
@@ -416,7 +420,17 @@ export function createPropertyOps(deps: Pick<ChokePointDeps, "pool" | "computedK
       const catalogResolver = await getOptionCatalogResolver();
       return withTransaction(pool, async (client) => {
         if (reader !== undefined) await assertReaderPropertyWrite(client, reader, propertyId);
-        const written = await propertiesStore.addPropertyOption(client, propertyId, input, catalogResolver);
+        let written: propertiesStore.PropertyOptionWrite;
+        try {
+          written = await propertiesStore.addPropertyOption(client, propertyId, input, catalogResolver);
+        } catch (error) {
+          // A label taken by an option of a disabled app module is refused as a write to that option, so the refusal
+          // does not name its key.
+          if (reader !== undefined && error instanceof OptionLabelExistsError) {
+            await assertPropertyOptionAppModuleOpen(client, propertyId, error.details.key);
+          }
+          throw error;
+        }
         return finishOptionWrite(client, written, catalogResolver, "en", actingUserId);
       });
     },
@@ -435,7 +449,7 @@ export function createPropertyOps(deps: Pick<ChokePointDeps, "pool" | "computedK
     ): Promise<ResolvedOption> {
       const catalogResolver = await getOptionCatalogResolver();
       return withTransaction(pool, async (client) => {
-        if (reader !== undefined) await assertReaderPropertyWrite(client, reader, propertyId);
+        if (reader !== undefined) await assertReaderPropertyOptionWrite(client, reader, propertyId, optionKey);
         const written = await propertiesStore.updatePropertyOption(
           client,
           propertyId,

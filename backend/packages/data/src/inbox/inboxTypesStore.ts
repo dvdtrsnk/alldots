@@ -43,14 +43,9 @@ function isProcessingMethod(value: unknown): value is ProcessingMethod {
  * property creation while this must point at any of `INBOX_TYPE_TARGET_DATABASES`.
  *
  * The arguments are the values in effect after the write (merged with the existing item on an update), never a
- * partial patch. The refusal of a target lists the targets without the ones in `closedTargets`, the module ids of
- * the databases of a disabled app module, but accepts them as before.
+ * partial patch.
  */
-export function assertValidProcessingConfig(
-  resolvedMethod: unknown,
-  resolvedTarget: unknown,
-  closedTargets: ReadonlySet<string> = new Set(),
-): void {
+export function assertValidProcessingConfig(resolvedMethod: unknown, resolvedTarget: unknown): void {
   if (resolvedMethod === undefined || resolvedMethod === null) {
     if (resolvedTarget !== undefined && resolvedTarget !== null) {
       throw new ValidationError("'targetDatabase' requires 'processingMethod' to be 'database'", {
@@ -77,7 +72,7 @@ export function assertValidProcessingConfig(
       !(INBOX_TYPE_TARGET_DATABASES as readonly string[]).includes(resolvedTarget)
     ) {
       throw new ValidationError(
-        `processingMethod 'database' requires 'targetDatabase' to be one of ${INBOX_TYPE_TARGET_DATABASES.filter((target) => !closedTargets.has(target)).join(", ")}`,
+        `processingMethod 'database' requires 'targetDatabase' to be one of ${INBOX_TYPE_TARGET_DATABASES.join(", ")}`,
         {
           field: "targetDatabase",
         },

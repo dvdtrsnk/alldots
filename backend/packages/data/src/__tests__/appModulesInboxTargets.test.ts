@@ -258,7 +258,7 @@ describe("recognition", () => {
       // A model that names the Recipes database whether or not it was told it may; the writable targets of a closed
       // database are empty, so the computation binds the candidate to no database id.
       const compute = (): Promise<ProposalComputationResult> => {
-        const candidate = { targetDatabaseKey: RECIPES_MODULE_ID, confidence: 0.95 };
+        const candidate = { targetDatabaseKey: RECIPES_MODULE_ID, confidence: 0.95 } as const;
         return Promise.resolve({
           properties: { name: "Beef goulash" },
           candidates: [candidate],
