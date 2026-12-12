@@ -3,11 +3,13 @@ import type { Pool, PoolClient } from "pg";
 import { loadModuleCatalogs, resolveCatalogLabel, type ModuleCatalogs } from "@alldots/module-registry";
 import { z } from "zod";
 import { getAiUsageSummary } from "../aiGateway/aiUsageSummary.js";
+import { projectOwnsClosedDatabaseSql } from "../appModules/closedAppModuleDatabases.js";
 import { problemSourceClosedSql } from "../appModules/closedProblemSources.js";
 import { getTenantUserLocale } from "../auth/usersStore.js";
 import { getItemsByIds } from "../chokePoint/itemsStore.js";
 import { withTransaction } from "../db/pool.js";
 import { readRestoreTestOutcome, RESTORE_TEST_CHECK_KEY } from "../observability/restoreTestResult.js";
+import { closedAppModuleHeartbeatSql } from "../scheduler/closedAppModuleHeartbeats.js";
 import { getSystemTimezone } from "../systemSettings.js";
 import { assertValidTimezone } from "../timezone.js";
 import { readSempResolvedRecent } from "./sempStatusResolved.js";
@@ -146,8 +148,12 @@ async function readSempStatusInTransaction<Extra>(
       }),
     )
     .parse(mailboxRows.rows);
+  // A run of a disabled app module's system project or of one of its heartbeats is no activity to tell the person of.
   const latestRun = await client.query<Record<string, unknown>>(
-    `SELECT max(started_at) AS last_activity_at FROM agent_runs WHERE tenant_id = app_tenant_default()`,
+    `SELECT max(r.started_at) AS last_activity_at FROM agent_runs r
+      WHERE r.tenant_id = app_tenant_default() AND NOT ${projectOwnsClosedDatabaseSql("r.project_item_id")}
+        AND NOT EXISTS (SELECT 1 FROM project_heartbeats h
+                         WHERE h.tenant_id = r.tenant_id AND h.id = r.heartbeat_id AND ${closedAppModuleHeartbeatSql("h")})`,
   );
   const latestActivity = z.object({ last_activity_at: z.date().nullable() }).parse(latestRun.rows[0]);
   const backupRows = await client.query<Record<string, unknown>>(

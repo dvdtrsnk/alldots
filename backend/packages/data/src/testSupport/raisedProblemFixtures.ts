@@ -11,14 +11,18 @@ import { writeNotification } from "../notifications/notify.js";
 import { projectAgentGuidanceStore } from "../projectAgentGuidanceStore.js";
 import { CORE_AGENT_RUN_ACTION_ID, coreAgentRunAction, createActionRegistry } from "../scheduler/actions.js";
 import { createHeartbeatFireAgentTask } from "../scheduler/sweep.js";
-import { agentHeartbeatProblemKey, agentRunProblemKey } from "../semp/agentProblemKeys.js";
+import { agentHeartbeatProblemKey, agentReplyProblemKey, agentRunProblemKey } from "../semp/agentProblemKeys.js";
+import { raiseAgentReplyProblem } from "../semp/agentReplyProblems.js";
 import { createGuidanceProblemWriter } from "../semp/guidanceProblemWriter.js";
+import { claimSempMessage, finishSempMessageTurn } from "../semp/sempMessagesStore.js";
 import { guidanceProblemKey } from "../semp/sourceProblemKeys.js";
+import { sendSempMessage } from "../sempThreads/sempThreadsStore.js";
 import { behaviorDriftContradiction } from "./appModuleLeakGuidance.js";
 
-// The raise points that tell the person of a failure at a project: a heartbeat whose fire failed, a run that failed, and
-// a guidance drift finding, active or dismissed. Each is written through the code that raises it in production, so a
-// test can switch an app module off and ask what the person is still told of its system project.
+// The raise points that tell the person of a failure at a project: a heartbeat whose fire failed, a reply the person
+// asked of its tick thread that failed, a run that failed, and a guidance drift finding, active or dismissed. Each is
+// written through the code that raises it in production, so a test can switch an app module off and ask what the person
+// is still told of its system project.
 
 /** The tenant a fixture writes in; the admin pool only reads back the ids that the production writes made. */
 export interface RaisedScope {
@@ -34,10 +38,20 @@ export interface RaisedProblem {
   notificationId: string;
 }
 
+/** A reply of Semp that failed: the thread it was sent in and the `reply` problem of the failed attempt. */
+export interface RaisedAtReply {
+  threadId: string;
+  /** The assistant message of the failed attempt, which the retry and open-chat actions of the status report name. */
+  messageId: string;
+  problem: RaisedProblem;
+}
+
 /** A heartbeat whose final fire failed: its tick thread, the failed run, and what each of them raised. */
 export interface RaisedAtHeartbeat {
   heartbeatId: string;
   threadId: string;
+  /** A message the person sent into the tick thread, whose reply then failed. */
+  reply: RaisedAtReply;
   /** The `heartbeat_error` notification of the failed fire. */
   heartbeatErrorId: string;
   runId: string;
@@ -73,6 +87,8 @@ export interface RaisedAtProject {
 }
 
 const INJECTED_FAILURE = "The agent run failed on purpose";
+/** What the person sends: it names nothing of a project, so only the thread it lands in can give it away. */
+const REPLY_PROMPT = "Please try that again";
 
 function inTenantOf<T>(scope: RaisedScope, fn: () => Promise<T>): Promise<T> {
   return runInTenant(scope.tenantId, fn);
@@ -127,10 +143,41 @@ export async function nameTestProject(scope: RaisedScope, projectItemId: string,
 }
 
 /**
+ * The person sends a message into the thread (a new chat thread when `threadId` is omitted), the turn claims it and ends
+ * as an error, and the reply's problem is raised in the same transaction, as the Semp message task does for a failed
+ * turn. Runs whether or not the app module of a tick thread is on, as a turn that started before the switch does.
+ */
+export async function failReply(scope: RaisedScope, threadId?: string): Promise<RaisedAtReply> {
+  const turn = await inTenantOf(scope, () =>
+    withTransaction(scope.pool, async (client) => {
+      const sent = await sendSempMessage(client, {
+        ...(threadId === undefined ? {} : { threadId }),
+        text: REPLY_PROMPT,
+        context: [],
+        hasContext: false,
+      });
+      if (!(await claimSempMessage(client, sent.threadId, sent.assistantMessageId))) {
+        throw new Error(`The reply ${sent.assistantMessageId} could not be claimed`);
+      }
+      if (!(await finishSempMessageTurn(client, sent.assistantMessageId, { status: "error" }))) {
+        throw new Error(`The reply ${sent.assistantMessageId} could not be failed`);
+      }
+      await raiseAgentReplyProblem(client, sent.assistantMessageId);
+      return sent;
+    }),
+  );
+  return {
+    threadId: turn.threadId,
+    messageId: turn.assistantMessageId,
+    problem: await problemOf(scope, agentReplyProblemKey(turn.messageId)),
+  };
+}
+
+/**
  * Fails the final attempt of the heartbeat's fire, as the sweep's fire job does when the agent run it starts fails: the
- * run, its tick thread, the `agent_run_error` and `heartbeat_error` notifications and the heartbeat's problem. The
- * heartbeat's action is `core.agentRun`. Runs whether or not the heartbeat's app module is on, as a job queued before
- * the switch does.
+ * run, its tick thread, the `agent_run_error` and `heartbeat_error` notifications and the heartbeat's problem. Then the
+ * person writes into the tick thread and that reply fails too (`failReply`). The heartbeat's action is `core.agentRun`.
+ * Runs whether or not the heartbeat's app module is on, as a job queued before the switch does.
  */
 export async function failHeartbeat(
   scope: RaisedScope,
@@ -163,9 +210,11 @@ export async function failHeartbeat(
     "SELECT id FROM semp_threads WHERE tenant_id = $1 AND kind = 'tick' AND heartbeat_id = $2",
     [scope.tenantId, heartbeat.id],
   );
+  const threadId = onlyRow(threads, `tick thread of heartbeat ${heartbeat.id}`).id;
   return {
     heartbeatId: heartbeat.id,
-    threadId: onlyRow(threads, `tick thread of heartbeat ${heartbeat.id}`).id,
+    threadId,
+    reply: await failReply(scope, threadId),
     heartbeatErrorId: await notificationIdOf(scope, {
       kind: "heartbeat_error",
       sourceTable: "project_heartbeats",
@@ -276,9 +325,17 @@ export async function raiseAtProject(
   };
 }
 
-/** The ids of what was raised at a project and at heartbeats that fail elsewhere, as the lists a reader shows. */
-export function raisedIdsOf(raised: { project: RaisedAtProject; heartbeats?: readonly RaisedAtHeartbeat[] }): {
-  /** The active problems: the failing heartbeats', the run's and the active finding's. */
+/**
+ * The ids of what was raised at a project, at heartbeats that fail elsewhere and in threads that belong to no project,
+ * as the lists a reader shows.
+ */
+export function raisedIdsOf(raised: {
+  project: RaisedAtProject;
+  heartbeats?: readonly RaisedAtHeartbeat[];
+  /** Replies that failed in a thread of no heartbeat, such as a chat thread. */
+  replies?: readonly RaisedAtReply[];
+}): {
+  /** The active problems: those of the failing heartbeats and their replies, of the run, the finding and `replies`. */
   activeProblems: string[];
   /** The problem of the dismissed finding. */
   resolvedProblems: string[];
@@ -286,12 +343,19 @@ export function raisedIdsOf(raised: { project: RaisedAtProject; heartbeats?: rea
   notifications: string[];
   /** The notifications that announce a problem, the only ones of these that are pushed. */
   problemNotifications: string[];
-  /** The runs, threads and heartbeats that no reader may name. */
+  /** What the raised rows are about: heartbeats, threads, replies, runs and findings. */
   sources: string[];
+  /** What `resolveNotificationsBySource` is asked for to resolve every notification of `notifications`. */
+  notificationSources: Array<{ sourceTable: string; sourceId: string }>;
 } {
-  const { project, heartbeats = [] } = raised;
+  const { project, heartbeats = [], replies = [] } = raised;
   const failing = [project.heartbeat, ...heartbeats];
-  const problems = [...failing.map((heartbeat) => heartbeat.problem), project.run.problem, project.finding.problem];
+  const problems = [
+    ...failing.flatMap((heartbeat) => [heartbeat.problem, heartbeat.reply.problem]),
+    project.run.problem,
+    project.finding.problem,
+    ...replies.map((reply) => reply.problem),
+  ];
   return {
     activeProblems: problems.map(({ problemId }) => problemId),
     resolvedProblems: [project.dismissed.problem.problemId],
@@ -306,9 +370,24 @@ export function raisedIdsOf(raised: { project: RaisedAtProject; heartbeats?: rea
     ],
     problemNotifications: [...problems, project.dismissed.problem].map(({ notificationId }) => notificationId),
     sources: [
-      ...failing.flatMap((heartbeat) => [heartbeat.threadId, heartbeat.runId]),
+      ...failing.flatMap((heartbeat) => [heartbeat.heartbeatId, heartbeat.threadId, heartbeat.runId]),
+      ...failing.map((heartbeat) => heartbeat.reply.messageId),
       project.run.runId,
       project.finding.findingId,
+      ...replies.flatMap((reply) => [reply.threadId, reply.messageId]),
+    ],
+    notificationSources: [
+      ...failing.flatMap((heartbeat) => [
+        { sourceTable: "project_heartbeats", sourceId: heartbeat.heartbeatId },
+        { sourceTable: "agent_runs", sourceId: heartbeat.runId },
+      ]),
+      { sourceTable: "agent_runs", sourceId: project.run.runId },
+      { sourceTable: "agent_guidance_drift_findings", sourceId: project.finding.findingId },
+      { sourceTable: "agent_guidance_drift_findings", sourceId: project.dismissed.findingId },
+      ...[...problems, project.dismissed.problem].map(({ problemId }) => ({
+        sourceTable: "semp_problems",
+        sourceId: problemId,
+      })),
     ],
   };
 }

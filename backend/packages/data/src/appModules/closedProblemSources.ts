@@ -19,7 +19,8 @@ import { AUTOMATION_PROBLEM_KEY_PREFIX } from "../semp/sourceProblemKeys.js";
 // - A project: the system project that owns a closed database. A problem keeps the project it was raised for
 //   (`project_item_id`: a failed run, a guidance drift finding) and is left out with it.
 // - A heartbeat: one of the project, or an `onItemEvent` heartbeat whose rule names a closed database
-//   (`closedAppModuleHeartbeatSql`). Its failed fire, its problem and the failed runs it started are left out.
+//   (`closedAppModuleHeartbeatSql`). Its failed fire, its problem, the failed runs it started and the failed replies in
+//   its tick thread (a problem whose source is a message of that thread) are left out.
 // - A guidance drift finding of such a project, with its two notifications (found, resolved).
 //
 // A problem that names none of these and a notification of another kind name nothing of an app module's, so they are
@@ -29,6 +30,7 @@ import { AUTOMATION_PROBLEM_KEY_PREFIX } from "../semp/sourceProblemKeys.js";
 const ITEM_SOURCE_TABLE = "item_automation";
 const PROBLEM_SOURCE_TABLE = "semp_problems";
 const HEARTBEAT_SOURCE_TABLE = "project_heartbeats";
+const MESSAGE_SOURCE_TABLE = "semp_messages";
 const RUN_SOURCE_TABLE = "agent_runs";
 const FINDING_SOURCE_TABLE = "agent_guidance_drift_findings";
 const AUTOMATION_ERROR_KIND = "automation_error" satisfies NotificationKind;
@@ -80,6 +82,24 @@ function heartbeatClosedSql(heartbeatIdSql: string, tenantIdSql: string): string
 }
 
 /**
+ * An SQL expression: the id of the heartbeat the `semp_problems` row aliased `problemAlias` is about, or NULL when it is
+ * about none. That is its source when this is a heartbeat, and the heartbeat of the tick thread when it is a message
+ * (the `reply` problem of an attempt the person asked of a tick thread). A message of any other thread is about no
+ * heartbeat. `problemAlias` is a table alias written by the caller, never taken from a request.
+ */
+function problemHeartbeatIdSql(problemAlias: string): string {
+  return `(CASE ${problemAlias}.source_table
+    WHEN ${sqlLiteral(HEARTBEAT_SOURCE_TABLE)} THEN ${problemAlias}.source_id
+    WHEN ${sqlLiteral(MESSAGE_SOURCE_TABLE)}
+      THEN (SELECT tick_thread.heartbeat_id FROM semp_messages source_message
+              JOIN semp_threads tick_thread
+                ON tick_thread.tenant_id = source_message.tenant_id AND tick_thread.id = source_message.thread_id
+               AND tick_thread.kind = 'tick'
+             WHERE source_message.id = ${problemAlias}.source_id AND source_message.tenant_id = ${problemAlias}.tenant_id)
+  END)`;
+}
+
+/**
  * A boolean SQL expression: true when the `semp_problems` row aliased `problemAlias` has an item of a closed database as
  * its source, or is the Library problem of a closed database (its key `automation:<id>` names the database, so it stays
  * closed after the first failing item it names was purged). `problemAlias` is a table alias written by the caller,
@@ -99,14 +119,13 @@ function problemItemSourceClosedSql(problemAlias: string): string {
  * A boolean SQL expression: true when the `semp_problems` row aliased `problemAlias`, active or resolved, has an item
  * of a closed database as its source, or is the Library problem of a closed database (its key `automation:<id>` names
  * the database, so it stays closed after the first failing item it names was purged), or is the problem of a heartbeat
- * a disabled app module owns, or was raised for a project that owns a closed database (`project_item_id`: a failed run,
- * a guidance drift finding). `problemAlias` is a table alias written by the caller (`p`), never taken from a request.
- * Reads the switches without a lock, like the other listings.
+ * a disabled app module owns or of a reply in its tick thread, or was raised for a project that owns a closed database
+ * (`project_item_id`: a failed run, a guidance drift finding). `problemAlias` is a table alias written by the caller
+ * (`p`), never taken from a request. Reads the switches without a lock, like the other listings.
  */
 export function problemSourceClosedSql(problemAlias: string): string {
   return `(${problemItemSourceClosedSql(problemAlias)}
-    OR (${problemAlias}.source_table = ${sqlLiteral(HEARTBEAT_SOURCE_TABLE)}
-      AND ${heartbeatClosedSql(`${problemAlias}.source_id`, `${problemAlias}.tenant_id`)})
+    OR ${heartbeatClosedSql(problemHeartbeatIdSql(problemAlias), `${problemAlias}.tenant_id`)}
     OR ${projectOwnsClosedDatabaseSql(`${problemAlias}.project_item_id`)})`;
 }
 
@@ -140,9 +159,8 @@ export function notificationSourceClosedSql(notificationAlias: string): string {
       THEN (SELECT source_run.heartbeat_id FROM agent_runs source_run
              WHERE source_run.id = ${sourceId} AND source_run.tenant_id = ${tenantId})
     WHEN ${problem}
-      THEN (SELECT source_problem.source_id FROM semp_problems source_problem
-             WHERE source_problem.id = ${sourceId} AND source_problem.tenant_id = ${tenantId}
-               AND source_problem.source_table = ${sqlLiteral(HEARTBEAT_SOURCE_TABLE)})
+      THEN (SELECT ${problemHeartbeatIdSql("source_problem")} FROM semp_problems source_problem
+             WHERE source_problem.id = ${sourceId} AND source_problem.tenant_id = ${tenantId})
   END)`;
   const projectId = `(CASE
     WHEN ${runError}

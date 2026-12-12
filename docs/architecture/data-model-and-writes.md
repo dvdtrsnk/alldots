@@ -638,13 +638,17 @@ and its gates are in
   `resolvedRecent`, whose titles name the database or the item. The Library problem is keyed per database
   (`automation:<databaseId>`) and keeps the first failing item as its source, so the database named by the key closes
   it too: it stays closed after that item was purged. A problem is left out as well when its source is a heartbeat a
-  disabled app module owns (`source_table` `project_heartbeats`, see *Heartbeats* below) or when it was raised for a
-  project that owns a closed database (`project_item_id`: a failed run of the project, a guidance drift finding of its
-  guidance); the status then lists no problem, project name, retry or open-project action that names the system project
-  or one of its heartbeats, runs or threads. A notification is left out when it is an `automation_error` with such a
-  source, a `semp_problem` whose problem has one of the sources above, a `heartbeat_error` of a heartbeat a disabled
-  app module owns, an `agent_run_error` of a run that such a heartbeat started or that ran in a project that owns a
-  closed database, an `agent_guidance_drift` or `agent_guidance_drift_resolved` about a finding of such a project, or
+  disabled app module owns (`source_table` `project_heartbeats`, see *Heartbeats* below), when its source is a message
+  of the tick thread of such a heartbeat (`source_table` `semp_messages`: the `reply` problem of an attempt the person
+  asked of that thread), or when it was raised for a project that owns a closed database (`project_item_id`: a failed
+  run of the project, a guidance drift finding of its guidance); the status then lists no problem, project name, retry,
+  open-chat or open-project action that names the system project or one of its heartbeats, runs, messages or threads,
+  and the `agents` service's `lastActivityAt` is the start of the latest run that neither ran in such a project nor was
+  started by such a heartbeat. A reply problem of any other thread is listed as before. A notification is left out when it is an
+  `automation_error` with such a source, a `semp_problem` whose problem has one of the sources above, a
+  `heartbeat_error` of a heartbeat a disabled app module owns, an `agent_run_error` of a run that such a heartbeat
+  started or that ran in a project that owns a closed database, an `agent_guidance_drift` or
+  `agent_guidance_drift_resolved` about a finding of such a project, or
   an `approval_pending` whose approval request names closed data (see *Approval
   requests and their notifications* below): it is not in `GET /api/notifications/unread` or `/resolved`, `POST
   /api/notifications/mark-all-read` leaves it unread, `POST /api/notifications/:id/visit` answers it as an unknown id,

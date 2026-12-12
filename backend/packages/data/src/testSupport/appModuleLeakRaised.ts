@@ -8,13 +8,16 @@ import {
 
 /**
  * What failed at an app module's system project and at the heartbeat of the agent's project that watches its database:
- * the problems and notifications of the failed fire, the failed run and the guidance drift finding, written through
- * the code that raises them while the app module is on.
+ * the problems and notifications of the failed fire, the failed reply in its tick thread, the failed run and the
+ * guidance drift finding, written through the code that raises them while the app module is on.
  */
 export interface AppModuleLeakRaised {
-  /** The failed fire of the system project's heartbeat, a failed run of the project, an active and a dismissed finding. */
+  /**
+   * The failed fire of the system project's heartbeat and the failed reply in its tick thread, a failed run of the
+   * project, an active and a dismissed finding.
+   */
   project: RaisedAtProject;
-  /** The failed fire of the heartbeat of the agent's project, a visible project, whose rule names the database. */
+  /** The failed fire and reply of the heartbeat of the agent's project, a visible project, whose rule names the database. */
   watching: RaisedAtHeartbeat;
   /** The names of the two failing heartbeats, which their tick threads and notifications carry. */
   heartbeatNames: string[];

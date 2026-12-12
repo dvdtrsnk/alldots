@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Pool } from "pg";
 import { runAsSystem, runInTenant } from "@alldots/shared";
+import { createAgentRun, finishAgentRun } from "../agentRuns/agentRunsStore.js";
 import { setTenantAiBudget } from "../aiGateway/tenantAiBudgetsStore.js";
 import type { AppModuleKey } from "../appModules/appModuleCatalog.js";
 import { createUser } from "../auth/usersStore.js";
@@ -23,6 +24,8 @@ import type { PushSenders } from "../push/pushSenders.js";
 import { CORE_AGENT_RUN_ACTION_ID } from "../scheduler/actions.js";
 import { createHeartbeat } from "../scheduler/schedulerStore.js";
 import { seedSystem } from "../seed/seedSystem.js";
+import { resolveAgentHeartbeatProblem, resolveAgentRunProblem } from "../semp/agentProblems.js";
+import { resolveAgentReplyProblem } from "../semp/agentReplyProblems.js";
 import { getSempStatusReport } from "../semp/sempStatusReport.js";
 import { getSempStatusSummary } from "../semp/sempStatusSummary.js";
 import { listSempThreads, parseSempThreadListCursor, type SempThreadListRow } from "../semp/sempThreadsListStore.js";
@@ -39,18 +42,21 @@ import { seedGuidanceWithDriftFinding } from "../testSupport/appModuleLeakGuidan
 import {
   failHeartbeat,
   failProjectRun,
+  failReply,
   nameTestProject,
   raiseAtProject,
   raiseGuidanceDrift,
   raisedIdsOf,
   type RaisedAtHeartbeat,
   type RaisedAtProject,
+  type RaisedAtReply,
   type RaisedScope,
 } from "../testSupport/raisedProblemFixtures.js";
 
 // A disabled app module hides its system project from the person's Semp status and threads list, and from the problems
-// and notifications that a failed heartbeat, a failed run or a guidance drift finding of that project raise. The raise
-// points keep writing: the rows are kept, and switching the app module on lists them again.
+// and notifications that a failed heartbeat, a failed reply in its tick thread, a failed run or a guidance drift
+// finding of that project raise. The raise points keep writing: the rows are kept, and switching the app module on
+// lists them again.
 
 const SEEDING_TEST_TIMEOUT_MS = 240_000;
 const CASE_TEST_TIMEOUT_MS = 120_000;
@@ -79,7 +85,13 @@ interface ModuleWorld {
 interface World {
   scope: RaisedScope;
   modules: Record<ModuleKey, ModuleWorld>;
-  control: { projectItemId: string; heartbeat: { id: string; name: string }; raised: RaisedAtProject };
+  control: {
+    projectItemId: string;
+    heartbeat: { id: string; name: string };
+    raised: RaisedAtProject;
+    /** A reply that failed in an ordinary chat thread, which no app module hides. */
+    chatReply: RaisedAtReply;
+  };
 }
 
 const inTenant = <T>(world: World, fn: () => Promise<T>): Promise<T> => runInTenant(world.scope.tenantId, fn);
@@ -187,8 +199,14 @@ async function seedWorld(): Promise<World> {
       projectItemId: controlProjectId,
       heartbeat: controlHeartbeat,
       raised: await raiseAtProject(scope, { id: controlProjectId, heartbeatId: controlHeartbeat.id }),
+      chatReply: await failReply(scope),
     },
   };
+}
+
+/** What a control project and a chat thread raised, which stays listed whichever app module is off. */
+function controlIdsOf(world: World) {
+  return raisedIdsOf({ project: world.control.raised, replies: [world.control.chatReply] });
 }
 
 function idsOf(module: ModuleWorld) {
@@ -200,9 +218,7 @@ function namesOf(module: ModuleWorld): string[] {
   const ids = idsOf(module);
   return [
     module.systemProjectId,
-    module.heartbeat.id,
     module.heartbeat.name,
-    module.watching.id,
     module.watching.name,
     ...ids.sources,
     ...ids.notifications,
@@ -315,6 +331,13 @@ describe("the Semp status report of a disabled app module's system project", () 
         projectName: module.projectName,
         actions: [{ kind: "openProject", target: module.systemProjectId }],
       });
+      // A reply that failed in the tick thread offers a retry and a way into the thread, which name the hidden thread.
+      for (const heartbeat of [module.raised.heartbeat, module.raisedWatching]) {
+        expect(problem(heartbeat.reply.problem.problemId)?.actions).toEqual([
+          { kind: "retryPrompt", target: heartbeat.reply.messageId },
+          { kind: "openChat", target: { threadId: heartbeat.threadId, messageId: heartbeat.reply.messageId } },
+        ]);
+      }
       expect(open.resolvedRecent.length).toBeGreaterThan(0);
 
       await setModules(world, { [key]: false });
@@ -329,6 +352,14 @@ describe("the Semp status report of a disabled app module's system project", () 
       );
       expect(closed.activeCount).toBe(open.activeCount - ids.activeProblems.length);
       expect(closed.problems.map(({ projectName }) => projectName)).not.toContain(module.projectName);
+      // A reply that failed in an ordinary chat thread is no app module's and stays listed, with its actions.
+      expect(closed.problems.find(({ id }) => id === world.control.chatReply.problem.problemId)?.actions).toEqual([
+        { kind: "retryPrompt", target: world.control.chatReply.messageId },
+        {
+          kind: "openChat",
+          target: { threadId: world.control.chatReply.threadId, messageId: world.control.chatReply.messageId },
+        },
+      ]);
       const text = JSON.stringify(closed);
       expect(namesOf(module).filter((name) => text.includes(name))).toEqual([]);
       // What stays answers exactly as before, the other app module's and the control project's problems included.
@@ -365,6 +396,44 @@ describe("the Semp status report of a disabled app module's system project", () 
 
       await setModules(world, { books: true });
       expect(await count(world)).toBe(open);
+    },
+    CASE_TEST_TIMEOUT_MS,
+  );
+
+  it.each(MODULES)(
+    "leaves the runs of the %s system project and of its heartbeat out of the last activity of the agents service",
+    async (key) => {
+      const module = world.modules[key];
+      const lastActivity = async () =>
+        (await reportOf(world)).services.find((service) => service.key === "agents")?.lastActivityAt ?? null;
+      const before = await lastActivity();
+      expect(before).not.toBeNull();
+
+      // Two runs that start after every run the world holds: one of the system project, one of the heartbeat of a
+      // visible project whose rule watches the database.
+      const startedAt: string[] = [];
+      for (const input of [
+        { projectItemId: module.systemProjectId, triggeredBy: "supervisor" as const },
+        {
+          projectItemId: world.control.projectItemId,
+          heartbeatId: module.watching.id,
+          triggeredBy: "heartbeat" as const,
+        },
+      ]) {
+        const run = await inTenant(world, () => createAgentRun(runtime, { ...input, task: "Look around" }));
+        await inTenant(world, () => finishAgentRun(runtime, run.id, "done", "Looked around"));
+        startedAt.push(run.startedAt);
+      }
+      const latest = startedAt.sort().at(-1);
+      expect(latest && before && latest > before).toBe(true);
+      expect(await lastActivity()).toBe(latest);
+
+      await setModules(world, { [key]: false });
+      // The time of the latest run the person may be told of, which is what it was before these two runs started.
+      expect(await lastActivity()).toBe(before);
+
+      await setModules(world, { [key]: true });
+      expect(await lastActivity()).toBe(latest);
     },
     CASE_TEST_TIMEOUT_MS,
   );
@@ -532,7 +601,7 @@ describe("the notifications and pushes of a disabled app module's system project
     async () => {
       const books = idsOf(world.modules.books);
       const movies = idsOf(world.modules.movies);
-      const control = raisedIdsOf({ project: world.control.raised });
+      const control = controlIdsOf(world);
 
       await setModules(world, { books: false });
       for (const id of books.notifications) await fanOut(id);
@@ -565,7 +634,7 @@ describe("what a disabled app module's system project raises while the app modul
   afterEach(() => setModules(world, { books: true, movies: true }));
 
   it(
-    "keeps raising, keeps resolving and shows everything once the app module is on",
+    "stores what is raised while the app module is off and lists it once the app module is on",
     async () => {
       const module = world.modules.books;
       const before = await reportOf(world);
@@ -585,6 +654,7 @@ describe("what a disabled app module's system project raises while the app modul
       const raisedWhileOff = [
         late.heartbeat.heartbeatErrorId,
         late.heartbeat.runErrorId,
+        late.heartbeat.reply.problem.notificationId,
         late.run.runErrorId,
         late.run.problem.notificationId,
         late.finding.driftId,
@@ -595,14 +665,94 @@ describe("what a disabled app module's system project raises while the app modul
       const closed = await reportOf(world);
       expect(closed.problems.map(({ id }) => id)).not.toContain(late.run.problem.problemId);
       expect(closed.problems.map(({ id }) => id)).not.toContain(late.finding.problem.problemId);
+      expect(closed.problems.map(({ id }) => id)).not.toContain(late.heartbeat.reply.problem.problemId);
       expect(closed.problems).toEqual(before.problems.filter(({ id }) => !idsOf(module).activeProblems.includes(id)));
 
       await setModules(world, { books: true });
       const open = await reportOf(world);
       expect(open.problems.map(({ id }) => id)).toEqual(
-        expect.arrayContaining([late.run.problem.problemId, late.finding.problem.problemId]),
+        expect.arrayContaining([
+          late.run.problem.problemId,
+          late.finding.problem.problemId,
+          late.heartbeat.problem.problemId,
+          late.heartbeat.reply.problem.problemId,
+        ]),
       );
       expect(await unreadIdsOf(world)).toEqual(expect.arrayContaining(raisedWhileOff));
+    },
+    CASE_TEST_TIMEOUT_MS,
+  );
+
+  const resolveBySource = (sourceTable: string, sourceId: string) =>
+    inTenant(world, () =>
+      withTransaction(runtime, (client) => resolveNotificationsBySource(client, { sourceTable, sourceId })),
+    );
+  const resolvedNotificationIds = async () =>
+    (
+      await inTenant(world, () =>
+        withTransaction(runtime, (client) =>
+          listResolvedNotificationIds(client, world.scope.userId, "2000-01-01T00:00:00.000Z", 500),
+        ),
+      )
+    ).map(({ id }) => id);
+
+  it(
+    "keeps a recovery that arrives while the app module is off, and lists the problem as resolved once it is on",
+    async () => {
+      const module = world.modules.books;
+      const lateHeartbeat = await makeHeartbeatOf(world.scope, {
+        projectItemId: module.systemProjectId,
+        name: "Recovering check",
+        rule: { kind: "interval", minutes: 5 },
+      });
+      const raised = {
+        heartbeat: await failHeartbeat(world.scope, { id: lateHeartbeat.id, projectItemId: module.systemProjectId }),
+        run: await failProjectRun(world.scope, module.systemProjectId),
+      };
+      const recovering = [raised.heartbeat.problem, raised.heartbeat.reply.problem, raised.run.problem];
+      const problemIds = recovering.map(({ problemId }) => problemId);
+      const notificationIds = recovering.map(({ notificationId }) => notificationId);
+      const idsOfReport = (rows: ReadonlyArray<{ id: string }>) => rows.map(({ id }) => id);
+      expect(idsOfReport((await reportOf(world)).problems)).toEqual(expect.arrayContaining(problemIds));
+
+      await setModules(world, { books: false });
+      // The tick of the heartbeat recovers, the reply is answered by a retry, a run of the retry chain succeeds, and
+      // the notifications of the three problems are resolved with them.
+      await inTenant(world, () =>
+        withTransaction(runtime, async (client) => {
+          expect(await resolveAgentHeartbeatProblem(client, lateHeartbeat.id)).toBe(true);
+          expect(await resolveAgentReplyProblem(client, raised.heartbeat.reply.messageId)).toBe(true);
+          expect(await resolveAgentRunProblem(client, raised.run.runId)).toBe(true);
+          for (const problemId of problemIds) {
+            expect(
+              await resolveNotificationsBySource(client, { sourceTable: "semp_problems", sourceId: problemId }),
+            ).toHaveLength(1);
+          }
+        }),
+      );
+
+      // Stored as resolved, and not told of: not among the active problems, the recently resolved ones or the resolved
+      // notifications.
+      const { rows: storedProblems } = await admin.query<{ resolution_kind: string | null }>(
+        "SELECT resolution_kind FROM semp_problems WHERE tenant_id = $1 AND id = ANY($2::uuid[])",
+        [world.scope.tenantId, problemIds],
+      );
+      expect(storedProblems.map(({ resolution_kind }) => resolution_kind)).toEqual(problemIds.map(() => "recovered"));
+      const { rows: storedNotifications } = await admin.query<{ id: string }>(
+        "SELECT id FROM notifications WHERE tenant_id = $1 AND id = ANY($2::uuid[]) AND resolved_at IS NOT NULL",
+        [world.scope.tenantId, notificationIds],
+      );
+      expect(sorted(storedNotifications.map(({ id }) => id))).toEqual(sorted(notificationIds));
+      const closed = await reportOf(world);
+      expect(idsOfReport(closed.problems).filter((id) => problemIds.includes(id))).toEqual([]);
+      expect(idsOfReport(closed.resolvedRecent).filter((id) => problemIds.includes(id))).toEqual([]);
+      expect((await resolvedNotificationIds()).filter((id) => notificationIds.includes(id))).toEqual([]);
+
+      await setModules(world, { books: true });
+      const open = await reportOf(world);
+      expect(idsOfReport(open.problems).filter((id) => problemIds.includes(id))).toEqual([]);
+      expect(idsOfReport(open.resolvedRecent)).toEqual(expect.arrayContaining(problemIds));
+      expect(await resolvedNotificationIds()).toEqual(expect.arrayContaining(notificationIds));
     },
     CASE_TEST_TIMEOUT_MS,
   );
@@ -610,39 +760,15 @@ describe("what a disabled app module's system project raises while the app modul
   it(
     "keeps a resolved notification of the system project out of the resolved list while the app module is off",
     async () => {
-      const module = world.modules.movies;
-      const resolve = (sourceTable: string, sourceId: string) =>
-        inTenant(world, () =>
-          withTransaction(runtime, (client) => resolveNotificationsBySource(client, { sourceTable, sourceId })),
-        );
-      const resolvedIds = async () =>
-        (
-          await inTenant(world, () =>
-            withTransaction(runtime, (client) =>
-              listResolvedNotificationIds(client, world.scope.userId, "2000-01-01T00:00:00.000Z", 500),
-            ),
-          )
-        ).map(({ id }) => id);
-      const sources = [
-        ["project_heartbeats", module.raised.heartbeat.heartbeatId],
-        ["agent_runs", module.raised.run.runId],
-        ["agent_guidance_drift_findings", module.raised.finding.findingId],
-        ["semp_problems", module.raised.run.problem.problemId],
-      ] as const;
-      for (const [sourceTable, sourceId] of sources) await resolve(sourceTable, sourceId);
-      const hidden = [
-        module.raised.heartbeat.heartbeatErrorId,
-        module.raised.run.runErrorId,
-        module.raised.finding.driftId,
-        module.raised.run.problem.notificationId,
-      ];
-      expect(await resolvedIds()).toEqual(expect.arrayContaining(hidden));
+      const ids = idsOf(world.modules.movies);
+      for (const { sourceTable, sourceId } of ids.notificationSources) await resolveBySource(sourceTable, sourceId);
+      expect(await resolvedNotificationIds()).toEqual(expect.arrayContaining(ids.notifications));
 
       await setModules(world, { movies: false });
-      expect((await resolvedIds()).filter((id) => hidden.includes(id))).toEqual([]);
+      expect((await resolvedNotificationIds()).filter((id) => ids.notifications.includes(id))).toEqual([]);
 
       await setModules(world, { movies: true });
-      expect(await resolvedIds()).toEqual(expect.arrayContaining(hidden));
+      expect(await resolvedNotificationIds()).toEqual(expect.arrayContaining(ids.notifications));
     },
     CASE_TEST_TIMEOUT_MS,
   );

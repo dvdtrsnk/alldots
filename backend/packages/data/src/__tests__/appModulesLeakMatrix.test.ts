@@ -70,7 +70,10 @@ import { handleNotificationFanoutTask } from "../notifications/notificationFanou
 import { patchNotificationPreferences } from "../notifications/notificationPreferencesStore.js";
 import {
   getNotificationById,
+  listResolvedNotificationIds,
   listUnreadNotificationsForUser,
+  markAllNotificationsRead,
+  resolveNotificationsBySource,
   visitNotification,
 } from "../notifications/notificationsStore.js";
 import type { PushSenders } from "../push/pushSenders.js";
@@ -133,10 +136,12 @@ import {
 import { seedGuidanceWithDriftFinding } from "../testSupport/appModuleLeakGuidance.js";
 import { seedAppModuleLeakRaised, type AppModuleLeakRaised } from "../testSupport/appModuleLeakRaised.js";
 import {
+  failReply,
   nameTestProject,
   raiseAtProject,
   raisedIdsOf,
   type RaisedAtProject,
+  type RaisedAtReply,
 } from "../testSupport/raisedProblemFixtures.js";
 import {
   createRuntimeRolePool,
@@ -159,7 +164,7 @@ import type { DatabaseRow, ItemRow } from "../types.js";
 // What this proves, and what it does not. The surfaces are the service calls an entry point makes (the generic reads of
 // the person, of an agent run's project and of an external client, the requested and the projected writes, the page
 // calls, the Inbox card actions, the heartbeat tools, the trash, the Semp history, status and threads list, the
-// problems and notifications that a failed heartbeat, run or guidance finding of a system project raised, search,
+// problems and notifications that a failed heartbeat, reply, run or guidance finding of a system project raised, search,
 // delete impact, the Library locate, the origin of an item, the Inbox entries of a Journal day, the approval requests
 // of a run with their notifications, the system health report, the permission manifest of a project and the route
 // handlers keyed by the id of a system project, of one of its heartbeats or of one of its drift findings), so a gate
@@ -214,7 +219,14 @@ const raised = new Map<AppModuleKey, AppModuleLeakRaised>();
  * routes keyed by a project id. Every raise point has failed at it, as it has at each app module's system project, so
  * that what an app module hides can be told from what any project raises.
  */
-let control: { projectItemId: string; heartbeatId: string; findingId: string; raised: RaisedAtProject };
+let control: {
+  projectItemId: string;
+  heartbeatId: string;
+  findingId: string;
+  raised: RaisedAtProject;
+  /** A reply that failed in an ordinary chat thread, which no app module hides. */
+  chatReply: RaisedAtReply;
+};
 
 const inTenant = <T>(fn: () => Promise<T>): Promise<T> => runInTenant(world.tenantId, fn);
 const inTransaction = <T>(fn: (client: PoolClient) => Promise<T>): Promise<T> =>
@@ -252,6 +264,7 @@ beforeAll(async () => {
     heartbeatId: heartbeat.id,
     findingId,
     raised: await raiseAtProject(world, { id: projectItemId, heartbeatId: heartbeat.id }),
+    chatReply: await failReply(world),
   };
 }, SEEDING_TEST_TIMEOUT_MS);
 
@@ -1588,7 +1601,7 @@ function raisedIdsOfModule(f: AppModuleLeakData) {
   const { project, watching } = raisedOf(f);
   return {
     hidden: raisedIdsOf({ project, heartbeats: [watching] }),
-    visible: raisedIdsOf({ project: control.raised }),
+    visible: raisedIdsOf({ project: control.raised, replies: [control.chatReply] }),
   };
 }
 
@@ -2761,6 +2774,19 @@ const SURFACES: Surface[] = [
             observed(async (client) => (await visitNotification(client, world.userId, id))?.id ?? null),
           ),
         ),
+        // What a mark-all-read would read, and what the resolved list holds once every raised notification is resolved
+        // by its source, as its recovery does. Both are rolled back.
+        markedRead: await observed(async (client) =>
+          (await markAllNotificationsRead(client, world.userId)).map(({ id }) => id).sort(),
+        ),
+        resolved: await observed(async (client) => {
+          for (const { sourceTable, sourceId } of [...hidden.notificationSources, ...visible.notificationSources]) {
+            await resolveNotificationsBySource(client, { sourceTable, sourceId });
+          }
+          return (await listResolvedNotificationIds(client, world.userId, "2000-01-01T00:00:00.000Z", 500)).map(
+            ({ id }) => id,
+          );
+        }),
         pushed: await pushedOf(asked),
       };
     },
@@ -2831,6 +2857,17 @@ const SURFACES: Surface[] = [
       expect(open.pushed).toEqual([...hidden.problemNotifications, ...visible.problemNotifications].sort());
       expect(closed.pushed).toEqual([...visible.problemNotifications].sort());
       expect(namedIn(closed.unread, [...hidden.notifications, ...hidden.sources])).toEqual([]);
+
+      // A mark-all-read reads the ones the person sees and leaves the others unread, and the resolved list holds the
+      // others only once the app module is on.
+      expect(okOf(open.markedRead)).toEqual(
+        expect.arrayContaining([...hidden.notifications, ...visible.notifications]),
+      );
+      expect(okOf(closed.markedRead).filter((id) => hidden.notifications.includes(id))).toEqual([]);
+      expect(okOf(closed.markedRead)).toEqual(expect.arrayContaining(visible.notifications));
+      expect(okOf(open.resolved)).toEqual(expect.arrayContaining([...hidden.notifications, ...visible.notifications]));
+      expect(okOf(closed.resolved).filter((id) => hidden.notifications.includes(id))).toEqual([]);
+      expect(okOf(closed.resolved)).toEqual(expect.arrayContaining(visible.notifications));
     },
   }),
 
