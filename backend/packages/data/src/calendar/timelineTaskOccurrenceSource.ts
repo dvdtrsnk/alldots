@@ -1,6 +1,7 @@
 // Maps the projection of `projectTaskOccurrences` to timeline entries; computes no recurrence itself.
 import { DateTime } from "luxon";
 import type { PoolClient } from "pg";
+import { appModuleSatelliteHiddenSql } from "../appModules/closedAppModuleDatabases.js";
 import { TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { projectTaskOccurrences, type ProjectedTaskOccurrence } from "../tasks/projectTaskOccurrences.js";
 import { logger } from "./logger.js";
@@ -120,7 +121,9 @@ interface OccurrenceKey {
 /**
  * One Project per series: the latest-edited stored occurrence that has a Project decides it for every occurrence of
  * the series, stored or virtual, past or future, so moving a recurring task into a Project moves them all.
- * A series with no Project on any occurrence keeps what its entries show.
+ * A series with no Project on any occurrence keeps what its entries show. The system project of a disabled app module
+ * is a satellite and counts as no Project (`appModuleSatelliteHiddenSql`), so the choice is the one the series would
+ * make if the edge to it did not exist, and no reader can tell by it that such an edge is there.
  */
 async function applySeriesProjects(
   client: PoolClient,
@@ -131,8 +134,7 @@ async function applySeriesProjects(
   const seriesIds = [...new Set(entries.map((entry) => entry.seriesId))];
   if (seriesIds.length === 0) return;
   const { rows } = await client.query<{ series_id: string; project_id: string }>(
-    `SELECT DISTINCT ON (s.series_id) s.series_id,
-            CASE WHEN d.property_id_a = p.id THEN e.item_b ELSE e.item_a END AS project_id
+    `SELECT DISTINCT ON (s.series_id) s.series_id, target.id AS project_id
        FROM (SELECT i.id, i.updated_at, i.properties->>'seriesId' AS series_id
                FROM items i
               WHERE i.database_id = $1 AND i.deleted_at IS NULL AND i.properties->>'seriesId' = ANY($2::text[])) s
@@ -140,6 +142,8 @@ async function applySeriesProjects(
        JOIN relation_definitions d ON p.id IN (d.property_id_a, d.property_id_b)
        JOIN item_relations e ON e.relation_definition_id = d.id
         AND ((d.property_id_a = p.id AND e.item_a = s.id) OR (d.property_id_b = p.id AND e.item_b = s.id))
+       JOIN items target ON target.id = CASE WHEN d.property_id_a = p.id THEN e.item_b ELSE e.item_a END
+      WHERE NOT ${appModuleSatelliteHiddenSql({ itemId: "target.id", databaseId: "target.database_id" })}
       ORDER BY s.series_id, s.updated_at DESC, e.id`,
     [tasksDatabaseId, seriesIds],
   );

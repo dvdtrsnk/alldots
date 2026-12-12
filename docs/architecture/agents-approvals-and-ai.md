@@ -261,7 +261,9 @@ The project set on a mail thread never takes part in a send decision.
   database's own access check, so grants and inherited sensitivity decide first: an agent project without `read` on
   Projects or Files gets the grant refusal, not the missing item. A write requested against one gets the same 403
   `app_module_disabled` as a write to a closed database, and that one runs ahead of the access check. So does the
-  creation of an inline database below an item the module hides (`database.create` with a `parentItemId`).
+  creation of an inline database below an item the module hides (`database.create` with a `parentItemId`). The
+  calendar timeline, which the person's route, the `calendar.timeline` agent tool and its `/mcp` tool read alike, shows
+  no project that is a satellite on an Event, a Task or an occurrence (data-model-and-writes.md, *App modules*).
 - The signed-in person is the third reader (`PERSON_READER`): a REST session that is not acting for an agent, which
   `readerOf` in `genericApplicationService.ts` maps to it. Its access is `none` for a closed database and `write`
   otherwise; sensitivity, grants and the per-turn allowance do not apply, so the person still reads every sensitive
@@ -283,8 +285,11 @@ The project set on a mail thread never takes part in a send decision.
   reader of `schemaReaderOf` and are refused with the same 403 ahead of its access check, so a closed database is told
   the same to the person, an agent run and an external client; the write of a relation property is also refused when
   the database it points into is closed, where its paired side lives, and so is the creation of a database with a
-  relation property into one. The rollup values in the response of a write are
-  hidden as in a read (`hideClosedRollupValuesForWriter`). A REST route that must find a closed object for a write of
+  relation property into one. The membership writes of a curated view (`viewItem.add`, `viewItem.remove`,
+  `viewItem.reorder`) carry that reader too: one that names an item of a closed database or a satellite is refused with
+  the same 403 to each of the three, ahead of the external client's own `write` check of the item's databases (an agent
+  run has no per-grant check on membership writes; data-model-and-writes.md, *App modules*). The rollup values in the
+  response of a write are hidden as in a read (`hideClosedRollupValuesForWriter`). A REST route that must find a closed object for a write of
   the person (the relation property of `PUT /api/items/:id/relations/…`, the database of a property create or delete)
   looks it up without the reader, so the refusal is not that of a lookup.
 - `assertAgentDatabaseAccess` runs in the transaction of the guarded read or write, locking the decision row
@@ -301,22 +306,33 @@ The project set on a mail thread never takes part in a send decision.
   too), relation writes (both endpoint databases and, for an item of a sensitivity-inheriting database, the item
   itself), link unlink/relink, `database.get` (`forbidden` for a database without grant, `not_found` for a closed
   one), `database.list` and the schema projection (omit),
-  curated views and global search (omit from page, cursor and count), page operations (`assertAgentPageAccess`, owner
+  curated views and global search (omit from page and count; the cursor of a curated view is the position of the last
+  member on the page and so still counts the members left out), page operations (`assertAgentPageAccess`, owner
   resolved by `resolvePageOwnerDatabase`: an item's own database, or a subpage's root host), transcript module tools.
   Relation targets and breadcrumb ancestors in unreadable databases come back as `{ id, hidden: true }`, except those in
   a closed database, which are left out. The schema projection (the Semp prompt's data schema) omits a closed database
   and every relation property of an open database that points into one; so does relation expansion, where such a
-  property has no key in `relations` and naming it is `validation_failed` like an unknown key. A live Semp conversation
-  keeps the prompt it was woken with, so the Semp message task adds the sorted ids of the closed databases to the token
-  `SempConversation.ensureFresh` compares: a switch pauses the idle conversation and the next turn wakes it with a
-  rebuilt schema. The person takes the reads and page operations among these paths, and `GET /api/schema` omits as the
+  property has no key in `relations` and naming it is `validation_failed` like an unknown key. The option keys of one
+  select are `databases.owner_module_id` values: `targetDatabase` of the Inbox item types lists the databases a type may
+  target. The option that names a closed database is left out of the schema projection, of `property.list`,
+  `property.get` and `property.getByKey`, of the answer of `property.patch`, of what an approval request to delete the
+  property reports and of the permission manifest the guidance drift check reads (`appModules/closedDatabaseOptions.ts`);
+  the stored property keeps every option, so it is listed again once the app module is on, and the request's snapshot
+  hashes the stored property, so a switch never makes it conflict. An option write the person requests that names such
+  an option (`property.option.update` and `property.option.remove`, and `property.option.add` and `property.option.update`
+  with a label the option stores) is refused 403 `app_module_disabled` (`assertPropertyOptionAppModuleOpen`) and writes
+  nothing, so the 409 `option_label_exists` of a taken label never carries the key of a hidden option. A live Semp
+  conversation keeps the prompt it was woken with, so the Semp message task adds the sorted ids of the closed databases
+  to the token `SempConversation.ensureFresh` compares: a switch pauses the idle conversation and the next turn wakes
+  it with a rebuilt schema. The person takes the reads and page operations among these paths, and `GET /api/schema` omits as the
   schema projection does; `GET /api/overview` leaves a closed database out of its collections. The database, property
   and view reads (`database.get`, `property.list`, `property.get`, `property.getByKey`, `view.get`) answer a closed
   database as one that does not exist, `not_found`, to the person, an agent run and an external client alike, and
   `property.list`, `property.get` and `property.getByKey` leave out a relation property that points into one
-  (`leaveOutClosedRelationProperties`), as the schema projection does. An agent's property and view reads are not
-  checked beyond that; `view.query` is refused for a closed database to an external client and an agent run, and
-  `not_found` for the person. `view.list` lists curated views only, which belong to no database.
+  (`leaveOutClosedRelationProperties`) and an option that names one (`leaveOutClosedDatabaseOptionsOfProperties`), as the
+  schema projection does. An agent's property and view reads are not checked beyond those two leave-outs; `view.query`
+  is refused for a closed database to an external client and an agent run, and `not_found` for the person. `view.list`
+  lists curated views only, which belong to no database.
 - A new path that exposes database content to an agent, an external client or the person must call the check or the
   list of unreadable or closed databases, or it is a leak.
 
@@ -339,7 +355,8 @@ The project set on a mail thread never takes part in a send decision.
 - External `/mcp` clients on a human token: every sensitive database and every database of a disabled app module is
   `none`, everything else open, on every path above plus property, view, database and page operations. There is no
   permission that opens it. Human REST is unchanged except that a closed database is `none` for the person too: its
-  reads answer `not_found` and its item and schema writes are refused with 403 `app_module_disabled`.
+  reads answer `not_found` and its item, schema and curated-view membership writes are refused with 403
+  `app_module_disabled`.
 - Per-turn read allowance: items the user attached to a Semp message (`item`, `block`, `transcriptSegment` refs, read
   from the persisted refs) are inserted into `agent_run_read_allowances` at turn start and deleted when the turn
   settles (`backend/services/alldots-agents/src/sempTurnReadAllowances.ts`). The check honours it for a `read` of that

@@ -254,6 +254,15 @@ empties the write registries.
   insensitive, against stored labels and both catalogs) to another option's is 409
   `option_label_exists`; at most 100 options. All three run under `SELECT ... FOR UPDATE` on the
   property row, as does `property.patch`.
+- The select `targetDatabase` of the Inbox item types lists databases: its option keys are `owner_module_id` values.
+  An option write the person requested (the option operations are REST only) that names the option of a closed
+  database (one a disabled app module owns) is refused 403 `app_module_disabled` and writes nothing
+  (`assertPropertyOptionAppModuleOpen`): `update` and `remove` by the key they name, ahead of the row lock; `add` and
+  `update` also when the label they set is the one that option stores, checked once the store reports
+  `option_label_exists` for it (`writeOptionRefusingHiddenLabelConflict`, after the row lock), so the refusal never
+  carries the key of an option the reader is not told. The check takes the switch rows of the tenant `FOR SHARE`, and
+  does so only for that property of that database (a select keyed `targetDatabase` in another database takes none). A conflict with an option that is not hidden stays 409 `option_label_exists` with its
+  key. A call without a reader is the system writer's and is not refused.
 - `property.option.remove` (REST only, `DELETE /api/properties/:id/options/:key`, 204) refuses a
   system-owned property (400 `system_owned`). In its transaction it drops the option and a
   `config.default` naming it, then clears the key from every item value holding it, live and
@@ -492,7 +501,9 @@ and its gates are in
   `chokePoint/readerObjectAccess.ts`). The database, property and view writes a person, an agent run or an external
   `/mcp` client requested are refused with 403 `app_module_disabled` against a closed database, ahead of the reader's
   own access check: `database.patch`, `database.archive`, `database.restore`, `property.create`, `property.patch`,
-  `property.delete`, the select-option writes, `view.create`, `view.patch` and `view.delete`. A relation property is
+  `property.delete`, the select-option writes, `view.create`, `view.patch` and `view.delete`. The select-option writes
+  are refused against a closed database and also when they name the option of one, which the select `targetDatabase`
+  of the Inbox item types lists (*Properties* above). A relation property is
   checked for the database it lies in and for the database it points into, where its paired side lives and which a
   patch or delete of this side reaches; `createRelationProperty` checks its source and its target database, and
   `createDatabaseWithProperties` (`database.create` with `properties`, a signed-in person's alone) checks the target of
@@ -506,6 +517,19 @@ and its gates are in
   not refused, so the seed and provisioning create and change the databases of a disabled app module as before. The
   reads of the same objects answer a closed database as one that does not exist (agents-approvals-and-ai.md,
   *Per-database grants*).
+- **Curated view membership** (`assertReaderViewMemberWrite` in `chokePoint/readerObjectAccess.ts`). A curated view
+  lies in no database, so its members are written through the item a request names. `viewItem.add`, `viewItem.remove`
+  and `viewItem.reorder` carry the reader of `schemaReaderOf` (the person's for the person and an agent run, the
+  external client's own for `/mcp`). A request that names an item of a closed database, which is one an app module owns
+  or an inline database that hangs under an item it hides, or a satellite is refused with 403 `app_module_disabled`
+  before the view is looked up. The item counts live or trashed, so a member added while the app module was on cannot
+  be removed or moved while it is off, and the membership rows stay as they are. A request for an id that is no item is
+  answered as before (`not_found`). The refusal comes from `assertViewMemberAppModuleOpen`, which takes the switch rows
+  `FOR SHARE` in the write's transaction as the other guards do, and names the item the request named, not its
+  database. An external client is then checked against the item's databases as before; an agent run has no per-grant
+  check on membership. A call to the choke point without a reader is the system writer's and is not refused. What a
+  curated view lists leaves out the members that lie in a closed database or are satellites for every reader
+  (`view.query`, live and in the trash), and lists them again once the app module is on.
 - **Satellites** (`appModuleSatelliteHiddenSql` in `appModules/closedAppModuleDatabases.ts`). Some items of open
   databases exist only for an app module: the system project that owns a closed database
   (`databases.owner_project_item_id`), an item of the Files or Inbox database that has at least one live relation
@@ -621,6 +645,14 @@ and its gates are in
     route's transaction, which takes the switch rows `FOR SHARE`, so a `PATCH /api/app-modules` that disables the app
     module waits for a read that passed. The `item_origins` rows are not changed, and the origin is served as before
     once the app module is on.
+  - Calendar timeline (`GET /api/calendar/timeline`, `readCalendarTimeline`, which the `calendar.timeline` agent tool
+    and `/mcp` tool call too). The project and people an Event or a Task shows are read through the timeline lookups'
+    `itemsByIds`, which leaves out a satellite (`getItemsByIdsAmong` with `hideSatellites`, in the statement itself): an
+    Event or a Task that links to the system project of a disabled app module shows no project. Every occurrence of a
+    recurring series shows the Project of its latest-edited stored occurrence, and that pick leaves a satellite out in
+    its own query (`appModuleSatelliteHiddenSql`), so the series shows what it would show if the edge to the hidden
+    project did not exist. The switches are read without a lock, like the listings. The Events, Tasks and Calendars
+    databases belong to no app module, so no database of the timeline is closed yet.
 - **Realtime**. A call of `setAppModules` that changes at least one value publishes after commit the tenant-wide
   scope `appModules` and `overview`, and one `schema` invalidation per database of each changed app module. It also
   refreshes the badge of the tenant's person, because the pending approvals the badge counts leave out those of a
@@ -637,15 +669,28 @@ and its gates are in
   profile's `problemCount`; a problem resolved within the last seven days is likewise left out of its
   `resolvedRecent`, whose titles name the database or the item. The Library problem is keyed per database
   (`automation:<databaseId>`) and keeps the first failing item as its source, so the database named by the key closes
-  it too: it stays closed after that item was purged. A notification is left out when it is an `automation_error` with such a source, a
-  `semp_problem` whose problem has one, or an `approval_pending` whose approval request names closed data (see *Approval
+  it too: it stays closed after that item was purged. A problem is left out as well when its source is a heartbeat a
+  disabled app module owns (`source_table` `project_heartbeats`, see *Heartbeats* below), when its source is a message
+  of the tick thread of such a heartbeat (`source_table` `semp_messages`: the `reply` problem of an attempt the person
+  asked of that thread), or when it was raised for a project that owns a closed database (`project_item_id`: a failed
+  run of the project, a guidance drift finding of its guidance); the status then lists no problem, project name, retry,
+  open-chat or open-project action that names the system project or one of its heartbeats, runs, messages or threads,
+  and the `agents` service's `lastActivityAt` is the start of the latest run that neither ran in such a project nor was
+  started by such a heartbeat. A reply problem of any other thread is listed as before. A notification is left out when it is an
+  `automation_error` with such a source, a `semp_problem` whose problem has one of the sources above, a
+  `heartbeat_error` of a heartbeat a disabled app module owns, an `agent_run_error` of a run that such a heartbeat
+  started or that ran in a project that owns a closed database, an `agent_guidance_drift` or
+  `agent_guidance_drift_resolved` about a finding of such a project, or
+  an `approval_pending` whose approval request names closed data (see *Approval
   requests and their notifications* below): it is not in `GET /api/notifications/unread` or `/resolved`, `POST
   /api/notifications/mark-all-read` leaves it unread, `POST /api/notifications/:id/visit` answers it as an unknown id,
   and `getNotificationById` answers `null`, so the push job (`notificationFanoutJob.ts`) sends nothing and claims no
   delivery and the realtime server sends no `notification` frame. Every one of these reads the switch rows without a
   lock. Nothing is resolved, deleted or read by being left out, so the problem and the notification show as they are
-  once the app module is on, and `raiseProblem`, `resolveProblem` and `resolveNotificationsBySource` keep working on
-  them. A push skipped while the app module was off is not queued again when it is switched on.
+  once the app module is on, and the raise points (the heartbeat fire, the end of an agent run, the guidance drift
+  check), `raiseProblem`, `resolveProblem` and `resolveNotificationsBySource` keep working on them: a failure that
+  arrives while the app module is off is stored and listed once it is on. A push skipped while the app module was off
+  is not queued again when it is switched on.
 - **Heartbeats** (`data/scheduler/closedAppModuleHeartbeats.ts`, used by `schedulerStore.ts`). A heartbeat belongs to a
   disabled app module when its project owns a database a disabled app module owns (`databases.owner_project_item_id`)
   or it is an `onItemEvent` heartbeat whose rule names a closed database (`databaseClosedSql`, so an inline database
@@ -667,7 +712,9 @@ and its gates are in
   work that started before it, like a job already queued, and both run whichever side of the commit they were queued
   on, so a lock would change nothing the person can observe. The refusals of `heartbeat.create` and of the rule path
   of `heartbeat.update` read the switches without a lock for the same reason: a heartbeat that names a database that
-  has just closed is hidden and never fires, like one written an instant earlier.
+  has just closed is hidden and never fires, like one written an instant earlier. The tick thread of such a heartbeat
+  is left out of the Semp threads list (`GET /api/semp/threads`) before the page, the search and the cursor are cut, so
+  neither the heartbeat's name nor its project's reaches the list; it is listed again once the app module is on.
 - **System health and the routes keyed by a project id**. `GET /api/system-health` lists the failed items of a
   database in `itemAutomationErrorsByDatabase` (`observability/systemHealthReport.ts`); a closed database has no entry,
   so neither its id nor the number of its failed items is reported, and an entry of an open database is unchanged. The

@@ -142,7 +142,8 @@ extends the multiplatform AndroidX `ViewModel`:
   scope is cancelled and `onCleared()` closes the channel, so clearing ends the
   same. Afterwards `isClosed` is `true`, the state keeps its last value, an effect
   emitted is dropped, and the effect flow still hands out the effects emitted
-  before and then completes.
+  before and then completes. A ViewModel whose screen is to leave its stack on its
+  own sends that one last effect and closes itself (`finish`).
 
 | ViewModel | State | Actions | Effects |
 | --- | --- | --- | --- |
@@ -422,13 +423,50 @@ is trusted only while no switch was applied anywhere in the process since (`appM
 its request went out under or, when its own apply is the only switch since, the count after it, and a list is never
 stored over one stamped higher), so a connect after a frame applies a
 switch once more, for all windows together, rather than miss one. A read that fails keeps the loaded list and drops
-nothing, and a process with no loaded list yet only loads the one it reads, so a switch made while the app was not
-running or before the first successful read of the list is not noticed. The app modules
-settings follow the window's change events like every other screen, so they
+nothing. Every list that becomes the loaded one is also kept on the device, per account, next to the answers
+(`KeptAppModules`), even when the window that read it ends meanwhile, and the first list a process loads is compared
+with it: an app module the kept list has on and the list read has off applies the switch, so a switch made while the
+app was not running is noticed for the app modules it
+switched off (`docs/adr/2026-12-12-mobile-the-first-load-after-a-launch-compares-with-the-list-the-device-kept.md`).
+A frame leaves the list kept saying that every app module may be on, as the answers read after it are under a list
+nobody read, until the socket has read the list after the frame (`switchedByFrame`, which also applies the switch once
+more) and the device keeps that one; the echo of the window's own switch is such a frame. A connect whose read of the list
+failed reads it again, with the backoff of a reconnect, while the socket is up and no list is loaded, and tells the windows
+when it is (`SyncSocket`); what a window kept in memory of a read made before the list (`HttpCollectionReads`' schema, which
+`LoadedAppModules.isLoaded` stamps) is read again once the list is loaded, switch or not. Until the first list is
+loaded the offline layer does not answer from what the device kept of a database an
+app module owns (`UnloadedAppModules`: a read of such a database, or of an item in it, or the server's copy of its note
+page, goes to the server alone) and
+answers every other kept answer without what names one, as the server does for an app module that is off (the entries
+of the catalog, the schema and the overview, the relation targets of an item, the related collections). The databases
+are the ones a `GET /api/databases` answer ever gave an app module as their owner; the device keeps their ids and keys
+(`app-module-databases.json`), because the server's own catalog stops naming them once the app module is off. The app
+modules settings follow the window's change events like every other screen, so they
 read again, quietly, on that frame, after a connect and when the offline layer tells the windows that an answer read
 again behind a kept one differs; they keep the value of a switch whose own write is under way. On Apple they are the
 Modules page of the profile sheet (`AppModulesSettingsScreen` of the Account feature): a switch that goes on is sent at
 once, one that goes off asks first, which is the feature ViewModel's own state and sends nothing until it is confirmed.
+The profile reads its summary again, quietly, on the same events, so its trash count follows a switch.
+`AuthenticatedApi.switchedOffAppModules` emits the app modules the loaded list has off, and the loaded list is stored
+before the open screens are told to read again. A collection or an item that is showing a database an app module owns
+(`AppModuleKey.owningDatabase`) finishes when its app module appears there: its state goes back to its start, one
+`Close` effect is sent and the ViewModel closes (`ScreenViewModel.finish`). A screen that is still reading finishes when
+its read answers: with data of a module that is reported off, or with not found for a module that went off after the
+screen opened. A collection opened by its id, as the overview opens one, has no database key before its schema read
+answers, so its target names the owning module (`CollectionTarget.ownerModuleId`, which the overview row carries) and an
+open that found the database remembers it for a retry; an item knows its module from the key of the database the caller
+expects it in. A collection also finishes when a quiet read of it finds the database gone; an item, as one deleted
+elsewhere, sets `deleted` and sends `Close`. The page of an item has no app module of its own to name (the server hides
+the page of an item an app module owns as not found, as for one that was deleted), so the note editor of a page finishes
+on a read that finds the page gone only when an app module was switched off since the editor opened
+(`ScreenViewModel.anAppModuleWentOffSinceOpening`), whether it is the first read, a retry or a reread, and a page found
+gone with no switch stays as it was. On Apple the collection screen and the note editor dismiss themselves on that effect
+and the item screen on `deleted`; a screen that another covers (the stack of a tab holds more screens than it did when
+the screen appeared, `isCovered`) neither observes nor dismisses itself, so it leaves when it is revealed, and takes the
+state of its shared ViewModel the moment it appears (`takeCurrentState` of the collection, item and note editor screens,
+called from their `onAppear`) or, where it was never reported as gone, when its observer restarts, so it shows the state
+of a screen that finished and not what it had when it was covered
+(`docs/adr/2026-12-12-mobile-screens-of-an-app-module-leave-when-it-is-switched-off.md`).
 Frames within 300 ms of each other raise once. The topics are revisions of
 `SyncChanges` (`shared/domain`), which `HomeSDK` shares with `CalendarSDK` and
 `MailSDK`: the calendar reloads on `CALENDAR` and `INVITATIONS`, the calendars sheet on

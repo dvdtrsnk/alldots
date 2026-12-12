@@ -34,6 +34,8 @@ final class NoteEditorViewModel: ObservableObject {
     @Published private(set) var caretTarget: NoteCaretTarget?
     /// A format waiting for the next typed text at the cursor, and the request that set it.
     @Published private(set) var pendingMark: (mark: NoteEditorMark, request: Int)?
+    /// Whether the shared ViewModel asked for the screen to leave the stack, as its page is gone for the server.
+    @Published private(set) var isClosing = false
 
     private var requests = 0
 
@@ -73,6 +75,13 @@ final class NoteEditorViewModel: ObservableObject {
     /// edits the text the edit left, not the one before it.
     func send(_ action: NoteEditorAction) {
         model.send(action)
+        apply(model.state)
+    }
+
+    /// Takes the model's state as it is now. A page another screen covered is not observed, so when it is revealed it
+    /// still holds what it had published when it was covered, which the shared ViewModel can have left since: one that
+    /// finished goes back to its start, so nothing of its page is shown while the screen dismisses itself.
+    func takeCurrentState() {
         apply(model.state)
     }
 
@@ -142,6 +151,10 @@ final class NoteEditorViewModel: ObservableObject {
             pendingMark = (mark, requests)
         case .textChanged(let markdown):
             onTextChanged(markdown)
+        case .close:
+            editingBlockId = nil
+            pendingMark = nil
+            isClosing = true
         }
     }
 }

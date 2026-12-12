@@ -230,6 +230,9 @@ public enum NoteEditorEffect: Equatable, Sendable {
     case pendingMark(NoteEditorMark)
     /// A note kept as text by its owner changed; the owner saves the Markdown.
     case textChanged(String)
+    /// The page is gone for the server, deleted or hidden because the app module that owns it was switched off: the
+    /// screen leaves the stack on its own.
+    case close
 }
 
 /// Where a note lives: a page of an item, the page of a Journal period, or Markdown its owner keeps and saves.

@@ -13,6 +13,8 @@ final class CollectionViewModel: ObservableObject {
 
     // MARK: - Published Properties
     @Published private(set) var state: CollectionState
+    /// Whether the shared ViewModel asked for the screen to leave the stack, as its app module was switched off.
+    @Published private(set) var isClosing = false
 
     // MARK: - Init
     init(model: any CollectionScreenModel, router: any CollectionsRouting) {
@@ -33,6 +35,14 @@ final class CollectionViewModel: ObservableObject {
     func send(_ action: CollectionAction) {
         model.send(action)
     }
+
+    /// Takes the model's state as it is now. A screen another one covered is not observed, so when it is revealed it
+    /// still holds what it had published when it was covered, which the shared ViewModel can have left since: one that
+    /// finished goes back to its start, so nothing of its module is shown while the screen dismisses itself.
+    func takeCurrentState() {
+        let current = model.state
+        if current != state { state = current }
+    }
 }
 
 // MARK: - Private
@@ -46,6 +56,8 @@ private extension CollectionViewModel {
             } else {
                 router.showItem(itemId: itemId, databaseKey: databaseKey)
             }
+        case .close:
+            isClosing = true
         }
     }
 }

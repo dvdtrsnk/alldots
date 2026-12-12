@@ -7,7 +7,6 @@ import {
   normalizeEmailAddress,
   PEOPLE_MODULE_ID,
   proposeRecipe,
-  RECOGNITION_TARGETS,
   withTransaction,
   type RecipeProposalPorts,
 } from "@alldots/data";
@@ -75,96 +74,101 @@ const proposalResultSchema = z.object({
   confidence: z.number().min(0).max(1).optional(),
 });
 
-/** `proposalResultSchema` as the Draft 2020-12 JSON Schema the gateway forwards to the provider. */
-const PROPOSAL_RESPONSE_SCHEMA = {
-  type: "object",
-  properties: {
-    target: { type: "string", description: "For a page proposal: the id of the target page. Omit otherwise." },
+/**
+ * `proposalResultSchema` as the Draft 2020-12 JSON Schema the gateway forwards to the provider. A candidate's direct
+ * target is one of `recognitionTargets`.
+ */
+function proposalResponseSchema(recognitionTargets: readonly string[]) {
+  return {
+    type: "object",
     properties: {
-      type: "object",
-      description:
-        "For a page proposal use markdown, placement (start, end or {afterHeadingText}) and optional heading; otherwise use target database property keys.",
-    },
-    relations: { type: "object", additionalProperties: { type: "array", items: { type: "string" } } },
-    newOptions: {
-      type: "array",
-      description: `Only when no listed option of a select or multi_select property fits: the new options to create when the person confirms, at most ${MAX_PROPOSAL_NEW_OPTIONS}. Omit otherwise.`,
-      items: {
+      target: { type: "string", description: "For a page proposal: the id of the target page. Omit otherwise." },
+      properties: {
         type: "object",
-        properties: {
-          propertyKey: {
-            type: "string",
-            description: "The key of the select or multi_select property the option joins.",
-          },
-          label: { type: "string", description: "The option's label, 1 to 60 characters." },
-          color: { type: "string", description: "Optional, as #RRGGBB." },
-        },
-        required: ["propertyKey", "label"],
-        additionalProperties: false,
+        description:
+          "For a page proposal use markdown, placement (start, end or {afterHeadingText}) and optional heading; otherwise use target database property keys.",
       },
-    },
-    operations: {
-      type: "array",
-      description: `Only when the item needs several writes: the ordered operations, at most ${MAX_PROPOSAL_OPERATIONS}. Omit for a single write.`,
-      items: {
-        type: "object",
-        properties: {
-          op: { type: "string", enum: ["create", "update", "link"] },
-          database: {
-            type: "string",
-            description: "For create: the module id of a database of the writable target catalog.",
+      relations: { type: "object", additionalProperties: { type: "array", items: { type: "string" } } },
+      newOptions: {
+        type: "array",
+        description: `Only when no listed option of a select or multi_select property fits: the new options to create when the person confirms, at most ${MAX_PROPOSAL_NEW_OPTIONS}. Omit otherwise.`,
+        items: {
+          type: "object",
+          properties: {
+            propertyKey: {
+              type: "string",
+              description: "The key of the select or multi_select property the option joins.",
+            },
+            label: { type: "string", description: "The option's label, 1 to 60 characters." },
+            color: { type: "string", description: "Optional, as #RRGGBB." },
           },
-          itemId: {
-            type: "string",
-            description: "For update and link: an existing item id taken from the workspace context.",
-          },
-          alias: {
-            type: "string",
-            description: "A local name later operations use to refer to the record this one creates.",
-          },
-          properties: { type: "object", description: "The property values, by key." },
-          relations: {
-            type: "object",
-            description:
-              "Relation property key to targets: an existing item id, or {alias} of an earlier create operation.",
-            additionalProperties: {
-              type: "array",
-              items: {
-                anyOf: [
-                  { type: "string" },
-                  {
-                    type: "object",
-                    properties: { alias: { type: "string" } },
-                    required: ["alias"],
-                    additionalProperties: false,
-                  },
-                ],
+          required: ["propertyKey", "label"],
+          additionalProperties: false,
+        },
+      },
+      operations: {
+        type: "array",
+        description: `Only when the item needs several writes: the ordered operations, at most ${MAX_PROPOSAL_OPERATIONS}. Omit for a single write.`,
+        items: {
+          type: "object",
+          properties: {
+            op: { type: "string", enum: ["create", "update", "link"] },
+            database: {
+              type: "string",
+              description: "For create: the module id of a database of the writable target catalog.",
+            },
+            itemId: {
+              type: "string",
+              description: "For update and link: an existing item id taken from the workspace context.",
+            },
+            alias: {
+              type: "string",
+              description: "A local name later operations use to refer to the record this one creates.",
+            },
+            properties: { type: "object", description: "The property values, by key." },
+            relations: {
+              type: "object",
+              description:
+                "Relation property key to targets: an existing item id, or {alias} of an earlier create operation.",
+              additionalProperties: {
+                type: "array",
+                items: {
+                  anyOf: [
+                    { type: "string" },
+                    {
+                      type: "object",
+                      properties: { alias: { type: "string" } },
+                      required: ["alias"],
+                      additionalProperties: false,
+                    },
+                  ],
+                },
               },
             },
           },
+          required: ["op"],
+          additionalProperties: false,
         },
-        required: ["op"],
-        additionalProperties: false,
       },
-    },
-    candidates: {
-      type: "array",
-      items: {
-        type: "object",
-        properties: {
-          typeId: { type: "string" },
-          targetDatabaseKey: { type: "string", enum: RECOGNITION_TARGETS },
-          confidence: { type: "number", minimum: 0, maximum: 1 },
+      candidates: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: {
+            typeId: { type: "string" },
+            targetDatabaseKey: { type: "string", enum: recognitionTargets },
+            confidence: { type: "number", minimum: 0, maximum: 1 },
+          },
+          required: ["confidence"],
         },
-        required: ["confidence"],
       },
+      reason: { type: "string", description: "A short explanation of the proposal." },
+      confidence: { type: "number", minimum: 0, maximum: 1 },
     },
-    reason: { type: "string", description: "A short explanation of the proposal." },
-    confidence: { type: "number", minimum: 0, maximum: 1 },
-  },
-  required: ["properties"],
-  additionalProperties: false,
-} as const;
+    required: ["properties"],
+    additionalProperties: false,
+  } as const;
+}
 
 /**
  * Keeps the first `MAX_PROPOSAL_OPERATIONS`, then drops those no step can be built from (a create
@@ -581,7 +585,10 @@ export function createProposalComputation({
         context.pastEventDurations !== undefined,
       ),
       messages: [{ role: "user", content: buildUserMessage(input, context, attachmentDocuments) }],
-      responseSchema: input.entityKind === "journalEntry" ? JOURNAL_ENTRY_RESPONSE_SCHEMA : PROPOSAL_RESPONSE_SCHEMA,
+      responseSchema:
+        input.entityKind === "journalEntry"
+          ? JOURNAL_ENTRY_RESPONSE_SCHEMA
+          : proposalResponseSchema(context.recognitionTargets),
     });
     if (input.entityKind === "journalEntry") return parseJournalEntryAnswer(content, workspace);
     const parsed = proposalResultSchema.parse(content);

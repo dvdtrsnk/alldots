@@ -36,6 +36,14 @@ final class ItemViewModel: ObservableObject {
         model.send(action)
     }
 
+    /// Takes the model's state as it is now, which a screen that another one covered needs when it is revealed: it is
+    /// not observed while covered, so it holds what it had published then, and an item that finished goes back to its
+    /// start with `deleted` set, which makes the screen dismiss itself without showing what it held.
+    func takeCurrentState() {
+        let current = model.state
+        if current != state { state = current }
+    }
+
     /// The screens of other features a project's own rows reach.
     func showProject(_ destination: ProjectDestination) {
         switch destination {

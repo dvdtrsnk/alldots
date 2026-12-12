@@ -1,9 +1,9 @@
 ---
-status: accepted
+status: superseded
 date: 2026-12-11
 area: [mobile]
 supersedes: []
-superseded-by: null
+superseded-by: 2026-12-12-mobile-the-first-load-after-a-launch-compares-with-the-list-the-device-kept
 ---
 
 # A connect of the sync socket reads the app modules and applies a switch that no frame told

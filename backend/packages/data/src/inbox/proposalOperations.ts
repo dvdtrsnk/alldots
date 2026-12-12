@@ -60,6 +60,15 @@ export async function listClosedInboxTargetKeys(client: PoolClient): Promise<Rea
 }
 
 /**
+ * The direct targets the recognition model is told it may name: `INBOX_TYPE_TARGET_DATABASES` without the databases of a
+ * disabled app module. A candidate that names one anyway is still read, and the card then asks for a clarification.
+ */
+export async function listOpenRecognitionTargets(client: PoolClient): Promise<string[]> {
+  const closed = await listClosedInboxTargetKeys(client);
+  return INBOX_TYPE_TARGET_DATABASES.filter((target) => !closed.has(target));
+}
+
+/**
  * Builds multi-step envelope steps: refs are the aliases (or `op<n>`); the primary is the operation marked `primary`,
  * else the first `create` into the type's target, else the first operation (which validation then rejects).
  */

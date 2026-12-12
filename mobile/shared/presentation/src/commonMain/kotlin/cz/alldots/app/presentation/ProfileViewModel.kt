@@ -10,28 +10,38 @@ import cz.alldots.app.domain.SessionStatus
 import cz.alldots.app.domain.SignOut
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 
 /**
  * The profile: who is signed in, the figures of the rows below it, the language, the password-reset link and the
  * sign-out. A row raises its page as the effect. A failed summary leaves the identity and the sign-out usable.
+ *
+ * The figures are read again, quietly, on every event of [changes], the window's change events
+ * (docs/adr/2026-11-16-open-mobile-screens-reload-after-any-write-of-their-window.md): they include the switch of an
+ * app module made here and one made anywhere, which changes the trash count the server reports, as the profile stays
+ * open under the page that switches it. A newer read supersedes an older one, so an answer that was read before the
+ * latest event and arrives after it is dropped. A quiet read that fails keeps the figures on screen.
  */
 class ProfileViewModel internal constructor(
     private val account: AccountRepository,
     private val auth: AuthRepository,
     private val requestReset: RequestPasswordReset,
     private val signOut: SignOut,
+    changes: Flow<Unit> = emptyFlow(),
 ) : ScreenViewModel<ProfileState, ProfileAction, ProfileEffect>(identity(auth)) {
     private var loadJob: Job? = null
 
     init {
-        load()
+        reloadOnChanges(changes) { load(quietly = true) }
+        load(quietly = false)
     }
 
     override fun onAction(action: ProfileAction) {
         if (isClosed) return
         when (action) {
-            ProfileAction.Retry -> load()
+            ProfileAction.Retry -> load(quietly = false)
             is ProfileAction.Open -> emit(ProfileEffect.Open(action.page))
             is ProfileAction.ChangeLocale -> changeLocale(action.locale)
             ProfileAction.RequestPasswordReset -> sendReset()
@@ -40,16 +50,19 @@ class ProfileViewModel internal constructor(
         }
     }
 
-    private fun load() {
+    /** A quiet read of figures on screen keeps them, whatever the answer, until an answer replaces them. */
+    private fun load(quietly: Boolean) {
         loadJob?.cancel()
-        update { it.copy(phase = ProfilePhase.LOADING, failure = null) }
+        val keepShown = quietly && state.value.phase == ProfilePhase.CONTENT
+        if (!keepShown) update { it.copy(phase = ProfilePhase.LOADING, failure = null) }
         loadJob = viewModelScope.launch {
             val result = answer { account.summary() }
             ensureActive()
             update {
                 when (result) {
                     is Answer.Done -> it.copy(phase = ProfilePhase.CONTENT, figures = result.value.toFigures())
-                    is Answer.Rejected -> it.copy(phase = ProfilePhase.ERROR, failure = result.kind)
+                    is Answer.Rejected ->
+                        if (keepShown) it else it.copy(phase = ProfilePhase.ERROR, failure = result.kind)
                 }
             }
         }

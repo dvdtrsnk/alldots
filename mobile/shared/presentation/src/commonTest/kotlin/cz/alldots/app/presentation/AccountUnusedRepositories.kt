@@ -20,6 +20,8 @@ import cz.alldots.app.domain.AppModule
 import cz.alldots.app.domain.AppModulesRepository
 import cz.alldots.app.domain.AuthRepository
 import cz.alldots.app.domain.RepositoryResult
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 
 /** Stands in for the repositories a test of one account screen does not use, so that a call to one is a failure. */
 internal object AccountUnusedNotifications : AccountNotificationRepository {
@@ -75,12 +77,16 @@ internal object AccountUnusedAccount : AccountRepository {
 }
 
 /** The factory of a test of the screens that use [account] only. */
-internal fun accountFactory(account: AccountRepository, auth: AuthRepository) =
-    AccountViewModelFactory(
-        account,
-        AccountUnusedNotifications,
-        AccountUnusedUsage,
-        AccountUnusedTrash,
-        auth,
-        AccountUnusedAppModules,
-    )
+internal fun accountFactory(
+    account: AccountRepository,
+    auth: AuthRepository,
+    changes: Flow<Unit> = emptyFlow(),
+) = AccountViewModelFactory(
+    account,
+    AccountUnusedNotifications,
+    AccountUnusedUsage,
+    AccountUnusedTrash,
+    auth,
+    AccountUnusedAppModules,
+    changes,
+)

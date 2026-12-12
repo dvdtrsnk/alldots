@@ -3,6 +3,7 @@ import {
   buildTargetCatalog,
   EVENTS_MODULE_ID,
   getCalendarClock,
+  listOpenRecognitionTargets,
   listPropertiesByDatabase,
   listWritableProposalTargets,
   readPastEventDurations,
@@ -70,6 +71,8 @@ export interface ProposalContext {
    */
   targetCatalog: TargetCatalog | null;
   targets: CatalogTarget[] | null;
+  /** The direct targets the model may name as a candidate: the recognition targets of the open databases. */
+  recognitionTargets: string[];
   workspace: ProposalWorkspaceGroup[];
   /**
    * Events target only: per person of the People group, up to five of their most recent same-day
@@ -205,6 +208,7 @@ export function readProposalContext(pool: Pool, input: ProposalComputationInput)
       catalog,
       targetCatalog,
       targets,
+      recognitionTargets: await listOpenRecognitionTargets(client),
       workspace,
       ...(pastEventDurations ? { pastEventDurations } : {}),
       ...(input.previousProposal ? { previous: input.previousProposal } : {}),

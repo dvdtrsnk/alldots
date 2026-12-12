@@ -38,6 +38,9 @@ jobs:
             echo "::error::${TAG} is not a vMAJOR.MINOR.PATCH release tag."
             exit 1
           fi
+          # actions/checkout stores the checked-out tag as a lightweight ref, so read the
+          # tag object from the remote before checking its type.
+          git fetch --no-tags --force origin "refs/tags/${TAG}:refs/tags/${TAG}"
           if [[ "$(git cat-file -t "refs/tags/${TAG}")" != tag ]]; then
             echo "::error::${TAG} is not an annotated tag."
             exit 1

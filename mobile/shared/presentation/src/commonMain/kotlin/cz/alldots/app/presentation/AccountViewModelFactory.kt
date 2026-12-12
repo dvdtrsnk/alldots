@@ -32,7 +32,7 @@ class AccountViewModelFactory(
 ) {
     /** One new ViewModel per call; the caller owns it (see [ScreenViewModel]). */
     fun profileViewModel(): ProfileViewModel =
-        ProfileViewModel(account, auth, RequestPasswordReset(auth), SignOut(auth))
+        ProfileViewModel(account, auth, RequestPasswordReset(auth), SignOut(auth), changes)
 
     fun devicesViewModel(): DevicesViewModel = DevicesViewModel(account)
 

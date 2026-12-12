@@ -9,6 +9,9 @@ import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SessionStatus
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
@@ -51,7 +54,8 @@ class ProfileViewModelTest : MainDispatcherTest() {
     private fun viewModel(
         account: ScriptedProfileAccount,
         auth: FakeAuthRepository = FakeAuthRepository(initial = signedIn),
-    ) = accountFactory(account, auth).profileViewModel()
+        changes: Flow<Unit> = emptyFlow(),
+    ) = accountFactory(account, auth, changes).profileViewModel()
 
     @Test fun `starts with who is signed in and publishes the figures of the summary`() = runTest(dispatcher) {
         val vm = viewModel(ScriptedProfileAccount())
@@ -137,6 +141,107 @@ class ProfileViewModelTest : MainDispatcherTest() {
             assertEquals(3, vm.state.value.figures?.problemCount)
             vm.close()
         }
+
+    @Test fun `a change of the window reads the figures again and the new trash count replaces the old`() =
+        runTest(dispatcher) {
+            val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+            val account = ScriptedProfileAccount(
+                summary = listOf(
+                    { RepositoryResult.Content(SUMMARY) },
+                    { RepositoryResult.Content(SUMMARY.copy(trashItems = 3)) },
+                    { RepositoryResult.Content(SUMMARY) },
+                ),
+            )
+            val vm = viewModel(account, changes = changes)
+            runCurrent()
+            assertEquals(FIGURES, vm.state.value.figures)
+            val shown = mutableListOf<ProfileState>()
+            val collector = launch { vm.state.collect { shown += it } }
+            changes.emit(Unit)
+            runCurrent()
+            assertEquals(5, vm.state.value.figures?.trashCount)
+            changes.emit(Unit)
+            runCurrent()
+            assertEquals(FIGURES, vm.state.value.figures)
+            collector.cancel()
+            assertEquals(3, account.summaries.calls)
+            assertTrue(shown.all { it.phase == ProfilePhase.CONTENT }, "the figures stayed while they were read again")
+            vm.close()
+        }
+
+    @Test fun `an answer that was read before the latest change and arrives after it is dropped`() =
+        runTest(dispatcher) {
+            val gate = CompletableDeferred<Unit>()
+            val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+            val account = ScriptedProfileAccount(
+                summary = listOf(
+                    { RepositoryResult.Content(SUMMARY) },
+                    answersLate(gate, RepositoryResult.Content(SUMMARY.copy(trashItems = 97))),
+                    { RepositoryResult.Content(SUMMARY.copy(trashItems = 3)) },
+                ),
+            )
+            val vm = viewModel(account, changes = changes)
+            runCurrent()
+            changes.emit(Unit)
+            runCurrent()
+            changes.emit(Unit)
+            runCurrent()
+            assertEquals(5, vm.state.value.figures?.trashCount)
+            gate.complete(Unit)
+            runCurrent()
+            assertEquals(5, vm.state.value.figures?.trashCount)
+            vm.close()
+        }
+
+    @Test fun `a read of a change that fails keeps the figures and a later change recovers`() =
+        runTest(dispatcher) {
+            val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+            val account = ScriptedProfileAccount(
+                summary = listOf(
+                    { RepositoryResult.Content(SUMMARY) },
+                    { RepositoryResult.Failure(FailureKind.UNAVAILABLE) },
+                    { RepositoryResult.Content(SUMMARY.copy(trashItems = 3)) },
+                ),
+            )
+            val vm = viewModel(account, changes = changes)
+            runCurrent()
+            changes.emit(Unit)
+            runCurrent()
+            assertEquals(ProfilePhase.CONTENT, vm.state.value.phase)
+            assertNull(vm.state.value.failure)
+            assertEquals(FIGURES, vm.state.value.figures)
+            changes.emit(Unit)
+            runCurrent()
+            assertEquals(5, vm.state.value.figures?.trashCount)
+            vm.close()
+        }
+
+    @Test fun `a change while the first read has not answered starts the read over and shows no figures meanwhile`() =
+        runTest(dispatcher) {
+            val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+            val account =
+                ScriptedProfileAccount(summary = listOf(neverAnswers(), { RepositoryResult.Content(SUMMARY) }))
+            val vm = viewModel(account, changes = changes)
+            runCurrent()
+            changes.emit(Unit)
+            assertEquals(ProfilePhase.LOADING, vm.state.value.phase)
+            runCurrent()
+            assertEquals(ProfilePhase.CONTENT, vm.state.value.phase)
+            assertEquals(FIGURES, vm.state.value.figures)
+            assertEquals(1, account.summaries.cancellations)
+            vm.close()
+        }
+
+    @Test fun `a closed profile reads nothing on a change`() = runTest(dispatcher) {
+        val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+        val account = ScriptedProfileAccount()
+        val vm = viewModel(account, changes = changes)
+        runCurrent()
+        vm.close()
+        changes.emit(Unit)
+        runCurrent()
+        assertEquals(1, account.summaries.calls)
+    }
 
     @Test fun `opening a row raises its page exactly once`() = runTest(dispatcher) {
         val vm = viewModel(ScriptedProfileAccount())

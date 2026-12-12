@@ -98,6 +98,17 @@ export function itemUnderClosedDatabaseSql(itemAlias: string): string {
   )`;
 }
 
+/**
+ * A boolean SQL expression: true when the project with id `projectIdSql` is the system project of a database a disabled
+ * app module owns (`databases.owner_project_item_id`), which makes the project a satellite of the app module.
+ * `projectIdSql` is SQL written by the caller (a column expression), never a request value. A NULL or unknown id is not
+ * such a project. The switches are read without a lock.
+ */
+export function projectOwnsClosedDatabaseSql(projectIdSql: string): string {
+  return `EXISTS (SELECT 1 FROM databases owned_db
+              WHERE owned_db.owner_project_item_id = ${projectIdSql} AND ${appModuleClosedSql("owned_db", "")})`;
+}
+
 /** The system databases whose items hide with an app module when every live link of one leads to a closed database. */
 const LINK_ONLY_SATELLITE_MODULE_IDS: readonly string[] = [FILES_MODULE_ID, INBOX_MODULE_ID];
 
@@ -121,8 +132,7 @@ export interface ItemColumns {
  */
 export function satelliteOfClosedDatabaseSql(ref: ItemColumns): string {
   const linkOnlyModules = `ARRAY[${LINK_ONLY_SATELLITE_MODULE_IDS.map(sqlLiteral).join(", ")}]::text[]`;
-  return `(EXISTS (SELECT 1 FROM databases sat_owned_db
-              WHERE sat_owned_db.owner_project_item_id = ${ref.itemId} AND ${appModuleClosedSql("sat_owned_db", "")})
+  return `(${projectOwnsClosedDatabaseSql(ref.itemId)}
     OR (${ref.databaseId} IN (SELECT sat_scope_db.id FROM databases sat_scope_db
                                WHERE sat_scope_db.system AND sat_scope_db.owner_module_id = ANY(${linkOnlyModules}))
         AND COALESCE((SELECT bool_and(${appModuleClosedSql("sat_other_db", "")}

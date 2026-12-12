@@ -1,6 +1,7 @@
 package cz.alldots.app.presentation
 
 import androidx.lifecycle.viewModelScope
+import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.domain.JournalRepository
 import cz.alldots.app.domain.PageBlockType
 import cz.alldots.app.domain.note.NotePageRepository
@@ -16,6 +17,13 @@ import kotlinx.coroutines.launch
  * missed the frames of the time the window was in the background, and a Journal period without a page yet learns
  * so of the page another device created for it. A note kept as text shows the Markdown its owner hands it
  * ([NoteEditorAction.ShowText]) in place, unless a change of its own has not reached the owner yet.
+ *
+ * A page of an item that is read and answered not found while an app module was switched off since the screen opened
+ * ([switchedOff]) ends the screen, as the server hides the page of an item an app module owns: the state goes back to
+ * its start, so nothing of the page and no error is shown, [NoteEditorEffect.Close] is sent once, and the ViewModel
+ * closes. A page has no app module of its own to name, so the switch is the evidence: a page that is not found with
+ * no app module switched off since it opened was deleted, and stays as it was. Only a page does: a Journal period or a
+ * text its owner keeps is not an item an app module can close.
  */
 class NoteEditorViewModel internal constructor(
     source: NoteEditorSource,
@@ -24,6 +32,7 @@ class NoteEditorViewModel internal constructor(
     settings: NoteEditorSettings,
     pageChanges: Flow<String> = emptyFlow(),
     itemChanges: Flow<Unit> = emptyFlow(),
+    switchedOff: Flow<Set<AppModuleKey>> = emptyFlow(),
 ) : ScreenViewModel<NoteEditorState, NoteEditorAction, NoteEditorEffect>(NoteEditorState()) {
     private var lastId = 0
     private val newId: () -> String = { "note-${++lastId}" }
@@ -34,11 +43,22 @@ class NoteEditorViewModel internal constructor(
         { emit(it) },
     )
     private val repositories = NoteRepositories(pages, journal)
-    private val store =
-        NotePageStore(host, source, repositories, NoteReads(source, repositories), newId, settings)
+    private val store = NotePageStore(
+        host,
+        source,
+        repositories,
+        newId,
+        settings,
+        gone = {
+            val leaves = anAppModuleWentOffSinceOpening()
+            if (leaves) finish(NoteEditorState(), NoteEditorEffect.Close)
+            leaves
+        },
+    )
     private val subpages = NoteSubpageFlow(host, store, pages, newId)
 
     init {
+        followSwitchedOff(switchedOff)
         store.load()
         // A page the server holds a newer version of is read again in place, unless a change waits to be written.
         viewModelScope.launch { pageChanges.collect { itemId -> if (itemId == store.itemId) store.reread() } }
