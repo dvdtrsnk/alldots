@@ -19,7 +19,7 @@ import { RECIPES_MODULE_ID } from "../seed/recipesModuleKeys.js";
 import { seedSystem } from "../seed/seedSystem.js";
 import { FILES_MODULE_ID, PEOPLE_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { setAppModulesForTest } from "../testSupport/appModuleFixtures.js";
-import { actWhileHeld } from "../testSupport/lockWaitFixtures.js";
+import { actWhileHeld, actWhileParked } from "../testSupport/lockWaitFixtures.js";
 import {
   createRuntimeRolePool,
   createTestProjectItem,
@@ -192,7 +192,7 @@ interface WriteCase {
   name: string;
   /** Whether the item is already a member of the view when the write is asked for. */
   member: boolean;
-  run: (view: ViewRow, item: ItemRow, reader: DatabaseReader | undefined) => Promise<unknown>;
+  run: (view: ViewRow, item: { id: string }, reader: DatabaseReader | undefined) => Promise<unknown>;
 }
 
 const WRITES: WriteCase[] = [
@@ -309,29 +309,45 @@ describe.each(READERS)("the members of a curated view read by $name", ({ reader 
     const live = () => inTenant(() => cp.queryViewItems(view.id, { includeCount: true }, undefined, reader()));
     const trash = () =>
       inTenant(() => cp.queryViewItems(view.id, { includeCount: true, inTrash: true }, undefined, reader()));
+    // One member per page, following the cursors: the pages fill with readable members only and none shows a hidden one.
+    const paged = async (): Promise<string[]> => {
+      const ids: string[] = [];
+      let cursor: string | undefined;
+      for (let pages = 0; pages < 20; pages += 1) {
+        const page = await inTenant(() =>
+          cp.queryViewItems(view.id, { limit: 1, ...(cursor === undefined ? {} : { cursor }) }, undefined, reader()),
+        );
+        ids.push(...page.items.map((item) => item.id));
+        if (page.nextCursor === null) return ids;
+        cursor = page.nextCursor;
+      }
+      throw new Error("The curated view did not end after 20 pages");
+    };
     const hiddenWhileOff = [dune, booksProject, scan, inlineRow, trashedBook];
 
-    const open = { live: await live(), trash: await trash() };
+    const open = { live: await live(), trash: await trash(), paged: await paged() };
     expect(idsOf(open.live.items)).toEqual(idsOf([alice, soup, dune, booksProject, scan, inlineRow]));
     expect(open.live.totalCount).toBe(6);
     expect(idsOf(open.trash.items)).toEqual(idsOf([alice, soup, ...hiddenWhileOff, trashedSoup]));
+    expect(open.paged).toEqual([alice, soup, dune, booksProject, scan, inlineRow].map((item) => item.id));
 
     await setModules({ books: false });
-    const closed = { live: await live(), trash: await trash() };
+    const closed = { live: await live(), trash: await trash(), paged: await paged() };
     expect(idsOf(closed.live.items)).toEqual(idsOf([alice, soup]));
     expect(closed.live.totalCount).toBe(2);
     expect(idsOf(closed.trash.items)).toEqual(idsOf([alice, soup, trashedSoup]));
     expect(closed.trash.totalCount).toBe(3);
+    expect(closed.paged).toEqual([alice.id, soup.id]);
 
     await setModules({ books: true });
-    expect({ live: await live(), trash: await trash() }).toEqual(open);
+    expect({ live: await live(), trash: await trash(), paged: await paged() }).toEqual(open);
   });
 });
 
 describe("the switch rows a membership write holds", () => {
   const member = (): Promise<ViewRow> => curatedView(bob);
 
-  it("makes a PATCH disabling the app module wait for a request that passed the guard, and refuses the next one", async () => {
+  it("makes a PATCH disabling the app module wait for the guard of a request, and refuses the next one", async () => {
     await setModules({ books: true });
     const view = await member();
 
@@ -349,6 +365,36 @@ describe("the switch rows a membership write holds", () => {
     ).rejects.toMatchObject(APP_MODULE_DISABLED);
   });
 
+  // The write itself is the third party: it is parked on a lock of the test after its guard passed, and the PATCH has
+  // to wait for it. A guard that ran in a transaction of its own ahead of the write would have released the switch
+  // rows by then and the PATCH would not wait.
+  describe.each(WRITES)("a request of $name", (write) => {
+    it("keeps the switch rows until the write commits: a PATCH disabling the app module waits for it, the write lands, and the next one is refused", async () => {
+      await setModules({ books: true });
+      const view = await curatedView(bob, ...(write.member ? [dune] : []));
+      const before = await storedMembers(view);
+
+      const { parkedSeen, waited, parked, outcome } = await actWhileParked(
+        adminPool,
+        inTransaction,
+        // What the three writes queue for: the view row (add, reorder) and the member rows (remove).
+        async (client) => {
+          await client.query("SELECT id FROM views WHERE id = $1 FOR UPDATE", [view.id]);
+          await client.query("SELECT item_id FROM view_items WHERE view_id = $1 FOR UPDATE", [view.id]);
+        },
+        () => write.run(view, dune, PERSON),
+        () => setModules({ books: false }),
+      );
+
+      expect(parkedSeen).toBe(true);
+      expect(waited).toBe(true);
+      expect(parked.status).toBe("fulfilled");
+      expect(outcome?.status).toBe("fulfilled");
+      expect(await storedMembers(view)).not.toEqual(before);
+      await expect(write.run(view, dune, PERSON)).rejects.toMatchObject(APP_MODULE_DISABLED);
+    });
+  });
+
   it("makes a request wait for a PATCH disabling the app module, then refuses it and changes nothing", async () => {
     await setModules({ books: true });
     const view = await member();
@@ -364,5 +410,116 @@ describe("the switch rows a membership write holds", () => {
     expect(waited).toBe(true);
     expect(outcome).toMatchObject({ status: "rejected", reason: expect.objectContaining(APP_MODULE_DISABLED) });
     expect(await storedMembers(view)).toEqual(before);
+  });
+});
+
+describe("the tenant of a membership write", () => {
+  // A second tenant with its own Books database, a Book, a Book in its trash and a curated view of its own. Its switch
+  // is its own: it neither opens nor closes the items of the first tenant, and the first tenant's requests cannot see
+  // its items.
+  let otherTenantId: string;
+  let otherBook: ItemRow;
+  let otherTrashedBook: ItemRow;
+  let otherView: ViewRow;
+  const inOtherTenant = <T>(fn: () => Promise<T>): Promise<T> => runInTenant(otherTenantId, fn);
+  const setOtherModules = (modules: Partial<Record<AppModuleKey, boolean>>): Promise<void> =>
+    setAppModulesForTest(dataPool, otherTenantId, modules);
+
+  beforeAll(async () => {
+    otherTenantId = await createTestTenant(adminPool);
+    await createUser(adminPool, { tenantId: otherTenantId, email: `${randomUUID()}@example.test`, passwordHash: "x" });
+    await inOtherTenant(() => seedSystem(dataPool, createViewTypeRegistry()));
+    const otherBooks = await inOtherTenant(() =>
+      withTransaction(dataPool, async (client) => {
+        const database = await getDatabaseByModuleId(client, BOOKS_MODULE_ID);
+        if (!database) throw new Error("The other tenant has no Books database");
+        return database;
+      }),
+    );
+    otherBook = await inOtherTenant(() => cp.createItem({ databaseId: otherBooks.id, properties: { name: "Dune" } }));
+    otherTrashedBook = await inOtherTenant(() =>
+      cp.createItem({ databaseId: otherBooks.id, properties: { name: "Burnt Dune" } }),
+    );
+    otherView = await inOtherTenant(() =>
+      cp.createView({ type: "list", name: "Curated of the other tenant", config: { membership: "manual" } }),
+    );
+    for (const member of [otherBook, otherTrashedBook]) {
+      await inOtherTenant(() => cp.addViewItem({ viewId: otherView.id, itemId: member.id, actor: USER }));
+    }
+    await inOtherTenant(() => cp.softDeleteItem(otherBooks.id, otherTrashedBook.id));
+  }, SEEDING_TEST_TIMEOUT_MS);
+
+  afterEach(async () => {
+    await setOtherModules(ALL_OFF);
+  });
+
+  /** The members of every curated view of the other tenant, read around the application. */
+  const otherMembers = async (): Promise<StoredMember[]> => {
+    const { rows } = await adminPool.query<StoredMember>(
+      "SELECT item_id, position FROM view_items WHERE tenant_id = $1 ORDER BY view_id, position, item_id",
+      [otherTenantId],
+    );
+    return rows;
+  };
+
+  it.each([
+    { name: "books on here and off there", here: true, there: false },
+    { name: "books off here and on there", here: false, there: true },
+  ])("is decided by the switch of its own tenant: $name", async ({ here, there }) => {
+    await setModules({ books: here });
+    await setOtherModules({ books: there });
+    const view = await curatedView(bob);
+
+    const ownAnswer = await errorOf(() =>
+      inTenant(() => cp.addViewItem({ viewId: view.id, itemId: dune.id, actor: USER, reader: PERSON })),
+    );
+    const otherAnswer = await errorOf(() =>
+      inOtherTenant(() => cp.addViewItem({ viewId: otherView.id, itemId: otherBook.id, actor: USER, reader: PERSON })),
+    );
+
+    if (here) expect(ownAnswer).toBeUndefined();
+    else expect(ownAnswer).toMatchObject(APP_MODULE_DISABLED);
+    if (there) expect(otherAnswer).toBeUndefined();
+    else expect(otherAnswer).toMatchObject(APP_MODULE_DISABLED);
+  });
+
+  describe.each(REQUESTERS)("$name naming an item of the other tenant", ({ reader }) => {
+    const foreign = [
+      { name: "a Book", item: () => otherBook },
+      { name: "a Book in the trash", item: () => otherTrashedBook },
+    ];
+
+    /** What a request answers, with the id it names left out of the message. */
+    const answerOf = async (write: WriteCase, view: ViewRow, itemId: string): Promise<unknown> => {
+      const error = await errorOf(() => write.run(view, { id: itemId }, reader));
+      if (!(error instanceof Error)) return { error: "none" };
+      return {
+        name: error.constructor.name,
+        status: Reflect.get(error, "status"),
+        code: Reflect.get(error, "code"),
+        message: error.message.replaceAll(itemId, "<id>"),
+      };
+    };
+
+    describe.each(WRITES)("$name", (write) => {
+      it.each([
+        { name: "while its app module is on there", there: true },
+        { name: "while its app module is off there", there: false },
+      ])("answers $name exactly as an id that names no item, and changes nothing there", async ({ there }) => {
+        await setOtherModules({ books: there });
+        const view = await curatedView(bob);
+        const before = { here: await storedMembers(view), there: await otherMembers() };
+        const unknown = await answerOf(write, view, randomUUID());
+
+        for (const { name, item } of foreign) {
+          expect(await answerOf(write, view, item().id), name).toEqual(unknown);
+        }
+
+        // The answer to an unknown id is a refusal of the operation itself, never the one of the app module.
+        expect(unknown).toHaveProperty("status");
+        expect(unknown).not.toMatchObject({ code: APP_MODULE_DISABLED.code });
+        expect({ here: await storedMembers(view), there: await otherMembers() }).toEqual(before);
+      });
+    });
   });
 });

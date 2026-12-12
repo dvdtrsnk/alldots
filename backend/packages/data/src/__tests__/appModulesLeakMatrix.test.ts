@@ -1253,17 +1253,29 @@ interface StoredMember {
   position: number;
 }
 
+/** What a membership write answered, and whether it left the view with other members than it had. */
+interface MembershipAttempt {
+  answer: Attempt<string>;
+  changed: boolean;
+}
+
 /**
  * A membership write of the fixture's curated view, asked as the service asks the choke point for it. The choke point
- * commits an accepted write, so the members it left are put back as they were, positions included.
+ * commits an accepted write, so the members it left are read for `changed` and then put back as they were, positions
+ * included.
  */
-async function membershipWrite(f: AppModuleLeakData, write: () => Promise<unknown>): Promise<Attempt<string>> {
+async function membershipWrite(f: AppModuleLeakData, write: () => Promise<unknown>): Promise<MembershipAttempt> {
   const viewId = f.curatedView.id;
-  const { rows: before } = await adminPool.query<StoredMember>(
-    "SELECT item_id, position FROM view_items WHERE view_id = $1",
-    [viewId],
-  );
+  const membersOf = async (): Promise<StoredMember[]> =>
+    (
+      await adminPool.query<StoredMember>(
+        "SELECT item_id, position FROM view_items WHERE view_id = $1 ORDER BY item_id",
+        [viewId],
+      )
+    ).rows;
+  const before = await membersOf();
   const answer = await read(() => write().then(() => "accepted"));
+  const changed = JSON.stringify(await membersOf()) !== JSON.stringify(before);
   // The positions a probe moved cannot be put back through the choke point, which shifts its neighbours.
   await adminPool.query("DELETE FROM view_items WHERE view_id = $1", [viewId]);
   for (const { item_id, position } of before) {
@@ -1274,7 +1286,7 @@ async function membershipWrite(f: AppModuleLeakData, write: () => Promise<unknow
       world.tenantId,
     ]);
   }
-  return answer;
+  return { answer, changed };
 }
 
 /**
@@ -1294,7 +1306,7 @@ const MEMBERSHIP_READERS: Record<string, DatabaseReader> = {
 async function membershipWritesOf(
   f: AppModuleLeakData,
   reader: DatabaseReader,
-): Promise<Record<string, Attempt<string>>> {
+): Promise<Record<string, MembershipAttempt>> {
   const { chokePoint } = world;
   const viewId = f.curatedView.id;
   const actor = { type: "user" } as const;
@@ -1311,7 +1323,7 @@ async function membershipWritesOf(
     filesItem: f.filesItem.id,
     trashedFilesItem: f.trashedFilesItem.id,
   };
-  const writes: Record<string, Attempt<string>> = {};
+  const writes: Record<string, MembershipAttempt> = {};
   for (const [name, itemId] of Object.entries(adds)) {
     writes[`add:${name}`] = await membershipWrite(f, () => chokePoint.addViewItem({ viewId, itemId, actor, reader }));
   }
@@ -2230,10 +2242,9 @@ const SURFACES: Surface[] = [
   defineSurface({
     name: "the membership writes of a curated view",
     observe: async (f) => {
-      const before = await storedState();
-      const writes: Record<string, Record<string, Attempt<string>>> = {};
+      const writes: Record<string, Record<string, MembershipAttempt>> = {};
       for (const [who, reader] of Object.entries(MEMBERSHIP_READERS)) writes[who] = await membershipWritesOf(f, reader);
-      return { writes, unchanged: JSON.stringify(await storedState()) === JSON.stringify(before) };
+      return { writes };
     },
     shows: () => [],
     // A refusal names the item the request named, never the database it lies in.
@@ -2248,7 +2259,7 @@ const SURFACES: Surface[] = [
       inlineTargetOf(f).item.id,
     ],
     expectClosed: (closed, open) => {
-      const answers = (observation: typeof open) =>
+      const attempts = (observation: typeof open) =>
         Object.values(observation.writes).flatMap((byWriter) => Object.entries(byWriter));
       const countsOf = (observation: typeof open) =>
         Object.fromEntries(
@@ -2257,12 +2268,14 @@ const SURFACES: Surface[] = [
       // Four adds, and a removal and a move of each of the five members, asked by each reader.
       expect(countsOf(open)).toEqual({ person: 14, agentRun: 14, externalClient: 14 });
       expect(countsOf(closed)).toEqual(countsOf(open));
-      for (const [name, answer] of answers(open)) expect(answer, name).toEqual({ ok: "accepted" });
-      for (const [name, answer] of answers(closed)) {
+      for (const [name, { answer }] of attempts(open)) expect(answer, name).toEqual({ ok: "accepted" });
+      // An accepted add of an item that is no member yet changes the members, so the probe sees a change when there is one.
+      for (const byName of Object.values(open.writes)) expect(byName["add:subpage"]?.changed).toBe(true);
+      for (const [name, { answer, changed }] of attempts(closed)) {
         expect(failureOfAttempt(answer), name).toMatchObject({ status: 403, code: "app_module_disabled" });
+        // A refused write left the members as they were.
+        expect(changed, name).toBe(false);
       }
-      // The members are what they were, while the app module was on or off.
-      expect([open.unchanged, closed.unchanged]).toEqual([true, true]);
     },
   }),
 
