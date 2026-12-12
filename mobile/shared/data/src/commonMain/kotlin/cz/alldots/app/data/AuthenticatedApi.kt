@@ -31,10 +31,11 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
  *
  * An app module switched on or off closes or reopens databases for every read, so what the device keeps of them is
  * dropped ([appModulesSwitched]) when its own `PATCH /api/app-modules` succeeded, before the open screens are told to
- * read again, when the sync socket receives the frame of a switch made anywhere, and when the list the socket reads on
- * a connect differs from the one the windows of the process loaded ([loadedAppModules]). What is kept is shared by
- * every window of the process, and so are the count of the switches that [HttpCollectionReads] reads its schema again
- * by and the list that count is compared with.
+ * read again, when the sync socket receives the frame of a switch made anywhere, when the list the socket reads on
+ * a connect differs from the one the windows of the process loaded, and when the first list a process loads has an
+ * app module off that the list the device kept had on ([loadedAppModules]). What is kept is shared by every window of
+ * the process, and so are the count of the switches that [HttpCollectionReads] reads its schema again by and the list
+ * that count is compared with.
  */
 @OptIn(ExperimentalAtomicApi::class)
 class AuthenticatedApi(
@@ -86,7 +87,10 @@ class AuthenticatedApi(
      */
     internal suspend fun appModuleSwitches(): Long = offline?.store?.answersClearedNow() ?: switches.load()
 
-    /** The app modules the windows of the process last learned, which the sync socket reads again on every connect. */
+    /**
+     * The app modules the windows of the process last learned, which the sync socket reads again on every connect and
+     * the offline layer waits for before it answers from what the device kept of the databases an app module owns.
+     */
     internal val loadedAppModules = LoadedAppModules(this)
 
     /** The session the calls go out with, or `null` when nobody is signed in. */

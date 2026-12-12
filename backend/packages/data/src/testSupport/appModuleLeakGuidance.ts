@@ -1,6 +1,6 @@
 import "../domainWriteHooks.js";
 import { randomUUID } from "node:crypto";
-import { composeProjectAgentGuidanceMarkdown, runInTenant } from "@alldots/shared";
+import { composeProjectAgentGuidanceMarkdown, runInTenant, type GuidanceDriftContradiction } from "@alldots/shared";
 import { withTransaction } from "../db/pool.js";
 import { agentGuidanceDriftFindingsStore } from "../guidanceDrift/agentGuidanceDriftFindingsStore.js";
 import { projectAgentGuidanceStore } from "../projectAgentGuidanceStore.js";
@@ -11,6 +11,19 @@ export interface GuidanceWithDriftFinding {
   findingId: string;
   guidanceText: string;
   driftClaim: string;
+}
+
+/** A behavior contradiction that holds `claim`, which is what a drift finding shows the person. */
+export function behaviorDriftContradiction(claim: string): GuidanceDriftContradiction {
+  return {
+    kind: "behavior",
+    subject: { mcpTool: "search", databaseId: null },
+    claim,
+    evidence: { runIds: ["one", "two", "three"], count: 3 },
+    suggestedAllowedLine: "Searching is allowed",
+    suggestedNotAllowedLine: "Do not search",
+    severity: "warning",
+  };
 }
 
 /**
@@ -40,15 +53,7 @@ export async function seedGuidanceWithDriftFinding(
       const { finding } = await agentGuidanceDriftFindingsStore.upsertActive(client, {
         projectItemId,
         fingerprint: randomUUID(),
-        payload: {
-          kind: "behavior",
-          subject: { mcpTool: "search", databaseId: null },
-          claim: driftClaim,
-          evidence: { runIds: ["one", "two", "three"], count: 3 },
-          suggestedAllowedLine: "Searching is allowed",
-          suggestedNotAllowedLine: "Do not search",
-          severity: "warning",
-        },
+        payload: behaviorDriftContradiction(driftClaim),
         seenAt: new Date(),
       });
       return { findingId: finding.id, guidanceText, driftClaim };

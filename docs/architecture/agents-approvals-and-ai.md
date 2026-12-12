@@ -283,8 +283,11 @@ The project set on a mail thread never takes part in a send decision.
   reader of `schemaReaderOf` and are refused with the same 403 ahead of its access check, so a closed database is told
   the same to the person, an agent run and an external client; the write of a relation property is also refused when
   the database it points into is closed, where its paired side lives, and so is the creation of a database with a
-  relation property into one. The rollup values in the response of a write are
-  hidden as in a read (`hideClosedRollupValuesForWriter`). A REST route that must find a closed object for a write of
+  relation property into one. The membership writes of a curated view (`viewItem.add`, `viewItem.remove`,
+  `viewItem.reorder`) carry that reader too: one that names an item of a closed database or a satellite is refused with
+  the same 403 to each of the three, ahead of the external client's own `write` check of the item's databases (an agent
+  run has no per-grant check on membership writes; data-model-and-writes.md, *App modules*). The rollup values in the
+  response of a write are hidden as in a read (`hideClosedRollupValuesForWriter`). A REST route that must find a closed object for a write of
   the person (the relation property of `PUT /api/items/:id/relations/…`, the database of a property create or delete)
   looks it up without the reader, so the refusal is not that of a lookup.
 - `assertAgentDatabaseAccess` runs in the transaction of the guarded read or write, locking the decision row
@@ -301,7 +304,8 @@ The project set on a mail thread never takes part in a send decision.
   too), relation writes (both endpoint databases and, for an item of a sensitivity-inheriting database, the item
   itself), link unlink/relink, `database.get` (`forbidden` for a database without grant, `not_found` for a closed
   one), `database.list` and the schema projection (omit),
-  curated views and global search (omit from page, cursor and count), page operations (`assertAgentPageAccess`, owner
+  curated views and global search (omit from page and count; the cursor of a curated view is the position of the last
+  member on the page and so still counts the members left out), page operations (`assertAgentPageAccess`, owner
   resolved by `resolvePageOwnerDatabase`: an item's own database, or a subpage's root host), transcript module tools.
   Relation targets and breadcrumb ancestors in unreadable databases come back as `{ id, hidden: true }`, except those in
   a closed database, which are left out. The schema projection (the Semp prompt's data schema) omits a closed database
@@ -339,7 +343,8 @@ The project set on a mail thread never takes part in a send decision.
 - External `/mcp` clients on a human token: every sensitive database and every database of a disabled app module is
   `none`, everything else open, on every path above plus property, view, database and page operations. There is no
   permission that opens it. Human REST is unchanged except that a closed database is `none` for the person too: its
-  reads answer `not_found` and its item and schema writes are refused with 403 `app_module_disabled`.
+  reads answer `not_found` and its item, schema and curated-view membership writes are refused with 403
+  `app_module_disabled`.
 - Per-turn read allowance: items the user attached to a Semp message (`item`, `block`, `transcriptSegment` refs, read
   from the persisted refs) are inserted into `agent_run_read_allowances` at turn start and deleted when the turn
   settles (`backend/services/alldots-agents/src/sempTurnReadAllowances.ts`). The check honours it for a `read` of that

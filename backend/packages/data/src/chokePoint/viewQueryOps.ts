@@ -103,8 +103,9 @@ export function createViewQueryOps(deps: Pick<ChokePointDeps, "pool">) {
             () => new NotFoundError(`View ${viewId} not found`),
           );
         }
-        // Excluded in the query itself, so the page, cursor and count say nothing about how many members of
-        // a closed database the view holds.
+        // Excluded in the query itself, so the page and the count say nothing about how many members of a closed
+        // database the view holds. The cursor of a curated view is the position of the last member on the page, which
+        // counts the members left out too.
         const unreadable =
           reader !== undefined && view?.databaseId === null
             ? await listUnreadableDatabaseIds(client, reader)

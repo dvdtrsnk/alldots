@@ -1,4 +1,4 @@
-import { appModuleClosedSql, databaseClosedSql } from "../appModules/closedAppModuleDatabases.js";
+import { databaseClosedSql, projectOwnsClosedDatabaseSql } from "../appModules/closedAppModuleDatabases.js";
 
 /**
  * True for a heartbeat whose project owns a closed database (`databases.owner_project_item_id`): the system project of
@@ -6,9 +6,7 @@ import { appModuleClosedSql, databaseClosedSql } from "../appModules/closedAppMo
  * surrounding statement, written by this code, never a request value. The switches are read without a lock.
  */
 export function closedProjectHeartbeatSql(heartbeat: string): string {
-  return `EXISTS (
-      SELECT 1 FROM databases closed_db
-      WHERE closed_db.owner_project_item_id = ${heartbeat}.project_item_id AND ${appModuleClosedSql("closed_db", "")})`;
+  return projectOwnsClosedDatabaseSql(`${heartbeat}.project_item_id`);
 }
 
 /**

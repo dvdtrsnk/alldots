@@ -22,14 +22,18 @@ import kotlinx.serialization.json.JsonObject
  * The reads of the generic item API over the signed-in person's [api]. The schema is kept after the first read, for
  * that session only and until an app module is switched, which closes or reopens databases of it: another person,
  * another server, or a switch ([AuthenticatedApi.appModuleSwitches], counted for every window of the process) reads it
- * again.
+ * again. So does the first list of the app modules that a process loads ([LoadedAppModules.isLoaded]) when the
+ * copy was read before it: until then the offline layer answers the schema without the databases of the app modules,
+ * and a list that changes no switch moves no count, so a copy read in that time would otherwise keep an app module
+ * that is on out of the window.
  */
 class HttpCollectionReads(private val api: AuthenticatedApi) : CollectionReads {
     private var cached: KeptSchema? = null
 
     override suspend fun schema(): RepositoryResult<CollectionSchema> {
         val kept = cached
-        val fresh = kept != null && kept.session == api.session() && kept.switches == api.appModuleSwitches()
+        val fresh = kept != null && kept.session == api.session() && kept.switches == api.appModuleSwitches() &&
+            (kept.listLoaded || !api.loadedAppModules.isLoaded())
         return if (fresh) RepositoryResult.Content(kept.schema) else refreshSchema()
     }
 
@@ -37,11 +41,13 @@ class HttpCollectionReads(private val api: AuthenticatedApi) : CollectionReads {
         val session = api.session()
         // Taken before the request goes out: a switch while it is under way leaves the copy older than the number.
         val switches = api.appModuleSwitches()
+        // Taken before the request goes out too: a list that is loaded then is loaded when the offline layer answers.
+        val listLoaded = api.loadedAppModules.isLoaded()
         return when (val result = api.send(HttpMethod.Get, "/api/schema").decode<SchemaDto>()) {
             is RepositoryResult.Failure -> result
             is RepositoryResult.Content -> {
                 val schema = result.value.toDomain()
-                if (session != null) cached = KeptSchema(session, switches, schema)
+                if (session != null) cached = KeptSchema(session, switches, listLoaded, schema)
                 RepositoryResult.Content(schema)
             }
         }
@@ -122,8 +128,16 @@ class HttpCollectionReads(private val api: AuthenticatedApi) : CollectionReads {
         }
 }
 
-/** The schema read for [session] when [switches] app modules had been switched. */
-private class KeptSchema(val session: StoredSession, val switches: Long, val schema: CollectionSchema)
+/**
+ * The schema read for [session] when [switches] app modules had been switched, and whether the list of the app modules
+ * was [listLoaded] when its request went out.
+ */
+private class KeptSchema(
+    val session: StoredSession,
+    val switches: Long,
+    val listLoaded: Boolean,
+    val schema: CollectionSchema,
+)
 
 /** Decodes an item by the database it belongs to; an item of a database the schema lacks is unreadable. */
 internal fun CollectionItemDto.decodeIn(schema: CollectionSchema): RepositoryResult<CollectionItem> =
