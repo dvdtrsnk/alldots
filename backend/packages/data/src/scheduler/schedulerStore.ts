@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { enqueueJob } from "@alldots/queue";
-import { appModuleClosedSql } from "../appModules/closedAppModuleDatabases.js";
+import { databaseClosedSql } from "../appModules/closedAppModuleDatabases.js";
 import { tenantLane } from "../tenancy/tenantLane.js";
 import { NotFoundError, ValidationError } from "../errors.js";
 import { getDatabase } from "../chokePoint/databasesStore.js";
@@ -108,7 +108,8 @@ export interface CreateHeartbeatInput {
 
 /**
  * A foreign tenant's database id fails like a missing one. With `hideClosedAppModules`, the caller is an agent and
- * the database of a disabled app module fails the same way.
+ * a closed database (`databaseClosedSql`: one a disabled app module owns, or an inline database under an item it
+ * hides) fails the same way.
  */
 async function assertOnItemEventDatabaseExists(
   client: PoolClient,
@@ -128,7 +129,7 @@ async function assertOnItemEventDatabaseExists(
 /** Reads the switches without a lock: a database that closes in the meantime leaves a hidden heartbeat that never fires. */
 async function isDatabaseClosed(client: PoolClient, databaseId: string): Promise<boolean> {
   const { rows } = await client.query<{ closed: boolean }>(
-    `SELECT ${appModuleClosedSql("d", "")} AS closed FROM databases d WHERE d.id = $1`,
+    `SELECT ${databaseClosedSql("d", "")} AS closed FROM databases d WHERE d.id = $1`,
     [databaseId],
   );
   return rows[0]?.closed === true;

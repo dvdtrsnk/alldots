@@ -147,7 +147,7 @@ export async function expandItemRelations(
   }
   const edgeParams: unknown[] = [propertyIds, items.map((item) => item.id)];
   const hideSatelliteEdges = options.hideAppModuleSatellites
-    ? `AND NOT ${appModuleSatelliteHiddenSql(edgeParams, { itemId: "visible.id", databaseId: "visible.database_id" })}`
+    ? `AND NOT ${appModuleSatelliteHiddenSql({ itemId: "visible.id", databaseId: "visible.database_id" })}`
     : "";
   const edges = await client.query<Edge>(
     `WITH ranked AS (SELECT e.id, p.id AS property_id,
@@ -225,7 +225,7 @@ export async function expandItemRelations(
   if (nestedProperties.length > 0) {
     const nestedParams: unknown[] = [nestedProperties.map((p) => p.id), readableTargets.map((item) => item.id)];
     const hideSatelliteNested = options.hideAppModuleSatellites
-      ? `AND NOT ${appModuleSatelliteHiddenSql(nestedParams, { itemId: "target.id", databaseId: "target.database_id" })}`
+      ? `AND NOT ${appModuleSatelliteHiddenSql({ itemId: "target.id", databaseId: "target.database_id" })}`
       : "";
     const result = await client.query<{
       source_id: string;

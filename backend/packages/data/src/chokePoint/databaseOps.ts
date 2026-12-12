@@ -20,6 +20,7 @@ import {
   assertReaderDatabaseWrite,
   assertReaderItemPathAccess,
 } from "./readerObjectAccess.js";
+import { assertItemHostAppModuleOpen } from "./databaseGuards.js";
 
 /** Archive and restore change what rollups over this database count; recount each in the same transaction. */
 async function enqueueDependentRollupRecomputes(client: PoolClient, sourceDatabaseId: string): Promise<void> {
@@ -79,8 +80,9 @@ export function createDatabaseOps(deps: Pick<ChokePointDeps, "pool" | "computedK
   const { pool, computedKeyRegistry } = deps;
   return {
     /**
-     * One transaction: any failure rolls back the database and every property. A `reader` is refused 403
-     * `app_module_disabled` when a relation property points into a closed app-module database, checked first and as
+     * One transaction: any failure rolls back the database and every property. A `parentItemId` that a disabled app
+     * module hides is refused with 403 `app_module_disabled`, checked first. A `reader` is refused 403
+     * `app_module_disabled` when a relation property points into a closed app-module database, checked next and as
      * `createRelationProperty` checks its target.
      */
     async createDatabaseWithProperties(
@@ -91,6 +93,7 @@ export function createDatabaseOps(deps: Pick<ChokePointDeps, "pool" | "computedK
       reader?: DatabaseReader,
     ): Promise<DatabaseRow> {
       return withTransaction(pool, async (client) => {
+        if (input.parentItemId !== undefined) await assertItemHostAppModuleOpen(client, input.parentItemId);
         if (reader !== undefined) {
           for (const property of properties) {
             if (property.type !== "relation") continue;
@@ -147,13 +150,18 @@ export function createDatabaseOps(deps: Pick<ChokePointDeps, "pool" | "computedK
       });
     },
 
-    /** A `reader` is refused `forbidden` when `parentItemId` lies in a sensitive database, checked before creating. */
+    /**
+     * A `parentItemId` that a disabled app module hides is refused with 403 `app_module_disabled` whatever the caller,
+     * checked first; a `reader` is then refused `forbidden` when `parentItemId` lies in a sensitive database, checked
+     * before creating.
+     */
     async createDatabase(
       input: databasesStore.CreateDatabaseInput,
       actingUserId?: string,
       reader?: DatabaseReader,
     ): Promise<DatabaseRow> {
       return withTransaction(pool, async (client) => {
+        if (input.parentItemId) await assertItemHostAppModuleOpen(client, input.parentItemId);
         if (reader !== undefined && input.parentItemId) {
           await assertReaderItemPathAccess(client, reader, input.parentItemId, "write");
         }

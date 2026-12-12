@@ -1,6 +1,9 @@
 import type { PoolClient } from "pg";
+import { getTenantUserId } from "../auth/usersStore.js";
 import { getDatabasesByModuleIds } from "../chokePoint/databasesStore.js";
 import { requireAffectedRows, runAfterCommit, type Queryable } from "../db/pool.js";
+import { publishBadgeCountsInvalidation } from "../notifications/notificationInvalidation.js";
+import { enqueueBadgeRefresh } from "../push/badgeRefreshEnqueue.js";
 import { notifyInvalidation } from "../realtimeHook.js";
 import { APP_MODULES, type AppModuleKey } from "./appModuleCatalog.js";
 
@@ -38,8 +41,9 @@ export async function seedAppModules(client: PoolClient): Promise<void> {
  * without a row gets one, off, before anything is read: that insert waits for a concurrent insert of the same key, so
  * every named row exists and is then locked, and the value compared against is the one this call overwrites. After
  * commit, a call that changed a value announces it once (`appModules`, `overview`) and sends one `schema`
- * invalidation per database of each changed app module; a call that changes nothing, or whose transaction rolls
- * back, announces nothing.
+ * invalidation per database of each changed app module, and it refreshes the badge of the tenant's user (the pending
+ * approvals it counts leave out those of a disabled app module): a `badgeCounts` invalidation and the device badge
+ * job, queued in the same transaction. A call that changes nothing, or whose transaction rolls back, announces nothing.
  */
 export async function setAppModules(client: PoolClient, patch: AppModulesPatch): Promise<AppModuleState[]> {
   const named: { key: AppModuleKey; databaseModuleIds: readonly string[]; enabled: boolean }[] = [];
@@ -79,6 +83,13 @@ export async function setAppModules(client: PoolClient, patch: AppModulesPatch):
       changed.flatMap(({ databaseModuleIds }) => databaseModuleIds),
     );
     const databaseIds = [...databases.values()].map((database) => database.id);
+    // The pending approvals that the badge counts, on the device and in the app, leave out those of a disabled app
+    // module, so a switch changes the badge.
+    const userId = await getTenantUserId(client);
+    if (userId !== null) {
+      await enqueueBadgeRefresh(client, userId);
+      publishBadgeCountsInvalidation(client, userId);
+    }
     runAfterCommit(client, () => {
       notifyInvalidation({ scope: "appModules" });
       notifyInvalidation({ scope: "overview" });

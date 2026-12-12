@@ -167,6 +167,8 @@ class TestSocket {
   };
   readonly closed: Promise<number>;
   ownTenantId: string | undefined;
+  /** The notification the fixture of the socket's tenant wrote, whose announcement can still be on its way. */
+  ownFixtureNotificationId: string | undefined;
 
   private constructor(private readonly ws: WebSocket) {
     ws.on("error", this.onError);
@@ -248,10 +250,24 @@ class TestSocket {
     }
   }
 
+  /** The first frame that matches each predicate, in the predicates' order, once all have matched, in any order. */
+  async nextMatchingEach(predicates: ReadonlyArray<(frame: Frame) => boolean>): Promise<Frame[]> {
+    const found: Array<Frame | undefined> = predicates.map(() => undefined);
+    while (found.includes(undefined)) {
+      const frame = await this.next();
+      predicates.forEach((predicate, index) => {
+        if (found[index] === undefined && predicate(frame)) found[index] = frame;
+      });
+    }
+    return found.flatMap((frame) => (frame === undefined ? [] : [frame]));
+  }
+
   /**
    * The writer announces a doc update after commit without being awaited, so an earlier case's echo is not
    * ordered against a sentinel or reply. It is dropped only after the admin pool confirms the item belongs to
-   * the socket's tenant; another tenant's doc invalidation is returned like every other frame.
+   * the socket's tenant; another tenant's doc invalidation is returned like every other frame. The announcement of
+   * the notification the tenant's fixture wrote is set aside too: the server forwards it after reading it, which
+   * can finish after the socket of the first case connected.
    */
   async nextSettingAsideOwnDocEcho(): Promise<Frame> {
     for (;;) {
@@ -263,11 +279,14 @@ class TestSocket {
       ) {
         continue;
       }
+      if (this.ownFixtureNotificationId !== undefined && announcesCreationOf(this.ownFixtureNotificationId)(frame)) {
+        continue;
+      }
       return frame;
     }
   }
 
-  /** Returns the frames before the first match; own-tenant doc echoes are set aside. */
+  /** Returns the frames before the first match; own-tenant doc echoes and the fixture's notification are set aside. */
   async drainUntil(predicate: (frame: Frame) => boolean): Promise<Frame[]> {
     const before: Frame[] = [];
     for (;;) {
@@ -304,6 +323,16 @@ function isNotification(notificationId?: string): (frame: Frame) => boolean {
     frame.type === "notification" &&
     (notificationId === undefined ||
       (isRecord(frame.body.notification) && frame.body.notification.id === notificationId));
+}
+
+/** The frame that announces a notification as just created: not yet read nor resolved. */
+function announcesCreationOf(notificationId: string): (frame: Frame) => boolean {
+  return (frame) =>
+    isNotification(notificationId)(frame) &&
+    frame.kind === "text" &&
+    isRecord(frame.body.notification) &&
+    frame.body.notification.readAt === null &&
+    frame.body.notification.resolvedAt === null;
 }
 
 /** Read by the admin pool, which no tenant scope narrows. */
@@ -439,6 +468,7 @@ async function openSession(fixture: TenantFixture): Promise<{ cookie: string; se
 async function connect(cookie: string, fixture: TenantFixture): Promise<TestSocket> {
   const socket = await TestSocket.connect(wsUrl, { Cookie: cookie, Origin: baseUrl });
   socket.ownTenantId = fixture.tenantId;
+  socket.ownFixtureNotificationId = fixture.notificationId;
   return socket;
 }
 
@@ -720,8 +750,25 @@ function observedTypes(frames: readonly Frame[]): Observed[] {
   return frames.map((frame) => (frame.kind === "text" ? frame.type : "binary"));
 }
 
-async function nextOnA(predicate: (frame: Frame) => boolean): Promise<Frame[]> {
-  return Promise.all([a1, a2].map((socket) => socket.nextMatching(predicate)));
+/**
+ * The first frame of `socket` that matches `predicate`. With `alsoSends`, it returns once a frame that matches it has
+ * arrived too, in whichever order the two did: a write that is announced twice, as an invalidation and as a
+ * notification, reaches the socket through two reads that finish in no fixed order, and a frame left unread would be
+ * taken for one of the next case.
+ */
+async function nextWith(
+  socket: TestSocket,
+  predicate: (frame: Frame) => boolean,
+  alsoSends?: (frame: Frame) => boolean,
+): Promise<Frame> {
+  if (alsoSends === undefined) return socket.nextMatching(predicate);
+  const [frame] = await socket.nextMatchingEach([predicate, alsoSends]);
+  if (frame === undefined) throw new Error("The socket received no matching frame");
+  return frame;
+}
+
+async function nextOnA(predicate: (frame: Frame) => boolean, alsoSends?: (frame: Frame) => boolean): Promise<Frame[]> {
+  return Promise.all([a1, a2].map((socket) => nextWith(socket, predicate, alsoSends)));
 }
 
 /** Both of A's sockets receive a matching invalidation and B1 receives nothing. */
@@ -732,8 +779,11 @@ async function expectInvalidationInA(match: Record<string, unknown>): Promise<re
 }
 
 /** Both of A's sockets receive exactly one invalidation with exactly `match`'s fields; B1 receives nothing. */
-async function expectOnceToAOnly(match: Record<string, unknown>): Promise<readonly Observed[]> {
-  const frames = await nextOnA(isInvalidate(match));
+async function expectOnceToAOnly(
+  match: Record<string, unknown>,
+  alsoSends?: (frame: Frame) => boolean,
+): Promise<readonly Observed[]> {
+  const frames = await nextOnA(isInvalidate(match), alsoSends);
   for (const frame of frames) {
     expect(frame.kind === "text" ? Object.keys(frame.body).sort() : []).toEqual(["type", ...Object.keys(match)].sort());
   }
@@ -742,8 +792,11 @@ async function expectOnceToAOnly(match: Record<string, unknown>): Promise<readon
   return observedTypes(frames);
 }
 
-async function expectOnlyToB(match: Record<string, unknown>): Promise<readonly Observed[]> {
-  const frame = await b1.nextMatching(isInvalidate(match));
+async function expectOnlyToB(
+  match: Record<string, unknown>,
+  alsoSends?: (frame: Frame) => boolean,
+): Promise<readonly Observed[]> {
+  const frame = await nextWith(b1, isInvalidate(match), alsoSends);
   await expectSilence([a1, a2], tenantA);
   return observedTypes([frame]);
 }
@@ -857,6 +910,8 @@ interface ScopeWrite {
   scope: string;
   from: string;
   rollBack: boolean;
+  /** Another frame the committed write causes besides the invalidation, which the case waits for. */
+  alsoSends?: (frame: Frame) => boolean;
   write: (fixture: TenantFixture, rollBack: boolean) => Promise<Record<string, unknown>>;
 }
 
@@ -890,6 +945,8 @@ const scopeWrites: ScopeWrite[] = [
     scope: "sempStatus",
     from: "a problem raised",
     rollBack: true,
+    // The problem is announced to the person as a notification too, which reaches the socket after a read of its own.
+    alsoSends: isNotification(),
     write: async (fixture, rollBack) => {
       await inTenantTransaction(fixture, rollBack, (client) =>
         raiseProblem(client, {
@@ -982,7 +1039,7 @@ const scopeWrites: ScopeWrite[] = [
 ];
 
 const scopeScenarios: Record<string, Scenario> = Object.fromEntries(
-  scopeWrites.flatMap(({ scope, from, rollBack, write }): Array<[string, Scenario]> => [
+  scopeWrites.flatMap(({ scope, from, rollBack, alsoSends, write }): Array<[string, Scenario]> => [
     [
       `${scope} scope, from ${from} in A, once to both of A's sockets and not to B1${rollBack ? ", with nothing for a rolled-back one" : ""}`,
       async () => {
@@ -991,12 +1048,12 @@ const scopeScenarios: Record<string, Scenario> = Object.fromEntries(
           await expectSilence([a1, a2], tenantA, isInvalidate({ scope }));
           await expectNothingReceived(b1, tenantB);
         }
-        return expectOnceToAOnly({ scope, ...(await write(tenantA, false)) });
+        return expectOnceToAOnly({ scope, ...(await write(tenantA, false)) }, alsoSends);
       },
     ],
     [
       `${scope} scope, from ${from} in B, which reaches B1 only`,
-      async () => expectOnlyToB({ scope, ...(await write(tenantB, false)) }),
+      async () => expectOnlyToB({ scope, ...(await write(tenantB, false)) }, alsoSends),
     ],
   ]),
 );

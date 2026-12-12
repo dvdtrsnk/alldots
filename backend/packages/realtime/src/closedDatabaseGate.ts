@@ -1,10 +1,10 @@
 import type { Pool, PoolClient } from "pg";
-import { listClosedAppModuleDatabaseIds, withTransaction } from "@alldots/data";
+import { listAppModuleHiddenItemIds, listClosedAppModuleDatabaseIds, withTransaction } from "@alldots/data";
 import { runInTenant } from "@alldots/shared";
 import type { RealtimeMessage } from "./pgNotifyPublisher.js";
 import { logger } from "./logger.js";
 
-/** The invalidations that name a database and so tell a client that something in it changed. */
+/** The invalidations that name a database, and an item of it unless they are about its schema. */
 export type DatabaseInvalidation = Extract<
   RealtimeMessage,
   { type: "invalidation"; scope: "item" | "relation" | "schema" }
@@ -12,8 +12,9 @@ export type DatabaseInvalidation = Extract<
 
 export interface ClosedDatabaseGate {
   /**
-   * Calls `send` once the tenant's closed databases have been read and `message` names none of them, in the order the
-   * messages of a tenant arrived. A withheld message, and one whose check failed, never calls it.
+   * Calls `send` once the tenant's closed databases have been read and `message` names none of them and no item that a
+   * disabled app module hides, in the order the messages of a tenant arrived. A withheld message, and one whose check
+   * failed, never calls it.
    */
   admit(tenantId: string, message: DatabaseInvalidation, send: () => void): void;
   /** Drops what is still waiting and resolves once the checks already running have finished. */
@@ -24,24 +25,41 @@ interface TenantQueue {
   pending: Array<{ message: DatabaseInvalidation; send: () => void }>;
 }
 
-/**
- * A message is withheld when the database it names is closed; a relation invalidation names both ends of its edge and
- * is withheld when either is. A schema invalidation announced by an app module switch never reaches the gate, because
- * it tells the client to drop or load the database (see `syncServer.ts`).
- */
-async function decide(client: PoolClient, messages: readonly DatabaseInvalidation[]): Promise<boolean[]> {
-  const closed = await listClosedAppModuleDatabaseIds(client, { lock: "" });
-  return messages.map(
-    (message) =>
-      closed.has(message.databaseId) || (message.scope === "relation" && closed.has(message.counterpartDatabaseId)),
-  );
+/** The item an `item` or `relation` invalidation names, in lower case; a `schema` invalidation names none. */
+function itemOf(message: DatabaseInvalidation): string | undefined {
+  return message.scope === "schema" ? undefined : message.itemId.toLowerCase();
 }
 
 /**
- * Reads the closed databases of a tenant, in its scope and from the database, never from a cache, before a message
- * that names a database is sent. Messages that arrive while a read is running wait for it and are decided together by the next
- * read, which starts after they arrived. A failed read drops its messages: a client heals by refetching, and a frame
- * about a database that may be closed must not be sent.
+ * A message is withheld when the database it names is closed; a relation invalidation names both ends of its edge and
+ * is withheld when either is. An `item` or `relation` invalidation also names an item, and is withheld when a disabled
+ * app module hides that item although its own database is open (`listAppModuleHiddenItemIds`): a Pages subpage under a
+ * hidden host, a satellite such as the system project of a closed database or a Files item only it links to, and what
+ * hangs under a satellite. A schema invalidation announced by an app module switch never reaches the gate, because it
+ * tells the client to drop or load the database (see `syncServer.ts`).
+ */
+async function decide(client: PoolClient, messages: readonly DatabaseInvalidation[]): Promise<boolean[]> {
+  const closed = await listClosedAppModuleDatabaseIds(client, { lock: "" });
+  const namesClosedDatabase = (message: DatabaseInvalidation): boolean =>
+    closed.has(message.databaseId) || (message.scope === "relation" && closed.has(message.counterpartDatabaseId));
+  // Every way an item is hidden starts at a closed database, so no item is looked up while there is none.
+  const itemIds =
+    closed.size === 0
+      ? []
+      : messages.filter((message) => !namesClosedDatabase(message)).flatMap((message) => itemOf(message) ?? []);
+  const hidden = await listAppModuleHiddenItemIds(client, itemIds, { lock: "" });
+  return messages.map((message) => {
+    const itemId = itemOf(message);
+    return namesClosedDatabase(message) || (itemId !== undefined && hidden.has(itemId));
+  });
+}
+
+/**
+ * Reads the closed databases of a tenant, and the hidden items among those its messages name, in its scope and from the
+ * database, never from a cache, before a message that names a database is sent. Messages that arrive while a read is
+ * running wait for it and are decided together by the next read, which starts after they arrived. A failed read drops
+ * its messages: a client heals by refetching, and a frame about a database or an item that may be closed must not be
+ * sent.
  */
 export function createClosedDatabaseGate(pool: Pool): ClosedDatabaseGate {
   const queues = new Map<string, TenantQueue>();

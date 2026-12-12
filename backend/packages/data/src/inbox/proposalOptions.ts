@@ -1,6 +1,7 @@
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import { resolveCatalogLabel } from "@alldots/module-registry";
+import { listAppModuleSatelliteIds } from "../appModules/closedAppModuleDatabases.js";
 import * as databasesStore from "../chokePoint/databasesStore.js";
 import * as itemsStore from "../chokePoint/itemsStore.js";
 import * as propertiesStore from "../chokePoint/propertiesStore.js";
@@ -159,7 +160,8 @@ interface RankedOption {
  * otherwise. A trashed or archived target is listed only as the current value, `disabled`; a `done`
  * project only as the current value or with `includeDone`. A system module's project (Email, Calendar), which the
  * Projects collection hides, is listed only as the current value, except for `mcpProjects`. Steps that would create an item in the field's database
- * are listed by `ref`. Read-only, unlocked; unknown, trashed and other-tenant cards (RLS) are all `NotFoundError`.
+ * are listed by `ref`. An item a disabled app module hides is never listed. Read-only, unlocked; unknown, trashed and
+ * other-tenant cards (RLS) are all `NotFoundError`.
  */
 export async function listProposalOptions(
   client: PoolClient,
@@ -198,8 +200,15 @@ export async function listProposalOptions(
   const items = (
     await Promise.all(sources.map((database) => itemsStore.getAllItemsInDatabase(client, database.id)))
   ).flat();
+  // What a disabled app module hides is no option, not even as the card's current value: a system project that owns a
+  // closed database, and a page under a host the app module hides.
+  const hiddenIds = await listAppModuleSatelliteIds(
+    client,
+    items.map(({ id }) => id),
+  );
 
   const candidates = items.flatMap((item) => {
+    if (hiddenIds.has(item.id)) return [];
     const isCurrent = current.itemIds.has(item.id);
     const ownerModuleId = moduleOfDatabase.get(item.databaseId) ?? null;
     const block = relationTargetBlock(item, ownerModuleId);

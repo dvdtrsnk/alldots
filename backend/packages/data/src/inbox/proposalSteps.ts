@@ -9,6 +9,7 @@ import { createRelationWithClient } from "../chokePoint/relationOps.js";
 import { ChokePointError, ConflictError, NotFoundError, ValidationError } from "../errors.js";
 import type { WriterIdentity } from "../chokePoint/writerKind.js";
 import { removeBlobBytesAfterCommit } from "../blobs/blobBytesRelease.js";
+import { lockAppModuleSwitches } from "../appModules/closedAppModuleDatabases.js";
 import { lockBlobById } from "../blobs/blobsStore.js";
 import { filesTypeForMimeType } from "../blobs/fileTypeDetection.js";
 import { FILES_MODULE_ID } from "../seed/tenDatabaseKeys.js";
@@ -302,10 +303,11 @@ async function filesTypeOptionFor(
 }
 
 /**
- * Moves an attachment of the source Inbox item into Files: reuses a live Files item that names the blob (unchanged),
- * else creates one. The attachment row is deleted in this transaction; the blob stays, its derived images are
- * released and their bytes removed after commit. The blob row lock makes a concurrent confirm of the same bytes wait,
- * then find this item or create its own. A delete that finds no row (another confirm moved it first) is a conflict.
+ * Moves an attachment of the source Inbox item into Files: reuses a live Files item that names the blob (unchanged)
+ * and the person can see (not a satellite of a disabled app module), else creates one. The attachment row is deleted
+ * in this transaction; the blob stays, its derived images are released and their bytes removed after commit. The blob
+ * row lock makes a concurrent confirm of the same bytes wait, then find this item or create its own. A delete that
+ * finds no row (another confirm moved it first) is a conflict.
  */
 async function executeFileFromAttachment(
   client: PoolClient,
@@ -340,7 +342,12 @@ async function executeFileFromAttachment(
   }
 
   await lockBlobById(client, attachment.blobId);
-  const existing = await itemsStore.findFileItemByBlobId(client, filesDatabase.id, attachment.blobId);
+  // The step's result names the Files item to the person, so one that only a disabled app module has is no match: the
+  // bytes get an item of their own. The switch rows are held first, as `ingestUploadedFile` holds them.
+  await lockAppModuleSwitches(client);
+  const existing = await itemsStore.findFileItemByBlobId(client, filesDatabase.id, attachment.blobId, {
+    hideSatellites: true,
+  });
   let fileItemId: string;
   let created: boolean;
   if (existing) {

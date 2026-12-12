@@ -1,3 +1,4 @@
+import { approvalRequestClosedSql } from "../appModules/closedApprovalRequests.js";
 import { getItemsByIds } from "../chokePoint/itemsStore.js";
 import { requireSingleRow, type Queryable } from "../db/pool.js";
 import { assertKnownValue } from "../dbRowValidation.js";
@@ -32,7 +33,10 @@ export interface AgentRunDetail {
     threadId: string | null;
     mcpClientName: string | null;
   };
-  /** Request ids are ordered oldest first. */
+  /**
+   * Request ids are ordered oldest first. A request that names what a disabled app module hides is in none of the counts
+   * and not among the ids; the display status above still tells that the run waits for a decision.
+   */
   approvals: {
     count: number;
     pending: number;
@@ -115,21 +119,26 @@ export async function getAgentRunDetail(
     approved: number;
     rejected: number;
     request_ids: string[];
+    waiting: number;
   }>(
-    `SELECT count(*)::int AS count,
-            (count(*) FILTER (WHERE ar.status = 'pending'))::int AS pending,
-            (count(*) FILTER (WHERE ar.status = 'approved'))::int AS approved,
-            (count(*) FILTER (WHERE ar.status = 'rejected'))::int AS rejected,
-            coalesce(array_agg(ar.id ORDER BY ar.requested_at, ar.id), '{}') AS request_ids
-     FROM approval_requests ar
-     WHERE ar.agent_run_id = $1
-       AND (NOT $2::boolean OR (ar.tool_call_id IS NOT NULL AND (
-         ar.tool_call_id = ANY($5::text[])
-         OR EXISTS (
-           SELECT 1 FROM agent_run_events e
-           WHERE e.agent_run_id = ar.agent_run_id AND e.kind = 'tool_use' AND e.id >= $3::bigint
-             AND ($4::bigint IS NULL OR e.id <= $4::bigint) AND e.payload->>'toolCallId' = ar.tool_call_id
-         ))))`,
+    `SELECT (count(*) FILTER (WHERE NOT ar.closed))::int AS count,
+            (count(*) FILTER (WHERE NOT ar.closed AND ar.status = 'pending'))::int AS pending,
+            (count(*) FILTER (WHERE NOT ar.closed AND ar.status = 'approved'))::int AS approved,
+            (count(*) FILTER (WHERE NOT ar.closed AND ar.status = 'rejected'))::int AS rejected,
+            coalesce(array_agg(ar.id ORDER BY ar.requested_at, ar.id) FILTER (WHERE NOT ar.closed), '{}') AS request_ids,
+            (count(*) FILTER (WHERE ar.status = 'pending'))::int AS waiting
+     FROM (
+       SELECT ar.id, ar.status, ar.requested_at, ${approvalRequestClosedSql("ar")} AS closed
+       FROM approval_requests ar
+       WHERE ar.agent_run_id = $1
+         AND (NOT $2::boolean OR (ar.tool_call_id IS NOT NULL AND (
+           ar.tool_call_id = ANY($5::text[])
+           OR EXISTS (
+             SELECT 1 FROM agent_run_events e
+             WHERE e.agent_run_id = ar.agent_run_id AND e.kind = 'tool_use' AND e.id >= $3::bigint
+               AND ($4::bigint IS NULL OR e.id <= $4::bigint) AND e.payload->>'toolCallId' = ar.tool_call_id
+           ))))
+     ) ar`,
     [
       run.id,
       reply !== undefined,
@@ -151,7 +160,9 @@ export async function getAgentRunDetail(
       reply === undefined
         ? { status: run.status, replyOutcome: wholeRunOutcome?.outcome ?? null }
         : { status: reply.runStatus },
-      counted,
+      // Whether the run waits for a decision, which it does for a request that is closed as well: the status names no
+      // request, and a run that asked for a decision must not read as done. Every count below leaves them out.
+      { pending: counted.waiting },
     ),
     title: reply?.title ?? heartbeatName ?? run.task,
     projectName,
