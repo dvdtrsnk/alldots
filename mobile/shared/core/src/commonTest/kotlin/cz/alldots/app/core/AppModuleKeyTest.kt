@@ -10,6 +10,7 @@ class AppModuleKeyTest {
             "books" to AppModuleKey.BOOKS,
             "movies" to AppModuleKey.MOVIES,
             "recipes" to AppModuleKey.RECIPES,
+            "transcripts" to AppModuleKey.TRANSCRIPTS,
         )
         assertEquals(AppModuleKey.entries.toSet(), owners.values.toSet(), "every app module is listed here")
         owners.forEach { (databaseKey, module) -> assertEquals(module, AppModuleKey.owningDatabase(databaseKey)) }

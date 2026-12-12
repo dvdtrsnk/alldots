@@ -28,6 +28,16 @@ final class OverviewMappingTests: XCTestCase {
     }
 
     @MainActor
+    func testOverviewMapsWhetherTranscriptsAreSwitchedOn() {
+        for enabled in [true, false] {
+            guard case .content(let content) = SharedOverviewScreenModel.state(
+                overviewState(.content, transcriptsEnabled: enabled)
+            ) else { return XCTFail("Content expected") }
+            XCTAssertEqual(content.transcriptsEnabled, enabled)
+        }
+    }
+
+    @MainActor
     func testOverviewMapsContentWithItsRows() {
         let state = overviewState(
             .content,
@@ -40,7 +50,8 @@ final class OverviewMappingTests: XCTestCase {
                     databaseId: "d", ownerModuleId: "events", name: "Events",
                     icon: nil, color: "#FF3B30"
                 )
-            ]
+            ],
+            transcriptsEnabled: true
         )
         XCTAssertEqual(
             SharedOverviewScreenModel.state(state),
@@ -59,7 +70,8 @@ final class OverviewMappingTests: XCTestCase {
                             databaseId: "d", ownerModuleId: "events", name: "Events",
                             icon: nil, color: "#FF3B30"
                         )
-                    ]
+                    ],
+                    transcriptsEnabled: true
                 )
             )
         )
@@ -244,7 +256,8 @@ private extension OverviewMappingTests {
         refreshing: Bool = false,
         accountName: String? = nil,
         projects: [SharedSDK.OverviewProjectItem] = [],
-        collections: [SharedSDK.OverviewCollectionItem] = []
+        collections: [SharedSDK.OverviewCollectionItem] = [],
+        transcriptsEnabled: Bool = false
     ) -> SharedSDK.OverviewState {
         SharedSDK.OverviewState(
             phase: phase,
@@ -256,7 +269,8 @@ private extension OverviewMappingTests {
             mailUnread: 5,
             problemCount: 2,
             projects: projects,
-            collections: collections
+            collections: collections,
+            transcriptsEnabled: transcriptsEnabled
         )
     }
 

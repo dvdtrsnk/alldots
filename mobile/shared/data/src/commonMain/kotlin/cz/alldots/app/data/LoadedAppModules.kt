@@ -8,6 +8,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
+import kotlin.concurrent.atomics.AtomicBoolean
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 
 private const val APP_MODULES_PATH = "/api/app-modules"
 
@@ -71,8 +73,18 @@ internal class LoadedListRef {
  * list read before any other switch was applied is therefore never trusted after it, whichever of the reads and the
  * switches finish first.
  */
+@OptIn(ExperimentalAtomicApi::class)
 internal class LoadedAppModules(private val api: AuthenticatedApi) {
     private val loaded: LoadedListRef = api.offline?.store?.loadedAppModules ?: LoadedListRef()
+
+    /** Whether the last read of the list of this window failed ([refresh]), and no read has succeeded since. */
+    private val lastReadFailed = AtomicBoolean(false)
+
+    /** The switches of the list of the account signed in, or `null` while no list of that account is loaded. */
+    private val switches: Flow<Map<AppModuleKey, Boolean>?> = loaded.flow.map { list ->
+        val account = api.session()?.let(::accountKey)
+        list?.takeIf { it.account == account }?.enabled
+    }
 
     /**
      * The app modules the list of the account signed in has off, each time that changes: empty while no list of the
@@ -81,11 +93,20 @@ internal class LoadedAppModules(private val api: AuthenticatedApi) {
      * and the list read after a frame become the loaded one before the windows are told to read again
      * ([SyncSocket]), so a screen knows its app module is off before it reads what the server then answers for it.
      */
-    val switchedOff: Flow<Set<AppModuleKey>> = loaded.flow
-        .map { list ->
-            val account = api.session()?.let(::accountKey)
-            list?.takeIf { it.account == account }?.enabled?.filterValues { !it }?.keys.orEmpty()
-        }
+    val switchedOff: Flow<Set<AppModuleKey>> = switches
+        .map { it?.filterValues { on -> !on }?.keys.orEmpty() }
+        .distinctUntilChanged()
+
+    /**
+     * The app modules the list of the account signed in has on, each time that changes: empty while no list of the
+     * account is loaded, so every app module counts as off until the window has learned the list, as it does for an
+     * account that switched none on. It follows the same lists as [switchedOff]. An app module the list does not name,
+     * which a server that does not know it leaves out, is not in it. A read of the list that fails leaves the list
+     * loaded as it was, so this stays what it was until a read succeeds; the sync socket reads again until one does
+     * ([needsRead]).
+     */
+    val enabled: Flow<Set<AppModuleKey>> = switches
+        .map { it?.filterValues { on -> on }?.keys.orEmpty() }
         .distinctUntilChanged()
 
     /**
@@ -102,12 +123,20 @@ internal class LoadedAppModules(private val api: AuthenticatedApi) {
     }
 
     /**
+     * Whether the window has to read the list again: no list of the account is loaded ([isLoaded]), or the last read
+     * of it failed, after a connect or after a frame, so the loaded list may not be what the server holds. The sync
+     * socket reads again for as long as this holds ([SyncSocket]).
+     */
+    fun needsRead(): Boolean = !isLoaded() || lastReadFailed.load()
+
+    /**
      * Reads the app modules from the server, past what the offline layer keeps of them and for no longer than
      * [readTimeoutMillis], and applies a switch when they differ from the loaded ones or the loaded ones are not
      * trusted. A read that fails keeps the loaded list, the list kept on the device and the answers, applies nothing,
-     * and is read again: at the next connect, and by the sync socket while it is up and no list is loaded. A process
-     * that has no list yet, because no read of it succeeded so far, loads the one it reads, whatever the reads that
-     * failed before it, and applies a switch when an app module that the list kept on the device has on is off in it.
+     * and is read again: at the next connect, and by the sync socket while it is up and no list is loaded or the last
+     * read failed ([needsRead]). A process that has no list yet, because no read of it succeeded so far, loads the one
+     * it reads, whatever the reads that failed before it, and applies a switch when an app module that the list kept on
+     * the device has on is off in it.
      * Until the list is loaded the offline layer holds back the kept answers of the databases an app module owns
      * ([UnloadedAppModules]), so the loaded list is stored after the switch is applied. The offline layer is not told
      * what the read answered: the caller tells it, after the switch is applied.
@@ -118,6 +147,7 @@ internal class LoadedAppModules(private val api: AuthenticatedApi) {
         // count.
         val asked = api.appModuleSwitches()
         val read = api.readFromServer(APP_MODULES_PATH, readTimeoutMillis).decode<AppModulesDto>()
+        lastReadFailed.store(read !is RepositoryResult.Content)
         if (read !is RepositoryResult.Content) return
         val enabled = read.value.enabledByKey()
         val known = loaded.load()?.takeIf { it.account == account }
@@ -139,7 +169,8 @@ internal class LoadedAppModules(private val api: AuthenticatedApi) {
      * device is left with a list read after the frame instead of the untrue one that would make the next launch drop
      * every answer of an app module the server holds off, as it does after the echo of the window's own `PATCH`, which
      * the server sends to every socket of the tenant. A read that fails leaves the list untrusted, and the next
-     * launch compares with it, so it may drop once.
+     * launch compares with it, so it may drop once, and the sync socket reads again until a read succeeds
+     * ([needsRead]).
      */
     suspend fun switchedByFrame(readTimeoutMillis: Long = APP_MODULES_READ_TIMEOUT_MILLIS) {
         api.appModulesSwitched()

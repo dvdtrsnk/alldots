@@ -1,5 +1,6 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.core.CapturedAudio
 import cz.alldots.app.core.EntityRef
 import cz.alldots.app.core.FailureKind
@@ -24,13 +25,16 @@ import cz.alldots.app.domain.TranscriptRepository
 import cz.alldots.app.domain.WorkItem
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 private val EVENT = WorkItem(
@@ -72,6 +76,7 @@ private class ScriptedMeeting(
     val pageCalls = pages?.let { CallScript(it) }
     val pageRefs = mutableListOf<String>()
     val taskReads = mutableListOf<String>()
+    val suggestionReads = mutableListOf<String>()
     val writes = mutableListOf<String>()
 
     override suspend fun page(ref: String): RepositoryResult<String> {
@@ -84,8 +89,10 @@ private class ScriptedMeeting(
         return taskCalls.next()
     }
 
-    override suspend fun suggestions(eventId: String): RepositoryResult<List<MeetingSuggestion>> =
-        RepositoryResult.Content(SUGGESTIONS)
+    override suspend fun suggestions(eventId: String): RepositoryResult<List<MeetingSuggestion>> {
+        suggestionReads += eventId
+        return RepositoryResult.Content(SUGGESTIONS)
+    }
 
     override suspend fun addTask(eventId: String, title: String): RepositoryResult<Unit> {
         writes += "add:$eventId:$title"
@@ -153,6 +160,7 @@ class MeetingViewModelTest : MainDispatcherTest() {
         events: List<ScriptedStep<WorkItem>> = listOf({ RepositoryResult.Content(EVENT) }),
         recordings: List<ScriptedStep<List<RecordingEntry>>> =
             listOf({ RepositoryResult.Content(listOf(recording())) }),
+        enabledAppModules: Flow<Set<AppModuleKey>> = MutableStateFlow(setOf(AppModuleKey.TRANSCRIPTS)),
     ): Setup {
         val eventCalls = CallScript(events)
         val recordingCalls = CallScript(recordings)
@@ -160,6 +168,7 @@ class MeetingViewModelTest : MainDispatcherTest() {
         val vm =
             MeetingViewModel(
                 ref, ScriptedEvents(eventCalls), meeting, ScriptedEventRecordings(recordingCalls), tasks,
+                enabledAppModules = enabledAppModules,
             )
         return Setup(meeting, eventCalls, recordingCalls, tasks, vm)
     }
@@ -186,6 +195,91 @@ class MeetingViewModelTest : MainDispatcherTest() {
         s.vm.close()
     }
 
+    @Test fun `transcripts count as off until reported so the page reads no suggestions and no recordings`() =
+        runTest(dispatcher) {
+            val s = setup(enabledAppModules = MutableStateFlow(emptySet()))
+            runCurrent()
+
+            val state = s.vm.state.value
+            assertEquals(MeetingPhase.CONTENT, state.phase)
+            assertFalse(state.transcriptsEnabled)
+            assertEquals(listOf("t1", "t2", "t3", "t4"), state.tasks.map { it.id })
+            assertEquals(emptyList(), state.suggestions)
+            assertEquals(emptyList(), state.recordings)
+            assertEquals(emptyList(), s.meeting.suggestionReads)
+            assertEquals(0, s.recordings.calls)
+            s.vm.close()
+        }
+
+    @Test fun `switching transcripts on reads the page again with its suggestions and recordings`() =
+        runTest(dispatcher) {
+            val enabled = MutableStateFlow(emptySet<AppModuleKey>())
+            val s = setup(enabledAppModules = enabled)
+            runCurrent()
+            assertEquals(1, s.events.calls)
+
+            enabled.value = setOf(AppModuleKey.TRANSCRIPTS)
+            runCurrent()
+
+            val state = s.vm.state.value
+            assertEquals(MeetingPhase.CONTENT, state.phase)
+            assertTrue(state.transcriptsEnabled)
+            assertEquals(listOf("Prepare wireframes"), state.suggestions.map { it.text })
+            assertEquals(listOf("tr-1"), state.recordings.map { it.id })
+            assertEquals(2, s.events.calls)
+            assertEquals(listOf("ev-1"), s.meeting.suggestionReads)
+            s.vm.close()
+        }
+
+    @Test fun `switching transcripts off takes the suggestions and recordings off the page and stops the polling`() =
+        runTest(dispatcher) {
+            val enabled = MutableStateFlow(setOf(AppModuleKey.TRANSCRIPTS))
+            val s = setup(
+                recordings = listOf({ RepositoryResult.Content(listOf(recording(RecordingStatus.PROCESSING))) }),
+                enabledAppModules = enabled,
+            )
+            runCurrent()
+            assertTrue(s.vm.state.value.recordings.single().processing)
+
+            enabled.value = emptySet()
+            runCurrent()
+            advanceTimeBy(RECORDINGS_POLL_MILLIS * 3)
+            runCurrent()
+
+            val state = s.vm.state.value
+            assertFalse(state.transcriptsEnabled)
+            assertEquals(emptyList(), state.suggestions)
+            assertEquals(emptyList(), state.recordings)
+            assertEquals(listOf("t1", "t2", "t3", "t4"), state.tasks.map { it.id })
+            assertEquals(1, s.recordings.calls)
+            assertEquals(1, s.events.calls)
+            s.vm.close()
+        }
+
+    @Test fun `a read that answers after transcripts were switched off does not bring them back`() =
+        runTest(dispatcher) {
+            val gate = CompletableDeferred<Unit>()
+            val enabled = MutableStateFlow(setOf(AppModuleKey.TRANSCRIPTS))
+            val s = setup(
+                events = listOf(answersLate(gate, RepositoryResult.Content(EVENT))),
+                enabledAppModules = enabled,
+            )
+            runCurrent()
+            assertEquals(MeetingPhase.LOADING, s.vm.state.value.phase)
+
+            enabled.value = emptySet()
+            runCurrent()
+            gate.complete(Unit)
+            runCurrent()
+
+            val state = s.vm.state.value
+            assertEquals(MeetingPhase.CONTENT, state.phase)
+            assertEquals("Client meeting", state.title)
+            assertEquals(emptyList(), state.suggestions)
+            assertEquals(emptyList(), state.recordings)
+            s.vm.close()
+        }
+
     @Test fun `any part that cannot be read makes the page an error and retry reads it all again`() =
         runTest(dispatcher) {
             val s = setup(
@@ -197,7 +291,10 @@ class MeetingViewModelTest : MainDispatcherTest() {
                 ),
             )
             runCurrent()
-            assertEquals(MeetingState(MeetingPhase.ERROR, FailureKind.UNAVAILABLE), s.vm.state.value)
+            assertEquals(
+                MeetingState(MeetingPhase.ERROR, FailureKind.UNAVAILABLE, transcriptsEnabled = true),
+                s.vm.state.value,
+            )
             s.vm.onAction(MeetingAction.Retry)
             assertEquals(MeetingPhase.LOADING, s.vm.state.value.phase)
             runCurrent()
@@ -209,8 +306,11 @@ class MeetingViewModelTest : MainDispatcherTest() {
         val gone = setup(events = listOf({ RepositoryResult.Failure(FailureKind.NOT_FOUND) }))
         val broken = setup(recordings = listOf(crashes()))
         runCurrent()
-        assertEquals(MeetingState(MeetingPhase.ERROR, FailureKind.NOT_FOUND), gone.vm.state.value)
-        assertEquals(MeetingState(MeetingPhase.ERROR, null), broken.vm.state.value)
+        assertEquals(
+            MeetingState(MeetingPhase.ERROR, FailureKind.NOT_FOUND, transcriptsEnabled = true),
+            gone.vm.state.value,
+        )
+        assertEquals(MeetingState(MeetingPhase.ERROR, null, transcriptsEnabled = true), broken.vm.state.value)
         gone.vm.close()
         broken.vm.close()
     }
@@ -440,7 +540,10 @@ class MeetingViewModelTest : MainDispatcherTest() {
             ref = "series-1@2026-10-16",
         )
         runCurrent()
-        assertEquals(MeetingState(MeetingPhase.ERROR, FailureKind.NOT_FOUND), s.vm.state.value)
+        assertEquals(
+            MeetingState(MeetingPhase.ERROR, FailureKind.NOT_FOUND, transcriptsEnabled = true),
+            s.vm.state.value,
+        )
         assertEquals(emptyList(), s.meeting.taskReads)
         s.vm.onAction(MeetingAction.OpenNotes)
         s.vm.onAction(MeetingAction.Retry)

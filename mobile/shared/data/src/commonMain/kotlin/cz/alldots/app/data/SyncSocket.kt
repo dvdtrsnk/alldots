@@ -66,7 +66,10 @@ internal fun nextReconnectDelayMillis(attempt: Int, random: () -> Double): Long 
  * switch when an app module that list has on is off in it; a device that kept no list only loads it
  * ([LoadedAppModules.refresh]). Until a list is loaded the offline layer holds back what the device kept of the
  * databases of the app modules ([UnloadedAppModules]), so a connect that could not read it reads it again, with the
- * backoff of a reconnect, for as long as the socket stays up, and tells the windows when it was loaded.
+ * backoff of a reconnect, for as long as the socket stays up, and tells the windows when it was loaded. A connect or a
+ * frame whose read of the list failed is read again the same way, although a list is loaded: the screens that hide
+ * the entry points of an app module follow the loaded list ([AuthenticatedApi.enabledAppModules]), which stays what
+ * it was until a read succeeds.
  */
 class SyncSocket internal constructor(
     private val api: AuthenticatedApi,
@@ -136,7 +139,7 @@ class SyncSocket internal constructor(
                 changes.raise(topics)
             }
         }
-        val loading = launch { loadAppModules() }
+        var loading = launch { loadAppModules() }
         try {
             for (frame in session.incoming) {
                 if (frame !is Frame.Text) continue
@@ -146,6 +149,12 @@ class SyncSocket internal constructor(
                 // keeps a list that was read after the frame (the echo of this window's own switch comes this way too).
                 if (parsed is SyncFrame.AppModulesChanged) {
                     api.loadedAppModules.switchedByFrame(appModulesReadTimeoutMillis)
+                    // A read that failed leaves the list the screens follow as it was, so it is read again, the backoff
+                    // starting anew: the loop that may still be waiting is replaced by one that has just begun.
+                    if (api.loadedAppModules.needsRead()) {
+                        loading.cancel()
+                        loading = launch { loadAppModules() }
+                    }
                 }
                 offline?.frameArrived()
                 if (parsed is SyncFrame.PageChanged) pages.changed(parsed.itemId)
@@ -159,20 +168,22 @@ class SyncSocket internal constructor(
     }
 
     /**
-     * Reads the list of the app modules again while none of the account is loaded, which is when the first read of the
-     * connect failed or stalled ([LoadedAppModules.refresh]): the offline layer answers nothing of the databases of an
-     * app module until it is loaded, and the sync socket is the only one that reads it, on a connect and for a frame.
-     * It waits as a reconnect does ([reconnectDelay]), and stops when the list is loaded, by it or by anything else,
-     * when nobody is signed in, and with the socket. The list it loaded may have applied a switch, and in any case
-     * opens what the offline layer held back, so the windows are told as for a frame, and every topic is raised.
+     * Reads the list of the app modules again while the window needs it ([LoadedAppModules.needsRead]): none of the
+     * account is loaded, which is when the first read of the connect failed or stalled, or the last read failed, after
+     * the connect or after a frame, and the screens follow a list that may be older than the server's. The offline
+     * layer answers nothing of the databases of an app module until a list is loaded, and the sync socket is the only
+     * one that reads it, on a connect and for a frame. It waits as a reconnect does ([reconnectDelay]), and stops when
+     * a read succeeded, by it or by anything else, when nobody is signed in, and with the socket. The list it read may
+     * have applied a switch, and in any case opens what the offline layer held back, so the windows are told as for a
+     * frame, and every topic is raised.
      */
     private suspend fun loadAppModules() {
         var attempt = 0
-        while (api.session() != null && !api.loadedAppModules.isLoaded()) {
+        while (api.session() != null && api.loadedAppModules.needsRead()) {
             delay(reconnectDelay(attempt))
             attempt += 1
             api.loadedAppModules.refresh(appModulesReadTimeoutMillis)
-            if (api.loadedAppModules.isLoaded()) {
+            if (!api.loadedAppModules.needsRead()) {
                 offline?.frameArrived()
                 changes.raise(SyncTopic.entries.toSet())
             }

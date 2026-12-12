@@ -2,11 +2,13 @@ import CoreKit
 import DesignSystem
 import SwiftUI
 
-/// An event of the selected day: a dot in its project's color, its title, its place and its start time.
+/// An event of the selected day: a dot in its project's color, its title, the line under it (`JournalState.meta(of:)`)
+/// and its start time.
 struct JournalEventRow: View {
 
     // MARK: - Dependencies
     let event: JournalEvent
+    let meta: String
     let onOpen: () -> Void
 
     // MARK: - Body
@@ -30,13 +32,6 @@ struct JournalEventRow: View {
 
     private var color: Color {
         event.projectColor.flatMap(Color.init(hex:)) ?? Theme.Colors.accent
-    }
-
-    /// The place, or what the row is when it has none, then whether the transcript is ready.
-    private var meta: String {
-        let first = event.place ?? String(localized: "journal.event.default", bundle: .module)
-        guard event.hasTranscript else { return first }
-        return "\(first) · \(String(localized: "journal.event.transcriptReady", bundle: .module))"
     }
 
     private var time: String {
@@ -74,6 +69,7 @@ struct JournalBirthdayRow: View {
                 id: "e1", title: "Schůzka s klientem", startMinutes: 600, endMinutes: 690, place: "Kancelář, Karlín",
                 projectColor: "#AF52DE", hasTranscript: true
             ),
+            meta: "Kancelář, Karlín",
             onOpen: {}
         )
         JournalBirthdayRow(birthday: JournalBirthday(id: "b", personName: "Jana Kovářová"))

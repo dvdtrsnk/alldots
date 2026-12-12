@@ -17,7 +17,9 @@ data class JournalSelection(val kind: JournalPeriodKind, val start: String)
  * is still the previous one, until the new period arrives, so the screen lays the content out as what it is.
  * [before] and [after] are the periods of the same kind beside [shown], once they have been read: the screen can lay
  * them out beside the shown one before the person turns to them. [attachment] is the Inbox attachment the person
- * opened, while it is made ready, shown or failed.
+ * opened, while it is made ready, shown or failed. [transcriptsEnabled] is whether the Transcripts app module is
+ * switched on, which is what the "transcript ready" mark of an event depends on; it is `false` until the window has
+ * learned the app modules.
  */
 data class JournalState(
     val phase: JournalPhase,
@@ -35,6 +37,7 @@ data class JournalState(
     val before: JournalPeriodContent? = null,
     val after: JournalPeriodContent? = null,
     val attachment: AttachmentPreviewState? = null,
+    val transcriptsEnabled: Boolean = false,
 )
 
 /** What the diary shows for one period ([shown]), as [JournalState] lists it for the shown period. */

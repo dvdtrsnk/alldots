@@ -21,12 +21,12 @@ final class AppModuleKeyPresentationTests: XCTestCase {
     func testEachSwitchHasTheIdentifierOfItsAppModule() {
         XCTAssertEqual(
             AppModuleKey.allCases.map { AccountIdentifiers.modulesSwitchPrefix + $0.identifier },
-            ["modules.switch.books", "modules.switch.movies", "modules.switch.recipes"]
+            ["modules.switch.books", "modules.switch.movies", "modules.switch.recipes", "modules.switch.transcripts"]
         )
     }
 
     func testTheNamesAreThoseOfTheCollectionsTheyOwn() {
-        XCTAssertEqual(AppModuleKey.allCases.map(\.name), ["Books", "Movies/TV", "Recipes"])
+        XCTAssertEqual(AppModuleKey.allCases.map(\.name), ["Books", "Movies/TV", "Recipes", "Transcripts"])
     }
 
     func testEveryTextOfTheScreenIsInTheCatalogInCzechToo() throws {
@@ -34,8 +34,8 @@ final class AppModuleKeyPresentationTests: XCTestCase {
         let keys = [
             "profile.row.modules", "modules.title", "modules.books.name", "modules.books.description",
             "modules.movies.name", "modules.movies.description", "modules.recipes.name",
-            "modules.recipes.description", "modules.off.title", "modules.off.message", "modules.off.confirm",
-            "modules.off.cancel"
+            "modules.recipes.description", "modules.transcripts.name", "modules.transcripts.description",
+            "modules.off.title", "modules.off.message", "modules.off.confirm", "modules.off.cancel"
         ]
         for key in keys {
             let text = czech.localizedString(forKey: key, value: nil, table: nil)
@@ -43,6 +43,7 @@ final class AppModuleKeyPresentationTests: XCTestCase {
             XCTAssertFalse(text.isEmpty)
         }
         XCTAssertEqual(czech.localizedString(forKey: "modules.books.name", value: nil, table: nil), "Knihy")
+        XCTAssertEqual(czech.localizedString(forKey: "modules.transcripts.name", value: nil, table: nil), "Přepisy")
         XCTAssertTrue(czech.localizedString(forKey: "modules.off.title", value: nil, table: nil).contains("%@"))
     }
 

@@ -29,7 +29,9 @@ data class MeetingPersonRow(val id: String, val name: String)
 /**
  * The page of an event: when and where it is, the tasks it hosts, the tasks its transcripts suggest, its recordings,
  * who takes part, and its project and company (`#RRGGBB` [projectColor]). [date] and [endDate] are `YYYY-MM-DD`,
- * [timeFrom] and [timeTo] `HH:MM`; no [timeFrom] is an all-day event.
+ * [timeFrom] and [timeTo] `HH:MM`; no [timeFrom] is an all-day event. [transcriptsEnabled] is whether the Transcripts
+ * app module is switched on, which the suggestions, the recordings and the recorder depend on: while it is `false`
+ * (also until the window has learned the app modules) neither list is read and both are empty.
  */
 data class MeetingState(
     val phase: MeetingPhase = MeetingPhase.LOADING,
@@ -49,6 +51,7 @@ data class MeetingState(
     val recordings: List<RecordingRow> = emptyList(),
     val working: Boolean = false,
     val writeFailure: Failed? = null,
+    val transcriptsEnabled: Boolean = false,
 )
 
 sealed interface MeetingAction {

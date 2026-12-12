@@ -17,17 +17,31 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-private fun modules(books: Boolean = false, movies: Boolean = false, recipes: Boolean = false) = listOf(
+private fun modules(
+    books: Boolean = false,
+    movies: Boolean = false,
+    recipes: Boolean = false,
+    transcripts: Boolean = false,
+) = listOf(
     AppModule(AppModuleKey.BOOKS, books),
     AppModule(AppModuleKey.MOVIES, movies),
     AppModule(AppModuleKey.RECIPES, recipes),
+    AppModule(AppModuleKey.TRANSCRIPTS, transcripts),
 )
 
-private fun switches(books: Boolean = false, movies: Boolean = false, recipes: Boolean = false) = listOf(
+private fun switches(
+    books: Boolean = false,
+    movies: Boolean = false,
+    recipes: Boolean = false,
+    transcripts: Boolean = false,
+) = listOf(
     AppModuleSwitch(AppModuleKey.BOOKS, books),
     AppModuleSwitch(AppModuleKey.MOVIES, movies),
     AppModuleSwitch(AppModuleKey.RECIPES, recipes),
+    AppModuleSwitch(AppModuleKey.TRANSCRIPTS, transcripts),
 )
+
+private fun everyModuleOn() = modules(books = true, movies = true, recipes = true, transcripts = true)
 
 private fun content(list: List<AppModuleSwitch>) =
     AppModulesSettingsState(AppModulesSettingsPhase.CONTENT, null, list)
@@ -264,8 +278,8 @@ class AppModulesSettingsViewModelTest : MainDispatcherTest() {
 
     @Test fun `every app module is switched under its own key and off again`() = runTest(dispatcher) {
         val repository = ScriptedAppModules(
-            load = listOf({ RepositoryResult.Content(modules(books = true, movies = true, recipes = true)) }),
-            write = { RepositoryResult.Content(modules(books = true, movies = true, recipes = true)) },
+            load = listOf({ RepositoryResult.Content(everyModuleOn()) }),
+            write = { RepositoryResult.Content(everyModuleOn()) },
         )
         val vm = viewModel(repository)
         runCurrent()
@@ -277,7 +291,7 @@ class AppModulesSettingsViewModelTest : MainDispatcherTest() {
                 vm.state.value.modules.single { it.key == key }.enabled,
                 "$key shows its change",
             )
-            assertEquals(2, vm.state.value.modules.count { it.key != key && it.enabled })
+            assertEquals(AppModuleKey.entries.size - 1, vm.state.value.modules.count { it.key != key && it.enabled })
             runCurrent()
         }
 
