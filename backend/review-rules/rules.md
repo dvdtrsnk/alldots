@@ -157,5 +157,6 @@
   ref on a Semp message or a lookup by id) must also leave out a request that names something a disabled app module
   hides (`approvalRequestClosedSql`), and answer a lookup or a decision by id as for an unknown request, or it tells the
   person the name of an item of a closed database: high (`docs/architecture/agents-approvals-and-ai.md`, *Requests
-  that name a disabled app module's data*). The one count that does not ask is a run's display status, which names no
-  request (`readPendingApprovalCounts`).
+  that name a disabled app module's data*). The counts that do not ask are those that only feed a run's display status
+  and name no request: `readPendingApprovalCounts` (the run list and the project agent summary) and
+  `readPendingApprovalCountsOfAnswers` (the run list, per reply).

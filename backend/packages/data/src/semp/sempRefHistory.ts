@@ -67,7 +67,10 @@ export function attachedItemId(ref: StoredRef): string | null {
   return ref.kind === "item" || ref.kind === "block" || ref.kind === "transcriptSegment" ? ref.itemId : null;
 }
 
-/** The ids among `ids` of the requests that name what a disabled app module hides, in lower case. */
+/**
+ * The ids among `ids` of the requests that name what a disabled app module hides, in lower case as Postgres prints a
+ * uuid.
+ */
 async function listClosedApprovalRequestIds(client: PoolClient, ids: readonly string[]): Promise<ReadonlySet<string>> {
   if (ids.length === 0) return new Set();
   const { rows } = await client.query<{ id: string }>(
