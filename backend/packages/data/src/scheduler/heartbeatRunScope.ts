@@ -1,13 +1,14 @@
 import type { Pool, PoolClient } from "pg";
 import { getAgentRun } from "../agentRuns/agentRunsStore.js";
+import { isAppModuleSatellite } from "../appModules/closedAppModuleDatabases.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { getItemById } from "../chokePoint/itemsStore.js";
 import { PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import type { ItemRow } from "../types.js";
 import { NotFoundError } from "../errors.js";
 import {
-  getHeartbeatForProject,
   getHeartbeatVisibleToChatRun,
+  getHeartbeatVisibleToProjectRun,
   isProjectReachableByChatRun,
   type HeartbeatRow,
 } from "./schedulerStore.js";
@@ -40,7 +41,7 @@ export async function resolveHeartbeatReadScope(
   return { scope: rows[0]?.is_chat === true ? "tenant" : "project", projectItemId: run.projectItemId };
 }
 
-/** One statement; unknown, out-of-scope and excluded ids all give the same `null`. */
+/** One statement; unknown, out-of-scope, excluded and disabled-app-module ids all give the same `null`. */
 export function findHeartbeatInScope(
   client: Pool | PoolClient,
   readScope: HeartbeatReadScope,
@@ -49,7 +50,7 @@ export function findHeartbeatInScope(
 ): Promise<HeartbeatRow | null> {
   return readScope.scope === "tenant"
     ? getHeartbeatVisibleToChatRun(client, readScope.projectItemId, heartbeatId, moduleRuleKinds)
-    : getHeartbeatForProject(client, readScope.projectItemId, heartbeatId, moduleRuleKinds);
+    : getHeartbeatVisibleToProjectRun(client, readScope.projectItemId, heartbeatId, moduleRuleKinds);
 }
 
 /** Unknown ids, other databases' items, trashed projects and other tenants' projects all give `null`. */
@@ -59,6 +60,17 @@ export async function findLiveProject(client: PoolClient, projectItemId: string)
   if (!projects) throw new Error(`Projects module database not found for module ${PROJECTS_MODULE_ID}`);
   const item = await getItemById(client, projects.id, projectItemId);
   return item && item.deletedAt === null ? item : null;
+}
+
+/**
+ * `findLiveProject` for a route that answers the signed-in person: the system project that owns a closed database, a
+ * satellite of a disabled app module, gives `null` as an unknown id does. `isAppModuleSatellite` holds the switch rows
+ * `FOR SHARE` until the transaction ends, so a `PATCH /api/app-modules` that disables the app module waits for a read
+ * that found the project open.
+ */
+export async function findProjectVisibleToPerson(client: PoolClient, projectItemId: string): Promise<ItemRow | null> {
+  const project = await findLiveProject(client, projectItemId);
+  return project && !(await isAppModuleSatellite(client, project.id)) ? project : null;
 }
 
 /**

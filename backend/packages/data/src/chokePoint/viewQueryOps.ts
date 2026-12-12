@@ -9,6 +9,7 @@ import {
   closedAggregationDatabasesOf,
   hideClosedRollupValues,
 } from "../agentGrants/closedSensitiveAggregationAccess.js";
+import { NotFoundError } from "../errors.js";
 import { projectItemsForRead } from "./itemReadProjection.js";
 // The choke point's read-through-a-view operations: querying a stored view, and raw request-shaped
 // queries against a database or a view. Nothing here writes.
@@ -62,6 +63,7 @@ export function createViewQueryOps(deps: Pick<ChokePointDeps, "pool">) {
             input,
             typeof reader === "string" ? reader : undefined,
             closed,
+            reader !== undefined,
           ),
         );
         const page = { ...queried, items: await hideClosedRollupValues(client, queried.items, closed) };
@@ -77,8 +79,8 @@ export function createViewQueryOps(deps: Pick<ChokePointDeps, "pool">) {
 
     /**
      * `POST /api/views/:id/query`: the same request shape against a stored view. A filtered or linked
-     * view needs `read` on its database; a curated view leaves out the items of databases the reader may
-     * not read. The agent-specific exclusions, refusals and hidden rollups of `queryDatabaseItems` apply,
+     * view needs `read` on its database (the person is refused one of a closed database as a view that does not
+     * exist); a curated view leaves out the items of databases the reader may not read. The agent-specific exclusions, refusals and hidden rollups of `queryDatabaseItems` apply,
      * including to the view's stored filter and sort.
      */
     async queryViewItems(
@@ -90,7 +92,16 @@ export function createViewQueryOps(deps: Pick<ChokePointDeps, "pool">) {
       return withTransaction(pool, async (client) => {
         const view = reader !== undefined || expansion ? await getView(client, viewId) : null;
         if (reader !== undefined && view?.databaseId) {
-          await assertReaderDatabaseAccess(client, reader, view.databaseId, "read");
+          // The person is told what `viewQuery.queryViewItems` says of a view that does not exist.
+          await assertReaderDatabaseAccess(
+            client,
+            reader,
+            view.databaseId,
+            "read",
+            undefined,
+            undefined,
+            () => new NotFoundError(`View ${viewId} not found`),
+          );
         }
         // Excluded in the query itself, so the page, cursor and count say nothing about how many members of
         // a closed database the view holds.
@@ -108,6 +119,7 @@ export function createViewQueryOps(deps: Pick<ChokePointDeps, "pool">) {
             unreadable,
             typeof reader === "string" ? reader : undefined,
             closed,
+            reader !== undefined,
           ),
         );
         const page = { ...queried, items: await hideClosedRollupValues(client, queried.items, closed) };

@@ -736,7 +736,7 @@ never locked by an Event trash (it must not wait for an open transcription match
   notes) and Inbox attachment metadata.
 - Graceful shutdown: the task polls `helpers.abortSignal` only between committed checkpoints
   (`throwIfShutdownRequested`), throws `TranscriptionInterruptedError`, re-enqueues by `fileItemId` and returns
-  normally. `TimeoutStopSec` (960 s, `deploy/systemd/alldots-transcribe.service`) is sized to one ASR chunk.
+  normally. The stop grace period (960 s, `deploy/docker/compose.yml`) is sized to one ASR chunk.
 - The worker writes through the choke point only. Its write surface: Transcripts items and their system properties
   and checkpoints; the requested `project` and upload `event` edges at create; the match's `event` edge (and release of
   an edge to a trashed Event); `transcript` cards and their `sourceTranscript` edge; card rewrites of its own cards;
@@ -834,6 +834,9 @@ never locked by an Event trash (it must not wait for an open transcription match
 - Covers: bytes are staged before the transaction (`library/libraryCoverStorage.ts`, fresh `<tenant>/blobs/<uuid>`
   key, no I/O under locks). The transaction reserves automation, then the item, then the blob (item-before-blob). A
   `runAfterCommit` marker decides cleanup; an unknown commit outcome retains the bytes.
+- The custom routes (retry, cover candidates list, refresh and select) find the item with `locateLibraryItem`, which
+  answers 404 for an item of a closed database before anything is read or written (data-model-and-writes.md,
+  *App modules*).
 
 ## Blobs, uploads and files
 
@@ -853,14 +856,28 @@ never locked by an Event trash (it must not wait for an open transcription match
 
 ### Uploads and attach
 
-- An upload streams outside the transaction, then takes the blob `FOR UPDATE`, looks for the live Files item and
-  creates it through the choke point if absent. Duplicate bytes are cleaned after commit; a failed transaction deletes
-  only its own new bytes.
+- An upload streams outside the transaction, then takes the blob `FOR UPDATE` and the tenant's app module switch rows
+  `FOR SHARE` (`lockAppModuleSwitches`, as a point read takes them, so a `PATCH /api/app-modules` waits for the
+  upload and an upload that starts after it committed sees the switch), looks for the lowest-id live Files item that is
+  not a satellite of a disabled app module (`findFileItemByBlobId` with `hideSatellites`) and creates it through the
+  choke point if absent, so bytes that only a hidden item holds get an item of their own while the app module is off
+  and reuse the first item again once it is on. The Inbox step that files an attachment (`fileFromAttachment`, and the
+  recording card confirm that uses it) looks the item up the same way. Duplicate bytes are cleaned after commit; a
+  failed transaction deletes only its own new bytes.
 - Attach (`blobs/uploadAttachTarget.ts`, `attachUploadedFileWithClient`), still under the blob lock: target row
   `FOR UPDATE NOWAIT`, then the Files row `NOWAIT`, then a recheck that the Files item's `file.blobId` is the ingested
   blob. 55P03, a trashed Files item or a mismatch answer `409 upload_attach_conflict`; every attach failure marks the
   upload transaction rollback-only.
 - The upload media-type header only admits an upload; it never determines classification.
+
+### Serving
+
+- `GET /api/blobs/:id` answers 404, as for an unknown blob, when `isBlobHeldOnlyByHiddenItems` (`blobs/closedBlobs.ts`)
+  holds: at least one item references the blob and each of them lies in a closed database, is a satellite or lies under
+  an item of a closed database or under a satellite (data-model-and-writes.md, *App modules*). Any other reference
+  serves it, a mail attachment and an Inbox attachment included. The `Content-Disposition` file name comes from the
+  lowest-id live Files item that is not a satellite of a disabled app module (`findFileItemByBlobId` with
+  `hideSatellites`), else the blob id.
 
 ### Streams
 

@@ -213,6 +213,8 @@ import {
   proposalReferenceItemUpdateHook,
 } from "./inbox/proposalReferenceInvalidation.js";
 import { journalDayRelinkItemCreateHook } from "./inbox/journalDayRelinkHook.js";
+import { journalInboxClosedTargetsHider } from "./inbox/journalInboxClosedTargets.js";
+import { registerClosedComputedValueHider } from "./appModules/closedComputedValues.js";
 import { inboxTypeItemCreateHook, inboxTypeItemUpdateHook } from "./inbox/inboxTypeWriteHook.js";
 import {
   inboxSourceEdgeDeleteHook,
@@ -605,6 +607,9 @@ registerItemReadProjection({
         }
       : item,
 });
+
+// The Inbox entries of a Journal day quote the proposals of a disabled app module, which every reader is told nothing of.
+registerClosedComputedValueHider(journalInboxClosedTargetsHider);
 
 registerItemSearchGroup({ type: "task", ownerModuleIds: [TASKS_MODULE_ID] });
 registerItemSearchGroup({ type: "event", ownerModuleIds: [EVENTS_MODULE_ID] });

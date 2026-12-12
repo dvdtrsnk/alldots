@@ -859,6 +859,7 @@ CREATE TABLE public.approval_requests (
     reason text,
     tool_call_id text,
     description jsonb,
+    database_ids uuid[] DEFAULT '{}'::uuid[] NOT NULL,
     CONSTRAINT approval_requests_execution_status_check CHECK ((execution_status = ANY (ARRAY['not_approved'::text, 'queued'::text, 'succeeded'::text, 'conflict'::text]))),
     CONSTRAINT approval_requests_reason_length_check CHECK (((reason IS NULL) OR (char_length(reason) <= 500))),
     CONSTRAINT approval_requests_risk_class_check CHECK ((risk_class = ANY (ARRAY['unclassified'::text, 'read'::text, 'write'::text, 'destructive'::text, 'outbound'::text, 'breaksLink'::text]))),
@@ -866,6 +867,8 @@ CREATE TABLE public.approval_requests (
 );
 
 COMMENT ON TABLE public.approval_requests IS 'alldots:tenancy=tenant';
+
+COMMENT ON COLUMN public.approval_requests.database_ids IS 'The databases the request names (the database of each item, property and view its operation names, the database it archives, and the database a relation property points into), read when the request is created and kept after the resource is deleted, so that a request of a disabled app module stays closed.';
 
 ALTER TABLE ONLY public.approval_requests
     ADD CONSTRAINT approval_requests_pkey PRIMARY KEY (id);

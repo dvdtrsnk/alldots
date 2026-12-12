@@ -1,12 +1,15 @@
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
-import { GuidanceReferenceNotFoundError, type GuidanceDriftFinding } from "@alldots/shared";
+import type { GuidanceDriftFinding } from "@alldots/shared";
 import { withTransaction } from "../db/pool.js";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "../errors.js";
-import { guidanceReferenceStore, projectAgentGuidanceStore } from "../projectAgentGuidanceStore.js";
+import { projectAgentGuidanceStore } from "../projectAgentGuidanceStore.js";
 import { agentGuidanceDriftFindingsStore } from "./agentGuidanceDriftFindingsStore.js";
 import { resolveGuidanceDriftFinding } from "./resolveGuidanceDriftFinding.js";
-import { loadGuidanceSections } from "../projectAgentGuidance/projectAgentGuidanceSections.js";
+import {
+  loadGuidanceSections,
+  requireProjectOpenToPerson,
+} from "../projectAgentGuidance/projectAgentGuidanceSections.js";
 import type { RouteParams } from "../customRoute.js";
 
 /** One active drift finding as the AGENT page's drift cards read it. */
@@ -53,12 +56,7 @@ function compareFindings(left: GuidanceDriftFinding, right: GuidanceDriftFinding
 }
 
 async function readDrift(tx: PoolClient, projectItemId: string) {
-  try {
-    await guidanceReferenceStore.requireProjectsItem(tx, projectItemId);
-  } catch (error) {
-    if (error instanceof GuidanceReferenceNotFoundError) throw new NotFoundError("Project not found");
-    throw error;
-  }
+  await requireProjectOpenToPerson(tx, projectItemId);
   const guidance = await projectAgentGuidanceStore.load(tx, projectItemId);
   // Without guidance there is nothing to resolve findings against: empty list even if active rows exist.
   if (!guidance) return { guidanceUpdatedAt: null, findings: [] };
@@ -72,7 +70,7 @@ async function readDrift(tx: PoolClient, projectItemId: string) {
 /**
  * `GET /api/projects/:id/agent-guidance/drift`: active findings plus the guidance `updatedAt` the client passes back
  * to resolve one. One REPEATABLE READ transaction, so version and list come from the same snapshot. A foreign project
- * is invisible under RLS and answers the same 404.
+ * is invisible under RLS and answers the same 404, and so does the system project of a disabled app module.
  */
 export function createProjectGuidanceDriftReadRouteHandler(pool: Pool) {
   return async (ctx: RouteParams) => {

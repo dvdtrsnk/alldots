@@ -10,8 +10,13 @@ import * as viewsStore from "./viewsStore.js";
 import * as viewItemsStore from "./viewItemsStore.js";
 import type { ViewTypeRegistry } from "./viewTypeRegistry.js";
 import type { ChokePointDeps } from "./chokePointDeps.js";
-import { assertReaderDatabaseAccess, type DatabaseReader } from "../agentGrants/agentDatabaseAccess.js";
-import { assertReaderItemPathAccess, assertReaderViewAccess } from "./readerObjectAccess.js";
+import type { DatabaseReader } from "../agentGrants/agentDatabaseAccess.js";
+import {
+  assertReaderDatabaseWrite,
+  assertReaderItemPathAccess,
+  assertReaderViewAccess,
+  assertReaderViewWrite,
+} from "./readerObjectAccess.js";
 import {
   assertAuthenticatedAgentIdentity,
   assertSystemKeyWritable,
@@ -68,8 +73,9 @@ export function createViewOps(deps: Pick<ChokePointDeps, "pool" | "viewTypeRegis
     // An agent write here is a direct write, not a proposal through the `confirm` flow.
     /**
      * `actor` (default `{ type: 'user' }`) decides `createdBy`/`creatorProjectItemId`; an `ai_agent`
-     * stores `actor.agentProjectItemId`. A `reader` needs `write` on the view's database, checked first;
-     * the operations below that take a `reader` check the same way.
+     * stores `actor.agentProjectItemId`. A `reader` needs `write` on the view's database and is refused 403
+     * `app_module_disabled` on a closed one, checked first; the operations below that take a `reader` check the same
+     * way.
      */
     async createView(
       input: Omit<viewsStore.CreateViewInput, "createdBy" | "creatorProjectItemId">,
@@ -79,7 +85,7 @@ export function createViewOps(deps: Pick<ChokePointDeps, "pool" | "viewTypeRegis
     ): Promise<ViewRow> {
       return withTransaction(pool, async (client) => {
         if (reader !== undefined && input.databaseId) {
-          await assertReaderDatabaseAccess(client, reader, input.databaseId, "write");
+          await assertReaderDatabaseWrite(client, reader, input.databaseId);
         }
         await assertAuthenticatedAgentIdentity(client, actor);
         assertSystemKeyWritable(input.config, actor);
@@ -126,7 +132,7 @@ export function createViewOps(deps: Pick<ChokePointDeps, "pool" | "viewTypeRegis
       reader?: DatabaseReader;
     }): Promise<ViewRow> {
       return withTransaction(pool, async (client) => {
-        if (input.reader !== undefined) await assertReaderViewAccess(client, input.reader, input.id, "write");
+        if (input.reader !== undefined) await assertReaderViewWrite(client, input.reader, input.id);
         await assertAuthenticatedAgentIdentity(client, input.actor);
         const view = await viewsStore.getView(client, input.id);
         if (!view) throw new NotFoundError(`View ${input.id} not found`);
@@ -165,7 +171,7 @@ export function createViewOps(deps: Pick<ChokePointDeps, "pool" | "viewTypeRegis
       reader?: DatabaseReader;
     }): Promise<ViewRow> {
       return withTransaction(pool, async (client) => {
-        if (input.reader !== undefined) await assertReaderViewAccess(client, input.reader, input.id, "write");
+        if (input.reader !== undefined) await assertReaderViewWrite(client, input.reader, input.id);
         return viewDeleteWithClient(client, input.id, input.actor, input.actingUserId);
       });
     },

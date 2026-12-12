@@ -13,6 +13,7 @@ import { INBOX_MODULE_ID, PROCESSING_PROPOSALS_MODULE_ID } from "../seed/inboxPi
 import { FILES_MODULE_ID, TRANSCRIPTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import type { DatabaseRow, ItemRow } from "../types.js";
 import { parseOccurrenceId } from "../calendar/eventOccurrenceId.js";
+import { listClosedAppModuleDatabaseIds } from "../appModules/closedAppModuleDatabases.js";
 import { getInboxCatalogs } from "./inboxCatalogs.js";
 import { renderInvalidReason } from "./invalidReason.js";
 import { invalidReasonSchema, type InvalidReason } from "./inboxTickAction.js";
@@ -25,6 +26,7 @@ import {
 } from "./proposalEnvelope.js";
 import { describeUpdateSteps, type ProposalChange } from "./proposalChanges.js";
 import { listInboxAttachmentSummaries, type JournalInboxAttachmentSummary } from "./journalInboxCompute.js";
+import { listClosedProposalIds } from "./proposalClosedTargets.js";
 import { selectActiveSteps } from "./proposalStepGraph.js";
 
 /** `total` still counts every open card. */
@@ -218,13 +220,36 @@ function toCandidate(row: CandidateRow): Candidate {
   };
 }
 
-/**
- * Shared by the list and the count so the filter cannot drift between them. The arguments are SQL placeholders.
- */
+/** The open cards, before the ones that target a closed database are left out. The arguments are SQL placeholders. */
 function openProposalCardsPredicate(database: string, kinds: string, statuses: string): string {
   return `p.database_id = ${database}::uuid AND p.deleted_at IS NULL
         AND p.properties ->> 'kind' = ANY(${kinds}::text[])
         AND p.properties ->> 'status' = ANY(${statuses}::text[])`;
+}
+
+/**
+ * Shared by the list and the count so the filter cannot drift between them: the open cards except `hidden`, the ids
+ * of those that target a closed database (`listHiddenProposalCardIds`). The arguments are SQL placeholders.
+ */
+function visibleProposalCardsPredicate(database: string, kinds: string, statuses: string, hidden: string): string {
+  return `${openProposalCardsPredicate(database, kinds, statuses)}
+        AND p.id <> ALL(${hidden}::uuid[])`;
+}
+
+/**
+ * The open cards whose stored envelope writes to a database of a disabled app module. Such a card is neither listed
+ * nor counted, and nothing of it is changed: it is listed and counted again once the app module is switched on.
+ * Reads the switches without a lock, and no envelope while no database is closed.
+ */
+async function listHiddenProposalCardIds(client: PoolClient, proposalsDatabaseId: string): Promise<string[]> {
+  const closed = await listClosedAppModuleDatabaseIds(client, { lock: "" });
+  if (closed.size === 0) return [];
+  const { rows } = await client.query<{ id: string; proposal: unknown }>(
+    `SELECT p.id, p.properties -> 'proposal' AS proposal FROM items p
+      WHERE ${openProposalCardsPredicate("$1", "$2", "$3")} AND jsonb_typeof(p.properties -> 'proposal') = 'object'`,
+    [proposalsDatabaseId, [...CARD_KINDS], [...OPEN_CARD_STATUSES]],
+  );
+  return [...(await listClosedProposalIds(client, rows, closed))];
 }
 
 async function relationDefinitionId(
@@ -246,6 +271,7 @@ async function listCandidates(
   proposalsDatabaseId: string,
   inboxDatabaseId: string | null,
   transcriptsDatabaseId: string | null,
+  hiddenCardIds: readonly string[],
 ): Promise<Candidate[]> {
   const sourceInboxDefinitionId = inboxDatabaseId
     ? await relationDefinitionId(client, proposalsDatabaseId, "sourceInbox")
@@ -274,7 +300,7 @@ async function listCandidates(
           WHERE r.relation_definition_id = $4::uuid AND (r.item_a = p.id OR r.item_b = p.id)
           ORDER BY o.id LIMIT 1
        ) transcript ON true
-      WHERE ${openProposalCardsPredicate("$1", "$6", "$7")}`,
+      WHERE ${visibleProposalCardsPredicate("$1", "$6", "$7", "$8")}`,
     [
       proposalsDatabaseId,
       sourceInboxDefinitionId,
@@ -283,6 +309,7 @@ async function listCandidates(
       transcriptsDatabaseId,
       [...CARD_KINDS],
       [...OPEN_CARD_STATUSES],
+      hiddenCardIds,
     ],
   );
   return rows.map(toCandidate).sort(compareCandidates);
@@ -579,46 +606,70 @@ export interface CountOpenInboxCardsInput {
   ownerUserId: string;
 }
 
-/**
- * The single definition of the open Inbox count: pending tick/MCP approvals of `ownerUserId` plus open `inbox` and
- * `transcript` cards, excluding `computing` and `computeFailed`. The caller owns the tenant transaction.
- */
-export async function countOpenInboxCards(client: PoolClient, input: CountOpenInboxCardsInput): Promise<number> {
-  const approvals = await countPendingApprovalRequests(client, {
+function countApprovals(client: PoolClient, input: CountOpenInboxCardsInput): Promise<number> {
+  return countPendingApprovalRequests(client, {
     ownerUserId: input.ownerUserId,
     sourceKinds: APPROVAL_CARD_SOURCE_KINDS,
   });
-  const proposalsDatabase = await getDatabaseByModuleId(client, PROCESSING_PROPOSALS_MODULE_ID);
-  const inboxDatabase = await getDatabaseByModuleId(client, INBOX_MODULE_ID);
-  if (!proposalsDatabase || !inboxDatabase) return approvals;
+}
 
+/** The pending approvals plus the counted open proposal cards that are not in `hiddenCardIds`. */
+async function countOpenCards(
+  client: PoolClient,
+  input: CountOpenInboxCardsInput,
+  proposalsDatabaseId: string,
+  hiddenCardIds: readonly string[],
+): Promise<number> {
+  const approvals = await countApprovals(client, input);
   const { rows } = await client.query<{ count: number }>(
-    `SELECT count(*)::int AS count FROM items p WHERE ${openProposalCardsPredicate("$1", "$2", "$3")}`,
-    [proposalsDatabase.id, [...CARD_KINDS], [...COUNTED_STATUSES]],
+    `SELECT count(*)::int AS count FROM items p WHERE ${visibleProposalCardsPredicate("$1", "$2", "$3", "$4")}`,
+    [proposalsDatabaseId, [...CARD_KINDS], [...COUNTED_STATUSES], hiddenCardIds],
   );
   return approvals + requireSingleRow(rows, "open Inbox proposal cards count").count;
 }
 
 /**
+ * The single definition of the open Inbox count: pending tick/MCP approvals of `ownerUserId` plus open `inbox` and
+ * `transcript` cards, excluding `computing` and `computeFailed` and the cards that target a database of a disabled
+ * app module. The caller owns the tenant transaction.
+ */
+export async function countOpenInboxCards(client: PoolClient, input: CountOpenInboxCardsInput): Promise<number> {
+  const proposalsDatabase = await getDatabaseByModuleId(client, PROCESSING_PROPOSALS_MODULE_ID);
+  const inboxDatabase = await getDatabaseByModuleId(client, INBOX_MODULE_ID);
+  if (!proposalsDatabase || !inboxDatabase) return countApprovals(client, input);
+  return countOpenCards(
+    client,
+    input,
+    proposalsDatabase.id,
+    await listHiddenProposalCardIds(client, proposalsDatabase.id),
+  );
+}
+
+/**
  * Order: approvals, proposed (incl. `computing`/`computeFailed`), invalid, needsClarification, transcript; within a
  * group by capture time, then id. A timed-out `computing` card is listed as `computeFailed` in its stored group and
- * stays uncounted; the stored card is not changed. The caller owns the tenant transaction.
+ * stays uncounted; the stored card is not changed. A card that targets a database of a disabled app module is left
+ * out of the list and of `total`. The caller owns the tenant transaction.
  */
 export async function listInboxCards(client: PoolClient, input: ListInboxCardsInput): Promise<InboxCardList> {
   const approvalCards = await listApprovalCards(client, input);
   const proposalsDatabase = await getDatabaseByModuleId(client, PROCESSING_PROPOSALS_MODULE_ID);
   const inboxDatabase = await getDatabaseByModuleId(client, INBOX_MODULE_ID);
-  if (!proposalsDatabase || !inboxDatabase)
-    return { cards: approvalCards, total: await countOpenInboxCards(client, input) };
+  if (!proposalsDatabase || !inboxDatabase) return { cards: approvalCards, total: await countApprovals(client, input) };
 
+  const hiddenCardIds = await listHiddenProposalCardIds(client, proposalsDatabase.id);
   const transcriptsDatabase = await getDatabaseByModuleId(client, TRANSCRIPTS_MODULE_ID);
   const candidates = await listCandidates(
     client,
     proposalsDatabase.id,
     inboxDatabase.id,
     transcriptsDatabase?.id ?? null,
+    hiddenCardIds,
   );
   const page = candidates.slice(0, INBOX_CARDS_LIMIT - approvalCards.length);
   const proposals = await buildProposalCards(client, page, inboxDatabase.id, input.locale);
-  return { cards: [...approvalCards, ...proposals], total: await countOpenInboxCards(client, input) };
+  return {
+    cards: [...approvalCards, ...proposals],
+    total: await countOpenCards(client, input, proposalsDatabase.id, hiddenCardIds),
+  };
 }

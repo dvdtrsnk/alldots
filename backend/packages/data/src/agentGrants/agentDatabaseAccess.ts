@@ -6,7 +6,8 @@ import { isItemAllowed } from "./agentRunReadAllowancesStore.js";
 import { sensitiveSourceDatabaseIds } from "./inheritedSensitivity.js";
 import { SENSITIVITY_INHERITING_MODULE_IDS } from "../seed/sensitiveDatabaseKeys.js";
 import {
-  appModuleClosedSql,
+  appModuleSatelliteHiddenSql,
+  databaseClosedSql,
   lockAppModuleSwitchesOfDatabase,
   type AppModuleSwitchLock,
 } from "../appModules/closedAppModuleDatabases.js";
@@ -19,27 +20,42 @@ import {
 export type RequiredAgentDatabaseAccess = "read" | "write";
 
 /**
- * An external AI client on `/mcp` with the user's own token: no project, so sensitive and closed app-module databases
- * are refused.
+ * An external AI client on `/mcp` with the user's own token: no project, so sensitive and closed databases are
+ * refused.
  */
 export interface ExternalClientReader {
   externalClient: true;
 }
 
-/** An agent run's Projects item id, or an external client. A person or the system is passed as `undefined`. */
-export type DatabaseReader = string | ExternalClientReader;
+/**
+ * The signed-in person on a REST session, and the reader an agent run carries for the property and view operations and
+ * the writes of a database (`schemaReaderOf` in the application layer). Only closed databases are refused to it:
+ * sensitivity, grants, inherited sensitivity and read allowances do not apply.
+ */
+export interface PersonReader {
+  person: true;
+}
+
+export const PERSON_READER: PersonReader = { person: true };
+
+export function isPersonReader(reader: DatabaseReader): reader is PersonReader {
+  return typeof reader === "object" && "person" in reader;
+}
+
+/** An agent run's Projects item id, the external client or the signed-in person. The system is passed as `undefined`. */
+export type DatabaseReader = string | ExternalClientReader | PersonReader;
 
 const ACCESS_RANK: Readonly<Record<AgentDatabaseAccess, number>> = { none: 0, read: 1, write: 2 };
 
 /**
  * The project's access (bind parameter `project`) to the database aliased `d`, as one SQL expression so the point
- * check and the listings cannot disagree. A closed app-module database is `none` before anything else. Otherwise a
- * non-sensitive system database is always open and the stored decision wins, defaulting to `none` for sensitive and
- * `write` for user-created. `lock` also locks the switch row of an app module. Both arguments are module constants,
- * never values.
+ * check and the listings cannot disagree. A closed database (`databaseClosedSql`) is `none` before anything else.
+ * Otherwise a non-sensitive system database is always open and the stored decision wins, defaulting to `none` for
+ * sensitive and `write` for user-created. `lock` also locks the switch row of an app module. Both arguments are module
+ * constants, never values.
  */
 function effectiveAccessSql(lock: AppModuleSwitchLock, project = "$1"): string {
-  return `CASE WHEN ${appModuleClosedSql("d", lock)} THEN 'none'
+  return `CASE WHEN ${databaseClosedSql("d", lock)} THEN 'none'
     WHEN d.system AND NOT d.sensitive THEN 'write'
     ELSE COALESCE(
       (SELECT g.access FROM agent_database_grants g WHERE g.project_item_id = ${project} AND g.database_id = d.id${lock}),
@@ -48,11 +64,22 @@ function effectiveAccessSql(lock: AppModuleSwitchLock, project = "$1"): string {
 }
 
 /**
- * The access of an external client to the database aliased `d`: a closed app-module database and a sensitive database
- * are `none`, any other `write`.
+ * The access of an external client to the database aliased `d`: a closed database and a sensitive database are `none`,
+ * any other `write`.
  */
 function externalClientAccessSql(lock: AppModuleSwitchLock): string {
-  return `CASE WHEN ${appModuleClosedSql("d", lock)} THEN 'none' WHEN d.sensitive THEN 'none' ELSE 'write' END`;
+  return `CASE WHEN ${databaseClosedSql("d", lock)} THEN 'none' WHEN d.sensitive THEN 'none' ELSE 'write' END`;
+}
+
+/** The access of the person to the database aliased `d`: `none` for a closed database, otherwise `write`. */
+function personAccessSql(lock: AppModuleSwitchLock): string {
+  return `CASE WHEN ${databaseClosedSql("d", lock)} THEN 'none' ELSE 'write' END`;
+}
+
+/** The access expression of `reader` and the values it binds from `$1` on, so a caller binds the database id next. */
+function readerAccess(reader: DatabaseReader, lock: AppModuleSwitchLock): { sql: string; params: unknown[] } {
+  if (typeof reader === "string") return { sql: effectiveAccessSql(lock), params: [reader] };
+  return { sql: "externalClient" in reader ? externalClientAccessSql(lock) : personAccessSql(lock), params: [] };
 }
 
 /**
@@ -117,12 +144,12 @@ export interface AssertAgentDatabaseAccessInput {
 /**
  * Throws `ForbiddenError` when the project lacks `access`, `NotFoundError` when the database does not exist. The
  * stored decision row and the switch rows of the tenant's app modules (all of them when an app module owns the
- * database, in `module_key` order) are locked `FOR SHARE`, so a revoke or a `PATCH` disabling the app module waits
- * for the transaction that passed the check (a not-yet-existing decision cannot be locked). Messages name no item
- * content.
+ * database or it is an inline database, in `module_key` order) are locked `FOR SHARE`, so a revoke or a `PATCH`
+ * disabling the app module waits for the transaction that passed the check (a not-yet-existing decision cannot be
+ * locked). Messages name no item content.
  *
  * A `readAllowance` is looked up (and locked) only after the project's access refused, and opens one item for
- * reading only; it never opens an item of a closed app-module database. With an `itemId`, inherited sensitivity is
+ * reading only; it never opens an item of a closed database. With an `itemId`, inherited sensitivity is
  * checked as well (`assertInheritedSensitivityAccess`).
  */
 export async function assertAgentDatabaseAccess(
@@ -155,9 +182,26 @@ export function excludeInheritedSensitiveItems(
 }
 
 /**
+ * Wraps `buildFilterSql` to drop the satellites of a disabled app module and the Pages subpages under what it hides
+ * (`appModuleSatelliteHiddenSql`), so a page, its cursor and its count cover visible items only. For every reader, the
+ * person and an external client included. Names the table `items` unaliased, as `listItems` and `countItems` query it.
+ */
+export function excludeAppModuleSatellites(
+  buildFilterSql: ((params: unknown[]) => string | undefined) | undefined,
+): (params: unknown[]) => string | undefined {
+  return (params) => {
+    const base = buildFilterSql?.(params);
+    const visible = `NOT ${appModuleSatelliteHiddenSql({ itemId: "items.id", databaseId: "items.database_id" })}`;
+    return base ? `(${base}) AND ${visible}` : visible;
+  };
+}
+
+/**
  * `assertAgentDatabaseAccess` for any reader. An external client is refused closed app-module databases and sensitive
  * databases and allowed every other: no decision row, no read allowance (that belongs to a run), and `itemId` is
- * ignored.
+ * ignored. The person is refused closed app-module databases only, and as `NotFoundError`: a closed database does not
+ * exist for the person. The refusal is the not-found `asMissing` builds for the object the request named (a property,
+ * a view), else the one of the `itemId`, else the one of the database. Only the person's refusal uses `asMissing`.
  */
 export async function assertReaderDatabaseAccess(
   client: PoolClient,
@@ -166,27 +210,27 @@ export async function assertReaderDatabaseAccess(
   access: RequiredAgentDatabaseAccess,
   readAllowance?: AssertAgentDatabaseAccessInput["readAllowance"],
   itemId?: string,
+  asMissing?: () => NotFoundError,
 ): Promise<void> {
   // First, in one fixed order, so checks of the databases of several app modules cannot deadlock with a PATCH.
   await lockAppModuleSwitchesOfDatabase(client, databaseId);
-  const closed = appModuleClosedSql("d", " FOR SHARE");
-  const { rows } =
-    typeof reader === "string"
-      ? await client.query<EffectiveAccessRow>(
-          `SELECT ${effectiveAccessSql(" FOR SHARE")} AS effective_access, ${closed} AS app_module_closed
-             FROM databases d WHERE d.id = $2`,
-          [reader, databaseId],
-        )
-      : await client.query<EffectiveAccessRow>(
-          `SELECT ${externalClientAccessSql(" FOR SHARE")} AS effective_access, ${closed} AS app_module_closed
-             FROM databases d WHERE d.id = $1`,
-          [databaseId],
-        );
+  const { sql, params } = readerAccess(reader, " FOR SHARE");
+  const { rows } = await client.query<EffectiveAccessRow>(
+    `SELECT ${sql} AS effective_access, ${databaseClosedSql("d", " FOR SHARE")} AS app_module_closed
+       FROM databases d WHERE d.id = $${params.length + 1}`,
+    [...params, databaseId],
+  );
   const row = rows[0];
   if (!row) {
     throw new NotFoundError(`Database ${databaseId} not found`, { resource: "database", databaseId });
   }
   if (ACCESS_RANK[parseAgentDatabaseAccess(row.effective_access)] < ACCESS_RANK[access]) {
+    if (isPersonReader(reader)) {
+      if (asMissing !== undefined) throw asMissing();
+      throw itemId === undefined
+        ? new NotFoundError(`Database ${databaseId} not found`, { resource: "database", databaseId })
+        : new NotFoundError(`Item ${itemId} not found`, { resource: "item", itemId });
+    }
     if (!row.app_module_closed && (await allowanceOpens(client, reader, access, readAllowance))) return;
     throw new ForbiddenError(
       typeof reader === "string"
@@ -268,16 +312,12 @@ export async function assertWriterDatabaseAccess(
 }
 
 /**
- * Databases the reader may not read, closed app-module databases included. Not locked: it filters listings, the
- * point check guards the data.
+ * Databases the reader may not read, closed app-module databases included; for the person those alone. Not locked: it
+ * filters listings, the point check guards the data.
  */
 export async function listUnreadableDatabaseIds(client: PoolClient, reader: DatabaseReader): Promise<Set<string>> {
-  const { rows } =
-    typeof reader === "string"
-      ? await client.query<DatabaseIdRow>(`SELECT d.id FROM databases d WHERE ${effectiveAccessSql("")} = 'none'`, [
-          reader,
-        ])
-      : await client.query<DatabaseIdRow>(`SELECT d.id FROM databases d WHERE ${externalClientAccessSql("")} = 'none'`);
+  const { sql, params } = readerAccess(reader, "");
+  const { rows } = await client.query<DatabaseIdRow>(`SELECT d.id FROM databases d WHERE ${sql} = 'none'`, params);
   return new Set(rows.map((row) => row.id));
 }
 
@@ -318,8 +358,9 @@ interface ProjectDatabaseAccessDbRow {
 
 /**
  * Every database a grant can matter for (sensitive or user-created; non-sensitive system ones are always open)
- * with the project's effective access. Sensitive first (system before user-created), then by name. Not locked: a
- * read model.
+ * with the project's effective access, minus the closed databases (`databaseClosedSql`): a database a disabled app
+ * module owns and an inline database under an item it hides are no database for the person who reads the list, and
+ * its name and key are not told. Sensitive first (system before user-created), then by name. Not locked: a read model.
  */
 export async function listProjectDatabaseAccess(
   client: PoolClient,
@@ -328,7 +369,7 @@ export async function listProjectDatabaseAccess(
   const { rows } = await client.query<ProjectDatabaseAccessDbRow>(
     `SELECT d.id, d.key, d.name, d.sensitive, d.system, ${effectiveAccessSql("")} AS effective_access
        FROM databases d
-      WHERE d.sensitive OR NOT d.system
+      WHERE (d.sensitive OR NOT d.system) AND NOT ${databaseClosedSql("d", "")}
       ORDER BY d.sensitive DESC, d.system DESC, d.key, d.name, d.id`,
     [projectItemId],
   );

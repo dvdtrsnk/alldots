@@ -13,7 +13,13 @@ import { createSubpageWithClient } from "../../docs/pageOperations.js";
 import { NotFoundError } from "../../errors.js";
 import { createActionQueueAffinity } from "../../scheduler/actions.js";
 import { seedSystem } from "../../seed/seedSystem.js";
-import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../../testSupport/testDb.js";
+import {
+  createRuntimeRolePool,
+  createTestTenant,
+  enableAppModulesForTest,
+  getTestPool,
+  resetDatabase,
+} from "../../testSupport/testDb.js";
 import {
   isProposalOptionField,
   listProposalOptions,
@@ -251,6 +257,8 @@ describe("the options of a proposal card", () => {
     ] as const)(
       "lists a system module's project for %s only when it is the card's value, unless the field is mcpProjects",
       async (field, listsAll) => {
+        // The system projects of the app modules are hidden while their app module is off, so every one is on.
+        await runInTenant(tenantA, () => enableAppModulesForTest(runtime));
         const system = await systemProjects();
         expect(system.length).toBeGreaterThan(1);
         const [held, ...others] = system as [string, ...string[]];

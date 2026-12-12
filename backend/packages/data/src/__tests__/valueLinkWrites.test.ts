@@ -604,8 +604,11 @@ async function expectHandoffTaskWrite(
 ) {
   const tenant = getTenantZeroId();
   const heartbeat = await withTenantTransaction(runtime, tenant, async (client) => {
+    // The Alldots project by name: the first Projects row can be the Books, Movies/TV or Recipes system project,
+    // whose heartbeats do not fire while that app module is off.
     const project = await client.query<{ id: string }>(
-      "SELECT i.id FROM items i JOIN databases d ON d.id = i.database_id WHERE d.key = 'projects' LIMIT 1",
+      `SELECT i.id FROM items i JOIN databases d ON d.id = i.database_id
+        WHERE d.key = 'projects' AND i.properties->>'name' = 'Alldots'`,
     );
     if (!project.rows[0]) throw new Error("Missing seeded project");
     return schedulerStore.createHeartbeat(client, {

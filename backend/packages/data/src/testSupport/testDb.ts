@@ -25,6 +25,13 @@ export {
   withTenantTransaction,
 } from "./tenantFixtures.js";
 export { enableAppModulesForTest, setAppModulesForTest } from "./appModuleFixtures.js";
+export { readSchemaState, type SchemaState } from "./schemaStateFixtures.js";
+export {
+  seedAppModuleLeakData,
+  seedAppModuleLeakWorld,
+  type AppModuleLeakData,
+  type AppModuleLeakWorld,
+} from "./appModuleLeakFixtures.js";
 export { insertItemsWithIds } from "./itemFixtures.js";
 export { createTestModuleItem, createTestProjectItem } from "./projectFixtures.js";
 export { recordingTransport, sendAdapters, transportFor } from "./mailSendFakes.js";

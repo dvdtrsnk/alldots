@@ -396,18 +396,25 @@ empties the write registries.
 - A purge hook failure rolls back that call; the sweep logs it and continues. The tenant erase runs
   no purge hook.
 - A closed database (one of a disabled app module, see *App modules*) has no trash for the person and none for the
-  sweep, and neither has what hangs under one of its items: a Pages subpage hosted by an item of a closed database and
-  an item of an inline database that such an item owns. They belong to the item they hang under, whether they were
-  trashed alone or in the epoch of their host (`itemUnderClosedDatabaseSql`, the walk of
-  `assertReaderItemPathAccess` in SQL, in `appModules/closedItemPaths.ts`). `GET /api/trash/items` and the account
-  summary's trash count leave out both, and a rollup over a closed database in a listed item reads as
-  `{ value: null, hidden: true }`. `POST /api/trash/restore` answers `not_found` for the id of a closed database, for
-  an item of one and for an item under one, as it does for an id that does not exist, and locks and writes nothing
-  for them. The sweep does not select such an item (`findItemsDeletedBefore`), and `purgeExpiredTrashSubtree` purges
-  nothing for such a root. Retention is counted from `deleted_at` alone, so the first sweep after the app module is
-  enabled purges what expired meanwhile. The trash listings read the switches without a lock. The restore and the
-  purge hold the tenant's switches `FOR SHARE` until they commit (`listClosedAppModuleDatabaseIds` with a lock), so a
-  `PATCH` that disables an app module waits for them.
+  sweep, and neither has what hangs under one of its items: a Pages subpage hosted by an item of a closed database, an
+  item of an inline database that such an item owns, and that inline database itself once it is archived. They belong to
+  the item they hang under, whether they were trashed alone or in the epoch of their host (`itemUnderClosedDatabaseSql`,
+  the walk of `assertReaderItemPathAccess` in SQL, in `appModules/closedAppModuleDatabases.ts`;
+  `databaseUnderClosedHostSql` for the archived inline database). The same goes for a satellite of a disabled app module
+  (a Files or Inbox item that only the app module's items link to, trashed or not) and for what hangs under one
+  (`itemUnderAppModuleSatelliteSql`). `GET /api/trash/items` and the account summary's trash count leave out all of
+  them, `GET /api/trash/databases` and the account summary's archived database count leave out an archived inline
+  database under one, and a rollup over a closed database in a listed item reads as `{ value: null, hidden: true }`.
+  `POST /api/trash/restore` answers `not_found` for the id of a closed database, of an archived inline database under an
+  item of one (`listDatabaseIdsUnderClosedHosts`) and for an item the app module hides (`listAppModuleHiddenItemIds`),
+  as it does for an id that does not exist, and locks and writes nothing for them. The sweep does not select such an
+  item (`findItemsDeletedBefore`), and `purgeExpiredTrashSubtree` purges nothing for such a root
+  (`listItemIdsInClosedScope`); every step of the purge of an archived database asks `lockExpiredArchivedDatabase`,
+  which holds the switches `FOR SHARE` for a database that hangs under an item and answers "not expired" for one a
+  disabled app module hides. Retention is counted from `deleted_at` alone, so the first sweep after the app module is
+  enabled purges what expired meanwhile. The trash listings read the switches without a lock. The restore and the purge
+  hold the tenant's switches `FOR SHARE` until they commit (`listClosedAppModuleDatabaseIds` with a lock), so a `PATCH`
+  that disables an app module waits for them.
 
 ### Pages and hosts (`data/docs/pageTrash.ts`)
 
@@ -444,10 +451,11 @@ and its gates are in
   starts with every app module off. A catalog key without a row counts as off.
 - **Store** (`data/appModules/appModulesStore.ts`) owns the table: other code calls its functions and writes no SQL
   against it. The one exception is read-only: `appModules/closedAppModuleDatabases.ts` reads the switch rows
-  (`appModuleClosedSql` is spliced into the access expressions of `agentGrants/agentDatabaseAccess.ts` so one statement
-  decides and locks, `listClosedAppModuleDatabaseIds` and `lockAppModuleSwitchesOfDatabase`), and nothing there writes.
-  A locking `listClosedAppModuleDatabaseIds` first takes every switch row in `module_key` order, as `setAppModules`
-  does, so the scan of `databases` does not decide the order the rows are taken in.
+  (`databaseClosedSql` is spliced into the access expressions of `agentGrants/agentDatabaseAccess.ts` so one statement
+  decides and locks, `listClosedAppModuleDatabaseIds`, `lockAppModuleSwitchesOfDatabase` and
+  `lockAppModuleSwitches`), and nothing there writes. A locking `listClosedAppModuleDatabaseIds` first takes
+  every switch row in `module_key` order (`lockAppModuleSwitches`), as `setAppModules` does, so the scan of
+  `databases` does not decide the order the rows are taken in.
   `getAppModules` answers every catalog key in catalog order. `setAppModules` works in the caller's transaction: it
   first inserts a named key that has no row (off), because `FOR UPDATE` locks only rows that exist and the insert waits
   for a concurrent insert of the same key; it then locks the named rows `FOR UPDATE` in `module_key` order, writes them
@@ -459,32 +467,169 @@ and its gates are in
   generic operation, agent tool or `/mcp` tool exposes them, because a switch is a user preference and not data an
   agent proposes.
 - **Writes** (`assertDatabaseAppModuleOpen` in `chokePoint/databaseGuards.ts`). A write that a person, an agent run or
-  an external `/mcp` client requested against a closed database is refused with 403 `app_module_disabled`, next to
-  `database_archived`; the message names the database id and no item content. The check runs in `createItemReportingReplay`
-  (an idempotent replay included), `updateItemWithClient`, `itemDeleteWithClient` and `restoreItemWithClient` for the
-  root's database, in the relation writes (`create`, `set`, `update`, `delete`, and the assertions that precede a
-  create) for both endpoint databases of the edge, and in link unlink and relink (the item's database and, when the
-  relinked property is a relation, both endpoint databases). It never runs for the system writer, so a hook or a link
-  rule that writes as a consequence of an allowed write is not refused: soft-deleting a Person that a Movies/TV item
-  links by `watchedWith` succeeds while `movies` is off, and the edge goes with the Person when it is purged exactly
-  as with `movies` on. A delete or restore reads the root's database only; the databases of its cascade rows are left
-  to the per-writer cascade access check (`assertWriterCascadeAccess`), which refuses a closed one to an agent run or
-  an external client with `forbidden` and does not check a person. It runs before the writer's per-database access
-  check, so every actor gets the same answer, and `computeDestructiveResourceProjection` runs it for each kind it
-  projects (`item.patch`, `relation.put`, `relation.set`, `item.delete`, `relation.delete`, `link.unlink`), so no
-  approval request is stored for a closed database. `item.delete` and `relation.delete` always reach the projection
-  first; the other kinds reach it after the write's own check passed, so the projection answers a switch that was
-  turned off since. It reads the switch rows `FOR SHARE` in the write's transaction after taking them in
-  `module_key` order (`lockAppModuleSwitchesOfDatabase`), so a `PATCH /api/app-modules` that disables the app module
-  waits for a write that passed the check and a write that starts after it commits is refused. Every caller of these
-  functions with a non-system writer inherits the refusal, the Inbox confirm and the Library and Recipes routes
-  included.
+  an external `/mcp` client requested against a closed database, which is one a disabled app module owns or an inline
+  database that hangs under an item the app module hides (*What hangs under a hidden item*), is refused with 403
+  `app_module_disabled`, next to `database_archived`; the message names the database id and no item content. The check
+  runs in `createItemReportingReplay` (an idempotent replay included), `updateItemWithClient`, `itemDeleteWithClient`
+  and `restoreItemWithClient` for the root's database, in the relation writes (`create`, `set`, `update`, `delete`, and
+  the assertions that precede a create) for both endpoint databases of the edge, and in link unlink and relink (the
+  item's database and, when the relinked property is a relation, both endpoint databases). It never runs for the system
+  writer, so a hook or a link rule that writes as a consequence of an allowed write is not refused: soft-deleting a
+  Person that a Movies/TV item links by `watchedWith` succeeds while `movies` is off, and the edge goes with the Person
+  when it is purged exactly as with `movies` on. A delete or restore reads the root's database only; the databases of
+  its cascade rows are left to the per-writer cascade access check (`assertWriterCascadeAccess`), which refuses a closed
+  one to an agent run or an external client with `forbidden` and does not check a person. It runs before the writer's
+  per-database access check, so every actor gets the same answer, and `computeDestructiveResourceProjection` runs it for
+  each kind it projects (`item.patch`, `relation.put`, `relation.set`, `item.delete`, `relation.delete`, `link.unlink`),
+  so no approval request is stored for a closed database. `item.delete` and `relation.delete` always reach the
+  projection first; the other kinds reach it after the write's own check passed, so the projection answers a switch that
+  was turned off since. It reads the switch rows `FOR SHARE` in the write's transaction after taking them in
+  `module_key` order (`lockAppModuleSwitchesOfDatabase`, which also takes them for an inline database), so a `PATCH
+  /api/app-modules` that disables the app module waits for a write that passed the check and a write that starts after
+  it commits is refused. Every caller of these functions with a non-system writer inherits the refusal, the Inbox
+  confirm and the Library and Recipes routes included. The same callers refuse a write to a satellite (next bullet).
+- **Schema writes** (`assertReaderDatabaseWrite`, `assertReaderPropertyWrite` and `assertReaderViewWrite` in
+  `chokePoint/readerObjectAccess.ts`). The database, property and view writes a person, an agent run or an external
+  `/mcp` client requested are refused with 403 `app_module_disabled` against a closed database, ahead of the reader's
+  own access check: `database.patch`, `database.archive`, `database.restore`, `property.create`, `property.patch`,
+  `property.delete`, the select-option writes, `view.create`, `view.patch` and `view.delete`. A relation property is
+  checked for the database it lies in and for the database it points into, where its paired side lives and which a
+  patch or delete of this side reaches; `createRelationProperty` checks its source and its target database, and
+  `createDatabaseWithProperties` (`database.create` with `properties`, a signed-in person's alone) checks the target of
+  each relation property before it creates anything. A database that does not exist passes the check for the person
+  and an agent run, so the operation answers for it as it does without a reader (a relation property whose target is
+  missing is `validation_failed`, naming `targetDatabaseId`); an external client's reader answers it `not_found`.
+  `computeDestructiveResourceProjection` runs the check for `database.archive`, `property.delete` and `view.delete`
+  ahead of its other checks, so no approval request is stored for a closed database, and the replay of a request
+  approved before the switch ends it as `conflict` without writing. The check takes the switch rows `FOR SHARE` in the
+  write's transaction as the item writes do. A call to the choke point without a reader is the system writer's and is
+  not refused, so the seed and provisioning create and change the databases of a disabled app module as before. The
+  reads of the same objects answer a closed database as one that does not exist (agents-approvals-and-ai.md,
+  *Per-database grants*).
+- **Satellites** (`appModuleSatelliteHiddenSql` in `appModules/closedAppModuleDatabases.ts`). Some items of open
+  databases exist only for an app module: the system project that owns a closed database
+  (`databases.owner_project_item_id`), an item of the Files or Inbox database that has at least one live relation
+  edge, every live edge of which leads to a live item that lies in a closed database or under one (an item of an
+  inline database that hangs under an item of it, a Pages subpage of such an item, at any depth), and a Pages subpage
+  that hangs under what the app module hides (*What hangs under a hidden item*). An edge is live while the item at its
+  other end is not trashed. The rule is not transitive: one live edge to an item of an open database keeps the item
+  visible, and so does an edge to an item that is hidden only because it is a satellite or hangs under one (the link
+  rule does not call itself), and so does having no live edge. An Inbox item that capture created is always linked to the Journal day of
+  its date, an item of an open database, so it stays visible. `systemActive` plays no part: clearing it would make the
+  project deletable and searchable.
+  - Reads. A satellite is hidden from every reader, the person, an agent run and an external `/mcp` client; a call
+    without a reader (the system) sees it. The filter is part of the SQL of `item.list`, `database.query`,
+    `item.count` (plain, filtered and grouped), `database.facets` and filtered and curated `view.query`
+    (`excludeAppModuleSatellites`, or the condition of the statement itself), so a page, its cursor and its count
+    cover the same items. A satellite that is the target of a relation is left out as if the edge did not exist: in
+    `relation.list`, in an expansion at the top level and nested, in the counts of `item.related` (its route filters
+    compile like any filter), among the values of a facet over a relation and in the groups of a count by a relation.
+    The relation conditions of a filter (`relation_is_empty`, `relation_is_not_empty`, `relation_contains`,
+    `relation_not_contains` and `relation_path_contains`, through the intermediate item and the item the path ends
+    on) ignore such an edge too, so a filter, a facet and a count agree with the relations the reader reads. A project
+    that is a satellite is no source of a value link (`include=links`) and no project of the derived values
+    (`include=derived`): a derived Company that only it leads to is left out. The satellite itself answers `item.get`,
+    `relation.list` and `item.related` with `null`, which the services turn into the 404 of an item that does not
+    exist, and every page operation refuses its page and the pages below it as a missing item. That answer follows
+    the database's own access check. Global search lists no satellite in any item group, whoever asks. The listings
+    take no switch lock, like the other listings. A point read does: `isAppModuleSatellite` first takes the switch
+    rows of the tenant `FOR SHARE` in `module_key` order for an item of Projects, Files, Inbox or Pages, so a
+    `PATCH /api/app-modules` that disables the app module waits for a read that decided the item is no satellite and
+    a read that starts after it committed sees the app module off. An item of another database takes no lock.
+  - Writes (`assertItemAppModuleOpen` in `chokePoint/databaseGuards.ts`). A write that a person, an agent run or an
+    external client requested against a satellite is refused with 403 `app_module_disabled`, in the places
+    `assertDatabaseAppModuleOpen` runs: the idempotent replay of a create (only a replay can name an existing item),
+    `updateItemWithClient`, `itemDeleteWithClient`, `restoreItemWithClient`, the relation writes for the caller and
+    the target the call names, link unlink and relink for the item, and `computeDestructiveResourceProjection` for
+    each kind it projects. The system writer is not refused, nor is what a hook, a link rule or a cascade writes: a
+    `relation.set` checks the caller and the new target it names, and the edge it replaces goes as a consequence of
+    the request, so replacing or clearing an edge to a satellite is allowed and its refusal would name an item the
+    actor never mentioned. For an item of Projects, Files, Inbox or Pages, which are the databases a satellite can lie
+    in, the check first takes the switch rows of the tenant `FOR SHARE` in `module_key` order (`isAppModuleSatellite`),
+    as `lockAppModuleSwitchesOfDatabase` does, so a `PATCH /api/app-modules` that disables the app module waits for a
+    write that passed the check and a write that starts after it commits is refused; an item of another database takes
+    no lock.
+- **What hangs under a hidden item** (`databaseClosedSql`, `appModuleSatelliteHiddenSql`). A Pages subpage hangs
+  under its host item (the `parentItemId` property) and an inline database hangs under the item that owns it
+  (`databases.parent_item_id`); both lie in a database no app module owns, and both belong to what they hang under. A
+  host is hidden when it lies in a database a disabled app module owns, hangs under one, is a satellite, or hangs under
+  a satellite, and whatever hangs under a hidden host is hidden with it, at any depth, trashed or live. The walk goes up
+  through the same chain as `getItemPath` and is one recursive statement. The access expressions and the satellite test
+  run it only when some database of the tenant is owned by a disabled app module, since nothing hangs under a hidden
+  host while none is.
+  - An inline database that hangs under a hidden host is a closed database, live or archived, and what is said of the
+    databases an app module owns holds for it: it is `none` for the person, an agent's project and an external client,
+    so its record, its place in the database listing, its items (list, query, point read and count), the pages of those
+    items and its schema are refused or left out for each of them as those of an owned database are, and a requested
+    write to it or to one of its items is refused with 403 `app_module_disabled`. `databaseClosedSql` is what the
+    access expressions of `agentGrants/agentDatabaseAccess.ts`, the write guard and `listClosedAppModuleDatabaseIds`
+    (and so the realtime gate) decide by.
+  - The realtime gate asks about the item an `item` or `relation` invalidation names as well
+    (`listAppModuleHiddenItemIds`, without a lock), so a client is told nothing of a subpage or a satellite either, and
+    nothing of the page below one ([Realtime](edges-io-and-errors.md#realtime)).
+  - A Pages subpage that hangs under a hidden host is a satellite: it is left out of every list, query, count, facet,
+    view, relation target, search group and breadcrumb, answers a point read with `null`, has its page refused as a
+    missing item, and a requested write to it is refused with 403 `app_module_disabled`, in the places
+    `assertItemAppModuleOpen` runs.
+  - A Files or Inbox item whose every live link leads to items that lie in or under a closed database is a satellite
+    like one linked to the closed database itself, so a file attached only to an item of an inline database that hangs
+    under a Book is hidden with the Book. The link rule asks the walk (`itemUnderClosedDatabaseSql`) for the databases
+    a disabled app module owns, not for the satellite rule, which would recurse into itself: a file linked only to an
+    item that is hidden because it hangs under a satellite stays visible, like one linked to any item of an open
+    database.
+  - A request to create an inline database below a hidden item (`database.create` with a `parentItemId`, for the person,
+    an agent run and an external client; `assertItemHostAppModuleOpen`) is refused with 403 `app_module_disabled`, the
+    refusal of a write below a closed database, checked before the reader's own path check; the message names the item
+    the request named. The project's database access listing (`GET /api/projects/:id/database-grants`) leaves
+    a closed database out like the database listing, and a grant written for one is refused the same way.
+- **Routes that read outside the generic service**. These REST routes read the data layer directly, so each applies the
+  person reader (`PERSON_READER`) or its checks itself.
+  - Path (`GET /api/items/:id?include=path`, `getItemPath(id, expansion, reader)`). The requested item is checked like
+    a point read: an item of a closed database, a Pages subpage or an item of an inline database under a hidden host
+    answers as an item that does not exist, and a satellite answers an empty chain, which the route turns into the same
+    404. Nothing under a hidden host is readable, so an item the person can read has no hidden ancestor; the chain still
+    leaves out an ancestor that lies in a closed database or is a satellite, as defense in depth for a read that races
+    a `PATCH`. The requested item's values and relation expansion follow the reader (`hideClosedRollupValues`,
+    `expansionForReader`). Only the requested item's check holds the switch rows. The ancestors are filtered with the
+    closed databases read without a lock, like the breadcrumbs of the generic page operations, the listings and the
+    relation expansion of an item read (`agents-approvals-and-ai.md`, *Per-database grants*: only the point check holds
+    a switch), so a `PATCH` does not wait for a path read that has passed the requested item and answers from the state
+    it read.
+  - Delete impact (`GET /api/items/:id/delete-impact`). `computeDeleteImpact` runs as the person: an item of a closed
+    database and a satellite are left out of every count and list, and the item itself, when it is in a closed
+    database or is a satellite, answers 404. It reads in one repeatable-read transaction that is not retried, so a
+    `PATCH /api/app-modules` that commits during the read can make it answer 503 `transaction_conflict`.
+  - Blobs (`GET /api/blobs/:id`, `isBlobHeldOnlyByHiddenItems` in `blobs/closedBlobs.ts`). A blob answers 404, as an
+    unknown blob does, when at least one item references it and every referencing item, live or trashed, lies in a
+    closed database, is a satellite or lies under an item of a closed database or under a satellite (a Pages subpage, or
+    an item of an inline database that such an item owns). A blob that a shown item, a mail attachment or an Inbox
+    attachment also references is served, and so is a blob no item references. The check takes the switch rows
+    `FOR SHARE` first, as a point read does, and scans nothing while every app module is on; otherwise it reads the
+    references only from the databases that declare a `file` or `image` property, since no index serves a blob id inside
+    a property value. The download's file name is that of the lowest-id Files item that is not a satellite,
+    so the name of an item the person cannot see does not reach the response.
+  - Library custom routes (`locateLibraryItem` in `library/libraryAutomationRouteHandlers.ts`: the retry route, and
+    the cover candidates list, refresh and select routes). They answer 404 for an item of a closed database before they
+    read or write anything: the lookup runs the person's database access check, which takes the switch rows `FOR SHARE`
+    in the route's transaction, ahead of the job configuration, the automation row and the host calls. The select
+    route's first read, of the candidate before the cover is downloaded, has no transaction, so it holds no lock; the
+    write transaction that follows refuses a closed database with 403 `app_module_disabled`.
+  - Item origin (`GET /api/items/:id/origin`, `createItemOriginRouteHandler`). The origin of an item of a closed
+    database or of a satellite answers 404 "Item origin not found", as for an item that no card created. The
+    `siblings` of an item that stays visible are the other items the same card created, so each sibling a disabled app
+    module hides is left out of the list with its label. Both decisions come from `listAppModuleHiddenItemIds` in the
+    route's transaction, which takes the switch rows `FOR SHARE`, so a `PATCH /api/app-modules` that disables the app
+    module waits for a read that passed. The `item_origins` rows are not changed, and the origin is served as before
+    once the app module is on.
 - **Realtime**. A call of `setAppModules` that changes at least one value publishes after commit the tenant-wide
-  scope `appModules` and `overview`, and one `schema` invalidation per database of each changed app module. A call
-  that changes nothing, or whose transaction rolls back, publishes nothing. Those `schema` invalidations carry
-  `appModuleSwitch`, which makes the realtime server send them without checking the closed databases, so one
-  about a database that has just closed arrives; every other invalidation about a closed database is withheld
-  ([Realtime](edges-io-and-errors.md#realtime)).
+  scope `appModules` and `overview`, and one `schema` invalidation per database of each changed app module. It also
+  refreshes the badge of the tenant's person, because the pending approvals the badge counts leave out those of a
+  disabled app module: after commit a `badgeCounts` invalidation scoped to that person, and, in the call's own
+  transaction, the debounced device badge refresh job (`badge-refresh:<userId>`). A tenant without a person gets
+  neither. A call that changes nothing, or whose transaction rolls back, publishes and queues nothing. Those `schema`
+  invalidations carry `appModuleSwitch`, which makes the realtime server send them without checking the closed
+  databases, so one about a database that has just closed arrives; every other invalidation about a closed database is
+  withheld ([Realtime](edges-io-and-errors.md#realtime)).
 - **Problems and notifications** (`appModules/closedProblemSources.ts`). A `semp_problems` row whose `source_table` is
   `item_automation` names an item as its source (the Library metadata and the transcription failures). While that
   item's database is closed, the problem is left out of the active problems, the active count and the services' state
@@ -492,11 +637,113 @@ and its gates are in
   profile's `problemCount`; a problem resolved within the last seven days is likewise left out of its
   `resolvedRecent`, whose titles name the database or the item. The Library problem is keyed per database
   (`automation:<databaseId>`) and keeps the first failing item as its source, so the database named by the key closes
-  it too: it stays closed after that item was purged. A notification is left out when it is an `automation_error` with such a source, or a
-  `semp_problem` whose problem has one: it is not in `GET /api/notifications/unread` or `/resolved`, `POST
+  it too: it stays closed after that item was purged. A notification is left out when it is an `automation_error` with such a source, a
+  `semp_problem` whose problem has one, or an `approval_pending` whose approval request names closed data (see *Approval
+  requests and their notifications* below): it is not in `GET /api/notifications/unread` or `/resolved`, `POST
   /api/notifications/mark-all-read` leaves it unread, `POST /api/notifications/:id/visit` answers it as an unknown id,
   and `getNotificationById` answers `null`, so the push job (`notificationFanoutJob.ts`) sends nothing and claims no
   delivery and the realtime server sends no `notification` frame. Every one of these reads the switch rows without a
   lock. Nothing is resolved, deleted or read by being left out, so the problem and the notification show as they are
   once the app module is on, and `raiseProblem`, `resolveProblem` and `resolveNotificationsBySource` keep working on
   them. A push skipped while the app module was off is not queued again when it is switched on.
+- **Heartbeats** (`data/scheduler/closedAppModuleHeartbeats.ts`, used by `schedulerStore.ts`). A heartbeat belongs to a
+  disabled app module when its project owns a database a disabled app module owns (`databases.owner_project_item_id`)
+  or it is an `onItemEvent` heartbeat whose rule names a closed database (`databaseClosedSql`, so an inline database
+  under an item the module hides counts: a rule's `databaseId` names a database, not an owner; the rule's id compared
+  in lower case, as the rule schema keeps it as written). The sweep does not select such a
+  heartbeat and `triggerOnItemEventHeartbeats` does not enqueue it, so nothing about it changes: a scheduled heartbeat
+  stays enabled and keeps its `next_fire_at`, and the first sweep after the app module is on fires it once. Agents do
+  not reach it: the listings and lookups of both read scopes, the manual trigger of the agent tool and the write tools
+  leave it out (agents-approvals-and-ai.md, *Sensitive databases*), and so does the permission manifest every run of a
+  project receives (`manifest/permissionManifest.ts`), so neither the name of a hidden heartbeat nor the id of the closed
+  database its rule names reaches the run's context. The person's manual trigger (`POST /api/heartbeats/:id/trigger`)
+  applies the first half of the rule: a heartbeat of the system project that owns a closed database answers `not_found`
+  as an unknown id does, and nothing is enqueued. An `onItemEvent` heartbeat of another project that watches a closed
+  database answers as before, `409 heartbeat_event_triggered` like every event-triggered heartbeat, since the person's
+  list of that project still shows it. The person's other heartbeat routes, the retry of a run included, do not apply
+  the rule. A fire task or queued job that exists already runs: the
+  occurrence is not cancelled and the Library metadata job stores its result. Unlike the gate on database content,
+  none of these paths takes the switches `FOR SHARE`. A fire decided while a `PATCH` is switching the app module off is
+  work that started before it, like a job already queued, and both run whichever side of the commit they were queued
+  on, so a lock would change nothing the person can observe. The refusals of `heartbeat.create` and of the rule path
+  of `heartbeat.update` read the switches without a lock for the same reason: a heartbeat that names a database that
+  has just closed is hidden and never fires, like one written an instant earlier.
+- **System health and the routes keyed by a project id**. `GET /api/system-health` lists the failed items of a
+  database in `itemAutomationErrorsByDatabase` (`observability/systemHealthReport.ts`); a closed database has no entry,
+  so neither its id nor the number of its failed items is reported, and an entry of an open database is unchanged. The
+  rest of the report names no database. The switches are read without a lock, like the other listings. The system
+  project that owns a closed database (a satellite) is a project that does not exist to the routes of the signed-in
+  person that work on it: the project agent guidance (`GET` and `PUT /api/projects/:id/agent-guidance`), the drift
+  findings of that guidance (`GET /api/projects/:id/agent-guidance/drift` and, keyed by the finding, the resolution
+  `POST /api/agent-guidance-drift/:id/resolve`, which cannot decide a finding of a satellite or save its guidance), all
+  through `requireProjectOpenToPerson` in `projectAgentGuidance/projectAgentGuidanceSections.ts` (the resolution asks
+  `isAppModuleSatellite` for the finding's project), the project agent summary (`GET /api/projects/:id/agent-summary`),
+  the project heartbeats list (`GET /api/projects/:id/heartbeats`; both through `findProjectVisibleToPerson` in
+  `scheduler/heartbeatRunScope.ts`) and, keyed by the heartbeat, the manual trigger (`POST /api/heartbeats/:id/trigger`),
+  which refuses a heartbeat of that project (above, *Heartbeats*). The guidance, drift and project reads decide with
+  `isAppModuleSatellite`, so they hold the switch rows `FOR SHARE` like a point read, and a guidance save stores
+  nothing. Three of them run in an explicit isolation level, which `withTransaction` never retries, and a `PATCH` writes
+  every row it names whether or not the value changes, while the check takes every switch row of the tenant for any
+  project, so a `PATCH /api/app-modules` that commits while one of them waits for those rows makes it fail with a
+  serialization failure (`40001`), whichever app module the `PATCH` switches and whichever project the request is about.
+  The drift read (repeatable read) answers 503 `transaction_conflict`, as the delete-impact read above does. The guidance
+  save and the resolution of a drift finding (serializable) answer their existing `409 version_conflict`, whose `current`
+  is the guidance as it stands, so the version the client sent is still the current one and repeating the request
+  succeeds; when the `PATCH` switched the app module of the project off, the retry read finds the project closed and
+  the request answers 404 `not_found` instead. The reads of the summary, the heartbeats list and the guidance run in
+  read committed, which waits for the `PATCH` and then reads the new state. The other routes keyed by a project id (the
+  database and MCP grants, the mail signals) do not apply the rule.
+- **Inbox** (`inbox/proposalClosedTargets.ts`). The Inbox types and the pending proposal cards that target a closed
+  database are left out of what the person sees and of what an agent reads or is told, and an action on such a card is
+  refused with 403 `app_module_disabled`
+  ([Inbox](domain-mail-and-inbox.md#proposals-and-types-of-a-disabled-app-module)). The stored cards are not changed.
+- **Semp references** (`appModules/appModuleHiddenItems.ts`). A message the person sent to Semp stores refs. An `item`,
+  `block` or `transcriptSegment` ref whose item a disabled app module hides is omitted: the item lies in a closed
+  database, hangs under an item of one or under a satellite (a Pages subpage, or an item of an inline database that such
+  an item owns, at any depth, trashed or live; the page operations refuse "the pages below" a satellite the same way),
+  is a satellite, or is a proposal card whose stored envelope writes to a closed database, which lies in the open
+  Processing proposals database and is told to nobody while its app module is off (`listAppModuleHiddenItemIds`).
+  `readSempRefContext` answers `null` for it, as for an item that does not exist, before it reads anything of the
+  item, so neither a wake's refs nor the replay of an earlier turn's history gives the agent a title, a property or a
+  block of it. What a visible item names is left out the same way, whoever the reader is: the relation targets that
+  `relatedNames` lists (for an `item`, `taskTrace` or `taskOccurrence` ref) and the Inbox items and cards that
+  `inboxRelatedItems` hands over skip every hidden item, and an omitted target leaves no `{ id, hidden: true }` entry.
+  `openTurnReadAllowances` inserts no per-turn allowance for a hidden item. `listSempThreadMessages`, which serves the
+  messages a client receives, leaves two things out for it: `resolveSempHistoryContexts` the ref in the served
+  `context`, and `resolveSempHistoryChanges` the change card in the served `changes` (a card names its item and
+  resolves its current title and values), so a message whose cards are all hidden is served without `changes`. The
+  stored `semp_messages.context` and `changes` and the run events are not changed, so everything is read and served
+  again once the app module is on. The text of messages, the steps of a reply, run events, checkpoints and thread titles
+  stays as it was written, and so do `agentRun` refs. The read of one ref holds the tenant's switches `FOR SHARE` until
+  its transaction ends, so a `PATCH /api/app-modules` that disables the app module waits for a read that found the item
+  open; the relation targets, the allowances and the served history read the switches without a lock, as the listings
+  do. So does the validation of the refs of a message being sent (`validateSempMessageRefs`), which decides first, for
+  every `item`, `block` and `transcriptSegment` ref of the message at once, which of them the app module hides and
+  refuses such a ref with the `validation_failed` of an id that names nothing, so the answer does not tell the person
+  that the item exists and no ref to a hidden item is stored while the app module is off. A send that decided just
+  before a `PATCH` switched the app module off stores a ref that every reader above omits, so nothing waits for it.
+- **Journal days** (`appModules/closedComputedValues.ts`, `inbox/journalInboxClosedTargets.ts`). The `inboxItems` that
+  a Journal day keeps in `computed` name, for an entry whose card is proposed, the item the card would write to
+  (`proposalSummary`: its name and id), and for one that is confirmed, the item it wrote (`openTarget`: its id and
+  database key). Whoever is served the day gets both as `null` for an entry whose card targets a closed database or item
+  (the rule that the Inbox list leaves a card out by, `listClosedProposalIds`); the entry itself, its text and its
+  status stay, since they are the person's own capture. The stored `computed.inboxItems` is a cache derived from the
+  cards and is not changed, so the values are served again once the app module is on. The hide is a registry
+  (`registerClosedComputedValueHider`, registered in `domainWriteHooks.ts`) that `hideClosedRollupValues` runs after
+  the rollup values, so it reaches every generic read that hides rollups (an item, a list or a query, for the person,
+  an agent's project and an external `/mcp` client), and the Journal period read
+  (`GET /api/journal/periods/:type/:period`, which serves the day's item) calls it itself. A read without a reader, the
+  compute of the day and the search index are not served this way: the search document of a day holds the text of its
+  entries only, so it names no target. The reads take no lock, as the listings do.
+- **Approval requests and their notifications** (`appModules/closedApprovalRequests.ts`). A request whose resource
+  snapshot, operation input, heartbeat tool arguments or stored `database_ids` name an item, a database, a property, a
+  view, a heartbeat or a rule that a disabled app module hides, pending or decided, is left out of the approval lists,
+  page and queue, the Inbox's approval cards, every count (the pending count, the badge, the Inbox count, the Overview
+  and the project's pending approvals), the pending approval of a chat thread, the counts and ids of the run that asked,
+  and the Semp references to it; it answers as an unknown request by id and cannot be decided; its `approval_pending`
+  notification is left out of the unread and resolved lists, answers as an unknown id and is not pushed
+  (`notificationSourceClosedSql`). The request is not changed and shows again, decidable, once the app module is on
+  (agents-approvals-and-ai.md, *Approval requests*). The decision takes the switches `FOR SHARE`; the other reads take
+  no lock.
+- **The origin of an item** (`GET /api/items/:id/origin`) answers as for a missing origin when the item is hidden and
+  when the card that created it targets a closed database (the origin names that card), and lists no hidden sibling.

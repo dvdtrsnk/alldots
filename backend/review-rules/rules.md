@@ -128,3 +128,35 @@
 - A log line or error message carrying user content (item properties, mail subjects,
   bodies or addresses, file names, prompts, model output) is high: logs are not
   tenant-scoped. Log ids and counts.
+- A new path that exposes database content to anyone, the signed-in person included, must
+  take the databases of disabled app modules into account: through the reader's access check
+  (`assertReaderDatabaseAccess`), the unreadable and closed lists, or `databaseClosedSql` (a database an
+  app module owns or an inline database under an item it hides; `appModuleClosedSql` is the owner test
+  alone, for a place that means the owner, so a new reader that uses only it leaks the inline databases). A path
+  that reads items, relations, counts, facets, pages or schema without one of them leaks a
+  closed database and is high (`docs/architecture/agents-approvals-and-ai.md`, *Per-database
+  grants*). A new listing, count or lookup of items of Projects, Files, Inbox or Pages, and a new path that
+  resolves one as a relation target, a link source, a derived project or the operand of a relation filter,
+  must also leave out the satellites of a disabled app module (`appModuleSatelliteHiddenSql`). A satellite exists
+  only for its app module, so a system project or a linked-only Files or Inbox item that shows through discloses a
+  module the person switched off: high. A route that reads the data layer outside the generic
+  service (the item path, the delete impact, a blob download, a Library custom route) must pass the person's
+  reader or run the same checks (`isBlobHeldOnlyByHiddenItems`, `locateLibraryItem`), because none of the generic
+  service's reader checks run on it and a closed database, a satellite or a blob only they hold would be served: high.
+  So must a route keyed by a project id, which resolves the system project of a closed database unless it asks
+  `isAppModuleSatellite` (`findProjectVisibleToPerson`, `requireProjectOpenToPerson`), and a report that groups by
+  database (`appModuleClosedSql`): high.
+  A new reader of the refs stored on Semp messages (an agent's context, a read allowance, a payload a client
+  receives) must also leave out the `item`, `block` and `transcriptSegment` refs whose item a disabled app module
+  hides (`listAppModuleHiddenItemIds`), or the ref shows an item of a closed database through it: high. So must
+  a path that resolves a stored item id into a payload for a client or an agent, such as the change cards of a reply
+  (`resolveSempHistoryChanges`) or the relation targets and related Inbox items of a ref's context: high. So must
+  the validation of a ref at send time (`validateSempMessageRefs`): it refuses such a ref exactly as an id that names
+  nothing, so neither the answer nor a stored ref tells the person that the item exists: high.
+  A new reader of approval requests (the pending list, the queue, a count, the badge, a description, a notification, a
+  ref on a Semp message or a lookup by id) must also leave out a request that names something a disabled app module
+  hides (`approvalRequestClosedSql`), and answer a lookup or a decision by id as for an unknown request, or it tells the
+  person the name of an item of a closed database: high (`docs/architecture/agents-approvals-and-ai.md`, *Requests
+  that name a disabled app module's data*). The counts that do not ask are those that only feed a run's display status
+  and name no request: `readPendingApprovalCounts` (the run list and the project agent summary) and
+  `readPendingApprovalCountsOfAnswers` (the run list, per reply).

@@ -8,9 +8,11 @@ import { z } from "zod";
 import {
   createRuntimeRolePool,
   createTestTenant,
+  enableAppModulesForTest,
   getTestPool,
   getTenantZeroId,
   resetDatabase,
+  setAppModulesForTest,
   tenantForNextTestUser,
   registerRelationEdgeChangedHook,
   clearHooksForTests,
@@ -957,6 +959,8 @@ describe("generic operation REST contract", () => {
   });
 
   it("filters a system project from database.query and refuses its deletion", async () => {
+    // A new tenant starts with every app module off, and the system project of a disabled one answers as missing.
+    await runInTenant(getTenantZeroId(), () => enableAppModulesForTest(pool));
     const projects = await withTransaction(pool, (client) => getDatabaseByModuleId(client, "projects"));
     if (!projects) throw new Error("Projects missing");
     const system = (await chokePoint.listItems(projects.id)).items.find(
@@ -1081,7 +1085,9 @@ describe("generic operation REST contract", () => {
 
   it("keeps automation includes tenant-scoped on the real REST runtime pool", async () => {
     await withRuntimeRest(
-      async (cp, runtime) => {
+      async (cp, runtime, tenantId) => {
+        // A new tenant starts with Books off, and the item route answers a Book of a closed database as a missing item.
+        await setAppModulesForTest(runtime, tenantId, { books: true });
         const books = await findDatabase(cp, "books");
         const book = await cp.createItem({ databaseId: books.id, properties: { name: "Book" } });
         await withTransaction(runtime, (client) => ensureItemAutomation(client, book.id));

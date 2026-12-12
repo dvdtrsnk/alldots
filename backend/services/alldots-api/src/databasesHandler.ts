@@ -1,12 +1,15 @@
 import type { ModuleRegistry } from "@alldots/module-registry";
+import type { Pool } from "pg";
 import {
   compareCollections,
   createCatalogResolver,
+  createChokePoint,
   createCollectionMetadataResolver,
   resolveDatabaseName,
   resolveDatabasePlaceholderForRow,
   resolveProperty,
   toManifestLocale,
+  NotFoundError,
   ValidationError,
   type CatalogResolver,
   type CollectionMetadataResolver,
@@ -154,7 +157,20 @@ function requestUrl(rawUrl: string | undefined): URL {
 export function createDatabaseRoutes(
   service: GenericApplicationPort,
   moduleRegistry: ModuleRegistry,
+  pool: Pool,
 ): RouteDefinition[] {
+  const chokePoint = createChokePoint(pool);
+
+  /**
+   * The database a property is created in, found without the person's read refusal: refusing a write is the job of
+   * the write path, not of this lookup, which only names the database for the response.
+   */
+  async function databaseOfPropertyWrite(databaseId: string) {
+    const database = await chokePoint.getDatabase(databaseId);
+    if (!database) throw new NotFoundError(`Database ${databaseId} not found`, { resource: "database", databaseId });
+    return database;
+  }
+
   return [
     {
       method: "GET",
@@ -310,7 +326,7 @@ export function createDatabaseRoutes(
       handler: async (ctx) => {
         const databaseId = requireUuidParam(ctx.params, "id");
         const actor = restActor(ctx.identity.user.id);
-        const database = await dispatchGenericOperation(service, "database.get", actor, { databaseId });
+        const database = await databaseOfPropertyWrite(databaseId);
         const body = requireJsonObjectBody(ctx.body);
         const rawInput =
           body.type === "relation"

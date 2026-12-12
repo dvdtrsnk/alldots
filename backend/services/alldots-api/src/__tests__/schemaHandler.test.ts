@@ -8,8 +8,10 @@ import { Pool } from "pg";
 import {
   createRuntimeRolePool,
   createTestTenant,
+  enableAppModulesForTest,
   getTenantZeroId,
   getTestPool,
+  inTenantZero,
   resetDatabase,
   tenantForNextTestUser,
 } from "@alldots/data/testSupport";
@@ -102,6 +104,8 @@ describe("createSchemaRequestListener (issue #147)", () => {
     pool ??= getTestPool();
     await resetDatabase(pool);
     await seedSystem(pool, createViewTypeRegistry());
+    // A new tenant starts with every app module off, so their databases are left out of the schema.
+    await inTenantZero(() => enableAppModulesForTest(pool));
 
     server = createServer(createSchemaRequestListener(pool, moduleRegistry));
     await new Promise<void>((resolve) => server.listen(0, resolve));
@@ -243,7 +247,11 @@ describe("createSchemaRequestListener (issue #147)", () => {
         const email = `${randomUUID()}@example.com`;
         await createUser(pool, { tenantId: id, email, passwordHash: await hashPassword(PASSWORD), locale });
         const { token } = await login(pool, { email, password: PASSWORD, platform: "ios", ip: "127.0.0.1" });
-        await runInTenant(id, () => seedSystem(runtime, createViewTypeRegistry()));
+        await runInTenant(id, async () => {
+          await seedSystem(runtime, createViewTypeRegistry());
+          // A new tenant starts with every app module off, and their databases are left out of the schema.
+          await enableAppModulesForTest(runtime);
+        });
         tenants.push({ id, headers: { Authorization: `Bearer ${token}` }, locale });
       }
       const responseSchema = z.object({

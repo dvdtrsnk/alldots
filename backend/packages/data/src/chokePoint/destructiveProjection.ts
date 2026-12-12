@@ -31,7 +31,12 @@ import {
 } from "./relationEdgeContext.js";
 import { reserveBreakingLinks, reserveEdgeLinks, type BreakingValueLinks } from "./valueLinkApproval.js";
 import { assertWriterDatabaseAccess, readerOfWriter } from "../agentGrants/agentDatabaseAccess.js";
-import { assertDatabaseAppModuleOpen } from "./databaseGuards.js";
+import {
+  assertDatabaseAppModuleOpen,
+  assertItemAppModuleOpen,
+  assertPropertyAppModuleOpen,
+  assertViewAppModuleOpen,
+} from "./databaseGuards.js";
 import { assertWriterDeleteCascadeAccess } from "./itemSubtreeAccess.js";
 
 /** The approval-gated destructive kinds a `resource_snapshot` can carry; the `page_*` and `journal_merge` kinds are computed outside the choke point. */
@@ -181,6 +186,7 @@ export async function computeDestructiveResourceProjection(
       const database = await databasesStore.getDatabase(client, item.databaseId);
       if (!database) throw new NotFoundError(`Database ${item.databaseId} not found`);
       await assertDatabaseAppModuleOpen(client, item.databaseId);
+      await assertItemAppModuleOpen(client, item.id);
       if (database.archivedAt) throw new ForbiddenError("Database is archived", undefined, "database_archived");
       const contribution =
         database.ownerModuleId && check.input.properties
@@ -231,11 +237,14 @@ export async function computeDestructiveResourceProjection(
         throw new Error("Relation approval requires a tenant-scoped READ COMMITTED transaction");
       const relationPropertyId = check.input.relationPropertyId.toLowerCase();
       const initial = await loadRelationEdgeContext(client, relationPropertyId);
-      await assertRelationDatabasesAppModuleOpen(client, initial);
-      await assertRelationDatabasesNotArchived(client, initial);
-      assertRelationPropertyWritable(initial.property, undefined);
       const callerId = check.input.callerItemId.toLowerCase();
       const targetId = check.input.targetItemId?.toLowerCase() ?? null;
+      await assertRelationDatabasesAppModuleOpen(client, initial, {
+        callerItemId: callerId,
+        ...(targetId !== null ? { targetItemId: targetId } : {}),
+      });
+      await assertRelationDatabasesNotArchived(client, initial);
+      assertRelationPropertyWritable(initial.property, undefined);
       const visible = await itemsStore.getItemsByIds(client, [callerId, ...(targetId ? [targetId] : [])]);
       if (!visible.some((item) => item.id === callerId && item.databaseId === initial.property.databaseId))
         throw new NotFoundError("Relation caller not found");
@@ -326,6 +335,7 @@ export async function computeDestructiveResourceProjection(
       };
     }
     case "database.archive": {
+      await assertDatabaseAppModuleOpen(client, check.input.databaseId);
       const database = await databasesStore.getDatabase(client, check.input.databaseId);
       if (!database) throw new NotFoundError(`Database ${check.input.databaseId} not found`);
       if (database.system) {
@@ -334,6 +344,7 @@ export async function computeDestructiveResourceProjection(
       return { snapshot: buildResourceSnapshot("database_archive", database.id, database), currentResource: database };
     }
     case "property.delete": {
+      await assertPropertyAppModuleOpen(client, check.input.propertyId);
       const property = await propertiesStore.getProperty(client, check.input.propertyId);
       if (!property) throw new NotFoundError(`Property ${check.input.propertyId} not found`);
       // Loaded before the relation-type checks only so a rejection can report `currentResource`; the real
@@ -370,6 +381,7 @@ export async function computeDestructiveResourceProjection(
       return { snapshot: buildResourceSnapshot("property_delete", property.id, projected), currentResource: projected };
     }
     case "view.delete": {
+      await assertViewAppModuleOpen(client, check.input.viewId);
       const view = await viewsStore.getView(client, check.input.viewId);
       if (!view) throw new NotFoundError(`View ${check.input.viewId} not found`);
       try {
@@ -389,6 +401,7 @@ export async function computeDestructiveResourceProjection(
       const [unlocked] = await itemsStore.getItemsByIdsIncludingDeleted(client, [check.input.itemId]);
       if (!unlocked || unlocked.deletedAt) throw new NotFoundError(`Item ${check.input.itemId} not found`);
       await assertDatabaseAppModuleOpen(client, unlocked.databaseId);
+      await assertItemAppModuleOpen(client, unlocked.id);
       await assertWriterDatabaseAccess(client, check, unlocked.databaseId, "write", unlocked.id);
       await assertWriterDeleteCascadeAccess(client, check, unlocked);
       const database = await databasesStore.getDatabase(client, unlocked.databaseId);
@@ -436,7 +449,7 @@ export async function computeDestructiveResourceProjection(
       // `currentResource` stays absent from these failures: this is `deleteRelationWithClient`'s exact
       // check order, and loading the edge earlier could diverge from its error precedence.
       const edgeContext = await loadRelationEdgeContext(client, check.input.relationPropertyId);
-      await assertRelationDatabasesAppModuleOpen(client, edgeContext);
+      await assertRelationDatabasesAppModuleOpen(client, edgeContext, check.input);
       await assertWriterRelationAccess(client, check, edgeContext, check.input);
       await assertRelationDatabasesNotArchived(client, edgeContext);
       assertRelationPropertyWritable(edgeContext.property, undefined);
@@ -481,6 +494,7 @@ export async function computeDestructiveResourceProjection(
     case "link.unlink": {
       const item = await reserveItemForApproval(client, check.input.itemId, "Item");
       await assertDatabaseAppModuleOpen(client, item.databaseId);
+      await assertItemAppModuleOpen(client, item.id);
       await assertWriterDatabaseAccess(client, check, item.databaseId, "write", item.id);
       const valueLinks = await reserveBreakingLinks(client, [
         { itemId: item.id, propertyKey: check.input.propertyKey },

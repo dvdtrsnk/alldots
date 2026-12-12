@@ -10,12 +10,17 @@ import * as itemsStore from "../chokePoint/itemsStore.js";
 import { restoreItemWithClient } from "../chokePoint/itemTrash.js";
 import type { WriterIdentity } from "../chokePoint/writerKind.js";
 import { MAX_SUBPAGE_CHAIN } from "../docs/pageOwnerDatabase.js";
-import { appModuleClosedSql, listClosedAppModuleDatabaseIds } from "../appModules/closedAppModuleDatabases.js";
+import { listAppModuleHiddenItemIds } from "../appModules/appModuleHiddenItems.js";
 import {
+  databaseClosedSql,
+  databaseUnderClosedHostSql,
+  itemUnderAppModuleSatelliteSql,
   itemUnderClosedDatabaseSql,
-  listItemIdsUnderClosedDatabases,
+  listClosedAppModuleDatabaseIds,
   parentItemIdSql,
-} from "../appModules/closedItemPaths.js";
+  satelliteOfClosedDatabaseSql,
+} from "../appModules/closedAppModuleDatabases.js";
+import { listDatabaseIdsUnderClosedHosts } from "../appModules/closedItemPaths.js";
 import { hideClosedRollupValues } from "../agentGrants/closedSensitiveAggregationAccess.js";
 import { ChokePointError, ForbiddenError, ValidationError } from "../errors.js";
 import {
@@ -76,9 +81,11 @@ function encodeCursor(cursor: TrashCursor): string {
  * `itemDeleteWithClient` stamps one `deleted_at` on the whole subtree, so it comes back with that item. Owners in
  * archived databases still count (`$2`), so their cascade is not listed as roots of its own. A row under a closed
  * database, a page or an item of an inline database whose host sits in one, is not a root either, whenever it was
- * trashed: it belongs to the closed database and its trash is hidden with it.
+ * trashed: it belongs to the closed database and its trash is hidden with it. So is a satellite of a disabled app
+ * module and a row under one (`satelliteOfClosedDatabaseSql`, `itemUnderAppModuleSatelliteSql`).
  */
-const ROOTS_WHERE = `i.database_id = ANY($1::uuid[])
+function rootsWhere(): string {
+  return `i.database_id = ANY($1::uuid[])
   AND i.deleted_at IS NOT NULL
   AND NOT EXISTS (
     SELECT 1 FROM items owner
@@ -95,17 +102,26 @@ const ROOTS_WHERE = `i.database_id = ANY($1::uuid[])
          AND page_parent.deleted_at = i.deleted_at
     )
   )
-  AND NOT ${itemUnderClosedDatabaseSql("i")}`;
+  AND NOT ${itemUnderClosedDatabaseSql("i")}
+  AND NOT ${satelliteOfClosedDatabaseSql({ itemId: "i.id", databaseId: "i.database_id" })}
+  AND NOT ${itemUnderAppModuleSatelliteSql("i")}`;
+}
 
 /** The redundant bound on `deleted_at` alone lets the `deleted_at` index start its scan at the cursor. */
-const AFTER_CURSOR = `AND i.deleted_at <= $5::timestamptz
-  AND (i.deleted_at < $5::timestamptz OR i.id > $6::uuid)`;
+function afterCursor(params: unknown[], cursor: TrashCursor): string {
+  const at = `$${params.push(cursor.at)}`;
+  const id = `$${params.push(cursor.id)}`;
+  return `AND i.deleted_at <= ${at}::timestamptz
+  AND (i.deleted_at < ${at}::timestamptz OR i.id > ${id}::uuid)`;
+}
 
-const SELECT_ROOTS = `SELECT i.id, i.database_id, i.properties, i.computed, i.updated_at, i.deleted_at,
+function selectRoots(where: string): string {
+  return `SELECT i.id, i.database_id, i.properties, i.computed, i.updated_at, i.deleted_at,
        to_char(i.deleted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS deleted_at_exact,
        d.key AS database_key, d.owner_module_id, d.name AS database_name, d.system AS database_system
   FROM items i JOIN databases d ON d.id = i.database_id
- WHERE ${ROOTS_WHERE}`;
+ WHERE ${where}`;
+}
 
 interface TrashRootRow {
   id: string;
@@ -246,12 +262,15 @@ async function readTrashRootsPage(
 ): Promise<TrashRootsPage> {
   const databaseIds = await readDatabaseIds(client);
   const rootParams = [databaseIds.listed, databaseIds.all, PAGES_MODULE_ID];
+  const params: unknown[] = [...rootParams];
+  const selectSql = selectRoots(rootsWhere());
+  const after = cursor === null ? "" : afterCursor(params, cursor);
   const { rows } = await client.query<TrashRootRow>(
-    `${SELECT_ROOTS}
-  ${cursor === null ? "" : AFTER_CURSOR}
+    `${selectSql}
+  ${after}
  ORDER BY i.deleted_at DESC, i.id
- LIMIT $4`,
-    cursor === null ? [...rootParams, limit + 1] : [...rootParams, limit + 1, cursor.at, cursor.id],
+ LIMIT $${params.push(limit + 1)}`,
+    params,
   );
   const totalCount = await countRoots(client, rootParams);
   const roots = await hideClosedRollups(client, rows.slice(0, limit), databaseIds.closed);
@@ -261,7 +280,7 @@ async function readTrashRootsPage(
 
 async function countRoots(client: Queryable, rootParams: unknown[]): Promise<number> {
   const { rows: totals } = await client.query<{ total: number }>(
-    `SELECT count(*)::int AS total FROM items i JOIN databases d ON d.id = i.database_id WHERE ${ROOTS_WHERE}`,
+    `SELECT count(*)::int AS total FROM items i JOIN databases d ON d.id = i.database_id WHERE ${rootsWhere()}`,
     rootParams,
   );
   return totals[0]?.total ?? 0;
@@ -272,9 +291,18 @@ export async function countTrashItemRoots(client: Queryable): Promise<number> {
   return countRoots(client, [databaseIds.listed, databaseIds.all, PAGES_MODULE_ID]);
 }
 
+/**
+ * The archived user databases the trash lists and counts: those that hang under no item a disabled app module hides.
+ * An inline database an item of a closed database owns belongs to that item, as its items do, so it is not listed
+ * (`databaseUnderClosedHostSql`).
+ */
+function archivedTrashDatabasesWhere(): string {
+  return `d.archived_at IS NOT NULL AND NOT d.system AND NOT ${databaseUnderClosedHostSql("d")}`;
+}
+
 export async function countArchivedTrashDatabases(client: Queryable): Promise<number> {
   const { rows } = await client.query<{ total: number }>(
-    "SELECT count(*)::int AS total FROM databases WHERE archived_at IS NOT NULL AND NOT system",
+    `SELECT count(*)::int AS total FROM databases d WHERE ${archivedTrashDatabasesWhere()}`,
   );
   return requireSingleRow(rows, "archived databases count").total;
 }
@@ -284,7 +312,10 @@ interface DatabaseIds {
   all: string[];
   /** The databases whose trashed items are listed and counted: neither archived nor closed. */
   listed: string[];
-  /** The closed databases, those of a disabled app module. */
+  /**
+   * The closed databases (`databaseClosedSql`): those of a disabled app module and the inline databases that hang under
+   * an item it hides. The rollups over them are hidden.
+   */
   closed: ReadonlySet<string>;
 }
 
@@ -293,7 +324,7 @@ async function readDatabaseIds(client: Queryable): Promise<DatabaseIds> {
     `SELECT coalesce(array_agg(id), '{}') AS all_ids,
             coalesce(array_agg(id) FILTER (WHERE archived_at IS NULL AND NOT closed), '{}') AS listed_ids,
             coalesce(array_agg(id) FILTER (WHERE closed), '{}') AS closed_ids
-       FROM (SELECT d.id, d.archived_at, ${appModuleClosedSql("d", "")} AS closed FROM databases d) AS flagged`,
+       FROM (SELECT d.id, d.archived_at, ${databaseClosedSql("d", "")} AS closed FROM databases d) AS flagged`,
   );
   const row = requireSingleRow(rows, "database ids");
   return { all: row.all_ids, listed: row.listed_ids, closed: new Set(row.closed_ids) };
@@ -412,7 +443,8 @@ interface TrashDatabaseRow {
 
 /**
  * `GET /api/trash/databases`: archived user databases, newest archive first, at most `MAX_TRASH_DATABASES` rows
- * (`totalCount` counts all). `daysLeft` counts to the day of the stored `purge_at`, not archive day plus
+ * (`totalCount` counts all). An inline database that hangs under an item a disabled app module hides is left out of
+ * the list and the count. `daysLeft` counts to the day of the stored `purge_at`, not archive day plus
  * `RETENTION_DAYS`, because the deadline is 24-hour days and can land on another calendar day across DST. A database
  * not yet stamped by the sweep has `purgeAt` and `daysLeft` null. Read in one REPEATABLE READ snapshot.
  */
@@ -423,10 +455,10 @@ export function createTrashDatabasesRouteHandler(pool: Pool) {
       pool,
       async (client) => {
         const { rows } = await client.query<TrashDatabaseRow>(
-          `SELECT id, key, name, archived_at, purge_at
-             FROM databases
-            WHERE archived_at IS NOT NULL AND NOT system
-            ORDER BY archived_at DESC, id
+          `SELECT d.id, d.key, d.name, d.archived_at, d.purge_at
+             FROM databases d
+            WHERE ${archivedTrashDatabasesWhere()}
+            ORDER BY d.archived_at DESC, d.id
             LIMIT $1`,
           [MAX_TRASH_DATABASES],
         );
@@ -533,10 +565,11 @@ async function restoreOneItem(
 /**
  * `POST /api/trash/restore`: one transaction, one savepoint per id, so a refusal rolls back that id alone. Databases
  * restore first, then items, so an item of a database restored by the same request restores with it. A closed
- * database, an item of one and an item under one (`itemUnderClosedDatabaseSql`) are `not_found`, and nothing of them
- * is locked or written; the transaction holds the tenant's app module switches `FOR SHARE`, so a `PATCH` that
- * disables an app module waits for it. Answers `200 { results: [{ id, kind, status }] }`; any non-refusal failure
- * aborts the whole request.
+ * database, an inline database that hangs under an item a disabled app module hides
+ * (`listDatabaseIdsUnderClosedHosts`) and an item a disabled app module hides (`listAppModuleHiddenItemIds`: an item
+ * of a closed database or under one, a satellite and an item under one) are `not_found`, and nothing of them is locked or written; the
+ * transaction holds the tenant's app module switches `FOR SHARE`, so a `PATCH` that disables an app module waits for
+ * it. Answers `200 { results: [{ id, kind, status }] }`; any non-refusal failure aborts the whole request.
  */
 export function createTrashRestoreRouteHandler(pool: Pool) {
   const queueAffinity = createActionQueueAffinity();
@@ -546,21 +579,25 @@ export function createTrashRestoreRouteHandler(pool: Pool) {
     const results = await withTransaction(pool, async (client) => {
       const closedDatabaseIds = await listClosedAppModuleDatabaseIds(client, { lock: " FOR SHARE" });
       const outcome: RestoreResult[] = [];
+      const hiddenDatabaseIds = await listDatabaseIdsUnderClosedHosts(client, databaseIds);
       for (const id of databaseIds) {
         outcome.push({
           id,
           kind: "database",
-          status: closedDatabaseIds.has(id) ? "not_found" : await restoreOneDatabase(client, id, actingUserId),
+          status:
+            closedDatabaseIds.has(id) || hiddenDatabaseIds.has(id)
+              ? "not_found"
+              : await restoreOneDatabase(client, id, actingUserId),
         });
       }
       const databaseIdOfItem = new Map(
         (await itemsStore.getItemsByIdsIncludingDeleted(client, itemIds)).map((item) => [item.id, item.databaseId]),
       );
-      const itemIdsUnderClosed = await listItemIdsUnderClosedDatabases(client, itemIds);
+      const hiddenItemIds = await listAppModuleHiddenItemIds(client, itemIds, { lock: " FOR SHARE" });
       for (const id of itemIds) {
         const databaseId = databaseIdOfItem.get(id);
         const status =
-          databaseId === undefined || closedDatabaseIds.has(databaseId) || itemIdsUnderClosed.has(id)
+          databaseId === undefined || closedDatabaseIds.has(databaseId) || hiddenItemIds.has(id)
             ? "not_found"
             : await restoreOneItem(client, id, databaseId, actingUserId, queueAffinity);
         outcome.push({ id, kind: "item", status });

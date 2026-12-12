@@ -4,6 +4,7 @@ import { CAPABILITY_IDS } from "@alldots/shared";
 import { visibleDatabaseIds } from "../chokePoint/itemsStore.js";
 import { listPropertiesByDatabase } from "../chokePoint/propertiesStore.js";
 import { parseHeartbeatRule, type AnyHeartbeatRule } from "../scheduler/rule.js";
+import { closedAppModuleHeartbeatSql } from "../scheduler/closedAppModuleHeartbeats.js";
 import { ALLDOTS_READ_ONLY_MODULE_IDS } from "../seed/inboxPipelineKeys.js";
 import { getGrantedMcpAgentTools, type McpAgentToolProjection } from "../mcp/mcpAgentTools.js";
 import { createCatalogResolver, resolveDatabaseName, resolveProperty } from "./catalogResolution.js";
@@ -123,8 +124,11 @@ export async function generatePermissionManifest(
     });
   }
 
+  // The heartbeats the run's own tools list: one of a disabled app module is not in the manifest either, so neither its
+  // name nor the id of the database its rule watches reaches the run's context.
   const { rows: heartbeatRows } = await client.query<{ id: string; name: string; action_id: string; rule: unknown }>(
-    `SELECT id, name, action_id, rule FROM project_heartbeats WHERE project_item_id = $1`,
+    `SELECT h.id, h.name, h.action_id, h.rule FROM project_heartbeats h
+     WHERE h.project_item_id = $1 AND NOT ${closedAppModuleHeartbeatSql("h")}`,
     [projectItemId],
   );
   const ruleKinds = new Map(

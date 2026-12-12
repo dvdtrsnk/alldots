@@ -8,12 +8,10 @@ public enum LoginProvider: Equatable, Sendable, CaseIterable {
     case microsoft
 }
 
-/// Why a sign-in with a provider failed: `.noServer` the server address is missing or unreadable, `.notLinked` the
-/// identity belongs to no account yet, `.unavailable` the server could not start it (unreachable, or the provider is
-/// not set up there), `.failed` anything else.
+/// Why a sign-in with a provider failed: `.notLinked` the identity belongs to no account yet, `.unavailable` the server
+/// could not start it (unreachable, or the provider is not set up there), `.failed` anything else.
 public enum ProviderSignInFailure: Equatable, Sendable, CaseIterable {
 
-    case noServer
     case notLinked
     case unavailable
     case failed
@@ -32,12 +30,16 @@ public enum LoginState: Equatable, Sendable {
 
 public enum LoginAction: Equatable, Sendable {
 
-    case signIn(server: String, email: String, password: String)
-    case forgotPassword(server: String, email: String)
-    /// A field changed: an earlier failure or reset notice no longer applies.
+    /// Signs in at the chosen deployment. With `email` exactly `0000` nothing is sent and nothing shown: the tenth such
+    /// sign-in in a row opens the debug menu instead (`LoginEffect.openDebugMenu`).
+    case signIn(email: String, password: String)
+    case forgotPassword(email: String)
+    /// The password changed: an earlier failure or reset notice no longer applies.
     case edited
-    /// Signs in at `server` with `provider` instead of a password.
-    case signInWith(server: String, provider: LoginProvider)
+    /// The e-mail changed to `email`: as `edited`, and any other value than the debug code starts the count over.
+    case emailEdited(String)
+    /// Signs in at the chosen deployment with `provider` instead of a password.
+    case signInWith(LoginProvider)
     /// The browser of a Google or Microsoft sign-in came back to `alldots://sign-in` at `callbackUrl`.
     case browserReturned(callbackUrl: String)
     /// Apple's sheet authorized the app; Apple gives the name only the first time.
@@ -56,6 +58,8 @@ public enum LoginEffect: Equatable, Sendable {
     /// Shows Apple's Sign in with Apple sheet with `nonce`; the screen reports how it ended with `appleAuthorized`,
     /// `providerCancelled` or `providerFailed`.
     case askApple(nonce: String)
+    /// Opens the debug menu, where the deployment the app signs in to is chosen.
+    case openDebugMenu
 }
 
 public typealias LoginScreenModel = ScreenModel<LoginState, LoginAction, LoginEffect>

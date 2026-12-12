@@ -1,7 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { appModuleClosedSql } from "../appModules/closedAppModuleDatabases.js";
-import { itemUnderClosedDatabaseSql } from "../appModules/closedItemPaths.js";
+import {
+  appModuleClosedSql,
+  appModuleSatelliteHiddenSql,
+  itemUnderAppModuleSatelliteSql,
+  itemUnderClosedDatabaseSql,
+  satelliteOfClosedDatabaseSql,
+} from "../appModules/closedAppModuleDatabases.js";
 import { requireAffectedRows, requireSingleRow, TransactionLocal, type Queryable } from "../db/pool.js";
 import { ConflictError, NotFoundError } from "../errors.js";
 import type { ItemRow } from "../types.js";
@@ -430,17 +435,26 @@ export async function listItemsByTextProperty(
 /**
  * The lowest-id live Files item whose `file` points at `blobId`: concurrent identical uploads dedupe
  * onto one blob and reuse the first Files item. Also resolves a download filename from a blob id.
+ *
+ * With `hideSatellites` (a lookup whose answer reaches the person) a satellite of a disabled app module is no match,
+ * so the lowest-id Files item the person can see is returned. Reads the switches without a lock, as the listings that
+ * filter satellites do.
  */
 export async function findFileItemByBlobId(
   client: Queryable,
   databaseId: string,
   blobId: string,
+  { hideSatellites = false }: { hideSatellites?: boolean } = {},
 ): Promise<ItemRow | null> {
+  const params: unknown[] = [databaseId, blobId];
+  const notSatellite = hideSatellites
+    ? ` AND NOT ${appModuleSatelliteHiddenSql({ itemId: "items.id", databaseId: "items.database_id" })}`
+    : "";
   const { rows } = await client.query<ItemDbRow>(
     `SELECT id, database_id, properties, computed, created_at, updated_at, deleted_at, version FROM items
-     WHERE database_id = $1 AND deleted_at IS NULL AND properties -> 'file' ->> 'blobId' = $2
+     WHERE database_id = $1 AND deleted_at IS NULL AND properties -> 'file' ->> 'blobId' = $2${notSatellite}
      ORDER BY id ASC LIMIT 1`,
-    [databaseId, blobId],
+    params,
   );
   return rows[0] ? mapItemRow(rows[0]) : null;
 }
@@ -448,9 +462,10 @@ export async function findFileItemByBlobId(
 /**
  * One keyset page (on `(database_id, id)`) of items trashed before `olderThan`, in non-archived, open
  * databases of the current tenant: the purge sweep's subtree roots. Items of an archived database go
- * with that database's own purge; closed items, those of a disabled app module's database and the pages
- * and inline-database items under one (`itemUnderClosedDatabaseSql`), are left for the sweep after its
- * app module is enabled. Confined to the tenant by a database-id list resolved under RLS.
+ * with that database's own purge; closed items, those of a disabled app module's database, the pages
+ * and inline-database items under one (`itemUnderClosedDatabaseSql`), and the satellites of a disabled app
+ * module and the items under one, are left for the sweep after its app module is enabled. Confined to the
+ * tenant by a database-id list resolved under RLS.
  */
 export async function findItemsDeletedBefore(
   client: Queryable,
@@ -463,6 +478,9 @@ export async function findItemsDeletedBefore(
       WHERE d.archived_at IS NULL AND NOT ${appModuleClosedSql("d", "")}`,
   );
   const databaseIds = requireSingleRow(databaseRows, "live databases").ids;
+  const params: unknown[] = [olderThan, after?.databaseId ?? null, after?.id ?? null, limit, databaseIds];
+  const satellite = satelliteOfClosedDatabaseSql({ itemId: "i.id", databaseId: "i.database_id" });
+  const underSatellite = itemUnderAppModuleSatelliteSql("i");
   const { rows } = await client.query<ItemDbRow>(
     `SELECT id, database_id, properties, computed, created_at, updated_at, deleted_at, version
      FROM items i
@@ -470,9 +488,11 @@ export async function findItemsDeletedBefore(
        AND database_id = ANY($5::uuid[])
        AND ($2::uuid IS NULL OR (database_id, id) > ($2::uuid, $3::uuid))
        AND NOT ${itemUnderClosedDatabaseSql("i")}
+       AND NOT ${satellite}
+       AND NOT ${underSatellite}
      ORDER BY database_id, id
      LIMIT $4`,
-    [olderThan, after?.databaseId ?? null, after?.id ?? null, limit, databaseIds],
+    params,
   );
   return rows.map(mapItemRow);
 }
@@ -642,7 +662,8 @@ export interface GroupedItemCount {
  *
  * `relation`: one group per occurring target item by id, then `null`. A target counts while live and
  * its database is not archived, so an item whose every edge ends at a trashed or archived target is
- * in `null`. An item with several targets is in each group and once in `count`.
+ * in `null`. An item with several targets is in each group and once in `count`. With `hideSatelliteTargets` a
+ * satellite of a disabled app module is no target either.
  *
  * Reads `items` under its own name because a compiled filter refers to `items.id`, `properties` and
  * `computed`.
@@ -650,7 +671,11 @@ export interface GroupedItemCount {
 export async function countItemsGrouped(
   client: Queryable,
   databaseId: string,
-  options: { buildFilterSql?: (params: unknown[]) => string | undefined; grouping?: ItemCountGrouping } = {},
+  options: {
+    buildFilterSql?: (params: unknown[]) => string | undefined;
+    grouping?: ItemCountGrouping;
+    hideSatelliteTargets?: boolean;
+  } = {},
 ): Promise<GroupedItemCount> {
   const conditions = [
     "items.database_id = $1",
@@ -686,6 +711,9 @@ export async function countItemsGrouped(
     const definitionParam = params.length;
     params.push(grouping.targetDatabaseId);
     const targetDatabaseParam = params.length;
+    const satelliteTargetSql = options.hideSatelliteTargets
+      ? `AND NOT ${appModuleSatelliteHiddenSql({ itemId: "live_target.id", databaseId: "live_target.database_id" })}`
+      : "";
     groupedSql = `SELECT matched.id, target.id::text AS group_key
        FROM (SELECT items.id FROM items WHERE ${where}) matched
        LEFT JOIN LATERAL (
@@ -695,6 +723,7 @@ export async function countItemsGrouped(
            ON live_target.database_id = $${targetDatabaseParam}::uuid
           AND live_target.id = edge.${targetColumn}
           AND live_target.deleted_at IS NULL
+          ${satelliteTargetSql}
          WHERE edge.relation_definition_id = $${definitionParam}::uuid
            AND edge.${ownColumn} = matched.id
            AND EXISTS (

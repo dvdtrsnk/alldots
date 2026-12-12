@@ -75,7 +75,6 @@ let project = Project(
                         "UTTypeConformsTo": ["public.data"],
                     ],
                 ],
-                "AlldotsDefaultServer": .string(ProjectConfiguration.defaultServer),
                 "UISupportedInterfaceOrientations": [
                     "UIInterfaceOrientationPortrait",
                 ],
@@ -164,6 +163,7 @@ let project = Project(
                 "UITests/**",
                 "Sources/AppIdentifiers.swift",
                 "../../Modules/Features/Account/Sources/AccountIdentifiers.swift",
+                "../../Modules/Features/Auth/Sources/AuthIdentifiers.swift",
                 "../../Modules/Features/Collections/Sources/CollectionsIdentifiers.swift",
                 "../../Modules/Features/Journal/Sources/JournalIdentifiers.swift",
                 "../../Modules/Features/Overview/Sources/OverviewIdentifiers.swift",

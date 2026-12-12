@@ -9,7 +9,7 @@ import { NotFoundError } from "../errors.js";
 import { toManifestLocale } from "../manifest/catalogResolution.js";
 import { findTickThread } from "../semp/sempTickThreadStore.js";
 import { formatHeartbeatRuleLabel } from "./heartbeatRuleLabel.js";
-import { findLiveProject } from "./heartbeatRunScope.js";
+import { findProjectVisibleToPerson } from "./heartbeatRunScope.js";
 import {
   listHeartbeatsByProject,
   listLastFinishedOccurrenceRuns,
@@ -98,8 +98,8 @@ async function readLastOccurrence(
  * A single-consumer read for the project's agent screen; system heartbeats are not listed.
  *
  * `enabled` and `lastOccurrence.status` are independent: failing runs never switch an automation off.
- * A missing, trashed or other tenant's project answers the same 404. Session-only: an agent run credential never
- * reaches it.
+ * A missing, trashed or other tenant's project answers the same 404, and so does the system project of a disabled app
+ * module. Session-only: an agent run credential never reaches it.
  */
 export function createProjectHeartbeatsRouteHandler(pool: Pool) {
   return async (ctx: RouteParams & RouteLocale): Promise<CustomRouteResult> => {
@@ -108,7 +108,7 @@ export function createProjectHeartbeatsRouteHandler(pool: Pool) {
     const catalogs = await getSeedCatalogs();
     const label = (key: string) => resolveCatalogLabel(null, catalogs[toManifestLocale(locale)], catalogs.en, key);
     const rows = await withTransaction(pool, async (client) => {
-      if (!(await findLiveProject(client, projectId))) throw new NotFoundError("Project not found");
+      if (!(await findProjectVisibleToPerson(client, projectId))) throw new NotFoundError("Project not found");
       const heartbeats = await listHeartbeatsByProject(client, projectId, new Map(), "user");
       const lastRuns = await listLastFinishedOccurrenceRuns(
         client,

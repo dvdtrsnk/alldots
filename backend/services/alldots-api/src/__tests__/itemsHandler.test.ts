@@ -667,6 +667,8 @@ describe("item routes", () => {
 
   it("refuses deletion of a system project through REST", async () => {
     await seed();
+    // A new tenant starts with every app module off, and the system project of a disabled one answers as missing.
+    await inZero(() => enableAppModulesForTest(pool));
     const headers = await authHeader();
     const projects = await moduleDatabase("projects");
     const item = (await inZero(() => chokePoint.listItems(projects.id))).items.find(
@@ -1957,6 +1959,8 @@ describe("item routes", () => {
 
     it("applies the collection filter the module registry declares, through the real composition root", async () => {
       await seed();
+      // A new tenant starts with every app module off, which hides the system projects of their databases.
+      await inZero(() => enableAppModulesForTest(pool));
       const projects = await moduleDatabase("projects");
       const systemProjects = (await chokePoint.listItems(projects.id, { limit: 200 })).items.length;
       expect(systemProjects).toBeGreaterThan(0);
@@ -2718,39 +2722,36 @@ describe("item routes", () => {
 
     /**
      * `UNIQUE(database_id, key)` makes more than one match unreachable, so the ambiguous branch is driven with only
-     * `getPropertyByKey` overridden.
+     * `getPropertyByKey` overridden. The write routes find the relation property through the choke point without the
+     * person's reader (`writeRelationProperty`), which this override does not reach; they map the matches with the same
+     * `resolveRelationProperty`.
      */
-    it.each(["GET", "PUT", "DELETE"] as const)(
-      "%s answers 409 validation_failed ambiguous when the property lookup returns more than one match",
-      async (method) => {
-        const { source, property, task } = await makePairedRelation();
-        const lookups: unknown[] = [];
-        const service = {
-          ...createGenericApplicationService(pool, testMetadataResolver),
-          async getPropertyByKey(_actor: unknown, input: unknown) {
-            lookups.push(input);
-            return [property, { ...property, id: randomUUID() }];
-          },
-        };
-        const route = createItemRoutes(service, pool, testMetadataResolver).find((candidate) =>
-          method === "GET"
-            ? candidate.method === "GET" && candidate.path === "/api/items/:id/relations"
-            : candidate.method === method && candidate.path.includes("/relations/"),
-        );
-        if (!route) throw new Error(`expected a ${method} relation route`);
-        const result = await route.handler({
-          req: { url: `/api/items/${task.id}/relations?propertyKey=${property.key}` } as IncomingMessage,
-          identity: { user: { id: randomUUID() } } as AuthenticatedIdentity,
-          params: { id: task.id, propertyKey: property.key, targetItemId: randomUUID() },
-          body: undefined,
-        });
-        expect(result).toEqual({
-          status: 409,
-          body: { error: { code: "validation_failed", details: { field: "propertyKey", reason: "ambiguous" } } },
-        });
-        expect(lookups).toEqual([{ databaseId: source.id, key: property.key, type: "relation" }]);
-      },
-    );
+    it("GET answers 409 validation_failed ambiguous when the property lookup returns more than one match", async () => {
+      const { source, property, task } = await makePairedRelation();
+      const lookups: unknown[] = [];
+      const service = {
+        ...createGenericApplicationService(pool, testMetadataResolver),
+        async getPropertyByKey(_actor: unknown, input: unknown) {
+          lookups.push(input);
+          return [property, { ...property, id: randomUUID() }];
+        },
+      };
+      const route = createItemRoutes(service, pool, testMetadataResolver).find(
+        (candidate) => candidate.method === "GET" && candidate.path === "/api/items/:id/relations",
+      );
+      if (!route) throw new Error("expected a GET relation route");
+      const result = await route.handler({
+        req: { url: `/api/items/${task.id}/relations?propertyKey=${property.key}` } as IncomingMessage,
+        identity: { user: { id: randomUUID() } } as AuthenticatedIdentity,
+        params: { id: task.id, propertyKey: property.key, targetItemId: randomUUID() },
+        body: undefined,
+      });
+      expect(result).toEqual({
+        status: 409,
+        body: { error: { code: "validation_failed", details: { field: "propertyKey", reason: "ambiguous" } } },
+      });
+      expect(lookups).toEqual([{ databaseId: source.id, key: property.key, type: "relation" }]);
+    });
   });
 
   describe("GET /api/items/:id/related", () => {

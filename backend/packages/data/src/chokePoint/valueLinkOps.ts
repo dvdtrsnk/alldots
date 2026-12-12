@@ -20,7 +20,7 @@ import { loadResolverLinkRules } from "../valueLinks/linkResolver.js";
 import { relinkResolverLink } from "../valueLinks/linkPropagation.js";
 import { withPropagationHop } from "../valueLinks/propagationContext.js";
 import { assertWriterDatabaseAccess } from "../agentGrants/agentDatabaseAccess.js";
-import { assertDatabaseAppModuleOpen } from "./databaseGuards.js";
+import { assertDatabaseAppModuleOpen, assertItemAppModuleOpen } from "./databaseGuards.js";
 import { assertRelationDatabasesAppModuleOpen, loadRelationEdgeContext } from "./relationEdgeContext.js";
 
 export interface LinkInput {
@@ -137,6 +137,7 @@ export async function changeValueLinkWithClient(
   const item = await itemsStore.lockItemById(client, visible.databaseId, input.itemId);
   if (!item || item.deletedAt) throw new NotFoundError("Item not found", { resource: "item", itemId: input.itemId });
   await assertDatabaseAppModuleOpen(client, item.databaseId);
+  await assertItemAppModuleOpen(client, item.id);
   await assertWriterDatabaseAccess(client, identity, item.databaseId, "write", item.id);
   const link = await valueLinksStore.lockValueLink(client, item.id, input.propertyKey);
   if (!link) conflict();

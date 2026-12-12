@@ -22,13 +22,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Vyplň server, e-mail a heslo."
+            "value" : "Vyplň e-mail a heslo."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Fill in the server, e-mail and password."
+            "value" : "Fill in the e-mail and password."
           }
         }
       }
@@ -161,22 +161,6 @@
         }
       }
     },
-    "login.provider.error.noServer" : {
-      "localizations" : {
-        "cs" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Pro přihlášení přes %@ vyplň server."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Fill in the server to sign in with %@."
-          }
-        }
-      }
-    },
     "login.provider.error.notLinked" : {
       "localizations" : {
         "cs" : {
@@ -241,22 +225,6 @@
         }
       }
     },
-    "login.server" : {
-      "localizations" : {
-        "cs" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Server"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Server"
-          }
-        }
-      }
-    },
     "login.signIn" : {
       "localizations" : {
         "cs" : {
@@ -294,13 +262,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Přihlas se ke svému serveru"
+            "value" : "Přihlas se ke svému účtu"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sign in to your server"
+            "value" : "Sign in to your account"
           }
         }
       }
@@ -509,6 +477,102 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Set a new password"
+          }
+        }
+      }
+    },
+    "serverEnvironment.development" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vývoj"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Development"
+          }
+        }
+      }
+    },
+    "serverEnvironment.done" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hotovo"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Done"
+          }
+        }
+      }
+    },
+    "serverEnvironment.footer" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Přepnutí serveru tě odhlásí. Volba zůstane i po restartu aplikace."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Switching the server signs you out. The choice stays after the app restarts."
+          }
+        }
+      }
+    },
+    "serverEnvironment.production" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Produkce"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Production"
+          }
+        }
+      }
+    },
+    "serverEnvironment.section" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Server"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Server"
+          }
+        }
+      }
+    },
+    "serverEnvironment.title" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ladicí menu"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Debug menu"
           }
         }
       }

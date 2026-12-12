@@ -8,7 +8,8 @@ import {
   type RelationPropertySideInput,
 } from "./relationPropertyWrites.js";
 import type { ChokePointDeps } from "./chokePointDeps.js";
-import { assertReaderDatabaseAccess, type DatabaseReader } from "../agentGrants/agentDatabaseAccess.js";
+import type { DatabaseReader } from "../agentGrants/agentDatabaseAccess.js";
+import { assertReaderDatabaseWrite } from "./readerObjectAccess.js";
 export { createRelationPropertyWithClient, type CreateRelationPropertyInput, type RelationPropertySideInput };
 
 export function createRelationPropertyOps(deps: Pick<ChokePointDeps, "pool" | "computedKeyRegistry">) {
@@ -17,7 +18,8 @@ export function createRelationPropertyOps(deps: Pick<ChokePointDeps, "pool" | "c
     /**
      * Never passes a `SystemRelationWriteContext`, so an `owner: 'system'` side is always
      * `owner_violation`. A `reader` needs `write` on the source and the target database (the paired
-     * property is created in the target), checked first.
+     * property is created in the target) and is refused 403 `app_module_disabled` when either is closed, checked
+     * first.
      */
     async createRelationProperty(
       input: CreateRelationPropertyInput,
@@ -26,8 +28,8 @@ export function createRelationPropertyOps(deps: Pick<ChokePointDeps, "pool" | "c
     ): Promise<{ property: PropertyRow; inverseProperty: PropertyRow | null }> {
       return withTransaction(pool, async (client) => {
         if (reader !== undefined) {
-          await assertReaderDatabaseAccess(client, reader, input.sourceDatabaseId, "write");
-          await assertReaderDatabaseAccess(client, reader, input.targetDatabaseId, "write");
+          await assertReaderDatabaseWrite(client, reader, input.sourceDatabaseId);
+          await assertReaderDatabaseWrite(client, reader, input.targetDatabaseId);
         }
         const result = await createRelationPropertyWithClient(client, input, undefined, computedKeyRegistry);
         const invalidatedDatabaseIds = new Set([result.property.databaseId]);

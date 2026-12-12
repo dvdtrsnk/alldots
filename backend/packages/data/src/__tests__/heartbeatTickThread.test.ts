@@ -17,9 +17,13 @@ import { hashPassword } from "../auth/passwordHash.js";
 
 let pool: Pool;
 
+/** The Alldots project: the sweep skips the heartbeats of a project that owns a database of an app module that is off. */
 async function projectItemId(): Promise<string> {
   const { rows } = await pool.query("SELECT id FROM databases WHERE owner_module_id = 'projects'");
-  const { rows: items } = await pool.query("SELECT id FROM items WHERE database_id = $1 LIMIT 1", [rows[0].id]);
+  const { rows: items } = await pool.query(
+    "SELECT id FROM items WHERE database_id = $1 AND properties->>'name' = 'Alldots'",
+    [rows[0].id],
+  );
   return items[0].id;
 }
 

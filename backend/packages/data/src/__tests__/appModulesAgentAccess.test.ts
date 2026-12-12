@@ -20,7 +20,7 @@ import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { createViewTypeRegistry } from "../chokePoint/viewTypeRegistry.js";
 import { withTransaction } from "../db/pool.js";
-import { ForbiddenError, ValidationError } from "../errors.js";
+import { ForbiddenError, NotFoundError, ValidationError } from "../errors.js";
 import { generateSchemaProjection } from "../manifest/schemaProjection.js";
 import type { CollectionMetadataResolver } from "../manifest/collectionMetadata.js";
 import { recomputeRollupCell } from "../rollup/recompute.js";
@@ -42,6 +42,7 @@ import type { DatabaseRow, ItemRow, PropertyRow } from "../types.js";
 
 const SEEDING_TEST_TIMEOUT_MS = 180_000;
 const FORBIDDEN = { status: 403, code: "forbidden" };
+const NOT_FOUND = { status: 404, code: "not_found" };
 const HIDDEN_ROLLUP = { value: null, hidden: true };
 const EXTERNAL: DatabaseReader = { externalClient: true };
 const ALL_OFF: Record<AppModuleKey, boolean> = { books: false, movies: false, recipes: false };
@@ -130,6 +131,17 @@ function refusalShape(refusal: ForbiddenError, databaseId: string): string {
     code: refusal.code,
     message: refusal.message,
     details: refusal.details,
+  }).replaceAll(databaseId, "<database>");
+}
+
+/** The not-found as text, so the answer about one database compares with the answer about another. */
+function missingShape(answer: unknown, databaseId: string): string {
+  if (!(answer instanceof NotFoundError)) throw new Error("Expected a NotFoundError");
+  return JSON.stringify({
+    status: answer.status,
+    code: answer.code,
+    message: answer.message,
+    details: answer.details,
   }).replaceAll(databaseId, "<database>");
 }
 
@@ -360,7 +372,6 @@ describe.each([
         name: "item.get by database and id",
         call: (reader) => inTenant(() => cp.getItem(books.id, dune.id, undefined, reader)),
       },
-      { name: "database.get", call: (reader) => inTenant(() => cp.getDatabase(books.id, reader)) },
       {
         name: "database.query",
         call: (reader) => inTenant(() => cp.queryDatabaseItems(books.id, {}, undefined, reader)),
@@ -425,6 +436,24 @@ describe.each([
         await expect(call(reader)).resolves.toBeDefined();
       },
     );
+
+    it("answers database.get of a closed database as for a database that does not exist, and answers it again once the app module is on", async () => {
+      const reader = get();
+      const unknownId = randomUUID();
+      const answerOf = (databaseId: string) =>
+        inTenant(() => cp.getDatabase(databaseId, reader)).then(
+          () => undefined,
+          (error: unknown) => error,
+        );
+
+      const closed = await answerOf(books.id);
+      const unknown = await answerOf(unknownId);
+
+      expect(closed).toMatchObject(NOT_FOUND);
+      expect(missingShape(closed, books.id)).toBe(missingShape(unknown, unknownId));
+      await setModules({ books: true });
+      await expect(inTenant(() => cp.getDatabase(books.id, reader))).resolves.toMatchObject({ id: books.id });
+    });
 
     it.each(["read", "write"] as const)(
       "is refused %s access by the point check, and allowed it when the app module is on",
@@ -770,7 +799,7 @@ describe.each([
 });
 
 describe("the property and view reads of an external client", () => {
-  it("refuses the properties of a closed database, and answers them once the app module is on", async () => {
+  it("answers the properties of a closed database as for a database or property that does not exist, and answers them once the app module is on", async () => {
     const [property] = await inTenant(() => cp.listProperties(books.id));
     if (!property) throw new Error("Books has no property");
     const reads = [
@@ -779,16 +808,16 @@ describe("the property and view reads of an external client", () => {
       () => inTenant(() => cp.findPropertiesByKey(books.id, property.key, undefined, EXTERNAL)),
     ];
 
-    for (const read of reads) await expect(read()).rejects.toMatchObject(FORBIDDEN);
+    for (const read of reads) await expect(read()).rejects.toMatchObject(NOT_FOUND);
 
     await setModules({ books: true });
     for (const read of reads) await expect(read()).resolves.toBeDefined();
   });
 
-  it("refuses the view of a closed database, and answers it once the app module is on", async () => {
+  it("answers the view of a closed database as for a view that does not exist, and answers it once the app module is on", async () => {
     const view = await inTenant(() => cp.createView({ databaseId: books.id, type: "table", name: "Shelf" }));
 
-    await expect(inTenant(() => cp.getView(view.id, EXTERNAL))).rejects.toMatchObject(FORBIDDEN);
+    await expect(inTenant(() => cp.getView(view.id, EXTERNAL))).rejects.toMatchObject(NOT_FOUND);
 
     await setModules({ books: true });
     await expect(inTenant(() => cp.getView(view.id, EXTERNAL))).resolves.toMatchObject({ id: view.id });

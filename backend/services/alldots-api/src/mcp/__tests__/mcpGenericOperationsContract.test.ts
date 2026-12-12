@@ -10,6 +10,7 @@ import {
   createRuntimeRolePool,
   createTestTenant,
   createTenantZeroUser,
+  enableAppModulesForTest,
   getTenantZeroId,
   getTestPool,
   resetDatabase,
@@ -774,6 +775,8 @@ describe("generic operation MCP contract", () => {
   });
 
   it("refuses deletion of a system project and filters it from MCP queries", async () => {
+    // A new tenant starts with every app module off, and the system project of a disabled one answers as missing.
+    await runInTenant(getTenantZeroId(), () => enableAppModulesForTest(pool));
     const projects = await moduleDatabase("projects");
     const system = (await chokePoint.listItems(projects.id)).items.find(
       (item) => item.properties.systemActive === true,

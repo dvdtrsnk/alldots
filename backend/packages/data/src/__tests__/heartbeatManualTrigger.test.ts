@@ -93,9 +93,11 @@ async function forceJobState(key: string, state: { attempts: number; locked: boo
   );
 }
 
+/** Not just any seeded project: the agent tool does not reach the heartbeats of a project of an app module that is off. */
 async function alldotsProjectItemId(): Promise<string> {
   const { rows } = await pool.query<{ id: string }>(
-    "SELECT id FROM items WHERE database_id = (SELECT id FROM databases WHERE owner_module_id = 'projects') LIMIT 1",
+    `SELECT id FROM items
+     WHERE database_id = (SELECT id FROM databases WHERE owner_module_id = 'projects') AND properties->>'name' = 'Alldots'`,
   );
   const item = rows[0];
   if (!item) throw new Error("the seeded projects database has no item");

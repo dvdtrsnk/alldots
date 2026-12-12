@@ -11,6 +11,7 @@ import {
   mergeJournalDuplicatesForWriter,
   NotFoundError,
   PAGES_MODULE_ID,
+  PERSON_READER,
   readerOfWriter,
   searchItemGroups,
   ValidationError,
@@ -87,7 +88,8 @@ export function createGenericApplicationService(
 
   /**
    * `include: ["links"]` or `{ links: true }` attaches each item's links (empty object when none) in one batched read.
-   * For an agent or an external client, a link source item in a database the reader may not read is left out.
+   * For a reader, a link source item in a database it may not read, and a project that is a satellite of a disabled app
+   * module (a link source or a derived project), is left out.
    */
   async function withLinks<T extends Item>(
     items: T[],
@@ -99,7 +101,7 @@ export function createGenericApplicationService(
     const automation = Array.isArray(include) ? include.includes("automation") : include?.automation === true;
     if (!links && !derived && !automation) return items;
     const ids = items.map((item) => item.id);
-    const valuesByItem = derived ? await chokePoint.getDerivedValuesForItems(ids) : undefined;
+    const valuesByItem = derived ? await chokePoint.getDerivedValuesForItems(ids, reader) : undefined;
     const linksByItem = links ? await chokePoint.getValueLinksForItems(ids, derived, valuesByItem, reader) : undefined;
     const automationByItem = automation ? await chokePoint.readAutomationForItems(ids) : undefined;
     return items.map((item) => ({
@@ -153,36 +155,33 @@ export function createGenericApplicationService(
         input.titlePropertyName ?? "Name",
         input.properties,
         actor.userId,
+        schemaReaderOf(actor),
       );
     },
 
     async patchDatabase(actor, input) {
       assertNonEmptyPatch(input.patch);
-      return chokePoint.patchDatabase(
-        input.databaseId,
-        input.patch,
-        actor.userId,
-        resolver,
-        externalClientReaderOf(actor),
-      );
+      return chokePoint.patchDatabase(input.databaseId, input.patch, actor.userId, resolver, schemaReaderOf(actor));
     },
 
     async archiveDatabase(actor, input) {
-      return chokePoint.archiveDatabase(input.databaseId, actor.userId, externalClientReaderOf(actor));
+      return chokePoint.archiveDatabase(input.databaseId, actor.userId, schemaReaderOf(actor));
     },
 
     async restoreDatabase(actor, input) {
-      return chokePoint.restoreDatabase(input.databaseId, actor.userId, externalClientReaderOf(actor));
+      return chokePoint.restoreDatabase(input.databaseId, actor.userId, schemaReaderOf(actor));
     },
 
-    // The property and view operations below pass only the external-client reader, decided in the data layer inside the
-    // operation's transaction; an agent's project is not passed on these paths.
+    // Database patch, archive and restore, the creation of a database with properties, and the property and view
+    // operations that follow, pass `schemaReaderOf(actor)` for their reads and their requested writes, decided in the
+    // data layer inside the operation's transaction. `database.get` and `view.query` keep `readerOf(actor)`, which for
+    // an agent run is its project, so they are decided per grant; `view.list` lists curated views and has no reader.
     async listProperties(actor, input) {
-      return chokePoint.listProperties(input.databaseId, externalClientReaderOf(actor));
+      return chokePoint.listProperties(input.databaseId, schemaReaderOf(actor));
     },
 
     async getProperty(actor, input) {
-      const property = await chokePoint.getProperty(input.propertyId, externalClientReaderOf(actor));
+      const property = await chokePoint.getProperty(input.propertyId, schemaReaderOf(actor));
       if (!property) {
         throw new NotFoundError(`Property ${input.propertyId} not found`, {
           resource: "property",
@@ -193,7 +192,7 @@ export function createGenericApplicationService(
     },
 
     async getPropertyByKey(actor, input) {
-      return chokePoint.findPropertiesByKey(input.databaseId, input.key, input.type, externalClientReaderOf(actor));
+      return chokePoint.findPropertiesByKey(input.databaseId, input.key, input.type, schemaReaderOf(actor));
     },
 
     async createProperty(actor, input) {
@@ -212,7 +211,7 @@ export function createGenericApplicationService(
               : undefined,
           },
           actor.userId,
-          externalClientReaderOf(actor),
+          schemaReaderOf(actor),
         );
         return property;
       }
@@ -227,7 +226,7 @@ export function createGenericApplicationService(
           owner: "user",
         },
         actor.userId,
-        externalClientReaderOf(actor),
+        schemaReaderOf(actor),
       );
     },
 
@@ -238,7 +237,7 @@ export function createGenericApplicationService(
         input.propertyId,
         { name: input.patch.name, config: input.patch.config, type: input.patch.type },
         actor.userId,
-        externalClientReaderOf(actor),
+        schemaReaderOf(actor),
       );
       return updated;
     },
@@ -249,12 +248,13 @@ export function createGenericApplicationService(
         input.propertyId,
         { name: input.patch.name, config: input.patch.config, type: input.patch.type },
         actor.userId,
+        schemaReaderOf(actor),
       );
       return { property, database };
     },
 
     async deleteProperty(actor, input) {
-      return chokePoint.deleteProperty(input.propertyId, actor.userId, externalClientReaderOf(actor));
+      return chokePoint.deleteProperty(input.propertyId, actor.userId, schemaReaderOf(actor));
     },
 
     async addPropertyOption(actor, input) {
@@ -262,6 +262,7 @@ export function createGenericApplicationService(
         input.propertyId,
         { label: input.label, color: input.color, icon: input.icon },
         actor.userId,
+        schemaReaderOf(actor),
       );
     },
 
@@ -276,11 +277,12 @@ export function createGenericApplicationService(
         { label: input.label, color: input.color, icon: input.icon },
         (await chokePoint.findUserLocale(actor.userId)) ?? "en",
         actor.userId,
+        schemaReaderOf(actor),
       );
     },
 
     async removePropertyOption(actor, input) {
-      await chokePoint.removePropertyOption(input.propertyId, input.key, actor.userId);
+      await chokePoint.removePropertyOption(input.propertyId, input.key, actor.userId, schemaReaderOf(actor));
     },
 
     async listViews(_actor, input) {
@@ -289,7 +291,7 @@ export function createGenericApplicationService(
     },
 
     async getView(actor, input) {
-      const view = await chokePoint.getView(input.viewId, externalClientReaderOf(actor));
+      const view = await chokePoint.getView(input.viewId, schemaReaderOf(actor));
       if (!view) throw new NotFoundError(`View ${input.viewId} not found`, { resource: "view", viewId: input.viewId });
       return view;
     },
@@ -305,7 +307,7 @@ export function createGenericApplicationService(
         },
         toActor(actor),
         actor.userId,
-        externalClientReaderOf(actor),
+        schemaReaderOf(actor),
       );
     },
 
@@ -318,7 +320,7 @@ export function createGenericApplicationService(
         config: input.patch.config,
         isDefault: input.patch.isDefault,
         actingUserId: actor.userId,
-        reader: externalClientReaderOf(actor),
+        reader: schemaReaderOf(actor),
       });
     },
 
@@ -327,7 +329,7 @@ export function createGenericApplicationService(
         id: input.viewId,
         actor: toActor(actor),
         actingUserId: actor.userId,
-        reader: externalClientReaderOf(actor),
+        reader: schemaReaderOf(actor),
       });
     },
 
@@ -381,9 +383,13 @@ export function createGenericApplicationService(
     },
 
     async getItem(actor, input) {
-      const writer = writerIdentityOf(actor);
-      const reader = readerOfWriter(writer);
-      const item = await chokePoint.findItem(input.itemId, expansion(input.include), reader, writer.agentRunId);
+      const reader = readerOf(actor);
+      const item = await chokePoint.findItem(
+        input.itemId,
+        expansion(input.include),
+        reader,
+        writerIdentityOf(actor).agentRunId,
+      );
       if (!item) throw new NotFoundError(`Item ${input.itemId} not found`, { resource: "item", itemId: input.itemId });
       const [withItemLinks] = await withLinks([item], input.include, reader);
       return withItemLinks ?? item;
@@ -595,13 +601,13 @@ export function createGenericApplicationService(
       return chokePoint.relinkValue(input, actor.userId, { ...writer, writerKind: writer.writerKind });
     },
 
-    // Page access (`assertAgentPageAccess`, one resolver for both readers): an agent run is held to its project's grant
+    // Page access (`assertAgentPageAccess`, one resolver for every reader): an agent run is held to its project's grant
     // on the page's owner database (`resolvePageOwner`), plus the grant on a sensitive record's database when the host
     // item is a file, transcript or Inbox entry linked to one; an external client on `/mcp` is refused a sensitive
-    // owner database. Both are refused the page of a closed app-module database. Each method passes `readerOf(actor)`
-    // to the document store, checked in the operation's transaction; `replacePage` passes it in its writer.
-    // `restorePageVersion` passes only an external client's reader, since an agent's call is held for approval and
-    // checked by its approval projection. A person and the system carry no reader.
+    // owner database. Every reader is refused the page of a closed app-module database, the person as a missing item.
+    // Each method passes `readerOf(actor)` to the document store, checked in the operation's transaction, before the
+    // operation looks at the page's content or its etag. An agent's destructive call (`page.replace`,
+    // `page.convertToBlock`, `page.restoreVersion`) is held for approval first and checked by its approval projection.
     async getPage(actor, input) {
       const item = await requireItem(input.itemId);
       const reader = readerOf(actor);
@@ -717,11 +723,15 @@ export function createGenericApplicationService(
      * see who asked. An agent run's call is held for approval by the gateway first.
      */
     async convertPageToBlock(actor, input) {
-      return docStore.convertPageToBlock(input, {
-        origin: toActor(actor).type,
-        writer: writerIdentityOf(actor),
-        actingUserId: actor.userId,
-      });
+      return docStore.convertPageToBlock(
+        input,
+        {
+          origin: toActor(actor).type,
+          writer: writerIdentityOf(actor),
+          actingUserId: actor.userId,
+        },
+        readerOf(actor),
+      );
     },
 
     /** Authored like `createSubpage`. */
@@ -736,18 +746,22 @@ export function createGenericApplicationService(
 
     /** Authored like `insertPage`; subpages it trashes are trashed with the caller's writer identity and user. */
     async replacePage(actor, input) {
-      return docStore.replacePageMarkdown(input.itemId, {
-        markdown: input.markdown,
-        expectedEtag: input.expectedEtag,
-        origin: toActor(actor).type,
-        writer: writerIdentityOf(actor),
-        actingUserId: actor.userId,
-      });
+      return docStore.replacePageMarkdown(
+        input.itemId,
+        {
+          markdown: input.markdown,
+          expectedEtag: input.expectedEtag,
+          origin: toActor(actor).type,
+          writer: writerIdentityOf(actor),
+          actingUserId: actor.userId,
+        },
+        readerOf(actor),
+      );
     },
 
     /** The docs module refuses an unknown or non-page item (404), a future `at` (400) and an `at` outside the retained window (410). */
     async restorePageVersion(actor, input) {
-      return docStore.restoreVersion(input.itemId, new Date(input.at), externalClientReaderOf(actor));
+      return docStore.restoreVersion(input.itemId, new Date(input.at), readerOf(actor));
     },
   } satisfies GenericApplicationPort;
 }
@@ -775,20 +789,37 @@ export function writerIdentityOf(actor: AuthenticatedActor): WriterIdentity {
   };
 }
 
-/** Whom a read is checked for: an agent run's project or an external AI client on `/mcp`; `undefined` for a person. */
+/**
+ * Whom a read is checked for: an agent run's project, an external AI client on `/mcp`, or the signed-in person (a
+ * REST session that is not acting for an agent), who is refused closed app-module databases only.
+ */
 function readerOf(actor: AuthenticatedActor): DatabaseReader | undefined {
-  return readerOfWriter(writerIdentityOf(actor));
+  return (
+    readerOfWriter(writerIdentityOf(actor)) ?? (humanWriterUserIdOf(actor) !== undefined ? PERSON_READER : undefined)
+  );
 }
 
 /**
- * The reader for paths only an external client is checked on: the property and view operations, the writes of
- * databases and view members, and the restore of a page version. An agent's write is held for approval and checked by
- * its approval projection, and an agent's property and view reads are not checked, so a run credential's project is
- * not a reader there. `undefined` for an agent and for a person.
+ * The reader of the schema operations (the property operations, `view.get`, the writes of a database and of a view), for
+ * their reads and the writes the caller requested. An external client on `/mcp` is refused closed app-module databases
+ * and sensitive ones. The signed-in person and an agent run get the person's reader, which refuses closed app-module
+ * databases only: an agent's project is not its reader here, so neither its schema reads nor its schema writes are
+ * decided per grant, and its destructive schema writes (database archive, property and view delete) are held for
+ * approval. `undefined` for a caller that is none of these, which the data layer treats as the system and a disabled
+ * app module does not refuse.
+ */
+function schemaReaderOf(actor: AuthenticatedActor): DatabaseReader | undefined {
+  const reader = readerOf(actor);
+  return typeof reader === "string" ? PERSON_READER : reader;
+}
+
+/**
+ * The reader for paths only an external client is checked on: the creation of a database under a parent item and the
+ * members of a curated view. An agent run and the person are not checked on them, so it is `undefined` for both.
  */
 function externalClientReaderOf(actor: AuthenticatedActor): DatabaseReader | undefined {
   const reader = readerOf(actor);
-  return typeof reader === "object" ? reader : undefined;
+  return typeof reader === "object" && "externalClient" in reader ? reader : undefined;
 }
 
 /** The writer id the choke point's hooks may trust as human: only a REST session actor that is not acting for an agent. */

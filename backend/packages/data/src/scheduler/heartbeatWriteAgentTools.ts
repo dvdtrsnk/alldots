@@ -165,6 +165,7 @@ export function createHeartbeatCreateTool(
             origin: "user",
           },
           moduleRuleKinds,
+          { hideClosedAppModules: true },
         );
         return changed(heartbeat.id);
       }),
@@ -193,8 +194,11 @@ export function createHeartbeatUpdateTool(
         const heartbeat = await lockChangeableHeartbeat(client, readScope, args.heartbeatId, moduleRuleKinds);
         if (args.name !== undefined) await updateHeartbeatName(client, heartbeat.id, args.name, moduleRuleKinds);
         if (args.task !== undefined) await updateHeartbeatTask(client, heartbeat.id, args.task, moduleRuleKinds);
-        if (args.rule !== undefined) await updateHeartbeatRule(client, heartbeat.id, args.rule, moduleRuleKinds);
-        else publishProjectAgentInvalidation(client, heartbeat.projectItemId);
+        if (args.rule !== undefined) {
+          await updateHeartbeatRule(client, heartbeat.id, args.rule, moduleRuleKinds, { hideClosedAppModules: true });
+        } else {
+          publishProjectAgentInvalidation(client, heartbeat.projectItemId);
+        }
         await announceTickThread(client, heartbeat.id);
         return changed(heartbeat.id);
       });

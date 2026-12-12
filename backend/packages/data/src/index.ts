@@ -69,11 +69,13 @@ export { itemDeleteWithClient } from "./chokePoint/itemTrash.js";
 export { SYSTEM_WRITER, type WriterIdentity, type WriterKind } from "./chokePoint/writerKind.js";
 export {
   assertAgentDatabaseAccess,
+  PERSON_READER,
   readerOfWriter,
   listUnreadableDatabaseIds,
   type AssertAgentDatabaseAccessInput,
   type DatabaseReader,
   type ExternalClientReader,
+  type PersonReader,
   type RequiredAgentDatabaseAccess,
 } from "./agentGrants/agentDatabaseAccess.js";
 export { sensitiveSourceDatabaseIdsByItem } from "./agentGrants/inheritedSensitivity.js";
@@ -182,6 +184,7 @@ export {
 export * from "./manifest/fullModuleRegistry.js";
 export * from "./appModules/appModuleCatalog.js";
 export * from "./appModules/appModulesStore.js";
+export { listAppModuleHiddenItemIds } from "./appModules/appModuleHiddenItems.js";
 export {
   appModuleClosedSql,
   listClosedAppModuleDatabaseIds,
@@ -492,7 +495,7 @@ export {
 } from "./docs/pageMarkdown.js";
 export { readProjectNotes } from "./docs/projectNotesRead.js";
 export { listPageChanges, type PageChange, type PageChangeKind } from "./docs/pageChanges.js";
-export { resolvePageOwner, resolvePageOwnerDatabase } from "./docs/pageOwnerDatabase.js";
+export { isPageOpenToPerson, resolvePageOwner, resolvePageOwnerDatabase } from "./docs/pageOwnerDatabase.js";
 export { computePageReplaceProjection, type PageReplaceCheck } from "./docs/pageReplaceApproval.js";
 export { convertPageToBlockWithClient } from "./docs/pageOperations.js";
 export { computePageConvertProjection, type PageConvertCheck } from "./docs/pageConvertApproval.js";
@@ -510,6 +513,7 @@ export {
   deleteDerivedBlob,
   type CreateBlobInput,
 } from "./blobs/blobsStore.js";
+export { isBlobHeldOnlyByHiddenItems } from "./blobs/closedBlobs.js";
 export type { IngestUploadedFileInput, IngestUploadedFileResult } from "./blobs/fileUploadStore.js";
 export { ingestUploadedFile, ingestUploadedFileWithTransaction, ingestUploadedBlob } from "./blobs/fileUploadStore.js";
 export {

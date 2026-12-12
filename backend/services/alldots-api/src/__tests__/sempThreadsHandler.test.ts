@@ -19,6 +19,7 @@ import {
   gmailHistory,
   recentGmailListing,
   resetDatabase,
+  setAppModulesForTest,
   UNGUARDED_MAIL_SYNC_PASS,
   type GmailMailClient,
   startTaskSeries,
@@ -591,6 +592,34 @@ describe("durable Semp thread history", () => {
     expect(bodies[1]).toEqual(bodies[0]);
     await runInTenant(tenant, () => createChokePoint(pool).softDeleteItem(own.databaseId, own.itemId));
     expect((await post(ownRef)).status).toBe(202);
+  });
+
+  it("refuses a ref to an item of a disabled app module as it refuses an unknown id on both message routes without effects, and accepts it once the app module is on", async () => {
+    const tenant = await createTestTenant(admin);
+    const { token } = await signIn(tenant);
+    const { recipes } = await databaseIds(tenant, "recipes");
+    const recipe = await runInTenant(tenant, () =>
+      createChokePoint(pool).createItem({ databaseId: recipes, properties: { name: "Borscht" } }),
+    );
+    const threadId = await chatThread(tenant);
+    const recipeRef = { kind: "item", itemId: recipe.id, databaseId: recipes };
+    const unknownRef = { kind: "item", itemId: randomUUID(), databaseId: recipes };
+
+    // A new tenant starts with every app module off.
+    const before = await effects(tenant);
+    for (const path of bothRoutes(threadId)) {
+      const refused = await expectRefused(await ask(token, threadId, [recipeRef], path));
+      expect(refused).toEqual(await expectRefused(await ask(token, threadId, [unknownRef], path)));
+      expect(await effects(tenant)).toEqual(before);
+    }
+
+    await setAppModulesForTest(pool, tenant, { recipes: true });
+    expect((await ask(token, threadId, [recipeRef])).status).toBe(202);
+    expect(await userContexts(tenant, threadId)).toEqual([[recipeRef]]);
+
+    await setAppModulesForTest(pool, tenant, { recipes: false });
+    await expectRefused(await ask(token, threadId, [recipeRef]));
+    expect(await userContexts(tenant, threadId)).toEqual([[recipeRef]]);
   });
 
   it("stores a sleep night ref once with no existence check, and refuses an invalid date on both message routes without effects", async () => {

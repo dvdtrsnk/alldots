@@ -14,7 +14,7 @@ import { ForbiddenError, ValidationError } from "../errors.js";
 import { seedSystem } from "../seed/seedSystem.js";
 import { EVENTS_MODULE_ID, TASKS_MODULE_ID, TRANSCRIPTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { taskPreWriteTransform } from "../tasks/taskPreWriteTransform.js";
-import { getTestPool, inTenantZero, resetDatabase } from "../testSupport/testDb.js";
+import { createTestProjectItem, getTestPool, inTenantZero, resetDatabase } from "../testSupport/testDb.js";
 import * as schedulerStore from "../scheduler/schedulerStore.js";
 import { setInvalidationHook, type InvalidationEvent } from "../realtimeHook.js";
 import { runOnce } from "@alldots/queue";
@@ -476,17 +476,14 @@ describe("choke-point item pre-write transforms (issue #1422)", () => {
       if (patch.timeFrom === "bad") throw new ValidationError("Invalid time");
       return patch.timeFrom === "9:00" ? { ...patch, timeFrom: "09:00" } : patch;
     });
-    const projectDb = await databaseIdFor("projects");
-    const project = await pool.query<{ id: string }>("SELECT id FROM items WHERE database_id = $1 LIMIT 1", [
-      projectDb,
-    ]);
-    if (!project.rows[0]) throw new Error("Missing seeded project");
+    // Not a seeded project: the one of an app module that is off would keep its heartbeats from firing.
+    const projectItemId = await inTenantZero(() => createTestProjectItem(pool));
     const first = await chokePoint.createItem({ databaseId, properties: { name: "Success", timeFrom: "10:00" } });
     const second = await chokePoint.createItem({ databaseId, properties: { name: "Rollback", timeFrom: "10:00" } });
     const heartbeat = await inTenantZero(() =>
       withTransaction(pool, (client) =>
         schedulerStore.createHeartbeat(client, {
-          projectItemId: project.rows[0]!.id,
+          projectItemId,
           name: "Update probe",
           rule: { kind: "onItemEvent", databaseId, event: "update" },
           actionId: "noop",
@@ -570,6 +567,9 @@ describe("choke-point item pre-write transforms (issue #1422)", () => {
 
   it("replays an idempotent create without running the transform or create side effects again", async () => {
     const databaseId = await makeProbeDatabase();
+    // Not a seeded project: the one of an app module that is off would keep its heartbeats from firing.
+    // Created before the create hook is registered so that the hook only sees the probe's items.
+    const projectItemId = await inTenantZero(() => createTestProjectItem(pool));
     let transformCalls = 0;
     registerItemPreWriteTransform(PROBE_MODULE, async ({ patch }) => {
       transformCalls += 1;
@@ -579,10 +579,6 @@ describe("choke-point item pre-write transforms (issue #1422)", () => {
     registerItemCreateHook(async ({ properties }) => {
       createHookProperties.push(properties);
     });
-    const projectDb = await databaseIdFor("projects");
-    const { rows } = await pool.query<{ id: string }>("SELECT id FROM items WHERE database_id = $1", [projectDb]);
-    const project = rows[0];
-    if (!project) throw new Error("Missing seeded project");
     let heartbeatRuns = 0;
     const actions = createActionRegistry();
     actions.set("replayProbe", async () => {
@@ -591,7 +587,7 @@ describe("choke-point item pre-write transforms (issue #1422)", () => {
     await inTenantZero(() =>
       withTransaction(pool, (client) =>
         schedulerStore.createHeartbeat(client, {
-          projectItemId: project.id,
+          projectItemId,
           name: "Replay probe",
           rule: { kind: "onItemEvent", databaseId, event: "create" },
           actionId: "replayProbe",

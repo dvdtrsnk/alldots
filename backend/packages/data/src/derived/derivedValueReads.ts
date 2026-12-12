@@ -2,6 +2,7 @@ import type { PoolClient } from "pg";
 import type { ItemRow, PropertyRow } from "../types.js";
 import { getDatabaseByModuleId, listDatabaseLabelsByIds } from "../chokePoint/databasesStore.js";
 import { getItemsByIds } from "../chokePoint/itemsStore.js";
+import { listAppModuleSatelliteIds } from "../appModules/closedAppModuleDatabases.js";
 import { listPropertiesByDatabases } from "../chokePoint/propertiesStore.js";
 import { getRelationDefinitionsByPropertyIds, listRelationsForItems } from "../chokePoint/relationsStore.js";
 import { COMPANIES_MODULE_ID, EVENTS_MODULE_ID, PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
@@ -33,9 +34,14 @@ async function readEdges(client: PoolClient, property: PropertyRow, ids: string[
   return result;
 }
 
+/**
+ * With `hideSatellites` (a reader) a project that is a satellite of a disabled app module is no project of the item:
+ * it adds no id to `projectIds` and no company to `values`, as if the edge to it did not exist.
+ */
 export async function getDerivedValuesForItems(
   client: PoolClient,
   items: ItemRow[],
+  hideSatellites = false,
 ): Promise<Map<string, DerivedValues>> {
   const result = new Map<string, DerivedValues>();
   if (items.length === 0) return result;
@@ -59,7 +65,10 @@ export async function getDerivedValuesForItems(
     for (const [id, projectIds] of await readEdges(client, property, ids)) projectIdsByItem.set(id, projectIds);
   }
   const projectIds = [...new Set([...projectIdsByItem.values()].flat())];
-  const projects = (await getItemsByIds(client, projectIds)).filter((item) => item.databaseId === projectsDatabase.id);
+  const hiddenProjectIds = hideSatellites ? await listAppModuleSatelliteIds(client, projectIds) : new Set<string>();
+  const projects = (await getItemsByIds(client, projectIds)).filter(
+    (item) => item.databaseId === projectsDatabase.id && !hiddenProjectIds.has(item.id),
+  );
   const liveProjects = new Map(projects.map((item) => [item.id, item]));
   const projectProperties = (await listPropertiesByDatabases(client, [projectsDatabase.id])).get(projectsDatabase.id);
   const companyProperty = projectProperties?.find((p) => p.key === "company" && p.type === "relation");

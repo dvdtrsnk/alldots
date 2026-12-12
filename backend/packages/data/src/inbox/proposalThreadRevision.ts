@@ -14,6 +14,7 @@ import {
   unsupportedEntityKindError,
   type ProposalActionConfig,
 } from "./proposalActions.js";
+import { assertEnvelopeTargetsOpen, assertProposalTargetsOpen } from "./proposalClosedTargets.js";
 import { aiProposalPatch, readAiProposal, type ProposalEntityKind } from "./proposalEnvelope.js";
 import { carryNewOptions } from "./proposalNewOptions.js";
 import { carryPageSections } from "./proposalPageSections.js";
@@ -73,7 +74,8 @@ export async function assertCardOfSubject(
  * Revises a card from its Inbox item thread under its row lock, from the whole envelope the assistant composed.
  * Overrides follow `retainOverridesForThreadRevision`; `proposal` is validated as confirm validates it. The history
  * gains a `threadRevision` entry. `ifVersion` is checked after the subject check, so it reveals nothing about another
- * item's card. A refused call writes nothing.
+ * item's card. A card whose stored envelope writes to a database of a disabled app module, and a revised envelope
+ * that does, are refused with 403 `app_module_disabled` after the subject check. A refused call writes nothing.
  */
 export async function reviseProposalFromThreadWithClient(
   client: PoolClient,
@@ -82,6 +84,7 @@ export async function reviseProposalFromThreadWithClient(
 ): Promise<ItemRow> {
   const proposal = await lockLiveProposal(client, config.processingProposalsDatabaseId, input.proposalId);
   await assertCardOfSubject(client, config, proposal, input.subjectItemId);
+  await assertProposalTargetsOpen(client, proposal);
   const status = proposal.properties.status;
   if (typeof status === "string" && LOCKED_PROPOSAL_STATUSES.has(status)) {
     throw new ValidationError(`Cannot revise a locked proposal (status '${status}')`, { field: "status" });
@@ -117,6 +120,7 @@ export async function reviseProposalFromThreadWithClient(
     parseUserOverrides(proposal.properties.userOverrides, proposal.id),
   );
   const effective = composeEffectiveEnvelope(retained.aiProposal, retained.userOverrides);
+  await assertEnvelopeTargetsOpen(client, effective);
   await assertValidEnvelopeForCard(client, config, proposal, effective);
   const history = appendDroppedValuesEntry(
     appendRevisionEntry(proposal.properties.history, input.message, {

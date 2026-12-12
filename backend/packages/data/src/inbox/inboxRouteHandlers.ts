@@ -1,6 +1,7 @@
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import { currentTenantScope } from "@alldots/shared";
+import { listAppModuleHiddenItemIds } from "../appModules/appModuleHiddenItems.js";
 import { withTransaction } from "../db/pool.js";
 import { getDatabaseByKey, getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import * as itemsStore from "../chokePoint/itemsStore.js";
@@ -24,6 +25,7 @@ import type { KeptItem } from "./undoConfirmedProposal.js";
 import { hashIdempotentRequest, readIdempotencyKeyHeader, runIdempotent } from "./idempotentResponsesStore.js";
 import { listActiveInboxTypes, type InboxTypeSummary } from "./inboxTypesStore.js";
 import { countOpenInboxCards, listInboxCards } from "./inboxCardsStore.js";
+import { listClosedInboxTargetKeys } from "./proposalOperations.js";
 import { resolveEditorSchema, type ResolvedEditorSchema } from "./editorSchema.js";
 import type { ProposalWarning } from "./editorSchema.js";
 import {
@@ -525,13 +527,28 @@ const ITEM_ORIGIN_NOT_FOUND_MESSAGE = "Item origin not found";
 
 /**
  * A list screen must not call it per row. A missing, foreign, trashed or not-proposal-created item answers the same
- * 404. Tenant comes only from the session.
+ * 404, and so does an item a disabled app module hides (an item of a closed database, or a satellite of one) and an
+ * item whose card targets a closed database, which every Inbox read of the card answers as missing; the siblings it
+ * lists leave the hidden items out too. The switches are read `FOR SHARE`, so a `PATCH /api/app-modules` that
+ * disables the app module waits for the read that passed. Tenant comes only from the session.
  */
 export function createItemOriginRouteHandler(pool: Pool) {
   return async (ctx: InboxRouteContext): Promise<InboxRouteResult> => {
     const itemId = requireParam(ctx.params, "id");
     if (!UUID_RE.test(itemId)) throw new ValidationError("'id' must be a UUID string", { field: "id" });
-    const origin = await withTransaction(pool, (client) => readItemOrigin(client, itemId));
+    const origin = await withTransaction(pool, async (client) => {
+      const found = await readItemOrigin(client, itemId);
+      if (found === null) return null;
+      const hidden = await listAppModuleHiddenItemIds(
+        client,
+        [itemId, found.proposalId, ...found.siblings.map((s) => s.itemId)],
+        { lock: " FOR SHARE" },
+      );
+      // Postgres prints an id in lower case, whatever the caller wrote. The origin names the card that created the
+      // item, so the origin of an item that stays visible is hidden with a card that targets a closed database.
+      if (hidden.has(itemId.toLowerCase()) || hidden.has(found.proposalId.toLowerCase())) return null;
+      return { ...found, siblings: found.siblings.filter((sibling) => !hidden.has(sibling.itemId)) };
+    });
     if (origin === null) throw new NotFoundError(ITEM_ORIGIN_NOT_FOUND_MESSAGE);
     return { status: 200, body: origin };
   };
@@ -819,14 +836,20 @@ async function resolveTargetLabel(
   return resolveDatabaseName(database?.name ?? null, targetKey, targetKey, catalogs, locale);
 }
 
-/** Only active types; each distinct target label is resolved once. */
+/**
+ * Only active types, without the ones whose target database belongs to a disabled app module; each distinct target
+ * label is resolved once.
+ */
 export function createInboxTypesRouteHandler(pool: Pool) {
   return async (ctx: RouteLocale): Promise<CustomRouteResult> => {
     const locale = toManifestLocale(ctx.identity.user.locale);
     const catalogResolver = await getCatalogResolver();
     const types = await withTransaction(pool, async (client) => {
       const inboxItemTypesDatabaseId = await resolveDatabaseIdByModuleId(client, INBOX_ITEM_TYPES_MODULE_ID);
-      const summaries = await listActiveInboxTypes(client, inboxItemTypesDatabaseId);
+      const closedTargetKeys = await listClosedInboxTargetKeys(client);
+      const summaries = (await listActiveInboxTypes(client, inboxItemTypesDatabaseId)).filter(
+        (summary) => summary.targetDatabaseKey === null || !closedTargetKeys.has(summary.targetDatabaseKey),
+      );
       const targetLabels = new Map<string, string>();
       const entries: InboxTypeEntry[] = [];
       for (const summary of summaries) {

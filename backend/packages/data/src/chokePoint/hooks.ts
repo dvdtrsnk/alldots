@@ -360,8 +360,9 @@ export interface ItemDeleteImpactContext {
   database: DatabaseRow;
   item: ItemRow;
   /**
-   * An agent's project or an external client; nothing it may not read is counted, so no count discloses
-   * a hidden item. Absent for a person and the system.
+   * An agent's project, an external client or the signed-in person (`PERSON_READER`, which the delete preview passes);
+   * nothing it may not read is counted, so no count discloses a hidden item. Absent for the system and for the
+   * snapshot of a person's own delete, which no reader checks.
    */
   reader?: DatabaseReader;
 }

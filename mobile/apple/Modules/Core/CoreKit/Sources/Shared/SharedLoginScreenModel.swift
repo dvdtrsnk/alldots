@@ -60,13 +60,11 @@ extension SharedLoginScreenModel {
 
     static func action(_ action: LoginAction) -> any SharedSDK.LoginAction {
         switch action {
-        case .signIn(let server, let email, let password):
-            SharedSDK.LoginActionSignIn(server: server, email: email, password: password)
-        case .forgotPassword(let server, let email):
-            SharedSDK.LoginActionForgotPassword(server: server, email: email)
+        case .signIn(let email, let password): SharedSDK.LoginActionSignIn(email: email, password: password)
+        case .forgotPassword(let email): SharedSDK.LoginActionForgotPassword(email: email)
         case .edited: SharedSDK.LoginActionEdited.shared
-        case .signInWith(let server, let provider):
-            SharedSDK.LoginActionSignInWith(server: server, provider: Self.sharedProvider(provider))
+        case .emailEdited(let email): SharedSDK.LoginActionEmailEdited(email: email)
+        case .signInWith(let provider): SharedSDK.LoginActionSignInWith(provider: Self.sharedProvider(provider))
         case .browserReturned(let callbackUrl): SharedSDK.LoginActionBrowserReturned(callbackUrl: callbackUrl)
         case .appleAuthorized(let identityToken, let authorizationCode, let givenName, let familyName):
             SharedSDK.LoginActionAppleAuthorized(
@@ -84,6 +82,7 @@ extension SharedLoginScreenModel {
         switch onEnum(of: effect) {
         case .openBrowser(let open): .openBrowser(url: open.url)
         case .askApple(let ask): .askApple(nonce: ask.nonce)
+        case .openDebugMenu: .openDebugMenu
         }
     }
 
@@ -105,7 +104,6 @@ extension SharedLoginScreenModel {
 
     private static func failure(_ failure: SharedSDK.ProviderSignInFailure) -> ProviderSignInFailure {
         switch failure {
-        case .noServer: .noServer
         case .notLinked: .notLinked
         case .unavailable: .unavailable
         case .failed: .failed

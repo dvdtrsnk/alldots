@@ -373,6 +373,23 @@ async function drained(fixture: Fixture, connections: readonly Connection[]): Pr
 const aboutDatabase = (connection: Inbox, databaseId: string) =>
   connection.frames.filter((frame) => frame.databaseId === databaseId);
 const ofScope = (connection: Inbox, scope: string) => connection.frames.filter((frame) => frame.scope === scope);
+const aboutItems = (connection: Inbox, itemIds: readonly string[]) =>
+  connection.frames.filter((frame) => typeof frame.itemId === "string" && itemIds.includes(frame.itemId));
+
+/** A Pages subpage below `hostItemId`, made by the page operation, and the database it lies in. */
+async function subpageBelow(fixture: Fixture, hostItemId: string): Promise<{ id: string; databaseId: string }> {
+  return inTenant(fixture, async (chokePoint) => {
+    const created = await createDocStore(runtimePool).createSubpage(
+      { parent: { itemId: hostItemId }, title: "Notes" },
+      "user",
+    );
+    const id = created.pages[0]?.pageItemId;
+    if (!id) throw new Error("The subpage was not created");
+    const item = await chokePoint.findItem(id);
+    if (!item) throw new Error("The subpage is missing");
+    return { id, databaseId: item.databaseId };
+  });
+}
 
 beforeAll(async () => {
   adminPool = getTestPool();
@@ -452,6 +469,72 @@ describe("realtime frames about the databases of a disabled app module", () => {
       await drained(owner, [phone, laptop]);
       expect(aboutDatabase(phone, databaseId)).toEqual([]);
       expect(aboutDatabase(laptop, databaseId)).toEqual([]);
+    });
+  });
+
+  describe.each(APP_MODULE_KEYS)("item invalidations of the pages below an item of the %s database", (key) => {
+    it("are withheld while the app module is off, though the Pages database is open, and sent to every socket of the tenant, and no other tenant's, while it is on", async () => {
+      await startServer();
+      const phone = await connect("phone", owner);
+      const laptop = await connect("laptop", owner);
+      const other = await connect("other", foreign);
+      wireHooks();
+      const docs = createDocStore(runtimePool);
+      const rename = (pageItemId: string) =>
+        runInTenant(owner.tenantId, () => docs.renamePage({ pageItemId, title: `Renamed ${randomUUID()}` }, "user"));
+
+      const host = await inTenant(owner, (chokePoint) =>
+        chokePoint.createItem({ databaseId: owner.databaseIds[key], properties: { name: "Host" } }),
+      );
+      const subpage = await subpageBelow(owner, host.id);
+      const deeper = await subpageBelow(owner, subpage.id);
+      await rename(subpage.id);
+      await inTenant(owner, (chokePoint) => chokePoint.softDeleteItem(deeper.databaseId, deeper.id));
+      await drained(owner, [phone, laptop]);
+      expect(aboutItems(phone, [subpage.id, deeper.id])).toEqual([]);
+      expect(aboutItems(laptop, [subpage.id, deeper.id])).toEqual([]);
+
+      await setModules(owner, { [key]: true });
+      await drained(owner, [phone, laptop]);
+      phone.frames.length = 0;
+      laptop.frames.length = 0;
+      const openPage = await subpageBelow(owner, host.id);
+      await rename(subpage.id);
+      await waitUntil(() =>
+        [phone, laptop].every(
+          (connection) =>
+            aboutItems(connection, [openPage.id]).length > 0 && aboutItems(connection, [subpage.id]).length > 0,
+        ),
+      );
+      await drained(owner, [phone, laptop]);
+      for (const connection of [phone, laptop]) {
+        expect(connection.frames).toContainEqual(
+          expect.objectContaining({
+            type: "invalidate",
+            scope: "item",
+            databaseId: openPage.databaseId,
+            itemId: openPage.id,
+            op: "create",
+          }),
+        );
+        expect(connection.frames).toContainEqual(
+          expect.objectContaining({ scope: "item", itemId: subpage.id, op: "update" }),
+        );
+      }
+      expect(aboutItems(other, [openPage.id, subpage.id])).toEqual([]);
+
+      await setModules(owner, { [key]: false });
+      await drained(owner, [phone, laptop]);
+      phone.frames.length = 0;
+      laptop.frames.length = 0;
+      await rename(openPage.id);
+      await inTenant(owner, async (chokePoint) => {
+        await chokePoint.softDeleteItem(openPage.databaseId, openPage.id);
+        await chokePoint.restoreItem(openPage.databaseId, openPage.id);
+      });
+      await drained(owner, [phone, laptop]);
+      expect(aboutItems(phone, [openPage.id, subpage.id, deeper.id])).toEqual([]);
+      expect(aboutItems(laptop, [openPage.id, subpage.id, deeper.id])).toEqual([]);
     });
   });
 
@@ -766,6 +849,45 @@ describe("realtime frames about the databases of a disabled app module", () => {
       await waitUntil(() => phone.documents.includes(page.doc.id));
     });
 
+    /**
+     * A subpage of the host's page, with a document. It is an item of the open Pages database, and closes with the
+     * app module of its host like the page operations do.
+     */
+    async function subpageOf(host: { item: { id: string } }) {
+      return inTenant(owner, async () => {
+        const docs = createDocStore(runtimePool);
+        const created = await docs.createSubpage({ parent: { itemId: host.item.id }, title: "Notes" }, "user");
+        const itemId = created.pages[0]?.pageItemId;
+        if (!itemId) throw new Error("The subpage was not created");
+        await docs.putBlock(itemId, { id: "root", flavour: "page" }, "system");
+        const doc = await docs.getDoc(itemId);
+        if (!doc) throw new Error("The subpage document was not created");
+        return { item: { id: itemId }, doc };
+      });
+    }
+
+    it("refuses doc:open of a subpage of an item of a closed database and sends no document invalidation for it, until the app module is on", async () => {
+      await startServer();
+      const phone = await connect("phone", owner);
+      wireHooks();
+      const recipe = await pageOf(owner, owner.databaseIds.recipes, { name: "Soup" });
+      const subpage = await subpageOf(recipe);
+
+      open(phone, subpage.doc.id);
+      await edit(owner, subpage.item.id, "closed-edit");
+      await drained(owner, [phone]);
+      await settle(1300);
+      expect(phone.documents).toEqual([]);
+      expect(ofScope(phone, "doc")).toEqual([]);
+
+      await setModules(owner, { recipes: true });
+      open(phone, subpage.doc.id);
+      await waitUntil(() => phone.documents.includes(subpage.doc.id));
+      await edit(owner, subpage.item.id, "open-edit");
+      await waitUntil(() => ofScope(phone, "doc").length > 0);
+      expect(ofScope(phone, "doc")).toEqual([expect.objectContaining({ scope: "doc", docId: subpage.doc.id })]);
+    });
+
     it("sends no document invalidation for an edit of a page of a closed database, and sends it once the app module is on", async () => {
       await startServer();
       const phone = await connect("phone", owner);
@@ -871,6 +993,24 @@ describe("realtime frames about the databases of a disabled app module", () => {
 
         expect(acks(socket)).toHaveLength(1);
         expect(await countUpdates(page.doc.id)).toBe(stored);
+      });
+
+      it("closes the subpage of the app module's item with it: no content, no acknowledgement, and the subscription ends", async () => {
+        await setModules(owner, { recipes: true });
+        const subpage = await subpageOf(await pageOf(owner, owner.databaseIds.recipes, { name: "Soup" }));
+        const socket = new FakeSocket();
+        await registry.handleOpen(asSocket(socket), owner.tenantId, subpage.doc.id);
+        expect(socket.sent).toHaveLength(1);
+        const stored = await countUpdates(subpage.doc.id);
+
+        await setModules(owner, { recipes: false });
+        await registry.handleBinaryFrame(asSocket(socket), owner.tenantId, subpage.doc.id, syncStep1());
+        await registry.handleBinaryFrame(asSocket(socket), owner.tenantId, subpage.doc.id, updateOf("x", "refused"));
+        expect(acks(socket)).toEqual([]);
+        expect(await countUpdates(subpage.doc.id)).toBe(stored);
+        await editAndFanOut(subpage, "while-off");
+
+        expect(socket.sent).toHaveLength(1);
       });
 
       it("refuses an update that was waiting for the switch that closes the page's database", async () => {
@@ -1197,6 +1337,74 @@ describe("realtime frames about the databases of a disabled app module", () => {
         await gate.close();
 
         expect(arrived).toEqual(sent ? ["relation", "after"] : ["after"]);
+      });
+    });
+
+    describe("of the item an invalidation names", () => {
+      async function itemsOf(fixture: Fixture) {
+        const book = await inTenant(fixture, (chokePoint) =>
+          chokePoint.createItem({ databaseId: fixture.databaseIds.books, properties: { name: "Dune" } }),
+        );
+        const person = await inTenant(fixture, (chokePoint) =>
+          chokePoint.createItem({ databaseId: fixture.databaseIds.people, properties: { name: "Alice" } }),
+        );
+        const subpage = await subpageBelow(fixture, book.id);
+        const { rows } = await adminPool.query<{ id: string; database_id: string }>(
+          `SELECT i.id, i.database_id FROM databases d JOIN items i ON i.id = d.owner_project_item_id WHERE d.id = $1`,
+          [fixture.databaseIds.books],
+        );
+        const systemProject = rows[0];
+        if (!systemProject) throw new Error("The Books database has no system project");
+        return [
+          { name: "a subpage of an item of a closed database", hidden: true, ...subpage },
+          { name: "a page below that subpage", hidden: true, ...(await subpageBelow(fixture, subpage.id)) },
+          {
+            name: "the system project of a closed database",
+            hidden: true,
+            id: systemProject.id,
+            databaseId: systemProject.database_id,
+          },
+          { name: "an item of an open database", hidden: false, id: person.id, databaseId: person.databaseId },
+          {
+            name: "a subpage of an item of an open database",
+            hidden: false,
+            ...(await subpageBelow(fixture, person.id)),
+          },
+        ];
+      }
+
+      it.each([
+        { name: "withholds those that are hidden while the app module is off", booksOn: false },
+        { name: "sends all of them once the app module is on", booksOn: true },
+      ])("$name, whichever of an item and a relation invalidation names them", async ({ booksOn }) => {
+        const items = await itemsOf(owner);
+        await setModules(owner, { books: booksOn });
+        const gate = createClosedDatabaseGate(runtimePool);
+        const arrived: string[] = [];
+        const messages = items.flatMap((item) => [
+          { item, label: `item: ${item.name}`, message: itemMessage(item.databaseId, item.id) },
+          {
+            item,
+            label: `relation: ${item.name}`,
+            message: {
+              type: "invalidation",
+              scope: "relation",
+              databaseId: item.databaseId,
+              counterpartDatabaseId: owner.databaseIds.people,
+              itemId: item.id,
+              propertyKey: null,
+              op: "put",
+            } satisfies DatabaseInvalidation,
+          },
+        ]);
+
+        for (const { label, message } of messages) gate.admit(owner.tenantId, message, () => arrived.push(label));
+        gate.admit(owner.tenantId, itemMessage(owner.databaseIds.people, randomUUID()), () => arrived.push("after"));
+        await waitUntil(() => arrived.includes("after"));
+        await gate.close();
+
+        const sent = messages.filter(({ item }) => booksOn || !item.hidden).map(({ label }) => label);
+        expect(arrived).toEqual([...sent, "after"]);
       });
     });
 

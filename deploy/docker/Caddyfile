@@ -1,0 +1,63 @@
+# The Docker host's only public entry point, shared by both environments: TLS (automatic
+# Let's Encrypt) and routing only. Each site proxies to its environment's api container, which
+# alldots-deploy publishes on the host's loopback. No auth, rate limiting or IP filtering here;
+# that stays in alldots-api.
+(api) {
+	encode zstd gzip
+
+	header Strict-Transport-Security "max-age=31536000"
+
+	# Everything except `POST /api/files` is capped at 16 MB; only the streamed upload route may
+	# send up to 2 GB.
+	@files {
+		method POST
+		path /api/files
+	}
+	request_body @files {
+		max_size 2GB
+	}
+	@notfiles {
+		not {
+			method POST
+			path /api/files
+		}
+	}
+	request_body @notfiles {
+		max_size 16MB
+	}
+
+	# The query string can carry a setup or password-reset token, so it is cut from the logged
+	# URI, and Referer is dropped for the same reason.
+	log {
+		output stderr
+		format filter {
+			wrap json
+			fields {
+				request>uri regexp "[?].*" ""
+				request>headers>Referer delete
+			}
+		}
+	}
+}
+
+api.alldots.app {
+	import api
+	@backend path /api/* /mcp /healthz
+	handle @backend {
+		reverse_proxy 127.0.0.1:18080
+	}
+	handle {
+		respond 404
+	}
+}
+
+api-dev.alldots.app {
+	import api
+	@backend path /api/* /mcp /healthz
+	handle @backend {
+		reverse_proxy 127.0.0.1:18081
+	}
+	handle {
+		respond 404
+	}
+}

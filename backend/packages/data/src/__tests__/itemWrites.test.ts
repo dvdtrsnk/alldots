@@ -5,7 +5,7 @@ import { getTenantZeroId } from "../testSupport/testDb.js";
 import { createItemWithClient, updateItemWithClient } from "../chokePoint/itemWrites.js";
 import type { Pool } from "pg";
 import { CORE_TASK_NAMES } from "@alldots/queue";
-import { getTestPool, resetDatabase } from "../testSupport/testDb.js";
+import { createTestProjectItem, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "../errors.js";
 import { withTransaction } from "../db/pool.js";
@@ -431,16 +431,11 @@ describe("choke-point itemWrites", () => {
 
     it("first create fires the onItemEvent heartbeat and a create invalidation once; a same-key replay fires neither", async () => {
       const db = await makeMoviesDb();
-      const { rows: projectRows } = await pool.query<{ id: string }>(
-        "SELECT id FROM databases WHERE owner_module_id = 'projects'",
-      );
-      const { rows: projectItemRows } = await pool.query<{ id: string }>(
-        "SELECT id FROM items WHERE database_id = $1 LIMIT 1",
-        [projectRows[0]!.id],
-      );
+      // Not a seeded project: the one of an app module that is off would keep its heartbeats from firing.
+      const projectItemId = await createTestProjectItem(pool);
       const heartbeat = await withTransaction(pool, (client) =>
         createHeartbeat(client, {
-          projectItemId: projectItemRows[0]!.id,
+          projectItemId,
           name: "On create",
           rule: { kind: "onItemEvent", databaseId: db.id, event: "create" },
           actionId: "noop",
@@ -799,12 +794,8 @@ describe("title validation on item writes", () => {
   it("publishes neither invalidation nor heartbeat jobs for rejected user and agent creates", async () => {
     await seedSystem(pool);
     const db = await makeDb();
-    const projects = await pool.query<{ id: string }>("SELECT id FROM databases WHERE owner_module_id = 'projects'");
-    const project = await pool.query<{ id: string }>("SELECT id FROM items WHERE database_id = $1 LIMIT 1", [
-      projects.rows[0]?.id,
-    ]);
-    const projectId = project.rows[0]?.id;
-    if (!projectId) throw new Error("missing seeded project");
+    // Not a seeded project: the one of an app module that is off would keep its heartbeats from firing.
+    const projectId = await createTestProjectItem(pool);
     const heartbeat = await withTransaction(pool, (client) =>
       createHeartbeat(client, {
         projectItemId: projectId,

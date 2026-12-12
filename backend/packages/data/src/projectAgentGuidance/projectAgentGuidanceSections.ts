@@ -7,6 +7,7 @@ import {
   parseProjectAgentGuidanceMarkdown,
   type ProjectAgentGuidanceSections,
 } from "@alldots/shared";
+import { isAppModuleSatellite } from "../appModules/closedAppModuleDatabases.js";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "../errors.js";
 import { guidanceReferenceStore, projectAgentGuidanceStore } from "../projectAgentGuidanceStore.js";
 import { guidanceDriftHeartbeatStore } from "../guidanceDrift/guidanceDriftHeartbeatStore.js";
@@ -20,17 +21,25 @@ const empty = (): ProjectAgentGuidanceSections => ({
   generalInstructions: "",
 });
 
-async function requireProject(tx: PoolClient, projectItemId: string): Promise<void> {
+/**
+ * The project the signed-in person's guidance routes work on: a live Projects item that is not the system project of a
+ * disabled app module (a satellite), which answers `NotFoundError` as a project that does not exist. Every route that
+ * reads or writes the guidance of a project, or the drift findings about it, asks here. `isAppModuleSatellite` holds the
+ * switch rows `FOR SHARE` until the transaction ends, so a `PATCH /api/app-modules` that disables the app module waits
+ * for a request that found the project open.
+ */
+export async function requireProjectOpenToPerson(tx: PoolClient, projectItemId: string): Promise<void> {
   try {
     await guidanceReferenceStore.requireProjectsItem(tx, projectItemId);
   } catch (error) {
     if (error instanceof GuidanceReferenceNotFoundError) throw new NotFoundError("Project not found");
     throw error;
   }
+  if (await isAppModuleSatellite(tx, projectItemId)) throw new NotFoundError("Project not found");
 }
 
 export async function loadGuidanceSections(tx: PoolClient, projectItemId: string) {
-  await requireProject(tx, projectItemId);
+  await requireProjectOpenToPerson(tx, projectItemId);
   const row = await projectAgentGuidanceStore.load(tx, projectItemId);
   return {
     sections: row ? parseProjectAgentGuidanceMarkdown(row.markdown) : empty(),
@@ -48,7 +57,7 @@ export async function saveGuidanceSections(
     expectedUpdatedAt: string | null;
   },
 ) {
-  await requireProject(tx, input.projectItemId);
+  await requireProjectOpenToPerson(tx, input.projectItemId);
   const reserved = findReservedHeading(input.sections);
   if (reserved)
     throw new ValidationError("Reserved heading in section", {

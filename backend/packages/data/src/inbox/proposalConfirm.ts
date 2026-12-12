@@ -13,6 +13,7 @@ import { pageContentV2Schema } from "./proposalEnvelope.js";
 import { insertProposalPageContent } from "./proposalPageContent.js";
 import { insertProposalPageSections } from "./proposalPageSections.js";
 import { assertProposalVersion, incompatibleStatusError } from "./proposalPreconditions.js";
+import { assertProposalTargetsOpen } from "./proposalClosedTargets.js";
 import { appendHistoryEntry, parseStoredProposalEnvelope, type ProposalEnvelope } from "./inboxTickAction.js";
 import { insertItemOrigins } from "./itemOriginsStore.js";
 import { requireRelationPropertyId, resolveItemOriginSource } from "./proposalItemOrigin.js";
@@ -133,7 +134,9 @@ function credentialNotAllowed(): ValidationError {
  * - `newOptions` are created before the item, so options, item and card commit together.
  * - Edges written or deleted on existing items are recorded in the confirmation entry, so undo reverses only those.
  *
- * `ifVersion` is checked after the lock, the `confirmed` answer and the refusal of other statuses (409).
+ * `ifVersion` is checked after the lock, the `confirmed` answer and the refusal of other statuses (409). A card whose
+ * envelope writes to a database of a disabled app module is refused with 403 `app_module_disabled` once it is
+ * locked, whatever its status, and nothing is written.
  */
 export async function confirmProposalWithClient(
   client: PoolClient,
@@ -144,6 +147,7 @@ export async function confirmProposalWithClient(
   ifVersion?: string,
 ): Promise<ItemRow> {
   const proposal = await lockLiveProposal(client, config.processingProposalsDatabaseId, proposalId);
+  await assertProposalTargetsOpen(client, proposal);
   const status = proposal.properties.status;
   if (status === "confirmed") return proposal;
   if (status !== "proposed") {

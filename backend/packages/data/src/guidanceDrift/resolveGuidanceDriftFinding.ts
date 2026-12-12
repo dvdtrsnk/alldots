@@ -1,5 +1,6 @@
 import type { PoolClient } from "pg";
 import { parseProjectAgentGuidanceMarkdown, validateGuidanceDriftContradiction } from "@alldots/shared";
+import { isAppModuleSatellite } from "../appModules/closedAppModuleDatabases.js";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "../errors.js";
 import { projectAgentGuidanceStore } from "../projectAgentGuidanceStore.js";
 import { saveGuidanceSections } from "../projectAgentGuidance/projectAgentGuidanceSections.js";
@@ -7,6 +8,11 @@ import { writeNotification } from "../notifications/notify.js";
 import { resolveGuidanceDriftProblem } from "../semp/guidanceProblemWriter.js";
 import { agentGuidanceDriftFindingsStore } from "./agentGuidanceDriftFindingsStore.js";
 
+/**
+ * A finding of the system project of a disabled app module is a finding that does not exist, so the person resolves
+ * nothing of it and its guidance stays as it is. `isAppModuleSatellite` holds the switch rows `FOR SHARE` until the
+ * transaction ends, like the guidance routes.
+ */
 export async function resolveGuidanceDriftFinding(
   tx: PoolClient,
   input: {
@@ -21,7 +27,8 @@ export async function resolveGuidanceDriftFinding(
     [input.findingId],
   );
   const projectId = found.rows[0]?.project_item_id;
-  if (!projectId) throw new NotFoundError("Guidance drift finding not found");
+  if (!projectId || (await isAppModuleSatellite(tx, projectId)))
+    throw new NotFoundError("Guidance drift finding not found");
   const guidance = await projectAgentGuidanceStore.loadForUpdate(tx, projectId);
   if (!guidance) throw new NotFoundError("Guidance drift finding not found");
   const sections = parseProjectAgentGuidanceMarkdown(guidance.markdown);

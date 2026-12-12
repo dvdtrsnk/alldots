@@ -21,8 +21,13 @@ import { TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { getProfileAccountSummary } from "../tenancy/profileAccountSummary.js";
 import { setAppModulesForTest } from "../testSupport/appModuleFixtures.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
+import { purgeExpiredArchivedDatabases } from "../trash/purgeArchivedDatabases.js";
 import { handleItemTrashPurgeSweepTask, purgeExpiredTrash } from "../trash/purgeExpiredTrash.js";
-import { createTrashItemsRouteHandler, createTrashRestoreRouteHandler } from "../trash/trashRouteHandlers.js";
+import {
+  createTrashDatabasesRouteHandler,
+  createTrashItemsRouteHandler,
+  createTrashRestoreRouteHandler,
+} from "../trash/trashRouteHandlers.js";
 
 // A disabled app module's trash is hidden from the trash routes and stays in place through the purge sweep. Every
 // switch goes through the production path (`PATCH /api/app-modules`); a new tenant starts with every app module off.
@@ -443,6 +448,96 @@ describe("an item under an item of a disabled app module", () => {
       expect(await stillPresent(trashed)).toEqual([]);
     },
   );
+});
+
+/** What `GET /api/trash/databases` answers: the ids it lists and its count. */
+async function archivedDatabases(): Promise<{ ids: string[]; totalCount: number }> {
+  const answer = await inTenant(() => createTrashDatabasesRouteHandler(dataPool)());
+  expect(answer.status).toBe(200);
+  const body = z
+    .object({ databases: z.array(z.object({ id: z.string() }).loose()), totalCount: z.number() })
+    .parse(JSON.parse(JSON.stringify(answer.body)));
+  return { ids: body.databases.map((database) => database.id), totalCount: body.totalCount };
+}
+
+async function accountTrashDatabases(): Promise<number> {
+  const summary = await inTenant(() => getProfileAccountSummary(dataPool, { userId: randomUUID() }));
+  return summary.trashDatabases;
+}
+
+/** Whether the database still exists, and whether it is still archived: ground truth, read as the superuser. */
+async function databaseState(databaseId: string): Promise<"purged" | "archived" | "live"> {
+  const { rows } = await adminPool.query<{ archived: boolean }>(
+    "SELECT archived_at IS NOT NULL AS archived FROM databases WHERE id = $1",
+    [databaseId],
+  );
+  const row = rows[0];
+  return row === undefined ? "purged" : row.archived ? "archived" : "live";
+}
+
+async function purgeDeadlinePassed(...databaseIds: string[]): Promise<void> {
+  const result = await adminPool.query(
+    "UPDATE databases SET purge_at = now() - interval '1 day' WHERE id = ANY($1::uuid[]) AND archived_at IS NOT NULL",
+    [databaseIds],
+  );
+  expect(result.rowCount).toBe(databaseIds.length);
+}
+
+describe("an archived inline database under an item of a disabled app module", () => {
+  /** An archived inline database owned by a Book, and an archived database of no item as the control. */
+  async function archivedUnderBook(): Promise<{ inline: string; control: string }> {
+    await setModules({ books: true });
+    const book = await createItem(BOOKS_MODULE_ID, `Hidden book ${randomUUID()}`);
+    const inline = await inTenant(() => chokePoint.createDatabase({ name: "Margin notes", parentItemId: book.id }));
+    const control = await inTenant(() => chokePoint.createDatabase({ name: "Control notes" }));
+    await inTenant(() => chokePoint.archiveDatabase(inline.id));
+    await inTenant(() => chokePoint.archiveDatabase(control.id));
+    return { inline: inline.id, control: control.id };
+  }
+
+  it("is left out of the archived databases and their count, and answered as a missing database by a restore, while the app module is off", async () => {
+    const { inline, control } = await archivedUnderBook();
+    expect(await archivedDatabases()).toEqual({ ids: expect.arrayContaining([inline, control]), totalCount: 2 });
+    expect(await accountTrashDatabases()).toBe(2);
+    await setModules({ books: false });
+
+    expect(await archivedDatabases()).toEqual({ ids: [control], totalCount: 1 });
+    expect(await accountTrashDatabases()).toBe(1);
+    expect(await restoreDatabases([inline])).toEqual([{ id: inline, kind: "database", status: "not_found" }]);
+    expect(await databaseState(inline)).toBe("archived");
+
+    await setModules({ books: true });
+    expect(await archivedDatabases()).toEqual({ ids: expect.arrayContaining([inline, control]), totalCount: 2 });
+    expect(await restoreDatabases([inline])).toEqual([{ id: inline, kind: "database", status: "restored" }]);
+    expect(await databaseState(inline)).toBe("live");
+  });
+
+  it("stays through the purge sweep while the app module is off, and is purged by the first sweep after it is on", async () => {
+    const { inline, control } = await archivedUnderBook();
+    await purgeDeadlinePassed(inline, control);
+    await setModules({ books: false });
+
+    expect(await inTenant(() => purgeExpiredArchivedDatabases(dataPool, fakeStorage()))).toBe(1);
+    expect([await databaseState(inline), await databaseState(control)]).toEqual(["archived", "purged"]);
+
+    await setModules({ books: true });
+    expect(await inTenant(() => purgeExpiredArchivedDatabases(dataPool, fakeStorage()))).toBe(1);
+    expect(await databaseState(inline)).toBe("purged");
+  });
+
+  it("makes a purge wait for the PATCH that disables the app module and leave the database alone", async () => {
+    const { inline } = await archivedUnderBook();
+    await purgeDeadlinePassed(inline);
+    const patch = await holdDisabling("books");
+
+    const purging = inTenant(() => purgeExpiredArchivedDatabases(dataPool, fakeStorage()));
+    const waited = await waitUntilBlockedBy(patch.pid);
+    await patch.commit();
+
+    expect(waited).toBe(true);
+    expect(await purging).toBe(0);
+    expect(await databaseState(inline)).toBe("archived");
+  });
 });
 
 describe("a rollup over a disabled app module in a trashed item", () => {

@@ -1,19 +1,16 @@
-import type { Pool, PoolClient } from "pg";
+import type { Pool } from "pg";
 import { z } from "zod";
 import { createLogger } from "@alldots/shared";
 import { findOrCreateBlob, lockBlobById } from "../blobs/blobsStore.js";
-import * as databasesStore from "../chokePoint/databasesStore.js";
 import { updateItemWithClient } from "../chokePoint/itemWrites.js";
 import * as itemsStore from "../chokePoint/itemsStore.js";
 import { runAfterCommit, withClient, withTransaction } from "../db/pool.js";
 import { ConflictError, NotFoundError, UpstreamUnavailableError, ValidationError } from "../errors.js";
 import { LocalFsBlobStorageWriter, resolveBlobStorageDir, type BlobStorageWriter } from "../mail/blobStorage.js";
 import { notifyInvalidation } from "../realtimeHook.js";
-import { BOOKS_MODULE_ID, MOVIES_MODULE_ID } from "../seed/libraryModuleKeys.js";
-import type { DatabaseRow } from "../types.js";
 import { getCoverCandidate, listCoverCandidates } from "./coverCandidatesStore.js";
 import { resetItemAutomationToPending } from "./itemAutomationStore.js";
-import { readJobConfig } from "./libraryAutomationRouteHandlers.js";
+import { locateLibraryItem, readJobConfig } from "./libraryAutomationRouteHandlers.js";
 import { disposeLibraryCover, prepareLibraryCover } from "./libraryCoverStorage.js";
 import { COVER_OVERRIDE_KEY, COVER_REMOVED_KEY, COVER_SOURCE_KEY } from "./libraryModuleContract.js";
 import { enqueueLibraryMetadataProcessing } from "./libraryMetadataJob.js";
@@ -41,26 +38,11 @@ function parseCandidateIndex(params: Record<string, string>): number {
   return Number(params.index);
 }
 
-/** A missing id, another tenant's id, a trashed item and a non-library item are the same 404. */
-async function locateLibraryItem(client: PoolClient, itemId: string): Promise<DatabaseRow> {
-  const [located] = await itemsStore.getItemsByIdsIncludingDeleted(client, [itemId]);
-  const database = located ? await databasesStore.getDatabase(client, located.databaseId) : null;
-  if (
-    !located ||
-    located.deletedAt ||
-    !database ||
-    (database.ownerModuleId !== BOOKS_MODULE_ID && database.ownerModuleId !== MOVIES_MODULE_ID)
-  ) {
-    throw new NotFoundError("Item not found");
-  }
-  return database;
-}
-
 /** Reads the stored table only; makes no external request. */
 export function createLibraryCoverCandidatesListRouteHandler(pool: Pool) {
   return async (ctx: RouteParams & RouteUser): Promise<CustomRouteResult> => {
     const itemId = parseItemId(ctx.params);
-    const candidates = await withClient(pool, async (client) => {
+    const candidates = await withTransaction(pool, async (client) => {
       await locateLibraryItem(client, itemId);
       return listCoverCandidates(client, itemId);
     });

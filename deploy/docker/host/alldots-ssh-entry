@@ -1,0 +1,28 @@
+#!/bin/sh
+# The forced command of every deploy key (`restrict,command="alldots-ssh-entry <env>"` in the
+# deploy user's root-owned authorized_keys). It runs as that environment's deploy user and
+# accepts exactly two requests in SSH_ORIGINAL_COMMAND:
+#
+#   deploy <label>   with the source archive on stdin
+#   status
+#
+# and hands them to alldots-deploy through the sudoers rule that pins the environment name.
+set -eu
+set -f
+env_name="$1"
+# shellcheck disable=SC2086
+set -- ${SSH_ORIGINAL_COMMAND:-}
+case "${1:-}" in
+  deploy)
+    [ $# -eq 2 ] || { echo "usage: deploy <label>" >&2; exit 64; }
+    exec sudo -n /usr/local/sbin/alldots-deploy "$env_name" deploy "$2"
+    ;;
+  status)
+    [ $# -eq 1 ] || { echo "usage: status" >&2; exit 64; }
+    exec sudo -n /usr/local/sbin/alldots-deploy "$env_name" status
+    ;;
+  *)
+    echo "allowed: 'deploy <label>' (source archive on stdin) or 'status'" >&2
+    exit 64
+    ;;
+esac

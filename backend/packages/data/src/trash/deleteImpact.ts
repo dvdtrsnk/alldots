@@ -50,8 +50,10 @@ function withoutRelatedOmit(resolver: RelatedResolver): RelatedResolver {
  * `null` when the item does not exist, is trashed, or belongs to another tenant (all answer alike). The parts are
  * separate statements, so the caller opens a `repeatable_read` transaction. `related` drops the manifest `omit`
  * lists, since a delete confirmation states every connected collection. The subtree walk passes through trashed rows
- * like the delete cascade. Anything the `reader` may not read is left out; a `reader` without `read` access to the
- * item's database is refused as `forbidden`. No reader (a person) sees every database.
+ * like the delete cascade. Anything the `reader` may not read is left out; an agent or external client without `read`
+ * access to the item's database is refused as `forbidden`. The signed-in person (`PERSON_READER`) is not shown the
+ * closed databases of disabled app modules or their satellites, and an item in one answers `NotFoundError` or `null`,
+ * as an item that does not exist. No reader (the system) sees every database.
  */
 export async function computeDeleteImpact(
   client: PoolClient,

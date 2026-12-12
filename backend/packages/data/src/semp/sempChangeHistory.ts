@@ -1,6 +1,7 @@
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import type { SempThreadChange } from "@alldots/shared";
+import { listAppModuleHiddenItemIds } from "../appModules/appModuleHiddenItems.js";
 import { boundValue } from "../agentRuns/agentRunStepPages.js";
 import { sensitiveSourceDatabaseIdsByItem } from "../agentGrants/inheritedSensitivity.js";
 import { listDatabaseLabelsByIds } from "../chokePoint/databasesStore.js";
@@ -55,6 +56,11 @@ async function relationKeysByDatabase(client: PoolClient, databaseIds: string[])
  * The cards of each message of one history page, in `storedChanges` order; `undefined` for a message without a
  * readable entry, and malformed entries are left out.
  *
+ * A card names its item, so it is left out while a disabled app module hides that item (`listAppModuleHiddenItemIds`),
+ * before anything of the item is resolved; a message whose cards are all left out gets `undefined`. The stored entries
+ * are not changed, so the cards are served again once the app module is on. The switches are read without a lock, as
+ * the other listings do.
+ *
  * A fixed number of batched statements per page, however many cards; none for a page without entries.
  * An item in, or inheriting from, a sensitive database resolves with label, database key and state only and
  * carries no `before`. An item outside the tenant scope or the named database is purged and has no values.
@@ -63,7 +69,15 @@ export async function resolveSempHistoryChanges(
   client: PoolClient,
   storedChanges: readonly unknown[],
 ): Promise<(SempThreadChange[] | undefined)[]> {
-  const perMessage = storedChanges.map(parseStoredChanges);
+  const stored = storedChanges.map(parseStoredChanges);
+  const hiddenItemIds = await listAppModuleHiddenItemIds(
+    client,
+    stored.flatMap((messageEntries) => messageEntries.map((entry) => entry.itemId)),
+    { lock: "" },
+  );
+  const perMessage = stored.map((messageEntries) =>
+    messageEntries.filter((entry) => !hiddenItemIds.has(entry.itemId.toLowerCase())),
+  );
   const entries = perMessage.flat();
   if (entries.length === 0) return perMessage.map(() => undefined);
 
