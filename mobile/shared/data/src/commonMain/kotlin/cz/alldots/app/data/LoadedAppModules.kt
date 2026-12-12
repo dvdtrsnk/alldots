@@ -41,10 +41,10 @@ private fun AppModulesDto.enabledByKey(): Map<AppModuleKey, Boolean> =
  * when the lists are equal. A window's own successful `PATCH` hands the list it was answered with to [learn], so a
  * switch made here is not applied twice.
  *
- * Every store of a list keeps the one stamped highest ([keep]). A list read is stamped with the count its request went
- * out under, or with the count after its own apply when that apply is the only switch since the request went out. A
- * list read before any other switch was applied is therefore never trusted after it, whichever of the reads and the
- * switches finish first.
+ * Every store of a list keeps the one stamped highest ([keep]), whichever account it belongs to. A list read is
+ * stamped with the count its request went out under, or with the count after its own apply when that apply is the only
+ * switch since the request went out. A list read before any other switch was applied is therefore never trusted after
+ * it, whichever of the reads and the switches finish first.
  */
 @OptIn(ExperimentalAtomicApi::class)
 internal class LoadedAppModules(private val api: AuthenticatedApi) {
@@ -89,11 +89,15 @@ internal class LoadedAppModules(private val api: AuthenticatedApi) {
         if (read is RepositoryResult.Content) keep(LoadedList(account, read.value.enabledByKey(), switches))
     }
 
-    /** Stores [list] unless the loaded list of the same account is stamped higher, which is what a later switch left. */
+    /**
+     * Stores [list] unless the loaded list is stamped higher, which is what a later switch left. The count is the
+     * process's and not an account's, so the stamps of two accounts compare too: a read that was overtaken never
+     * replaces a list that a later read of another account stored.
+     */
     private fun keep(list: LoadedList) {
         while (true) {
             val current = loaded.load()
-            if (current != null && current.account == list.account && current.switches > list.switches) return
+            if (current != null && current.switches > list.switches) return
             if (loaded.compareAndSet(current, list)) return
         }
     }

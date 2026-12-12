@@ -303,6 +303,24 @@ class LoadedAppModulesTest {
         assertEquals(1, other.appModuleSwitches())
     }
 
+    @Test fun `a read that another account overtook does not replace the list that account loaded`() = runTest {
+        val shared = layer()
+        val first = api(shared)
+        val other = api(shared, token = "other")
+
+        // The list of the first account is read under the count 0, and the other account loads its own, stamped
+        // higher, before that read is answered.
+        refreshWhile(first) {
+            other.appModulesSwitched()
+            other.loadedAppModules.refresh()
+        }
+        // The server's list changes, and the other account compares it with the one it loaded.
+        listed = BOOKS_OFF
+        other.loadedAppModules.refresh()
+
+        assertEquals(2, other.appModuleSwitches())
+    }
+
     @Test fun `a read that a switch made by the same window overtook is not trusted after it`() = runTest {
         val api = api()
         api.loadedAppModules.refresh()
