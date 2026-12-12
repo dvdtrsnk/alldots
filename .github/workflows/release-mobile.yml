@@ -1,0 +1,33 @@
+name: Release mobile
+
+# Placeholder. How the Android and Apple apps are signed and where their release builds go
+# (Play Console, App Store Connect / TestFlight) is not decided yet, so this workflow builds
+# and uploads nothing. Today an iOS Ad Hoc build is produced and installed by hand on the
+# Mac mini through RoamRun. Replace the step below once mobile distribution is decided.
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Which app to release
+        required: true
+        type: choice
+        options: [android, apple]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-mobile-${{ inputs.platform }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Release (not configured yet)
+        env:
+          PLATFORM: ${{ inputs.platform }}
+          SHA: ${{ github.sha }}
+        run: |
+          echo "No ${PLATFORM} release is configured; ${SHA} was not built or uploaded." | tee -a "$GITHUB_STEP_SUMMARY"

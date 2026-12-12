@@ -74,7 +74,7 @@ whose directory is the longest prefix of its path. `mobile/` is three platforms:
   `ci.yml` job's newest run on that SHA succeeded. It re-reads `main` right before tagging and
   pushes without force.
 - A release is a deliberate maintainer act; a green `main` commit may stay untagged, and a commit
-  is tagged at most once. Pushing a tag deploys nothing.
+  is tagged at most once. Pushing a tag publishes its GitHub Release and deploys nothing.
 - Mobile apps carry their own store build identifiers (`mobile/gradle/project.properties`); they
   identify app builds, not repository releases.
 
