@@ -466,6 +466,17 @@ shared ViewModel the moment it appears (`takeCurrentState` of the collection, it
 their `onAppear`), before its observer restarts, so it shows the state
 of a screen that finished and not what it had when it was covered
 (`docs/adr/2026-12-12-mobile-screens-of-an-app-module-leave-when-it-is-switched-off.md`).
+A screen that stays open and only hides what belongs to an app module follows the other direction:
+`AuthenticatedApi.enabledAppModules` emits the app modules the loaded list has on, and the empty set until a list is
+loaded, so such an app module counts as off until then and appears within the one frame that switched it on, without a
+restart (`followAppModule`, which the ViewModel of the screen calls with the module it hides things of). Transcripts
+(`AppModuleKey.TRANSCRIPTS`, wire key `transcripts`) is the first: while it is off the Overview has no Recordings row
+(`OverviewState.transcriptsEnabled`), the Journal no "transcript ready" mark on an event
+(`JournalState.transcriptsEnabled`), the status of Semp the generic icon on a transcription problem
+(`SempStatusState.transcriptsEnabled`), and the page of an event neither suggestions, recordings nor recorder
+(`MeetingState.transcriptsEnabled`). The page of an event does not read the suggestions and the recordings while the
+flag is off, as the server answers not found to both and the page would fail as a whole, and it drops them from the
+page, and stops reading the recordings that are still being processed, when the flag goes off.
 Frames within 300 ms of each other raise once. The topics are revisions of
 `SyncChanges` (`shared/domain`), which `HomeSDK` shares with `CalendarSDK` and
 `MailSDK`: the calendar reloads on `CALENDAR` and `INVITATIONS`, the calendars sheet on
