@@ -1228,12 +1228,13 @@ on-demand content and attachment reads and the provider search.
   and an optional step no other step refers to are dropped): a `create` names a database key, an `update` or `link`
   an item whose database counts, a trashed item included. Any other envelope targets its `target`: a database for
   `database` and `journalEntry`, an item's database for `pageContent` and `relation`. A target is closed when its
-  database is closed and also when it lies under an item of a closed database, as the person's reads treat it
-  (`closedItemPaths.ts`): a page under a Recipe, an item of an inline database that a Recipe owns, and an inline
-  database itself, which the item that owns it decides. An id is read as Postgres prints it, so an upper-case id names
-  the same target. A target that does not exist names no database. A card without an envelope, a `transcription`
-  envelope and an envelope that cannot be read (an unknown kind included) target nothing. A card that targets a closed
-  database is a closed card.
+  database is closed and also when it lies under an item of a closed database, is a satellite of a disabled app
+  module or lies under one, as the person's reads treat it (`closedItemPaths.ts`, `listItemIdsInClosedScope`): a page
+  under a Recipe, an item of an inline database that a Recipe owns, a page under a Files item that only a Recipe links
+  to, and an inline database itself, which the item that owns it decides. An id is read as Postgres prints it, so an
+  upper-case id names the same target. A target that does not exist names no database. A card without an envelope, a
+  `transcription` envelope and an envelope that cannot be read (an unknown kind included) target nothing. A card that
+  targets a closed database is a closed card.
 - `GET /api/inbox/cards` and `GET /api/inbox/cards/count` (the Inbox badge of the clients) leave out an open closed
   card, and so do `countOpenInboxCards` and the Overview `inboxPending`. The list and its `total` are built from the
   same set of hidden card ids, so they agree. The reads take no lock, and no envelope is read while no database is
@@ -1254,7 +1255,9 @@ on-demand content and attachment reads and the provider search.
   and the card context that every turn of the Inbox item's thread hands to the assistant
   (`loadInboxCardThreadContext`) is empty for it, whatever its status, so neither its envelope nor the items a
   confirmed card created reach the prompt. Both read the switch rows `FOR SHARE`, and give the card back once the app
-  module is on.
+  module is on. A Semp message's ref to a closed card, the cards listed as related to an Inbox item a ref names, and the
+  change cards of a reply that name a closed card are left out the same way (`listAppModuleHiddenItemIds`,
+  data-model-and-writes.md, *App modules*).
 - Rejecting, reopening and editing the values, options or overrides of a closed card are not refused.
 
 ### Proposal steps

@@ -141,3 +141,10 @@
   service (the item path, the delete impact, a blob download, a Library custom route) must pass the person's
   reader or run the same checks (`isBlobHeldOnlyByHiddenItems`, `locateLibraryItem`), because none of the generic
   service's reader checks run on it and a closed database, a satellite or a blob only they hold would be served: high.
+  A new reader of the refs stored on Semp messages (an agent's context, a read allowance, a payload a client
+  receives) must also leave out the `item`, `block` and `transcriptSegment` refs whose item a disabled app module
+  hides (`listAppModuleHiddenItemIds`), or the ref shows an item of a closed database through it: high. So must
+  a path that resolves a stored item id into a payload for a client or an agent, such as the change cards of a reply
+  (`resolveSempHistoryChanges`) or the relation targets and related Inbox items of a ref's context: high. So must
+  the validation of a ref at send time (`validateSempMessageRefs`): it refuses such a ref exactly as an id that names
+  nothing, so neither the answer nor a stored ref tells the person that the item exists: high.

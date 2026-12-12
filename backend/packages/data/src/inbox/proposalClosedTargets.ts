@@ -1,6 +1,6 @@
 import type { PoolClient } from "pg";
 import { listClosedAppModuleDatabaseIds } from "../appModules/closedAppModuleDatabases.js";
-import { listItemIdsUnderClosedDatabases } from "../appModules/closedItemPaths.js";
+import { listItemIdsInClosedScope } from "../appModules/closedItemPaths.js";
 import { getDatabase, getDatabaseByKey } from "../chokePoint/databasesStore.js";
 import { getItemsByIdsIncludingDeleted } from "../chokePoint/itemsStore.js";
 import { UUID_RE } from "../docs/pageOwnerDatabase.js";
@@ -10,8 +10,8 @@ import { proposalEnvelopeSchema, type ProposalEnvelope } from "./proposalEnvelop
 import { selectActiveSteps } from "./proposalStepGraph.js";
 
 // A proposal card targets the databases its envelope would write to. While an app module is off its databases are
-// closed, and so is whatever hangs under their items, so a card that targets one is left out of the Inbox and
-// confirming, recomputing, revising or splitting it is refused.
+// closed, and so is whatever hangs under their items, and so is a satellite and whatever hangs under one, so a card
+// that targets one is left out of the Inbox and confirming, recomputing, revising or splitting it is refused.
 
 /**
  * The envelope a card stores. One that cannot be read, an unknown kind included, targets nothing, so a list or a count
@@ -55,7 +55,8 @@ function envelopeTargetRefs(envelope: ProposalEnvelope | null): TargetRefs {
 /**
  * What decides whether an envelope writes to a closed database: the databases it names, the databases of the items it
  * names, and those items, which are closed as well when they lie under an item of a closed database (a page under a
- * Recipe, an item of an inline database a Recipe owns). An inline database is decided by the item that owns it.
+ * Recipe, an item of an inline database a Recipe owns), are a satellite of a disabled app module or lie under one. An
+ * inline database is decided by the item that owns it.
  */
 interface ResolvedTargets {
   databaseIds: ReadonlySet<string>;
@@ -101,11 +102,11 @@ async function withResolvedTargets<T extends { envelope: ProposalEnvelope | null
 function writesToClosedDatabase(
   targets: ResolvedTargets,
   closedDatabaseIds: ReadonlySet<string>,
-  itemIdsUnderClosed: ReadonlySet<string>,
+  hiddenItemIds: ReadonlySet<string>,
 ): boolean {
   return (
     [...targets.databaseIds].some((databaseId) => closedDatabaseIds.has(databaseId)) ||
-    [...targets.itemIds].some((itemId) => itemIdsUnderClosed.has(itemId))
+    [...targets.itemIds].some((itemId) => hiddenItemIds.has(itemId))
   );
 }
 
@@ -116,8 +117,9 @@ export interface StoredProposal {
 }
 
 /**
- * The ids among `proposals` whose envelope writes to a database in `closedDatabaseIds` or to an item under one. A card
- * without an envelope targets nothing. Reads without a lock.
+ * The ids among `proposals` whose envelope writes to a database in `closedDatabaseIds`, to an item under one, to a
+ * satellite of a disabled app module or to an item under a satellite. A card without an envelope targets nothing. Reads
+ * without a lock.
  */
 export async function listClosedProposalIds(
   client: PoolClient,
@@ -128,13 +130,14 @@ export async function listClosedProposalIds(
     client,
     proposals.map(({ id, proposal }) => ({ id, envelope: readStoredEnvelope(proposal) })),
   );
-  const itemIdsUnderClosed = await listItemIdsUnderClosedDatabases(
+  const hiddenItemIds = await listItemIdsInClosedScope(
     client,
     resolved.flatMap(({ itemIds }) => [...itemIds]),
+    closedDatabaseIds,
   );
   return new Set(
     resolved.flatMap((targets) =>
-      writesToClosedDatabase(targets, closedDatabaseIds, itemIdsUnderClosed) ? [targets.id] : [],
+      writesToClosedDatabase(targets, closedDatabaseIds, hiddenItemIds) ? [targets.id] : [],
     ),
   );
 }
@@ -159,9 +162,8 @@ export async function assertEnvelopeTargetsOpen(client: PoolClient, envelope: Pr
   const [targets] = await withResolvedTargets(client, [{ envelope }]);
   if (!targets || (targets.databaseIds.size === 0 && targets.itemIds.size === 0)) return;
   const closed = await listClosedAppModuleDatabaseIds(client, { lock: " FOR SHARE" });
-  const itemIdsUnderClosed =
-    closed.size === 0 ? new Set<string>() : await listItemIdsUnderClosedDatabases(client, [...targets.itemIds]);
-  if (!writesToClosedDatabase(targets, closed, itemIdsUnderClosed)) return;
+  const hiddenItemIds = await listItemIdsInClosedScope(client, [...targets.itemIds], closed);
+  if (!writesToClosedDatabase(targets, closed, hiddenItemIds)) return;
   throw new ForbiddenError(
     "The proposal writes to an app module that is switched off and cannot be written to",
     { field: "target" },
