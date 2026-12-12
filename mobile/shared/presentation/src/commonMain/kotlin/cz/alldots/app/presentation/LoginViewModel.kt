@@ -10,9 +10,11 @@ import cz.alldots.app.domain.ExternalSignInRefusal
 import cz.alldots.app.domain.ExternalSignInStart
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.RequestPasswordReset
+import cz.alldots.app.domain.ServerEnvironments
 import cz.alldots.app.domain.SignIn
 import cz.alldots.app.domain.SignInWithProvider
 import cz.alldots.app.domain.map
+import cz.alldots.app.domain.serverUrl
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
@@ -25,14 +27,20 @@ import kotlinx.coroutines.launch
  * A provider sign-in runs in two steps: the server starts it and the screen is asked to show the provider
  * ([LoginEffect]); the screen's report then finishes it. Only the report of the sign-in waiting for one counts; a late
  * or repeated report is ignored.
+ *
+ * Every request goes to the deployment [environments] holds at that moment. The debug menu is hidden: a sign-in with
+ * the e-mail exactly [DEBUG_MENU_CODE] changes nothing the screen shows, and the [DEBUG_MENU_PRESSES]-th one in a row
+ * opens the menu; a sign-in with another e-mail, or an e-mail edited to another value, starts the count over.
  */
 class LoginViewModel internal constructor(
     private val signIn: SignIn,
     private val requestPasswordReset: RequestPasswordReset,
     private val signInWithProvider: SignInWithProvider,
+    private val environments: ServerEnvironments,
 ) : ScreenViewModel<LoginState, LoginAction, LoginEffect>(LoginState()) {
     private var job: Job? = null
     private var waiting: Waiting? = null
+    private var debugPresses = 0
 
     /** A provider sign-in the server started, waiting for the screen's report. */
     private sealed interface Waiting {
@@ -43,23 +51,43 @@ class LoginViewModel internal constructor(
     override fun onAction(action: LoginAction) {
         if (isClosed) return
         when (action) {
-            LoginAction.Edited -> if (state.value.phase != LoginPhase.SIGNING_IN) {
-                update { LoginState() }
+            LoginAction.Edited -> edited()
+            is LoginAction.EmailEdited -> {
+                if (action.email != DEBUG_MENU_CODE) debugPresses = 0
+                edited()
             }
-            is LoginAction.SignIn -> run(keepReset = false) {
-                (signIn(action.server, action.email, action.password) as? RepositoryResult.Failure)?.kind
+            is LoginAction.SignIn -> if (action.email == DEBUG_MENU_CODE) {
+                pressedDebugCode()
+            } else {
+                debugPresses = 0
+                run(keepReset = false) {
+                    (signIn(server(), action.email, action.password) as? RepositoryResult.Failure)?.kind
+                }
             }
             is LoginAction.ForgotPassword -> run(keepReset = true) {
-                val outcome = requestPasswordReset(action.server, action.email)
+                val outcome = requestPasswordReset(server(), action.email)
                 (outcome as? RepositoryResult.Failure)?.kind
             }
-            is LoginAction.SignInWith -> start(action.server, action.provider)
+            is LoginAction.SignInWith -> start(action.provider)
             is LoginAction.BrowserReturned -> returned(action)
             is LoginAction.AppleAuthorized -> authorized(action)
             LoginAction.ProviderCancelled -> stopped(failure = null)
             LoginAction.ProviderFailed -> stopped(ProviderSignInFailure.FAILED)
         }
     }
+
+    private fun edited() {
+        if (state.value.phase != LoginPhase.SIGNING_IN) update { LoginState() }
+    }
+
+    private fun pressedDebugCode() {
+        debugPresses += 1
+        if (debugPresses < DEBUG_MENU_PRESSES) return
+        debugPresses = 0
+        emit(LoginEffect.OpenDebugMenu)
+    }
+
+    private fun server(): String = environments.current().serverUrl
 
     private fun returned(action: LoginAction.BrowserReturned) {
         val browser = waiting as? Waiting.Browser ?: return
@@ -109,10 +137,11 @@ class LoginViewModel internal constructor(
     }
 
     /** Asks the server to start a sign-in with [provider], then the screen to show it. */
-    private fun start(server: String, provider: LoginProvider) {
+    private fun start(provider: LoginProvider) {
         if (state.value.phase == LoginPhase.SIGNING_IN) return
         job?.cancel()
         update { LoginState(LoginPhase.SIGNING_IN, provider = provider) }
+        val server = server()
         job = viewModelScope.launch {
             val started = try {
                 when (provider) {
@@ -132,15 +161,7 @@ class LoginViewModel internal constructor(
                     waiting = started.value
                     emit(started.value.effect())
                 }
-                // A start is rejected only for an unreadable server address, before any request.
-                is RepositoryResult.Failure -> update {
-                    val failure = if (started.kind == FailureKind.REJECTED) {
-                        ProviderSignInFailure.NO_SERVER
-                    } else {
-                        ProviderSignInFailure.UNAVAILABLE
-                    }
-                    providerFailed(provider, failure)
-                }
+                is RepositoryResult.Failure -> update { providerFailed(provider, ProviderSignInFailure.UNAVAILABLE) }
                 null -> update { providerFailed(provider, ProviderSignInFailure.FAILED) }
             }
         }
@@ -190,6 +211,9 @@ class LoginViewModel internal constructor(
         is Waiting.Apple -> LoginEffect.AskApple(start.nonce)
     }
 }
+
+private const val DEBUG_MENU_CODE = "0000"
+private const val DEBUG_MENU_PRESSES = 10
 
 private fun providerFailed(provider: LoginProvider, failure: ProviderSignInFailure) =
     LoginState(LoginPhase.FAILED, provider = provider, providerFailure = failure)

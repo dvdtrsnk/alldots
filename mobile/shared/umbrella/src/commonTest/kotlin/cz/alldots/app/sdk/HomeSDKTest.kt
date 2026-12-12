@@ -1,6 +1,8 @@
 package cz.alldots.app.sdk
 
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.InMemoryServerEnvironmentStorage
+import cz.alldots.app.core.ServerEnvironment
 import cz.alldots.app.presentation.DetailPhase
 import cz.alldots.app.presentation.HomeItem
 import cz.alldots.app.presentation.HomePhase
@@ -35,6 +37,7 @@ class HomeSDKTest {
             sdk.homeViewModel() to sdk.homeViewModel(),
             sdk.detailViewModel("item-1") to sdk.detailViewModel("item-1"),
             sdk.settingsViewModel() to sdk.settingsViewModel(),
+            sdk.serverEnvironmentViewModel() to sdk.serverEnvironmentViewModel(),
             sdk.passwordReset.viewModel("https://alldots.app", "t") to
                 sdk.passwordReset.viewModel("https://alldots.app", "t"),
         )
@@ -45,6 +48,16 @@ class HomeSDKTest {
             assertFalse(second.isClosed)
             second.close()
         }
+    }
+
+    @Test fun `the debug menu shows the deployment the given storage keeps`() = runTest(dispatcher) {
+        val storage = InMemoryServerEnvironmentStorage().apply { save("development") }
+        val menu = HomeSDK(serverEnvironments = storage).serverEnvironmentViewModel()
+        assertEquals(ServerEnvironment.DEVELOPMENT, menu.state.value.selected)
+        menu.close()
+        val fresh = HomeSDK().serverEnvironmentViewModel()
+        assertEquals(ServerEnvironment.PRODUCTION, fresh.state.value.selected)
+        fresh.close()
     }
 
     @Test fun `home lists the in-memory items in order`() = runTest(dispatcher) {

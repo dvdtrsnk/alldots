@@ -77,7 +77,7 @@ final class SharedMappingTests: XCTestCase {
             )
         }
         let failures: [(SharedSDK.ProviderSignInFailure, CoreKit.ProviderSignInFailure)] =
-            [(.noServer, .noServer), (.notLinked, .notLinked), (.unavailable, .unavailable), (.failed, .failed)]
+            [(.notLinked, .notLinked), (.unavailable, .unavailable), (.failed, .failed)]
         for (shared, failure) in failures {
             XCTAssertEqual(
                 SharedLoginScreenModel.state(loginState(.failed, provider: .google, providerFailure: shared)),
@@ -96,10 +96,8 @@ final class SharedMappingTests: XCTestCase {
             [(.apple, .apple), (.google, .google), (.microsoft, .microsoft)]
         for (provider, shared) in providers {
             let start = try XCTUnwrap(
-                SharedLoginScreenModel.action(.signInWith(server: "s", provider: provider))
-                    as? SharedSDK.LoginActionSignInWith
+                SharedLoginScreenModel.action(.signInWith(provider)) as? SharedSDK.LoginActionSignInWith
             )
-            XCTAssertEqual(start.server, "s")
             XCTAssertEqual(start.provider, shared)
         }
         let returned = try XCTUnwrap(
@@ -126,21 +124,24 @@ final class SharedMappingTests: XCTestCase {
             .openBrowser(url: "https://p.example")
         )
         XCTAssertEqual(SharedLoginScreenModel.effect(SharedSDK.LoginEffectAskApple(nonce: "n")), .askApple(nonce: "n"))
+        XCTAssertEqual(SharedLoginScreenModel.effect(SharedSDK.LoginEffectOpenDebugMenu.shared), .openDebugMenu)
     }
 
     @MainActor
     func testLoginMapsEveryAction() throws {
         let signIn = try XCTUnwrap(
-            SharedLoginScreenModel.action(.signIn(server: "s", email: "e", password: "p"))
-                as? SharedSDK.LoginActionSignIn
+            SharedLoginScreenModel.action(.signIn(email: "e", password: "p")) as? SharedSDK.LoginActionSignIn
         )
-        XCTAssertEqual([signIn.server, signIn.email, signIn.password], ["s", "e", "p"])
+        XCTAssertEqual([signIn.email, signIn.password], ["e", "p"])
         let forgot = try XCTUnwrap(
-            SharedLoginScreenModel.action(.forgotPassword(server: "s", email: "e"))
-                as? SharedSDK.LoginActionForgotPassword
+            SharedLoginScreenModel.action(.forgotPassword(email: "e")) as? SharedSDK.LoginActionForgotPassword
         )
-        XCTAssertEqual([forgot.server, forgot.email], ["s", "e"])
+        XCTAssertEqual(forgot.email, "e")
         XCTAssertTrue(SharedLoginScreenModel.action(.edited) is SharedSDK.LoginActionEdited)
+        let emailEdited = try XCTUnwrap(
+            SharedLoginScreenModel.action(.emailEdited("0000")) as? SharedSDK.LoginActionEmailEdited
+        )
+        XCTAssertEqual(emailEdited.email, "0000")
     }
 
     // MARK: - Builders

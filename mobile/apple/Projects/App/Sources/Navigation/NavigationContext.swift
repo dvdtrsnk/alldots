@@ -20,6 +20,8 @@ final class NavigationContext {
     var isBlocked = false
     /// The window's "Set a new password" sheet, which `openPasswordReset(_:)` opens.
     let passwordReset = PasswordResetPresentation()
+    /// The window's debug menu sheet, which `openDebugMenu()` opens.
+    let serverEnvironment = ServerEnvironmentPresentation()
 }
 
 // MARK: - Stack registration
@@ -103,13 +105,14 @@ extension NavigationContext {
         stacks[tab]?.dismissPresented()
     }
 
-    /// Dismisses the sheets presented over every registered stack and the window's "Set a new password" sheet: what
-    /// covers the whole window, as the wake guard does, must not have a sheet above it.
+    /// Dismisses the sheets presented over every registered stack, the window's "Set a new password" sheet and its debug
+    /// menu: what covers the whole window, as the wake guard does, must not have a sheet above it.
     func dismissAllPresented() {
         // The stacks under a sheet's own stack too: dismissing what they present closes the sheets that cover them.
         for stack in covered.values.flatMap({ $0 }).compactMap({ $0 }) + Array(stacks.values) {
             stack.dismissPresented()
         }
         passwordReset.link = nil
+        serverEnvironment.isPresented = false
     }
 }
