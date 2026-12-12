@@ -42,7 +42,11 @@ export interface CalendarTimelineLookups {
   /** The tenant user's language, Czech without a user. */
   locale(): Promise<ManifestLocale>;
   hostEventsRelation(): Promise<HostEventsRelation | null>;
-  /** `getItemsByIds`: the live items of any visible database, which are read once for every call. */
+  /**
+   * `getItemsByIds`: the live items of any visible database, which are read once for every call. A satellite of a
+   * disabled app module (the system project of Books, say) is left out, so an Event or a Task that links to one shows
+   * no project; every reader of the timeline gets that, the person, an agent run and an `/mcp` client.
+   */
   itemsByIds(itemIds: string[]): Promise<ItemRow[]>;
   /** Colour of each Area (`tags` option of the Projects database) by option key, read once. */
   areaColors(): Promise<ReadonlyMap<string, string>>;
@@ -126,7 +130,7 @@ export function createCalendarTimelineLookups(client: PoolClient): CalendarTimel
     itemsByIds: async (itemIds) => {
       if (itemIds.length === 0) return [];
       visible ??= visibleDatabaseIds(client);
-      return getItemsByIdsAmong(client, itemIds, await visible);
+      return getItemsByIdsAmong(client, itemIds, await visible, { hideSatellites: true });
     },
   };
 }

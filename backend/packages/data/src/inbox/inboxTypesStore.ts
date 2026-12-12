@@ -43,9 +43,15 @@ function isProcessingMethod(value: unknown): value is ProcessingMethod {
  * property creation while this must point at any of `INBOX_TYPE_TARGET_DATABASES`.
  *
  * The arguments are the values in effect after the write (merged with the existing item on an update), never a
- * partial patch.
+ * partial patch. The write accepts every target of `INBOX_TYPE_TARGET_DATABASES`, but the refusal of a target lists
+ * only the ones whose database is open: `listClosedTargets` (the module ids of the databases of a disabled app module)
+ * is called on that refusal alone, so a write that passes runs no query, and the text names no app module that is off.
  */
-export function assertValidProcessingConfig(resolvedMethod: unknown, resolvedTarget: unknown): void {
+export async function assertValidProcessingConfig(
+  resolvedMethod: unknown,
+  resolvedTarget: unknown,
+  listClosedTargets: () => Promise<ReadonlySet<string>> = () => Promise.resolve(new Set()),
+): Promise<void> {
   if (resolvedMethod === undefined || resolvedMethod === null) {
     if (resolvedTarget !== undefined && resolvedTarget !== null) {
       throw new ValidationError("'targetDatabase' requires 'processingMethod' to be 'database'", {
@@ -71,8 +77,9 @@ export function assertValidProcessingConfig(resolvedMethod: unknown, resolvedTar
       typeof resolvedTarget !== "string" ||
       !(INBOX_TYPE_TARGET_DATABASES as readonly string[]).includes(resolvedTarget)
     ) {
+      const closedTargets = await listClosedTargets();
       throw new ValidationError(
-        `processingMethod 'database' requires 'targetDatabase' to be one of ${INBOX_TYPE_TARGET_DATABASES.join(", ")}`,
+        `processingMethod 'database' requires 'targetDatabase' to be one of ${INBOX_TYPE_TARGET_DATABASES.filter((target) => !closedTargets.has(target)).join(", ")}`,
         {
           field: "targetDatabase",
         },

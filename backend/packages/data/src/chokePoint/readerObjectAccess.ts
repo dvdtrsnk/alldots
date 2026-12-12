@@ -14,6 +14,7 @@ import { PAGES_MODULE_ID } from "../seed/pagesModuleKey.js";
 import {
   assertDatabaseAppModuleOpen,
   assertPropertyAppModuleOpen,
+  assertPropertyOptionAppModuleOpen,
   assertViewAppModuleOpen,
   assertViewMemberAppModuleOpen,
   isDatabaseAppModuleClosed,
@@ -145,6 +146,20 @@ export async function assertReaderPropertyWrite(
   const definition = await relationsStore.getRelationDefinitionByPropertyId(client, propertyId);
   const pairedPropertyId = definition?.propertyIdA === propertyId ? definition.propertyIdB : definition?.propertyIdA;
   if (pairedPropertyId) await assertReaderPropertyAccess(client, reader, pairedPropertyId, "write");
+}
+
+/**
+ * A write the reader requested on the option `optionKey` of a property: `assertReaderPropertyWrite`, and refused as
+ * `assertPropertyOptionAppModuleOpen` does when the option names a database of a disabled app module.
+ */
+export async function assertReaderPropertyOptionWrite(
+  client: PoolClient,
+  reader: DatabaseReader,
+  propertyId: string,
+  optionKey: string,
+): Promise<void> {
+  await assertReaderPropertyWrite(client, reader, propertyId);
+  await assertPropertyOptionAppModuleOpen(client, propertyId, optionKey);
 }
 
 /** A write the reader requested on a view: refused as `assertViewAppModuleOpen` does, otherwise it needs `write` on the view's database. */

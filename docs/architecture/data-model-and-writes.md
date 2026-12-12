@@ -254,6 +254,15 @@ empties the write registries.
   insensitive, against stored labels and both catalogs) to another option's is 409
   `option_label_exists`; at most 100 options. All three run under `SELECT ... FOR UPDATE` on the
   property row, as does `property.patch`.
+- The select `targetDatabase` of the Inbox item types lists databases: its option keys are `owner_module_id` values.
+  An option write the person requested (the option operations are REST only) that names the option of a closed
+  database (one a disabled app module owns) is refused 403 `app_module_disabled` and writes nothing
+  (`assertPropertyOptionAppModuleOpen`): `update` and `remove` by the key they name, ahead of the row lock; `add` and
+  `update` also when the label they set is the one that option stores, checked once the store reports
+  `option_label_exists` for it (`writeOptionRefusingHiddenLabelConflict`, after the row lock), so the refusal never
+  carries the key of an option the reader is not told. The check takes the switch rows of the tenant `FOR SHARE`, and
+  does so only for that property of that database (a select keyed `targetDatabase` in another database takes none). A conflict with an option that is not hidden stays 409 `option_label_exists` with its
+  key. A call without a reader is the system writer's and is not refused.
 - `property.option.remove` (REST only, `DELETE /api/properties/:id/options/:key`, 204) refuses a
   system-owned property (400 `system_owned`). In its transaction it drops the option and a
   `config.default` naming it, then clears the key from every item value holding it, live and
@@ -492,7 +501,9 @@ and its gates are in
   `chokePoint/readerObjectAccess.ts`). The database, property and view writes a person, an agent run or an external
   `/mcp` client requested are refused with 403 `app_module_disabled` against a closed database, ahead of the reader's
   own access check: `database.patch`, `database.archive`, `database.restore`, `property.create`, `property.patch`,
-  `property.delete`, the select-option writes, `view.create`, `view.patch` and `view.delete`. A relation property is
+  `property.delete`, the select-option writes, `view.create`, `view.patch` and `view.delete`. The select-option writes
+  are refused against a closed database and also when they name the option of one, which the select `targetDatabase`
+  of the Inbox item types lists (*Properties* above). A relation property is
   checked for the database it lies in and for the database it points into, where its paired side lives and which a
   patch or delete of this side reaches; `createRelationProperty` checks its source and its target database, and
   `createDatabaseWithProperties` (`database.create` with `properties`, a signed-in person's alone) checks the target of
@@ -634,6 +645,14 @@ and its gates are in
     route's transaction, which takes the switch rows `FOR SHARE`, so a `PATCH /api/app-modules` that disables the app
     module waits for a read that passed. The `item_origins` rows are not changed, and the origin is served as before
     once the app module is on.
+  - Calendar timeline (`GET /api/calendar/timeline`, `readCalendarTimeline`, which the `calendar.timeline` agent tool
+    and `/mcp` tool call too). The project and people an Event or a Task shows are read through the timeline lookups'
+    `itemsByIds`, which leaves out a satellite (`getItemsByIdsAmong` with `hideSatellites`, in the statement itself): an
+    Event or a Task that links to the system project of a disabled app module shows no project. Every occurrence of a
+    recurring series shows the Project of its latest-edited stored occurrence, and that pick leaves a satellite out in
+    its own query (`appModuleSatelliteHiddenSql`), so the series shows what it would show if the edge to the hidden
+    project did not exist. The switches are read without a lock, like the listings. The Events, Tasks and Calendars
+    databases belong to no app module, so no database of the timeline is closed yet.
 - **Realtime**. A call of `setAppModules` that changes at least one value publishes after commit the tenant-wide
   scope `appModules` and `overview`, and one `schema` invalidation per database of each changed app module. It also
   refreshes the badge of the tenant's person, because the pending approvals the badge counts leave out those of a
