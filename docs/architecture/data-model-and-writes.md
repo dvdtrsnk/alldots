@@ -637,15 +637,24 @@ and its gates are in
   profile's `problemCount`; a problem resolved within the last seven days is likewise left out of its
   `resolvedRecent`, whose titles name the database or the item. The Library problem is keyed per database
   (`automation:<databaseId>`) and keeps the first failing item as its source, so the database named by the key closes
-  it too: it stays closed after that item was purged. A notification is left out when it is an `automation_error` with such a source, a
-  `semp_problem` whose problem has one, or an `approval_pending` whose approval request names closed data (see *Approval
+  it too: it stays closed after that item was purged. A problem is left out as well when its source is a heartbeat a
+  disabled app module owns (`source_table` `project_heartbeats`, see *Heartbeats* below) or when it was raised for a
+  project that owns a closed database (`project_item_id`: a failed run of the project, a guidance drift finding of its
+  guidance); the status then lists no problem, project name, retry or open-project action that names the system project
+  or one of its heartbeats, runs or threads. A notification is left out when it is an `automation_error` with such a
+  source, a `semp_problem` whose problem has one of the sources above, a `heartbeat_error` of a heartbeat a disabled
+  app module owns, an `agent_run_error` of a run that such a heartbeat started or that ran in a project that owns a
+  closed database, an `agent_guidance_drift` or `agent_guidance_drift_resolved` about a finding of such a project, or
+  an `approval_pending` whose approval request names closed data (see *Approval
   requests and their notifications* below): it is not in `GET /api/notifications/unread` or `/resolved`, `POST
   /api/notifications/mark-all-read` leaves it unread, `POST /api/notifications/:id/visit` answers it as an unknown id,
   and `getNotificationById` answers `null`, so the push job (`notificationFanoutJob.ts`) sends nothing and claims no
   delivery and the realtime server sends no `notification` frame. Every one of these reads the switch rows without a
   lock. Nothing is resolved, deleted or read by being left out, so the problem and the notification show as they are
-  once the app module is on, and `raiseProblem`, `resolveProblem` and `resolveNotificationsBySource` keep working on
-  them. A push skipped while the app module was off is not queued again when it is switched on.
+  once the app module is on, and the raise points (the heartbeat fire, the end of an agent run, the guidance drift
+  check), `raiseProblem`, `resolveProblem` and `resolveNotificationsBySource` keep working on them: a failure that
+  arrives while the app module is off is stored and listed once it is on. A push skipped while the app module was off
+  is not queued again when it is switched on.
 - **Heartbeats** (`data/scheduler/closedAppModuleHeartbeats.ts`, used by `schedulerStore.ts`). A heartbeat belongs to a
   disabled app module when its project owns a database a disabled app module owns (`databases.owner_project_item_id`)
   or it is an `onItemEvent` heartbeat whose rule names a closed database (`databaseClosedSql`, so an inline database
@@ -667,7 +676,9 @@ and its gates are in
   work that started before it, like a job already queued, and both run whichever side of the commit they were queued
   on, so a lock would change nothing the person can observe. The refusals of `heartbeat.create` and of the rule path
   of `heartbeat.update` read the switches without a lock for the same reason: a heartbeat that names a database that
-  has just closed is hidden and never fires, like one written an instant earlier.
+  has just closed is hidden and never fires, like one written an instant earlier. The tick thread of such a heartbeat
+  is left out of the Semp threads list (`GET /api/semp/threads`) before the page, the search and the cursor are cut, so
+  neither the heartbeat's name nor its project's reaches the list; it is listed again once the app module is on.
 - **System health and the routes keyed by a project id**. `GET /api/system-health` lists the failed items of a
   database in `itemAutomationErrorsByDatabase` (`observability/systemHealthReport.ts`); a closed database has no entry,
   so neither its id nor the number of its failed items is reported, and an entry of an open database is unchanged. The
