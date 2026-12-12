@@ -24,9 +24,11 @@ import kotlinx.coroutines.launch
  * of their own over this ViewModel's state. A newer read supersedes an older one, and an answer that arrives after the
  * ViewModel was closed or superseded is dropped.
  *
- * An item of an app module's database that is showing leaves when the app module is switched off ([switchedOff]),
- * unless it is gone already: the state goes back to its start with [ItemState.deleted] set, so nothing of the item is
- * shown, [ItemEffect.Close] is sent once, and the ViewModel closes.
+ * An item of an app module's database leaves when the app module is switched off ([switchedOff]), unless it is gone
+ * already: the state goes back to its start with [ItemState.deleted] set, so nothing of the item is shown,
+ * [ItemEffect.Close] is sent once, and the ViewModel closes. An item that is still being read when its app module goes
+ * off leaves when the read answers, with the item read before the switch or with not found, and never shows either;
+ * one that was opened while its app module was off already shows the failure of its read.
  */
 class ItemViewModel internal constructor(
     private val itemId: String,
@@ -94,9 +96,13 @@ class ItemViewModel internal constructor(
                         emit(ItemEffect.Close)
                     }
                     quiet -> update { it.copy(saving = false) }
+                    // The first read of an item whose app module went off meanwhile: the switch is the answer.
+                    answered.kind == FailureKind.NOT_FOUND &&
+                        finishIfSwitchedOff(AppModuleKey.owningDatabase(databaseKeyHint), sinceOpening = true) -> Unit
                     else -> update { itemFailure(answered.kind) }
                 }
-                is Answer.Done -> {
+                // An item read before the switch, arriving after it, is not shown.
+                is Answer.Done -> if (!finishIfSwitchedOff(AppModuleKey.owningDatabase(answered.value.database.key))) {
                     detail = answered.value
                     update { itemState(answered.value, it) }
                     if (quiet) page.reread() else page.load()

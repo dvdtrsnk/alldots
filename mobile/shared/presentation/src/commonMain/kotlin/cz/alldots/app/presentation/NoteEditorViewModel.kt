@@ -16,6 +16,11 @@ import kotlinx.coroutines.launch
  * missed the frames of the time the window was in the background, and a Journal period without a page yet learns
  * so of the page another device created for it. A note kept as text shows the Markdown its owner hands it
  * ([NoteEditorAction.ShowText]) in place, unless a change of its own has not reached the owner yet.
+ *
+ * A page of an item that is read again and found gone, deleted or hidden because the app module that owns it was
+ * switched off, ends the screen: the state goes back to its start, so nothing of the page is shown,
+ * [NoteEditorEffect.Close] is sent once, and the ViewModel closes. Only a page does: a Journal period or a text its
+ * owner keeps is not an item an app module can close.
  */
 class NoteEditorViewModel internal constructor(
     source: NoteEditorSource,
@@ -34,8 +39,14 @@ class NoteEditorViewModel internal constructor(
         { emit(it) },
     )
     private val repositories = NoteRepositories(pages, journal)
-    private val store =
-        NotePageStore(host, source, repositories, NoteReads(source, repositories), newId, settings)
+    private val store = NotePageStore(
+        host,
+        source,
+        repositories,
+        newId,
+        settings,
+        gone = { finish(NoteEditorState(), NoteEditorEffect.Close) },
+    )
     private val subpages = NoteSubpageFlow(host, store, pages, newId)
 
     init {

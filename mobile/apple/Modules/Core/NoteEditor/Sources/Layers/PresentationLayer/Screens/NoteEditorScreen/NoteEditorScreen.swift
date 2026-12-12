@@ -56,6 +56,7 @@ struct NoteEditorScreen: View {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(NoteEditorIdentifiers.editor)
             .task { await viewModel.observe() }
+            .modifier(NoteLeavesWhenClosing(isClosing: viewModel.isClosing))
             .onChange(of: text) { _, text in
                 if let text { viewModel.send(.showText(text)) }
             }

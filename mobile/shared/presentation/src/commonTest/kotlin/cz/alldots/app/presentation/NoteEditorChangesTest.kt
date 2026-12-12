@@ -1,5 +1,7 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.core.FailureKind
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.TestScope
@@ -81,6 +83,75 @@ class NoteEditorChangesTest : NoteEditorTest() {
         runCurrent()
         assertEquals("Theirs", vm.texts().last())
         assertEquals("2026-11-01T10:00:00Z", vm.state.value.lastEditedAt)
+        vm.close()
+    }
+
+    @Test fun `a page the server no longer has ends the screen when it is read again`() = runTest(dispatcher) {
+        val vm = following()
+        val received = effects(vm)
+        assertEquals(NoteEditorPhase.CONTENT, vm.state.value.phase)
+        pages.gone += "p1"
+        itemChanges.emit(Unit)
+        runCurrent()
+        assertEquals(NoteEditorState(), vm.state.value)
+        assertEquals(listOf<NoteEditorEffect>(NoteEditorEffect.Close), received)
+        assertTrue(vm.isClosed)
+    }
+
+    @Test fun `a change of the page shown that finds it gone ends the screen once`() = runTest(dispatcher) {
+        val vm = following()
+        val received = effects(vm)
+        pages.gone += "p1"
+        pageChanges.emit("p1")
+        itemChanges.emit(Unit)
+        runCurrent()
+        itemChanges.emit(Unit)
+        vm.onAction(NoteEditorAction.Refresh)
+        runCurrent()
+        assertEquals(listOf<NoteEditorEffect>(NoteEditorEffect.Close), received)
+        assertEquals(NoteEditorState(), vm.state.value)
+    }
+
+    @Test fun `a page that fails to be read for another reason stays on screen`() = runTest(dispatcher) {
+        val vm = following()
+        val received = effects(vm)
+        val before = vm.texts()
+        pages.failing = "info"
+        itemChanges.emit(Unit)
+        runCurrent()
+        assertEquals(NoteEditorPhase.CONTENT, vm.state.value.phase)
+        assertEquals(before, vm.texts())
+        assertTrue(received.isEmpty())
+        assertTrue(!vm.isClosed)
+        vm.close()
+    }
+
+    @Test fun `a page gone for the server that was typed in meanwhile does not end the screen`() = runTest(dispatcher) {
+        val vm = following()
+        val received = effects(vm)
+        val gate = CompletableDeferred<Unit>()
+        pages.infoGate = gate
+        pages.gone += "p1"
+        itemChanges.emit(Unit)
+        runCurrent()
+        typed(vm, 1, "Mine")
+        gate.complete(Unit)
+        runCurrent()
+        assertTrue(received.isEmpty())
+        assertEquals("Mine", vm.texts()[1])
+        assertTrue(!vm.isClosed)
+        vm.close()
+    }
+
+    @Test fun `a Journal period that cannot be found is not a page gone and stays on screen`() = runTest(dispatcher) {
+        val vm = following(NoteEditorSource.Journal(JournalPeriodKind.DAY, "2026-11-19"))
+        val received = effects(vm)
+        journal.onPeriod = { failure(FailureKind.NOT_FOUND) }
+        itemChanges.emit(Unit)
+        runCurrent()
+        assertEquals(NoteEditorPhase.CONTENT, vm.state.value.phase)
+        assertTrue(received.isEmpty())
+        assertTrue(!vm.isClosed)
         vm.close()
     }
 

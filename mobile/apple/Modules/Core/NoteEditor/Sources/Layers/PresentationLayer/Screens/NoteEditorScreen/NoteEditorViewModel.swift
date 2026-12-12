@@ -34,6 +34,8 @@ final class NoteEditorViewModel: ObservableObject {
     @Published private(set) var caretTarget: NoteCaretTarget?
     /// A format waiting for the next typed text at the cursor, and the request that set it.
     @Published private(set) var pendingMark: (mark: NoteEditorMark, request: Int)?
+    /// Whether the shared ViewModel asked for the screen to leave the stack, as its page is gone for the server.
+    @Published private(set) var isClosing = false
 
     private var requests = 0
 
@@ -142,6 +144,10 @@ final class NoteEditorViewModel: ObservableObject {
             pendingMark = (mark, requests)
         case .textChanged(let markdown):
             onTextChanged(markdown)
+        case .close:
+            editingBlockId = nil
+            pendingMark = nil
+            isClosing = true
         }
     }
 }

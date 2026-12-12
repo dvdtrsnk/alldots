@@ -26,6 +26,9 @@ final class SignedInModels: ScreenModelFactory {
     var scriptedWakeGuard: ScriptedWakeGuardScreenModel?
     /// The collections a test scripts by their target, so that it decides when one asks to leave; the others are real.
     var scriptedCollections: [CollectionTarget: ScriptedCollectionScreenModel] = [:]
+    /// The items a test scripts by their id, and the notes by their source, for the same reason.
+    var scriptedItems: [String: ScriptedItemScreenModel] = [:]
+    var scriptedNotes: [NoteEditorSource: ScriptedNoteEditorScreenModel] = [:]
 
     // MARK: - Protocol conformance
     func startLiveUpdates() {
@@ -66,7 +69,7 @@ final class SignedInModels: ScreenModelFactory {
     }
 
     func makeItem(itemId: String, databaseKey: String?) -> any ItemScreenModel {
-        real.makeItem(itemId: itemId, databaseKey: databaseKey)
+        scriptedItems[itemId] ?? real.makeItem(itemId: itemId, databaseKey: databaseKey)
     }
 
     func makeJournal(initialDay: String) -> any JournalScreenModel {
@@ -74,7 +77,9 @@ final class SignedInModels: ScreenModelFactory {
         return real.makeJournal(initialDay: initialDay)
     }
 
-    func makeNoteEditor(source: NoteEditorSource) -> any NoteEditorScreenModel { real.makeNoteEditor(source: source) }
+    func makeNoteEditor(source: NoteEditorSource) -> any NoteEditorScreenModel {
+        scriptedNotes[source] ?? real.makeNoteEditor(source: source)
+    }
 
     func makeInboxCapture() -> any InboxCaptureScreenModel { real.makeInboxCapture() }
 

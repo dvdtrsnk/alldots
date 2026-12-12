@@ -294,8 +294,9 @@ class AppModuleSwitchScreensLiveSDKTest {
             book.close()
             projects.close()
             project.close()
-            assertEquals(emptyList(), books.effects.toList().drop(1))
-            assertEquals(emptyList(), book.effects.toList().drop(1))
+            // The one Close was taken above, so a second would be all that is left.
+            assertEquals(emptyList(), books.effects.toList())
+            assertEquals(emptyList(), book.effects.toList())
             assertEquals(emptyList(), projects.effects.toList())
             assertEquals(emptyList(), project.effects.toList())
         }
@@ -321,6 +322,12 @@ class AppModuleSwitchScreensLiveSDKTest {
         assertTrue(bookStates.none { it.phase == CollectionPhase.ERROR || it.failure != null })
         assertTrue(itemStates.none { it.phase == ItemPhase.ERROR || it.failure != null })
         assertEquals(CollectionState(), books.state.value)
+        assertEquals(ItemState(deleted = true), book.state.value)
+        books.close()
+        book.close()
+        // The one Close of each was taken above, so a second would be all that is left.
+        assertEquals(emptyList(), books.effects.toList())
+        assertEquals(emptyList(), book.effects.toList())
     }
 
     @Test fun `a collection of Books opened while Books is on stays when Movies is switched off`() =

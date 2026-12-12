@@ -13,12 +13,13 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /** The collection screen of an app module that is switched off while the screen is open. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class CollectionViewModelSwitchedOffTest : MainDispatcherTest() {
-    private val fake = FakeCollections().apply { schemaAnswer = { RepositoryResult.Content(booksSchema) } }
+    private val fake = FakeCollections().apply { schemaAnswer = { RepositoryResult.Content(appModulesSchema) } }
     private val switched = SwitchedOff()
     private val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     private val factory = CollectionViewModelFactory(fake, fake, changes, switched.flow)
@@ -102,6 +103,30 @@ class CollectionViewModelSwitchedOffTest : MainDispatcherTest() {
             books.close()
         }
 
+    @Test fun `a collection of every app module leaves for its own module and for no other`() = runTest(dispatcher) {
+        val opened = AppModuleKey.entries.associateWith { module ->
+            fake.queryAnswer = { _, _ -> page(moduleItem(module, "i-${module.wireKey}", "Row")) }
+            open(module.wireKey)
+        }
+        val left = mutableSetOf<AppModuleKey>()
+        for (module in AppModuleKey.entries) {
+            switched.switchOff(module)
+            runCurrent()
+            left += module
+            opened.forEach { (other, screen) ->
+                val (vm, seen) = screen
+                if (other in left) {
+                    assertEquals(listOf<CollectionEffect>(CollectionEffect.Close), seen, "$other leaves")
+                    assertTrue(vm.isClosed)
+                } else {
+                    assertTrue(seen.isEmpty(), "$other stays while $left are off")
+                    assertEquals(CollectionPhase.CONTENT, vm.state.value.phase)
+                }
+            }
+        }
+        opened.values.forEach { it.first.close() }
+    }
+
     @Test fun `a collection whose app module is on stays when the list changes without it`() = runTest(dispatcher) {
         fake.queryAnswer = { _, _ -> page(bookItem("b1", "Dune")) }
         val (vm, seen) = open("books")
@@ -114,22 +139,119 @@ class CollectionViewModelSwitchedOffTest : MainDispatcherTest() {
         vm.close()
     }
 
-    @Test fun `a collection that has no rows to show yet is not asked to leave`() = runTest(dispatcher) {
-        val gate = CompletableDeferred<Unit>()
-        fake.schemaAnswer = {
-            gate.await()
-            RepositoryResult.Content(booksSchema)
+    @Test fun `a collection that is still opening is not asked to leave by the switch itself`() =
+        runTest(dispatcher) {
+            val gate = CompletableDeferred<Unit>()
+            fake.schemaAnswer = {
+                gate.await()
+                RepositoryResult.Content(appModulesSchema)
+            }
+            fake.queryAnswer = { _, _ -> page(bookItem("b1", "Dune")) }
+            val (vm, seen) = open("books")
+            switched.switchOff(AppModuleKey.BOOKS)
+            runCurrent()
+            assertTrue(seen.isEmpty())
+            assertEquals(CollectionPhase.LOADING, vm.state.value.phase)
+            vm.close()
         }
-        fake.queryAnswer = { _, _ -> page(bookItem("b1", "Dune")) }
-        val seen = mutableListOf<CollectionEffect>()
-        val vm = factory.collectionViewModel(CollectionTarget.Whole("books", null))
-        backgroundScope.launch { vm.effects.collect { seen += it } }
+
+    /**
+     * Opens Books while [gate] holds its first read, switches Books off, lets the read answer, and checks that the
+     * collection left without a state that shows Books or a failure.
+     */
+    private fun TestScope.leavesWhenItsFirstReadAnswersAfterTheSwitch(gate: CompletableDeferred<Unit>) {
+        val (vm, seen) = open("books")
+        val shown = mutableListOf<CollectionState>()
+        backgroundScope.launch { vm.state.collect { shown += it } }
+        runCurrent()
         switched.switchOff(AppModuleKey.BOOKS)
         runCurrent()
-        assertTrue(seen.isEmpty())
-        assertEquals(CollectionPhase.LOADING, vm.state.value.phase)
+        assertTrue(seen.isEmpty(), "nothing is sent before the read answers")
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(CollectionState(), vm.state.value)
+        assertEquals(listOf<CollectionEffect>(CollectionEffect.Close), seen)
+        assertTrue(vm.isClosed)
+        assertTrue(shown.none { it.phase != CollectionPhase.LOADING || it.header != null || it.failure != null })
         vm.close()
     }
+
+    @Test fun `rows read before the switch and arriving after it are not shown and the collection leaves`() =
+        runTest(dispatcher) {
+            val gate = CompletableDeferred<Unit>()
+            fake.queryAnswer = { _, _ ->
+                gate.await()
+                page(bookItem("b1", "Dune"))
+            }
+            leavesWhenItsFirstReadAnswersAfterTheSwitch(gate)
+        }
+
+    @Test fun `a schema that no longer lists the database after the switch leaves and shows no error`() =
+        runTest(dispatcher) {
+            val gate = CompletableDeferred<Unit>()
+            fake.schemaAnswer = {
+                gate.await()
+                RepositoryResult.Content(closedModulesSchema)
+            }
+            leavesWhenItsFirstReadAnswersAfterTheSwitch(gate)
+        }
+
+    @Test fun `a first query that finds the database gone after the switch leaves and shows no error`() =
+        runTest(dispatcher) {
+            val gate = CompletableDeferred<Unit>()
+            fake.queryAnswer = { _, _ ->
+                gate.await()
+                failure(FailureKind.NOT_FOUND)
+            }
+            leavesWhenItsFirstReadAnswersAfterTheSwitch(gate)
+        }
+
+    @Test fun `a collection opened while its app module is off already shows the failure of its read`() =
+        runTest(dispatcher) {
+            switched.switchOff(AppModuleKey.BOOKS)
+            fake.schemaAnswer = { RepositoryResult.Content(closedModulesSchema) }
+            val (vm, seen) = open("books")
+            assertEquals(CollectionPhase.ERROR, vm.state.value.phase)
+            assertEquals(FailureKind.NOT_FOUND, vm.state.value.failure)
+            vm.onAction(CollectionAction.Retry)
+            runCurrent()
+            assertEquals(CollectionPhase.ERROR, vm.state.value.phase)
+            assertTrue(seen.isEmpty())
+            assertFalse(vm.isClosed)
+            vm.close()
+        }
+
+    @Test fun `a collection that went off after it failed and was opened on leaves when it is tried again`() =
+        runTest(dispatcher) {
+            fake.schemaAnswer = { failure(FailureKind.UNAVAILABLE) }
+            val (vm, seen) = open("books")
+            assertEquals(CollectionPhase.ERROR, vm.state.value.phase)
+            switched.switchOff(AppModuleKey.BOOKS)
+            runCurrent()
+            assertTrue(seen.isEmpty())
+            fake.schemaAnswer = { RepositoryResult.Content(closedModulesSchema) }
+            vm.onAction(CollectionAction.Retry)
+            runCurrent()
+            assertEquals(CollectionState(), vm.state.value)
+            assertEquals(listOf<CollectionEffect>(CollectionEffect.Close), seen)
+            vm.close()
+        }
+
+    @Test fun `a collection opened while its app module was off leaves when it went on and off again`() =
+        runTest(dispatcher) {
+            switched.switchOff(AppModuleKey.BOOKS)
+            fake.schemaAnswer = { RepositoryResult.Content(closedModulesSchema) }
+            val (vm, seen) = open("books")
+            assertEquals(CollectionPhase.ERROR, vm.state.value.phase)
+            switched.switchOn(AppModuleKey.BOOKS)
+            runCurrent()
+            switched.switchOff(AppModuleKey.BOOKS)
+            runCurrent()
+            vm.onAction(CollectionAction.Retry)
+            runCurrent()
+            assertEquals(listOf<CollectionEffect>(CollectionEffect.Close), seen)
+            vm.close()
+        }
 
     @Test fun `a quiet read that finds an app module database gone leaves instead of showing the error`() =
         runTest(dispatcher) {

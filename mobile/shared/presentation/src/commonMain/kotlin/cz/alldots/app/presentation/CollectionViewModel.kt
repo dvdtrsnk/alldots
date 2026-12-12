@@ -25,10 +25,12 @@ import kotlinx.coroutines.launch
  * on screen, puts the item back as it was when the write fails, and takes the saved item when it succeeds. A newer
  * query supersedes an older one, and an answer that arrives after the ViewModel was closed or superseded is dropped.
  *
- * A collection of an app module's database that is showing items leaves when the app module is switched off
- * ([switchedOff]), or when the server stops answering its quiet reload because it was ([FailureKind.NOT_FOUND]): the
- * state goes back to its start, so nothing of the collection and no error is shown, [CollectionEffect.Close] is sent
- * once, and the ViewModel closes.
+ * A collection of an app module's database leaves when the app module is switched off ([switchedOff]), or when the
+ * server stops answering a read because it was ([FailureKind.NOT_FOUND]): the state goes back to its start, so nothing
+ * of the collection and no error is shown, [CollectionEffect.Close] is sent once, and the ViewModel closes. A
+ * collection that is still reading when its app module goes off leaves when the read answers, with the rows it was
+ * read before the switch or with not found, and never shows either; one that was opened while its app module was off
+ * already shows the failure of its read.
  */
 class CollectionViewModel internal constructor(
     private val config: CollectionConfig,
@@ -92,7 +94,11 @@ class CollectionViewModel internal constructor(
             val opening = answer { openCollection(config.databaseKey, config.databaseId) }
             ensureActive()
             when (opening) {
-                is Answer.Rejected -> update { collectionFailure(opening.kind) }
+                is Answer.Rejected -> {
+                    val module = AppModuleKey.owningDatabase(config.databaseKey)
+                    val gone = opening.kind == FailureKind.NOT_FOUND && finishIfSwitchedOff(module, sinceOpening = true)
+                    if (!gone) update { collectionFailure(opening.kind) }
+                }
                 is Answer.Done -> {
                     val database = opening.value.database
                     val chip = database.quickFilters.firstOrNull { it.isDefault } ?: database.quickFilters.firstOrNull()
@@ -198,14 +204,18 @@ class CollectionViewModel internal constructor(
     }
 
     private fun publish(opened: OpenedCollection, page: Answer<CollectionPage>, previous: List<CollectionItem>) {
+        val module = AppModuleKey.owningDatabase(opened.database.key)
         when (page) {
+            // Not found for rows already shown, or for a first read the app module went off under, is the database
+            // closing: the switch is the answer, not a failure.
             is Answer.Rejected -> when {
-                page.kind == FailureKind.NOT_FOUND && loaded != null &&
-                    AppModuleKey.owningDatabase(opened.database.key) != null ->
+                page.kind == FailureKind.NOT_FOUND && module != null && loaded != null ->
                     finish(CollectionState(), CollectionEffect.Close)
+                page.kind == FailureKind.NOT_FOUND && finishIfSwitchedOff(module, sinceOpening = true) -> Unit
                 else -> update { collectionFailure(page.kind, opened.database) }
             }
-            is Answer.Done -> {
+            // Rows read before the switch, arriving after it, are not shown.
+            is Answer.Done -> if (!finishIfSwitchedOff(module)) {
                 val now = CollectionLoaded(opened, previous + page.value.items, page.value.nextCursor)
                 loaded = now
                 update { collectionState(now, inputs, facets, it) }

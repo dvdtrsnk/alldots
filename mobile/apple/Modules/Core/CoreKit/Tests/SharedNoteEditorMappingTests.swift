@@ -13,4 +13,19 @@ final class SharedNoteEditorMappingTests: XCTestCase {
         )
         XCTAssertEqual(shown.markdown, "Note 78")
     }
+
+    @MainActor
+    func testTheEffectsMapToTheirSwiftCounterparts() {
+        XCTAssertEqual(SharedNoteEditorScreenModel.effect(SharedSDK.NoteEditorEffectClose.shared), .close)
+        XCTAssertEqual(
+            SharedNoteEditorScreenModel.effect(SharedSDK.NoteEditorEffectTextChanged(markdown: "Note")),
+            .textChanged("Note")
+        )
+        XCTAssertEqual(
+            SharedNoteEditorScreenModel.effect(
+                SharedSDK.NoteEditorEffectOpenPage(pageId: "p2", title: "Sub", focusTitle: true)
+            ),
+            .openPage(pageId: "p2", title: "Sub", focusTitle: true)
+        )
+    }
 }

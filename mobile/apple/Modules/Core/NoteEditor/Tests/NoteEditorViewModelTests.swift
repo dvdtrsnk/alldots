@@ -83,4 +83,34 @@ final class NoteEditorViewModelTests: XCTestCase {
         XCTAssertEqual(model.actions, [.blocks(.delete(blockIds: ["a"])), .flush])
         XCTAssertNil(viewModel.editingBlockId)
     }
+
+    func testTheCloseEffectEndsEditingAndMarksTheScreenAsClosing() async throws {
+        let model = ScriptedNoteEditorScreenModel(
+            state: NoteEditorState(phase: .content, blocks: [NoteEditorBlock(id: "a", type: .text)]),
+            effects: [.close]
+        )
+        let viewModel = NoteEditorViewModel(
+            variant: .full,
+            model: model,
+            router: NoSubpagesRouter(),
+            onTextChanged: { _ in }
+        )
+        viewModel.beginEditing("a", at: 0)
+        XCTAssertFalse(viewModel.isClosing, "An effect nobody observed yet closes nothing")
+
+        let observing = Task { await viewModel.observe() }
+        defer { observing.cancel() }
+        try await eventually { viewModel.isClosing }
+
+        XCTAssertTrue(viewModel.isClosing)
+        XCTAssertNil(viewModel.editingBlockId)
+    }
+
+    private func eventually(_ condition: @MainActor () -> Bool) async throws {
+        for _ in 0..<200 {
+            if condition() { return }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTFail("The condition did not hold in time")
+    }
 }
