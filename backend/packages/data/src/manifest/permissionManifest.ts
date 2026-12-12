@@ -1,6 +1,7 @@
 import type { PoolClient } from "pg";
 import type { ModuleRegistry } from "@alldots/module-registry";
 import { CAPABILITY_IDS } from "@alldots/shared";
+import { leaveOutClosedDatabaseOptions, listClosedAppModuleOwnerIds } from "../appModules/closedDatabaseOptions.js";
 import { visibleDatabaseIds } from "../chokePoint/itemsStore.js";
 import { listPropertiesByDatabase } from "../chokePoint/propertiesStore.js";
 import { parseHeartbeatRule, type AnyHeartbeatRule } from "../scheduler/rule.js";
@@ -96,9 +97,13 @@ export async function generatePermissionManifest(
     [projectItemId],
   );
 
+  const closedOwnerIds = await listClosedAppModuleOwnerIds(client);
   const databases: ManifestDatabase[] = [];
   for (const db of databaseRows) {
-    const properties = await listPropertiesByDatabase(client, db.id);
+    // An option that names a database of a disabled app module is no option for the project's agent.
+    const properties = (await listPropertiesByDatabase(client, db.id)).map((property) =>
+      leaveOutClosedDatabaseOptions(property, db.owner_module_id, closedOwnerIds),
+    );
     const catalogs = await catalogResolver.getCatalogsForDbKey(db.key);
 
     const dbName = resolveDatabaseName(db.name, db.key, db.id, catalogs, locale);

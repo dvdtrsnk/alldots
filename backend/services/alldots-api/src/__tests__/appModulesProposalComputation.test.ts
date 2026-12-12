@@ -24,6 +24,7 @@ import {
   createViewTypeRegistry,
   getDatabaseByModuleId,
   proposalEnvelopeSchema,
+  RECOGNITION_TARGETS,
   seedSystem,
   withTransaction,
   type AlldotsTickActionConfig,
@@ -52,6 +53,15 @@ const catalogEntrySchema = z.array(
   }),
 );
 const typeCatalogSchema = z.array(z.object({ id: z.string() }));
+const candidateTargetsSchema = z
+  .object({
+    properties: z.object({
+      candidates: z.object({
+        items: z.object({ properties: z.object({ targetDatabaseKey: z.object({ enum: z.array(z.string()) }) }) }),
+      }),
+    }),
+  })
+  .transform((schema) => schema.properties.candidates.items.properties.targetDatabaseKey.enum);
 
 let adminPool: Pool;
 let dataPool: Pool;
@@ -233,6 +243,23 @@ describe("what the model reads while recipes is off", () => {
       expect(tasks?.relations.map((relation) => relation.key).includes(RELATION_KEY)).toBe(enabled);
       expect(JSON.stringify(catalog).includes(recipesDatabaseId)).toBe(enabled);
     });
+  });
+});
+
+describe("the direct targets the model is told it may name", () => {
+  it.each([
+    ["off", false],
+    ["on", true],
+  ])("leave out the Recipes database from the response schema only while recipes is %s", async (_state, enabled) => {
+    await enableRecipes(enabled);
+    const itemId = await captureUntyped(`Dinner ${PAGE_URL}`);
+    const gateway = scriptedGateway(() => ({ properties: { name: "Beef goulash" } }));
+
+    await tickWrote(itemId, computationWith(gateway));
+
+    expect(gateway.calls).toHaveLength(1);
+    const targets = candidateTargetsSchema.parse(gateway.calls[0]?.responseSchema);
+    expect(targets).toEqual(RECOGNITION_TARGETS.filter((target) => enabled || target !== RECIPES));
   });
 });
 
