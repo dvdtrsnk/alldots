@@ -752,7 +752,11 @@ and its gates are in
   is read) are refused with 403 `app_module_disabled`, as every requested write to a closed database is.
   `GET /api/transcript-summaries` counts no transcript, so every id it is asked for has zero.
   These routes take the switch row `FOR SHARE` in their own transaction, so a `PATCH /api/app-modules` that disables
-  the app module waits for one that passed; the summaries read it without a lock, like the listings. The agent tools
+  the app module waits for one that passed; the summaries read it without a lock, like the listings. The upload of a
+  recording streams its body between two transactions, so it checks the switch twice: in the preflight transaction that
+  refuses before the body is read, and again as the first statement of the transaction that stores the item and queues
+  the jobs, which is the one a `PATCH` waits for and which a `PATCH` that committed during the body fails, rolling the
+  item and the bytes back. The agent tools
   `transcript.get` and `transcript.segment.get` answer as for a transcript that does not exist, before they read the
   transcript or the run's grants. While Transcripts is on, the routes still leave out what another disabled app module
   hides: the system project of a closed Books, Movies or Recipes is no project of a transcript (`context.project`, the

@@ -57,7 +57,8 @@ export function createRecordingsRequestListener(
         const requested = eventId === null ? null : eventId.data;
         const preflight = await withTransaction(pool, async (client) => {
           // Before the Event is looked up and before a byte of the body is read: a recording starts a transcription, so
-          // while the `transcripts` app module is off the upload is refused with 403 `app_module_disabled`.
+          // while the `transcripts` app module is off the upload is refused with 403 `app_module_disabled`. The switch
+          // is read again in the transaction that queues the jobs, because this one commits before the body streams.
           await assertTranscriptsAppModuleOpen(client);
           const files = await getDatabaseByModuleId(client, FILES_MODULE_ID);
           const events = await getDatabaseByModuleId(client, EVENTS_MODULE_ID);
@@ -78,8 +79,17 @@ export function createRecordingsRequestListener(
             maxBytes: options.maxFileSizeBytes,
             storage: options.storage,
           },
-          (client, result) =>
-            recordRecordingIntake(client, { fileItemId: result.item.id, eventId: preflight.eventId, recordedAt }),
+          async (client, result) => {
+            // First, in the transaction that stores the item and queues the jobs: a `PATCH /api/app-modules` that
+            // disabled the app module while the body streamed is seen here, and one that comes later waits for this
+            // transaction (the switch rows are held `FOR SHARE`). A refusal rolls the item and the bytes back.
+            await assertTranscriptsAppModuleOpen(client);
+            return recordRecordingIntake(client, {
+              fileItemId: result.item.id,
+              eventId: preflight.eventId,
+              recordedAt,
+            });
+          },
         );
         sendJson(res, uploaded.result.created ? 201 : 200, {
           fileItemId: uploaded.result.item.id,

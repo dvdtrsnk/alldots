@@ -753,8 +753,12 @@ never locked by an Event trash (it must not wait for an open transcription match
 - `POST /api/recordings` (`alldots-api/src/recordingsHandler.ts`) is refused with 403 `app_module_disabled` while it is
   off, as `POST /api/transcriptions` is (`assertTranscriptsAppModuleOpen`). The check is the first statement of the
   route's preflight transaction, before the Event is looked up and before a byte of the body is read, so nothing is
-  stored and no job is queued. It takes the switch rows `FOR SHARE` only for that transaction: an upload that passed it
-  finishes and queues its jobs, like a job that was already queued.
+  stored and no job is queued. The preflight commits before the body streams, so the same check is the first statement
+  of the transaction that stores the item and calls `recordRecordingIntake` (the callback of
+  `ingestUploadedFileWithTransaction`): an app module switched off while the body streamed refuses the upload there with
+  403 `app_module_disabled`, and the item, the blob row and the stored bytes are rolled back and deleted. A
+  `PATCH /api/app-modules` that comes after that check waits for the transaction (the switch rows are held `FOR SHARE`),
+  so an upload that passed it queues its jobs, like a job that was already queued.
 - A `transcriptionCreate` or `transcriptionJob` that is queued or running is not cancelled and not refused: the
   pipeline does not read the switch, and the transcript it stores is hidden until the app module is on. Inbox voice
   notes and attachment metadata run on `alldots-transcribe` as before.

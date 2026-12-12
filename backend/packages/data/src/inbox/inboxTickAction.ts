@@ -630,9 +630,10 @@ async function reopenRestoredSourceProposal(
 
 /**
  * The read phase, through the fingerprint gate, in one transaction. Outcomes needing no model call (deleted or empty
- * source, locked or unchanged card, a long recording) are written here and return `null`. A `sourceDeleted` card with
- * a live source is reopened first, and the gate applies to it as it now stands. Otherwise returns a snapshot with the
- * resolved target for the external call and the write transaction.
+ * source, locked or unchanged card, a long recording) are written here and return `null`; the recording card is
+ * written only while `transcripts` is on, and while it is off a long recording writes nothing and returns `null`. A
+ * `sourceDeleted` card with a live source is reopened first, and the gate applies to it as it now stands. Otherwise
+ * returns a snapshot with the resolved target for the external call and the write transaction.
  */
 async function readTickSnapshot(
   client: PoolClient,

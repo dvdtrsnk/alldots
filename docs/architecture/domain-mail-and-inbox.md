@@ -1220,10 +1220,15 @@ on-demand content and attachment reads and the provider search.
   tick without a model call for the first `recording` audio attachment. While the `transcripts` app module is off the
   tick writes no such card and leaves an existing one as it is (the item keeps its attachments, so the first tick after
   the app module is on proposes or revises it); the switch is read without a lock. Nothing runs a tick when the app
-  module is switched on, so a card that an edit of its item sent back to `computing` while it was off (the edit is not
+  module is switched on (the tick is driven by the `create`, `update` and `delete` events of an Inbox item, and the
+  switch is none of them), so a card that an edit of its item sent back to `computing` while it was off (the edit is not
   refused, as for every closed card) stays `computing` until a tick runs for the item, and the Inbox lists it as
-  `computeFailed` once it is past `COMPUTING_TIMEOUT_MS`, which the person retries (`recompute`). Its confirm moves the
-  attachment into Files and calls `recordRecordingIntake` with the card's parameters (`inbox/recordingCardConfirm.ts`);
+  `computeFailed` once it is past `COMPUTING_TIMEOUT_MS`, which the person retries (`recompute`). An item whose long
+  recording reached the Inbox while the app module was off has no card until its next tick trigger, an edit of the item
+  or another event on it: the work resumes on the next trigger, not on the switch, as a file created while it is off
+  gets no transcription job from the Files trigger (domain-calendar-tasks-and-media.md, *The Transcripts app module*),
+  and nothing is lost, since the item keeps its attachments. The confirm of a recording card moves the attachment into
+  Files and calls `recordRecordingIntake` with the card's parameters (`inbox/recordingCardConfirm.ts`);
   `followUp: transcriptionQueued` only when both jobs were read back.
 - `kind: mailThread`: produced only by the mail module through `proposeThreadTask`
   (`mail/threadTaskProposals.ts`) as a system write with a `sourceThread` edge; under the thread guard and the

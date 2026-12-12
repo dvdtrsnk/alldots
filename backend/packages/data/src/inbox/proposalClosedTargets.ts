@@ -11,9 +11,11 @@ import { proposalEnvelopeSchema, type ProposalEnvelope } from "./proposalEnvelop
 import { RECORDING_ENTITY_KIND } from "./recordingCardEnvelope.js";
 import { selectActiveSteps } from "./proposalStepGraph.js";
 
-// A proposal card targets the databases its envelope would write to. While an app module is off its databases are
-// closed, and so is whatever hangs under their items, and so is a satellite and whatever hangs under one, so a card
-// that targets one is left out of the Inbox and confirming, recomputing, revising or splitting it is refused.
+// A proposal card targets the databases its envelope would write to, and a recording card and every card of kind
+// `transcript` also target the Transcripts database, whatever envelope they hold. While an app module is off its
+// databases are closed, and so is whatever hangs under their items, and so is a satellite and whatever hangs under
+// one, so a card that targets one is left out of the Inbox and confirming, recomputing, revising or splitting it is
+// refused.
 
 /** The `kind` of a card the transcription service made for a transcript (an Event or a speaker). */
 const TRANSCRIPT_CARD_KIND = "transcript";
