@@ -27,8 +27,10 @@ private fun AppModulesDto.enabledByKey(): Map<AppModuleKey, Boolean> =
  * The app modules as the windows of a process last learned them, which is how a switch that no frame told is noticed:
  * the sync socket reads the list from the server on every connect ([refresh]), and when it differs from the loaded one
  * the switch is applied as for a frame ([AuthenticatedApi.appModulesSwitched]). Without a loaded list, as on the first
- * connect of a process, or when no read of the list ever succeeded, the list read only becomes the loaded one: what
- * the device kept before cannot be compared with anything.
+ * connect of a process, or when no read of the list ever succeeded, the list read is compared with the one the device
+ * kept from the launches before ([KeptAppModules]): when an app module that list has on is off in the list read, the
+ * switch is applied, and the list read becomes the loaded one either way. Without a list kept, as on the first launch
+ * of an account, nothing is applied. With an offline layer, every list that becomes the loaded one is kept there.
  *
  * With an offline layer the loaded list is one for every window of the process, kept next to the count of the switches
  * ([OfflineStore.loadedAppModules]): the count is the process's, so a list that each window kept for itself would be
@@ -53,10 +55,13 @@ internal class LoadedAppModules(private val api: AuthenticatedApi) {
     /**
      * Reads the app modules from the server, past what the offline layer keeps of them and for no longer than
      * [readTimeoutMillis], and applies a switch when they differ from the loaded ones or the loaded ones are not
-     * trusted. A read that fails keeps the loaded list and applies nothing, and the next connect reads again. A
-     * process that has no list yet, because no read of it succeeded so far, only loads the one it reads, whatever the
-     * reads that failed before it. The offline layer is not told what the read answered: the connect that calls this
-     * tells it, after the switch is applied.
+     * trusted. A read that fails keeps the loaded list, the list kept on the device and the answers, applies nothing,
+     * and the next connect reads again. A process that has no list yet, because no read of it succeeded so far, loads
+     * the one it reads, whatever the reads that failed before it, and applies a switch when an app module that the
+     * list kept on the device has on is off in it. Until the list is loaded the offline layer holds back the kept
+     * answers of the databases an app module owns ([UnloadedAppModules]), so the loaded list is stored after the
+     * switch is applied. The offline layer is not told what the read answered: the connect that calls this tells it,
+     * after the switch is applied.
      */
     suspend fun refresh(readTimeoutMillis: Long = APP_MODULES_READ_TIMEOUT_MILLIS) {
         val account = api.session()?.let(::accountKey) ?: return
@@ -68,15 +73,27 @@ internal class LoadedAppModules(private val api: AuthenticatedApi) {
         val enabled = read.value.enabledByKey()
         val known = loaded.load()?.takeIf { it.account == account }
         when {
-            known == null -> keep(LoadedList(account, enabled, asked))
-            known.enabled != enabled || known.switches != api.appModuleSwitches() -> {
-                val applied = api.appModulesSwitched()
-                // Only this switch since the request went out: the list is what the kept data reflects. Another
-                // switch applied meanwhile (a frame, the window's own `PATCH`, another window) may be one the list was
-                // read before, so it keeps the older stamp, which no later refresh trusts.
-                keep(LoadedList(account, enabled, if (applied == asked + 1) applied else asked))
+            known == null -> {
+                val applied = if (switchedOff(account, enabled)) api.appModulesSwitched() else asked
+                keep(LoadedList(account, enabled, stamp(asked, applied)))
             }
+            known.enabled != enabled || known.switches != api.appModuleSwitches() ->
+                keep(LoadedList(account, enabled, stamp(asked, api.appModulesSwitched())))
         }
+    }
+
+    /**
+     * The stamp of a list read under the count [asked] when the count is [applied] after its own apply. Only this switch
+     * since the request went out: the list is what the kept data reflects. Another switch applied meanwhile (a frame,
+     * the window's own `PATCH`, another window) may be one the list was read before, so it keeps the older stamp, which
+     * no later refresh trusts.
+     */
+    private fun stamp(asked: Long, applied: Long): Long = if (applied == asked + 1) applied else asked
+
+    /** Whether an app module that the list kept on the device has on is off in [enabled], the list just read. */
+    private suspend fun switchedOff(account: String, enabled: Map<AppModuleKey, Boolean>): Boolean {
+        val kept = api.offline?.store?.appModules?.list(account) ?: return false
+        return enabled.any { (key, on) -> !on && kept[key] == true }
     }
 
     /**
@@ -84,17 +101,21 @@ internal class LoadedAppModules(private val api: AuthenticatedApi) {
      * is the count after the switch that answer was applied as. An answer that cannot be read leaves the loaded list,
      * which the count then marks as older than the kept data.
      */
-    fun learn(account: String, answer: ApiResponse.Success, switches: Long) {
+    suspend fun learn(account: String, answer: ApiResponse.Success, switches: Long) {
         val read = answer.decode<AppModulesDto>()
         if (read is RepositoryResult.Content) keep(LoadedList(account, read.value.enabledByKey(), switches))
     }
 
-    /** Stores [list] unless the loaded list of the same account is stamped higher, which is what a later switch left. */
-    private fun keep(list: LoadedList) {
+    /**
+     * Stores [list] unless the loaded list of the same account is stamped higher, which is what a later switch left,
+     * and keeps it on the device ([KeptAppModules.keepLoaded]) when it was stored.
+     */
+    private suspend fun keep(list: LoadedList) {
         while (true) {
             val current = loaded.load()
             if (current != null && current.account == list.account && current.switches > list.switches) return
-            if (loaded.compareAndSet(current, list)) return
+            if (loaded.compareAndSet(current, list)) break
         }
+        api.offline?.store?.appModules?.keepLoaded(list.account)
     }
 }

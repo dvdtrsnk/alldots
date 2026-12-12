@@ -1,6 +1,7 @@
 package cz.alldots.app.data
 
 import cz.alldots.app.domain.SessionUser
+import io.ktor.http.HttpMethod
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -218,6 +219,36 @@ class OfflineStoreTest {
         assertEquals(answer, store.answers.answer("a1", "k1"))
         assertEquals(answer, store().answers.answer("a1", "k1"))
     }
+
+    @Test fun `the databases an app module owns are those the kept catalog pages give its key as their owner`() =
+        runTest {
+            val store = store()
+            val catalog = ApiRequest(HttpMethod.Get, "/api/databases", listOf("limit" to "200"))
+            val next = ApiRequest(HttpMethod.Get, "/api/databases", listOf("limit" to "200", "cursor" to "c1"))
+            store.answers.keep(
+                "a1",
+                catalog.key(),
+                KeptAnswer(
+                    200,
+                    """{"databases":[{"id":"d1","ownerModuleId":"books"},{"id":"d2","ownerModuleId":"people"},
+                        {"id":"d3"}],"nextCursor":"c1"}""",
+                    null,
+                ),
+            )
+            store.answers.keep(
+                "a1",
+                next.key(),
+                KeptAnswer(200, """{"databases":[{"id":"d4","ownerModuleId":"recipes"}]}""", null),
+            )
+            // An answer that is no catalog read, and a catalog read that cannot be decoded, name no database.
+            val overview = ApiRequest(HttpMethod.Get, "/api/overview")
+            val named = """{"databases":[{"id":"d5","ownerModuleId":"movies"}]}"""
+            store.answers.keep("a1", overview.key(), KeptAnswer(200, named, null))
+            store.answers.keep("a1", "[\"GET\",\"/api/databases/x\"]", KeptAnswer(200, "not json", null))
+
+            assertEquals(setOf("d1", "d4"), store().answers.appModuleDatabaseIds("a1"))
+            assertEquals(emptySet(), store().answers.appModuleDatabaseIds("a2"))
+        }
 
     @Test fun `clearing the answers of a store that kept nothing is no failure`() = runTest {
         store().clearAnswers()

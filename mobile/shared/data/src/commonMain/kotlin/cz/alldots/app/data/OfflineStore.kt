@@ -1,5 +1,6 @@
 package cz.alldots.app.data
 
+import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.domain.SessionUser
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -9,8 +10,11 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 
@@ -46,7 +50,8 @@ internal data class KeptAnswer(val status: Int, val body: String, val etag: Stri
  * (docs/adr/2026-12-07-mobile-a-sync-frame-ends-the-offline-state.md). [answers] holds the answers of the offline
  * set, [people] the person the server last confirmed for the session, [queue] the writes waiting for the server
  * (docs/adr/2026-11-23-mobile-writes-wait-in-an-ordered-queue-without-a-connection.md), [pages] the note pages
- * (docs/adr/2026-11-23-note-edits-merge-three-ways-and-wait-on-the-device.md).
+ * (docs/adr/2026-11-23-note-edits-merge-three-ways-and-wait-on-the-device.md), [appModules] the app modules the device
+ * last learned (docs/adr/2026-12-12-mobile-the-first-load-after-a-launch-compares-with-the-list-the-device-kept.md).
  *
  * Keeping anything for one account removes the directories of every other. [clear] removes everything, and an
  * account it ended keeps nothing afterwards, so an answer arriving late for a session that ended is dropped. Every
@@ -90,6 +95,7 @@ internal class OfflineStore(
     val people = KeptPeople(this)
     val queue = KeptQueue(this)
     val pages = KeptPages(this)
+    val appModules = KeptAppModules(this)
 
     /**
      * Runs [block] for [account] with the lock held, on [dispatcher]; `null` without running it when the account's
@@ -117,7 +123,8 @@ internal class OfflineStore(
 
     /**
      * Removes what the server answered and the device kept for every account: the answers, and the pages that hold no
-     * local text. The queue, the pages with a local text the server does not have yet, and the person stay. The
+     * local text; the lists of app modules kept say that every app module may be on ([KeptAppModules.distrust]). The
+     * queue, the pages with a local text the server does not have yet, and the person stay. The
      * account in use goes on keeping answers and pages, except for those whose request went out before the clear
      * ([KeptAnswers.keep], [KeptPages.keep]). The count and the removal happen under one hold of the lock, so a reader
      * of the count ([answersClearedNow]) never sees the new number before the removal is done. Answers the new count.
@@ -128,6 +135,7 @@ internal class OfflineStore(
             answers.reset()
             listCacheDirectory(root).forEach { deleteCachePath("$root/$it/$ANSWERS") }
             pages.removeServerCopies()
+            appModules.distrust()
             answersCleared
         }
     }
@@ -230,6 +238,21 @@ internal class KeptAnswers(private val store: OfflineStore, private val maxAnswe
                         ?.let { parsed(it.body)?.itemWithId(id, whole) }
                 }
         }
+
+    /**
+     * The ids of the databases an app module owns, as the kept answers of `GET /api/databases` list them: a database
+     * whose `ownerModuleId` is the key of an app module. Empty when no such answer is kept.
+     */
+    suspend fun appModuleDatabaseIds(account: String): Set<String> = store.using(account, keeping = false) {
+        val owners = AppModuleKey.entries.map { it.wireKey }.toSet()
+        indexOf(account).flatMap { name ->
+            val file = readCacheFile(path(account, name))
+                ?.let { text -> decodeOrNull { store.json.decodeFromString(KeptAnswerFile.serializer(), text) } }
+                ?.takeIf { it.version == OFFLINE_FILE_VERSION && it.account == account && it.isCatalogRead() }
+            val page = file?.let { decodeOrNull { ApiJson.decodeFromString(DatabasePageDto.serializer(), it.body) } }
+            page?.databases.orEmpty().filter { it.ownerModuleId in owners }.map { it.id }
+        }.toSet()
+    }.orEmpty()
 
     /** Forgets what is held in memory; called by the store, with its lock held, when the account changes or ends. */
     fun reset() {
@@ -339,6 +362,13 @@ private data class KeptAnswerFile(
 ) {
     fun belongsTo(account: String, key: String) =
         version == OFFLINE_FILE_VERSION && this.account == account && this.key == key
+
+    /** Whether the answer is the one of a `GET /api/databases`, whatever its query ([ApiRequest.key]). */
+    fun isCatalogRead(): Boolean {
+        val request = parsed(key) as? JsonArray ?: return false
+        fun part(index: Int) = (request.getOrNull(index) as? JsonPrimitive)?.contentOrNull
+        return part(0) == "GET" && part(1) == "/api/databases"
+    }
 }
 
 @Serializable

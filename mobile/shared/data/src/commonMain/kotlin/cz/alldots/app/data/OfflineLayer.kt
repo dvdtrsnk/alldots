@@ -280,20 +280,24 @@ class OfflineLayer internal constructor(
  * ([readAgain]), and when the server answers something else the windows are told, once for the answers that arrive
  * together. Otherwise the request goes out and its answer is settled ([settle]). An item's own read that gets no answer, a `5xx` or a `429`
  * and has no kept answer of its own is answered with the newest copy of the item that another kept answer holds
- * ([itemCopy]), so an item seen in a list opens, and reads back a write made to it, without a connection.
+ * ([itemCopy]), so an item seen in a list opens, and reads back a write made to it, without a connection. Until the
+ * app modules are loaded the kept answers of the databases an app module owns are neither answered nor used as a copy,
+ * so such a read goes to the server alone ([UnloadedAppModules]).
  */
 private class KeptReads(
     private val store: OfflineStore,
     private val state: LayerState,
     private val scope: CoroutineScope,
 ) {
+    private val unloaded = UnloadedAppModules(store)
+
     suspend fun answer(
         account: String,
         request: ApiRequest,
         transmit: suspend (ApiRequest) -> ApiResponse,
     ): ApiResponse {
         val key = request.key()
-        val kept = store.answers.answer(account, key)
+        val kept = store.answers.answer(account, key)?.takeUnless { unloaded.holdsBack(account, request) }
         val served = kept?.let {
             state.locked {
                 when {
@@ -419,11 +423,12 @@ private class KeptReads(
 
     /**
      * The newest copy of the item [request] reads on its own that a kept answer holds whole, with its `databaseId`, as
-     * a `200`; `null` for any other read and when no kept answer holds the item.
+     * a `200`; `null` for any other read, when no kept answer holds the item and when its database is held back.
      */
     private suspend fun itemCopy(account: String, request: ApiRequest): ApiResponse? =
         itemIdOf(request)
             ?.let { id -> store.answers.newestObject(account, id, whole = true) }
+            ?.takeUnless { copy -> unloaded.holdsBack(account, copy) }
             ?.let { copy -> ApiResponse.Success(OK_STATUS, copy.toString()) }
 
     /** The requests going out behind an answer given at once, and whether the windows are about to be told. */
