@@ -17,6 +17,7 @@ import { countRecentFailedAttempts } from "../auth/loginAttemptsStore.js";
 import { transitionTenantStatus } from "../tenancy/tenantsStore.js";
 import { withTransaction } from "../db/pool.js";
 import { createRuntimeRolePool, createTestTenant } from "../testSupport/tenantFixtures.js";
+import { backendPid, waitForBackendBlockedBy } from "../testSupport/lockWaits.js";
 import { suspendAccount } from "../tenancy/accountsAdminStore.js";
 import {
   login,
@@ -604,25 +605,20 @@ describe("auth actions (issue #140)", () => {
       const suspensionHeld = new Promise<void>((resolve) => {
         releaseSuspension = resolve;
       });
-      let markSuspended!: () => void;
-      const suspendedUncommitted = new Promise<void>((resolve) => {
+      let markSuspended!: (pid: number) => void;
+      const suspendedUncommitted = new Promise<number>((resolve) => {
         markSuspended = resolve;
       });
       const suspension = withTransaction(pool, async (client) => {
         await suspendAccount(client, { actorUserId: admin.id, targetUserId: user.id });
-        markSuspended();
+        markSuspended(await backendPid(client));
         await suspensionHeld;
       });
-      await suspendedUncommitted;
+      const suspensionPid = await suspendedUncommitted;
 
       const attempt = login(pool, { email: user.email, password: "s3cret-password", platform: "web", ip: "1.2.3.4" });
       try {
-        await vi.waitFor(async () => {
-          const { rows } = await pool.query<{ waiting: number }>(
-            "SELECT count(*)::int AS waiting FROM pg_locks WHERE NOT granted",
-          );
-          expect(rows[0]?.waiting).toBeGreaterThan(0);
-        });
+        await waitForBackendBlockedBy(pool, suspensionPid);
       } finally {
         releaseSuspension();
       }
@@ -640,17 +636,17 @@ describe("auth actions (issue #140)", () => {
       const changeHeld = new Promise<void>((resolve) => {
         releaseChange = resolve;
       });
-      let markChanged!: () => void;
-      const changedUncommitted = new Promise<void>((resolve) => {
+      let markChanged!: (pid: number) => void;
+      const changedUncommitted = new Promise<number>((resolve) => {
         markChanged = resolve;
       });
       const change = withTransaction(pool, async (client) => {
         await updateUserPasswordHash(client, user.id, newPasswordHash);
         await revokeAllSessionsForUser(client, user.id);
-        markChanged();
+        markChanged(await backendPid(client));
         await changeHeld;
       });
-      await changedUncommitted;
+      const changePid = await changedUncommitted;
 
       const attempt = login(pool, { email: user.email, password: "s3cret-password", platform: "web", ip: "1.2.3.4" });
       const settled = attempt.then(
@@ -658,15 +654,7 @@ describe("auth actions (issue #140)", () => {
         () => "settled",
       );
       try {
-        await Promise.race([
-          vi.waitFor(async () => {
-            const { rows } = await pool.query<{ waiting: number }>(
-              "SELECT count(*)::int AS waiting FROM pg_locks WHERE NOT granted",
-            );
-            expect(rows[0]?.waiting).toBeGreaterThan(0);
-          }),
-          settled,
-        ]);
+        await Promise.race([waitForBackendBlockedBy(pool, changePid), settled]);
       } finally {
         releaseChange();
       }
@@ -962,40 +950,30 @@ describe("auth actions (issue #140)", () => {
       return events;
     }
 
-    /** Resolves once exactly `count` backends of the test database server wait for a lock. */
-    async function expectWaitingBackends(count: number): Promise<void> {
-      await vi.waitFor(
-        async () => {
-          const { rows } = await pool.query<{ waiting: number }>(
-            "SELECT count(*)::int AS waiting FROM pg_locks WHERE NOT granted",
-          );
-          expect(rows[0]?.waiting).toBe(count);
-        },
-        { timeout: 20_000, interval: 25 },
-      );
-    }
-
     /**
      * Locks one session row on another connection until `release` is called. A login whose replacement has
      * to revoke that session stops there: after it took its installation lock and created its session, and
-     * before it commits. `done` settles when the holding transaction has ended.
+     * before it commits. `pid` is the holding backend, which the waiting backends are found by; `done` settles when
+     * the holding transaction has ended.
      */
-    async function holdSessionRow(sessionId: string): Promise<{ release: () => void; done: Promise<void> }> {
+    async function holdSessionRow(
+      sessionId: string,
+    ): Promise<{ pid: number; release: () => void; done: Promise<void> }> {
       let release!: () => void;
       const held = new Promise<void>((resolve) => {
         release = resolve;
       });
-      let markLocked!: () => void;
-      const locked = new Promise<void>((resolve) => {
+      let markLocked!: (pid: number) => void;
+      const locked = new Promise<number>((resolve) => {
         markLocked = resolve;
       });
       const done = withTransaction(pool, async (client) => {
         await client.query<{ id: string }>("SELECT id FROM sessions WHERE id = $1 FOR UPDATE", [sessionId]);
-        markLocked();
+        markLocked(await backendPid(client));
         await held;
       });
       await Promise.race([locked, done]);
-      return { release, done };
+      return { pid: await locked, release, done };
     }
 
     it("revokes the earlier session of the same deviceId and its push registrations, and keeps the user's other sessions", async () => {
@@ -1084,9 +1062,11 @@ describe("auth actions (issue #140)", () => {
         const overlapping: Array<Promise<LoginResult>> = [];
         try {
           overlapping.push(signIn(user.email, { deviceId }));
-          await expectWaitingBackends(1);
+          // The first login holds its installation lock and waits to revoke the held session.
+          const firstLoginBackend = await waitForBackendBlockedBy(pool, holder.pid);
           overlapping.push(signIn(user.email, { deviceId: secondDeviceId }));
-          await expectWaitingBackends(2);
+          // The second one waits for that installation lock.
+          await waitForBackendBlockedBy(pool, firstLoginBackend);
         } finally {
           holder.release();
           await Promise.allSettled([holder.done, ...overlapping]);
@@ -1113,7 +1093,7 @@ describe("auth actions (issue #140)", () => {
       let probe: { singleKeyFree: boolean; installationKeyFree: boolean } | undefined;
       try {
         stopped = signIn(user.email, { deviceId });
-        await expectWaitingBackends(1);
+        await waitForBackendBlockedBy(pool, holder.pid);
         // The login holds its installation lock here. Each probe asks for a lock without waiting for it.
         probe = await withTransaction(pool, async (client) => {
           const { rows } = await client.query<{ singleKeyFree: boolean; installationKeyFree: boolean }>(
@@ -1141,7 +1121,8 @@ describe("auth actions (issue #140)", () => {
       let mutation: Promise<void> | undefined;
       try {
         overlapping.push(signIn(user.email, { deviceId }));
-        await expectWaitingBackends(1);
+        // The first login holds its installation lock and the user row `FOR SHARE`, and waits to revoke the session.
+        const firstLoginBackend = await waitForBackendBlockedBy(pool, holder.pid);
         // An admin mutation's lock order (`lockTarget`): a single-key advisory lock, then the user row
         // `FOR UPDATE`, which waits here for the first login. The key has this installation's hash, as the
         // membership key would for a deviceId chosen to collide with it.
@@ -1149,9 +1130,10 @@ describe("auth actions (issue #140)", () => {
           await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`alldots_device:${user.id}:${deviceId}`]);
           await client.query<{ id: string }>("SELECT id FROM users WHERE id = $1 FOR UPDATE", [user.id]);
         });
-        await expectWaitingBackends(2);
+        const mutationBackend = await waitForBackendBlockedBy(pool, firstLoginBackend);
         overlapping.push(signIn(user.email, { deviceId }));
-        await expectWaitingBackends(3);
+        // The second login waits for the first one's installation lock.
+        await waitForBackendBlockedBy(pool, firstLoginBackend, { excluding: [mutationBackend] });
       } finally {
         holder.release();
         await Promise.allSettled([holder.done, mutation, ...overlapping]);

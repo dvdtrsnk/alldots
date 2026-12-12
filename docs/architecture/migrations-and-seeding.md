@@ -20,8 +20,9 @@ database it runs against was created from the current baseline:
   as the baseline, so a freshly migrated and seeded database is in the target shape.
 - There are no schema versions, upgrade paths, backfills, data cutovers, reconciles of already
   seeded tenants or reader branches for data an older code version wrote. Every database — local,
-  test and the deployed one — is recreated from the baseline; the operator wipes the deployed
-  database before a deploy, outside `deploy.sh`.
+  test and the deployed ones — is recreated from the baseline. A deploy whose baseline differs from
+  the one the database was created from recreates dev's database and is refused on prod until an
+  operator resets it ([delivery-and-operations.md](delivery-and-operations.md#deploy)).
 - Production rules (versioned migrations of a database that keeps its data) are introduced at the
   owner's first production deployment, as a separate change.
 
@@ -61,7 +62,7 @@ database it runs against was created from the current baseline:
 ### Host-asset-dependent features
 
 A database feature that needs files installed on the host (the Czech Hunspell dictionary in
-Postgres' `tsearch_data`, installed by `deploy/provision.sh`) is activated by an idempotent SQL
+Postgres' `tsearch_data`, installed by `deploy/docker/postgres.Dockerfile`) is activated by an idempotent SQL
 function created in the baseline:
 
 - The function takes a transaction-scoped advisory lock, returns early when the feature is
@@ -70,16 +71,17 @@ function created in the baseline:
 - The baseline calls it as its last statement, so a database created on a provisioned host has the
   feature from its first row.
 - The function is revoked from `PUBLIC`; only the migrating role runs it.
-- Once active, the feature depends on the host assets; `deploy/README.md` documents each such
-  dependency.
+- Once active, the feature depends on the host assets; `deploy/docker/README.md` documents each
+  such dependency.
 
 ### In the deploy
 
-`deploy/deploy.sh` runs the migrations CLI, then the seed CLI, then
-`verifyTenancyCli.js` (catalog tenancy invariants, `backend/packages/data/src/db/tenancyInvariants.ts`),
-each in a transient `systemd-run` unit that loads `/opt/alldots/shared/env/migrate.env`, before
-the new release is activated. On the wiped database this creates the schema, provisions tenant
-zero and verifies the catalog. Any failure leaves `current` and the running services untouched.
+A deploy runs the migrations CLI, then the seed CLI, then `verifyTenancyCli.js` (catalog
+tenancy invariants, `backend/packages/data/src/db/tenancyInvariants.ts`) in a one-shot container
+that loads only the environment's `migrate.env`, before the new services start. On an empty
+database this creates the schema, provisions tenant zero and verifies the catalog; on a database
+created from the same baseline it changes nothing. Any failure fails the deploy before the
+services are replaced.
 See [delivery-and-operations.md](delivery-and-operations.md#deploy).
 
 ## Seeding

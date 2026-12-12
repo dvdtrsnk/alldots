@@ -511,6 +511,58 @@ class AppModulesSettingsViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `a retry while the first load is under way supersedes it and its late answer is not published`() =
+        runTest(dispatcher) {
+            val gate = CompletableDeferred<Unit>()
+            val repository = ScriptedAppModules(
+                load = listOf(
+                    answersLate(gate, RepositoryResult.Content(modules(recipes = true))),
+                    { RepositoryResult.Content(modules(books = true)) },
+                ),
+            )
+            val vm = viewModel(repository)
+            runCurrent()
+            assertEquals(AppModulesSettingsState(), vm.state.value)
+
+            vm.onAction(AppModulesSettingsAction.Retry)
+            runCurrent()
+            assertEquals(content(switches(books = true)), vm.state.value)
+            gate.complete(Unit)
+            runCurrent()
+
+            assertEquals(content(switches(books = true)), vm.state.value)
+            assertEquals(2, repository.loads.calls)
+            vm.close()
+        }
+
+    @Test fun `a retry while a quiet read is under way shows the loading state and not the late answer of that read`() =
+        runTest(dispatcher) {
+            val gate = CompletableDeferred<Unit>()
+            val repository = ScriptedAppModules(
+                load = listOf(
+                    { RepositoryResult.Content(modules(books = true)) },
+                    answersLate(gate, RepositoryResult.Content(modules(recipes = true))),
+                    { RepositoryResult.Content(modules(movies = true)) },
+                ),
+            )
+            val vm = viewModel(repository)
+            runCurrent()
+            changes.emit(Unit)
+            runCurrent()
+            assertEquals(content(switches(books = true)), vm.state.value)
+
+            vm.onAction(AppModulesSettingsAction.Retry)
+            assertEquals(AppModulesSettingsState(), vm.state.value)
+            runCurrent()
+            assertEquals(content(switches(movies = true)), vm.state.value)
+            gate.complete(Unit)
+            runCurrent()
+
+            assertEquals(content(switches(movies = true)), vm.state.value)
+            assertEquals(3, repository.loads.calls)
+            vm.close()
+        }
+
     @Test fun `a switch answered after the screen was closed changes nothing and says nothing`() =
         runTest(dispatcher) {
             val gate = CompletableDeferred<Unit>()

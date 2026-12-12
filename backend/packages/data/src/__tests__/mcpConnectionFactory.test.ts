@@ -120,17 +120,31 @@ async function credentialAccessLogCount(itemId: string): Promise<string | undefi
   return rows[0]?.count;
 }
 
-/** Moves faked timers on a second at a time, letting real I/O run in between, until `work` settles. */
+/**
+ * How long `advanceUntilSettled` waits for `work` in real time before it fails. It only turns a hang into a failure;
+ * when the work settles never depends on it.
+ */
+const SETTLE_REAL_TIME_BOUND_MS = 30_000;
+
+/**
+ * Fires the faked timers `work` has armed, earliest first, until it settles. `work` also does real I/O (database
+ * reads, a spawned child, sockets), so each step first hands the event loop a real turn. A timer `work` has not armed
+ * yet is not there to fire and the faked clock stays put, so how long that I/O takes in real time never decides the
+ * outcome.
+ */
 async function advanceUntilSettled<T>(work: Promise<T>): Promise<T> {
   let settled = false;
   const observed = work.finally(() => {
     settled = true;
   });
-  for (let elapsedMs = 0; !settled && elapsedMs < 120_000; elapsedMs += 1_000) {
-    await vi.advanceTimersByTimeAsync(1_000);
-    for (let turn = 0; turn < 20 && !settled; turn++) await new Promise((resolve) => setImmediate(resolve));
+  // `Date` is real: only `setTimeout` and `clearTimeout` are faked.
+  const deadline = Date.now() + SETTLE_REAL_TIME_BOUND_MS;
+  while (!settled) {
+    if (Date.now() > deadline) {
+      throw new Error(`the work did not settle within ${SETTLE_REAL_TIME_BOUND_MS} ms of real time`);
+    }
+    await vi.advanceTimersToNextTimerAsync();
   }
-  if (!settled) throw new Error("the work did not settle within 120 s of faked time");
   return observed;
 }
 

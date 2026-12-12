@@ -198,18 +198,7 @@ final class SharedWakeTests: XCTestCase {
             wakeStorage: storage,
             dataDirectory: nil
         )
-        let home = SharedSDK.HomeSDK(
-            sessionStorage: SharedSDK.InMemorySessionStorage(),
-            device: DeviceIdentity.current(),
-            recorder: SharedSDK.UnavailableAudioRecorder(),
-            player: SharedSDK.UnavailableAudioPlayer(),
-            pushSubscriptions: SharedSDK.InMemoryPushSubscriptionStorage(),
-            cacheDirectory: nil,
-            dataDirectory: nil,
-            wake: push.wake,
-            sleepAlarms: push.sleepAlarms,
-            debugAlarms: push.debugAlarms
-        )
+        let home = Self.homeSDK(over: push)
         let model = SharedWakeGuardScreenModel(home.sleep.wakeGuardViewModel())
         let covered = await Self.firstState(of: model) { $0.phase == .scanning }
         XCTAssertEqual(covered?.codeCount, 1)
@@ -235,6 +224,22 @@ final class SharedWakeTests: XCTestCase {
 
 // MARK: - Helpers
 private extension SharedWakeTests {
+
+    static func homeSDK(over push: SharedSDK.DevicePushSDK) -> SharedSDK.HomeSDK {
+        SharedSDK.HomeSDK(
+            sessionStorage: SharedSDK.InMemorySessionStorage(),
+            device: DeviceIdentity.current(),
+            recorder: SharedSDK.UnavailableAudioRecorder(),
+            player: SharedSDK.UnavailableAudioPlayer(),
+            pushSubscriptions: SharedSDK.InMemoryPushSubscriptionStorage(),
+            cacheDirectory: nil,
+            dataDirectory: nil,
+            wake: push.wake,
+            sleepAlarms: push.sleepAlarms,
+            debugAlarms: push.debugAlarms,
+            serverEnvironments: SharedSDK.InMemoryServerEnvironmentStorage()
+        )
+    }
 
     static func isolatedDefaults() throws -> UserDefaults {
         try XCTUnwrap(UserDefaults(suiteName: "cz.alldots.tests.\(UUID().uuidString)"))

@@ -736,7 +736,7 @@ never locked by an Event trash (it must not wait for an open transcription match
   notes) and Inbox attachment metadata.
 - Graceful shutdown: the task polls `helpers.abortSignal` only between committed checkpoints
   (`throwIfShutdownRequested`), throws `TranscriptionInterruptedError`, re-enqueues by `fileItemId` and returns
-  normally. `TimeoutStopSec` (960 s, `deploy/systemd/alldots-transcribe.service`) is sized to one ASR chunk.
+  normally. The stop grace period (960 s, `deploy/docker/compose.yml`) is sized to one ASR chunk.
 - The worker writes through the choke point only. Its write surface: Transcripts items and their system properties
   and checkpoints; the requested `project` and upload `event` edges at create; the match's `event` edge (and release of
   an edge to a trashed Event); `transcript` cards and their `sourceTranscript` edge; card rewrites of its own cards;

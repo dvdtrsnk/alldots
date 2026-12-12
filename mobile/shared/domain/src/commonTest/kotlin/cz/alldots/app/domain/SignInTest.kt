@@ -9,9 +9,10 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
-/** Records every call and answers [resetAnswer] to a password reset. */
+/** Records every call, answers [resetAnswer] to a password reset and runs [onSignOut] for each sign-out. */
 internal class RecordingAuth(
     var resetAnswer: RepositoryResult<PasswordResetOutcome> = RepositoryResult.Content(PasswordResetOutcome.Done),
+    var onSignOut: () -> Unit = {},
 ) : AuthRepository {
     override val status: StateFlow<SessionStatus> = MutableStateFlow(SessionStatus.SignedOut)
     val signIns = mutableListOf<Triple<String, String, String>>()
@@ -60,7 +61,7 @@ internal class RecordingAuth(
         passwordResets += Triple(serverUrl, token, newPassword)
         return resetAnswer
     }
-    override suspend fun signOut() = Unit
+    override suspend fun signOut() = onSignOut()
 }
 
 class SignInTest {

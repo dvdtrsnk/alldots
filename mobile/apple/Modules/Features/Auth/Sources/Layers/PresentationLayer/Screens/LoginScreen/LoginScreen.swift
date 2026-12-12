@@ -2,8 +2,9 @@ import CoreKit
 import DesignSystem
 import SwiftUI
 
-/// The sign-in form: server, e-mail and password, or Apple, Google or Microsoft at the same server. The typed text
-/// stays in this view; the shared ViewModel gets it only when the person signs in or asks for a password reset.
+/// The sign-in form: e-mail and password, or Apple, Google or Microsoft, at the deployment the shared layer holds. The
+/// typed text stays in this view; the shared ViewModel gets the password only when the person signs in, and the
+/// e-mail also on every change, which its hidden debug menu counts on.
 struct LoginScreen: View {
 
     // MARK: - Dependencies
@@ -14,13 +15,11 @@ struct LoginScreen: View {
     private var authorizationController
 
     // MARK: - State
-    @AppStorage("cz.alldots.lastServer")
-    private var server = ""
     @State private var email = ""
     @State private var password = ""
     @FocusState private var focus: Field?
 
-    fileprivate enum Field { case server, email, password }
+    fileprivate enum Field { case email, password }
 
     // MARK: - Init
     init(viewModel: @autoclosure @escaping () -> LoginViewModel) {
@@ -40,7 +39,6 @@ struct LoginScreen: View {
             }
             .padding(.horizontal, Theme.Spacing.medium)
             .padding(.top, Theme.Spacing.hero)
-            .onAppear { if server.isEmpty { server = Self.defaultServer } }
             .frame(maxWidth: Theme.Layout.formWidth)
             .frame(maxWidth: .infinity)
         }
@@ -70,31 +68,23 @@ private extension LoginScreen {
 
     var form: some View {
         VStack(spacing: 0) {
-            row("login.server", text: $server, field: .server, kind: .url, id: AuthIdentifiers.server)
-            Divider().padding(.leading, Theme.Spacing.medium)
-            row("login.email", text: $email, field: .email, kind: .email, id: AuthIdentifiers.email)
+            emailRow
             Divider().padding(.leading, Theme.Spacing.medium)
             passwordRow
         }
         .background(Theme.Colors.card, in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
     }
 
-    func row(
-        _ title: LocalizedStringKey,
-        text: Binding<String>,
-        field: Field,
-        kind: TextInputKind,
-        id: String
-    ) -> some View {
+    var emailRow: some View {
         HStack(spacing: Theme.Spacing.medium) {
-            Text(title, bundle: .module).frame(width: 76, alignment: .leading)
-            TextField("", text: text)
-                .textInput(kind)
-                .focused($focus, equals: field)
+            Text("login.email", bundle: .module).frame(width: 76, alignment: .leading)
+            TextField("", text: $email)
+                .textInput(.email)
+                .focused($focus, equals: .email)
                 .submitLabel(.next)
-                .onSubmit { focus = field == .server ? .email : .password }
-                .onChange(of: text.wrappedValue) { viewModel.edited() }
-                .accessibilityIdentifier(id)
+                .onSubmit { focus = .password }
+                .onChange(of: email) { viewModel.emailEdited(email) }
+                .accessibilityIdentifier(AuthIdentifiers.email)
         }
         .padding(.horizontal, Theme.Spacing.medium)
         .frame(minHeight: Theme.Layout.rowHeight)
@@ -108,7 +98,7 @@ private extension LoginScreen {
                 .focused($focus, equals: .password)
                 .submitLabel(.go)
                 .onSubmit(signIn)
-                .onChange(of: password) { viewModel.edited() }
+                .onChange(of: password) { viewModel.passwordEdited() }
                 .accessibilityIdentifier(AuthIdentifiers.password)
         }
         .padding(.horizontal, Theme.Spacing.medium)
@@ -144,7 +134,7 @@ private extension LoginScreen {
     }
 
     var forgotButton: some View {
-        Button { viewModel.forgotPassword(server: server, email: email) } label: {
+        Button { viewModel.forgotPassword(email: email) } label: {
             Text("login.forgot", bundle: .module)
         }
         .disabled(viewModel.state.isSigningIn)
@@ -171,11 +161,8 @@ private extension LoginScreen {
 
     func providerButton(_ provider: LoginProvider) -> some View {
         Button {
-            viewModel.signIn(
-                server: server,
-                with: provider,
-                providers: ProviderSignIn(webAuthenticationSession, authorizationController)
-            )
+            let providers = ProviderSignIn(webAuthenticationSession, authorizationController)
+            viewModel.signIn(with: provider, providers: providers)
         } label: {
             HStack(spacing: Theme.Spacing.small) {
                 if viewModel.state.signingInProvider == provider {
@@ -201,7 +188,7 @@ private extension LoginScreen {
     }
 
     func signIn() {
-        viewModel.signIn(server: server, email: email, password: password)
+        viewModel.signIn(email: email, password: password)
     }
 }
 
@@ -235,29 +222,37 @@ private struct ProviderMark: View {
 
 // MARK: - Preview
 #Preview("Login") {
-    LoginScreen(viewModel: LoginViewModel(model: ScriptedLoginScreenModel(state: .editing(resetRequested: false))))
+    LoginScreen(
+        viewModel: LoginViewModel(
+            model: ScriptedLoginScreenModel(state: .editing(resetRequested: false)),
+            router: PreviewAuthRouter()
+        )
+    )
 }
 
 #Preview("Failed") {
-    LoginScreen(viewModel: LoginViewModel(model: ScriptedLoginScreenModel(state: .failed(.unauthorized))))
+    LoginScreen(
+        viewModel: LoginViewModel(
+            model: ScriptedLoginScreenModel(state: .failed(.unauthorized)),
+            router: PreviewAuthRouter()
+        )
+    )
 }
 
 #Preview("Signing in with Google") {
-    LoginScreen(viewModel: LoginViewModel(model: ScriptedLoginScreenModel(state: .signingIn(provider: .google))))
+    LoginScreen(
+        viewModel: LoginViewModel(
+            model: ScriptedLoginScreenModel(state: .signingIn(provider: .google)),
+            router: PreviewAuthRouter()
+        )
+    )
 }
 
 #Preview("Not linked") {
     LoginScreen(
-        viewModel: LoginViewModel(model: ScriptedLoginScreenModel(state: .providerFailed(.apple, .notLinked)))
+        viewModel: LoginViewModel(
+            model: ScriptedLoginScreenModel(state: .providerFailed(.apple, .notLinked)),
+            router: PreviewAuthRouter()
+        )
     )
-}
-
-// MARK: - Default server
-private extension LoginScreen {
-
-    /// The server the app was built for (`AlldotsDefaultServer` in the app's Info.plist), offered while the person
-    /// has not signed in to any other one; empty when the build names none.
-    static var defaultServer: String {
-        Bundle.main.object(forInfoDictionaryKey: "AlldotsDefaultServer") as? String ?? ""
-    }
 }

@@ -654,10 +654,10 @@ describe("COPY-PARITY", () => {
     const root = copyOfTree();
     editJson(root, AUTH_CATALOG, (catalog) => {
       delete catalog.strings["login.subtitle"].localizations.en;
-      catalog.strings["login.server"].localizations.en.stringUnit.value = "";
+      catalog.strings["login.password"].localizations.en.stringUnit.value = "";
       catalog.strings["login.email"].localizations.en.stringUnit.state = "new";
     });
-    const violations = assertViolations(root, ["COPY-PARITY"], /^login.subtitle has no translated, non-empty English \(en\) value$/, /^login.server has no translated, non-empty English \(en\) value$/, /^login.email has no translated, non-empty English \(en\) value$/);
+    const violations = assertViolations(root, ["COPY-PARITY"], /^login.subtitle has no translated, non-empty English \(en\) value$/, /^login.password has no translated, non-empty English \(en\) value$/, /^login.email has no translated, non-empty English \(en\) value$/);
     assert.equal(violations.length, 3);
   });
 

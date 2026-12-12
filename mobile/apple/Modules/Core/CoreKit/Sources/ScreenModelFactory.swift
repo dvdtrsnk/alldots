@@ -17,6 +17,8 @@ public protocol ScreenModelFactory: AnyObject, Sendable {
 
     func makeSession() -> any SessionScreenModel
     func makeLogin() -> any LoginScreenModel
+    /// The debug menu's choice of the deployment the app signs in to.
+    func makeServerEnvironment() -> any ServerEnvironmentScreenModel
     /// The "Set a new password" form of a reset link: `token` is set at `serverUrl` (`https://host`), the server the
     /// link came from.
     func makePasswordReset(serverUrl: String, token: String) -> any PasswordResetScreenModel

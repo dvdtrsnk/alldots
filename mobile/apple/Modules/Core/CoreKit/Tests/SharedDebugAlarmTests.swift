@@ -206,7 +206,8 @@ private extension SharedDebugAlarmTests {
             dataDirectory: nil,
             wake: push.wake,
             sleepAlarms: push.sleepAlarms,
-            debugAlarms: push.debugAlarms
+            debugAlarms: push.debugAlarms,
+            serverEnvironments: SharedSDK.InMemoryServerEnvironmentStorage()
         )
         return SharedDebugAlarmScreenModel(home.debugAlarmViewModel())
     }

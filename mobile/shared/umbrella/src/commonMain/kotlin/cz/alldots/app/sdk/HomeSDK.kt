@@ -5,11 +5,13 @@ import cz.alldots.app.core.AudioPlayer
 import cz.alldots.app.core.AudioRecorder
 import cz.alldots.app.core.DeviceInfo
 import cz.alldots.app.core.InMemoryPushSubscriptionStorage
+import cz.alldots.app.core.InMemoryServerEnvironmentStorage
 import cz.alldots.app.core.InMemorySessionStorage
 import cz.alldots.app.core.InMemorySleepAlarmLedger
 import cz.alldots.app.core.InMemoryWakeStorage
 import cz.alldots.app.core.ItemKind
 import cz.alldots.app.core.PushSubscriptionStorage
+import cz.alldots.app.core.ServerEnvironmentStorage
 import cz.alldots.app.core.SessionStorage
 import cz.alldots.app.core.UnavailableAudioPlayer
 import cz.alldots.app.core.UnavailableAudioRecorder
@@ -40,6 +42,7 @@ import cz.alldots.app.domain.NoMailThreadListCache
 import cz.alldots.app.domain.NoOfflineStatus
 import cz.alldots.app.domain.RevokePushSubscription
 import cz.alldots.app.domain.SearchEverything
+import cz.alldots.app.domain.ServerEnvironments
 import cz.alldots.app.domain.SyncChanges
 import cz.alldots.app.domain.SyncTopic
 import cz.alldots.app.domain.note.PageChanges
@@ -98,7 +101,8 @@ import kotlinx.coroutines.flow.merge
  * subscription, which [DevicePushSDK] registers; signing out revokes it before the server ends the session. [wake]
  * and [sleepAlarms] are the process's wake missions and sleep alarm sync of that [DevicePushSDK], which the sleep
  * screens of every window share; [debugAlarms] are the alarms of the debug tool, which ring through the same device
- * alarms.
+ * alarms. [serverEnvironments] keeps which deployment the sign-in goes to (the user defaults on Apple); the default is
+ * production, forgotten with the process.
  *
  * The sync socket of the window ([sync]) tells the calendar, invitation and mailbox screens of this SDK, and an
  * open event's or task's Podrobnosti sheet, when the server changed what they show; a change of any other item
@@ -117,6 +121,7 @@ class HomeSDK(
     wake: WakeMissions? = null,
     sleepAlarms: SleepAlarmSync? = null,
     debugAlarms: DebugAlarms? = null,
+    serverEnvironments: ServerEnvironmentStorage = InMemoryServerEnvironmentStorage(),
 ) {
     private val repository = InMemoryPlaceholderRepository()
     private val offline: OfflineLayer? = dataDirectory?.let(OfflineLayer::shared)
@@ -143,7 +148,12 @@ class HomeSDK(
         cacheDirectory?.let { FileMailThreadListCache(it, auth.api) } ?: NoMailThreadListCache()
     private val attachmentFiles: FileInboxAttachmentFiles = FileInboxAttachmentFiles(cacheDirectory, auth.api)
     private val viewModels =
-        HomeViewModelFactory(LoadPlaceholderItems(repository), LoadPlaceholderItem(repository), auth)
+        HomeViewModelFactory(
+            LoadPlaceholderItems(repository),
+            LoadPlaceholderItem(repository),
+            auth,
+            ServerEnvironments(serverEnvironments, auth),
+        )
     private val collectionReads = HttpCollectionReads(auth.api)
     private val pageChanges = PageChanges(offline?.pages?.changed ?: emptyFlow())
 
@@ -229,6 +239,9 @@ class HomeSDK(
 
     /** The form that sets a new password with a reset link. */
     val passwordReset: PasswordResetSDK = PasswordResetSDK(viewModels)
+
+    /** The debug menu's choice of the deployment the app signs in to. */
+    val serverEnvironment: ServerEnvironmentSDK = ServerEnvironmentSDK(viewModels)
 
     /** The diary. */
     val journal: JournalSDK = JournalSDK(auth.api, attachmentFiles)
