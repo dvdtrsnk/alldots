@@ -12,6 +12,7 @@ import {
   resetDatabase,
   tenantForNextTestUser,
 } from "@alldots/data/testSupport";
+import { countBackendsWaitingForLock } from "@alldots/data/testSupport/lockWaits";
 import {
   seedSystem,
   createChokePoint,
@@ -1712,10 +1713,7 @@ describe("POST /api/auth/password-change", () => {
     responding.catch(() => undefined);
     try {
       await vi.waitFor(async () => {
-        const { rows } = await pool.query<{ waiting: number }>(
-          "SELECT count(*)::int AS waiting FROM pg_locks WHERE NOT granted",
-        );
-        expect(rows[0]?.waiting).toBeGreaterThan(0);
+        expect(await countBackendsWaitingForLock(pool)).toBeGreaterThan(0);
       });
     } finally {
       releaseSuspension();

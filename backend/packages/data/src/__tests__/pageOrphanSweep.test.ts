@@ -24,6 +24,7 @@ import {
   getTestPool,
   resetDatabase,
 } from "../testSupport/testDb.js";
+import { countBackendsWaitingForLock } from "../testSupport/lockWaits.js";
 
 let admin: Pool;
 let runtime: Pool;
@@ -184,8 +185,7 @@ async function failTrashOf(...itemIds: string[]): Promise<void> {
 
 async function waitForPendingLock(): Promise<void> {
   for (let waited = 0; ; waited += 25) {
-    const { rows } = await admin.query<{ n: number }>("SELECT count(*)::int AS n FROM pg_locks WHERE NOT granted");
-    if ((rows[0]?.n ?? 0) > 0) return;
+    if ((await countBackendsWaitingForLock(admin)) > 0) return;
     if (waited > 10_000) throw new Error("The sweep never waited for a lock");
     await sleep(25);
   }
