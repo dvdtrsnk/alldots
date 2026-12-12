@@ -1,0 +1,329 @@
+import "../domainWriteHooks.js";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import type { Pool } from "pg";
+import { runInTenant } from "@alldots/shared";
+import { CORE_TASK_NAMES, runOnce, type TaskList } from "@alldots/queue";
+import { setAppModules } from "../appModules/appModulesStore.js";
+import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
+import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
+import { createRelationWithClient } from "../chokePoint/relationOps.js";
+import { getPropertyByKey } from "../chokePoint/propertiesStore.js";
+import { withTransaction } from "../db/pool.js";
+import { peopleLastContactTranscriptsJobKey } from "../people/lastContact.js";
+import { createViewTypeRegistry } from "../chokePoint/viewTypeRegistry.js";
+import { createActionRegistry } from "../scheduler/actions.js";
+import { seedSystem } from "../seed/seedSystem.js";
+import { EVENTS_MODULE_ID, PEOPLE_MODULE_ID, TRANSCRIPTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
+import { createTranscriptRecord } from "../testSupport/transcriptFixtures.js";
+import {
+  createRuntimeRolePool,
+  createTestTenant,
+  getTestPool,
+  resetDatabase,
+  setAppModulesForTest,
+} from "../testSupport/testDb.js";
+import { createCoreTaskList } from "../worker.js";
+
+// A person's `lastContact` counts the transcripts they speak in only while the `transcripts` app module is on. The
+// switch goes through the production write (`PATCH /api/app-modules`), which queues one recompute job for the tenant in
+// its own transaction; the jobs run through the production task handlers, drained with `runOnce`.
+
+const MARCH_3 = "2025-03-03";
+const APRIL_4 = "2025-04-04";
+const JUNE_15 = "2025-06-15";
+const JANUARY_10 = "2025-01-10";
+
+let admin: Pool;
+let pool: Pool;
+let chokePoint: ChokePoint;
+let taskList: TaskList;
+
+interface Catalog {
+  peopleId: string;
+  eventsId: string;
+  transcriptsId: string;
+  eventsPeoplePropertyId: string;
+  speakersPropertyId: string;
+}
+
+async function catalog(tenant: string): Promise<Catalog> {
+  return runInTenant(tenant, () =>
+    withTransaction(pool, async (client) => {
+      const databaseId = async (moduleId: string): Promise<string> => {
+        const database = await getDatabaseByModuleId(client, moduleId);
+        if (!database) throw new Error(`Database '${moduleId}' was not seeded`);
+        return database.id;
+      };
+      const propertyId = async (databaseId: string, key: string): Promise<string> => {
+        const property = await getPropertyByKey(client, databaseId, key);
+        if (!property) throw new Error(`Property '${key}' was not seeded`);
+        return property.id;
+      };
+      const peopleId = await databaseId(PEOPLE_MODULE_ID);
+      const eventsId = await databaseId(EVENTS_MODULE_ID);
+      const transcriptsId = await databaseId(TRANSCRIPTS_MODULE_ID);
+      return {
+        peopleId,
+        eventsId,
+        transcriptsId,
+        eventsPeoplePropertyId: await propertyId(eventsId, "people"),
+        speakersPropertyId: await propertyId(transcriptsId, "speakers"),
+      };
+    }),
+  );
+}
+
+async function createPerson(tenant: string, c: Catalog, name: string): Promise<string> {
+  return runInTenant(
+    tenant,
+    async () => (await chokePoint.createItem({ databaseId: c.peopleId, properties: { name } })).id,
+  );
+}
+
+async function linkEvent(tenant: string, c: Catalog, personId: string, date: string): Promise<void> {
+  await runInTenant(tenant, async () => {
+    const event = await chokePoint.createItem({ databaseId: c.eventsId, properties: { name: "Meeting", date } });
+    await chokePoint.createRelation({
+      relationPropertyId: c.eventsPeoplePropertyId,
+      callerItemId: event.id,
+      targetItemId: personId,
+    });
+  });
+}
+
+/** One transcript recorded on `date`, in which every given person speaks, written as the pipeline writes it. */
+async function recordTranscript(tenant: string, c: Catalog, date: string, personIds: string[]): Promise<void> {
+  await runInTenant(tenant, async () => {
+    const transcript = await createTranscriptRecord(pool, c.transcriptsId, {
+      name: "Call",
+      date: `${date}T10:00:00.000Z`,
+      segments: personIds.map((_, index) => ({
+        speaker: `SPEAKER_0${index}`,
+        text: "Hello",
+        startsAt: index,
+        endsAt: index + 1,
+      })),
+    });
+    await withTransaction(pool, async (client) => {
+      for (const [index, personId] of personIds.entries()) {
+        await createRelationWithClient(client, {
+          relationPropertyId: c.speakersPropertyId,
+          callerItemId: transcript.id,
+          targetItemId: personId,
+          metadata: { speaker: `SPEAKER_0${index}` },
+        });
+      }
+    });
+  });
+}
+
+async function lastContactOf(tenant: string, c: Catalog, personId: string): Promise<unknown> {
+  const person = await runInTenant(tenant, () => chokePoint.getItem(c.peopleId, personId));
+  if (!person) throw new Error("person not found");
+  return person.properties.lastContact ?? null;
+}
+
+interface QueuedJob {
+  key: string | null;
+  queue_name: string | null;
+}
+
+async function queuedJobs(taskIdentifier: string): Promise<QueuedJob[]> {
+  const { rows } = await admin.query<QueuedJob>(
+    "SELECT key, queue_name FROM graphile_worker.jobs WHERE task_identifier = $1 ORDER BY key",
+    [taskIdentifier],
+  );
+  return rows;
+}
+
+function queuedTenantRecomputes(): Promise<QueuedJob[]> {
+  return queuedJobs(CORE_TASK_NAMES.PEOPLE_LAST_CONTACT_TRANSCRIPTS_RECOMPUTE);
+}
+
+async function discardQueuedJobs(): Promise<void> {
+  await admin.query(
+    "SELECT graphile_worker.complete_jobs(ARRAY(SELECT id FROM graphile_worker.jobs WHERE locked_at IS NULL))",
+  );
+}
+
+/** Runs the queued last contact jobs with the production handlers until none is left; nothing else in the queue runs. */
+async function runJobs(): Promise<void> {
+  const pending = async (): Promise<number> =>
+    (await queuedJobs(CORE_TASK_NAMES.PEOPLE_LAST_CONTACT_RECOMPUTE)).length + (await queuedTenantRecomputes()).length;
+  for (let pass = 0; pass < 5 && (await pending()) > 0; pass += 1) {
+    await runOnce({ pgPool: admin, taskList });
+  }
+  expect(await pending()).toBe(0);
+}
+
+async function switchTranscripts(tenant: string, enabled: boolean): Promise<void> {
+  await setAppModulesForTest(pool, tenant, { transcripts: enabled });
+}
+
+beforeAll(async () => {
+  admin = getTestPool();
+  pool = await createRuntimeRolePool(admin, "alldots_data");
+  chokePoint = createChokePoint(pool);
+  const full = createCoreTaskList(pool, createActionRegistry());
+  const recompute = full[CORE_TASK_NAMES.PEOPLE_LAST_CONTACT_RECOMPUTE];
+  const tenantRecompute = full[CORE_TASK_NAMES.PEOPLE_LAST_CONTACT_TRANSCRIPTS_RECOMPUTE];
+  if (!recompute || !tenantRecompute) throw new Error("createCoreTaskList has no last contact handler");
+  taskList = {
+    [CORE_TASK_NAMES.PEOPLE_LAST_CONTACT_RECOMPUTE]: recompute,
+    [CORE_TASK_NAMES.PEOPLE_LAST_CONTACT_TRANSCRIPTS_RECOMPUTE]: tenantRecompute,
+  };
+}, 180_000);
+
+let tenantA: string;
+let tenantB: string;
+
+beforeEach(async () => {
+  await resetDatabase(admin);
+  tenantA = await createTestTenant(admin);
+  tenantB = await createTestTenant(admin);
+  for (const tenant of [tenantA, tenantB]) {
+    await runInTenant(tenant, () => seedSystem(pool, createViewTypeRegistry()));
+  }
+  await discardQueuedJobs();
+}, 180_000);
+
+afterAll(async () => {
+  await pool?.end();
+  await admin?.end();
+});
+
+describe("lastContact while the transcripts app module is off", () => {
+  // Each person has a transcript on 3 March, and an Event on the date given.
+  it.each([
+    { name: "a transcript is the only contact", eventDate: null, whileOn: MARCH_3, whileOff: null },
+    { name: "an Event after the transcript", eventDate: JUNE_15, whileOn: JUNE_15, whileOff: JUNE_15 },
+    { name: "an Event before the transcript", eventDate: JANUARY_10, whileOn: MARCH_3, whileOff: JANUARY_10 },
+  ])("$name: the value follows the switch once the job ran", async ({ eventDate, whileOn, whileOff }) => {
+    const c = await catalog(tenantA);
+    const person = await createPerson(tenantA, c, "Contact");
+    if (eventDate !== null) await linkEvent(tenantA, c, person, eventDate);
+    await recordTranscript(tenantA, c, MARCH_3, [person]);
+    await switchTranscripts(tenantA, true);
+    await runJobs();
+    expect(await lastContactOf(tenantA, c, person)).toBe(whileOn);
+
+    await switchTranscripts(tenantA, false);
+    await runJobs();
+    expect(await lastContactOf(tenantA, c, person)).toBe(whileOff);
+
+    await switchTranscripts(tenantA, true);
+    await runJobs();
+    expect(await lastContactOf(tenantA, c, person)).toBe(whileOn);
+  });
+
+  it("ignores a transcript recorded while the app module is off, and counts it once the app module is on", async () => {
+    const c = await catalog(tenantA);
+    const person = await createPerson(tenantA, c, "Contact");
+    await recordTranscript(tenantA, c, MARCH_3, [person]);
+    await runJobs();
+    expect(await lastContactOf(tenantA, c, person)).toBeNull();
+
+    await switchTranscripts(tenantA, true);
+    await runJobs();
+    expect(await lastContactOf(tenantA, c, person)).toBe(MARCH_3);
+  });
+
+  it("recomputes every speaker of every transcript and leaves the people no transcript names as they were", async () => {
+    const c = await catalog(tenantA);
+    const [alice, bob, carol, dave] = await Promise.all(
+      ["Alice", "Bob", "Carol", "Dave"].map((name) => createPerson(tenantA, c, name)),
+    );
+    if (!alice || !bob || !carol || !dave) throw new Error("people were not created");
+    await recordTranscript(tenantA, c, MARCH_3, [alice, bob]);
+    await recordTranscript(tenantA, c, APRIL_4, [bob, carol]);
+    await linkEvent(tenantA, c, dave, JUNE_15);
+    await switchTranscripts(tenantA, true);
+    await runJobs();
+    const lastContacts = () => Promise.all([alice, bob, carol, dave].map((id) => lastContactOf(tenantA, c, id)));
+    expect(await lastContacts()).toEqual([MARCH_3, APRIL_4, APRIL_4, JUNE_15]);
+
+    await switchTranscripts(tenantA, false);
+    await runJobs();
+    expect(await lastContacts()).toEqual([null, null, null, JUNE_15]);
+
+    await switchTranscripts(tenantA, true);
+    await runJobs();
+    expect(await lastContacts()).toEqual([MARCH_3, APRIL_4, APRIL_4, JUNE_15]);
+  });
+
+  it("leaves another tenant's people as they were", async () => {
+    const cA = await catalog(tenantA);
+    const cB = await catalog(tenantB);
+    const personA = await createPerson(tenantA, cA, "Contact");
+    const personB = await createPerson(tenantB, cB, "Contact");
+    await recordTranscript(tenantA, cA, MARCH_3, [personA]);
+    await recordTranscript(tenantB, cB, MARCH_3, [personB]);
+    await switchTranscripts(tenantA, true);
+    await switchTranscripts(tenantB, true);
+    await runJobs();
+
+    await switchTranscripts(tenantA, false);
+    expect(await queuedTenantRecomputes()).toEqual([
+      { key: peopleLastContactTranscriptsJobKey(tenantA), queue_name: `people-last-contact:${tenantA}` },
+    ]);
+    await runJobs();
+    expect(await lastContactOf(tenantA, cA, personA)).toBeNull();
+    expect(await lastContactOf(tenantB, cB, personB)).toBe(MARCH_3);
+  });
+});
+
+describe("the recompute job of the transcripts switch", () => {
+  it.each([
+    { name: "on, off, on", changes: [true, false, true], expected: MARCH_3, startsOn: false },
+    { name: "off, on, off", changes: [false, true, false], expected: null, startsOn: true },
+  ])(
+    "changes made in a row ($name) queue one job and end with the last one",
+    async ({ changes, expected, startsOn }) => {
+      const c = await catalog(tenantA);
+      const person = await createPerson(tenantA, c, "Contact");
+      await recordTranscript(tenantA, c, MARCH_3, [person]);
+      if (startsOn) {
+        await switchTranscripts(tenantA, true);
+        await runJobs();
+        expect(await lastContactOf(tenantA, c, person)).toBe(MARCH_3);
+      }
+
+      for (const enabled of changes) await switchTranscripts(tenantA, enabled);
+      expect(await queuedTenantRecomputes()).toEqual([
+        { key: peopleLastContactTranscriptsJobKey(tenantA), queue_name: `people-last-contact:${tenantA}` },
+      ]);
+      await runJobs();
+      expect(await lastContactOf(tenantA, c, person)).toBe(expected);
+    },
+  );
+
+  it("queues nothing for a call that changes no value or only another app module", async () => {
+    await switchTranscripts(tenantA, false);
+    await setAppModulesForTest(pool, tenantA, { books: true, movies: true, recipes: true });
+    expect(await queuedTenantRecomputes()).toEqual([]);
+
+    await switchTranscripts(tenantA, true);
+    await discardQueuedJobs();
+    await switchTranscripts(tenantA, true);
+    await setAppModulesForTest(pool, tenantA, { books: false, transcripts: true });
+    expect(await queuedTenantRecomputes()).toEqual([]);
+  });
+
+  it("queues nothing when the transaction of the switch rolls back", async () => {
+    const outcome = await runInTenant(tenantA, () =>
+      withTransaction(pool, async (client) => {
+        await setAppModules(client, { transcripts: true });
+        throw new Error("rolled back on purpose");
+      }),
+    ).then(
+      () => null,
+      (error: unknown) => error,
+    );
+    expect(outcome).toBeInstanceOf(Error);
+    expect(await queuedTenantRecomputes()).toEqual([]);
+    const stored = await runInTenant(tenantA, () =>
+      pool.query<{ enabled: boolean }>("SELECT enabled FROM tenant_app_modules WHERE module_key = 'transcripts'"),
+    );
+    expect(stored.rows).toEqual([{ enabled: false }]);
+  });
+});
