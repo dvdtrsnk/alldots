@@ -6,7 +6,8 @@ import UniformTypeIdentifiers
 /// The page of an event: when and where it is, the tasks it hosts and the ones its transcripts suggest, a way to its
 /// notes, its recordings with the way to record or import one, its people, and its project and company. What the
 /// person records here belongs to the event. The app shows it beside the event's Podrobnosti, and the switch between
-/// the two edits the event.
+/// the two edits the event. The suggestions, the recordings and the recorder belong to the Transcripts app module and
+/// are left out while it is switched off.
 struct MeetingScreen: View {
 
     // MARK: - Dependencies
@@ -33,13 +34,15 @@ struct MeetingScreen: View {
             .background(Theme.Colors.groupedBackground)
             .navigationTitle(Text(viewModel.state.title))
             .inlineNavigationTitle()
-            .navigationBarBackButtonHidden(recorder.state.busy)
+            .navigationBarBackButtonHidden(state.transcriptsEnabled && recorder.state.busy)
             .safeAreaInset(edge: .bottom) {
-                RecorderPanel(
-                    recorder: recorder,
-                    context: .event(title: viewModel.state.title),
-                    showsRecordButton: false
-                )
+                if state.transcriptsEnabled {
+                    RecorderPanel(
+                        recorder: recorder,
+                        context: .event(title: viewModel.state.title),
+                        showsRecordButton: false
+                    )
+                }
             }
             .fileImporter(isPresented: $importing, allowedContentTypes: [.audio, .movie]) { result in
                 if case .success(let url) = result { recorder.sendImport(of: url) }
@@ -80,7 +83,7 @@ extension MeetingScreen {
                 headerSection
                 tasksSection
                 notesSection
-                recordingsSection
+                if state.transcriptsEnabled { recordingsSection }
                 peopleSection
                 contextSection
             }
@@ -144,7 +147,8 @@ extension MeetingScreen {
                                 due: "2026-10-30",
                                 busy: false
                             )
-                        ]
+                        ],
+                        transcriptsEnabled: true
                     )
                 ),
                 router: PreviewRecordingsRouter()

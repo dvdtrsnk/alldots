@@ -58,7 +58,8 @@ extension SharedSempStatusScreenModel {
                 )
             },
             resolved: state.resolved.map { SempResolvedRow(id: $0.id, title: $0.title, resolvedAt: $0.resolvedAt) },
-            historyOpen: state.historyOpen
+            historyOpen: state.historyOpen,
+            transcriptsEnabled: state.transcriptsEnabled
         )
     }
 

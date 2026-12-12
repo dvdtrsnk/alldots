@@ -21,7 +21,8 @@ enum PreviewOverview {
                 databaseId: "d2", ownerModuleId: "people", name: "People",
                 icon: "person", color: "#30B0C7"
             )
-        ]
+        ],
+        transcriptsEnabled: true
     )
 
     // MARK: - Search

@@ -72,7 +72,8 @@ extension SharedOverviewScreenModel {
                     icon: $0.icon,
                     color: $0.color
                 )
-            }
+            },
+            transcriptsEnabled: state.transcriptsEnabled
         )
     }
 

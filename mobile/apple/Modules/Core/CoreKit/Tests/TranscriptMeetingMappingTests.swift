@@ -128,6 +128,16 @@ final class TranscriptMeetingMappingTests: XCTestCase {
     }
 
     @MainActor
+    func testMeetingMapsWhetherTranscriptsAreSwitchedOn() {
+        for enabled in [true, false] {
+            XCTAssertEqual(
+                SharedMeetingScreenModel.state(meetingState(transcriptsEnabled: enabled)).transcriptsEnabled,
+                enabled
+            )
+        }
+    }
+
+    @MainActor
     func testMeetingMapsEveryPhaseEveryActionAndEveryEffect() {
         typealias Model = SharedMeetingScreenModel
         let phases: [(SharedSDK.MeetingPhase, CoreKit.MeetingPhase)] = [
@@ -224,7 +234,8 @@ private func actionRow(
 
 private func meetingState(
     phase: SharedSDK.MeetingPhase = .content,
-    failure: SharedSDK.FailureKind? = nil
+    failure: SharedSDK.FailureKind? = nil,
+    transcriptsEnabled: Bool = false
 ) -> SharedSDK.MeetingState {
     let statuses: [SharedSDK.MeetingTaskStatus] = [.open, .missed, .done, .doneElsewhere, .moved]
     return SharedSDK.MeetingState(
@@ -256,6 +267,7 @@ private func meetingState(
         ],
         recordings: [recordingRow(status: .done, pairing: .event)],
         working: true,
-        writeFailure: SharedSDK.Failed(kind: nil)
+        writeFailure: SharedSDK.Failed(kind: nil),
+        transcriptsEnabled: transcriptsEnabled
     )
 }
