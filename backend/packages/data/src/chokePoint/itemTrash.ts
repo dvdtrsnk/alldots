@@ -23,7 +23,7 @@ import * as valueLinksStore from "./valueLinksStore.js";
 import { triggerOnItemEventHeartbeats } from "../scheduler/schedulerStore.js";
 import type { ActionQueueAffinity } from "../scheduler/actions.js";
 import type { ChokePointDeps } from "./chokePointDeps.js";
-import { assertDatabaseAppModuleOpen, assertDatabaseNotArchived } from "./databaseGuards.js";
+import { assertDatabaseAppModuleOpen, assertDatabaseNotArchived, assertItemAppModuleOpen } from "./databaseGuards.js";
 import { enqueueRollupRecomputeForEdge } from "../rollup/recompute.js";
 import { TRANSCRIPTION_PREPARE_COMPUTED_KEY } from "../transcription/transcriptionComputedKeys.js";
 import * as blobsStore from "../blobs/blobsStore.js";
@@ -91,7 +91,10 @@ export async function itemDeleteWithClient(
   if (options.deletedAtExact !== undefined && !EXACT_TRASH_EPOCH_RE.test(options.deletedAtExact)) {
     throw new Error("deletedAtExact must be UTC text with six fraction digits (YYYY-MM-DDTHH:MI:SS.ffffffZ)");
   }
-  if ((options.writer ?? SYSTEM_WRITER).writerKind !== "system") await assertDatabaseAppModuleOpen(client, databaseId);
+  if ((options.writer ?? SYSTEM_WRITER).writerKind !== "system") {
+    await assertDatabaseAppModuleOpen(client, databaseId);
+    await assertItemAppModuleOpen(client, itemId);
+  }
   await assertWriterDatabaseAccess(client, options.writer, databaseId, "write", itemId);
   const rootDatabase = await assertDatabaseNotArchived(client, databaseId);
   // The owning module's locks come before the first lock on the trashed row.
@@ -194,7 +197,10 @@ export async function restoreItemWithClient(
   /** `system` when absent. */
   writer?: WriterIdentity,
 ): Promise<ItemRow | null> {
-  if ((writer ?? SYSTEM_WRITER).writerKind !== "system") await assertDatabaseAppModuleOpen(client, databaseId);
+  if ((writer ?? SYSTEM_WRITER).writerKind !== "system") {
+    await assertDatabaseAppModuleOpen(client, databaseId);
+    await assertItemAppModuleOpen(client, itemId);
+  }
   await assertWriterDatabaseAccess(client, writer, databaseId, "write", itemId);
   const rootDatabase = await assertDatabaseNotArchived(client, databaseId);
   // The owning module's locks come before the first lock on the restored row, as on the delete side.

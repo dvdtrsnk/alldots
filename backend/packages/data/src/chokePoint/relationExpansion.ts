@@ -14,7 +14,11 @@ import { listPropertiesByDatabases } from "./propertiesStore.js";
 import { projectItemForRead } from "./hooks.js";
 import { listUnreadableDatabaseIds, type DatabaseReader } from "../agentGrants/agentDatabaseAccess.js";
 import { itemIdsLinkedToDatabases } from "../agentGrants/inheritedSensitivity.js";
-import { listClosedAppModuleDatabaseIds, pointsIntoClosedDatabase } from "../appModules/closedAppModuleDatabases.js";
+import {
+  appModuleSatelliteHiddenSql,
+  listClosedAppModuleDatabaseIds,
+  pointsIntoClosedDatabase,
+} from "../appModules/closedAppModuleDatabases.js";
 
 export interface RelationExpansionOptions {
   relations: Record<string, string[]> | true;
@@ -29,6 +33,11 @@ export interface RelationExpansionOptions {
    */
   closedDatabaseIds?: ReadonlySet<string>;
   /**
+   * A target that is a satellite of a disabled app module is left out, as if the edge did not exist: no entry, no stub.
+   * At the top level and inside projected relations.
+   */
+  hideAppModuleSatellites?: boolean;
+  /**
    * Also hides a target of a sensitivity-inheriting database (Files, Transcripts, Inbox) linked to a
    * database in `unreadableDatabaseIds`. Set for an agent's project only.
    */
@@ -36,8 +45,8 @@ export interface RelationExpansionOptions {
 }
 /**
  * Hides relation targets in databases the reader may not read, and for an agent's project the targets
- * inheriting sensitivity from them. Leaves out the relation properties into closed app-module databases. Without a
- * reader `expansion` is untouched.
+ * inheriting sensitivity from them. Leaves out the relation properties into closed app-module databases and the
+ * targets that are satellites of a disabled app module. Without a reader `expansion` is untouched.
  */
 export async function expansionForReader(
   client: PoolClient,
@@ -49,6 +58,7 @@ export async function expansionForReader(
     ...expansion,
     unreadableDatabaseIds: await listUnreadableDatabaseIds(client, reader),
     closedDatabaseIds: await listClosedAppModuleDatabaseIds(client, { lock: "" }),
+    hideAppModuleSatellites: true,
     ...(typeof reader === "string" ? { hideInheritedSensitiveTargets: true } : {}),
   };
 }
@@ -135,6 +145,10 @@ export async function expandItemRelations(
     for (const key of projection)
       if (!schema.some((p) => p.key === key)) invalid(`include.relations.${property.key}.${key}`);
   }
+  const edgeParams: unknown[] = [propertyIds, items.map((item) => item.id)];
+  const hideSatelliteEdges = options.hideAppModuleSatellites
+    ? `AND NOT ${appModuleSatelliteHiddenSql(edgeParams, { itemId: "visible.id", databaseId: "visible.database_id" })}`
+    : "";
   const edges = await client.query<Edge>(
     `WITH ranked AS (SELECT e.id, p.id AS property_id,
      CASE WHEN rd.property_id_a = p.id THEN e.item_a ELSE e.item_b END AS source_id,
@@ -145,12 +159,13 @@ export async function expandItemRelations(
      JOIN item_relations e ON e.relation_definition_id = rd.id
      JOIN items visible ON visible.id = CASE WHEN rd.property_id_a = p.id THEN e.item_b ELSE e.item_a END
        AND visible.database_id = (p.config->>'targetDatabaseId')::uuid AND visible.deleted_at IS NULL
+       ${hideSatelliteEdges}
      JOIN databases visible_db ON visible_db.id = visible.database_id AND visible_db.archived_at IS NULL
      WHERE p.id = ANY($1::uuid[]) AND
        (CASE WHEN rd.property_id_a = p.id THEN e.item_a ELSE e.item_b END) = ANY($2::uuid[])
      ) SELECT id, property_id, source_id, target_id, metadata FROM ranked WHERE target_rank <= 51
      ORDER BY COALESCE(metadata->>'addedAt', id::text), id`,
-    [propertyIds, items.map((item) => item.id)],
+    edgeParams,
   );
   const edgeRows = edges.rows.map((row) => ({ ...row, metadata: jsonObject.parse(row.metadata) }));
   const databases = await client.query<{
@@ -208,6 +223,10 @@ export async function expandItemRelations(
   );
   const nested = new Map<string, (ReducedRelationTarget | HiddenRelationTarget)[]>();
   if (nestedProperties.length > 0) {
+    const nestedParams: unknown[] = [nestedProperties.map((p) => p.id), readableTargets.map((item) => item.id)];
+    const hideSatelliteNested = options.hideAppModuleSatellites
+      ? `AND NOT ${appModuleSatelliteHiddenSql(nestedParams, { itemId: "target.id", databaseId: "target.database_id" })}`
+      : "";
     const result = await client.query<{
       source_id: string;
       property_id: string;
@@ -235,10 +254,10 @@ export async function expandItemRelations(
       JOIN databases db ON db.id=target.database_id AND db.archived_at IS NULL
       AND target.database_id=(p.config->>'targetDatabaseId')::uuid
       LEFT JOIN properties title ON title.database_id=db.id AND title.type='title'
-      WHERE p.id=ANY($1::uuid[]) AND target.deleted_at IS NULL
+      WHERE p.id=ANY($1::uuid[]) AND target.deleted_at IS NULL ${hideSatelliteNested}
       AND (CASE WHEN rd.property_id_a=p.id THEN e.item_a ELSE e.item_b END)=ANY($2::uuid[])
       ) SELECT * FROM ranked WHERE target_rank <= 50 ORDER BY target_rank`,
-      [nestedProperties.map((p) => p.id), readableTargets.map((item) => item.id)],
+      nestedParams,
     );
     const nestedHiddenInherited = await hiddenInheritedTargetIds(
       client,

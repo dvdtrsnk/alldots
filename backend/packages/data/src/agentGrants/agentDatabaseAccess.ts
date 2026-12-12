@@ -7,6 +7,7 @@ import { sensitiveSourceDatabaseIds } from "./inheritedSensitivity.js";
 import { SENSITIVITY_INHERITING_MODULE_IDS } from "../seed/sensitiveDatabaseKeys.js";
 import {
   appModuleClosedSql,
+  appModuleSatelliteHiddenSql,
   lockAppModuleSwitchesOfDatabase,
   type AppModuleSwitchLock,
 } from "../appModules/closedAppModuleDatabases.js";
@@ -175,6 +176,21 @@ export function excludeInheritedSensitiveItems(
   return (params) => {
     const base = buildFilterSql?.(params);
     const visible = `NOT ${inheritedSensitivityDeniedSql(params, { itemId: "items.id", databaseId: "items.database_id" }, agentProjectItemId)}`;
+    return base ? `(${base}) AND ${visible}` : visible;
+  };
+}
+
+/**
+ * Wraps `buildFilterSql` to drop the satellites of a disabled app module (`appModuleSatelliteHiddenSql`), so a page, its
+ * cursor and its count cover visible items only. For every reader, the person and an external client included. Names
+ * the table `items` unaliased, as `listItems` and `countItems` query it.
+ */
+export function excludeAppModuleSatellites(
+  buildFilterSql: ((params: unknown[]) => string | undefined) | undefined,
+): (params: unknown[]) => string | undefined {
+  return (params) => {
+    const base = buildFilterSql?.(params);
+    const visible = `NOT ${appModuleSatelliteHiddenSql(params, { itemId: "items.id", databaseId: "items.database_id" })}`;
     return base ? `(${base}) AND ${visible}` : visible;
   };
 }

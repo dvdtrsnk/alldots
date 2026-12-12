@@ -88,7 +88,8 @@ export function createGenericApplicationService(
 
   /**
    * `include: ["links"]` or `{ links: true }` attaches each item's links (empty object when none) in one batched read.
-   * For a reader, a link source item in a database it may not read is left out.
+   * For a reader, a link source item in a database it may not read, and a project that is a satellite of a disabled app
+   * module (a link source or a derived project), is left out.
    */
   async function withLinks<T extends Item>(
     items: T[],
@@ -100,7 +101,7 @@ export function createGenericApplicationService(
     const automation = Array.isArray(include) ? include.includes("automation") : include?.automation === true;
     if (!links && !derived && !automation) return items;
     const ids = items.map((item) => item.id);
-    const valuesByItem = derived ? await chokePoint.getDerivedValuesForItems(ids) : undefined;
+    const valuesByItem = derived ? await chokePoint.getDerivedValuesForItems(ids, reader) : undefined;
     const linksByItem = links ? await chokePoint.getValueLinksForItems(ids, derived, valuesByItem, reader) : undefined;
     const automationByItem = automation ? await chokePoint.readAutomationForItems(ids) : undefined;
     return items.map((item) => ({

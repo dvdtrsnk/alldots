@@ -667,6 +667,8 @@ describe("item routes", () => {
 
   it("refuses deletion of a system project through REST", async () => {
     await seed();
+    // A new tenant starts with every app module off, and the system project of a disabled one answers as missing.
+    await inZero(() => enableAppModulesForTest(pool));
     const headers = await authHeader();
     const projects = await moduleDatabase("projects");
     const item = (await inZero(() => chokePoint.listItems(projects.id))).items.find(
@@ -1957,6 +1959,8 @@ describe("item routes", () => {
 
     it("applies the collection filter the module registry declares, through the real composition root", async () => {
       await seed();
+      // A new tenant starts with every app module off, which hides the system projects of their databases.
+      await inZero(() => enableAppModulesForTest(pool));
       const projects = await moduleDatabase("projects");
       const systemProjects = (await chokePoint.listItems(projects.id, { limit: 200 })).items.length;
       expect(systemProjects).toBeGreaterThan(0);

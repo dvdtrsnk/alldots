@@ -4,6 +4,7 @@ import { ValidationError } from "../errors.js";
 import type { ViewItemRow } from "../types.js";
 import { visibleDatabaseIds } from "./itemsStore.js";
 import { inheritedSensitivityDeniedSql } from "../agentGrants/agentDatabaseAccess.js";
+import { appModuleSatelliteHiddenSql } from "../appModules/closedAppModuleDatabases.js";
 
 type ViewItemDbRow = { view_id: string; item_id: string; position: number };
 
@@ -26,20 +27,26 @@ interface ViewMemberExclusions {
    * (`inheritedSensitivityDeniedSql`) that are linked to a sensitive database it may not read.
    */
   excludeInheritedSensitiveFor?: string;
+  /** Drops members that are satellites of a disabled app module (`appModuleSatelliteHiddenSql`). */
+  excludeAppModuleSatellites?: boolean;
 }
 
 function hasExclusions(exclusions: ViewMemberExclusions): boolean {
   return (
     (exclusions.excludeDatabaseIds !== undefined && exclusions.excludeDatabaseIds.size > 0) ||
-    exclusions.excludeInheritedSensitiveFor !== undefined
+    exclusions.excludeInheritedSensitiveFor !== undefined ||
+    exclusions.excludeAppModuleSatellites === true
   );
 }
 
 /** For the member item aliased `i`; extends `params`. */
-function inheritedMemberCondition(exclusions: ViewMemberExclusions, params: unknown[]): string[] {
-  if (exclusions.excludeInheritedSensitiveFor === undefined) return [];
+function hiddenMemberConditions(exclusions: ViewMemberExclusions, params: unknown[]): string[] {
+  const ref = { itemId: "i.id", databaseId: "i.database_id" };
   return [
-    `NOT ${inheritedSensitivityDeniedSql(params, { itemId: "i.id", databaseId: "i.database_id" }, exclusions.excludeInheritedSensitiveFor)}`,
+    ...(exclusions.excludeInheritedSensitiveFor === undefined
+      ? []
+      : [`NOT ${inheritedSensitivityDeniedSql(params, ref, exclusions.excludeInheritedSensitiveFor)}`]),
+    ...(exclusions.excludeAppModuleSatellites === true ? [`NOT ${appModuleSatelliteHiddenSql(params, ref)}`] : []),
   ];
 }
 
@@ -57,7 +64,7 @@ export async function listViewItems(
     return rows.map(mapViewItemRow);
   }
   const params: unknown[] = [viewId, await readableDatabaseIds(client, options.excludeDatabaseIds)];
-  const conditions = ["m.view_id = $1", ...inheritedMemberCondition(options, params)];
+  const conditions = ["m.view_id = $1", ...hiddenMemberConditions(options, params)];
   const { rows } = await client.query<ViewItemDbRow>(
     `SELECT m.view_id, m.item_id, m.position FROM view_items m
      JOIN items i ON i.id = m.item_id AND i.database_id = ANY($2::uuid[])
@@ -75,7 +82,7 @@ export async function countLiveViewItems(
   options: ViewMemberExclusions = {},
 ): Promise<number> {
   const params: unknown[] = [viewId, await readableDatabaseIds(client, options.excludeDatabaseIds)];
-  const conditions = ["m.view_id = $1", "i.deleted_at IS NULL", ...inheritedMemberCondition(options, params)];
+  const conditions = ["m.view_id = $1", "i.deleted_at IS NULL", ...hiddenMemberConditions(options, params)];
   const { rows } = await client.query<{ count: string }>(
     `SELECT count(*)::text AS count FROM view_items m
      JOIN items i ON i.id = m.item_id AND i.database_id = ANY($2::uuid[])
@@ -102,7 +109,7 @@ export async function listLiveViewItemsAfter(
     params.push(input.afterPosition);
     conditions.push(`m.position > $${params.length}`);
   }
-  conditions.push(...inheritedMemberCondition(input, params));
+  conditions.push(...hiddenMemberConditions(input, params));
   const { rows } = await client.query<ViewItemDbRow>(
     `SELECT m.view_id, m.item_id, m.position FROM view_items m
      JOIN items i ON i.id = m.item_id AND i.database_id = ANY($3::uuid[])

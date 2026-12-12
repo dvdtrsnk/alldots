@@ -6,6 +6,7 @@ import {
   listUnreadableDatabaseIds,
   type DatabaseReader,
 } from "../agentGrants/agentDatabaseAccess.js";
+import { appModuleSatelliteHiddenSql, isAppModuleSatellite } from "../appModules/closedAppModuleDatabases.js";
 import { compareCollections, type CollectionMetadataResolver } from "../manifest/collectionMetadata.js";
 import { THREADS_MODULE_ID } from "../seed/emailModuleKeys.js";
 import { COMPANIES_MODULE_ID, PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
@@ -33,9 +34,9 @@ interface DirectCollectionRow {
  * counted once per database. Side A reads `item_b` from `item_a`, side B the reverse, so a
  * one-directional relation is found from its target side too. A relation with no property on the
  * other side cannot be selected by that database's filter and gives no row. Trashed records do not
- * count; the caller drops archived databases.
+ * count; the caller drops archived databases. `liveCondition` adds a condition on the counted record, aliased `live`.
  */
-const DIRECT_COLLECTIONS_SQL = `
+const directCollectionsSql = (liveCondition: string): string => `
   WITH pointing AS (
     SELECT p.database_id, p.key, rd.id AS definition_id, (rd.property_id_a = p.id) AS is_side_a
     FROM properties p
@@ -58,6 +59,7 @@ const DIRECT_COLLECTIONS_SQL = `
          array_agg(DISTINCT hits.key ORDER BY hits.key) AS property_keys
   FROM hits
   JOIN items live ON live.database_id = hits.database_id AND live.id = hits.item_id AND live.deleted_at IS NULL
+    ${liveCondition}
   GROUP BY hits.database_id`;
 
 function directFilter(propertyKeys: readonly string[], itemId: string): FilterNode {
@@ -65,14 +67,25 @@ function directFilter(propertyKeys: readonly string[], itemId: string): FilterNo
   return nodes.length === 1 ? nodes[0]! : { type: "or", nodes };
 }
 
-/** Counted by the same statement `item.count` runs. */
-async function countSelected(client: PoolClient, databaseId: string, filter: FilterNode): Promise<number> {
+/**
+ * Counted by the statement `item.count` runs. For a reader the route's relation conditions ignore the edges to a
+ * satellite of a disabled app module, as its relation reads do. No satellite is itself counted: a route selects Tasks,
+ * Events, Files, Health records and Transcripts by an edge to a Project or a Company, which a Files item of only
+ * closed databases does not have.
+ */
+async function countSelected(
+  client: PoolClient,
+  databaseId: string,
+  filter: FilterNode,
+  reader: DatabaseReader | undefined,
+): Promise<number> {
   const properties = await buildFilterProperties(
     client,
     await propertiesStore.listPropertiesByDatabase(client, databaseId),
   );
   const { count } = await itemsStore.countItemsGrouped(client, databaseId, {
-    buildFilterSql: (params) => compileFilterNode(filter, properties, params),
+    buildFilterSql: (params) =>
+      compileFilterNode(filter, properties, params, undefined, undefined, reader !== undefined),
   });
   return count;
 }
@@ -118,7 +131,8 @@ function compareRows(
  * `reader` the databases it may not read. The reader also needs `read` on the viewed record's database
  * (and, for an agent, on the sensitive databases the record is linked to when its database inherits
  * sensitivity), else `forbidden`; for the person, who is refused closed app-module databases only, the refusal is
- * the `NotFoundError` of an item that does not exist.
+ * the `NotFoundError` of an item that does not exist. A reader's counts leave out the satellites of a disabled app
+ * module, and the record itself is `null` when it is one.
  *
  * A database with a route (`relatedRoutes.ts`) is counted by the route's filter. Threads has no filter;
  * a client opens it by the record's id. Contributor rows (`relatedContributors.ts`) replace the row of
@@ -136,6 +150,7 @@ export async function listRelatedWithClient(
   if (!item) return null;
   if (reader !== undefined) {
     await assertReaderDatabaseAccess(client, reader, item.databaseId, "read", undefined, item.id);
+    if (await isAppModuleSatellite(client, item.id)) return null;
   }
   const viewed = await databasesStore.getDatabase(client, item.databaseId);
   if (!viewed) throw new Error(`The database ${item.databaseId} of item ${item.id} is missing`);
@@ -143,7 +158,12 @@ export async function listRelatedWithClient(
   const databasesById = new Map(databases.map((database) => [database.id, database]));
 
   const rows = new Map<string, RelatedCollectionRow>();
-  const { rows: direct } = await client.query<DirectCollectionRow>(DIRECT_COLLECTIONS_SQL, [viewed.id, item.id]);
+  const directParams: unknown[] = [viewed.id, item.id];
+  const hideSatellites =
+    reader === undefined
+      ? ""
+      : `AND NOT ${appModuleSatelliteHiddenSql(directParams, { itemId: "live.id", databaseId: "live.database_id" })}`;
+  const { rows: direct } = await client.query<DirectCollectionRow>(directCollectionsSql(hideSatellites), directParams);
   for (const row of direct) {
     const database = databasesById.get(row.database_id);
     if (!database) continue;
@@ -160,7 +180,7 @@ export async function listRelatedWithClient(
   for (const [databaseKey, route] of routes) {
     const database = databases.find((candidate) => candidate.key === databaseKey);
     if (!database) continue;
-    await applyRoute(client, rows, database, route);
+    await applyRoute(client, rows, database, route, reader);
   }
 
   if (viewed.key !== null) {
@@ -193,8 +213,9 @@ async function applyRoute(
   rows: Map<string, RelatedCollectionRow>,
   database: DatabaseRow,
   route: RelatedRoute,
+  reader: DatabaseReader | undefined,
 ): Promise<void> {
-  const count = await countSelected(client, database.id, route.filter);
+  const count = await countSelected(client, database.id, route.filter, reader);
   if (count === 0) {
     rows.delete(database.id);
     return;

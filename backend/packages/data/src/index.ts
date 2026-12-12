@@ -512,6 +512,7 @@ export {
   deleteDerivedBlob,
   type CreateBlobInput,
 } from "./blobs/blobsStore.js";
+export { isBlobHeldOnlyByHiddenItems } from "./blobs/closedBlobs.js";
 export type { IngestUploadedFileInput, IngestUploadedFileResult } from "./blobs/fileUploadStore.js";
 export { ingestUploadedFile, ingestUploadedFileWithTransaction, ingestUploadedBlob } from "./blobs/fileUploadStore.js";
 export {

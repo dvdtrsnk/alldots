@@ -4,6 +4,7 @@ import type { PoolClient } from "pg";
 import * as databasesStore from "./databasesStore.js";
 import * as itemsStore from "./itemsStore.js";
 import * as valueLinksStore from "./valueLinksStore.js";
+import { listAppModuleSatelliteIds } from "../appModules/closedAppModuleDatabases.js";
 import { getDerivedValuesForItems, type DerivedValues } from "../derived/derivedValueReads.js";
 
 export type ValueLinkSource =
@@ -22,15 +23,18 @@ export type ItemValueLinks = Record<string, ValueLinkEntry>;
 /**
  * Per item id, its links keyed by property key; an item with no link has no entry. A constant number
  * of queries whatever the input size. Runs under the caller's tenant scope. A trashed or missing
- * source item, or one in `unreadableDatabaseIds`, is left out of `sources` (the entry is still
- * returned), so its id, key and title are not disclosed.
+ * source item is left out of `sources` (the entry is still returned), so its id, key and title are not
+ * disclosed.
+ *
+ * `unreadableDatabaseIds` marks a reader: a source in one of those databases, and a source or derived project that is a
+ * satellite of a disabled app module, is left out the same way. Without it nothing is left out.
  */
 export async function getValueLinksForItems(
   client: PoolClient,
   itemIds: string[],
   includeDerived = false,
   preloadedDerived?: ReadonlyMap<string, DerivedValues>,
-  unreadableDatabaseIds: ReadonlySet<string> = new Set(),
+  unreadableDatabaseIds?: ReadonlySet<string>,
 ): Promise<Map<string, ItemValueLinks>> {
   const links = await valueLinksStore.listValueLinksByItemIds(client, itemIds);
   const result = new Map<string, ItemValueLinks>();
@@ -43,6 +47,8 @@ export async function getValueLinksForItems(
   const sourceItemIds = [
     ...new Set(sourceRows.flatMap((source) => (source.kind === "item" ? [source.sourceItemId] : []))),
   ];
+  const hideSatellites = unreadableDatabaseIds !== undefined;
+  const hiddenSourceIds = hideSatellites ? await listAppModuleSatelliteIds(client, sourceItemIds) : new Set<string>();
   const sourceItems = new Map(
     (await itemsStore.getItemsByIds(client, sourceItemIds)).map((item) => [item.id, item] as const),
   );
@@ -59,7 +65,7 @@ export async function getValueLinksForItems(
       return { kind: "senderDomain", domain: row.domain, propertyKey: row.sourcePropertyKey };
     }
     const item = sourceItems.get(row.sourceItemId);
-    if (!item || unreadableDatabaseIds.has(item.databaseId)) return null;
+    if (!item || unreadableDatabaseIds?.has(item.databaseId) || hiddenSourceIds.has(item.id)) return null;
     const database = databases.get(item.databaseId);
     const titleValue = database?.titlePropertyKey ? item.properties[database.titlePropertyKey] : undefined;
     return {
@@ -96,9 +102,13 @@ export async function getValueLinksForItems(
   for (const [itemId, entries] of entriesByItem) result.set(itemId, Object.fromEntries(entries));
   if (includeDerived) {
     const derived =
-      preloadedDerived ?? (await getDerivedValuesForItems(client, await itemsStore.getItemsByIds(client, itemIds)));
+      preloadedDerived ??
+      (await getDerivedValuesForItems(client, await itemsStore.getItemsByIds(client, itemIds), hideSatellites));
     const projectIds = [...new Set([...derived.values()].flatMap((value) => value.company?.projectIds ?? []))];
-    const projects = await itemsStore.getItemsByIds(client, projectIds);
+    const hiddenProjectIds = hideSatellites ? await listAppModuleSatelliteIds(client, projectIds) : new Set<string>();
+    const projects = (await itemsStore.getItemsByIds(client, projectIds)).filter(
+      (project) => !hiddenProjectIds.has(project.id),
+    );
     const labels = await databasesStore.listDatabaseLabelsByIds(client, [
       ...new Set(projects.map((p) => p.databaseId)),
     ]);

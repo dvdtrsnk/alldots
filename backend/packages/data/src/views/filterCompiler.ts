@@ -1,3 +1,4 @@
+import { appModuleSatelliteHiddenSql } from "../appModules/closedAppModuleDatabases.js";
 import type { Queryable } from "../db/pool.js";
 import { ValidationError } from "../errors.js";
 import { closedDatabaseRefusal } from "./closedDatabaseRefusal.js";
@@ -58,14 +59,24 @@ function isRelationEmptinessCondition(node: FilterCondition): node is RelationEm
 }
 
 /**
- * An edge counts only when its other end is a live item of the target database. Only the `a`/`b` side names from
- * the registered definition are interpolated; `OFFSET 0` keeps the lateral lookup a per-edge probe of the target
- * database.
+ * `AND NOT <the item `ref` is a satellite of a disabled app module>`, or nothing when the filter is not a reader's. A
+ * reader reads an edge to a satellite as one that does not exist, so a relation condition must not match it either: it
+ * would tell which items link to the hidden item, or that any does.
+ */
+function notSatellite(hideSatellites: boolean, params: unknown[], ref: { itemId: string; databaseId: string }): string {
+  return hideSatellites ? `AND NOT ${appModuleSatelliteHiddenSql(params, ref)}` : "";
+}
+
+/**
+ * An edge counts only when its other end is a live item of the target database, and for a reader not a satellite of a
+ * disabled app module. Only the `a`/`b` side names from the registered definition are interpolated; `OFFSET 0` keeps
+ * the lateral lookup a per-edge probe of the target database.
  */
 function compileRelationEmptinessCondition(
   node: RelationEmptinessCondition,
   property: FilterProperty,
   params: unknown[],
+  hideSatellites: boolean,
 ): string {
   if (!property.relationDefinitionId || !property.relationSide || !property.targetDatabaseId) {
     throw new ValidationError(`Relation property '${node.property}' has no resolvable relation definition`, {
@@ -78,6 +89,7 @@ function compileRelationEmptinessCondition(
   const definitionParam = params.length;
   params.push(property.targetDatabaseId);
   const databaseParam = params.length;
+  const visibleOnly = notSatellite(hideSatellites, params, { itemId: "live.id", databaseId: "live.database_id" });
   const exists = `EXISTS (
     SELECT 1 FROM item_relations r
     CROSS JOIN LATERAL (
@@ -85,6 +97,7 @@ function compileRelationEmptinessCondition(
       WHERE live.database_id = $${databaseParam}::uuid
         AND live.id = r.${targetSide}
         AND live.deleted_at IS NULL
+        ${visibleOnly}
       OFFSET 0
     ) live_target
     WHERE r.relation_definition_id = $${definitionParam}
@@ -95,9 +108,15 @@ function compileRelationEmptinessCondition(
 
 /**
  * An existence check over `item_relations` with bound ids; only the `a`/`b` side from the property's registered
- * definition (never from the filter node) is interpolated.
+ * definition (never from the filter node) is interpolated. For a reader the edge does not exist when its target is a
+ * satellite of a disabled app module.
  */
-function compileRelationCondition(node: RelationCondition, property: FilterProperty, params: unknown[]): string {
+function compileRelationCondition(
+  node: RelationCondition,
+  property: FilterProperty,
+  params: unknown[],
+  hideSatellites: boolean,
+): string {
   if (!property.relationDefinitionId || !property.relationSide) {
     throw new ValidationError(`Relation property '${node.property}' has no relation definition`, {
       field: node.property,
@@ -109,16 +128,24 @@ function compileRelationCondition(node: RelationCondition, property: FilterPrope
   const definitionParam = params.length;
   params.push(node.value);
   const targetParam = params.length;
-  const exists = `EXISTS (SELECT 1 FROM item_relations r WHERE r.relation_definition_id = $${definitionParam} AND r.${ownSide} = items.id AND r.${targetSide} = $${targetParam}::uuid)`;
+  const exists = hideSatellites
+    ? `EXISTS (SELECT 1 FROM item_relations r JOIN items sat_target ON sat_target.id = r.${targetSide}
+         WHERE r.relation_definition_id = $${definitionParam} AND r.${ownSide} = items.id AND r.${targetSide} = $${targetParam}::uuid
+           ${notSatellite(true, params, { itemId: "sat_target.id", databaseId: "sat_target.database_id" })})`
+    : `EXISTS (SELECT 1 FROM item_relations r WHERE r.relation_definition_id = $${definitionParam} AND r.${ownSide} = items.id AND r.${targetSide} = $${targetParam}::uuid)`;
   return node.type === "relation_contains" ? exists : `(NOT ${exists})`;
 }
 
-/** Two registered relations with a live intermediate item of its own database. */
+/**
+ * Two registered relations with a live intermediate item of its own database. For a reader neither the intermediate
+ * item nor the item the second relation ends on may be a satellite of a disabled app module.
+ */
 function compileRelationPathCondition(
   node: Extract<FilterCondition, { type: "relation_path_contains" }>,
   properties: FilterProperties,
   params: unknown[],
   closedDatabaseIds: ReadonlySet<string> | undefined,
+  hideSatellites: boolean,
 ): string {
   const first = properties.get(node.path[0]);
   const second = first?.targetRelationProperties?.get(node.path[1]);
@@ -148,6 +175,14 @@ function compileRelationPathCondition(
   const secondParam = params.length;
   params.push(node.value);
   const valueParam = params.length;
+  const visibleIntermediate = notSatellite(hideSatellites, params, {
+    itemId: "intermediate.id",
+    databaseId: "intermediate.database_id",
+  });
+  const visibleEnd = hideSatellites
+    ? `AND EXISTS (SELECT 1 FROM items path_end WHERE path_end.id = path_second.${secondTarget}
+         ${notSatellite(true, params, { itemId: "path_end.id", databaseId: "path_end.database_id" })})`
+    : "";
   return `EXISTS (
     SELECT 1 FROM item_relations path_first
     CROSS JOIN LATERAL (
@@ -155,6 +190,7 @@ function compileRelationPathCondition(
       WHERE intermediate.database_id = $${databaseParam}::uuid
         AND intermediate.id = path_first.${firstTarget}
         AND intermediate.deleted_at IS NULL
+        ${visibleIntermediate}
       OFFSET 0
     ) path_intermediate
     WHERE path_first.relation_definition_id = $${firstParam}
@@ -164,6 +200,7 @@ function compileRelationPathCondition(
         WHERE path_second.relation_definition_id = $${secondParam}
           AND path_second.${secondOwn} = path_intermediate.id
           AND path_second.${secondTarget} = $${valueParam}::uuid
+          ${visibleEnd}
       )
   )`;
 }
@@ -254,10 +291,11 @@ function compileCondition(
   params: unknown[],
   context: FilterCompileContext | undefined,
   closedDatabaseIds: ReadonlySet<string> | undefined,
+  hideSatellites: boolean,
 ): string {
   if (node.type === "date_relative") return compileDateRelative(node, properties, params, context);
   if (node.type === "relation_path_contains") {
-    return compileRelationPathCondition(node, properties, params, closedDatabaseIds);
+    return compileRelationPathCondition(node, properties, params, closedDatabaseIds, hideSatellites);
   }
   const property = properties.get(node.property);
   if (!property) {
@@ -272,8 +310,10 @@ function compileCondition(
       { field: node.property },
     );
   }
-  if (isRelationEmptinessCondition(node)) return compileRelationEmptinessCondition(node, property, params);
-  if (isRelationCondition(node)) return compileRelationCondition(node, property, params);
+  if (isRelationEmptinessCondition(node)) {
+    return compileRelationEmptinessCondition(node, property, params, hideSatellites);
+  }
+  if (isRelationCondition(node)) return compileRelationCondition(node, property, params, hideSatellites);
 
   params.push(node.property);
   const keyParam = params.length;
@@ -366,7 +406,8 @@ function compileCondition(
 
 /**
  * `context` (tenant zone and clock) is needed only for `date_relative`. A condition reaching a `closedDatabaseIds`
- * database is refused with `ForbiddenError`; absent for no reader.
+ * database is refused with `ForbiddenError`; absent for no reader. `hideSatellites` (a reader) makes a relation
+ * condition ignore every edge to a satellite of a disabled app module, as the reader's relation reads do.
  */
 export function compileFilterNode(
   node: FilterNode,
@@ -374,16 +415,19 @@ export function compileFilterNode(
   params: unknown[],
   context?: FilterCompileContext,
   closedDatabaseIds?: ReadonlySet<string>,
+  hideSatellites = false,
 ): string {
+  const compile = (child: FilterNode): string =>
+    compileFilterNode(child, properties, params, context, closedDatabaseIds, hideSatellites);
   switch (node.type) {
     case "and":
-      return `(${node.nodes.map((n) => compileFilterNode(n, properties, params, context, closedDatabaseIds)).join(" AND ")})`;
+      return `(${node.nodes.map(compile).join(" AND ")})`;
     case "or":
-      return `(${node.nodes.map((n) => compileFilterNode(n, properties, params, context, closedDatabaseIds)).join(" OR ")})`;
+      return `(${node.nodes.map(compile).join(" OR ")})`;
     case "not":
-      return `(NOT ${compileFilterNode(node.node, properties, params, context, closedDatabaseIds)})`;
+      return `(NOT ${compile(node.node)})`;
     default:
-      return compileCondition(node, properties, params, context, closedDatabaseIds);
+      return compileCondition(node, properties, params, context, closedDatabaseIds, hideSatellites);
   }
 }
 

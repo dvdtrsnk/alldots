@@ -25,7 +25,7 @@ import { triggerOnItemEventHeartbeats, recomputeAllForTimezoneChange } from "../
 import type { ActionQueueAffinity } from "../scheduler/actions.js";
 import { TRANSCRIPTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import type { ChokePointDeps } from "./chokePointDeps.js";
-import { assertDatabaseAppModuleOpen, assertDatabaseNotArchived } from "./databaseGuards.js";
+import { assertDatabaseAppModuleOpen, assertDatabaseNotArchived, assertItemAppModuleOpen } from "./databaseGuards.js";
 import { assertValidTimezone } from "../timezone.js";
 import { getSystemTimezone, getSystemSettingsItemId } from "../systemSettings.js";
 import {
@@ -493,6 +493,8 @@ export async function createItemReportingReplay(
     },
   );
   if (!created) {
+    // The replayed row is read back to the caller, so a satellite of a disabled app module is refused as a write is.
+    if (writer.writerKind !== "system") await assertItemAppModuleOpen(client, inserted.id);
     await assertWriterDatabaseAccess(client, options.writer, input.databaseId, "write", inserted.id);
     return { item: inserted, created: false };
   }
@@ -576,7 +578,10 @@ export async function updateItemWithClient(
   options: UpdateItemWithClientOptions = {},
 ): Promise<itemsStore.UpdateItemResult> {
   const writer = options.writer ?? SYSTEM_WRITER;
-  if (writer.writerKind !== "system") await assertDatabaseAppModuleOpen(client, input.databaseId);
+  if (writer.writerKind !== "system") {
+    await assertDatabaseAppModuleOpen(client, input.databaseId);
+    await assertItemAppModuleOpen(client, input.itemId);
+  }
   await assertWriterDatabaseAccess(client, options.writer, input.databaseId, "write", input.itemId);
   const database = await assertDatabaseNotArchived(client, input.databaseId);
   const patchKeys = Object.keys(input.propertiesPatch);
