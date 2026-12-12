@@ -7,7 +7,13 @@ import { Readable } from "node:stream";
 import type { Pool } from "pg";
 import { z } from "zod";
 import { runInTenant } from "@alldots/shared";
-import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
+import {
+  createRuntimeRolePool,
+  createTestTenant,
+  getTestPool,
+  resetDatabase,
+  setAppModulesForTest,
+} from "../testSupport/testDb.js";
 import { createUser } from "../auth/usersStore.js";
 import { createInboxItemWithClient } from "../inbox/inboxStore.js";
 import { createAlldotsTickAction } from "../inbox/inboxTickAction.js";
@@ -689,6 +695,7 @@ describe("Semp reference turn reads", () => {
   it("reads a transcript segment with three neighbors and the current speaker name", async () => {
     const tenant = await createTestTenant(admin);
     await runInTenant(tenant, () => seedSystem(runtime));
+    await setAppModulesForTest(runtime, tenant, { transcripts: true });
     const transcriptDatabase = await runInTenant(tenant, () =>
       withTransaction(runtime, (client) => getDatabaseByModuleId(client, "transcripts")),
     );

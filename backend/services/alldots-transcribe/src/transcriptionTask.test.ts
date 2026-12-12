@@ -54,6 +54,7 @@ import {
   getTestPool,
   resetDatabase,
   withTenantTransaction,
+  enableAppModulesForTest,
 } from "@alldots/data/testSupport";
 import { runInTenant } from "@alldots/shared";
 import { wireRealtimeHooks } from "@alldots/realtime";
@@ -275,7 +276,10 @@ function useHarness(options: { seed?: boolean; speech?: boolean } = {}): void {
   beforeEach(async () => {
     pool ??= getTestPool();
     await resetDatabase(pool);
-    if (options.seed !== false) await seedSystem(pool, createViewTypeRegistry());
+    if (options.seed !== false) {
+      await seedSystem(pool, createViewTypeRegistry());
+      await enableAppModulesForTest(pool, "transcripts");
+    }
     tmpBlobDir = join(tmpdir(), `alldots-transcribe-test-${randomUUID()}`);
     blobStorage = new LocalFsBlobStorageWriter(tmpBlobDir);
     gatewayClient = new FakeAudioGatewayClient();

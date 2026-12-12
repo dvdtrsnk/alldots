@@ -45,7 +45,7 @@ const FORBIDDEN = { status: 403, code: "forbidden" };
 const NOT_FOUND = { status: 404, code: "not_found" };
 const HIDDEN_ROLLUP = { value: null, hidden: true };
 const EXTERNAL: DatabaseReader = { externalClient: true };
-const ALL_OFF: Record<AppModuleKey, boolean> = { books: false, movies: false, recipes: false };
+const ALL_OFF: Record<AppModuleKey, boolean> = { books: false, movies: false, recipes: false, transcripts: false };
 /** How long a change that must wait for a lock is given to show up as blocked in Postgres. */
 const LOCK_PATIENCE_MS = 10_000;
 /** How long a change that must not wait is given; a lock that is not meant to exist would block it for good. */
@@ -314,7 +314,11 @@ describe("which databases are closed", () => {
     { name: "a new tenant", steps: [], closed: ["books", "movies", "recipes"] },
     { name: "books on", steps: [{ books: true }], closed: ["movies", "recipes"] },
     { name: "movies and recipes on", steps: [{ movies: true, recipes: true }], closed: ["books"] },
-    { name: "every app module on", steps: [{ books: true, movies: true, recipes: true }], closed: [] },
+    {
+      name: "every app module on",
+      steps: [{ books: true, movies: true, recipes: true, transcripts: true }],
+      closed: [],
+    },
     {
       name: "books switched on and off again",
       steps: [{ books: true }, { books: false }],

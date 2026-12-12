@@ -12,7 +12,13 @@ import { withTransaction } from "../../db/pool.js";
 import { ChokePointError } from "../../errors.js";
 import type { BlobStorageWriter } from "../../mail/blobStorage.js";
 import { seedSystem } from "../../seed/seedSystem.js";
-import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../../testSupport/testDb.js";
+import {
+  createRuntimeRolePool,
+  createTestTenant,
+  getTestPool,
+  resetDatabase,
+  setAppModulesForTest,
+} from "../../testSupport/testDb.js";
 import { purgeExpiredTrash } from "../../trash/purgeExpiredTrash.js";
 import { clearActionItemState, listActionItemStates, setActionItemState } from "../transcriptActionItemStates.js";
 import {
@@ -205,6 +211,7 @@ describe("transcript action item states (issue #1754)", () => {
     await resetDatabase(admin);
     tenant = await createTestTenant(admin);
     await runInTenant(tenant, () => seedSystem(runtime));
+    await setAppModulesForTest(runtime, tenant, { transcripts: true });
   });
 
   afterAll(async () => {
@@ -330,6 +337,7 @@ describe("transcript action item states (issue #1754)", () => {
     it("answers another tenant's transcript like an unknown id and leaves its states as they are", async () => {
       const other = await createTestTenant(admin);
       await runInTenant(other, () => seedSystem(runtime));
+      await setAppModulesForTest(runtime, other, { transcripts: true });
       const foreign = await runInTenant(tenant, async () => {
         const transcript = await createTranscript();
         await put(transcript, "0", FOLLOW);

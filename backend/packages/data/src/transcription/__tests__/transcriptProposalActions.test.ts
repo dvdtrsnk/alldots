@@ -9,6 +9,7 @@ import {
   inTenantZero,
   resetDatabase,
   withTenantTransaction,
+  enableAppModulesForTest,
 } from "../../testSupport/testDb.js";
 import { createViewTypeRegistry } from "../../chokePoint/viewTypeRegistry.js";
 import { seedSystem } from "../../seed/seedSystem.js";
@@ -57,6 +58,7 @@ describe("Transcript proposal confirm/revise (issue #184)", () => {
     pool ??= getTestPool();
     await resetDatabase(pool);
     await seedSystem(pool, createViewTypeRegistry());
+    await enableAppModulesForTest(pool, "transcripts");
     transcriptsId = await databaseIdFor("transcripts");
     eventsId = await databaseIdFor("events");
     proposalsId = await databaseIdFor("processingProposals");

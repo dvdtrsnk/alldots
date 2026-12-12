@@ -15,6 +15,7 @@ import {
   getTenantZeroId,
   getTestPool,
   resetDatabase,
+  enableAppModulesForTest,
 } from "../testSupport/testDb.js";
 import { runInTenant } from "@alldots/shared";
 import { createViewTypeRegistry, type ViewTypeRegistry } from "../chokePoint/viewTypeRegistry.js";
@@ -2592,6 +2593,7 @@ describe("Processing proposal confirm/reject/revise (issue #105)", () => {
       });
 
       it("records no guessed time for a revised transcript card", async () => {
+        await enableAppModulesForTest(pool, "transcripts");
         const { cardId, transcriptId } = await createTranscript(60);
         await reviseCard(cardId, {
           message: "Revised",

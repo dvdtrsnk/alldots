@@ -6,7 +6,13 @@ import { join } from "node:path";
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Pool } from "pg";
 import { z } from "zod";
-import { createTestProjectItem, getTenantZeroId, getTestPool, resetDatabase } from "@alldots/data/testSupport";
+import {
+  createTestProjectItem,
+  getTenantZeroId,
+  getTestPool,
+  resetDatabase,
+  enableAppModulesForTest,
+} from "@alldots/data/testSupport";
 import {
   createChokePoint,
   createUser,
@@ -65,6 +71,7 @@ describe("the speaker suggestion trigger over the generic edge writes (issue gh-
     pool ??= getTestPool();
     await resetDatabase(pool);
     await seedSystem(pool, createViewTypeRegistry());
+    await enableAppModulesForTest(pool, "transcripts");
     const chokePoint = createChokePoint(pool);
     const databases = await chokePoint.listDatabases();
     const databaseId = (moduleId: string): string => {

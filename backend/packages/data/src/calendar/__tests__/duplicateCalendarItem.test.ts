@@ -16,7 +16,13 @@ import { setSelfPersonId } from "../../selfPerson.js";
 import { createTaskHostEventPutRouteHandler } from "../../tasks/taskHostEventRouteHandlers.js";
 import { createTaskRecurrenceSetRouteHandler } from "../../tasks/taskRecurrenceRoutes.js";
 import { getTaskRecurrenceBySeriesId } from "../../tasks/taskRecurrenceStore.js";
-import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../../testSupport/testDb.js";
+import {
+  createRuntimeRolePool,
+  createTestTenant,
+  getTestPool,
+  resetDatabase,
+  enableAppModulesForTest,
+} from "../../testSupport/testDb.js";
 import { writePageTextBlocks } from "../../testSupport/pageFixtures.js";
 import { createEventInCalendar } from "../defaultCalendarCreateHook.js";
 import { duplicateCalendarItem } from "../duplicateCalendarItem.js";
@@ -157,6 +163,7 @@ describe("duplicate a calendar item (issue gh-1796)", () => {
 
   it("copies the whitelisted properties and edges of an Event to a new date and time, and none of the excluded ones", () =>
     runInTenant(tenant, async () => {
+      await enableAppModulesForTest(runtime, "transcripts");
       const f = await setup();
       const meeting = await f.eventIn("Work", MEETING);
       const project = await f.create("projects", { name: "Client project" });

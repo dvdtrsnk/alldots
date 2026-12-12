@@ -9,7 +9,13 @@ import { withTransaction } from "../db/pool.js";
 import { ConflictError, NotFoundError, ValidationError } from "../errors.js";
 import { setInvalidationHook, type InvalidationEvent } from "../realtimeHook.js";
 import { seedSystem } from "../seed/seedSystem.js";
-import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
+import {
+  createRuntimeRolePool,
+  createTestTenant,
+  getTestPool,
+  resetDatabase,
+  setAppModulesForTest,
+} from "../testSupport/testDb.js";
 import { matchTranscriptToEvent } from "../transcription/transcriptEventMatch.js";
 import { TRANSCRIPTION_OWNER_PROCESS, transcriptionSourceLink } from "../transcription/transcriptionJob.js";
 import { createTranscriptDeleteRouteHandler } from "../transcription/transcriptionRouteHandlers.js";
@@ -50,7 +56,10 @@ describe("DELETE /api/transcripts/:id and its restore (issue #1642)", () => {
     await resetDatabase(admin);
     tenant = await createTestTenant(admin);
     foreign = await createTestTenant(admin);
-    for (const id of [tenant, foreign]) await runInTenant(id, () => seedSystem(runtime));
+    for (const id of [tenant, foreign]) {
+      await runInTenant(id, () => seedSystem(runtime));
+      await setAppModulesForTest(runtime, id, { transcripts: true });
+    }
   });
 
   afterEach(() => {

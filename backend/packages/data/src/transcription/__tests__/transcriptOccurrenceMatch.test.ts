@@ -13,7 +13,13 @@ import { withTransaction } from "../../db/pool.js";
 import { CardinalityViolationError } from "../../errors.js";
 import { confirmProposalWithClient } from "../../inbox/proposalActions.js";
 import { seedSystem } from "../../seed/seedSystem.js";
-import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../../testSupport/testDb.js";
+import {
+  createRuntimeRolePool,
+  createTestTenant,
+  getTestPool,
+  resetDatabase,
+  setAppModulesForTest,
+} from "../../testSupport/testDb.js";
 import { TRANSCRIPTION_OWNER_PROCESS } from "../transcriptionJob.js";
 import {
   createTranscriptEventCard,
@@ -54,6 +60,7 @@ async function seededTenant(): Promise<{ tenantId: string; userId: string }> {
     locale: "en",
   });
   await runInTenant(tenantId, () => seedSystem(runtime));
+  await setAppModulesForTest(runtime, tenantId, { transcripts: true });
   return { tenantId, userId: user.id };
 }
 
