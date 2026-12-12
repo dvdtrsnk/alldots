@@ -9,7 +9,7 @@ import { withTransaction } from "../../db/pool.js";
 import { seedSystem } from "../../seed/seedSystem.js";
 import { EVENTS_MODULE_ID, PROJECTS_MODULE_ID, TASKS_MODULE_ID } from "../../seed/tenDatabaseKeys.js";
 import { setAppModulesForTest } from "../../testSupport/appModuleFixtures.js";
-import { startTaskSeries } from "../../testSupport/taskSeriesFixtures.js";
+import { createSeriesOccurrence, startTaskSeries } from "../../testSupport/taskSeriesFixtures.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../../testSupport/testDb.js";
 import type { TaskRecurrenceRule } from "../../tasks/taskRecurrenceRule.js";
 import { readCalendarTimeline } from "../timelineRead.js";
@@ -21,6 +21,10 @@ import { readCalendarTimeline } from "../timelineRead.js";
 const daily: TaskRecurrenceRule = { kind: "weekdays", days: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] };
 const DAY = "2026-10-16";
 const RANGE = { from: DAY, to: "2026-10-18" } as const;
+// A second daily series, clear of RANGE so the entries of the first test keep their count: it starts at a Home-linked
+// Task, and the occurrence stored after it, edited last, links to Books.
+const WALK_DAY = "2026-11-02";
+const WALK_RANGE = { from: WALK_DAY, to: "2026-11-04" } as const;
 
 let admin: Pool;
 let pool: Pool;
@@ -33,6 +37,9 @@ interface World {
   eventId: string;
   taskId: string;
   seriesFirstId: string;
+  walkSeriesId: string;
+  walkFirstId: string;
+  walkLatestId: string;
 }
 
 let world: World;
@@ -54,9 +61,9 @@ async function relate(sourceDatabaseId: string, key: string, sourceId: string, t
 }
 
 /** What each Event, Task and occurrence of the range says about its project, whatever the entry. */
-async function shownProjects(): Promise<{ id: string; project: unknown }[]> {
+async function shownProjects(range: { from: string; to: string } = RANGE): Promise<{ id: string; project: unknown }[]> {
   const timeline = await inTenant(() =>
-    withTransaction(pool, (client) => readCalendarTimeline(client, { ...RANGE, shape: "full" })),
+    withTransaction(pool, (client) => readCalendarTimeline(client, { ...range, shape: "full" })),
   );
   return timeline.items.flatMap((entry) =>
     entry.kind === "event" || entry.kind === "task" ? [{ id: entry.id, project: entry.project }] : [],
@@ -97,12 +104,30 @@ beforeAll(async () => {
   const withHome = await create(tasksId, { name: "Tidy up", date: DAY, timeFrom: "12:00", timeTo: "12:30" });
   await relate(tasksId, "project", withHome.id, home.id);
 
+  const walkFirst = await create(tasksId, { name: "Walk", date: WALK_DAY, timeFrom: "07:30", timeTo: "07:45" });
+  const walkSeriesId = await inTenant(() =>
+    startTaskSeries(pool, { databaseId: tasksId, itemId: walkFirst.id, mode: "fixed", rule: daily }),
+  );
+  await relate(tasksId, "project", walkFirst.id, home.id);
+  const walkLatestId = await inTenant(() =>
+    createSeriesOccurrence(pool, {
+      databaseId: tasksId,
+      seriesId: walkSeriesId,
+      occurrenceDate: "2026-11-03",
+      status: "notDone",
+    }),
+  );
+  await relate(tasksId, "project", walkLatestId, books.ownerProjectItemId);
+
   world = {
     booksProjectId: books.ownerProjectItemId,
     homeProjectId: home.id,
     eventId: event.id,
     taskId: task.id,
     seriesFirstId: first.id,
+    walkSeriesId,
+    walkFirstId: walkFirst.id,
+    walkLatestId,
   };
 }, 120_000);
 
@@ -148,6 +173,35 @@ describe("the calendar timeline and the system project of a disabled app module"
         world.seriesFirstId,
         ...shown.filter(({ id }) => id.includes("@")).map(({ id }) => id),
       ].sort(),
+    );
+  });
+});
+
+describe("the project a series shows when its latest-edited occurrence links to the system project of a disabled app module", () => {
+  /** The three entries of the Walk series in the range, in the order of the timeline; the first series runs on too. */
+  async function walkProjects(): Promise<{ id: string; project: unknown }[]> {
+    const ids = [world.walkFirstId, world.walkLatestId, `${world.walkSeriesId}@2026-11-04`];
+    const walk = (await shownProjects(WALK_RANGE)).filter(({ id }) => ids.includes(id));
+    expect(walk.map(({ id }) => id).sort()).toEqual([...ids].sort());
+    return walk;
+  }
+
+  it("shows the project of the latest-edited occurrence that has a visible one on every occurrence, as if the Books edge did not exist", async () => {
+    const walk = await walkProjects();
+
+    expect(walk.map(({ project }) => project)).toEqual(
+      Array(3).fill({ id: world.homeProjectId, name: "Home", color: "#34C759" }),
+    );
+    expect(JSON.stringify(await shownProjects(WALK_RANGE))).not.toContain(world.booksProjectId);
+  });
+
+  it("shows the project of the latest-edited occurrence on every occurrence once books is on", async () => {
+    await inTenant(() => setAppModulesForTest(pool, { books: true }));
+
+    const walk = await walkProjects();
+
+    expect(walk.map(({ project }) => (project as { id?: string } | null)?.id)).toEqual(
+      Array(3).fill(world.booksProjectId),
     );
   });
 });

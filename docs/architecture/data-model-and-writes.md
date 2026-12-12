@@ -637,10 +637,11 @@ and its gates are in
   - Calendar timeline (`GET /api/calendar/timeline`, `readCalendarTimeline`, which the `calendar.timeline` agent tool
     and `/mcp` tool call too). The project and people an Event or a Task shows are read through the timeline lookups'
     `itemsByIds`, which leaves out a satellite (`getItemsByIdsAmong` with `hideSatellites`, in the statement itself): an
-    Event or a Task that links to the system project of a disabled app module shows no project, and so does every
-    occurrence of a recurring series, whose Project is the one of its latest-edited stored occurrence, looked up the
-    same way. The switches are read without a lock, like the listings. The Events, Tasks and Calendars databases belong
-    to no app module, so no database of the timeline is closed yet.
+    Event or a Task that links to the system project of a disabled app module shows no project. Every occurrence of a
+    recurring series shows the Project of its latest-edited stored occurrence, and that pick leaves a satellite out in
+    its own query (`appModuleSatelliteHiddenSql`), so the series shows what it would show if the edge to the hidden
+    project did not exist. The switches are read without a lock, like the listings. The Events, Tasks and Calendars
+    databases belong to no app module, so no database of the timeline is closed yet.
 - **Realtime**. A call of `setAppModules` that changes at least one value publishes after commit the tenant-wide
   scope `appModules` and `overview`, and one `schema` invalidation per database of each changed app module. It also
   refreshes the badge of the tenant's person, because the pending approvals the badge counts leave out those of a
