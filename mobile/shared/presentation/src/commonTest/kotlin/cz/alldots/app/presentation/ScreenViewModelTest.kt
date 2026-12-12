@@ -127,7 +127,7 @@ class ScreenViewModelTest : MainDispatcherTest() {
         store.clear()
         assertEquals(listOf("early"), vm.effects.toList())
     }
-    @Test fun `finishing shows the last state, hands the farewell to a later collector and closes`() =
+    @Test fun `finishing shows the last state and hands the farewell to a later collector and closes`() =
         runTest(dispatcher) {
             val vm = FinishingViewModel(SwitchedOff().flow, AppModuleKey.BOOKS)
             vm.onAction("over")
