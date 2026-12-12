@@ -5,8 +5,8 @@ extension SmokeFlowTests {
     // MARK: - Tests
     /// The sign-in form hides the debug menu: with `0000` as the e-mail, nine taps on Sign in show nothing, the tenth
     /// opens the menu. Development picked there stays picked after the app restarts. Once Development is picked, a
-    /// teardown block picks Production again, also when the test failed before its end. It needs the sign-in form, so it
-    /// is skipped on a simulator that is signed in.
+    /// teardown block picks Production again, also when the test failed before its end. It needs the sign-in form,
+    /// so it is skipped on a simulator that is signed in.
     @MainActor
     func testTheTenthSignInWithTheDebugCodeOpensTheDebugMenuWhoseChoiceOutlivesARestart() throws {
         let app = XCUIApplication()
