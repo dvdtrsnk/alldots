@@ -14,6 +14,7 @@ import {
   type ProposalEnvelope,
   type UnknownKindProposalEnvelope,
 } from "./proposalEnvelope.js";
+import { isProposalTargetClosed } from "./proposalClosedTargets.js";
 import { proposalHistoryEntrySchema, type ProposalHistoryEntry } from "./proposalHistory.js";
 import { z } from "zod";
 
@@ -62,7 +63,9 @@ const storedCardSchema = z.object({
 /**
  * The card context for a thread about Inbox item `itemId`, from the newest live card whose `sourceInbox` edge leads to
  * it: an open card gives status, source, effective envelope, edited keys and history; a `confirmed` card gives status,
- * source and its created items (which the thread may edit while the card stays read-only); otherwise `null`.
+ * source and its created items (which the thread may edit while the card stays read-only); otherwise `null`. A card
+ * whose stored envelope writes to a database of a disabled app module gives `null` whatever its status, so the
+ * assistant is told nothing of what it holds.
  */
 export async function loadInboxCardThreadContext(
   client: PoolClient,
@@ -74,6 +77,7 @@ export async function loadInboxCardThreadContext(
   if (inbox?.ownerModuleId !== INBOX_MODULE_ID) return null;
   const card = await findNewestLiveCard(client, source.id);
   if (!card) return null;
+  if (await isProposalTargetClosed(client, card)) return null;
   const stored = storedCardSchema.parse(card.properties);
   if (stored.status !== "confirmed" && LOCKED_PROPOSAL_STATUSES.has(stored.status)) return null;
 

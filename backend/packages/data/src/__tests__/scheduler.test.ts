@@ -96,9 +96,11 @@ function poolWithConnect(connect: (target: Pool) => Promise<PoolClient>): Pool {
   });
 }
 
+/** Not just any seeded project: the sweep skips the heartbeats of a project that owns a database of an app module that is off. */
 async function getAlldotsProjectId(): Promise<string> {
   const { rows } = await pool.query<{ id: string }>(
-    `SELECT i.id FROM items i JOIN databases d ON d.id = i.database_id WHERE d.owner_module_id = 'projects' LIMIT 1`,
+    `SELECT i.id FROM items i JOIN databases d ON d.id = i.database_id
+     WHERE d.owner_module_id = 'projects' AND i.properties->>'name' = 'Alldots'`,
   );
   if (!rows[0]) throw new Error("Missing seeded project");
   return rows[0].id;

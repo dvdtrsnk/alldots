@@ -24,6 +24,7 @@ import type { KeptItem } from "./undoConfirmedProposal.js";
 import { hashIdempotentRequest, readIdempotencyKeyHeader, runIdempotent } from "./idempotentResponsesStore.js";
 import { listActiveInboxTypes, type InboxTypeSummary } from "./inboxTypesStore.js";
 import { countOpenInboxCards, listInboxCards } from "./inboxCardsStore.js";
+import { listClosedInboxTargetKeys } from "./proposalOperations.js";
 import { resolveEditorSchema, type ResolvedEditorSchema } from "./editorSchema.js";
 import type { ProposalWarning } from "./editorSchema.js";
 import {
@@ -819,14 +820,20 @@ async function resolveTargetLabel(
   return resolveDatabaseName(database?.name ?? null, targetKey, targetKey, catalogs, locale);
 }
 
-/** Only active types; each distinct target label is resolved once. */
+/**
+ * Only active types, without the ones whose target database belongs to a disabled app module; each distinct target
+ * label is resolved once.
+ */
 export function createInboxTypesRouteHandler(pool: Pool) {
   return async (ctx: RouteLocale): Promise<CustomRouteResult> => {
     const locale = toManifestLocale(ctx.identity.user.locale);
     const catalogResolver = await getCatalogResolver();
     const types = await withTransaction(pool, async (client) => {
       const inboxItemTypesDatabaseId = await resolveDatabaseIdByModuleId(client, INBOX_ITEM_TYPES_MODULE_ID);
-      const summaries = await listActiveInboxTypes(client, inboxItemTypesDatabaseId);
+      const closedTargetKeys = await listClosedInboxTargetKeys(client);
+      const summaries = (await listActiveInboxTypes(client, inboxItemTypesDatabaseId)).filter(
+        (summary) => summary.targetDatabaseKey === null || !closedTargetKeys.has(summary.targetDatabaseKey),
+      );
       const targetLabels = new Map<string, string>();
       const entries: InboxTypeEntry[] = [];
       for (const summary of summaries) {

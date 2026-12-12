@@ -14,6 +14,7 @@ import { assertRelationCreatableWithClient } from "../chokePoint/relationOps.js"
 import { carryPageSections } from "./proposalPageSections.js";
 import { LOCKED_PROPOSAL_STATUSES } from "./inboxTypesStore.js";
 import { assertProposalVersion, incompatibleStatusError } from "./proposalPreconditions.js";
+import { assertEnvelopeTargetsOpen, assertProposalTargetsOpen } from "./proposalClosedTargets.js";
 import {
   aiProposalPatch,
   appendHistoryEntry,
@@ -498,7 +499,9 @@ export type ReviseProposalInput = { ifVersion?: string } & (
  * `sourceDeleted` cards; a fixable `invalid` card's reason is cleared in the same write. Without an envelope only a
  * transcript card accepts the call (`recordTranscriptCardInstruction`). A stale `ifVersion` is `version_conflict`,
  * checked after validation. Manual values follow `retainOverridesForEnvelope` (dropped ones get a `reset` entry,
- * always authored `user`); the new envelope becomes `aiProposal` and `proposal` the effective one.
+ * always authored `user`); the new envelope becomes `aiProposal` and `proposal` the effective one. A card whose
+ * stored envelope writes to a database of a disabled app module, and a new envelope that does, are refused with 403
+ * `app_module_disabled` before anything is written.
  */
 export async function reviseProposalWithClient(
   client: PoolClient,
@@ -509,6 +512,7 @@ export async function reviseProposalWithClient(
   revisedBy: ProposalRevisionAuthor = { author: "user" },
 ): Promise<ItemRow> {
   const proposal = await lockLiveProposal(client, config.processingProposalsDatabaseId, proposalId);
+  await assertProposalTargetsOpen(client, proposal);
   const status = proposal.properties.status;
   if (typeof status === "string" && LOCKED_PROPOSAL_STATUSES.has(status)) {
     throw new ValidationError(`Cannot revise a locked proposal (status '${status}')`, { field: "status" });
@@ -540,6 +544,7 @@ export async function reviseProposalWithClient(
       ...(input.relations === undefined ? {} : { relations: input.relations }),
     }),
   );
+  await assertEnvelopeTargetsOpen(client, envelope);
   await assertValidEnvelopeForCard(client, config, proposal, envelope);
 
   const retained = await retainValuesForRevise(client, proposal, envelope);

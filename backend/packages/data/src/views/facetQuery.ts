@@ -151,7 +151,7 @@ interface FacetScope {
   /** The caller's filter without its conditions on the facet itself. */
   filter: FilterNode | undefined;
   open: FilterNode | undefined;
-  /** `undefined` for a person. */
+  /** `undefined` for no reader. */
   closedDatabaseIds: ReadonlySet<string> | undefined;
 }
 
@@ -304,7 +304,9 @@ function relationHop(property: FilterProperty | undefined): RelationHop | undefi
 }
 
 function assertHopNotClosed(key: string, hop: RelationHop, closedDatabaseIds: ReadonlySet<string> | undefined): void {
-  if (closedDatabaseIds?.has(hop.targetDatabaseId)) throw closedDatabaseRefusal(key, hop.targetDatabaseId);
+  if (closedDatabaseIds?.has(hop.targetDatabaseId)) {
+    throw closedDatabaseRefusal(key, hop.targetDatabaseId, closedDatabaseIds);
+  }
 }
 
 /**

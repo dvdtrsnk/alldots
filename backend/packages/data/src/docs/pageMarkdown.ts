@@ -28,8 +28,8 @@ import { assertItemLinksExist } from "./assertItemLinksExist.js";
 import { loadDocWithClient, mutateDocWithClient } from "./docPersistence.js";
 import { getDocByItemId, getOrCreateDoc } from "./docsStore.js";
 import { lockLiveItem } from "./lockLiveItem.js";
-import { readerOfWriter } from "../agentGrants/agentDatabaseAccess.js";
-import { assertAgentPageAccess } from "./pageOwnerDatabase.js";
+import { readerOfWriter, type DatabaseReader } from "../agentGrants/agentDatabaseAccess.js";
+import { assertAgentPageAccess, pageItemNotFound } from "./pageOwnerDatabase.js";
 import { planBlockDiff, type BlockDiff } from "./pageBlockDiff.js";
 import { renamePageWithClient } from "./pageOperations.js";
 import { lockLiveChildPageIds, repointTrashedPagePositions } from "./pageTrash.js";
@@ -411,6 +411,10 @@ function realBlocks(ydoc: Y.Doc) {
  * Replaces the whole page body when it still has `expectedEtag`, in the caller's transaction; nothing is written when
  * anything refuses. A `page` block must name a live subpage of this item.
  *
+ * The page's owner database is checked first, before the etag, so a refused reader learns nothing from a conflict: for
+ * `reader` when given (the signed-in person's reader, which a writer identity cannot derive), else for the reader of
+ * `input.writer`. The person is refused a page of a closed app-module database as a missing item.
+ *
  * Lock order: the item row, then all live subpage rows in id order, then the document. A direct subpage trash locks
  * its row and then this document, so taking the document first could deadlock. Two replaces of one item serialize on
  * the item row and the second fails the etag comparison. An item without a document locks nothing, so the etag is
@@ -424,8 +428,11 @@ export async function replacePageMarkdown(
   client: PoolClient,
   itemId: string,
   input: ReplacePageMarkdownInput,
+  reader?: DatabaseReader,
 ): Promise<ReplacePageMarkdownResult> {
-  await assertAgentPageAccess(client, readerOfWriter(input.writer), itemId, "write");
+  await assertAgentPageAccess(client, reader ?? readerOfWriter(input.writer), itemId, "write", () =>
+    pageItemNotFound(itemId),
+  );
   const host = await lockLiveItem(client, itemId);
   const blocks = await prepareReplacementBlocks(client, input.markdown);
 

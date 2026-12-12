@@ -50,7 +50,7 @@ function resolveFacetBarProperties(
  * labels identically.
  *
  * Locale comes only from the caller's `users.locale`; there is deliberately no parameter to
- * override it.
+ * override it. Databases of a disabled app module, and the relation properties into them, are left out.
  */
 export function createSchemaRequestListener(
   pool: Pool,
@@ -79,7 +79,7 @@ export function createSchemaRequestListener(
 
         const declarations = await moduleRegistry.getDatabases();
         const projection = await withTransaction(pool, (client) =>
-          generateSchemaProjection(client, moduleRegistry, { locale }),
+          generateSchemaProjection(client, moduleRegistry, { locale, person: true }),
         );
         // Checked against the properties this response publishes; a refused declaration fails the request (500).
         const facetBarProperties = resolveFacetBarProperties(projection.databases, declarations);

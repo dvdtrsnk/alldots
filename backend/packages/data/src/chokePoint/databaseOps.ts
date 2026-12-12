@@ -197,7 +197,8 @@ export function createDatabaseOps(deps: Pick<ChokePointDeps, "pool" | "computedK
     },
     /**
      * `forbidden` for a database the agent's project may not read, or a sensitive one for an external client; a
-     * closed app-module database is refused to both.
+     * closed app-module database is refused to both, and to the person as `NotFoundError`, a database that does not
+     * exist.
      */
     async getDatabase(id: string, reader?: DatabaseReader): Promise<DatabaseRow | null> {
       return withTransaction(pool, async (client) => {

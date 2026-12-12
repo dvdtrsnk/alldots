@@ -69,7 +69,8 @@ export interface ListItemsInput extends itemsStore.ListItemsOptions {
    * Needs `read` on the database. For an agent's project the list also leaves out sensitivity-inheriting
    * items (Files, Transcripts, Inbox) linked to a sensitive record it may not read. For a reader it refuses a
    * `filter` on a relation into, or a rollup over, a sensitive database it may not read (an agent's project)
-   * or a closed app-module database, and reads such rollups as `{ value: null, hidden: true }`.
+   * or a closed app-module database (an agent's project, an external client and the person), and reads such
+   * rollups as `{ value: null, hidden: true }`.
    */
   reader?: DatabaseReader;
 }
@@ -98,8 +99,8 @@ export interface CountItemsBatchOptions {
   /**
    * An agent run's Projects item, from the run credential: a filter reaching a sensitive database the
    * project may not read (via relation or rollup), or a `groupBy` relation into one, is a
-   * `ForbiddenError`. So is one reaching a closed app-module database, for this project or an external
-   * `reader`. Access to the counted database itself is decided by the `reader` argument.
+   * `ForbiddenError`. So is one reaching a closed app-module database, for this project, an external client or the
+   * person. Access to the counted database itself is decided by the `reader` argument.
    */
   agentProjectItemId?: string;
 }
@@ -173,7 +174,7 @@ async function countItemsEntry(
     grouping?.kind === "relation" &&
     closedDatabaseIds?.has(grouping.targetDatabaseId)
   ) {
-    throw closedDatabaseRefusal(entry.groupBy, grouping.targetDatabaseId);
+    throw closedDatabaseRefusal(entry.groupBy, grouping.targetDatabaseId, closedDatabaseIds);
   }
   const context = filterNode ? await resolveFilterCompileContext(client, filterNode, options.now) : undefined;
   const compiledFilterSql = filterNode
@@ -229,7 +230,7 @@ export function createItemReadOps(deps: Pick<ChokePointDeps, "pool">) {
   return {
     /**
      * A reader reads a rollup over a database it may not read (a sensitive one for an agent's project, a closed
-     * app-module database for an agent or an external client) as `{ value: null, hidden: true }`.
+     * app-module database for an agent, an external client or the person) as `{ value: null, hidden: true }`.
      */
     async getItem(databaseId: string, itemId: string, expansion?: RelationExpansionOptions, reader?: DatabaseReader) {
       return withTransaction(pool, async (client) => {
@@ -254,8 +255,9 @@ export function createItemReadOps(deps: Pick<ChokePointDeps, "pool">) {
      *
      * An agent needs `read` on the item's database or, with `agentRunId`, a per-turn read allowance for
      * this item; the allowance never opens an item of a closed app-module database. An external client needs a
-     * database that is neither sensitive nor closed; no allowance applies to it. Rollups over databases the
-     * reader may not read are `{ value: null, hidden: true }`, as in `getItem`.
+     * database that is neither sensitive nor closed; no allowance applies to it. The person needs a database that is
+     * not closed, and an item of a closed one is `NotFoundError` as an item that does not exist. Rollups over
+     * databases the reader may not read are `{ value: null, hidden: true }`, as in `getItem`.
      */
     async findItem(itemId: string, expansion?: RelationExpansionOptions, reader?: DatabaseReader, agentRunId?: string) {
       return withTransaction(pool, async (client) => {
@@ -371,7 +373,7 @@ export function createItemReadOps(deps: Pick<ChokePointDeps, "pool">) {
      * `groupBy` with `ValidationError`. A `reader` needs `read` on every entry's database, checked before
      * counting it, so a sensitive or closed app-module database refuses the whole call. With
      * `options.agentProjectItemId`, the same `ForbiddenError` refusals as `ItemCountEntryInput.agentProjectItemId`
-     * apply; an external `reader` is also refused a filter reaching a closed app-module database.
+     * apply; an external client and the person are also refused a filter reaching a closed app-module database.
      */
     async countItemsBatch(
       entries: ItemCountEntryInput[],
@@ -386,8 +388,8 @@ export function createItemReadOps(deps: Pick<ChokePointDeps, "pool">) {
      * database is resolved first under the tenant, so unknown and foreign ids fail alike. Manifest metadata
      * is loaded before the transaction opens. A `reader` needs `read` on the database. With
      * `options.agentProjectItemId`, a filter, facet or path reaching a sensitive database the project may
-     * not read is a `ForbiddenError`; so is one reaching a closed app-module database, for an agent's project
-     * or an external `reader`.
+     * not read is a `ForbiddenError`; so is one reaching a closed app-module database, for an agent's project,
+     * an external client or the person.
      */
     async getDatabaseFacets(
       input: DatabaseFacetsInput,
