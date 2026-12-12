@@ -150,15 +150,14 @@ private extension AppScene {
         _ composition: AppComposition,
         @ViewBuilder root: @escaping () -> Root
     ) -> some View {
-        ManagedNavigationStack { navigator in
-            root().onAppear { composition.navigation.register(navigator, for: tab) }
-        }
+        TabStack(tab: tab, composition: composition, root: root)
     }
 
     /// The view of `destination`; a sheet gets a Semp bubble of its own, because it covers the one of the scene.
     static func destinationView(_ destination: AppDestination, composition: AppComposition) -> some View {
         destinationContent(destination, composition: composition)
             .sempSheetBubble(composition, enabled: destination.presentsAsSheet)
+            .coveredByLaterScreens()
     }
 
     @ViewBuilder

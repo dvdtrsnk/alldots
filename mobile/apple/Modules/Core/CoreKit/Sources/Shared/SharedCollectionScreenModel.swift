@@ -115,13 +115,15 @@ extension SharedCollectionScreenModel {
     static func effect(_ effect: any SharedSDK.CollectionEffect) -> CollectionEffect {
         switch onEnum(of: effect) {
         case .openItem(let open): .openItem(itemId: open.itemId, databaseKey: open.databaseKey)
+        case .close: .close
         }
     }
 
     /// The Kotlin target of a Swift one, as the SDK takes it.
     static func target(_ target: CollectionTarget) -> any SharedSDK.CollectionTarget {
         switch target {
-        case .whole(let key, let id): SharedSDK.CollectionTargetWhole(databaseKey: key, databaseId: id)
+        case .whole(let key, let id, let ownerModuleId):
+            SharedSDK.CollectionTargetWhole(databaseKey: key, databaseId: id, ownerModuleId: ownerModuleId)
         case .ofItem(let key, let relationKey, let itemId):
             SharedSDK.CollectionTargetOfItem(databaseKey: key, relationKey: relationKey, itemId: itemId)
         case .matching(let key, let id, let filterJson):

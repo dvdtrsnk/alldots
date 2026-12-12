@@ -34,7 +34,7 @@ struct CollectionScreen: View {
             .navigationSubtitle(selectedQuickFilterLabel)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(CollectionsIdentifiers.collectionScreen)
-            .task { await viewModel.observe() }
+            .observing(leavingWhen: viewModel.isClosing) { await viewModel.observe() }
             .onAppear(perform: refreshWhenReturning)
     }
 }
@@ -271,6 +271,7 @@ private extension CollectionScreen {
 
     /// The screen shows the collection as it is now when it comes back from an item, which may have changed it.
     func refreshWhenReturning() {
+        viewModel.takeCurrentState()
         if hasAppeared { viewModel.send(.refresh) } else { hasAppeared = true }
     }
 

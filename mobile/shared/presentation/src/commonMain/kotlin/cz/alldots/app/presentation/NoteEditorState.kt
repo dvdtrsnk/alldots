@@ -146,6 +146,13 @@ sealed interface NoteEditorEffect {
 
     /** A note kept as text by its owner (not a page) changed; the owner saves [markdown]. */
     data class TextChanged(val markdown: String) : NoteEditorEffect
+
+    /**
+     * The page is gone for the server, deleted or hidden because the app module that owns it was switched off: the
+     * screen is to leave the stack on its own. It is the last effect: the ViewModel closes after it, and nothing of the
+     * page is shown afterwards.
+     */
+    data object Close : NoteEditorEffect
 }
 
 /** Where a note lives: a page of an item, the page of a Journal period, or text its owner keeps and saves. */

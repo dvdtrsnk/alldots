@@ -80,6 +80,7 @@ extension SharedNoteEditorScreenModel {
         case .openPage(let open): .openPage(pageId: open.pageId, title: open.title, focusTitle: open.focusTitle)
         case .pendingMark(let pending): .pendingMark(NoteEditorMark(pending.mark))
         case .textChanged(let changed): .textChanged(changed.markdown)
+        case .close: .close
         }
     }
 
