@@ -10,6 +10,7 @@ import { listPropertiesByDatabases } from "../chokePoint/propertiesStore.js";
 import { getRelationDefinitionsByPropertyIds } from "../chokePoint/relationsStore.js";
 import { getCalendarClock } from "../calendarTime.js";
 import { listUnreadableDatabaseIds, type DatabaseReader } from "../agentGrants/agentDatabaseAccess.js";
+import { listClosedAppModuleDatabaseIds, pointsIntoClosedDatabase } from "../appModules/closedAppModuleDatabases.js";
 import { createCollectionMetadataResolver } from "./collectionMetadata.js";
 import type { SortSpec } from "../views/sortSpec.js";
 import {
@@ -97,9 +98,15 @@ export interface GenerateSchemaProjectionOptions {
   grantedCapabilities?: ReadonlySet<string>;
   /** Clock seam for `tenant.today`. */
   now?: Date;
-  /** Leaves out databases the agent's project may not read. Absent for a person. */
+  /**
+   * Leaves out databases the agent's project may not read, and relation properties into a closed app-module database.
+   * Absent for a person.
+   */
   agentProjectItemId?: string;
-  /** For an external `/mcp` client: sensitive databases are left out. Ignored with `agentProjectItemId`. */
+  /**
+   * For an external `/mcp` client: sensitive and closed app-module databases are left out, and relation properties
+   * into a closed app-module database. Ignored with `agentProjectItemId`.
+   */
   externalClient?: true;
 }
 
@@ -161,11 +168,22 @@ export async function generateSchemaProjection(
   const reader: DatabaseReader | undefined =
     options.agentProjectItemId ?? (options.externalClient === true ? { externalClient: true } : undefined);
   const unreadableDatabaseIds = reader === undefined ? undefined : await listUnreadableDatabaseIds(client, reader);
+  const closedDatabaseIds =
+    reader === undefined ? undefined : await listClosedAppModuleDatabaseIds(client, { lock: "" });
   const databaseRows = (await listAllDatabases(client)).filter((db) => !unreadableDatabaseIds?.has(db.id));
   // Batched to avoid N+1 queries over databases.
-  const propertiesByDatabaseId = await listPropertiesByDatabases(
+  const storedProperties = await listPropertiesByDatabases(
     client,
     databaseRows.map((db) => db.id),
+  );
+  // A relation property into a closed app-module database does not exist for this reader.
+  const propertiesByDatabaseId = new Map(
+    [...storedProperties].map(([databaseId, properties]) => [
+      databaseId,
+      closedDatabaseIds === undefined
+        ? properties
+        : properties.filter((property) => !pointsIntoClosedDatabase(property, closedDatabaseIds)),
+    ]),
   );
   // Batched to avoid N+1 queries over relation properties.
   const relationPropertyIds = [...propertiesByDatabaseId.values()]

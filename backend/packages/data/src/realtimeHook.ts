@@ -10,10 +10,11 @@ import type { CreatedBy } from "./types.js";
  * database, since databases/properties/views have no `updated_at` to compare.
  *
  * Delivery: `approvalRequest`, `agentRuns`, `notificationPreferences`, `badgeCounts` and `account` go only to
- * the sockets of `userId`. `projectAgent`, `sempStatus`, `overview` and `mcpServers` go to every socket of the
- * publisher's tenant regardless of `userId`. Other scopes narrow to `userId` when present and otherwise reach
- * the whole tenant (a background write has no acting user); never another tenant, because the NOTIFY
- * envelope carries the tenant Postgres computed from the publisher's scope.
+ * the sockets of `userId`. `projectAgent`, `sempStatus`, `overview`, `mcpServers` and `appModules` go to every
+ * socket of the publisher's tenant regardless of `userId`. Other scopes narrow to `userId` when present and
+ * otherwise reach the whole tenant (a background write has no acting user); never another tenant, because the
+ * NOTIFY envelope carries the tenant Postgres computed from the publisher's scope. `appModules` can name no user, so
+ * it always reaches the whole tenant.
  */
 export type InvalidationEvent =
   | {
@@ -42,7 +43,8 @@ export type InvalidationEvent =
   | { scope: "badgeCounts"; userId: string }
   | { scope: "account"; userId: string }
   | { scope: "overview"; userId?: string }
-  | { scope: "mcpServers"; userId?: string };
+  | { scope: "mcpServers"; userId?: string }
+  | { scope: "appModules"; userId?: undefined };
 
 export type InvalidationHook = (event: InvalidationEvent) => void;
 

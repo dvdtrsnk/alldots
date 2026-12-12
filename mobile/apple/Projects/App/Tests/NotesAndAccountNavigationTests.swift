@@ -38,6 +38,49 @@ final class NotesAndAccountNavigationTests: XCTestCase {
     }
 
     @MainActor
+    func testTheModulesRowAppendsItsPageToTheSheetsOwnStackWithoutClosingTheSheet() {
+        let context = NavigationContext()
+        let overview = RouteStackSpy()
+        context.register(overview, for: .overview)
+        let path = AccountPath()
+        var dismissals = 0
+        let router = AppAccountRouter(
+            path: path,
+            context: context,
+            dismissSheet: { dismissals += 1 },
+            requestPermission: {}
+        )
+        router.show(.modules)
+        router.show(.modules)
+        XCTAssertEqual(path.pages, [.page(.modules)])
+        XCTAssertEqual(dismissals, 0)
+        XCTAssertTrue(overview.pushed.isEmpty, "The modules are a page of the sheet, not of the Overview stack")
+    }
+
+    @MainActor
+    func testTheRealSceneOpensTheProfileSheetOnTheModulesPage() async throws {
+        let window = try SceneWindow()
+        let scene = AppComposition(models: SignedInModels())
+        try await window.show(AppScene(composition: scene))
+        try await eventually { scene.navigation.stack(for: .overview) != nil }
+        let overview = try XCTUnwrap(scene.navigation.stack(for: .overview) as? NavigatorStackAdapter)
+
+        scene.navigation.presentSheet(.profile(opening: [.page(.modules)]), from: .overview)
+
+        XCTAssertEqual(
+            overview.navigator.presentingSheetOrCover as? AppDestination,
+            .profile(opening: [.page(.modules)])
+        )
+        try await eventually { window.presentsSheet }
+        XCTAssertTrue(window.presentsSheet, "The window must show the profile sheet on the modules page")
+        #if os(iOS)
+            try await eventually { window.sheetTitle == "Modules" }
+            XCTAssertEqual(window.sheetTitle, "Modules")
+        #endif
+        window.close()
+    }
+
+    @MainActor
     func testTheInternetAccountsAndAnAccountArePagesOfTheSheetsOwnStack() {
         let context = NavigationContext()
         let overview = RouteStackSpy()

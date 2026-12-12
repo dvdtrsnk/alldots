@@ -59,9 +59,10 @@ export interface QueryViewOptions {
    */
   excludeInheritedSensitiveFor?: string;
   /**
-   * Sensitive databases an agent's project may not read: filtering on a relation into one or on a rollup aggregating
-   * one, or sorting by such a rollup, is refused with `ForbiddenError` (stored and request config alike). Absent for
-   * a person.
+   * Databases the reader may not reach through a filter, a sort, a grouping or a rollup: filtering on a relation into
+   * one or on a rollup aggregating one, or sorting by such a rollup, is refused with `ForbiddenError` (stored and
+   * request config alike). For an agent's project these are the sensitive databases it may not read plus the closed
+   * app-module databases, for an external client the closed app-module databases. Absent for a person.
    */
   closedDatabaseIds?: ReadonlySet<string>;
 }

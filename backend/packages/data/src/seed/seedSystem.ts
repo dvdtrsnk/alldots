@@ -49,6 +49,7 @@ import { seedCalendarsInTransaction } from "./seedCalendars.js";
 import { seedInvitationsDatabaseInTransaction } from "./seedInvitationsDatabase.js";
 import { seedRecipesModuleInTransaction } from "./seedRecipesModule.js";
 import { seedSleepModuleInTransaction } from "./seedSleepModule.js";
+import { seedAppModules } from "../appModules/appModulesStore.js";
 import { SYSTEM_PROJECT_AGENT_GUIDANCE_SEED_TEXTS } from "./systemProjectAgentGuidance.js";
 
 export { PROJECTS_MODULE_ID } from "./tenDatabaseKeys.js";
@@ -332,5 +333,8 @@ async function seedSystemInTransaction(
 
   // Three databases, one settings item, two default plans.
   await seedSleepModuleInTransaction(client, projectsDb.id, viewTypeRegistry);
+
+  // Every app module starts off.
+  await seedAppModules(client);
   return "created";
 }

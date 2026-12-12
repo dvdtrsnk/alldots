@@ -77,6 +77,11 @@ const val SCHEMA_JSON = """{
   ]
 }"""
 
+/** The schema of an account whose app modules are all off, and the same one with Books switched on. */
+const val SCHEMA_WITHOUT_BOOKS = """{"tenant": {"timezone": "Europe/Prague", "today": "2026-12-10"}, "databases": []}"""
+const val SCHEMA_WITH_BOOKS = """{"tenant": {"timezone": "Europe/Prague", "today": "2026-12-10"},
+  "databases": [{"databaseId": "books-id", "key": "books", "name": "Knihy", "quickFilters": [], "properties": []}]}"""
+
 /** A project with a status, a company from its relations, a derived company, an inherited and a broken link. */
 const val PROJECT_JSON = """{
   "id": "$PROJECT_ITEM", "databaseId": "$PROJECTS_ID",

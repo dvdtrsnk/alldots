@@ -24,6 +24,9 @@ internal sealed interface SyncFrame {
 
     /** An `invalidate` frame of scope `inboxCards`, `overview` or `badgeCounts`: a summary of items changed. */
     data object SummaryChanged : SyncFrame
+
+    /** An `invalidate` frame of scope `appModules`: an app module was switched on or off, by any device. */
+    data object AppModulesChanged : SyncFrame
 }
 
 /** The databases, by canonical key, whose changes each topic follows. */
@@ -68,6 +71,7 @@ internal fun SyncFrame.topics(databaseKeys: Map<String, String>?): Set<SyncTopic
     is SyncFrame.Notified -> TOPICS_BY_NOTIFICATION_KIND[kind].orEmpty()
     is SyncFrame.MailThreadChanged -> setOf(SyncTopic.MAIL_THREADS)
     is SyncFrame.PageChanged, SyncFrame.SummaryChanged -> setOf(SyncTopic.ITEMS)
+    SyncFrame.AppModulesChanged -> SyncTopic.entries.toSet()
 }
 
 /** The topics of a change of the database with canonical [key] (`null` for a database without one). */
@@ -97,6 +101,7 @@ private fun frameOf(root: JsonObject): SyncFrame? =
             "mailThread" -> root.text("threadId")?.let(SyncFrame::MailThreadChanged)
             "doc" -> docFrame(root)
             "inboxCards", "overview", "badgeCounts" -> SyncFrame.SummaryChanged
+            "appModules" -> SyncFrame.AppModulesChanged
             else -> null
         }
         "notification" -> (root["notification"] as? JsonObject)?.let(::notificationFrame)

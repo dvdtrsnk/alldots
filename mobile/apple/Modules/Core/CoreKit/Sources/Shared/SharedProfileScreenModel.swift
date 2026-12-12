@@ -113,6 +113,7 @@ extension SharedProfileScreenModel {
         case .sempStatus: .sempStatus
         case .internetAccounts: .internetAccounts
         case .appearance: .appearance
+        case .modules: .modules
         }
     }
 
@@ -125,6 +126,7 @@ extension SharedProfileScreenModel {
         case .sempStatus: .sempStatus
         case .internetAccounts: .internetAccounts
         case .appearance: .appearance
+        case .modules: .modules
         }
     }
 }

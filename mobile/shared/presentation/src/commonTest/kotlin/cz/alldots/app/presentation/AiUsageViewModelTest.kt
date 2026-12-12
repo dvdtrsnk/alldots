@@ -64,6 +64,7 @@ class AiUsageViewModelTest : MainDispatcherTest() {
             usage,
             AccountUnusedTrash,
             FakeAuthRepository(),
+            AccountUnusedAppModules,
         ).aiUsageViewModel(today)
 
     private fun months(vararg months: String) = months.map { UsagePeriod.Month(it) }
@@ -260,6 +261,7 @@ class AiUsageViewModelTest : MainDispatcherTest() {
                     stored,
                     AccountUnusedTrash,
                     FakeAuthRepository(),
+                    AccountUnusedAppModules,
                 ).aiUsageViewModel { AI_USAGE_TODAY }
             }
             runCurrent()

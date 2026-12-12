@@ -5,8 +5,8 @@ import io.ktor.http.HttpMethod
 /**
  * The reads of the offline set: the requests whose answers [OfflineLayer] keeps on the device
  * (docs/adr/2026-12-07-mobile-a-sync-frame-ends-the-offline-state.md). Mail, files, recordings, transcripts, search,
- * Semp, the account apart from its notification preferences, and the session are not among them, so their reads always
- * go to the server.
+ * Semp, the account apart from its notification preferences and its app modules, and the session are not among them,
+ * so their reads always go to the server.
  */
 internal object OfflineRoutes {
     private val keptGets: List<Regex> = listOf(
@@ -19,6 +19,7 @@ internal object OfflineRoutes {
         "/api/calendar/agenda",
         "/api/badge-counts",
         "/api/notification-preferences",
+        "/api/app-modules",
         "/api/journal/periods/[^/]+/[^/]+",
         "/api/overview",
         "/api/sleep/nights",
@@ -41,6 +42,10 @@ internal object OfflineRoutes {
             else -> false
         }
     }
+
+    /** Whether a successful [method] on [path] switches an app module, which closes or reopens databases. */
+    fun switchesAppModule(method: HttpMethod, path: String): Boolean =
+        method == HttpMethod.Patch && path.substringBefore('?') == "/api/app-modules"
 
     /**
      * Whether a successful [method] on [path] may have changed a kept answer: every request a screen announces

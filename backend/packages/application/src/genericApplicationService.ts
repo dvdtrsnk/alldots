@@ -6,6 +6,7 @@ import {
   createDocStore,
   ensureJournalPeriodForWriter,
   ForbiddenError,
+  listClosedAppModuleDatabaseIds,
   listUnreadableDatabaseIds,
   mergeJournalDuplicatesForWriter,
   NotFoundError,
@@ -174,8 +175,8 @@ export function createGenericApplicationService(
       return chokePoint.restoreDatabase(input.databaseId, actor.userId, externalClientReaderOf(actor));
     },
 
-    // The property, view and page operations below pass only the external-client reader, decided in the data layer
-    // inside the operation's transaction; an agent's project is not passed on these paths.
+    // The property and view operations below pass only the external-client reader, decided in the data layer inside the
+    // operation's transaction; an agent's project is not passed on these paths.
     async listProperties(actor, input) {
       return chokePoint.listProperties(input.databaseId, externalClientReaderOf(actor));
     },
@@ -483,7 +484,8 @@ export function createGenericApplicationService(
     /**
      * The choke point resolves each entry's database in the caller's tenant and applies its collection filter. An
      * external client or an agent run is refused the whole call when an entry names a database it may not read; an
-     * agent run is also refused an entry whose filter reaches a sensitive database its project may not read.
+     * agent run is also refused an entry whose filter reaches a sensitive database its project may not read, and
+     * both are refused an entry whose filter reaches a closed app-module database.
      */
     async countItems(actor, input) {
       const reader = readerOf(actor);
@@ -497,7 +499,7 @@ export function createGenericApplicationService(
     /**
      * Unstored labels follow the locale of the user the actor is or acts for. An external client or an agent run is
      * refused a database it may not read; an agent run is also refused a filter or facet reaching a sensitive database
-     * its project may not read.
+     * its project may not read, and both are refused one reaching a closed app-module database.
      */
     async getDatabaseFacets(actor, input) {
       const reader = readerOf(actor);
@@ -595,10 +597,11 @@ export function createGenericApplicationService(
 
     // Page access (`assertAgentPageAccess`, one resolver for both readers): an agent run is held to its project's grant
     // on the page's owner database (`resolvePageOwner`), plus the grant on a sensitive record's database when the host
-    // item is a file, transcript or Inbox entry linked to one; an external client on `/mcp` is refused a sensitive owner
-    // database. Each method passes `readerOf(actor)` to the document store, checked in the operation's transaction;
-    // `replacePage` passes it in its writer. `restorePageVersion` passes only an external client's reader, since an
-    // agent's call is held for approval and checked by its approval projection. A person and the system carry no reader.
+    // item is a file, transcript or Inbox entry linked to one; an external client on `/mcp` is refused a sensitive
+    // owner database. Both are refused the page of a closed app-module database. Each method passes `readerOf(actor)`
+    // to the document store, checked in the operation's transaction; `replacePage` passes it in its writer.
+    // `restorePageVersion` passes only an external client's reader, since an agent's call is held for approval and
+    // checked by its approval projection. A person and the system carry no reader.
     async getPage(actor, input) {
       const item = await requireItem(input.itemId);
       const reader = readerOf(actor);
@@ -614,34 +617,40 @@ export function createGenericApplicationService(
       );
       const path = await chokePoint.getItemPath(item.id);
       // An ancestor can live in a database this reader may not read, so for an agent's project or an external client
-      // its trail entry names the item and nothing else, like a hidden relation target.
-      const unreadableDatabaseIds =
+      // its trail entry names the item and nothing else, like a hidden relation target. An ancestor in a closed
+      // app-module database is left out of the trail.
+      const { unreadableDatabaseIds, closedDatabaseIds } =
         reader === undefined
-          ? new Set<string>()
-          : await withTransaction(pool, (client) => listUnreadableDatabaseIds(client, reader));
+          ? { unreadableDatabaseIds: new Set<string>(), closedDatabaseIds: new Set<string>() }
+          : await withTransaction(pool, async (client) => ({
+              unreadableDatabaseIds: await listUnreadableDatabaseIds(client, reader),
+              closedDatabaseIds: await listClosedAppModuleDatabaseIds(client, { lock: "" }),
+            }));
       let hostedByPagesDatabase = false;
       const breadcrumbs = await Promise.all(
-        path.map(async (entry): Promise<BreadcrumbEntry> => {
-          if (unreadableDatabaseIds.has(entry.databaseId)) {
-            return { itemId: entry.id, title: "", databaseKey: null, hidden: true };
-          }
-          const database = await chokePoint.getDatabase(entry.databaseId);
-          const properties = await chokePoint.listProperties(entry.databaseId);
-          const titleKey = properties
-            .filter((property) => property.type === "title")
-            .map((property) => property.key)
-            .sort()[0];
-          const titleValue = entry.properties[titleKey ?? "name"];
-          const title = typeof titleValue === "string" ? titleValue : "";
-          if (entry.id === item.id) hostedByPagesDatabase = database?.ownerModuleId === PAGES_MODULE_ID;
-          const journal =
-            database?.ownerModuleId === "journal" &&
-            typeof entry.properties.type === "string" &&
-            typeof entry.properties.period === "string"
-              ? { type: entry.properties.type, period: entry.properties.period }
-              : undefined;
-          return { itemId: entry.id, title, databaseKey: database?.key ?? null, ...(journal ? { journal } : {}) };
-        }),
+        path
+          .filter((entry) => !closedDatabaseIds.has(entry.databaseId))
+          .map(async (entry): Promise<BreadcrumbEntry> => {
+            if (unreadableDatabaseIds.has(entry.databaseId)) {
+              return { itemId: entry.id, title: "", databaseKey: null, hidden: true };
+            }
+            const database = await chokePoint.getDatabase(entry.databaseId);
+            const properties = await chokePoint.listProperties(entry.databaseId);
+            const titleKey = properties
+              .filter((property) => property.type === "title")
+              .map((property) => property.key)
+              .sort()[0];
+            const titleValue = entry.properties[titleKey ?? "name"];
+            const title = typeof titleValue === "string" ? titleValue : "";
+            if (entry.id === item.id) hostedByPagesDatabase = database?.ownerModuleId === PAGES_MODULE_ID;
+            const journal =
+              database?.ownerModuleId === "journal" &&
+              typeof entry.properties.type === "string" &&
+              typeof entry.properties.period === "string"
+                ? { type: entry.properties.type, period: entry.properties.period }
+                : undefined;
+            return { itemId: entry.id, title, databaseKey: database?.key ?? null, ...(journal ? { journal } : {}) };
+          }),
       );
       // A Pages item always has breadcrumbs, even the one-element trail of a page whose parent is missing or trashed.
       const hasTrail = breadcrumbs.length > 1 || breadcrumbs[0]?.journal || hostedByPagesDatabase;
@@ -772,9 +781,10 @@ function readerOf(actor: AuthenticatedActor): DatabaseReader | undefined {
 }
 
 /**
- * The reader for paths only an external client is checked on: property/view/page operations and
- * database schema writes. A run credential's project is deliberately not a reader
- * there. `undefined` for an agent and for a person.
+ * The reader for paths only an external client is checked on: the property and view operations, the writes of
+ * databases and view members, and the restore of a page version. An agent's write is held for approval and checked by
+ * its approval projection, and an agent's property and view reads are not checked, so a run credential's project is
+ * not a reader there. `undefined` for an agent and for a person.
  */
 function externalClientReaderOf(actor: AuthenticatedActor): DatabaseReader | undefined {
   const reader = readerOf(actor);

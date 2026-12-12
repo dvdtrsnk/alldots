@@ -50,6 +50,7 @@ import { PROJECT_HEARTBEATS_ROUTES } from "./routeMatrix/projectHeartbeats.js";
 import { PROJECT_AGENT_SUMMARY_ROUTES } from "./routeMatrix/projectAgentSummary.js";
 import { INBOX_ITEMS_ROUTES } from "./routeMatrix/inboxItems.js";
 import { MCP_SERVERS_ROUTES } from "./routeMatrix/mcpServers.js";
+import { APP_MODULES_ROUTES } from "./routeMatrix/appModules.js";
 
 /**
  * Every route (HTTP, WS or client-side view) and whether it is reachable without a session.
@@ -150,4 +151,5 @@ export const ROUTE_MATRIX: RouteMatrixEntry[] = [
   ...PROJECT_AGENT_SUMMARY_ROUTES,
   ...INBOX_ITEMS_ROUTES,
   ...MCP_SERVERS_ROUTES,
+  ...APP_MODULES_ROUTES,
 ];

@@ -16,6 +16,7 @@ import {
   getSystemTimezone,
   listAgentRunEventsAfter,
   listAgentRunsByHeartbeat,
+  listClosedAppModuleDatabaseIds,
   loadInboxCardThreadContext,
   publishSempThreadInvalidation,
   raiseAgentReplyProblem,
@@ -108,7 +109,10 @@ export function createSempMessageTask(
             const frontier = turn
               ? await getSempMessageFrontier(client, threadId, turn.sourceId, assistantMessageId)
               : null;
-            return { turn, frontier };
+            // The `Data schema` of the prompt leaves out the closed databases, and a live session keeps the prompt it was
+            // woken with, so the set the session was woken under is part of what it must still match.
+            const closedDatabases = [...(await listClosedAppModuleDatabaseIds(client, { lock: "" }))].sort().join(",");
+            return { turn, frontier, closedDatabases };
           });
           if (!claimed) {
             logger.info({ threadId, assistantMessageId }, "Skipping Semp message that is not queued");
@@ -136,7 +140,10 @@ export function createSempMessageTask(
               attachedThisTurn: true,
             });
             const rejected = turn.outcome?.kind === "rejected";
-            await ensureFresh(rejected ? null : claimed.frontier, rejected);
+            await ensureFresh(
+              rejected || claimed.frontier === null ? null : `${claimed.frontier}|${claimed.closedDatabases}`,
+              rejected,
+            );
             let thread: SempThread;
             if (turn.kind === "tick" && turn.projectItemId)
               thread = { kind: "tick", threadId, projectItemId: turn.projectItemId };
@@ -246,7 +253,7 @@ export function createSempMessageTask(
               return getSempMessageToken(client, assistantMessageId);
             });
             if (!token) throw new Error("Completed Semp message disappeared");
-            conversation.markCompleted(threadId, token);
+            conversation.markCompleted(threadId, `${token}|${claimed.closedDatabases}`);
           } catch (error) {
             // Failed or cancelled: the attached items stop being readable whatever else goes wrong below. A cleanup
             // failure is kept next to the turn error and reported once the error state is stored.

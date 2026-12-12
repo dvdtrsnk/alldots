@@ -5,10 +5,12 @@ import cz.alldots.app.data.HttpAccountNotificationRepository
 import cz.alldots.app.data.HttpAccountRepository
 import cz.alldots.app.data.HttpAccountTrashRepository
 import cz.alldots.app.data.HttpAccountUsageRepository
+import cz.alldots.app.data.HttpAppModulesRepository
 import cz.alldots.app.domain.AuthRepository
 import cz.alldots.app.domain.CollectionReads
 import cz.alldots.app.presentation.AccountViewModelFactory
 import cz.alldots.app.presentation.AiUsageViewModel
+import cz.alldots.app.presentation.AppModulesSettingsViewModel
 import cz.alldots.app.presentation.DevicesViewModel
 import cz.alldots.app.presentation.NotificationSettingsViewModel
 import cz.alldots.app.presentation.ProfileViewModel
@@ -23,6 +25,8 @@ class AccountSDK internal constructor(private val factory: AccountViewModelFacto
 
     fun notificationSettingsViewModel(): NotificationSettingsViewModel = factory.notificationSettingsViewModel()
 
+    fun appModulesSettingsViewModel(): AppModulesSettingsViewModel = factory.appModulesSettingsViewModel()
+
     /** [today] is `yyyy-MM-dd`, asked whenever the screen reads a period. */
     fun aiUsageViewModel(today: () -> String): AiUsageViewModel = factory.aiUsageViewModel(today)
 
@@ -36,6 +40,7 @@ class AccountSDK internal constructor(private val factory: AccountViewModelFacto
                 usage = HttpAccountUsageRepository(api),
                 trash = HttpAccountTrashRepository(api, reads),
                 auth = auth,
+                appModules = HttpAppModulesRepository(api),
                 changes = api.changes.events,
             ),
         )

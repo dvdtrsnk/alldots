@@ -1,6 +1,7 @@
 package cz.alldots.app.sdk
 
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.presentation.AppModulesSettingsPhase
 import cz.alldots.app.presentation.DevicesPhase
 import cz.alldots.app.presentation.NotificationSettingsPhase
 import cz.alldots.app.presentation.ProfilePhase
@@ -33,6 +34,7 @@ class AccountSDKTest {
             sdk.account.profileViewModel() to sdk.account.profileViewModel(),
             sdk.account.devicesViewModel() to sdk.account.devicesViewModel(),
             sdk.account.notificationSettingsViewModel() to sdk.account.notificationSettingsViewModel(),
+            sdk.account.appModulesSettingsViewModel() to sdk.account.appModulesSettingsViewModel(),
             sdk.account.aiUsageViewModel { "2026-10-21" } to sdk.account.aiUsageViewModel { "2026-10-21" },
             sdk.account.trashViewModel() to sdk.account.trashViewModel(),
         )
@@ -51,6 +53,7 @@ class AccountSDKTest {
             val profile = sdk.account.profileViewModel()
             val devices = sdk.account.devicesViewModel()
             val notifications = sdk.account.notificationSettingsViewModel()
+            val appModules = sdk.account.appModulesSettingsViewModel()
             val trash = sdk.account.trashViewModel()
             runCurrent()
             assertNull(profile.state.value.email)
@@ -58,7 +61,9 @@ class AccountSDKTest {
             assertEquals(FailureKind.UNAUTHORIZED, profile.state.value.failure)
             assertEquals(DevicesPhase.ERROR, devices.state.value.phase)
             assertEquals(NotificationSettingsPhase.ERROR, notifications.state.value.phase)
+            assertEquals(AppModulesSettingsPhase.ERROR, appModules.state.value.phase)
+            assertEquals(FailureKind.UNAUTHORIZED, appModules.state.value.failure)
             assertEquals(TrashPhase.ERROR, trash.state.value.phase)
-            listOf(profile, devices, notifications, trash).forEach { it.close() }
+            listOf(profile, devices, notifications, appModules, trash).forEach { it.close() }
         }
 }

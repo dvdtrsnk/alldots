@@ -81,6 +81,7 @@ const TENANT_TABLES = [
   "tenant_keys",
   "tenant_observability_checks",
   "tenant_exports",
+  "tenant_app_modules",
   "mail_oauth_states",
   "semp_problems",
   "semp_problem_occurrences",

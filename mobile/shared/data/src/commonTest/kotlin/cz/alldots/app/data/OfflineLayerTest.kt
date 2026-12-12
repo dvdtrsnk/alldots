@@ -501,6 +501,111 @@ class OfflineLayerTest {
         assertEquals(answered("b"), layer().read(ScriptedServer(NO_ANSWER)))
     }
 
+    @Test fun `clearing the answers makes the next read wait for the server where a frame alone answers at once`() =
+        runTest {
+            val server = ScriptedServer(answered("a"))
+            val layer = layer()
+            layer.read(server)
+            server.next(answered("b"))
+            layer.frameArrived()
+            assertEquals(answered("a"), layer.read(server))
+            settleBackground()
+            server.next(answered("c"))
+            layer.frameArrived()
+
+            layer.store.clearAnswers()
+
+            assertEquals(answered("c"), layer.read(server))
+        }
+
+    @Test fun `clearing the answers leaves nothing to answer from while the device is offline`() = runTest {
+        val server = ScriptedServer(answered("a"))
+        val layer = layer()
+        offlineWithKept(layer, server)
+        assertEquals(answered("a"), layer.read(server))
+
+        layer.store.clearAnswers()
+
+        assertEquals(NO_ANSWER, layer.read(server))
+    }
+
+    @Test fun `after the answers were cleared the layer keeps answers again`() = runTest {
+        val server = ScriptedServer(answered("a"))
+        val layer = layer()
+        layer.read(server)
+        layer.store.clearAnswers()
+        server.next(answered("b"))
+
+        assertEquals(answered("b"), layer.read(server))
+        assertEquals(answered("b"), layer.read(server))
+        assertEquals(answered("b"), layer().read(ScriptedServer(NO_ANSWER)))
+        assertEquals(2, server.sent)
+    }
+
+    @Test fun `a read that went out before the answers were cleared is answered but not kept`() = runTest {
+        val release = CompletableDeferred<Unit>()
+        val layer = layer()
+        val read = async {
+            layer.read(SESSION, overview) {
+                release.await()
+                answered("closed")
+            }
+        }
+        runCurrent()
+
+        layer.store.clearAnswers()
+        release.complete(Unit)
+
+        assertEquals(answered("closed"), read.await())
+        val server = ScriptedServer(answered("open"))
+        assertEquals(answered("open"), layer.read(server))
+        assertEquals(1, server.sent)
+        assertEquals(answered("open"), layer().read(ScriptedServer(NO_ANSWER)))
+    }
+
+    @Test fun `a read behind a kept answer that went out before the answers were cleared is not kept`() = runTest {
+        val release = CompletableDeferred<Unit>()
+        val layer = layer()
+        layer.read(SESSION, overview) { answered("a") }
+        time += KEPT_ANSWER_FRESH_FOR
+        assertEquals(
+            answered("a"),
+            layer.read(SESSION, overview) {
+                release.await()
+                answered("closed")
+            },
+        )
+        runCurrent()
+
+        layer.store.clearAnswers()
+        release.complete(Unit)
+        settleBackground()
+
+        assertEquals(NO_ANSWER, layer.read(ScriptedServer(NO_ANSWER)))
+    }
+
+    @Test fun `a check of the connection that went out before the answers were cleared does not keep its answer`() =
+        runTest {
+            val release = CompletableDeferred<Unit>()
+            val server = ScriptedServer(answered("a"))
+            val layer = layer()
+            offlineWithKept(layer, server)
+            assertEquals(
+                answered("a"),
+                layer.read(SESSION, overview) {
+                    release.await()
+                    answered("closed")
+                },
+            )
+            runCurrent()
+
+            layer.store.clearAnswers()
+            release.complete(Unit)
+            settleBackground()
+
+            assertEquals(NO_ANSWER, layer.read(ScriptedServer(NO_ANSWER)))
+        }
+
     @Test fun `clear removes everything kept and an answer of the ended session is not kept`() = runTest {
         val server = ScriptedServer(answered("a"))
         val layer = layer()

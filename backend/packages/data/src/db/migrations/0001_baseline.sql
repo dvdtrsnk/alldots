@@ -3165,6 +3165,24 @@ GRANT SELECT ON TABLE public.tenant_ai_budgets TO alldots_side;
 GRANT SELECT,INSERT,UPDATE ON TABLE public.tenant_ai_budgets TO alldots_data;
 
 -- ----------------------------------------------------------------------------------------------------
+-- tenant_app_modules
+-- ----------------------------------------------------------------------------------------------------
+
+CREATE TABLE public.tenant_app_modules (
+    tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
+    module_key text NOT NULL,
+    enabled boolean DEFAULT false NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+COMMENT ON TABLE public.tenant_app_modules IS 'alldots:tenancy=tenant';
+
+ALTER TABLE ONLY public.tenant_app_modules
+    ADD CONSTRAINT tenant_app_modules_pkey PRIMARY KEY (tenant_id, module_key);
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.tenant_app_modules TO alldots_side;
+
+-- ----------------------------------------------------------------------------------------------------
 -- tenant_deletions
 -- ----------------------------------------------------------------------------------------------------
 
@@ -3991,6 +4009,9 @@ ALTER TABLE ONLY public.tenant_ai_budgets
 ALTER TABLE ONLY public.tenant_ai_budgets
     ADD CONSTRAINT tenant_ai_budgets_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public.users(id) ON DELETE SET NULL;
 
+ALTER TABLE ONLY public.tenant_app_modules
+    ADD CONSTRAINT tenant_app_modules_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
+
 ALTER TABLE ONLY public.tenant_exports
     ADD CONSTRAINT tenant_exports_requested_by_fkey FOREIGN KEY (requested_by) REFERENCES public.users(id);
 
@@ -4634,6 +4655,12 @@ ALTER TABLE public.task_recurrence ENABLE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON public.task_recurrence AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
 
 CREATE POLICY tenant_rows ON public.task_recurrence USING (true) WITH CHECK (true);
+
+ALTER TABLE public.tenant_app_modules ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY tenant_isolation ON public.tenant_app_modules AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
+
+CREATE POLICY tenant_rows ON public.tenant_app_modules USING (true) WITH CHECK (true);
 
 ALTER TABLE public.tenant_exports ENABLE ROW LEVEL SECURITY;
 

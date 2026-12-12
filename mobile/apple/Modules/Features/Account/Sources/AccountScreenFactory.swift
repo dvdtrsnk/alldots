@@ -30,6 +30,13 @@ public enum AccountScreenFactory {
         NotificationSettingsScreen(viewModel: NotificationSettingsViewModel(model: makeModel(), router: router))
     }
 
+    /// The app modules and a switch for each, with the confirmation before one is switched off.
+    public static func appModulesSettings(
+        makeModel: @escaping @MainActor () -> any AppModulesSettingsScreenModel
+    ) -> some View {
+        AppModulesSettingsScreen(viewModel: AppModulesSettingsViewModel(model: makeModel()))
+    }
+
     public static func aiUsage(makeModel: @escaping @MainActor () -> any AiUsageScreenModel) -> some View {
         AiUsageScreen(viewModel: AiUsageViewModel(model: makeModel()))
     }

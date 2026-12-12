@@ -4,23 +4,32 @@ import { listRollupSourcesByDatabases } from "../rollup/rollupSources.js";
 import { closedDatabaseRefusal } from "../views/closedDatabaseRefusal.js";
 import type { SortSpec } from "../views/sortSpec.js";
 import type { WriterIdentity } from "../chokePoint/writerKind.js";
+import { listClosedAppModuleDatabaseIds } from "../appModules/closedAppModuleDatabases.js";
 import { listClosedSensitiveDatabaseIds, readerOfWriter, type DatabaseReader } from "./agentDatabaseAccess.js";
 
-// A relation or rollup into a sensitive database the agent cannot read would answer "which/how many records link
-// to X" without returning one. The filter compiler refuses such conditions (`views/filterCompiler.ts`); this module
-// refuses the sorts and hides the rollup values. Applies to an agent's project only.
+// A relation or rollup into a database the reader cannot read (a sensitive one without access, or one of a disabled
+// app module) would answer "which/how many records link to X" without returning one. The filter compiler refuses such
+// conditions (`views/filterCompiler.ts`); this module refuses the sorts and hides the rollup values. Applies to an
+// agent's project and an external client; a person has no closed databases.
 
 export interface HiddenRollupValue {
   value: null;
   hidden: true;
 }
 
-/** Closed sensitive databases for an agent's project; `undefined` for a person or external client. */
-export async function closedSensitiveDatabasesOf(
+/**
+ * The databases a filter, sort, group or rollup may not reach for `reader`. An agent's project: the sensitive
+ * databases it may not read and the closed app-module databases. An external client: the closed app-module
+ * databases. `undefined` for a person.
+ */
+export async function closedAggregationDatabasesOf(
   client: PoolClient,
   reader: DatabaseReader | undefined,
 ): Promise<ReadonlySet<string> | undefined> {
-  return typeof reader === "string" ? listClosedSensitiveDatabaseIds(client, reader) : undefined;
+  if (reader === undefined) return undefined;
+  const closedAppModules = await listClosedAppModuleDatabaseIds(client, { lock: "" });
+  if (typeof reader !== "string") return closedAppModules;
+  return new Set([...(await listClosedSensitiveDatabaseIds(client, reader)), ...closedAppModules]);
 }
 
 /** Refuses a sort by a rollup whose source database is closed, with the same error a filter on it gets. */
@@ -71,5 +80,5 @@ export async function hideClosedRollupValuesForWriter<T extends ItemRow>(
   writer: Pick<WriterIdentity, "agentProjectItemId" | "externalClient"> | undefined,
   items: T[],
 ): Promise<T[]> {
-  return hideClosedRollupValues(client, items, await closedSensitiveDatabasesOf(client, readerOfWriter(writer)));
+  return hideClosedRollupValues(client, items, await closedAggregationDatabasesOf(client, readerOfWriter(writer)));
 }

@@ -310,25 +310,29 @@ private class KeptReads(
             if (served.readAgain) readAgain(account, key, request, transmit, kept)
             return kept.toResponse()
         }
-        val sentAt = state.locked { state.freshness.signal }
-        return settle(account, key, transmit(request), kept, sentAt) { itemCopy(account, request) }
+        val sent = sending()
+        return settle(account, key, transmit(request), kept, sent) { itemCopy(account, request) }
     }
+
+    /** What is known now, to be stored with a request that goes out. */
+    private suspend fun sending() = Sent(state.locked { state.freshness.signal }, store.answersClearedNow())
 
     /**
      * Keeps or forgets what [response] answered for [key]; a request that got no answer, a `5xx` or a `429` returns
-     * [kept], else [copy], else the failure.
+     * [kept], else [copy], else the failure. A request that went out before the answers were cleared
+     * ([OfflineStore.clearAnswers]) is returned but not kept, as it may hold what the clear removed.
      */
     private suspend fun settle(
         account: String,
         key: String,
         response: ApiResponse,
         kept: KeptAnswer?,
-        sentAt: FreshnessStamp,
+        sent: Sent,
         copy: suspend () -> ApiResponse? = { null },
     ): ApiResponse = when (response) {
         is ApiResponse.Success -> {
-            store.answers.keep(account, key, KeptAnswer(response.status, response.body, response.etag))
-            state.locked { state.freshness.kept(account, key, sentAt) }
+            store.answers.keep(account, key, KeptAnswer(response.status, response.body, response.etag), sent.clears)
+            state.locked { state.freshness.kept(account, key, sent.signal) }
             state.reached()
             response
         }
@@ -367,9 +371,9 @@ private class KeptReads(
     ) {
         scope.launch {
             try {
-                val sentAt = state.locked { state.freshness.signal }
+                val sent = sending()
                 val response = transmit(request)
-                settle(account, key, response, kept, sentAt)
+                settle(account, key, response, kept, sent)
                 val changed = when (response) {
                     is ApiResponse.Success -> response.body != kept.body
                     is ApiResponse.Failure -> response.status == NOT_FOUND_STATUS
@@ -405,8 +409,8 @@ private class KeptReads(
     ) {
         scope.launch {
             try {
-                val sentAt = state.locked { state.freshness.signal }
-                settle(account, key, transmit(request), null, sentAt)
+                val sent = sending()
+                settle(account, key, transmit(request), null, sent)
             } finally {
                 withContext(NonCancellable) { state.locked { state.connectivity.probeEnded() } }
             }
@@ -428,6 +432,9 @@ private class KeptReads(
 
     private class Served(val probe: Boolean, val readAgain: Boolean = false)
 }
+
+/** What was known when a request went out: the change signals it followed and how often the answers were cleared. */
+private class Sent(val signal: FreshnessStamp, val clears: Long)
 
 /** How long the answers read again behind those given at once are gathered before the windows are told. */
 private val TELL_WINDOWS_AFTER: Duration = 150.milliseconds
