@@ -33,7 +33,7 @@
     "luxon": "^3.7.2",
     "mailparser": "^3.9.17",
     "mammoth": "^1.12.2",
-    "nodemailer": "^9.0.6",
+    "nodemailer": "^10.1.4",
     "openid-client": "~6.9.1",
     "pdf-parse": "^2.4.5",
     "pg": "^8.23.0",
