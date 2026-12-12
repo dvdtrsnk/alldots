@@ -1,0 +1,220 @@
+package cz.alldots.app.data
+
+import cz.alldots.app.core.InMemorySessionStorage
+import cz.alldots.app.core.StoredSession
+import cz.alldots.app.domain.SyncChanges
+import cz.alldots.app.domain.SyncTopic
+import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpMethod
+import io.ktor.http.HttpStatusCode
+import io.ktor.server.application.ApplicationCallPipeline
+import io.ktor.server.application.call
+import io.ktor.server.application.install
+import io.ktor.server.cio.CIO
+import io.ktor.server.engine.EmbeddedServer
+import io.ktor.server.engine.embeddedServer
+import io.ktor.server.request.path
+import io.ktor.server.response.respond
+import io.ktor.server.response.respondText
+import io.ktor.server.routing.get
+import io.ktor.server.routing.patch
+import io.ktor.server.routing.post
+import io.ktor.server.routing.routing
+import io.ktor.server.websocket.DefaultWebSocketServerSession
+import io.ktor.server.websocket.WebSockets
+import io.ktor.server.websocket.webSocket
+import io.ktor.websocket.CloseReason
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
+import java.net.ServerSocket
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.test.AfterTest
+import kotlin.test.assertNull
+
+internal const val WAIT_MILLIS = 10_000L
+
+// Long enough for a reconnect after the test's 50 ms delay, which then never happens.
+internal const val QUIET_MILLIS = 600L
+internal const val SYNC_SCHEMA = """{"databases":[{"databaseId":"db-events","key":"events"},""" +
+    """{"databaseId":"db-mailboxes","key":"mailboxes"},{"databaseId":"db-notes","key":"notes"}]}"""
+internal const val APP_MODULES_FRAME = """{"type":"invalidate","scope":"appModules"}"""
+internal const val BOOKS_QUERY = "/api/databases/db-books/query"
+private const val BOOKS_PAGE = """{"items":[{"id":"b1"}],"nextCursor":null}"""
+
+private fun appModulesBody(books: Boolean) = """{"modules":[{"key":"books","enabled":$books},""" +
+    """{"key":"movies","enabled":true},{"key":"recipes","enabled":false}]}"""
+
+/** A window of the app: its api over an offline layer, and the sync socket of that api. */
+internal class OfflineWindow(
+    val store: OfflineStore,
+    val layer: OfflineLayer,
+    val api: AuthenticatedApi,
+    val socket: SyncSocket,
+)
+
+/**
+ * A `WS /api/sync`, `GET /api/schema`, `GET /api/app-modules` and `GET /api/auth/session` on the loopback interface; it
+ * can be stopped and started on its port. With [handshakeStatus] set, the socket's handshake is refused with that
+ * status instead, and [sessionStatus] is what the session check answers. [switchBooks] is the Books app module being
+ * switched: the list answers it, and the query of the Books database answers its items or `404`, as the server does for
+ * a closed database. With [appModulesReply] set, the read of the list answers that status and body instead, and with
+ * [appModulesStallMillis] set it answers only after that long.
+ */
+internal class FakeSyncServer(val port: Int) {
+    val connections = Channel<DefaultWebSocketServerSession>(Channel.UNLIMITED)
+    val authorizations = Channel<String?>(Channel.UNLIMITED)
+    val closes = Channel<CloseReason?>(Channel.UNLIMITED)
+    val refusedHandshakes = Channel<Unit>(Channel.UNLIMITED)
+    var handshakeStatus: HttpStatusCode? = null
+    var sessionStatus: HttpStatusCode = HttpStatusCode.OK
+    @Volatile var schema = SYNC_SCHEMA
+    @Volatile var appModulesReply: Pair<HttpStatusCode, String>? = null
+    @Volatile var appModulesStallMillis = 0L
+    @Volatile private var books = true
+    val schemaReads = AtomicInteger()
+    val appModulesReads = AtomicInteger()
+    private var server: EmbeddedServer<*, *>? = null
+
+    fun start() {
+        server = embeddedServer(CIO, port = port, host = "127.0.0.1") {
+            install(WebSockets)
+            // Answers before the WebSocket route, as the sync server refuses an upgrade before any socket exists.
+            intercept(ApplicationCallPipeline.Plugins) {
+                val refused = handshakeStatus
+                if (refused != null && call.request.path() == "/api/sync") {
+                    refusedHandshakes.send(Unit)
+                    call.respond(refused)
+                    finish()
+                }
+            }
+            routing {
+                get("/api/schema") {
+                    schemaReads.incrementAndGet()
+                    call.respondText(schema, ContentType.Application.Json)
+                }
+                get("/api/auth/session") { call.respondText("{}", ContentType.Application.Json, sessionStatus) }
+                get("/api/app-modules") {
+                    appModulesReads.incrementAndGet()
+                    if (appModulesStallMillis > 0) delay(appModulesStallMillis)
+                    val (status, body) = appModulesReply ?: (HttpStatusCode.OK to appModulesBody(books))
+                    call.respondText(body, ContentType.Application.Json, status)
+                }
+                patch("/api/app-modules") {
+                    call.respondText(appModulesBody(books), ContentType.Application.Json)
+                }
+                post(BOOKS_QUERY) {
+                    if (books) {
+                        call.respondText(BOOKS_PAGE, ContentType.Application.Json)
+                    } else {
+                        call.respond(HttpStatusCode.NotFound)
+                    }
+                }
+                webSocket("/api/sync") {
+                    authorizations.send(call.request.headers[HttpHeaders.Authorization])
+                    connections.send(this)
+                    for (ignored in incoming) Unit
+                    closes.send(closeReason.await())
+                }
+            }
+        }.start(wait = false)
+    }
+
+    fun switchBooks(on: Boolean) {
+        books = on
+    }
+
+    /** Stops answering, as a network that went away: open sockets end without a close frame from the client. */
+    fun stop() {
+        server?.stop(gracePeriodMillis = 0, timeoutMillis = 500)
+        server = null
+    }
+}
+
+/**
+ * What a test of the sync socket stands on: a [FakeSyncServer], a window signed in to it, and a record of the topics the
+ * socket raised. [socket] is the window without an offline layer, [offlineWindow] makes one with it.
+ */
+internal abstract class SyncSocketHarness {
+    protected val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    protected val server = FakeSyncServer(ServerSocket(0).use { it.localPort })
+    protected val storage = InMemorySessionStorage()
+    protected val changes = SyncChanges()
+    protected var rejected = 0
+    private val raises = SyncTopic.entries.associateWith { Channel<Unit>(Channel.UNLIMITED) }
+
+    protected val socket = SyncSocket(
+        AuthenticatedApi(ApiClient(), storage) { rejected += 1 },
+        changes,
+        scope,
+        reconnectDelay = { 50L },
+        coalesceMillis = 200L,
+    )
+
+    init {
+        raises.forEach { (topic, channel) -> scope.launch { changes.changes(topic).collect { channel.send(Unit) } } }
+    }
+
+    @AfterTest fun tearDown() {
+        socket.stop()
+        server.stop()
+        scope.cancel()
+    }
+
+    protected fun signIn() = storage.save(StoredSession("http://127.0.0.1:${server.port}", "tok"))
+
+    protected suspend fun raised(topic: SyncTopic) = withTimeout(WAIT_MILLIS) { raises.getValue(topic).receive() }
+
+    protected suspend fun everyTopicRaised() = SyncTopic.entries.forEach { raised(it) }
+
+    protected fun pendingRaises(topic: SyncTopic): Int {
+        var count = 0
+        while (raises.getValue(topic).tryReceive().isSuccess) count += 1
+        return count
+    }
+
+    protected suspend fun connection() = withTimeout(WAIT_MILLIS) { server.connections.receive() }
+
+    protected fun offlineWindow(
+        readTimeoutMillis: Long = APP_MODULES_READ_TIMEOUT_MILLIS,
+        directory: String = newTestDirectory(),
+    ): OfflineWindow {
+        val store = OfflineStore(directory)
+        val layer = OfflineLayer(store, scope)
+        val api = AuthenticatedApi(ApiClient(), storage, offline = layer) { rejected += 1 }
+        val socket = SyncSocket(
+            api,
+            changes,
+            scope,
+            { 50L },
+            200L,
+            layer,
+            appModulesReadTimeoutMillis = readTimeoutMillis,
+        )
+        return OfflineWindow(store, layer, api, socket)
+    }
+
+    protected suspend fun OfflineWindow.readBooks() = api.send(HttpMethod.Post, BOOKS_QUERY, body = "{}")
+
+    protected suspend fun OfflineWindow.keptBooksPage(): KeptAnswer? {
+        val key = ApiRequest(HttpMethod.Post, BOOKS_QUERY, body = "{}").key()
+        return store.answers.answer(accountKey(checkNotNull(storage.load())), key)
+    }
+
+    /** The server goes away, [change] happens while it is away, and the window's socket connects again. */
+    protected suspend fun whileTheSocketIsDown(change: () -> Unit) {
+        server.stop()
+        assertNull(withTimeoutOrNull(QUIET_MILLIS) { server.connections.receive() })
+        change()
+        server.start()
+        connection()
+        everyTopicRaised()
+    }
+}

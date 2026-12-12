@@ -15,6 +15,8 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 private const val TRANSCRIPTS_ON = """{"modules":[{"key":"books","enabled":false},{"key":"transcripts","enabled":true},
     {"key":"unknownYet","enabled":true}]}"""
@@ -26,12 +28,13 @@ private const val TRANSCRIPTS_OFF = """{"modules":[{"key":"books","enabled":true
 class EnabledAppModulesTest {
     private val directory = newTestDirectory()
     private var listed = TRANSCRIPTS_ON
+    private var status = HttpStatusCode.OK
 
     private fun TestScope.layer() =
         OfflineLayer(OfflineStore(directory, StandardTestDispatcher(testScheduler)), backgroundScope)
 
     private fun TestScope.api(offline: OfflineLayer? = layer(), token: String = "tok"): AuthenticatedApi {
-        val engine = MockEngine { respond(listed, HttpStatusCode.OK) }
+        val engine = MockEngine { respond(listed, status) }
         val storage = InMemorySessionStorage().apply { save(StoredSession("https://s.example", token)) }
         return AuthenticatedApi(ApiClient(engine), storage, offline = offline) {}
     }
@@ -76,6 +79,54 @@ class EnabledAppModulesTest {
         api.loadedAppModules.switchedByFrame()
 
         assertEquals(setOf(AppModuleKey.BOOKS), api.on())
+    }
+
+    @Test fun `a read that fails keeps reporting the list that was loaded and is to be read again`() = runTest {
+        val api = api()
+        api.loadedAppModules.refresh()
+        assertFalse(api.loadedAppModules.needsRead())
+
+        listed = TRANSCRIPTS_OFF
+        status = HttpStatusCode.InternalServerError
+        api.loadedAppModules.refresh()
+        assertEquals(setOf(AppModuleKey.TRANSCRIPTS), api.on())
+        assertTrue(api.loadedAppModules.needsRead())
+
+        status = HttpStatusCode.OK
+        api.loadedAppModules.refresh()
+        assertEquals(setOf(AppModuleKey.BOOKS), api.on())
+        assertFalse(api.loadedAppModules.needsRead())
+    }
+
+    @Test fun `a frame whose read failed leaves the list to be read again until a read succeeds`() = runTest {
+        val api = api()
+        api.loadedAppModules.refresh()
+        listed = TRANSCRIPTS_OFF
+        status = HttpStatusCode.InternalServerError
+
+        api.loadedAppModules.switchedByFrame()
+        assertEquals(setOf(AppModuleKey.TRANSCRIPTS), api.on())
+        assertTrue(api.loadedAppModules.needsRead())
+
+        status = HttpStatusCode.OK
+        api.loadedAppModules.refresh()
+        assertEquals(setOf(AppModuleKey.BOOKS), api.on())
+        assertFalse(api.loadedAppModules.needsRead())
+    }
+
+    @Test fun `a window that has read no list needs one whether or not it has an offline layer`() = runTest {
+        for (offline in listOf(layer(), null)) {
+            status = HttpStatusCode.InternalServerError
+            val api = api(offline)
+            api.loadedAppModules.refresh()
+            assertTrue(api.loadedAppModules.needsRead(), "offline layer: ${offline != null}")
+            assertEquals(emptySet(), api.on())
+
+            status = HttpStatusCode.OK
+            api.loadedAppModules.refresh()
+            assertFalse(api.loadedAppModules.needsRead(), "offline layer: ${offline != null}")
+            assertEquals(setOf(AppModuleKey.TRANSCRIPTS), api.on())
+        }
     }
 
     @Test fun `a list of another account is not the one reported`() = runTest {
