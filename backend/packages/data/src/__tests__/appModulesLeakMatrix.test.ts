@@ -12,7 +12,7 @@ import {
 } from "../agentGrants/agentDatabaseGrantsForProject.js";
 import { allowItemsForTurn, clearForRun } from "../agentGrants/agentRunReadAllowancesStore.js";
 import { getAgentRunDetail } from "../agentRuns/agentRunDetail.js";
-import { getAgentRun } from "../agentRuns/agentRunsStore.js";
+import { createAgentRun, getAgentRun } from "../agentRuns/agentRunsStore.js";
 import { APP_MODULES, type AppModuleKey } from "../appModules/appModuleCatalog.js";
 import { isBlobHeldOnlyByHiddenItems } from "../blobs/closedBlobs.js";
 import {
@@ -113,7 +113,7 @@ import { searchItemGroups, type SearchItemGroupsInput } from "../search/searchIt
 import { validateSempMessageRefs } from "../semp/sempMessageRefs.js";
 import { resolveSempHistoryContexts } from "../semp/sempRefHistory.js";
 import { readSempRefContext } from "../semp/sempRefReadContext.js";
-import { getSempStatusReport } from "../semp/sempStatusReport.js";
+import { getSempStatusReport, readSempStatusReport } from "../semp/sempStatusReport.js";
 import { getSempStatusSummary } from "../semp/sempStatusSummary.js";
 import { listSempThreads, type SempThreadListRow } from "../semp/sempThreadsListStore.js";
 import { listSempThreadMessages } from "../sempThreads/sempThreadsStore.js";
@@ -164,10 +164,11 @@ import type { DatabaseRow, ItemRow } from "../types.js";
 // What this proves, and what it does not. The surfaces are the service calls an entry point makes (the generic reads of
 // the person, of an agent run's project and of an external client, the requested and the projected writes, the page
 // calls, the Inbox card actions, the heartbeat tools, the trash, the Semp history, status and threads list, the
-// problems and notifications that a failed heartbeat, reply, run or guidance finding of a system project raised, search,
-// delete impact, the Library locate, the origin of an item, the Inbox entries of a Journal day, the approval requests
-// of a run with their notifications, the system health report, the permission manifest of a project and the route
-// handlers keyed by the id of a system project, of one of its heartbeats or of one of its drift findings), so a gate
+// problems and notifications that a failed heartbeat, reply, run or guidance finding of a system project raised and
+// the last activity of the agents service that a run of such a project or heartbeat moves, search, delete impact, the
+// Library locate, the origin of an item, the Inbox entries of a Journal day, the approval requests of a run with their
+// notifications, the system health report, the permission manifest of a project and the route handlers keyed by the id
+// of a system project, of one of its heartbeats or of one of its drift findings), so a gate
 // removed from one of them fails the row of that call. It does not drive the HTTP routes, the gateway's operations or the `/mcp` tools:
 // their wiring is checked by `appModulesBypassRoutes.test.ts` and `genericOperationAppModules.test.ts`. The Inbox tick
 // (`readTickSnapshot` is private to its action), the notification writers that are given a database, and the realtime
@@ -1641,6 +1642,29 @@ async function pushedOf(ids: readonly string[]): Promise<string[]> {
   return sendWebPush.mock.calls.map(([, payload]) => payload.notificationId).sort();
 }
 
+/**
+ * The last activity of the `agents` service of the status report before a run starts, and whether the run moves it. The
+ * run starts in a transaction that is rolled back, so it is the newest run of the world: it moves the time exactly when
+ * it is a run the person may be told of.
+ */
+async function lastActivityMovedBy(run: {
+  projectItemId: string;
+  heartbeatId?: string;
+  triggeredBy: "supervisor" | "heartbeat";
+}) {
+  return observed(async (client) => {
+    const lastActivity = async (): Promise<string | null> => {
+      const { report } = await readSempStatusReport(client);
+      const agents = report.services.find((service) => service.key === "agents");
+      if (!agents) throw new Error("The status report has no agents service");
+      return agents.lastActivityAt;
+    };
+    const before = await lastActivity();
+    await createAgentRun(client, { ...run, task: "Look around" });
+    return { before, moved: (await lastActivity()) !== before };
+  });
+}
+
 /** What the detail of each run counts and lists of its approval requests, and the status it still shows. */
 async function runDetailsOf(client: PoolClient, runIds: readonly string[]) {
   const details: Array<{
@@ -2788,6 +2812,15 @@ const SURFACES: Surface[] = [
           );
         }),
         pushed: await pushedOf(asked),
+        // A run of the system project, and one of the visible project's heartbeat that watches its database.
+        lastActivity: {
+          system: await lastActivityMovedBy({ projectItemId: f.systemProject.id, triggeredBy: "supervisor" }),
+          watching: await lastActivityMovedBy({
+            projectItemId: world.agent.projectItemId,
+            heartbeatId: f.watchingHeartbeatId,
+            triggeredBy: "heartbeat",
+          }),
+        },
       };
     },
     shows: (f) => {
@@ -2868,6 +2901,16 @@ const SURFACES: Surface[] = [
       expect(okOf(open.resolved)).toEqual(expect.arrayContaining([...hidden.notifications, ...visible.notifications]));
       expect(okOf(closed.resolved).filter((id) => hidden.notifications.includes(id))).toEqual([]);
       expect(okOf(closed.resolved)).toEqual(expect.arrayContaining(visible.notifications));
+
+      // A run that starts at the system project, or at the heartbeat that watches the database, moves the last activity
+      // of the agents service while the app module is on. While it is off the time stays that of the newest run the
+      // person may be told of, which is the one the world holds with the app module on as well.
+      for (const probe of ["system", "watching"] as const) {
+        const [openProbe, closedProbe] = [okOf(open.lastActivity[probe]), okOf(closed.lastActivity[probe])];
+        expect(openProbe.before).not.toBeNull();
+        expect(openProbe.moved).toBe(true);
+        expect(closedProbe).toEqual({ before: openProbe.before, moved: false });
+      }
     },
   }),
 
