@@ -750,6 +750,11 @@ never locked by an Event trash (it must not wait for an open transcription match
   deciding at the start of its transaction with `isTranscriptsAppModuleClosed`. A file created while it is off gets no
   job when the app module is switched on, since the trigger fires on creation; the sweep queues a failed transcript
   again at its first run after the switch. The heartbeats themselves stay enabled and keep firing.
+- `POST /api/recordings` (`alldots-api/src/recordingsHandler.ts`) is refused with 403 `app_module_disabled` while it is
+  off, as `POST /api/transcriptions` is (`assertTranscriptsAppModuleOpen`). The check is the first statement of the
+  route's preflight transaction, before the Event is looked up and before a byte of the body is read, so nothing is
+  stored and no job is queued. It takes the switch rows `FOR SHARE` only for that transaction: an upload that passed it
+  finishes and queues its jobs, like a job that was already queued.
 - A `transcriptionCreate` or `transcriptionJob` that is queued or running is not cancelled and not refused: the
   pipeline does not read the switch, and the transcript it stores is hidden until the app module is on. Inbox voice
   notes and attachment metadata run on `alldots-transcribe` as before.

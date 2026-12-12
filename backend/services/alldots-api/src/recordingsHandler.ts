@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Pool } from "pg";
 import { z } from "zod";
 import {
+  assertTranscriptsAppModuleOpen,
   ChokePointError,
   MaxBytesExceededError,
   NotFoundError,
@@ -55,6 +56,9 @@ export function createRecordingsRequestListener(
         }
         const requested = eventId === null ? null : eventId.data;
         const preflight = await withTransaction(pool, async (client) => {
+          // Before the Event is looked up and before a byte of the body is read: a recording starts a transcription, so
+          // while the `transcripts` app module is off the upload is refused with 403 `app_module_disabled`.
+          await assertTranscriptsAppModuleOpen(client);
           const files = await getDatabaseByModuleId(client, FILES_MODULE_ID);
           const events = await getDatabaseByModuleId(client, EVENTS_MODULE_ID);
           if (!files || !events) throw new Error("Recording catalog is missing");

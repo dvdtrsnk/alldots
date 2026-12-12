@@ -3,7 +3,8 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import type { Pool, PoolClient } from "pg";
-import { runInTenant } from "@alldots/shared";
+import { runInTenant, type SempMessageRef } from "@alldots/shared";
+import { listAppModuleHiddenItemIds } from "../appModules/appModuleHiddenItems.js";
 import type { AppModuleKey } from "../appModules/appModuleCatalog.js";
 import { createUser } from "../auth/usersStore.js";
 import { createBlob } from "../blobs/blobsStore.js";
@@ -17,10 +18,15 @@ import { withTransaction } from "../db/pool.js";
 import { audioKindForDuration } from "../inbox/inboxAttachmentMetadata.js";
 import { listInboxAttachments, recordInboxAttachmentMetadata } from "../inbox/inboxAttachmentsStore.js";
 import { countOpenInboxCards, listInboxCards } from "../inbox/inboxCardsStore.js";
+import { createInboxProposalGetTool } from "../inbox/inboxAgentTools.js";
 import {
   createConfirmProposalRouteHandler,
+  createEditInboxItemRouteHandler,
   createInboxCardsCountRouteHandler,
   createInboxCardsRouteHandler,
+  createItemOriginRouteHandler,
+  createRecomputeProposalRouteHandler,
+  createReviseProposalRouteHandler,
 } from "../inbox/inboxRouteHandlers.js";
 import { createInboxItemWithClient } from "../inbox/inboxStore.js";
 import {
@@ -29,11 +35,16 @@ import {
   type ComputeAlldotsProposalFn,
 } from "../inbox/inboxTickAction.js";
 import { createInboxTypeWithClient } from "../inbox/inboxTypesStore.js";
+import { isProposalTargetClosed } from "../inbox/proposalClosedTargets.js";
+import { splitInboxSourceWithClient } from "../inbox/proposalSplit.js";
+import { loadInboxCardThreadContext } from "../inbox/threadCardContext.js";
 import { createJournalPeriodReadRouteHandler } from "../journal/journalRouteHandlers.js";
 import { recomputeJournalInboxDay } from "../inbox/journalInboxCompute.js";
-import { ensureItemAutomation } from "../library/itemAutomationStore.js";
+import { ensureItemAutomation, markItemAutomationError } from "../library/itemAutomationStore.js";
 import { getOverviewSummary } from "../overview/overviewSummary.js";
 import { seedSystem } from "../seed/seedSystem.js";
+import { readSempRefContext } from "../semp/sempRefReadContext.js";
+import { openInboxCardThread } from "../testSupport/inboxCardThreadFixtures.js";
 import {
   createRuntimeRolePool,
   createTestTenant,
@@ -48,11 +59,11 @@ import {
   createFilesTranscriptionTriggerAction,
   createTranscriptionRequeueSweepAction,
 } from "../transcription/transcriptionActions.js";
+import { transcriptCardRecomputeJobKey } from "../transcription/transcriptCardRecompute.js";
 import {
   transcriptionCreateJobKey,
   transcriptionJobKey,
   transcriptionSourceLink,
-  TRANSCRIPTION_OWNER_PROCESS,
 } from "../transcription/transcriptionJob.js";
 import type { ItemRow } from "../types.js";
 
@@ -290,14 +301,30 @@ const confirmRoute = (t: TenantFixture, id: string) =>
     createConfirmProposalRouteHandler(dataPool)({ params: { id }, body: {}, identity: identityOf(t) }),
   );
 
-/** The keys of the transcription jobs, whichever tenant queued them; the key names the Files item. */
-async function queuedJobKeys(fileItemId: string): Promise<string[]> {
-  const { rows } = await adminPool.query<{ key: string }>(
-    "SELECT key FROM graphile_worker.jobs WHERE key = ANY($1::text[]) ORDER BY key",
+const recomputeRoute = (t: TenantFixture, id: string) =>
+  runInTenant(t.tenantId, () =>
+    createRecomputeProposalRouteHandler(dataPool)({ params: { id }, body: {}, identity: identityOf(t) }),
+  );
+
+const reviseRoute = (t: TenantFixture, id: string, body: Record<string, unknown>) =>
+  runInTenant(t.tenantId, () =>
+    createReviseProposalRouteHandler(dataPool)({ params: { id }, body, identity: identityOf(t) }),
+  );
+
+/**
+ * The transcription jobs queued for a Files item, whichever tenant queued them, as the revision each key stands at. A
+ * repeat enqueue under a key replaces its job and raises the revision, so an unchanged revision is a job nobody queued
+ * again.
+ */
+async function queuedJobs(fileItemId: string): Promise<Record<string, number>> {
+  const { rows } = await adminPool.query<{ key: string; revision: number }>(
+    "SELECT key, revision FROM graphile_worker.jobs WHERE key = ANY($1::text[]) ORDER BY key",
     [[transcriptionCreateJobKey(fileItemId), transcriptionJobKey(fileItemId)]],
   );
-  return rows.map((row) => row.key);
+  return Object.fromEntries(rows.map((row) => [row.key, row.revision]));
 }
+
+const queuedJobKeys = async (fileItemId: string) => Object.keys(await queuedJobs(fileItemId));
 
 async function transcriptionJobCount(): Promise<number> {
   const { rows } = await adminPool.query<{ count: number }>(
@@ -359,6 +386,35 @@ describe("the recording card the Inbox produces", () => {
     });
   });
 
+  it("leaves a card whose item is edited while transcripts is off computing, until a tick runs for the item once it is on", async () => {
+    await setModules(tenant, { transcripts: true });
+    const itemId = await recordingItem(tenant, "Standup");
+    const card = await onlyCard(await tickWrote(tenant, itemId));
+    await setModules(tenant, { transcripts: false });
+
+    await runInTenant(tenant.tenantId, () =>
+      createEditInboxItemRouteHandler(dataPool)({
+        params: { id: itemId },
+        body: { text: "Retrospective" },
+        identity: identityOf(tenant),
+      }),
+    );
+
+    // The edit sent the card back to the tick, which writes nothing while the app module is off, and nothing runs a
+    // tick when it is switched on.
+    expect(await tickWrote(tenant, itemId)).toEqual([]);
+    expect((await readCard(tenant, card.id)).properties.status).toBe("computing");
+    await setModules(tenant, { transcripts: true });
+    expect((await readCard(tenant, card.id)).properties.status).toBe("computing");
+
+    await tickWrote(tenant, itemId);
+
+    expect((await readCard(tenant, card.id)).properties).toMatchObject({
+      status: "proposed",
+      proposal: { entityKind: "transcription", properties: { name: "Retrospective" } },
+    });
+  });
+
   it("still computes a short voice note while transcripts is off", async () => {
     const type = await tasksType(tenant);
     const itemId = await audioItem(tenant, { seconds: VOICE_NOTE_SECONDS, text: "Buy milk", type });
@@ -374,10 +430,21 @@ describe("the recording card the Inbox produces", () => {
 /** The cards the transcription pipeline and the Inbox leave for a transcript or a recording. */
 interface TranscriptCards {
   recording: string;
+  /** The Inbox item the recording card was proposed for. */
+  recordingItemId: string;
   event: string;
   speaker: string;
   clarification: string;
 }
+
+const cardIdsOf = (cards: TranscriptCards) => [cards.recording, cards.event, cards.speaker, cards.clarification];
+
+const CARD_KINDS = [
+  { kind: "recording", pick: (cards: TranscriptCards) => cards.recording, confirmsOnceOn: true },
+  { kind: "transcript Event", pick: (cards: TranscriptCards) => cards.event, confirmsOnceOn: true },
+  { kind: "speaker", pick: (cards: TranscriptCards) => cards.speaker, confirmsOnceOn: true },
+  { kind: "speaker clarification", pick: (cards: TranscriptCards) => cards.clarification, confirmsOnceOn: false },
+];
 
 /** A recording start on a day of its own, so the match never finds the Event an earlier card of the tenant created. */
 let recordingDay = 0;
@@ -395,7 +462,8 @@ const SEGMENTS = [
  */
 async function transcriptionCards(t: TenantFixture): Promise<TranscriptCards> {
   await setModules(t, { transcripts: true });
-  const recording = await onlyCard(await tickWrote(t, await recordingItem(t)));
+  const recordingItemId = await recordingItem(t);
+  const recording = await onlyCard(await tickWrote(t, recordingItemId));
   const transcriptsId = await databaseIdOf(t, "transcripts");
   const eventsId = await databaseIdOf(t, "events");
   const peopleId = await databaseIdOf(t, "people");
@@ -434,7 +502,13 @@ async function transcriptionCards(t: TenantFixture): Promise<TranscriptCards> {
   const speaker = speakerCards.find((card) => card.properties.status === "proposed");
   const clarification = speakerCards.find((card) => card.properties.status === "needsClarification");
   if (!event || !speaker || !clarification) throw new Error("The transcript cards were not written");
-  return { recording: recording.id, event: event.id, speaker: speaker.id, clarification: clarification.id };
+  return {
+    recording: recording.id,
+    recordingItemId,
+    event: event.id,
+    speaker: speaker.id,
+    clarification: clarification.id,
+  };
 }
 
 describe("recording, Event and speaker cards in the Inbox", () => {
@@ -442,7 +516,7 @@ describe("recording, Event and speaker cards in the Inbox", () => {
     const offBefore = await surfaces(tenant);
     const cards = await transcriptionCards(tenant);
     const control = await taskCard(tenant);
-    const hiddenIds = Object.values(cards);
+    const hiddenIds = cardIdsOf(cards);
     const stored = await Promise.all(hiddenIds.map((id) => readCard(tenant, id)));
     const on = await surfaces(tenant);
     expect(on.ids).toEqual(expect.arrayContaining([...hiddenIds, control]));
@@ -470,16 +544,11 @@ describe("recording, Event and speaker cards in the Inbox", () => {
     await setModules(tenant, { transcripts: false });
 
     const { ids } = await surfaces(tenant);
-    expect(ids.filter((id) => Object.values(cards).includes(id))).toEqual([]);
-    expect((await surfaces(otherTenant)).ids).toEqual(expect.arrayContaining(Object.values(otherCards)));
+    expect(ids.filter((id) => cardIdsOf(cards).includes(id))).toEqual([]);
+    expect((await surfaces(otherTenant)).ids).toEqual(expect.arrayContaining(cardIdsOf(otherCards)));
   });
 
-  it.each([
-    { kind: "recording", pick: (cards: TranscriptCards) => cards.recording, confirmsOnceOn: true },
-    { kind: "transcript Event", pick: (cards: TranscriptCards) => cards.event, confirmsOnceOn: true },
-    { kind: "speaker", pick: (cards: TranscriptCards) => cards.speaker, confirmsOnceOn: true },
-    { kind: "speaker clarification", pick: (cards: TranscriptCards) => cards.clarification, confirmsOnceOn: false },
-  ])(
+  it.each(CARD_KINDS)(
     "refuses to confirm a $kind card with 403 app_module_disabled and writes nothing while transcripts is off",
     async ({ pick, confirmsOnceOn }) => {
       const id = pick(await transcriptionCards(tenant));
@@ -556,6 +625,189 @@ describe("recording, Event and speaker cards in the Inbox", () => {
   });
 });
 
+/** The jobs that re-run a transcript card from a message, whichever tenant queued them. */
+async function transcriptCardRecomputeJobCount(cardId: string): Promise<number> {
+  const { rows } = await adminPool.query<{ count: number }>(
+    "SELECT count(*)::int AS count FROM graphile_worker.jobs WHERE key LIKE $1",
+    [`${transcriptCardRecomputeJobKey({ proposalId: cardId, instructionEntryId: "" })}%`],
+  );
+  return rows[0]?.count ?? 0;
+}
+
+describe("the other channels that tell a recording, Event or speaker card, and the other actions on one", () => {
+  const refTo = (id: string): SempMessageRef => ({
+    kind: "item",
+    itemId: id,
+    databaseId: tenant.config.processingProposalsDatabaseId,
+  });
+
+  it.each(CARD_KINDS)(
+    "keeps a $kind card out of a Semp ref, the hidden items and an agent's read while transcripts is off, and tells it once on",
+    async ({ pick }) => {
+      const id = pick(await transcriptionCards(tenant));
+      const control = await taskCard(tenant);
+      const observe = () =>
+        inTenant(tenant, async (client) => {
+          const load = async (cardId: string) => {
+            const card = await itemsStore.getItemById(client, tenant.config.processingProposalsDatabaseId, cardId);
+            if (!card) throw new Error(`Card ${cardId} is missing`);
+            return card;
+          };
+          return {
+            ref: await readSempRefContext(client, refTo(id)),
+            hidden: [...(await listAppModuleHiddenItemIds(client, [id, control], { lock: "" }))],
+            hiddenWithLock: [...(await listAppModuleHiddenItemIds(client, [id, control], { lock: " FOR SHARE" }))],
+            closed: await isProposalTargetClosed(client, await load(id)),
+            controlClosed: await isProposalTargetClosed(client, await load(control)),
+          };
+        });
+      await setModules(tenant, { transcripts: false });
+
+      expect(await observe()).toEqual({
+        ref: null,
+        hidden: [id],
+        hiddenWithLock: [id],
+        closed: true,
+        controlClosed: false,
+      });
+
+      await setModules(tenant, { transcripts: true });
+      const on = await observe();
+
+      expect(on).toMatchObject({ hidden: [], hiddenWithLock: [], closed: false, controlClosed: false });
+      expect(on.ref).toMatchObject({ state: "active" });
+    },
+  );
+
+  it("answers inbox.proposal.get and gives no card context for a recording card while transcripts is off, and tells it once on", async () => {
+    const { recording, recordingItemId } = await transcriptionCards(tenant);
+    const thread = await openInboxCardThread(dataPool, tenant.tenantId, {
+      sourceId: recordingItemId,
+      cardId: recording,
+    });
+    const answer = () =>
+      runInTenant(tenant.tenantId, () => createInboxProposalGetTool(dataPool)(thread.runId, { proposalId: recording }));
+    const context = () => inTenant(tenant, (client) => loadInboxCardThreadContext(client, recordingItemId));
+    await setModules(tenant, { transcripts: false });
+
+    expect(await answer()).toEqual({ error: true, result: "Proposal not found" });
+    expect(await context()).toBeNull();
+
+    await setModules(tenant, { transcripts: true });
+    const told = await answer();
+
+    expect(told.error).toBe(false);
+    expect(z.object({ envelope: z.object({ entityKind: z.string() }) }).parse(JSON.parse(told.result))).toEqual({
+      envelope: { entityKind: "transcription" },
+    });
+    expect(await context()).toMatchObject({ card: "open", proposalId: recording });
+  });
+
+  it.each([
+    { kind: "recording", pick: (cards: TranscriptCards) => cards.recording },
+    { kind: "transcript Event", pick: (cards: TranscriptCards) => cards.event },
+  ])(
+    "answers the origin of the item a confirmed $kind card created as for a missing origin while transcripts is off, and names the card once on",
+    async ({ pick }) => {
+      const id = pick(await transcriptionCards(tenant));
+      await confirmRoute(tenant, id);
+      const { resultItemId } = z.object({ resultItemId: z.string() }).parse((await readCard(tenant, id)).properties);
+      const origin = () =>
+        runInTenant(tenant.tenantId, () =>
+          createItemOriginRouteHandler(dataPool)({
+            params: { id: resultItemId },
+            body: null,
+            identity: identityOf(tenant),
+          }),
+        );
+      await setModules(tenant, { transcripts: false });
+
+      await expect(origin()).rejects.toMatchObject({ status: 404, code: "not_found" });
+
+      await setModules(tenant, { transcripts: true });
+
+      expect(await origin()).toMatchObject({ status: 200, body: { proposalId: id } });
+    },
+  );
+
+  describe("an action on a card", () => {
+    // The revision with a message alone is how a person sends a transcript card back to the pipeline: it records the
+    // instruction and queues the recompute of the card.
+    const message = (id: string) => reviseRoute(tenant, id, { message: "Name the meeting after its budget" });
+    const ACTIONS = [
+      {
+        action: "recompute of a recording card",
+        card: "recording",
+        run: (id: string) => recomputeRoute(tenant, id),
+      },
+      {
+        action: "revision of a recording card to a new envelope",
+        card: "recording",
+        run: async (id: string) =>
+          reviseRoute(tenant, id, {
+            entityKind: "database",
+            target: await databaseIdOf(tenant, "tasks"),
+            properties: { name: "Stand-up" },
+          }),
+      },
+      { action: "message to a transcript Event card", card: "event", run: message },
+      { action: "message to a speaker card", card: "speaker", run: message },
+      { action: "message to a speaker clarification card", card: "clarification", run: message },
+    ] as const;
+
+    it.each(ACTIONS)(
+      "refuses the $action with 403 app_module_disabled and changes nothing while transcripts is off, and performs it once on",
+      async ({ card, run }) => {
+        const id = (await transcriptionCards(tenant))[card];
+        await setModules(tenant, { transcripts: false });
+        const stored = await readCard(tenant, id);
+        const jobs = await transcriptCardRecomputeJobCount(id);
+
+        await expect(run(id)).rejects.toMatchObject(APP_MODULE_DISABLED);
+
+        expect(await readCard(tenant, id)).toEqual(stored);
+        expect(await transcriptCardRecomputeJobCount(id)).toBe(jobs);
+
+        await setModules(tenant, { transcripts: true });
+        await run(id);
+
+        expect((await readCard(tenant, id)).version).not.toBe(stored.version);
+      },
+    );
+
+    it("refuses to split a recording card with 403 app_module_disabled and changes nothing while transcripts is off, and splits it once on", async () => {
+      const { recording, recordingItemId } = await transcriptionCards(tenant);
+      const tasksId = await databaseIdOf(tenant, "tasks");
+      await setModules(tenant, { transcripts: false });
+      const stored = await readCard(tenant, recording);
+      const cardCount = (await cardsOf(tenant)).length;
+      const split = () =>
+        inTenant(tenant, (client) =>
+          splitInboxSourceWithClient(client, tenant.config, {
+            proposalId: recording,
+            subjectItemId: recordingItemId,
+            threadId: randomUUID(),
+            messageId: randomUUID(),
+            cards: [
+              { entityKind: "database", target: tasksId, properties: { name: "First" } },
+              { entityKind: "database", target: tasksId, properties: { name: "Second" } },
+            ],
+          }),
+        );
+
+      await expect(split()).rejects.toMatchObject(APP_MODULE_DISABLED);
+
+      expect(await readCard(tenant, recording)).toEqual(stored);
+      expect(await cardsOf(tenant)).toHaveLength(cardCount);
+
+      await setModules(tenant, { transcripts: true });
+
+      expect((await split()).siblings).toHaveLength(1);
+      expect(await cardsOf(tenant)).toHaveLength(cardCount + 1);
+    });
+  });
+});
+
 describe("the Files transcription trigger", () => {
   async function audioFile(t: TenantFixture): Promise<string> {
     const filesId = await databaseIdOf(t, "files");
@@ -619,14 +871,22 @@ describe("the Files transcription trigger", () => {
     expect(await queuedJobKeys(otherFileItemId)).toEqual(bothJobKeys(otherFileItemId));
   });
 
-  it("leaves the jobs it queued before the app module was switched off queued", async () => {
+  it("leaves the jobs it queued before the app module was switched off as they are, and queues them again once it is on", async () => {
     await setModules(tenant, { transcripts: true });
     const fileItemId = await audioFile(tenant);
     await fire(tenant, fileItemId);
+    const queued = await queuedJobs(fileItemId);
+    expect(Object.keys(queued)).toEqual(bothJobKeys(fileItemId));
 
     await setModules(tenant, { transcripts: false });
+    await fire(tenant, fileItemId);
 
-    expect(await queuedJobKeys(fileItemId)).toEqual(bothJobKeys(fileItemId));
+    expect(await queuedJobs(fileItemId)).toEqual(queued);
+
+    await setModules(tenant, { transcripts: true });
+    await fire(tenant, fileItemId);
+
+    expect(await queuedJobs(fileItemId)).not.toEqual(queued);
   });
 });
 
@@ -635,18 +895,16 @@ describe("the requeue sweep", () => {
   async function failedTranscript(t: TenantFixture): Promise<{ fileItemId: string; transcriptsId: string }> {
     const fileItemId = randomUUID();
     const transcriptsId = await databaseIdOf(t, "transcripts");
+    const transcript = await runInTenant(t.tenantId, () =>
+      createTranscriptRecord(dataPool, transcriptsId, {
+        name: "recording",
+        status: "processing",
+        link: transcriptionSourceLink(fileItemId),
+      }),
+    );
     await inTenant(t, async (client) => {
-      const item = await createItemWithClient(
-        client,
-        {
-          databaseId: transcriptsId,
-          properties: { name: "recording", status: "processing", link: transcriptionSourceLink(fileItemId) },
-        },
-        { allowedSystemKeys: ["status", "link"], systemOwnerProcess: TRANSCRIPTION_OWNER_PROCESS },
-      );
-      await ensureItemAutomation(client, item.id);
-      // Raw SQL: only the pipeline's own failure path sets `error`, and it is not what this test is about.
-      await client.query("UPDATE item_automation SET status = 'error' WHERE item_id = $1", [item.id]);
+      await ensureItemAutomation(client, transcript.id);
+      await markItemAutomationError(client, transcript.id, "failed");
     });
     return { fileItemId, transcriptsId };
   }
@@ -684,14 +942,21 @@ describe("the requeue sweep", () => {
     expect(await queuedJobKeys(otherFailed.fileItemId)).toEqual([transcriptionJobKey(otherFailed.fileItemId)]);
   });
 
-  it("leaves a job it queued before the app module was switched off queued", async () => {
+  it("leaves a job it queued before the app module was switched off as it is, and queues it again once it is on", async () => {
     await setModules(tenant, { transcripts: true });
     const { fileItemId, transcriptsId } = await failedTranscript(tenant);
     await sweep(tenant, transcriptsId);
+    const queued = await queuedJobs(fileItemId);
+    expect(Object.keys(queued)).toEqual([transcriptionJobKey(fileItemId)]);
 
     await setModules(tenant, { transcripts: false });
     await sweep(tenant, transcriptsId);
 
-    expect(await queuedJobKeys(fileItemId)).toEqual([transcriptionJobKey(fileItemId)]);
+    expect(await queuedJobs(fileItemId)).toEqual(queued);
+
+    await setModules(tenant, { transcripts: true });
+    await sweep(tenant, transcriptsId);
+
+    expect(await queuedJobs(fileItemId)).not.toEqual(queued);
   });
 });

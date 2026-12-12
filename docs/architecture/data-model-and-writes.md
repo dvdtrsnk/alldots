@@ -748,8 +748,9 @@ and its gates are in
   details the route gives for an id that does not exist, for every id (`GET /api/transcripts`, `GET` and
   `DELETE /api/transcripts/:id`, the speaker, speaker-candidate and action-item routes under `/api/transcripts/:id/`,
   `POST /api/transcriptions/:id/rerun`, and `GET /api/events/:id/transcript-action-items`, which says the Event is not
-  found), and `POST /api/transcriptions` is refused with 403 `app_module_disabled`, as every requested write to a
-  closed database is. `GET /api/transcript-summaries` counts no transcript, so every id it is asked for has zero.
+  found), and `POST /api/transcriptions` and `POST /api/recordings` (the upload of a recording, refused before its body
+  is read) are refused with 403 `app_module_disabled`, as every requested write to a closed database is.
+  `GET /api/transcript-summaries` counts no transcript, so every id it is asked for has zero.
   These routes take the switch row `FOR SHARE` in their own transaction, so a `PATCH /api/app-modules` that disables
   the app module waits for one that passed; the summaries read it without a lock, like the listings. The agent tools
   `transcript.get` and `transcript.segment.get` answer as for a transcript that does not exist, before they read the
@@ -771,8 +772,10 @@ and its gates are in
   `block` or `transcriptSegment` ref whose item a disabled app module hides is omitted: the item lies in a closed
   database, hangs under an item of one or under a satellite (a Pages subpage, or an item of an inline database that such
   an item owns, at any depth, trashed or live; the page operations refuse "the pages below" a satellite the same way),
-  is a satellite, or is a proposal card whose stored envelope writes to a closed database, which lies in the open
-  Processing proposals database and is told to nobody while its app module is off (`listAppModuleHiddenItemIds`).
+  is a satellite, or is a proposal card that targets a closed database (`listClosedProposalIds`: the databases its
+  stored envelope writes to, and the Transcripts database for a recording card and a card of a transcript), which lies
+  in the open Processing proposals database and is told to nobody while its app module is off
+  (`listAppModuleHiddenItemIds`).
   `readSempRefContext` answers `null` for it, as for an item that does not exist, before it reads anything of the
   item, so neither a wake's refs nor the replay of an earlier turn's history gives the agent a title, a property or a
   block of it. What a visible item names is left out the same way, whoever the reader is: the relation targets that

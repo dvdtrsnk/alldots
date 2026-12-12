@@ -1219,8 +1219,11 @@ on-demand content and attachment reads and the provider search.
 - Recording cards: an `inbox` card with `entityKind: "transcription"` (derived kind `recording`) is built by the
   tick without a model call for the first `recording` audio attachment. While the `transcripts` app module is off the
   tick writes no such card and leaves an existing one as it is (the item keeps its attachments, so the first tick after
-  the app module is on proposes or revises it); the switch is read without a lock. Its confirm moves the attachment
-  into Files and calls `recordRecordingIntake` with the card's parameters (`inbox/recordingCardConfirm.ts`);
+  the app module is on proposes or revises it); the switch is read without a lock. Nothing runs a tick when the app
+  module is switched on, so a card that an edit of its item sent back to `computing` while it was off (the edit is not
+  refused, as for every closed card) stays `computing` until a tick runs for the item, and the Inbox lists it as
+  `computeFailed` once it is past `COMPUTING_TIMEOUT_MS`, which the person retries (`recompute`). Its confirm moves the
+  attachment into Files and calls `recordRecordingIntake` with the card's parameters (`inbox/recordingCardConfirm.ts`);
   `followUp: transcriptionQueued` only when both jobs were read back.
 - `kind: mailThread`: produced only by the mail module through `proposeThreadTask`
   (`mail/threadTaskProposals.ts`) as a system write with a `sourceThread` edge; under the thread guard and the

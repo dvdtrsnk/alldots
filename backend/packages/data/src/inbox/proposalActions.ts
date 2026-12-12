@@ -499,8 +499,8 @@ export type ReviseProposalInput = { ifVersion?: string } & (
  * `sourceDeleted` cards; a fixable `invalid` card's reason is cleared in the same write. Without an envelope only a
  * transcript card accepts the call (`recordTranscriptCardInstruction`). A stale `ifVersion` is `version_conflict`,
  * checked after validation. Manual values follow `retainOverridesForEnvelope` (dropped ones get a `reset` entry,
- * always authored `user`); the new envelope becomes `aiProposal` and `proposal` the effective one. A card whose
- * stored envelope writes to a database of a disabled app module, and a new envelope that does, are refused with 403
+ * always authored `user`); the new envelope becomes `aiProposal` and `proposal` the effective one. A card that targets a
+ * closed database (`assertProposalTargetsOpen`), and a new envelope that writes to one, are refused with 403
  * `app_module_disabled` before anything is written.
  */
 export async function reviseProposalWithClient(

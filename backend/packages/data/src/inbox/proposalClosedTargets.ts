@@ -180,8 +180,8 @@ export async function listClosedProposalIds(
 }
 
 /**
- * Whether the card's stored envelope writes to a closed database, for a read an agent makes of the card. It takes the
- * switch rows `FOR SHARE` in the caller's transaction, so a `PATCH /api/app-modules` that disables the app module
+ * Whether the card targets a closed database (`listClosedProposalIds`), for a read an agent makes of the card. It takes
+ * the switch rows `FOR SHARE` in the caller's transaction, so a `PATCH /api/app-modules` that disables the app module
  * waits for the read that passed.
  */
 export async function isProposalTargetClosed(client: PoolClient, card: ItemRow): Promise<boolean> {

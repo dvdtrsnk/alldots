@@ -296,6 +296,48 @@ describe("POST /api/recordings through the dispatcher", () => {
     }
   });
 
+  it("refuses an upload with 403 app_module_disabled before it reads the body or looks up the Event, and stores and queues nothing, while transcripts is off, and accepts it once on", async () => {
+    const stored = async () => ({
+      files: (await readdir(root, { recursive: true })).sort(),
+      rows: await runAsSystem("count blobs and transcription jobs", async () => ({
+        blobs: (await admin.query<{ count: string }>("SELECT count(*)::text AS count FROM blobs")).rows,
+        jobs: (
+          await admin.query<{ count: string }>(
+            "SELECT count(*)::text AS count FROM graphile_worker.jobs WHERE key LIKE 'transcription-%'",
+          )
+        ).rows,
+      })),
+    });
+    const refusal = z.object({ error: z.object({ code: z.string() }) });
+    await setAppModulesForTest(runtime, tenantA, { transcripts: false });
+    const before = await stored();
+
+    // An Event that does not exist is answered 404 while the app module is on, so a 403 shows the app module is checked
+    // first, and the request never sent a body.
+    const early = await rejectBeforeBody(authA, randomUUID());
+    expect(early.status).toBe(403);
+    expect(refusal.parse(JSON.parse(early.body))).toEqual({ error: { code: "app_module_disabled" } });
+    const refused = await upload(authA, "recording of a tenant with transcripts off");
+    expect(refused.status).toBe(403);
+    expect(refusal.parse(await refused.json())).toEqual({ error: { code: "app_module_disabled" } });
+    expect(await stored()).toEqual(before);
+
+    // Another tenant's switch is its own.
+    expect((await upload(authB, "recording of a tenant with transcripts on")).status).toBe(201);
+
+    await setAppModulesForTest(runtime, tenantA, { transcripts: true });
+    const accepted = await upload(authA, "recording of a tenant with transcripts off");
+    expect(accepted.status).toBe(201);
+    const { fileItemId } = responseSchema.parse(await accepted.json());
+    const keys = [`transcription-create:${fileItemId}`, `transcription-job:${fileItemId}`];
+    const jobs = await runAsSystem("read the queued transcription jobs", () =>
+      admin.query<{ key: string }>("SELECT key FROM graphile_worker.jobs WHERE key = ANY($1::text[]) ORDER BY key", [
+        keys,
+      ]),
+    );
+    expect(jobs.rows.map((row) => row.key)).toEqual(keys);
+  });
+
   it("treats a trashed event as absent and rejects invalid headers", async () => {
     const eventId = await event(tenantA, "Trashed");
     await runInTenant(tenantA, async () => {
