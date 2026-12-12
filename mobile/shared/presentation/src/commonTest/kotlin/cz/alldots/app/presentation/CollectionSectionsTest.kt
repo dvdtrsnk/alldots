@@ -364,6 +364,18 @@ class CollectionSectionsTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `a system section property cannot be edited`() = runTest(dispatcher) {
+        val system = taggedProjects.copy(
+            properties = taggedProjects.properties.map { if (it.key == "tags") it.copy(system = true) else it },
+        )
+        val vm = open(tagged("p1", "Alpha", "a"), schema = testSchema.with(system))
+        vm.onAction(CollectionAction.EditSection("a", "Home", null, null))
+        runCurrent()
+        assertTrue(fake.calls.none { it.startsWith("updateOption") })
+        assertEquals(FailureKind.REJECTED, vm.state.value.writeFailure?.kind)
+        vm.close()
+    }
+
     @Test fun `a single select section property holds only the section moved to`() {
         val status = assertNotNull(projectsDb.property("status"))
         assertEquals(PropertyKind.SELECT, status.kind)
