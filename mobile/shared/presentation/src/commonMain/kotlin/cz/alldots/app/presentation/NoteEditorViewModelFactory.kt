@@ -1,5 +1,6 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.domain.JournalRepository
 import cz.alldots.app.domain.note.NotePageRepository
 import kotlinx.coroutines.flow.Flow
@@ -18,8 +19,9 @@ class NoteEditorViewModelFactory(
     private val journal: JournalRepository,
     private val pageChanges: Flow<String> = emptyFlow(),
     private val itemChanges: Flow<Unit> = emptyFlow(),
+    private val switchedOff: Flow<Set<AppModuleKey>> = emptyFlow(),
 ) {
     /** One new ViewModel per call; the caller owns it (see [ScreenViewModel]). */
     fun noteEditorViewModel(source: NoteEditorSource): NoteEditorViewModel =
-        NoteEditorViewModel(source, pages, journal, NoteEditorSettings(), pageChanges, itemChanges)
+        NoteEditorViewModel(source, pages, journal, NoteEditorSettings(), pageChanges, itemChanges, switchedOff)
 }

@@ -27,7 +27,10 @@ struct ItemScreen: View {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(CollectionsIdentifiers.itemScreen)
             .task { await viewModel.observe() }
-            .onAppear { if hasAppeared { viewModel.send(.refresh) } else { hasAppeared = true } }
+            .onAppear {
+                viewModel.takeCurrentState()
+                if hasAppeared { viewModel.send(.refresh) } else { hasAppeared = true }
+            }
             .onChange(of: viewModel.state.deleted) { _, deleted in
                 if deleted { dismiss() }
             }

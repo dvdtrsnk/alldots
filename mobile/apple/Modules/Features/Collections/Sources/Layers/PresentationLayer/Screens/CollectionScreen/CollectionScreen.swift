@@ -11,6 +11,8 @@ struct CollectionScreen: View {
 
     // MARK: - Dependencies
     @StateObject private var viewModel: CollectionViewModel
+    @Environment(\.dismiss)
+    private var dismiss
 
     // MARK: - State
     @State private var query = ""
@@ -36,6 +38,9 @@ struct CollectionScreen: View {
             .accessibilityIdentifier(CollectionsIdentifiers.collectionScreen)
             .task { await viewModel.observe() }
             .onAppear(perform: refreshWhenReturning)
+            .onChange(of: viewModel.isClosing) { _, isClosing in
+                if isClosing { dismiss() }
+            }
     }
 }
 
@@ -271,6 +276,7 @@ private extension CollectionScreen {
 
     /// The screen shows the collection as it is now when it comes back from an item, which may have changed it.
     func refreshWhenReturning() {
+        viewModel.takeCurrentState()
         if hasAppeared { viewModel.send(.refresh) } else { hasAppeared = true }
     }
 

@@ -14,8 +14,6 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
-import kotlin.concurrent.atomics.AtomicReference
-import kotlin.concurrent.atomics.ExperimentalAtomicApi
 
 /** At most this many answers are kept per account; the least recently used one goes first. */
 internal const val MAX_KEPT_ANSWERS = 500
@@ -87,8 +85,7 @@ internal class OfflineStore(
      * The app modules the windows of the process last learned, stamped with the count they hold under
      * ([answersCleared]); one for every window, as the count is ([LoadedAppModules]).
      */
-    @OptIn(ExperimentalAtomicApi::class)
-    val loadedAppModules = AtomicReference<LoadedList?>(null)
+    val loadedAppModules = LoadedListRef()
 
     val answers = KeptAnswers(this, maxAnswers)
     val people = KeptPeople(this)
