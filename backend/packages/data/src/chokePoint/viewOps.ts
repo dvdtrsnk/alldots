@@ -13,8 +13,8 @@ import type { ChokePointDeps } from "./chokePointDeps.js";
 import type { DatabaseReader } from "../agentGrants/agentDatabaseAccess.js";
 import {
   assertReaderDatabaseWrite,
-  assertReaderItemPathAccess,
   assertReaderViewAccess,
+  assertReaderViewMemberWrite,
   assertReaderViewWrite,
 } from "./readerObjectAccess.js";
 import {
@@ -177,8 +177,9 @@ export function createViewOps(deps: Pick<ChokePointDeps, "pool" | "viewTypeRegis
     },
 
     // ---- view_items (curated view membership) ----
-    // A curated view has no database, so a `reader` is checked against the member item's database (and
-    // those above it).
+    // A curated view has no database, so a `reader` is checked against the member item: refused 403
+    // `app_module_disabled` when a disabled app module hides it, otherwise (an external client) against its database
+    // and those above it. A call without a reader is the system writer's.
     async addViewItem(input: {
       viewId: string;
       itemId: string;
@@ -187,7 +188,7 @@ export function createViewOps(deps: Pick<ChokePointDeps, "pool" | "viewTypeRegis
       reader?: DatabaseReader;
     }): Promise<ViewItemRow> {
       return withTransaction(pool, async (client) => {
-        if (input.reader !== undefined) await assertReaderItemPathAccess(client, input.reader, input.itemId, "write");
+        if (input.reader !== undefined) await assertReaderViewMemberWrite(client, input.reader, input.itemId);
         await assertAuthenticatedAgentIdentity(client, input.actor);
         const view = await viewsStore.getView(client, input.viewId);
         if (!view) throw new NotFoundError(`View ${input.viewId} not found`);
@@ -210,7 +211,7 @@ export function createViewOps(deps: Pick<ChokePointDeps, "pool" | "viewTypeRegis
       reader?: DatabaseReader;
     }): Promise<void> {
       return withTransaction(pool, async (client) => {
-        if (input.reader !== undefined) await assertReaderItemPathAccess(client, input.reader, input.itemId, "write");
+        if (input.reader !== undefined) await assertReaderViewMemberWrite(client, input.reader, input.itemId);
         await assertAuthenticatedAgentIdentity(client, input.actor);
         const view = await viewsStore.getView(client, input.viewId);
         if (!view) throw new NotFoundError(`View ${input.viewId} not found`);
@@ -234,7 +235,7 @@ export function createViewOps(deps: Pick<ChokePointDeps, "pool" | "viewTypeRegis
       reader?: DatabaseReader;
     }): Promise<ViewItemRow> {
       return withTransaction(pool, async (client) => {
-        if (input.reader !== undefined) await assertReaderItemPathAccess(client, input.reader, input.itemId, "write");
+        if (input.reader !== undefined) await assertReaderViewMemberWrite(client, input.reader, input.itemId);
         await assertAuthenticatedAgentIdentity(client, input.actor);
         const view = await viewsStore.getView(client, input.viewId);
         if (!view) throw new NotFoundError(`View ${input.viewId} not found`);

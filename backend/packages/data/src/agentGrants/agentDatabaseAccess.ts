@@ -28,9 +28,9 @@ export interface ExternalClientReader {
 }
 
 /**
- * The signed-in person on a REST session, and the reader an agent run carries for the property and view operations and
- * the writes of a database (`schemaReaderOf` in the application layer). Only closed databases are refused to it:
- * sensitivity, grants, inherited sensitivity and read allowances do not apply.
+ * The signed-in person on a REST session, and the reader an agent run carries for the property and view operations, the
+ * writes of a database and the membership writes of a curated view (`schemaReaderOf` in the application layer). Only
+ * closed databases are refused to it: sensitivity, grants, inherited sensitivity and read allowances do not apply.
  */
 export interface PersonReader {
   person: true;

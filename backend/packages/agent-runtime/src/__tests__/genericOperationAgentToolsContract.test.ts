@@ -7,6 +7,7 @@ import {
   createRuntimeRolePool,
   createTenantZeroUser,
   createTestTenant,
+  enableAppModulesForTest,
   getTestPool,
   inTenantZero,
   resetDatabase,
@@ -513,6 +514,9 @@ describe("generic operation AgentTools contract (issue #220)", () => {
       );
       await runInTenant(tenant, async () => {
         await seedSystem(runtime, createViewTypeRegistry());
+        // A new tenant starts with every app module off, and the system project of a closed database is refused as
+        // `app_module_disabled` before it is refused as system-active. The test is about the system-active refusal.
+        await enableAppModulesForTest(runtime);
         const cp = createChokePoint(runtime);
         const projects = await withTransaction(runtime, (client) => getDatabaseByModuleId(client, "projects"));
         if (!projects) throw new Error("System databases missing");
