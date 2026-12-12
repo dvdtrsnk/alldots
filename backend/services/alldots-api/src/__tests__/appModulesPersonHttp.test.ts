@@ -683,6 +683,53 @@ describe("a curated view", () => {
     await setModules({ books: true });
     expect((await members()).sort()).toEqual([alice.itemId, dunes.itemId].sort());
   });
+
+  // The membership of a view that was filled while books was on is the person's own data: it stays, but a request that
+  // names a Book is refused like a write to the Book.
+  it.each([
+    {
+      name: "PUT",
+      path: (viewId: string, itemId: string) => `/api/views/${viewId}/items/${itemId}`,
+      body: {},
+      members: "adds",
+    },
+    {
+      name: "PATCH",
+      path: (viewId: string, itemId: string) => `/api/views/${viewId}/items/${itemId}`,
+      body: { position: 0 },
+      members: "moves",
+    },
+    {
+      name: "DELETE",
+      path: (viewId: string, itemId: string) => `/api/views/${viewId}/items/${itemId}`,
+      body: undefined,
+      members: "removes",
+    },
+  ])(
+    "answers $name /api/views/<view>/items/<book> with 403 app_module_disabled, changes the members of none, and $members the Book once books is on",
+    async ({ name, path, body }) => {
+      const view = await inTenant(() =>
+        chokePoint.createView({ type: "list", name: `Membership ${name}`, config: { membership: "manual" } }),
+      );
+      const members = () => inTenant(() => chokePoint.listViewItems(view.id));
+      for (const itemId of name === "PUT" ? [alice.itemId] : [alice.itemId, dunes.itemId]) {
+        await inTenant(() => chokePoint.addViewItem({ viewId: view.id, itemId, actor: { type: "user" } }));
+      }
+      const before = await members();
+
+      const refused = await call(name, path(view.id, dunes.itemId), body);
+
+      expect(refused.status).toBe(403);
+      expect(z.object({ error: z.object({ code: z.string() }) }).parse(refused.body).error.code).toBe(
+        "app_module_disabled",
+      );
+      expect(await members()).toEqual(before);
+
+      await setModules({ books: true });
+      expect((await call(name, path(view.id, dunes.itemId), body)).status).toBe(200);
+      expect(await members()).not.toEqual(before);
+    },
+  );
 });
 
 describe("a property write on a closed database", () => {
