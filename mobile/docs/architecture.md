@@ -422,8 +422,14 @@ is trusted only while no switch was applied anywhere in the process since (`appM
 its request went out under or, when its own apply is the only switch since, the count after it, and a list is never
 stored over one stamped higher), so a connect after a frame applies a
 switch once more, for all windows together, rather than miss one. A read that fails keeps the loaded list and drops
-nothing, and a process with no loaded list yet only loads the one it reads, so a switch made while the app was not
-running or before the first successful read of the list is not noticed. The app modules
+nothing. Every list that becomes the loaded one is also kept on the device, per account, next to the answers
+(`KeptAppModules`), and the first list a process loads is compared with it: an app module the kept list has on and the
+list read has off applies the switch, so a switch made while the app was not running is noticed for the app modules it
+switched off (`docs/adr/2026-12-12-mobile-the-first-load-after-a-launch-compares-with-the-list-the-device-kept.md`).
+A frame leaves the list kept saying that every app module may be on, as the answers read after it are under a list
+nobody read. Until the first list is loaded the offline layer does not answer from what the device kept of a database an
+app module owns (`UnloadedAppModules`: a read of such a database, or of an item in it, goes to the server alone); the
+databases are the ones the kept `GET /api/databases` answers give an app module as their owner. The app modules
 settings follow the window's change events like every other screen, so they
 read again, quietly, on that frame, after a connect and when the offline layer tells the windows that an answer read
 again behind a kept one differs; they keep the value of a switch whose own write is under way. On Apple they are the
