@@ -523,7 +523,11 @@ describe("generic operation AgentTools contract (issue #220)", () => {
           triggeredBy: "user",
           task: "query Projects",
         });
-        const system = (await cp.listItems(projects.id)).items.find((item) => item.properties.systemActive === true);
+        // The projects of the app modules are system projects too, but a disabled app module refuses their deletion
+        // with app_module_disabled before the system-active rule applies, so this picks the one no app module owns.
+        const system = (await cp.listItems(projects.id)).items.find(
+          (item) => item.properties.systemActive === true && item.properties.name === "Alldots",
+        );
         if (!system) throw new Error("System project missing");
         const userProject = await cp.createItem({ databaseId: projects.id, properties: { name: "User project" } });
         const tools = createGenericOperationAgentTools(runtime, moduleRegistry, testMetadataResolver);

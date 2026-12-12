@@ -1,9 +1,12 @@
 # deploy/
 
-Host-level operational configuration for the single-server production deployment (`operations`
-batch). Provisioning (`provision.sh`, service units) is delivered by later issues in the same
-batch. This directory holds the network boundary (#174), the bootstrap secrets contract (#175),
-and host provisioning (#244, #176):
+**The backend is deployed with Docker: see [`docker/README.md`](docker/README.md).** The secret
+group templates in `shared/env/` are used by that deployment.
+
+The rest of this directory and of this document describes the earlier single-server systemd
+deployment (`provision.sh`, `deploy.sh`, `systemd/`, `nftables.conf`, `Caddyfile`,
+`docker-compose.yml`, `bin/alldots-mcp-launch`). No host runs it; its backup, restore-test and
+restore procedures below are kept as the reference for those scripts and their tests.
 
 - `Caddyfile` — the single public entry point. One domain, automatic TLS, HSTS without
   `includeSubDomains`/`preload`, compression, JSON access log to stderr, and the two-tier

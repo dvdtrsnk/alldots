@@ -1,0 +1,184 @@
+# One Alldots environment (prod or dev). Each environment is its own compose project
+# (`alldots-<env>`) with its own networks, Postgres, volumes, data directory, secret files and
+# service uid; nothing here is shared between projects. The variables below come from the
+# project's non-secret compose.env, which deploy/docker/host/alldots-deploy writes on every deploy.
+# Secrets are only in /srv/alldots/<env>/env/<group>.env (root:root 0600), each service loading
+# exactly the groups it needs.
+name: alldots-${ALLDOTS_ENV:?}
+
+x-hardening: &hardening
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs: ["/tmp"]
+  restart: unless-stopped
+  logging:
+    driver: journald
+    options:
+      tag: "{{.Name}}"
+
+x-backend: &backend
+  <<: *hardening
+  image: ${ALLDOTS_IMAGE:?}
+  user: "${ALLDOTS_UID:?}:${ALLDOTS_GID:?}"
+  init: true
+
+services:
+  postgres:
+    image: ${ALLDOTS_POSTGRES_IMAGE:?}
+    restart: unless-stopped
+    # Lock-table capacity for the many-table baseline and per-tenant seed.
+    command: ["postgres", "-c", "max_locks_per_transaction=2048"]
+    env_file: ["/srv/alldots/${ALLDOTS_ENV}/env/postgres.env"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    networks: [db]
+    shm_size: 256m
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD-SHELL", 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    logging:
+      driver: journald
+      options:
+        tag: "{{.Name}}"
+
+  # One-shot, run by alldots-deploy before the services start: baseline schema, queue schema,
+  # seed, tenancy verification, as the migrating (owner) role.
+  migrate:
+    <<: *backend
+    restart: "no"
+    profiles: [deploy]
+    env_file: ["/srv/alldots/${ALLDOTS_ENV}/env/migrate.env"]
+    networks: [db]
+    command:
+      - sh
+      - -ec
+      - |
+        export DATABASE_URL="$$ALLDOTS_MIGRATE_DATABASE_URL"
+        node packages/data/dist/db/runMigrationsCli.js
+        node packages/data/dist/db/runSeedCli.js
+        node packages/data/dist/db/verifyTenancyCli.js
+
+  # One-shot: gives the runtime roles the baseline creates their passwords.
+  db-roles:
+    image: ${ALLDOTS_POSTGRES_IMAGE:?}
+    restart: "no"
+    profiles: [deploy]
+    env_file:
+      - /srv/alldots/${ALLDOTS_ENV}/env/postgres.env
+      - /srv/alldots/${ALLDOTS_ENV}/env/data-role.env
+      - /srv/alldots/${ALLDOTS_ENV}/env/side-role.env
+    networks: [db]
+    command:
+      - sh
+      - -ec
+      - |
+        export PGPASSWORD="$$POSTGRES_PASSWORD"
+        psql -h postgres -U "$$POSTGRES_USER" -d "$$POSTGRES_DB" -v ON_ERROR_STOP=1 -q <<'SQL'
+        \getenv data_password ALLDOTS_DATA_DB_PASSWORD
+        \getenv side_password ALLDOTS_SIDE_DB_PASSWORD
+        ALTER ROLE alldots_data PASSWORD :'data_password';
+        ALTER ROLE alldots_side PASSWORD :'side_password';
+        SQL
+
+  # The api container owns the environment's network namespace. ai-gateway, agents and
+  # transcribe join it, so the gateway stays on 127.0.0.1:3002 exactly as the services expect,
+  # and only the api port is published - on the host's loopback, for Caddy.
+  api:
+    <<: *backend
+    command: ["node", "services/alldots-api/dist/serve.js"]
+    env_file:
+      - /srv/alldots/${ALLDOTS_ENV}/env/data-role.env
+      - /srv/alldots/${ALLDOTS_ENV}/env/master-key.env
+      - /srv/alldots/${ALLDOTS_ENV}/env/gateway-token.env
+      - /srv/alldots/${ALLDOTS_ENV}/env/api.env
+      - /srv/alldots/${ALLDOTS_ENV}/env/settings.env
+    environment: &backendEnvironment
+      APP_VERSION: ${APP_VERSION:?}
+      PORT: "8080"
+      LISTEN_HOST: 0.0.0.0
+      TRUST_PROXY: "1"
+      FILES_STORAGE_DIR: /data/files
+      MAIL_ATTACHMENTS_DIR: /data/mail-attachments
+    volumes:
+      - /srv/alldots/${ALLDOTS_ENV}/data/files:/data/files
+      - /srv/alldots/${ALLDOTS_ENV}/data/mail-attachments:/data/mail-attachments
+    networks: [db, edge]
+    ports: ["127.0.0.1:${ALLDOTS_API_HOST_PORT:?}:8080"]
+    depends_on:
+      postgres: { condition: service_healthy }
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:8080/healthz').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
+      interval: 10s
+      timeout: 5s
+      start_period: 30s
+      retries: 6
+
+  # Starts only with the `ai` profile: its startup requires every provider key, so an
+  # environment without them runs without the gateway and AI features fail per request.
+  ai-gateway:
+    <<: *backend
+    profiles: [ai]
+    command: ["node", "services/alldots-ai-gateway/dist/serve.js"]
+    env_file:
+      - /srv/alldots/${ALLDOTS_ENV}/env/side-role.env
+      - /srv/alldots/${ALLDOTS_ENV}/env/gateway-token.env
+      - /srv/alldots/${ALLDOTS_ENV}/env/ai-gateway.env
+    environment:
+      APP_VERSION: ${APP_VERSION:?}
+    network_mode: service:api
+    depends_on: [api]
+    # An in-flight transcription or synthesis stream is let finish.
+    stop_grace_period: 660s
+
+  agents:
+    <<: *backend
+    command: ["node", "services/alldots-agents/dist/serve.js"]
+    # A running Semp turn gets its 90 s grace plus cleanup.
+    stop_grace_period: 120s
+    env_file:
+      - /srv/alldots/${ALLDOTS_ENV}/env/data-role.env
+      - /srv/alldots/${ALLDOTS_ENV}/env/master-key.env
+      - /srv/alldots/${ALLDOTS_ENV}/env/gateway-token.env
+      - /srv/alldots/${ALLDOTS_ENV}/env/agents.env
+      - /srv/alldots/${ALLDOTS_ENV}/env/settings.env
+    environment: *backendEnvironment
+    volumes:
+      - /srv/alldots/${ALLDOTS_ENV}/data/files:/data/files
+      - /srv/alldots/${ALLDOTS_ENV}/data/mail-attachments:/data/mail-attachments
+    network_mode: service:api
+    depends_on: [api]
+
+  transcribe:
+    <<: *backend
+    command: ["node", "services/alldots-transcribe/dist/serve.js"]
+    # One ASR chunk in flight is let finish.
+    stop_grace_period: 960s
+    env_file:
+      - /srv/alldots/${ALLDOTS_ENV}/env/data-role.env
+      - /srv/alldots/${ALLDOTS_ENV}/env/gateway-token.env
+      - /srv/alldots/${ALLDOTS_ENV}/env/settings.env
+    environment: *backendEnvironment
+    volumes:
+      - /srv/alldots/${ALLDOTS_ENV}/data/files:/data/files
+    network_mode: service:api
+    depends_on: [api]
+
+networks:
+  # Postgres has no route out of the host.
+  db:
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.name: br-ad${ALLDOTS_ENV}-db
+  edge:
+    driver_opts:
+      com.docker.network.bridge.name: br-ad${ALLDOTS_ENV}-edge
+
+volumes:
+  pgdata:
