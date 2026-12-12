@@ -233,6 +233,7 @@ function relationFrame(side: "task" | "event", itemId: string, op: "put" | "dele
   return {
     scope: "relation",
     databaseId: side === "task" ? home.tasksId : home.eventsId,
+    counterpartDatabaseId: side === "task" ? home.eventsId : home.tasksId,
     itemId,
     propertyKey: side === "task" ? "hostEvents" : "hostedTasks",
     op,

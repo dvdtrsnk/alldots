@@ -196,6 +196,10 @@ The project set on a mail thread never takes part in a send decision.
   `appModuleClosedSql` is the first branch of the access expression of both readers. For these readers it is omitted
   rather than hidden: on the guarded paths below no `{ id, hidden: true }` stands in for it and nothing says it exists.
   The refusal of a point check is the one an ungranted sensitive database gets, so it does not tell the two apart.
+  An item or relation write the project or client requests against a closed database is the exception: the
+  app-module write check (data-model-and-writes.md, *App modules*) runs ahead of the access check and answers 403
+  `app_module_disabled`, and the approval projection of `item.patch`, `relation.put`, `relation.set`, `item.delete`,
+  `relation.delete` and `link.unlink` answers it too, before an approval request is stored.
 - `assertAgentDatabaseAccess` runs in the transaction of the guarded read or write, locking the decision row
   `FOR SHARE`, so a revoke of an existing row waits for passed checks. Never pre-check in the gateway. The same point
   check reads the app-module switch rows `FOR SHARE`, so a `PATCH /api/app-modules` that disables the module waits for

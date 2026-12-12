@@ -82,7 +82,7 @@ export async function setAppModules(client: PoolClient, patch: AppModulesPatch):
     runAfterCommit(client, () => {
       notifyInvalidation({ scope: "appModules" });
       notifyInvalidation({ scope: "overview" });
-      for (const databaseId of databaseIds) notifyInvalidation({ scope: "schema", databaseId });
+      for (const databaseId of databaseIds) notifyInvalidation({ scope: "schema", databaseId, appModuleSwitch: true });
     });
   }
   return getAppModules(client);

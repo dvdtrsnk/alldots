@@ -4,6 +4,7 @@ import {
   validRecognitionTypes,
   clarificationTypes,
   recognitionClarificationReason,
+  withoutClosedTargetTypes,
   RECOGNITION_CONFIDENCE_THRESHOLD,
   type RecognitionType,
 } from "../inboxRecognition.js";
@@ -97,6 +98,34 @@ describe("Inbox recognition", () => {
         types,
       ),
     ).toHaveLength(4);
+  });
+  describe("a type whose target database belongs to a disabled app module", () => {
+    // The Recipe type comes first, so a padded choice would reach it before any other type.
+    const recipe: RecognitionType = { ...catalog[0]!, id: "recipe", label: "Recipe", targetDatabaseKey: "recipes" };
+    const types = [recipe, ...catalog];
+    it.each([
+      ["a closed target is dropped", ["recipes"], ["task", "thought"]],
+      ["an open target is kept", ["mcpServers"], ["recipe", "task", "thought"]],
+      ["a type with no target is kept while every target is closed", ["recipes", "tasks"], ["thought"]],
+      ["nothing is dropped while no target is closed", [], ["recipe", "task", "thought"]],
+    ])("%s", (_name, closed, kept) => {
+      expect(withoutClosedTargetTypes(types, new Set(closed)).map((type) => type.id)).toEqual(kept);
+    });
+    it("is neither a ranked nor a padded choice of a clarification once it is dropped", () => {
+      const offered = withoutClosedTargetTypes(types, new Set(["recipes"]));
+      expect(
+        clarificationTypes([{ typeId: "recipe", confidence: 0.9 }], offered).map((choice) => choice.typeId),
+      ).toEqual(["task", "thought"]);
+      expect(clarificationTypes([], offered).map((choice) => choice.typeId)).toEqual(["task", "thought"]);
+      expect(clarificationTypes([], types).map((choice) => choice.typeId)).toEqual(["recipe", "task"]);
+    });
+    it("is no candidate the model may pick once it is dropped", () => {
+      const offered = withoutClosedTargetTypes(types, new Set(["recipes"]));
+      expect(filterRecognitionCandidates([{ typeId: "recipe", confidence: 0.9 }], offered)).toEqual([]);
+      expect(filterRecognitionCandidates([{ typeId: "recipe", confidence: 0.9 }], types)).toEqual([
+        { typeId: "recipe", confidence: 0.9 },
+      ]);
+    });
   });
   it("uses localized shortage and fallback reasons", async () => {
     expect(await recognitionClarificationReason("en", 0)).toContain("Fewer than two");

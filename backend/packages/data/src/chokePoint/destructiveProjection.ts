@@ -22,6 +22,7 @@ import * as viewsStore from "./viewsStore.js";
 import { assertRelationDeletable } from "../rollup/mirror.js";
 import { assertViewWritable, type Actor } from "./authorization.js";
 import {
+  assertRelationDatabasesAppModuleOpen,
   assertRelationDatabasesNotArchived,
   assertRelationPropertyWritable,
   assertWriterRelationAccess,
@@ -30,6 +31,7 @@ import {
 } from "./relationEdgeContext.js";
 import { reserveBreakingLinks, reserveEdgeLinks, type BreakingValueLinks } from "./valueLinkApproval.js";
 import { assertWriterDatabaseAccess, readerOfWriter } from "../agentGrants/agentDatabaseAccess.js";
+import { assertDatabaseAppModuleOpen } from "./databaseGuards.js";
 import { assertWriterDeleteCascadeAccess } from "./itemSubtreeAccess.js";
 
 /** The approval-gated destructive kinds a `resource_snapshot` can carry; the `page_*` and `journal_merge` kinds are computed outside the choke point. */
@@ -178,6 +180,7 @@ export async function computeDestructiveResourceProjection(
       const item = await reserveItemForApproval(client, check.input.itemId, "Item");
       const database = await databasesStore.getDatabase(client, item.databaseId);
       if (!database) throw new NotFoundError(`Database ${item.databaseId} not found`);
+      await assertDatabaseAppModuleOpen(client, item.databaseId);
       if (database.archivedAt) throw new ForbiddenError("Database is archived", undefined, "database_archived");
       const contribution =
         database.ownerModuleId && check.input.properties
@@ -228,6 +231,7 @@ export async function computeDestructiveResourceProjection(
         throw new Error("Relation approval requires a tenant-scoped READ COMMITTED transaction");
       const relationPropertyId = check.input.relationPropertyId.toLowerCase();
       const initial = await loadRelationEdgeContext(client, relationPropertyId);
+      await assertRelationDatabasesAppModuleOpen(client, initial);
       await assertRelationDatabasesNotArchived(client, initial);
       assertRelationPropertyWritable(initial.property, undefined);
       const callerId = check.input.callerItemId.toLowerCase();
@@ -384,6 +388,7 @@ export async function computeDestructiveResourceProjection(
       // as) deleting a resource that is already gone.
       const [unlocked] = await itemsStore.getItemsByIdsIncludingDeleted(client, [check.input.itemId]);
       if (!unlocked || unlocked.deletedAt) throw new NotFoundError(`Item ${check.input.itemId} not found`);
+      await assertDatabaseAppModuleOpen(client, unlocked.databaseId);
       await assertWriterDatabaseAccess(client, check, unlocked.databaseId, "write", unlocked.id);
       await assertWriterDeleteCascadeAccess(client, check, unlocked);
       const database = await databasesStore.getDatabase(client, unlocked.databaseId);
@@ -431,6 +436,7 @@ export async function computeDestructiveResourceProjection(
       // `currentResource` stays absent from these failures: this is `deleteRelationWithClient`'s exact
       // check order, and loading the edge earlier could diverge from its error precedence.
       const edgeContext = await loadRelationEdgeContext(client, check.input.relationPropertyId);
+      await assertRelationDatabasesAppModuleOpen(client, edgeContext);
       await assertWriterRelationAccess(client, check, edgeContext, check.input);
       await assertRelationDatabasesNotArchived(client, edgeContext);
       assertRelationPropertyWritable(edgeContext.property, undefined);
@@ -474,6 +480,7 @@ export async function computeDestructiveResourceProjection(
     }
     case "link.unlink": {
       const item = await reserveItemForApproval(client, check.input.itemId, "Item");
+      await assertDatabaseAppModuleOpen(client, item.databaseId);
       await assertWriterDatabaseAccess(client, check, item.databaseId, "write", item.id);
       const valueLinks = await reserveBreakingLinks(client, [
         { itemId: item.id, propertyKey: check.input.propertyKey },

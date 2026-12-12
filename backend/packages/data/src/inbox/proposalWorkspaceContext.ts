@@ -2,6 +2,7 @@ import type { PoolClient } from "pg";
 import { z } from "zod";
 import { currentTenantScope } from "@alldots/shared";
 import { listUnreadableDatabaseIds } from "../agentGrants/agentDatabaseAccess.js";
+import { listClosedAppModuleDatabaseIds, pointsIntoClosedDatabase } from "../appModules/closedAppModuleDatabases.js";
 import { listPropertiesByDatabase } from "../chokePoint/propertiesStore.js";
 import { getRelationDefinitionByPropertyId } from "../chokePoint/relationsStore.js";
 
@@ -42,6 +43,10 @@ export interface ProposalRelationCatalogEntry {
   many: boolean;
 }
 
+/**
+ * The relation properties of an open database the model may fill, without the ones that point into a database of a
+ * disabled app module: such a property is not part of the schema the model reads.
+ */
 export async function readProposalRelationCatalog(
   client: PoolClient,
   databaseId: string,
@@ -54,9 +59,11 @@ export async function readProposalRelationCatalog(
   );
   if (!z.object({ present: z.boolean() }).parse(visible.rows[0]).present) return [];
   const properties = await listPropertiesByDatabase(client, databaseId);
+  const closedDatabaseIds = await listClosedAppModuleDatabaseIds(client, { lock: "" });
   const result: ProposalRelationCatalogEntry[] = [];
   for (const property of properties) {
     if (property.type !== "relation" || property.owner === "system") continue;
+    if (pointsIntoClosedDatabase(property, closedDatabaseIds)) continue;
     const config = z.object({ targetDatabaseId: z.uuid() }).safeParse(property.config);
     if (!config.success) continue;
     const definition = await getRelationDefinitionByPropertyId(client, property.id);

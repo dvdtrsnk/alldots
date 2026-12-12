@@ -110,7 +110,8 @@ RLS in [tenancy-and-security.md](tenancy-and-security.md). Paths are relative to
 
 Order inside the caller's transaction:
 
-1. Writer access to the database; idempotency-key replay check.
+1. For a non-system writer, the app-module check (403 `app_module_disabled`); writer access to the database;
+   idempotency-key replay check.
 2. Caller-key checks: `assertWritableProperties`, `assertCallerMayWriteDatabase`, color and markdown
    validation.
 3. `itemsStore.insertItemWithReplay` reserves the idempotency key, then calls
@@ -121,7 +122,8 @@ Order inside the caller's transaction:
 
 ### Update (`updateItemWithClient`)
 
-1. Writer access, archived-database guard, caller-key ownership, color, markdown and title checks.
+1. For a non-system writer, the app-module check; writer access, archived-database guard, caller-key ownership,
+   color, markdown and title checks.
 2. The owning module's **update pre-lock hooks** (they take locks that must precede the row lock).
 3. Row lock (`itemsStore.lockItemById`) when a transform, an update command, a value-link handoff or a
    select check needs the stored row; `ifVersion` mismatch is a `ConflictError`.
@@ -276,8 +278,9 @@ empties the write registries.
 - Create hooks receive `initialRelations` (property id + target ids) as an announcement, not a fact:
   nothing is checked or written yet. A hook may leave a write to the create (the default-calendar
   hook writes no calendar edge when the create names one).
-- Realtime relation invalidations collapse to one final event per item/property key per transaction
-  (`runAfterCommitKeyed`).
+- Realtime relation invalidations collapse to one final event per item, property key and counterpart
+  database per transaction (`runAfterCommitKeyed`). The counterpart database is in the key because the
+  realtime server withholds an event whose other end is closed.
 
 ### Values derived from a project
 
@@ -392,6 +395,19 @@ empties the write registries.
   bytes are removed after commit, best-effort, in both storage roots.
 - A purge hook failure rolls back that call; the sweep logs it and continues. The tenant erase runs
   no purge hook.
+- A closed database (one of a disabled app module, see *App modules*) has no trash for the person and none for the
+  sweep, and neither has what hangs under one of its items: a Pages subpage hosted by an item of a closed database and
+  an item of an inline database that such an item owns. They belong to the item they hang under, whether they were
+  trashed alone or in the epoch of their host (`itemUnderClosedDatabaseSql`, the walk of
+  `assertReaderItemPathAccess` in SQL, in `appModules/closedItemPaths.ts`). `GET /api/trash/items` and the account
+  summary's trash count leave out both, and a rollup over a closed database in a listed item reads as
+  `{ value: null, hidden: true }`. `POST /api/trash/restore` answers `not_found` for the id of a closed database, for
+  an item of one and for an item under one, as it does for an id that does not exist, and locks and writes nothing
+  for them. The sweep does not select such an item (`findItemsDeletedBefore`), and `purgeExpiredTrashSubtree` purges
+  nothing for such a root. Retention is counted from `deleted_at` alone, so the first sweep after the app module is
+  enabled purges what expired meanwhile. The trash listings read the switches without a lock. The restore and the
+  purge hold the tenant's switches `FOR SHARE` until they commit (`listClosedAppModuleDatabaseIds` with a lock), so a
+  `PATCH` that disables an app module waits for them.
 
 ### Pages and hosts (`data/docs/pageTrash.ts`)
 
@@ -442,6 +458,45 @@ and its gates are in
   `GET` from the transaction of the write. Both routes answer a signed-in person only. They are custom routes: no
   generic operation, agent tool or `/mcp` tool exposes them, because a switch is a user preference and not data an
   agent proposes.
+- **Writes** (`assertDatabaseAppModuleOpen` in `chokePoint/databaseGuards.ts`). A write that a person, an agent run or
+  an external `/mcp` client requested against a closed database is refused with 403 `app_module_disabled`, next to
+  `database_archived`; the message names the database id and no item content. The check runs in `createItemReportingReplay`
+  (an idempotent replay included), `updateItemWithClient`, `itemDeleteWithClient` and `restoreItemWithClient` for the
+  root's database, in the relation writes (`create`, `set`, `update`, `delete`, and the assertions that precede a
+  create) for both endpoint databases of the edge, and in link unlink and relink (the item's database and, when the
+  relinked property is a relation, both endpoint databases). It never runs for the system writer, so a hook or a link
+  rule that writes as a consequence of an allowed write is not refused: soft-deleting a Person that a Movies/TV item
+  links by `watchedWith` succeeds while `movies` is off, and the edge goes with the Person when it is purged exactly
+  as with `movies` on. A delete or restore reads the root's database only; the databases of its cascade rows are left
+  to the per-writer cascade access check (`assertWriterCascadeAccess`), which refuses a closed one to an agent run or
+  an external client with `forbidden` and does not check a person. It runs before the writer's per-database access
+  check, so every actor gets the same answer, and `computeDestructiveResourceProjection` runs it for each kind it
+  projects (`item.patch`, `relation.put`, `relation.set`, `item.delete`, `relation.delete`, `link.unlink`), so no
+  approval request is stored for a closed database. `item.delete` and `relation.delete` always reach the projection
+  first; the other kinds reach it after the write's own check passed, so the projection answers a switch that was
+  turned off since. It reads the switch rows `FOR SHARE` in the write's transaction after taking them in
+  `module_key` order (`lockAppModuleSwitchesOfDatabase`), so a `PATCH /api/app-modules` that disables the app module
+  waits for a write that passed the check and a write that starts after it commits is refused. Every caller of these
+  functions with a non-system writer inherits the refusal, the Inbox confirm and the Library and Recipes routes
+  included.
 - **Realtime**. A call of `setAppModules` that changes at least one value publishes after commit the tenant-wide
   scope `appModules` and `overview`, and one `schema` invalidation per database of each changed app module. A call
-  that changes nothing, or whose transaction rolls back, publishes nothing.
+  that changes nothing, or whose transaction rolls back, publishes nothing. Those `schema` invalidations carry
+  `appModuleSwitch`, which makes the realtime server send them without checking the closed databases, so one
+  about a database that has just closed arrives; every other invalidation about a closed database is withheld
+  ([Realtime](edges-io-and-errors.md#realtime)).
+- **Problems and notifications** (`appModules/closedProblemSources.ts`). A `semp_problems` row whose `source_table` is
+  `item_automation` names an item as its source (the Library metadata and the transcription failures). While that
+  item's database is closed, the problem is left out of the active problems, the active count and the services' state
+  of `GET /api/semp-status`, and so out of `GET /api/semp-status/summary`, the Overview `problemCount` and the
+  profile's `problemCount`; a problem resolved within the last seven days is likewise left out of its
+  `resolvedRecent`, whose titles name the database or the item. The Library problem is keyed per database
+  (`automation:<databaseId>`) and keeps the first failing item as its source, so the database named by the key closes
+  it too: it stays closed after that item was purged. A notification is left out when it is an `automation_error` with such a source, or a
+  `semp_problem` whose problem has one: it is not in `GET /api/notifications/unread` or `/resolved`, `POST
+  /api/notifications/mark-all-read` leaves it unread, `POST /api/notifications/:id/visit` answers it as an unknown id,
+  and `getNotificationById` answers `null`, so the push job (`notificationFanoutJob.ts`) sends nothing and claims no
+  delivery and the realtime server sends no `notification` frame. Every one of these reads the switch rows without a
+  lock. Nothing is resolved, deleted or read by being left out, so the problem and the notification show as they are
+  once the app module is on, and `raiseProblem`, `resolveProblem` and `resolveNotificationsBySource` keep working on
+  them. A push skipped while the app module was off is not queued again when it is switched on.

@@ -538,6 +538,7 @@ describe("Transcript speaker mappings (issue #185)", () => {
                 {
                   scope: "relation",
                   databaseId: transcriptsId,
+                  counterpartDatabaseId: peopleId,
                   itemId: transcriptId,
                   propertyKey: "speakers",
                   op: "put",
@@ -546,6 +547,7 @@ describe("Transcript speaker mappings (issue #185)", () => {
                 {
                   scope: "relation",
                   databaseId: peopleId,
+                  counterpartDatabaseId: transcriptsId,
                   itemId: personId,
                   propertyKey: null,
                   op: "put",
