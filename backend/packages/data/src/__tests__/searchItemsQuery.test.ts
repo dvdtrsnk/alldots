@@ -8,7 +8,7 @@ import {
   type SearchItemGroup,
   type SearchItemResult,
   type SearchOutput,
-} from "@semprec/shared";
+} from "@alldots/shared";
 import "../domainWriteHooks.js";
 import { setAgentDatabaseGrant } from "../agentGrants/agentDatabaseGrantsAdminStore.js";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
@@ -32,7 +32,7 @@ import {
   getTestPool,
   resetDatabase,
 } from "../testSupport/testDb.js";
-import { updateItemWithClient } from "../chokePoint/itemWrites.js";
+import { rolloverTaskWithClient, updateItemWithClient } from "../chokePoint/itemWrites.js";
 
 let admin: Pool;
 let pool: Pool;
@@ -41,7 +41,7 @@ let tenant: string;
 
 beforeAll(async () => {
   admin = getTestPool();
-  pool = await createRuntimeRolePool(admin, "semprec_data");
+  pool = await createRuntimeRolePool(admin, "alldots_data");
   cp = createChokePoint(pool);
 }, 120_000);
 beforeEach(async () => {
@@ -57,7 +57,7 @@ afterAll(async () => {
   await admin?.end();
 });
 
-const ALL_SCOPE: SearchGroupType[] = ["task", "event", "project", "area", "contact", "journal", "file", "mail", "chat"];
+const ALL_SCOPE: SearchGroupType[] = ["task", "event", "project", "contact", "journal", "file", "mail", "chat"];
 
 function search(q: string, input: Partial<Omit<SearchItemGroupsInput, "q">> = {}): Promise<SearchOutput> {
   return runInTenant(tenant, () => searchItemGroups(pool, { q, scope: ALL_SCOPE, perGroupLimit: 4, ...input }));
@@ -99,6 +99,27 @@ async function link(sourceModuleKey: string, key: string, itemId: string, target
   });
 }
 
+async function journalEntry(type: "day" | "week", date: string): Promise<string> {
+  return runInTenant(tenant, async () => {
+    const journalId = await dbId("journal");
+    return withTransaction(
+      pool,
+      async (client) =>
+        (await getOrCreateJournalItem(client, journalId, type, new Date(`${date}T12:00:00Z`), "UTC")).id,
+    );
+  });
+}
+
+async function unlink(sourceModuleKey: string, key: string, itemId: string, targetId: string): Promise<void> {
+  await runInTenant(tenant, async () => {
+    const property = await withTransaction(pool, async (client) =>
+      getPropertyByKey(client, await dbId(sourceModuleKey), key),
+    );
+    if (!property) throw new Error(`Missing fixture relation: ${key}`);
+    await cp.deleteRelation({ relationPropertyId: property.id, callerItemId: itemId, targetItemId: targetId });
+  });
+}
+
 /** No write sets `updated_at` to a chosen instant, and the order under test depends on it. */
 async function setUpdatedAt(itemIds: string[], updatedAt: string): Promise<void> {
   await admin.query("UPDATE items SET updated_at = $2::timestamptz WHERE id = ANY($1::uuid[])", [itemIds, updatedAt]);
@@ -113,7 +134,6 @@ describe("global search: groups, totals and paging", () => {
     const project = await create("projects", { name: "Faktura projekt" });
     const person = await create("people", { name: "Faktura Novák" });
     const company = await create("companies", { name: "Faktura s.r.o." });
-    await create("areas", { name: "Domácnost" });
 
     const answer = await search("faktura");
 
@@ -321,17 +341,6 @@ describe("global search: what is never returned", () => {
 });
 
 describe("global search: the Journal period of a journal result (issue #1859)", () => {
-  async function journalEntry(type: "day" | "week", date: string): Promise<string> {
-    return runInTenant(tenant, async () => {
-      const journalId = await dbId("journal");
-      return withTransaction(
-        pool,
-        async (client) =>
-          (await getOrCreateJournalItem(client, journalId, type, new Date(`${date}T12:00:00Z`), "UTC")).id,
-      );
-    });
-  }
-
   function journalOf(item: SearchItemResult): unknown {
     return "journal" in item ? item.journal : undefined;
   }
@@ -517,31 +526,117 @@ describe("global search: an agent's database grants (issue #1810)", () => {
     expect(JSON.stringify(await search("faktura", { agentProjectItemId: agent }))).not.toContain(file);
   });
 
-  it("shows no linked item of a database the agent cannot read in a subtitle, counting nothing of it", async () => {
+  it("shows no linked item of a database the agent cannot read in a subtitle", async () => {
     const project = await create("projects", { name: "Skrytý projekt" });
     const task = await create("tasks", { name: "Faktura úkol", date: "2026-10-16" });
     await link("tasks", "project", task, project);
-    const area = await create("areas", { name: "Faktura oblast" });
-    await link("areas", "projects", area, project);
     const agent = await newAgentProject();
     await admin.query("UPDATE databases SET sensitive = true WHERE id = $1", [await dbId("projects")]);
 
     const asPerson = await search("faktura");
     expect(groupOf(asPerson, "task").items[0]?.subtitleParts.map((part) => part.kind)).toEqual(["date", "project"]);
-    expect(groupOf(asPerson, "area").items[0]?.subtitleParts).toEqual([{ kind: "count", value: "1" }]);
 
     const asAgent = await search("faktura", { agentProjectItemId: agent });
     expect(groupOf(asAgent, "task").items[0]?.subtitleParts).toEqual([{ kind: "date", value: "2026-10-16" }]);
-    expect(groupOf(asAgent, "area").items[0]?.subtitleParts).toEqual([{ kind: "count", value: "0" }]);
     expect(JSON.stringify(asAgent)).not.toContain(project);
+  });
+
+  describe("an item of Files linked to a sensitive database the agent cannot read", () => {
+    /** Three files match "zpráva"; the first is attached to a Health record, which is sensitive by default. */
+    async function filesWithOneAttachedToHealthRecord() {
+      const attached = await create("files", { name: "Zpráva laboratoř" });
+      const freeA = await create("files", { name: "Zpráva faktura" });
+      const freeB = await create("files", { name: "Zpráva smlouva" });
+      const record = await create("healthRecords", { name: "Krevní testy" });
+      await link("files", "healthRecords", attached, record);
+      await setUpdatedAt([attached], "2026-10-03T10:00:00Z");
+      await setUpdatedAt([freeA], "2026-10-02T10:00:00Z");
+      await setUpdatedAt([freeB], "2026-10-01T10:00:00Z");
+      return { attached, record, free: [freeA, freeB] };
+    }
+
+    async function grantHealthRecords(agent: string, access: "read" | "none"): Promise<void> {
+      await runInTenant(tenant, async () =>
+        withTransaction(pool, async (client) =>
+          setAgentDatabaseGrant(client, {
+            projectItemId: agent,
+            databaseId: await dbId("healthRecords"),
+            access,
+          }),
+        ),
+      );
+    }
+
+    it("leaves the file out of the group, its total and the answer for an agent without a Health records grant, but not for a person or an agent with one", async () => {
+      const { attached, free } = await filesWithOneAttachedToHealthRecord();
+      const agent = await newAgentProject();
+
+      const denied = await search("zpráva", { agentProjectItemId: agent });
+      expect([...idsOf(groupOf(denied, "file"))].sort()).toEqual([...free].sort());
+      expect(groupOf(denied, "file").total).toBe(2);
+      expect(JSON.stringify(denied)).not.toContain(attached);
+
+      const asPerson = await search("zpráva");
+      expect(groupOf(asPerson, "file").total).toBe(3);
+      expect(idsOf(groupOf(asPerson, "file"))).toContain(attached);
+
+      await grantHealthRecords(agent, "read");
+      const granted = await search("zpráva", { agentProjectItemId: agent });
+      expect(groupOf(granted, "file").total).toBe(3);
+      expect(idsOf(groupOf(granted, "file"))).toContain(attached);
+
+      await grantHealthRecords(agent, "none");
+      expect(JSON.stringify(await search("zpráva", { agentProjectItemId: agent }))).not.toContain(attached);
+    });
+
+    it("returns the file again once the link to the Health record is removed", async () => {
+      const { attached, record } = await filesWithOneAttachedToHealthRecord();
+      const agent = await newAgentProject();
+      expect(JSON.stringify(await search("zpráva", { agentProjectItemId: agent }))).not.toContain(attached);
+
+      await unlink("files", "healthRecords", attached, record);
+
+      expect(idsOf(groupOf(await search("zpráva", { agentProjectItemId: agent }), "file"))).toContain(attached);
+    });
+
+    it("pages over the readable files only: every page carries the same total and the cursor never lists the file", async () => {
+      const { attached, free } = await filesWithOneAttachedToHealthRecord();
+      const agent = await newAgentProject();
+      const seen: string[] = [];
+      let cursor: string | undefined;
+      let pages = 0;
+      do {
+        const group = groupOf(
+          await search("zpráva", { scope: ["file"], perGroupLimit: 1, cursor, agentProjectItemId: agent }),
+          "file",
+        );
+        expect(group.total).toBe(2);
+        seen.push(...idsOf(group));
+        cursor = group.nextCursor ?? undefined;
+        pages += 1;
+      } while (cursor !== undefined && pages < 5);
+
+      expect(pages).toBe(2);
+      expect(seen).toEqual(free);
+      expect(seen).not.toContain(attached);
+    });
+
+    it("still searches the Journal and the Projects of an agent, whose filters bind their own parameters beside the sensitivity filter", async () => {
+      const day = await journalEntry("day", "2026-10-15");
+      const project = await create("projects", { name: "Zpráva projekt" });
+      const agent = await newAgentProject();
+
+      const journal = await search("2026", { scope: ["journal"], agentProjectItemId: agent });
+      expect(idsOf(groupOf(journal, "journal"))).toEqual([day]);
+      const projects = await search("zpráva", { scope: ["project"], agentProjectItemId: agent });
+      expect(idsOf(groupOf(projects, "project"))).toEqual([project]);
+    });
   });
 });
 
 describe("global search: the structured subtitle", () => {
-  it("shows a task with its date, time range and project, and no area", async () => {
-    const area = await create("areas", { name: "Finance" });
+  it("shows a task with its date, time range and project", async () => {
     const project = await create("projects", { name: "Účetnictví a faktury" });
-    await link("projects", "area", project, area);
     const task = await create("tasks", {
       name: "Odeslat fakturu",
       date: "2026-10-16",
@@ -570,6 +665,29 @@ describe("global search: the structured subtitle", () => {
       { kind: "time", value: "09:30" },
     ]);
     expect(byId.get(bare)).toEqual([]);
+  });
+
+  it("names the status of a done, won't-do or missed task, and none of an open one", async () => {
+    const missed = await create("tasks", { name: "Protáhnout zameškané", date: "2026-10-14" });
+    const open = await create("tasks", { name: "Protáhnout otevřené", date: "2026-10-16" });
+    const done = await create("tasks", { name: "Protáhnout hotové", date: "2026-10-15", status: "done" });
+    const wontDo = await create("tasks", { name: "Protáhnout vynechané", date: "2026-10-13", status: "wontDo" });
+    const tasksId = await dbId("tasks");
+    // Only the system writes `missed`, as the nightly close does.
+    await runInTenant(tenant, () =>
+      withTransaction(pool, (client) =>
+        rolloverTaskWithClient(client, { databaseId: tasksId, itemId: missed, status: "missed" }),
+      ),
+    );
+
+    const answer = groupOf(await search("protáhnout"), "task");
+    const statusOf = (id: string) =>
+      answer.items.find((item) => item.itemId === id)?.subtitleParts.filter((part) => part.kind === "status");
+
+    expect(statusOf(missed)).toEqual([{ kind: "status", value: "missed" }]);
+    expect(statusOf(done)).toEqual([{ kind: "status", value: "done" }]);
+    expect(statusOf(wontDo)).toEqual([{ kind: "status", value: "wontDo" }]);
+    expect(statusOf(open)).toEqual([]);
   });
 
   it("shows the recurrence of a task as its preset, as the kind of a fixed rule, or as floating", async () => {
@@ -671,36 +789,19 @@ describe("global search: the structured subtitle", () => {
     ]);
   });
 
-  it("shows a project with its area and status, and an area with the count of its projects but not of system projects or the trash", async () => {
-    const area = await create("areas", { name: "Domácnost" });
+  it("shows a project with its status only, not its company", async () => {
+    const company = await create("companies", { name: "Domácnost s.r.o." });
     const first = await create("projects", { name: "Domácnost rekonstrukce", status: "inProgress" });
-    const second = await create("projects", { name: "Domácnost zahrada" });
-    const trashed = await create("projects", { name: "Domácnost starý" });
-    const system = await runInTenant(tenant, () =>
-      withTransaction(
-        pool,
-        async (client) =>
-          (
-            await createItemWithClient(
-              client,
-              { databaseId: await dbId("projects"), properties: { name: "Domácnost systém", systemActive: true } },
-              { allowedSystemKeys: ["systemActive"] },
-            )
-          ).id,
-      ),
-    );
-    for (const project of [first, second, trashed, system]) await link("projects", "area", project, area);
-    await runInTenant(tenant, async () => cp.softDeleteItem(await dbId("projects"), trashed));
+    const second = await create("projects", { name: "Domácnost zahrada", status: "done" });
+    await link("projects", "company", first, company);
 
     const answer = await search("domácnost");
-    const project = groupOf(answer, "project").items.find((item) => item.itemId === first);
-    expect(project?.subtitleParts).toEqual([
-      { kind: "area", value: "Domácnost", itemId: area },
+    const projects = groupOf(answer, "project").items;
+    expect(projects.find((item) => item.itemId === first)?.subtitleParts).toEqual([
       { kind: "status", value: "inProgress" },
     ]);
-    expect(groupOf(answer, "area").items.find((item) => item.itemId === area)?.subtitleParts).toEqual([
-      { kind: "count", value: "2" },
-    ]);
+    expect(projects.find((item) => item.itemId === second)?.subtitleParts).toEqual([{ kind: "status", value: "done" }]);
+    expect(answer.groups.map((group) => group.type)).not.toContain("area");
   });
 
   it("shows a person with relationship, project and first phone, a company with its marker, and a file with its project and date", async () => {

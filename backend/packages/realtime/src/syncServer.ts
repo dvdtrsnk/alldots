@@ -2,8 +2,14 @@ import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import type { Pool, PoolClient } from "pg";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
-import { getDocById, getItemsByIds, getNotificationById, withTransaction } from "@semprec/data";
-import { runAsSystem, runInTenant } from "@semprec/shared";
+import {
+  getDocById,
+  getItemsByIds,
+  getNotificationById,
+  listClosedAppModuleDatabaseIds,
+  withTransaction,
+} from "@alldots/data";
+import { runAsSystem, runInTenant } from "@alldots/shared";
 import {
   AGENT_STREAM_CHANNEL,
   REALTIME_CHANNEL,
@@ -15,6 +21,7 @@ import {
 import { logger } from "./logger.js";
 import { createAgentRunWatchRegistry, type VoiceRunWatchInput } from "./agentRunWatch.js";
 import { createDocSyncRegistry } from "./docSync.js";
+import { createClosedDatabaseGate, type DatabaseInvalidation } from "./closedDatabaseGate.js";
 import { decodeDocId, parseBinaryFrame, parseInboundFrame, type OutboundFrame } from "./protocolV1.js";
 import { sendWithBackpressure } from "./backpressure.js";
 import { createInvalidationCoalescer } from "./invalidationCoalescer.js";
@@ -106,10 +113,16 @@ function rejectUpgrade(socket: Duplex): void {
  * - `invalidation` sends a thin frame; the client refetches over REST. Item/schema invalidations go to the acting
  *   user's sockets, or the whole tenant for a system write. Owner/actor-scoped invalidations (`approvalRequest`,
  *   `agentRuns`, `notificationPreferences`, `badgeCounts`, `account`) go only to the named user and are dropped when no
- *   user is named; the other scopes go tenant-wide, narrowed to one user when the message names one.
+ *   user is named; the other scopes go tenant-wide, narrowed to one user when the message names one. An `item`,
+ *   `relation` or `schema` invalidation, and a document invalidation, is dropped while a database it names is closed
+ *   because its app module is off; the closed databases are read from the database, in the tenant's scope, after the
+ *   message arrived, never from a cache; a `relation` one names both ends of its edge and is dropped when either is
+ *   closed. The `schema` invalidation of an app module switch is not checked: it is delivered even for a closed
+ *   database, so a client drops it.
  * - `notification_created` / `notification_read_state` fetch the current row and send it only to its own `userId`:
  *   the one place a full row is sent, because a notification's pre-rendered `title` has no second enforcement layer.
- * - `doc_update` fans out to `docSync`, which forwards it only to sockets that have that document open.
+ * - `doc_update` fans out to `docSync`, which forwards it only to sockets that have that document open, and not while
+ *   its item lies in a closed database.
  *
  * `agent:watch` creates an authorized, cursor-backed subscription: durable events are replayed from `agent_run_events`
  * and live references follow without a gap. Typing deltas arrive on `AGENT_STREAM_CHANNEL` and reach only those
@@ -121,6 +134,7 @@ export async function createSyncServer(pool: Pool, options: SyncServerOptions): 
   const heartbeatIntervalMs = options.heartbeatIntervalMs ?? DEFAULT_HEARTBEAT_INTERVAL_MS;
   const agentRunWatch = createAgentRunWatchRegistry(pool);
   const docSync = createDocSyncRegistry(pool);
+  const closedDatabaseGate = createClosedDatabaseGate(pool);
   let closed = false;
   // Per-tenant close counter, so an upgrade can tell whether its tenant was closed after it began authenticating.
   let tenantCloseCount = 0;
@@ -236,14 +250,41 @@ export async function createSyncServer(pool: Pool, options: SyncServerOptions): 
   // `onError` and `close()` can race to release the same broken connection.
   let listenClientActive = true;
 
+  /** An open socket of `tenantId`, narrowed to one user's sockets when `userId` is given. */
+  function isRecipient(client: WebSocket, tenantId: string, userId?: string): boolean {
+    const identity = identityByClient.get(client);
+    return (
+      identity?.tenantId === tenantId &&
+      client.readyState === client.OPEN &&
+      (userId === undefined || identity.userId === userId)
+    );
+  }
+
   /** Sends to the open sockets of `tenantId`, narrowed to one user's sockets when `userId` is given. */
   function sendToTenant(tenantId: string, frame: OutboundFrame, userId?: string): void {
     for (const client of wss.clients) {
-      const identity = identityByClient.get(client);
-      if (identity?.tenantId !== tenantId || client.readyState !== client.OPEN) continue;
-      if (userId !== undefined && identity.userId !== userId) continue;
-      deliver(client, frame);
+      if (isRecipient(client, tenantId, userId)) deliver(client, frame);
     }
+  }
+
+  /**
+   * Sends an invalidation that names a database once the gate has found that database open, to the sockets of
+   * `tenantId` (narrowed to `userId`) that were open when the message arrived and still are. Without such a socket
+   * nothing is read, because every process hears every tenant's messages.
+   */
+  function sendUnlessClosed(
+    tenantId: string,
+    message: DatabaseInvalidation,
+    frame: OutboundFrame,
+    userId?: string,
+  ): void {
+    const recipients = [...wss.clients].filter((client) => isRecipient(client, tenantId, userId));
+    if (recipients.length === 0) return;
+    closedDatabaseGate.admit(tenantId, message, () => {
+      for (const client of recipients) {
+        if (isRecipient(client, tenantId, userId)) deliver(client, frame);
+      }
+    });
   }
 
   async function resolveDocInvalidation(tenantId: string, docId: string) {
@@ -253,6 +294,7 @@ export async function createSyncServer(pool: Pool, options: SyncServerOptions): 
         if (!doc) return null;
         const [item] = await getItemsByIds(client, [doc.itemId]);
         if (!item) return null;
+        if ((await listClosedAppModuleDatabaseIds(client, { lock: "" })).has(item.databaseId)) return null;
         return {
           type: "invalidate",
           scope: "doc",
@@ -280,7 +322,8 @@ export async function createSyncServer(pool: Pool, options: SyncServerOptions): 
   /** Shared by `notification_created` and `notification_read_state`: both send the notification's current state. */
   async function forwardNotification(tenantId: string, userId: string, notificationId: string): Promise<void> {
     const notification = await getNotificationById(pool, notificationId);
-    // Deleted, or the fetch lost a race: the client converges on its next refetch, so dropping is safe.
+    // Deleted, the fetch lost a race, or the notification belongs to a disabled app module: the client converges on
+    // its next refetch, so dropping is safe.
     if (!notification) return;
     // Ownership is re-checked against the fetched row: a mismatched payload must never cause cross-user delivery.
     if (notification.userId !== userId) return;
@@ -430,6 +473,10 @@ export async function createSyncServer(pool: Pool, options: SyncServerOptions): 
             sendToTenant(tenantId, { type: "invalidate", scope: "mcpServers" });
             return;
           }
+          if (parsed.scope === "appModules") {
+            sendToTenant(tenantId, { type: "invalidate", scope: "appModules" });
+            return;
+          }
           if (
             parsed.scope === "notificationPreferences" ||
             parsed.scope === "badgeCounts" ||
@@ -447,8 +494,9 @@ export async function createSyncServer(pool: Pool, options: SyncServerOptions): 
             return;
           }
           if (parsed.scope === "relation") {
-            sendToTenant(
+            sendUnlessClosed(
               tenantId,
+              parsed,
               {
                 type: "invalidate",
                 scope: "relation",
@@ -472,7 +520,13 @@ export async function createSyncServer(pool: Pool, options: SyncServerOptions): 
                   updatedAt: parsed.updatedAt,
                 }
               : { type: "invalidate", scope: "schema", databaseId: parsed.databaseId };
-          sendToTenant(tenantId, frame, parsed.userId);
+          if (parsed.scope === "schema" && parsed.appModuleSwitch === true) {
+            // The announcement of an app module switch: it tells a client to drop or load the database, so it is never
+            // checked against the closed databases, and it does not wait for a read that may fail.
+            sendToTenant(tenantId, frame, parsed.userId);
+            return;
+          }
+          sendUnlessClosed(tenantId, parsed, frame, parsed.userId);
           return;
         }
         case "notification_created": {
@@ -604,6 +658,7 @@ export async function createSyncServer(pool: Pool, options: SyncServerOptions): 
       closed = true;
       agentRunWatch.close();
       const docInvalidationsClosed = docInvalidations.close();
+      const closedDatabaseGateClosed = closedDatabaseGate.close();
       detachListenClient();
       // A delivered 1012 close frame (not `terminate()`) tells each client to reconnect elsewhere. The `noServer` `wss`
       // does not wait on handshakes, so an unresponsive client is dropped by `ws`'s close timeout instead of hanging.
@@ -611,6 +666,7 @@ export async function createSyncServer(pool: Pool, options: SyncServerOptions): 
       const results = await Promise.allSettled([
         new Promise<void>((resolve, reject) => wss.close((err) => (err ? reject(err) : resolve()))),
         docInvalidationsClosed,
+        closedDatabaseGateClosed,
       ]);
       const failures: unknown[] = [];
       for (const result of results) if (result.status === "rejected") failures.push(result.reason);

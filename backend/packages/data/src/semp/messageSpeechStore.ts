@@ -1,6 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
 import type { Pool, PoolClient } from "pg";
-import { currentTenantScope } from "@semprec/shared";
+import { currentTenantScope } from "@alldots/shared";
 import { createBlob, getBlob } from "../blobs/blobsStore.js";
 import { requireManagedTransaction, requireSingleRow } from "../db/pool.js";
 import { NotFoundError, ValidationError } from "../errors.js";
@@ -8,7 +8,15 @@ import type { BlobRow } from "../types.js";
 
 const SPEECH_GUARD_POLL_MS = 100;
 const SPEECH_OPERATION_LIMIT_MS = 5 * 60_000;
-const guardAdmissions = new WeakMap<Pool, number>();
+/** A tenant's fills at once; two let a second request for the same message wait on the first one's guard. */
+const MAX_TENANT_SPEECH_FILLS = 2;
+
+interface GuardAdmissions {
+  total: number;
+  byTenant: Map<string, number>;
+}
+
+const guardAdmissions = new WeakMap<Pool, GuardAdmissions>();
 
 export class MessageSpeechCapacityError extends Error {
   constructor() {
@@ -17,9 +25,13 @@ export class MessageSpeechCapacityError extends Error {
   }
 }
 
-/** Holds a bounded, tenant-keyed session guard without opening a transaction across I/O. */
+/**
+ * Holds a bounded, tenant-keyed session guard without opening a transaction across I/O. `guardPool` serves guards
+ * only: at most its `max` guards at once and `MAX_TENANT_SPEECH_FILLS` per tenant, and a request over either bound is
+ * refused with `MessageSpeechCapacityError`. `work` must not draw on `guardPool`.
+ */
 export async function withMessageSpeechGuard<T>(
-  pool: Pool,
+  guardPool: Pool,
   messageId: string,
   voice: string,
   signal: AbortSignal,
@@ -27,10 +39,14 @@ export async function withMessageSpeechGuard<T>(
 ): Promise<T> {
   const scope = currentTenantScope();
   if (scope?.kind !== "tenant") throw new Error("Speech guard requires tenant scope");
-  const limit = (pool.options.max ?? 10) - 1;
-  const admitted = guardAdmissions.get(pool) ?? 0;
-  if (limit < 1 || admitted >= limit) throw new MessageSpeechCapacityError();
-  guardAdmissions.set(pool, admitted + 1);
+  const admissions = guardAdmissions.get(guardPool) ?? { total: 0, byTenant: new Map<string, number>() };
+  const tenantAdmitted = admissions.byTenant.get(scope.tenantId) ?? 0;
+  if (admissions.total >= (guardPool.options.max ?? 10) || tenantAdmitted >= MAX_TENANT_SPEECH_FILLS) {
+    throw new MessageSpeechCapacityError();
+  }
+  admissions.total += 1;
+  admissions.byTenant.set(scope.tenantId, tenantAdmitted + 1);
+  guardAdmissions.set(guardPool, admissions);
   const lost = new AbortController();
   const guardedSignal = AbortSignal.any([signal, lost.signal, AbortSignal.timeout(SPEECH_OPERATION_LIMIT_MS)]);
   const key = `semp-message-speech:v1:${scope.tenantId.toLowerCase()}:${messageId.toLowerCase()}:${voice}`;
@@ -44,7 +60,7 @@ export async function withMessageSpeechGuard<T>(
   const onEnd = () => lost.abort(new Error("Speech guard session ended"));
   try {
     guardedSignal.throwIfAborted();
-    client = await pool.connect();
+    client = await guardPool.connect();
     client.on("error", onError);
     client.on("end", onEnd);
     for (;;) {
@@ -96,9 +112,10 @@ export async function withMessageSpeechGuard<T>(
       cleanupFailures.push(error);
     }
   }
-  const remaining = (guardAdmissions.get(pool) ?? 1) - 1;
-  if (remaining === 0) guardAdmissions.delete(pool);
-  else guardAdmissions.set(pool, remaining);
+  admissions.total -= 1;
+  const tenantRemaining = (admissions.byTenant.get(scope.tenantId) ?? 1) - 1;
+  if (tenantRemaining === 0) admissions.byTenant.delete(scope.tenantId);
+  else admissions.byTenant.set(scope.tenantId, tenantRemaining);
   if (failed && cleanupFailures.length)
     throw new AggregateError([failure, ...cleanupFailures], "Speech guard operation and cleanup failed", {
       cause: failure,

@@ -1,0 +1,482 @@
+package cz.alldots.app.presentation
+
+import androidx.lifecycle.viewModelScope
+import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.ItemKind
+import cz.alldots.app.core.TaskRepeat
+import cz.alldots.app.core.TaskStatus
+import cz.alldots.app.domain.CalendarChanges
+import cz.alldots.app.domain.CalendarDay
+import cz.alldots.app.domain.CalendarItemEdit
+import cz.alldots.app.domain.CalendarItemEditStep
+import cz.alldots.app.domain.CalendarSchedule
+import cz.alldots.app.domain.CatalogRepository
+import cz.alldots.app.domain.Choices
+import cz.alldots.app.domain.ClockTime
+import cz.alldots.app.domain.EventAttendanceRepository
+import cz.alldots.app.domain.ItemChange
+import cz.alldots.app.domain.ItemChanges
+import cz.alldots.app.domain.ItemRepository
+import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.Schedule
+import cz.alldots.app.domain.ScheduleRules
+import cz.alldots.app.domain.WorkItem
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+/**
+ * What the Podrobnosti sheet is made of: one item, the catalogs it picks from, the signal to the open lists, an
+ * event's attendance, [serverChanges], the server's reports that the calendar or the invitations changed, and
+ * [calendar], through which the calendar of the window shows the sheet's changes before the server answers them.
+ */
+internal class ItemDetailsDependencies(
+    val items: ItemRepository,
+    val catalog: CatalogRepository,
+    val changes: ItemChanges,
+    val attendance: EventAttendanceRepository,
+    val serverChanges: Flow<Unit>,
+    val calendar: CalendarChanges,
+)
+
+/**
+ * The Podrobnosti sheet of one task or event. Every edit shows at once and is written in turn, each naming the version
+ * the one before it produced; a write that fails shows a notice and loads the item again, so that the sheet shows what
+ * the server holds. Text typed into a field arrives only when it is committed. A change of the title, the place or the
+ * time of an occurrence of a repeating event first asks whether it is for this occurrence alone or for the later ones
+ * too, and is written once it is answered; for the later ones, the series is split at the occurrence. A change of the
+ * title, the place or the time is told to the calendar ([CalendarChanges.edits]) as it is made and again when its write
+ * ended or failed, so the calendar shows it as the sheet does.
+ *
+ * The item is read again whenever the server reports a change of the calendar or the invitations, or the window
+ * learns of a change made outside it ([ItemChanges.elsewhere]; the window's own writes, this sheet's included, are not
+ * read back), unless a write of the sheet is under way: an item the server no longer has closes the sheet
+ * as a delete does, and any other failed read keeps what the sheet shows.
+ *
+ * An event also shows its meeting's attendance, read after the item, again with every load of the item and whenever
+ * the server reports a change of the calendar or the invitations; a failed read keeps what the sheet shows. An answer
+ * shows at once and stays shown until a read returns it or the sheet is left, because the provider applies it later.
+ * Invitees added or removed show at once until the next read after the server took the change. An answer or a change
+ * the server refuses shows a notice and the attendance as read.
+ */
+class ItemDetailsViewModel internal constructor(
+    private val kind: ItemKind,
+    private val itemId: String,
+    private val dependencies: ItemDetailsDependencies,
+) : ScreenViewModel<ItemDetailsState, ItemDetailsAction, ItemDetailsEffect>(ItemDetailsState(kind = kind)) {
+    private var item: WorkItem? = null
+    private var choices: Choices? = null
+    private var loadJob: Job? = null
+    private var choicesJob: Job? = null
+    private val writes = Mutex()
+    private var pendingWrites = 0
+
+    /** The change waiting for the answer to [ItemDetailsState.askingScope]. */
+    private var scoped: ItemChange? = null
+    private val meeting: EventAttendanceFlow? = if (kind == ItemKind.EVENT) {
+        EventAttendanceFlow(
+            dependencies.attendance,
+            viewModelScope,
+            eventId = { item?.id ?: itemId },
+            changed = { publish() },
+            failed = { failure -> update { it.copy(notice = failure) } },
+        )
+    } else {
+        null
+    }
+
+    init {
+        load(silent = false)
+        reloadOnChanges(merge(dependencies.serverChanges, dependencies.changes.elsewhere)) {
+            if (item != null) reread()
+        }
+    }
+
+    override fun onAction(action: ItemDetailsAction) {
+        if (isClosed) return
+        when (action) {
+            ItemDetailsAction.Retry -> load(silent = false)
+            ItemDetailsAction.DismissNotice -> update { it.copy(notice = null) }
+            ItemDetailsAction.LoadChoices -> loadChoices()
+            ItemDetailsAction.Delete -> delete { dependencies.items.delete(it.kind, it.id) }
+            ItemDetailsAction.DeleteFollowing -> delete { dependencies.items.deleteFollowing(it) }
+            is ItemDetailsAction.ApplyScope -> answerScope(action.scope)
+            ItemDetailsAction.CancelScope -> answerScope(null)
+            is ItemDetailsAction.AnswerAttendance -> meeting?.answer(action.reply, action.onlyOccurrence)
+            is ItemDetailsAction.Invite -> meeting?.change(
+                add = action.invitees.map { it.toEventInvitee() },
+                remove = emptyList(),
+                onlyOccurrence = action.onlyOccurrence,
+                mailboxId = action.mailboxId,
+            )
+            is ItemDetailsAction.RemoveAttendee ->
+                meeting?.change(emptyList(), listOf(action.address), action.onlyOccurrence, mailboxId = null)
+            is ItemDetailsAction.OpenPerson -> emit(ItemDetailsEffect.ShowPerson(action.personId))
+            is ItemDetailsAction.SetTitle, ItemDetailsAction.ToggleDone, ItemDetailsAction.Skip,
+            is ItemDetailsAction.SetDescription,
+            is ItemDetailsAction.SetPlace, is ItemDetailsAction.SetFlagged, is ItemDetailsAction.SetReminder,
+            is ItemDetailsAction.SetDate,
+            is ItemDetailsAction.SetTimed, is ItemDetailsAction.SetEnded, is ItemDetailsAction.SetTimeFrom,
+            is ItemDetailsAction.SetTimeTo, is ItemDetailsAction.SetAllDay, is ItemDetailsAction.SetRepeat,
+            is ItemDetailsAction.SetRepeatRule, ItemDetailsAction.SkipOccurrence, is ItemDetailsAction.SetSeriesEnd,
+            is ItemDetailsAction.SelectProject, is ItemDetailsAction.TogglePerson, is ItemDetailsAction.RemoveFile,
+            is ItemDetailsAction.Unlink, is ItemDetailsAction.Relink,
+            -> edit(action)
+        }
+    }
+
+    private fun edit(action: ItemDetailsAction) {
+        val current = item ?: return
+        val change = ItemDetailsChanges.of(action, current) ?: return
+        if (current.asksScope(change)) {
+            scoped = change
+            update { it.copy(askingScope = true) }
+        } else {
+            write(current, change)
+        }
+    }
+
+    /**
+     * Writes the change that asked for [scope]; without one (cancelled) the change is dropped and the sheet shows the
+     * item as it was before it. The question ends in the same state that shows the answer, so no state in between
+     * shows the item without the change.
+     */
+    private fun answerScope(scope: CalendarChangeScope?) {
+        val change = scoped
+        val current = item
+        scoped = null
+        when {
+            change == null || current == null -> update { it.copy(askingScope = false) }
+            scope == null -> publish(asking = false)
+            else -> write(current, change, following = scope == CalendarChangeScope.FUTURE_EVENTS, asking = false)
+        }
+    }
+
+    private fun load(silent: Boolean) {
+        loadJob?.cancel()
+        if (!silent) update { it.copy(phase = ItemDetailsPhase.LOADING, failure = null) }
+        loadJob = viewModelScope.launch {
+            val result = try {
+                // The item's own id, once a write stored an occurrence of a series under one.
+                dependencies.items.load(kind, item?.id ?: itemId)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+            }
+            ensureActive()
+            when (result) {
+                is RepositoryResult.Failure -> update {
+                    if (silent) {
+                        it.copy(notice = it.notice ?: result.kind)
+                    } else {
+                        it.copy(phase = ItemDetailsPhase.ERROR, failure = result.kind)
+                    }
+                }
+                is RepositoryResult.Content -> {
+                    item = result.value
+                    publish()
+                    meeting?.load()
+                }
+            }
+        }
+    }
+
+    /** Reads the item again after a change elsewhere; an answer that comes back while the sheet writes is dropped. */
+    private fun reread() {
+        if (pendingWrites > 0) return
+        loadJob?.cancel()
+        loadJob = viewModelScope.launch {
+            val result = guardedLoad()
+            ensureActive()
+            if (pendingWrites > 0) return@launch
+            when {
+                result is RepositoryResult.Content -> {
+                    item = result.value
+                    publish()
+                    meeting?.load()
+                }
+                result is RepositoryResult.Failure && result.kind == FailureKind.NOT_FOUND ->
+                    emit(ItemDetailsEffect.Deleted)
+                else -> meeting?.load()
+            }
+        }
+    }
+
+    /**
+     * Writes [change] to [current]; [following] writes it to the later occurrences of its series too. [asking] is
+     * whether a question is still shown once the change is.
+     */
+    private fun write(
+        current: WorkItem,
+        change: ItemChange,
+        following: Boolean = false,
+        asking: Boolean = state.value.askingScope,
+    ) {
+        item = current.applied(change)
+        publish(asking = asking)
+        pendingWrites += 1
+        val shown = current.calendarEdit(change, following)
+        shown?.let { dependencies.calendar.edited(CalendarItemEditStep.Made(it)) }
+        viewModelScope.launch {
+            var told = false
+            try {
+                // The answer is applied before the next write starts, so the next write names the version of this one.
+                writes.withLock {
+                    val latest = item ?: current
+                    // A split moves the later occurrences by as far as the change moves this one, so it is measured
+                    // from the occurrence as it was before the change, under the identity the writes before it left.
+                    val target = if (following) current.copy(id = latest.id, version = latest.version) else latest
+                    val first = dependencies.items.guardedUpdate(target, change, following)
+                    // Refused, most often because the item changed elsewhere since it was read: the change the person
+                    // just made is made once more against the item as the server holds it now. A split of a series
+                    // is not made again, since its refusal does not come from a version.
+                    val refused = first is RepositoryResult.Failure && first.kind == FailureKind.REJECTED
+                    val result = if (!following && refused) {
+                        when (val fresh = guardedLoad()) {
+                            is RepositoryResult.Content -> dependencies.items.guardedUpdate(fresh.value, change)
+                            is RepositoryResult.Failure -> first
+                        }
+                    } else {
+                        first
+                    }
+                    ensureActive()
+                    pendingWrites -= 1
+                    told = true
+                    dependencies.calendar.ended(shown, result)
+                    when (result) {
+                        is RepositoryResult.Content -> accept(result.value)
+                        is RepositoryResult.Failure -> {
+                            update { it.copy(notice = result.kind) }
+                            load(silent = true)
+                        }
+                    }
+                }
+            } finally {
+                // A sheet closed while its write is on its way leaves the calendar to read what the server holds.
+                if (!told) dependencies.calendar.ended(shown, null)
+            }
+        }
+    }
+
+    private suspend fun guardedLoad(): RepositoryResult<WorkItem> = try {
+        dependencies.items.load(kind, item?.id ?: itemId)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+    }
+
+    /**
+     * The item as the server holds it after a write; edits still waiting keep what they show and take its identity and
+     * version, which storing an occurrence or splitting its series changes.
+     */
+    private fun accept(written: WorkItem) {
+        val latest = item
+        item = if (pendingWrites == 0 || latest == null) {
+            written
+        } else {
+            latest.copy(id = written.id, version = written.version, series = written.series)
+        }
+        publish()
+        dependencies.changes.announce()
+    }
+
+    private fun delete(operation: suspend (WorkItem) -> RepositoryResult<Unit>) {
+        val current = item ?: return
+        viewModelScope.launch {
+            val result = try {
+                operation(current)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+            }
+            ensureActive()
+            when (result) {
+                is RepositoryResult.Content -> {
+                    dependencies.changes.announce()
+                    emit(ItemDetailsEffect.Deleted)
+                }
+                is RepositoryResult.Failure -> update { it.copy(notice = result.kind) }
+            }
+        }
+    }
+
+    private fun loadChoices() {
+        if (choicesJob?.isActive == true || choices != null) return
+        update { it.copy(choices = ChoicesPhase.LOADING) }
+        choicesJob = viewModelScope.launch {
+            val found = try {
+                val projects = dependencies.catalog.projects()
+                val people = dependencies.catalog.people()
+                if (projects is RepositoryResult.Content && people is RepositoryResult.Content) {
+                    RepositoryResult.Content(Choices(projects.value, people.value))
+                } else {
+                    RepositoryResult.Failure((projects as? RepositoryResult.Failure)?.kind ?: FailureKind.UNAVAILABLE)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+            }
+            ensureActive()
+            when (found) {
+                is RepositoryResult.Content -> choices = found.value
+                is RepositoryResult.Failure -> Unit
+            }
+            publish(choicesFailed = found is RepositoryResult.Failure)
+        }
+    }
+
+    /** Shows the item; [asking] is whether the question of [ItemDetailsState.askingScope] is shown with it. */
+    private fun publish(choicesFailed: Boolean = false, asking: Boolean = state.value.askingScope) {
+        val current = item ?: return
+        val picked = choices
+        update { previous ->
+            current.toState(previous).copy(
+                askingScope = asking,
+                choices = when {
+                    picked != null -> ChoicesPhase.READY
+                    choicesFailed -> ChoicesPhase.ERROR
+                    else -> previous.choices
+                },
+                projectChoices = picked?.projects.orEmpty(),
+                personChoices = picked?.people.orEmpty(),
+                attendance = meeting?.shown,
+                sentAnswer = meeting?.sentReply,
+            )
+        }
+    }
+}
+
+/** Writes [change] to [target], with [following] to the later occurrences of its series too. */
+private suspend fun ItemRepository.guardedUpdate(
+    target: WorkItem,
+    change: ItemChange,
+    following: Boolean = false,
+): RepositoryResult<WorkItem> = try {
+    if (following) updateFollowing(target, change) else update(target, change)
+} catch (cancelled: CancellationException) {
+    throw cancelled
+} catch (_: Exception) {
+    RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+}
+
+/** [this] as it looks while the write of [change] is on its way. */
+private fun WorkItem.applied(change: ItemChange): WorkItem = when (change) {
+    is ItemChange.Title -> copy(title = change.text)
+    is ItemChange.Done -> copy(status = if (change.done) TaskStatus.DONE else TaskStatus.NOT_DONE)
+    ItemChange.WontDo -> copy(status = TaskStatus.WONT_DO)
+    is ItemChange.Description -> copy(description = change.text)
+    is ItemChange.Place -> copy(place = change.text)
+    is ItemChange.Flagged -> copy(flagged = change.flagged)
+    is ItemChange.Reminder -> copy(reminder = change.reminder)
+    is ItemChange.Reschedule -> copy(schedule = change.schedule)
+    is ItemChange.Repeat -> withRepeat(change)
+    is ItemChange.SeriesEnd -> copy(seriesEnd = change.date, repeatRule = repeatRule?.copy(until = change.date))
+    else -> this
+}
+
+private fun WorkItem.withRepeat(change: ItemChange.Repeat): WorkItem = copy(
+    repeat = change.repeat,
+    repeatRule = if (change.repeat == TaskRepeat.NONE) null else change.rule ?: repeatRule,
+)
+
+/**
+ * What the calendar shows of [change] of this item, `null` for a change it does not draw; [following] for the later
+ * occurrences of its series too.
+ */
+private fun WorkItem.calendarEdit(change: ItemChange, following: Boolean): CalendarItemEdit? = when (change) {
+    is ItemChange.Title -> CalendarItemEdit(id, series, title = change.text, following = following)
+    is ItemChange.Place -> CalendarItemEdit(id, series, place = change.text, following = following)
+    is ItemChange.Reschedule -> change.schedule.toCalendarSchedule()?.let {
+        CalendarItemEdit(id, series, schedule = it, following = following)
+    }
+    is ItemChange.Done,
+    ItemChange.WontDo,
+    is ItemChange.Description,
+    is ItemChange.Flagged,
+    is ItemChange.Reminder,
+    is ItemChange.Repeat,
+    is ItemChange.SeriesEnd,
+    ItemChange.SkipOccurrence,
+    is ItemChange.Project,
+    is ItemChange.AddPerson,
+    is ItemChange.RemovePerson,
+    is ItemChange.RemoveFile,
+    is ItemChange.Unlink,
+    is ItemChange.Relink,
+    -> null
+}
+
+/** The schedule as the calendar draws it; `null` without a day, or with a value that is not a day or a time. */
+private fun Schedule.toCalendarSchedule(): CalendarSchedule? {
+    val day = date?.let(CalendarDay::parse)
+    val start = timeFrom?.let(ClockTime::parse)
+    val end = timeTo?.let(ClockTime::parse)
+    val last = endDate?.let(CalendarDay::parse)
+    val read = listOf(timeFrom to start, timeTo to end, endDate to last)
+        .all { (text, value) -> text == null || value != null }
+    return if (day != null && read) CalendarSchedule(day, last, start, end) else null
+}
+
+/**
+ * Tells the calendar how the write of [edit] ended: as [result] says, or, without one, that nothing waits for it any
+ * more. A change the calendar does not draw tells nothing.
+ */
+private fun CalendarChanges.ended(edit: CalendarItemEdit?, result: RepositoryResult<WorkItem>?) {
+    if (edit == null) return
+    val step = when (result) {
+        is RepositoryResult.Content -> CalendarItemEditStep.Ended(edit, result.value.series?.seriesId)
+        is RepositoryResult.Failure -> CalendarItemEditStep.Failed(edit)
+        null -> CalendarItemEditStep.Ended(edit, null)
+    }
+    edited(step)
+}
+
+/** Whether [change] of this occurrence of a repeating event asks if the later occurrences take it too. */
+private fun WorkItem.asksScope(change: ItemChange): Boolean =
+    kind == ItemKind.EVENT && series != null &&
+        (change is ItemChange.Title || change is ItemChange.Place || change is ItemChange.Reschedule)
+
+private fun WorkItem.toState(previous: ItemDetailsState): ItemDetailsState {
+    val schedule: Schedule = schedule
+    return previous.copy(
+        phase = ItemDetailsPhase.CONTENT,
+        failure = null,
+        kind = kind,
+        repeating = kind == ItemKind.EVENT && series != null,
+        title = title,
+        done = status == TaskStatus.DONE,
+        skipped = status == TaskStatus.WONT_DO,
+        missed = status == TaskStatus.MISSED,
+        history = history(),
+        description = description,
+        place = place,
+        flagged = flagged,
+        reminder = reminder,
+        date = schedule.date,
+        endDate = schedule.endDate,
+        timeFrom = schedule.timeFrom,
+        timeTo = schedule.timeTo,
+        allDay = kind == ItemKind.EVENT && schedule.timeFrom == null,
+        lengthMinutes = ScheduleRules.lengthMinutes(schedule),
+        repeat = repeat,
+        repeatRule = repeatRule,
+        seriesEnd = seriesEnd,
+        canSkipOccurrence = canSkipOccurrence,
+        project = project,
+        people = people,
+        files = files,
+        hostEvents = hostEvents,
+        company = company,
+        projectLink = projectLink,
+        peopleLink = peopleLink,
+    )
+}

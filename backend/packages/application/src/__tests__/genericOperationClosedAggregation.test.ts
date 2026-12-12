@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Pool } from "pg";
-import { createTenantZeroUser, getTestPool, inTenantZero, resetDatabase } from "@semprec/data/testSupport";
+import { createTenantZeroUser, getTestPool, inTenantZero, resetDatabase } from "@alldots/data/testSupport";
 import {
   createAgentRun,
   createChokePoint,
@@ -15,8 +15,8 @@ import {
   type DatabaseRow,
   type ItemRow,
   type PropertyRow,
-} from "@semprec/data";
-import { CAPABILITY_IDS, type AuthenticatedActor } from "@semprec/shared";
+} from "@alldots/data";
+import { CAPABILITY_IDS, type AuthenticatedActor } from "@alldots/shared";
 import { createGenericOperationGateway } from "../genericOperationGateway.js";
 
 const metadataResolver: CollectionMetadataResolver = {
@@ -51,7 +51,7 @@ const human = (): AuthenticatedActor => ({ userId, restSession: true });
 
 async function setGrant(actor: AuthenticatedActor, database: DatabaseRow, access: AgentDatabaseAccess) {
   if (actor.agentProjectItemId === undefined) throw new Error("Not an agent actor");
-  // The user-only admin store is not exported from `@semprec/data`, so a fixture writes the decision directly.
+  // The user-only admin store is not exported from `@alldots/data`, so a fixture writes the decision directly.
   await withTransaction(pool, (client) =>
     client.query(
       `INSERT INTO agent_database_grants (project_item_id, database_id, access) VALUES ($1, $2, $3)
@@ -166,7 +166,7 @@ describe("agent filters and rollups over health records through the generic oper
       await expect(count(agent, byRollup)).rejects.toMatchObject(FORBIDDEN);
       expect((await count(human(), byRelation))[0]?.count).toBe(1);
       expect((await count(human(), byRollup))[0]?.count).toBe(1);
-      // A count that filters nothing over a sensitive database stays as it was: this source does not decide it.
+      // Projects is not sensitive, so counting it needs no grant.
       expect((await count(agent))[0]?.count).toBeGreaterThanOrEqual(1);
 
       await setGrant(agent, health, "read");
@@ -241,6 +241,55 @@ describe("agent filters and rollups over health records through the generic oper
       await setGrant(agent, health, "read");
       expect((await facets(agent, filtered))[0]?.all).toBe(1);
       expect((await facets(agent, listing))[0]?.values.map((entry) => entry.value)).toContain(diagnosis.id);
+    });
+  });
+
+  it("answers 403 forbidden to item.count and database.facets over a database the agent's project may not read, whole-call for a batch, and answers with a read grant and for a human", async () => {
+    await inTenantZero(async () => {
+      const agent = await newAgent();
+      await chokePoint.createItem({ databaseId: health.id, properties: { name: "Tracked", status: "monitoring" } });
+      const monitoring = { type: "equals", property: "status", value: "monitoring" };
+      const countHealth = (actor: AuthenticatedActor, entry: { filter?: unknown; groupBy?: string }) =>
+        gateway().invoke("item.count", actor, ALL_CAPABILITIES, { items: [{ databaseId: health.id, ...entry }] });
+      const facetHealth = (actor: AuthenticatedActor) =>
+        gateway().invoke("database.facets", actor, ALL_CAPABILITIES, { databaseId: health.id, facets: ["status"] });
+      const countsOf = { bare: {}, filtered: { filter: monitoring }, grouped: { groupBy: "status" } };
+
+      for (const [name, entry] of Object.entries(countsOf)) {
+        await expect(countHealth(agent, entry), name).rejects.toMatchObject(FORBIDDEN);
+        expect((await countHealth(human(), entry))[0]?.count, name).toBeGreaterThanOrEqual(1);
+      }
+      await expect(facetHealth(agent)).rejects.toMatchObject(FORBIDDEN);
+      expect((await facetHealth(human()))[0]?.values.map((entry) => entry.value)).toContain("monitoring");
+      await expect(
+        gateway().invoke("item.count", agent, ALL_CAPABILITIES, {
+          items: [{ databaseId: projectsDatabase.id }, { databaseId: health.id }],
+        }),
+      ).rejects.toMatchObject(FORBIDDEN);
+
+      const closed = await chokePoint.createDatabase({ name: "Closed for the agent" });
+      await setGrant(agent, closed, "none");
+      await expect(
+        gateway().invoke("item.count", agent, ALL_CAPABILITIES, { items: [{ databaseId: closed.id }] }),
+      ).rejects.toMatchObject(FORBIDDEN);
+      await expect(
+        gateway().invoke("database.facets", agent, ALL_CAPABILITIES, { databaseId: closed.id, facets: ["name"] }),
+      ).rejects.toMatchObject(FORBIDDEN);
+      await expect(
+        gateway().invoke("item.count", agent, ALL_CAPABILITIES, { items: [{ databaseId: projectsDatabase.id }] }),
+      ).resolves.toBeDefined();
+      await expect(
+        gateway().invoke("database.facets", agent, ALL_CAPABILITIES, {
+          databaseId: projectsDatabase.id,
+          facets: ["status"],
+        }),
+      ).resolves.toBeDefined();
+
+      await setGrant(agent, health, "read");
+      for (const [name, entry] of Object.entries(countsOf)) {
+        expect((await countHealth(agent, entry))[0]?.count, name).toBeGreaterThanOrEqual(1);
+      }
+      expect((await facetHealth(agent))[0]?.values.map((entry) => entry.value)).toContain("monitoring");
     });
   });
 

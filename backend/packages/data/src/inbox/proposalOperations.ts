@@ -1,7 +1,9 @@
 import type { PoolClient } from "pg";
+import { listClosedAppModuleDatabaseIds } from "../appModules/closedAppModuleDatabases.js";
 import * as databasesStore from "../chokePoint/databasesStore.js";
-import { SEMPREC_READ_ONLY_MODULE_IDS, PROCESSING_PROPOSALS_MODULE_ID } from "../seed/inboxPipelineKeys.js";
+import { ALLDOTS_READ_ONLY_MODULE_IDS, PROCESSING_PROPOSALS_MODULE_ID } from "../seed/inboxPipelineKeys.js";
 import type { ProposalStep } from "./inboxTickAction.js";
+import { INBOX_TYPE_TARGET_DATABASES } from "./inboxTypeTargets.js";
 
 /**
  * One step as the model names it: `database` is a module id from the writable target catalog (`create`); `itemId`
@@ -29,17 +31,32 @@ export interface WritableProposalTarget {
   name: string;
 }
 
-/** The non-archived system databases a proposal may write to (the Inbox's own are read-only for it). */
+/**
+ * The non-archived system databases a proposal may write to (the Inbox's own are read-only for it), without the
+ * databases of a disabled app module.
+ */
 export async function listWritableProposalTargets(client: PoolClient): Promise<WritableProposalTarget[]> {
+  const closed = await listClosedAppModuleDatabaseIds(client, { lock: "" });
   const databases = await databasesStore.listAllDatabases(client);
   return databases.flatMap((database) =>
     database.system &&
     database.ownerModuleId &&
+    !closed.has(database.id) &&
     database.ownerModuleId !== PROCESSING_PROPOSALS_MODULE_ID &&
-    !SEMPREC_READ_ONLY_MODULE_IDS.includes(database.ownerModuleId)
+    !ALLDOTS_READ_ONLY_MODULE_IDS.includes(database.ownerModuleId)
       ? [{ moduleId: database.ownerModuleId, databaseId: database.id, name: database.name ?? database.ownerModuleId }]
       : [],
   );
+}
+
+/**
+ * The module ids of the Inbox target databases (`INBOX_TYPE_TARGET_DATABASES`) that belong to a disabled app module.
+ * An Inbox type naming one is no choice for recognition.
+ */
+export async function listClosedInboxTargetKeys(client: PoolClient): Promise<ReadonlySet<string>> {
+  const closed = await listClosedAppModuleDatabaseIds(client, { lock: "" });
+  const targets = await databasesStore.getDatabasesByModuleIds(client, INBOX_TYPE_TARGET_DATABASES);
+  return new Set([...targets].flatMap(([moduleId, database]) => (closed.has(database.id) ? [moduleId] : [])));
 }
 
 /**

@@ -2,8 +2,8 @@ import "../domainWriteHooks.js";
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Pool, PoolClient } from "pg";
-import { ModuleRegistry } from "@semprec/module-registry";
-import { runInTenant } from "@semprec/shared";
+import { ModuleRegistry } from "@alldots/module-registry";
+import { runInTenant } from "@alldots/shared";
 import {
   assertReaderDatabaseAccess,
   assertWriterDatabaseAccess,
@@ -12,6 +12,8 @@ import {
   type DatabaseReader,
 } from "../agentGrants/agentDatabaseAccess.js";
 import { setAgentDatabaseGrant } from "../agentGrants/agentDatabaseGrantsAdminStore.js";
+import { createPatchAppModulesRouteHandler } from "../appModules/appModulesRoutes.js";
+import type { AppModulesPatch } from "../appModules/appModulesStore.js";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { createRelationIfAbsentWithClient } from "../chokePoint/relationOps.js";
@@ -58,6 +60,12 @@ function inTransaction<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
   return inTenant(() => withTransaction(dataPool, fn));
 }
 
+/** The production write of the switches: `PATCH /api/app-modules`. */
+async function setModules(modules: AppModulesPatch): Promise<void> {
+  const answer = await inTenant(() => createPatchAppModulesRouteHandler(dataPool)({ body: { modules } }));
+  expect(answer.status).toBe(200);
+}
+
 const externalWriter = (): WriterIdentity => ({
   writerKind: "agent",
   onBehalfOfUserId: randomUUID(),
@@ -89,7 +97,7 @@ function check(reader: DatabaseReader, databaseId: string, access: "read" | "wri
 describe("an external client's access to databases (issue #1998)", () => {
   beforeAll(async () => {
     adminPool = getTestPool();
-    dataPool = await createRuntimeRolePool(adminPool, "semprec_data");
+    dataPool = await createRuntimeRolePool(adminPool, "alldots_data");
     await resetDatabase(adminPool);
     tenantId = await createTestTenant(adminPool);
     await inTenant(() => seedSystem(dataPool, createViewTypeRegistry()));
@@ -219,14 +227,21 @@ describe("an external client's access to databases (issue #1998)", () => {
     });
 
     it("lists the sensitive databases as unreadable and no other", async () => {
-      const open = await newUserDatabase("Open for the list");
-      const unreadable = await inTransaction((client) => listUnreadableDatabaseIds(client, EXTERNAL));
-      const sensitiveIds = await Promise.all(
-        SENSITIVE_DATABASE_KEYS.map(async (key) => (await systemDatabase(key)).id),
-      );
-      expect([...unreadable].sort()).toEqual([...sensitiveIds].sort());
-      expect(unreadable.has(open.id)).toBe(false);
-      expect(unreadable.has(tasks.id)).toBe(false);
+      // A new tenant starts with every app module off, and a database of an app module that is off is unreadable too.
+      const every = { books: true, movies: true, recipes: true };
+      await setModules(every);
+      try {
+        const open = await newUserDatabase("Open for the list");
+        const unreadable = await inTransaction((client) => listUnreadableDatabaseIds(client, EXTERNAL));
+        const sensitiveIds = await Promise.all(
+          SENSITIVE_DATABASE_KEYS.map(async (key) => (await systemDatabase(key)).id),
+        );
+        expect([...unreadable].sort()).toEqual([...sensitiveIds].sort());
+        expect(unreadable.has(open.id)).toBe(false);
+        expect(unreadable.has(tasks.id)).toBe(false);
+      } finally {
+        await setModules({ books: false, movies: false, recipes: false });
+      }
     });
   });
 

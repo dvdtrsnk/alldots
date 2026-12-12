@@ -1,5 +1,5 @@
-import type { ModuleManifest } from "@semprec/module-registry";
-import { CAPABILITY_IDS } from "@semprec/shared";
+import type { ModuleManifest } from "@alldots/module-registry";
+import { CAPABILITY_IDS } from "@alldots/shared";
 import type { Pool } from "pg";
 import { createHeartbeatTriggerTool } from "../scheduler/heartbeatAgentTools.js";
 import type { HeartbeatRuleKindRegistry } from "../scheduler/rule.js";
@@ -39,6 +39,7 @@ export {
   createGetNotificationPreferencesRouteHandler,
   createPatchNotificationPreferencesRouteHandler,
 } from "../notifications/notificationPreferencesRoutes.js";
+export { createGetAppModulesRouteHandler, createPatchAppModulesRouteHandler } from "../appModules/appModulesRoutes.js";
 export { createBadgeCountsRouteHandler } from "../notifications/badgeCountsRoute.js";
 export { createTriggerHeartbeatRouteHandler } from "../scheduler/triggerHeartbeatRoute.js";
 export { createSetHeartbeatEnabledRouteHandler } from "../scheduler/setHeartbeatEnabledRoute.js";
@@ -215,6 +216,22 @@ export const manifest: ModuleManifest = {
       path: "/api/notification-preferences",
       handlerExport: "createPatchNotificationPreferencesRouteHandler",
       // The first change inserts the caller's row and the update commits with it in one transaction.
+      justification: "transactional-semantics",
+    },
+    {
+      name: "getAppModules",
+      method: "GET",
+      path: "/api/app-modules",
+      handlerExport: "createGetAppModulesRouteHandler",
+      // The Settings screen's app module switches, and a client's entry points: one row per catalog key.
+      justification: "single-consumer-read",
+    },
+    {
+      name: "patchAppModules",
+      method: "PATCH",
+      path: "/api/app-modules",
+      handlerExport: "createPatchAppModulesRouteHandler",
+      // The named rows are made to exist, locked, written and read back in one transaction; the invalidations follow its commit.
       justification: "transactional-semantics",
     },
     {

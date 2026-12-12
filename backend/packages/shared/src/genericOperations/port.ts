@@ -35,6 +35,7 @@ export interface OutputByOperation {
   "property.delete": Property;
   "property.option.add": PropertyOption;
   "property.option.update": PropertyOption;
+  "property.option.remove": void;
   "view.list": Page<View>;
   "view.get": View;
   "view.create": View;
@@ -82,6 +83,7 @@ export interface PropertyOption {
   key: string;
   label: string;
   color?: string;
+  icon?: string;
 }
 
 /** One change a stored update made to a page's blocks, as `page.changes` lists it. */
@@ -151,7 +153,16 @@ export interface PageSummary {
   docId: string | null;
   kind: "page";
   title: string;
-  blocks: Array<{ id: string; type: string; indent: number; done: boolean; text: string; pageId?: string }>;
+  blocks: Array<{
+    id: string;
+    type: string;
+    indent: number;
+    done: boolean;
+    /** A toggle heading; false on every type but `h1`-`h3`. */
+    toggle: boolean;
+    text: string;
+    pageId?: string;
+  }>;
   blockCount: number;
   subpageCount: number;
   headings: Array<{ id: string; type: string; text: string }>;
@@ -162,7 +173,10 @@ export interface PageSummary {
     title: string;
     databaseKey: string | null;
     journal?: { type: string; period: string };
-    /** An ancestor in a database the agent's project may not read: only its id, no title and no database key. */
+    /**
+     * An ancestor in a database the agent's project may not read: only its id, no title and no database key. An
+     * ancestor in a closed app-module database is left out of the trail.
+     */
     hidden?: true;
   }> | null;
 }
@@ -247,6 +261,10 @@ export interface GenericApplicationPort {
     actor: AuthenticatedActor,
     input: InputByOperation["property.option.update"],
   ): Promise<OutputByOperation["property.option.update"]>;
+  removePropertyOption(
+    actor: AuthenticatedActor,
+    input: InputByOperation["property.option.remove"],
+  ): Promise<OutputByOperation["property.option.remove"]>;
   listViews(actor: AuthenticatedActor, input: InputByOperation["view.list"]): Promise<OutputByOperation["view.list"]>;
   getView(actor: AuthenticatedActor, input: InputByOperation["view.get"]): Promise<OutputByOperation["view.get"]>;
   createView(

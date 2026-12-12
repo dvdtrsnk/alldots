@@ -2,7 +2,7 @@ import "../domainWriteHooks.js";
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Pool } from "pg";
-import { runAsSystem, runInTenant } from "@semprec/shared";
+import { runAsSystem, runInTenant } from "@alldots/shared";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
 import {
   createRelationWithClient,
@@ -17,6 +17,8 @@ import { seedSystem } from "../seed/seedSystem.js";
 import { setInvalidationHook, type InvalidationEvent } from "../realtimeHook.js";
 import type { ItemRow } from "../types.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
+import { UNGUARDED_MAIL_SYNC_PASS } from "../testSupport/mailSyncPass.js";
+import { fakeFetchedMessage, fakeImapRange } from "../testSupport/fakeImapMessages.js";
 
 describe("relation invalidations", () => {
   let admin: Pool;
@@ -25,7 +27,7 @@ describe("relation invalidations", () => {
   let tenant: string;
   beforeAll(async () => {
     admin = getTestPool();
-    pool = await createRuntimeRolePool(admin, "semprec_data");
+    pool = await createRuntimeRolePool(admin, "alldots_data");
     cp = createChokePoint(pool);
   });
   beforeEach(async () => {
@@ -35,14 +37,14 @@ describe("relation invalidations", () => {
     tenant = await createTestTenant(admin);
     await runInTenant(tenant, () => seedSystem(pool));
     await pool.end();
-    pool = await createRuntimeRolePool(admin, "semprec_data");
+    pool = await createRuntimeRolePool(admin, "alldots_data");
     pool.options.max = 1;
     const role = await runAsSystem("test:verify-runtime-role", () =>
       pool.query<{ role_name: string; rolsuper: boolean; rolbypassrls: boolean }>(
         "SELECT current_user::text AS role_name, rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user",
       ),
     );
-    expect(role.rows).toEqual([{ role_name: "semprec_data", rolsuper: false, rolbypassrls: false }]);
+    expect(role.rows).toEqual([{ role_name: "alldots_data", rolsuper: false, rolbypassrls: false }]);
     cp = createChokePoint(pool);
   });
   afterAll(async () => {
@@ -116,6 +118,7 @@ describe("relation invalidations", () => {
         {
           scope: "relation",
           databaseId: source.id,
+          counterpartDatabaseId: target.id,
           itemId: from.id,
           propertyKey: "links",
           op: "delete",
@@ -126,6 +129,7 @@ describe("relation invalidations", () => {
       expect(events).toContainEqual({
         scope: "relation",
         databaseId: target.id,
+        counterpartDatabaseId: source.id,
         itemId: firstTarget.id,
         propertyKey: null,
         op: "delete",
@@ -134,11 +138,58 @@ describe("relation invalidations", () => {
       expect(events).toContainEqual({
         scope: "relation",
         databaseId: target.id,
+        counterpartDatabaseId: source.id,
         itemId: targets[1]?.id,
         propertyKey: null,
         op: "put",
         userId: actor,
       });
+    }));
+
+  it("keeps one target-end event per counterpart database when one-way edges from two databases write the same item", async () =>
+    runInTenant(tenant, async () => {
+      const wishList = await cp.createDatabase({ name: "Wish list" });
+      const movies = await cp.createDatabase({ name: "Watched movies" });
+      const people = await cp.createDatabase({ name: "People" });
+      const wanted = await cp.createRelationProperty({
+        sourceDatabaseId: wishList.id,
+        targetDatabaseId: people.id,
+        key: "wanted",
+        name: "Wanted",
+      });
+      const watchedWith = await cp.createRelationProperty({
+        sourceDatabaseId: movies.id,
+        targetDatabaseId: people.id,
+        key: "watchedWith",
+        name: "Watched with",
+      });
+      const wish = await cp.createItem({ databaseId: wishList.id, properties: {} });
+      const movie = await cp.createItem({ databaseId: movies.id, properties: {} });
+      const person = await cp.createItem({ databaseId: people.id, properties: {} });
+      const events: InvalidationEvent[] = [];
+      setInvalidationHook((event) => events.push(event));
+
+      await withTransaction(pool, async (client) => {
+        await createRelationWithClient(client, {
+          relationPropertyId: wanted.property.id,
+          callerItemId: wish.id,
+          targetItemId: person.id,
+        });
+        await createRelationWithClient(client, {
+          relationPropertyId: watchedWith.property.id,
+          callerItemId: movie.id,
+          targetItemId: person.id,
+        });
+      });
+
+      const personEvents = events.filter((event) => event.scope === "relation" && event.itemId === person.id);
+      expect(personEvents).toHaveLength(2);
+      expect(personEvents).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ databaseId: people.id, counterpartDatabaseId: wishList.id, propertyKey: null }),
+          expect.objectContaining({ databaseId: people.id, counterpartDatabaseId: movies.id, propertyKey: null }),
+        ]),
+      );
     }));
 
   it("announces committed metadata replacement at both ends and ignores a missing delete", async () =>
@@ -167,6 +218,7 @@ describe("relation invalidations", () => {
         {
           scope: "relation",
           databaseId: source.id,
+          counterpartDatabaseId: target.id,
           itemId: from.id,
           propertyKey: "links",
           op: "metadata",
@@ -175,6 +227,7 @@ describe("relation invalidations", () => {
         {
           scope: "relation",
           databaseId: target.id,
+          counterpartDatabaseId: source.id,
           itemId: to.id,
           propertyKey: "backlinks",
           op: "metadata",
@@ -232,24 +285,27 @@ describe("relation invalidations", () => {
           return [{ path: "All Mail", specialUse: "\\All" }];
         },
         async selectFolder() {
-          return { uidvalidity: 1, uidnext: 2, highestModSeq: null };
+          return { uidvalidity: 1, uidnext: 2, highestModSeq: null, messages: 0 };
         },
         async fetchMessagesSince() {
-          return [
-            {
-              uid: 1,
-              message: {
-                messageId: "<labels@example.test>",
-                envelope: { from: { address: "sender@example.test" } },
-                subject: "Labels",
-                attachments: [],
-                gmailLabels: Array.from({ length: 9 }, (_, i) => `Label ${i}`),
-              },
-            },
-          ];
+          return fakeImapRange([]);
         },
-        async fetchVanishedSince() {
-          return [];
+        async fetchMessagesBefore() {
+          return fakeImapRange([
+            fakeFetchedMessage(1, {
+              messageId: "<labels@example.test>",
+              envelope: { from: { address: "sender@example.test" } },
+              subject: "Labels",
+              attachments: [],
+              gmailLabels: Array.from({ length: 9 }, (_, i) => `Label ${i}`),
+            }),
+          ]);
+        },
+        async fetchSnippets() {
+          return new Map();
+        },
+        async fetchChangesSince() {
+          return { flags: [], vanished: [] };
         },
         async fetchAllUids() {
           return [1];
@@ -263,20 +319,19 @@ describe("relation invalidations", () => {
       const events: InvalidationEvent[] = [];
       setInvalidationHook((event) => events.push(event));
       const folderPropertyId = propertyId(emailProperties, "folder");
-      await withTransaction(pool, (client) =>
-        reconcileImapAccount(client, imap, {
-          mailboxItemId: mailbox.id,
-          emailsDatabaseId,
-          filesDatabaseId,
-          foldersDatabaseId,
-          folderRelationPropertyId: folderPropertyId,
-          mailboxFolderRelationPropertyId: propertyId(folderProperties, "mailbox"),
-          attachmentsRelationPropertyId: propertyId(emailProperties, "attachments"),
-          storage,
-          storageKeyPrefix: "test",
-          folderPaths: ["All Mail"],
-        }),
-      );
+      await reconcileImapAccount(pool, imap, {
+        mailboxItemId: mailbox.id,
+        emailsDatabaseId,
+        filesDatabaseId,
+        foldersDatabaseId,
+        folderRelationPropertyId: folderPropertyId,
+        mailboxFolderRelationPropertyId: propertyId(folderProperties, "mailbox"),
+        attachmentsRelationPropertyId: propertyId(emailProperties, "attachments"),
+        storage,
+        storageKeyPrefix: "test",
+        folderPaths: ["All Mail"],
+        pass: UNGUARDED_MAIL_SYNC_PASS,
+      });
       const { rows } = await pool.query<{ id: string }>("SELECT id FROM items WHERE database_id = $1", [
         emailsDatabaseId,
       ]);

@@ -1,5 +1,5 @@
 import type { Pool, PoolClient } from "pg";
-import { runAsSystem } from "@semprec/shared";
+import { runAsSystem } from "@alldots/shared";
 import { MIN_PASSWORD_LENGTH, type PublicUser } from "../auth/authActions.js";
 import { normalizeDisplayName } from "../auth/displayName.js";
 import { hashPassword } from "../auth/passwordHash.js";
@@ -24,7 +24,7 @@ export interface AcceptInvitationInput {
 /** Seeds a tenant's system databases and activates it; tests may inject another. */
 export type ProvisionTenant = (pool: Pool, tenantId: string) => Promise<unknown>;
 
-interface InviteRef {
+export interface InviteRef {
   id: string;
   email: string;
 }
@@ -56,6 +56,17 @@ async function findUsableInvite(pool: Pool, tokenHash: string): Promise<InviteRe
   return rows[0] ?? null;
 }
 
+/**
+ * The unlocked lookup an external sign-in's start makes for the raw `token`, answering the same `NotFoundError("Not
+ * found")` as `acceptInvitation` for every unusable one. Only a check before the provider round trip: the callback
+ * decides under `lockUsableInviteById`.
+ */
+export async function findUsableInvitation(pool: Pool, token: string): Promise<InviteRef> {
+  const invite = await runAsSystem("invitation-lookup", () => findUsableInvite(pool, hashToken(token)));
+  if (!invite) throw new NotFoundError("Not found");
+  return invite;
+}
+
 /** The decisive lookup, locked inside the acceptance transaction. */
 async function lockUsableInvite(client: PoolClient, tokenHash: string): Promise<InviteRef | null> {
   const { rows } = await client.query<InviteRef>(
@@ -67,13 +78,24 @@ async function lockUsableInvite(client: PoolClient, tokenHash: string): Promise<
   return rows[0] ?? null;
 }
 
+/** `lockUsableInvite` for an invitation an external sign-in's state names by id. */
+export async function lockUsableInviteById(client: PoolClient, inviteId: string): Promise<InviteRef | null> {
+  const { rows } = await client.query<InviteRef>(
+    `SELECT id, email FROM invites
+      WHERE id = $1 AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > now()
+      FOR UPDATE`,
+    [inviteId],
+  );
+  return rows[0] ?? null;
+}
+
 /**
  * Creates the invited person's `member` account in `tenantId`. An account that already holds the
  * address makes the invitation unusable; the caller's transaction rolls back the tenant created with it.
  */
 async function createInvitedUser(
   client: PoolClient,
-  input: { email: string; passwordHash: string; tenantId: string; displayName: string | null },
+  input: { email: string; passwordHash: string | null; tenantId: string; displayName: string | null },
 ): Promise<UserRow> {
   try {
     return await createUser(client, {
@@ -87,6 +109,54 @@ async function createInvitedUser(
     if (isUniqueViolation(err, "users_email_key")) throw new NotFoundError("Not found");
     throw err;
   }
+}
+
+export interface InvitedAccount {
+  tenantId: string;
+  user: UserRow;
+}
+
+/**
+ * In the caller's transaction, after `invite` was locked usable: the tenant in `provisioning`, the `member` account
+ * with the invitation's address, and the invitation marked accepted. Throws `NotFoundError("Not found")` when the
+ * address already has an account.
+ */
+export async function createInvitedAccount(
+  client: PoolClient,
+  input: { invite: InviteRef; passwordHash: string | null; displayName: string | null },
+): Promise<InvitedAccount> {
+  const tenantId = await createTenant(client, "provisioning");
+  const user = await createInvitedUser(client, {
+    email: input.invite.email,
+    passwordHash: input.passwordHash,
+    tenantId,
+    displayName: input.displayName,
+  });
+  const marked = await client.query("UPDATE invites SET accepted_at = now() WHERE id = $1 AND accepted_at IS NULL", [
+    input.invite.id,
+  ]);
+  requireAffectedRows(marked, "marking the invitation accepted");
+  return { tenantId, user };
+}
+
+/**
+ * After the acceptance committed: `provision` seeds and activates the tenant, then the system projects get their
+ * guidance rows. A failure is logged with the tenant id only and rethrown.
+ */
+export async function provisionInvitedAccount(
+  pool: Pool,
+  account: InvitedAccount,
+  provision: ProvisionTenant = provisionTenant,
+): Promise<void> {
+  try {
+    await provision(pool, account.tenantId);
+  } catch (err) {
+    // The tenant id only: no email, token or error text, which can carry user content.
+    logger.error({ tenantId: account.tenantId }, "invitation_provisioning_failed");
+    throw err;
+  }
+  // The system projects exist only once the tenant is provisioned.
+  await seedAccountSystemProjectGuidance(pool, account.tenantId, account.user.id);
 }
 
 /**
@@ -122,25 +192,10 @@ export async function acceptInvitation(
     const accepted = await withTransaction(pool, async (client) => {
       const invite = await lockUsableInvite(client, tokenHash);
       if (!invite) throw new NotFoundError("Not found");
-      const tenantId = await createTenant(client, "provisioning");
-      const user = await createInvitedUser(client, { email: invite.email, passwordHash, tenantId, displayName });
-      const marked = await client.query(
-        "UPDATE invites SET accepted_at = now() WHERE id = $1 AND accepted_at IS NULL",
-        [invite.id],
-      );
-      requireAffectedRows(marked, "marking the invitation accepted");
-      return { tenantId, user };
+      return createInvitedAccount(client, { invite, passwordHash, displayName });
     });
 
-    try {
-      await provision(pool, accepted.tenantId);
-    } catch (err) {
-      // The tenant id only: no email, token or error text, which can carry user content.
-      logger.error({ tenantId: accepted.tenantId }, "invitation_provisioning_failed");
-      throw err;
-    }
-    // The system projects exist only once the tenant is provisioned.
-    await seedAccountSystemProjectGuidance(pool, accepted.tenantId, accepted.user.id);
+    await provisionInvitedAccount(pool, accepted, provision);
     return toPublicUser(accepted.user);
   });
 }

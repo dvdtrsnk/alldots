@@ -2,7 +2,7 @@ import "../domainWriteHooks.js";
 import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Pool } from "pg";
-import { runAsSystem, runInTenant } from "@semprec/shared";
+import { runAsSystem, runInTenant } from "@alldots/shared";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
 import { lockItemById } from "../chokePoint/itemsStore.js";
 import { itemDeleteWithClient } from "../chokePoint/itemTrash.js";
@@ -221,7 +221,7 @@ async function whileHolding(
 describe("POST /api/tasks/series/:seriesId/occurrences/:date (issue #1720)", () => {
   beforeAll(async () => {
     admin = getTestPool();
-    pool = await createRuntimeRolePool(admin, "semprec_data");
+    pool = await createRuntimeRolePool(admin, "alldots_data");
     const role = await runAsSystem("test:role", () =>
       pool.query<{ rolsuper: boolean; rolbypassrls: boolean }>(
         "SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user",
@@ -496,6 +496,23 @@ describe("POST /api/tasks/series/:seriesId/occurrences/:date (issue #1720)", () 
     const before = [await occurrences(seriesId), await stored(currentId)];
     expect((await refusal(post(seriesId, date, { status: "done" }))).details).toEqual({ field: "occurrenceDate" });
     expect([await occurrences(seriesId), await stored(currentId)]).toEqual(before);
+  });
+
+  it("completes a stored occurrence of a floating series that is off the anchor's steps", async () => {
+    const { seriesId } = await series({ mode: "floating", rule: { unit: "days", n: 3 } });
+    // Done a day late, a floating series continues three days from the completion: the 18th is off the anchor's steps.
+    const late = await runInTenant(tenant, () =>
+      createSeriesOccurrence(pool, {
+        databaseId: tasksId,
+        seriesId,
+        occurrenceDate: "2026-10-18",
+        status: "notDone",
+      }),
+    );
+    const response = await post(seriesId, "2026-10-18", { status: "done" });
+    expect(response.status).toBe(200);
+    expect(response.item.id).toBe(late);
+    expect((await stored(late)).properties).toMatchObject({ status: "done", occurrenceDate: "2026-10-18" });
   });
 
   it("refuses a stored occurrence whose date the rule does not give, and leaves it unchanged", async () => {

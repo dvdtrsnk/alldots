@@ -10,7 +10,7 @@ type UserDbRow = {
   id: string;
   email: string;
   display_name: string | null;
-  password_hash: string;
+  password_hash: string | null;
   locale: string;
   created_at: Date;
 };
@@ -28,7 +28,8 @@ function mapRow(row: UserDbRow): UserRow {
 
 export interface CreateUserInput {
   email: string;
-  passwordHash: string;
+  /** `null` for an account an external identity creates; it can get a password through a reset. */
+  passwordHash: string | null;
   /** Column default (`cs`) when omitted. */
   locale?: string;
   /** Optional in the type, but `users.tenant_id` is NOT NULL: omitting it fails with `23502`. */

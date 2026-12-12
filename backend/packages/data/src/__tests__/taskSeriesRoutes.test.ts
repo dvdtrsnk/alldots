@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
-import { runAsSystem, runInTenant } from "@semprec/shared";
+import { runAsSystem, runInTenant } from "@alldots/shared";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
 import { updateItemWithClient } from "../chokePoint/itemWrites.js";
 import { createViewTypeRegistry } from "../chokePoint/viewTypeRegistry.js";
@@ -84,7 +84,7 @@ async function refusal(write: Promise<unknown>): Promise<ValidationError> {
 describe("PATCH /api/tasks/series/:seriesId (issue #1667)", () => {
   beforeAll(async () => {
     admin = getTestPool();
-    pool = await createRuntimeRolePool(admin, "semprec_data");
+    pool = await createRuntimeRolePool(admin, "alldots_data");
     const role = await runAsSystem("test:role", () =>
       pool.query<{ rolsuper: boolean; rolbypassrls: boolean }>(
         "SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user",
@@ -124,6 +124,7 @@ describe("PATCH /api/tasks/series/:seriesId (issue #1667)", () => {
       timeFrom: "08:00",
       timeTo: null,
       notifications: false,
+      alarm: false,
       flagged: false,
       description: null,
     });
@@ -135,6 +136,26 @@ describe("PATCH /api/tasks/series/:seriesId (issue #1667)", () => {
     expect(await template(seriesId)).toMatchObject({ timeFrom: "08:00" });
     expect((await stored(currentId)).properties).toMatchObject({ timeFrom: "08:00", time: "08:00" });
     expect((await stored(future)).properties).toMatchObject({ timeFrom: "08:00", date: "2026-10-18" });
+  });
+
+  it("turns the alarm on in the template and on the current open occurrence", async () => {
+    const { seriesId, currentId } = await series();
+    const response = await patchSeries(seriesId, { notifications: true, alarm: true });
+    expect(response.status).toBe(200);
+    expect(seriesBody.parse(response.body).template).toMatchObject({ notifications: true, alarm: true });
+    expect(await template(seriesId)).toMatchObject({ notifications: true, alarm: true });
+    expect((await stored(currentId)).properties).toMatchObject({ notifications: true, alarm: true });
+  });
+
+  it("reads a template stored before the alarm existed as one that rings no alarm", async () => {
+    const { seriesId } = await series();
+    // A template written by a release before `alarm` existed; no write path can produce it any more.
+    await runInTenant(tenant, () =>
+      pool.query("UPDATE task_recurrence SET template = template - 'alarm' WHERE series_id = $1::uuid", [seriesId]),
+    );
+    expect(await template(seriesId)).not.toHaveProperty("alarm");
+    const response = await patchSeries(seriesId, { timeFrom: "08:00" });
+    expect(seriesBody.parse(response.body).template).toMatchObject({ timeFrom: "08:00", alarm: false });
   });
 
   it("reaches the open materialized occurrences for a series id sent in upper case, and answers with the stored id", async () => {
@@ -215,6 +236,7 @@ describe("PATCH /api/tasks/series/:seriesId (issue #1667)", () => {
     ["an end before the start", { timeFrom: "10:00", timeTo: "09:00" }, "timeTo"],
     ["an end without a start", { timeTo: "09:00" }, "timeTo"],
     ["a checkbox that is no boolean", { flagged: "yes" }, "flagged"],
+    ["an alarm that is no boolean", { alarm: "yes" }, "alarm"],
     ["a description that is no text", { description: 5 }, "description"],
     ["a body that is no object", [], "body"],
   ])("refuses %s like the item write, with 400 on the field", async (_label, body, field) => {

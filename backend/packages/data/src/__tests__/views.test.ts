@@ -4,10 +4,12 @@ import { getTestPool, resetDatabase } from "../testSupport/testDb.js";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
 import { type Actor } from "../chokePoint/authorization.js";
 import * as viewsStore from "../chokePoint/viewsStore.js";
+import { viewDeleteWithClient } from "../chokePoint/viewOps.js";
+import { withTransaction } from "../db/pool.js";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "../errors.js";
 import { createViewTypeRegistry, registerViewType, type ViewTypeRegistry } from "../chokePoint/viewTypeRegistry.js";
 import { seedSystem } from "../seed/seedSystem.js";
-import { ModuleRegistry } from "@semprec/module-registry";
+import { ModuleRegistry } from "@alldots/module-registry";
 import { resolveProperty } from "../manifest/catalogResolution.js";
 
 let pool: Pool;
@@ -299,6 +301,46 @@ describe("views", () => {
       await expect(
         chokePoint.addViewItem({ viewId: curated.id, itemId: item.id, actor: agentActor(agentB) }),
       ).rejects.toBeInstanceOf(ForbiddenError);
+    });
+
+    it("a delete that loses a race to a concurrent delete of the same view answers not found", async () => {
+      const db = await makeTasksDb();
+      const view = await chokePoint.createView({ databaseId: db.id, type: "table", name: "Raced" });
+      let releaseWinner!: () => void;
+      const winnerMayCommit = new Promise<void>((resolve) => (releaseWinner = resolve));
+      let winnerDeleted!: () => void;
+      const winnerHasDeleted = new Promise<void>((resolve) => (winnerDeleted = resolve));
+      const winner = withTransaction(pool, async (client) => {
+        await viewDeleteWithClient(client, view.id, userActor);
+        winnerDeleted();
+        await winnerMayCommit;
+      });
+      await winnerHasDeleted;
+
+      const loser = chokePoint.deleteView({ id: view.id, actor: userActor });
+      const loserOutcome = loser.then(
+        () => null,
+        (err: unknown) => err,
+      );
+      for (let attempt = 0; attempt < 200; attempt++) {
+        const { rows } = await pool.query<{ waiting: number }>(
+          `SELECT count(*)::int AS waiting FROM pg_stat_activity
+           WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE 'DELETE FROM views%'`,
+        );
+        if ((rows[0]?.waiting ?? 0) > 0) break;
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      releaseWinner();
+      await winner;
+
+      expect(await loserOutcome).toBeInstanceOf(NotFoundError);
+    });
+
+    it("an uncontended delete answers the row it deleted", async () => {
+      const db = await makeTasksDb();
+      const view = await chokePoint.createView({ databaseId: db.id, type: "table", name: "Alone" });
+      expect(await chokePoint.deleteView({ id: view.id, actor: userActor })).toEqual(view);
+      expect(await chokePoint.getView(view.id)).toBeNull();
     });
 
     it("agent A can mutate its own view", async () => {

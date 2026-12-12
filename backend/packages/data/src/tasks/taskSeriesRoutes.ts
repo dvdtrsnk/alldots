@@ -10,14 +10,13 @@ import { normalizeWallClockTime } from "../timezone.js";
 import type { ItemRow } from "../types.js";
 import {
   getTaskRecurrenceBySeriesId,
-  publicTaskRecurrenceTemplate,
   updateTaskRecurrenceTemplate,
   type TaskRecurrenceTemplate,
 } from "./taskRecurrenceStore.js";
 import type { CustomRouteResult, RouteParams, RouteBody, RouteUser } from "../customRoute.js";
 
-/** The template fields a series edit may change; every other key, `persistent` included, is refused by name. */
-const TEMPLATE_FIELDS = ["name", "timeFrom", "timeTo", "notifications", "flagged", "description"] as const;
+/** The template fields a series edit may change; every other key is refused by name. */
+const TEMPLATE_FIELDS = ["name", "timeFrom", "timeTo", "notifications", "alarm", "flagged", "description"] as const;
 type TemplateField = (typeof TEMPLATE_FIELDS)[number];
 const TEMPLATE_FIELD_SET: ReadonlySet<string> = new Set(TEMPLATE_FIELDS);
 
@@ -64,6 +63,7 @@ function parsePatch(body: unknown): Partial<TaskRecurrenceTemplate> {
         patch.timeTo = normalizeWallClockTime(value, { field: "timeTo", allow2400: true });
         break;
       case "notifications":
+      case "alarm":
       case "flagged":
         patch[key] = boolean(value, key);
         break;
@@ -164,7 +164,7 @@ export function createTaskSeriesPatchRouteHandler(pool: Pool) {
         status: 200,
         body: {
           seriesId,
-          template: publicTaskRecurrenceTemplate(template),
+          template,
           recurrence: after?.properties.recurrence ?? null,
           currentInstanceId: current.id,
         },

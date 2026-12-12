@@ -25,8 +25,9 @@ final class CalendarAgendaViewModelTests: XCTestCase {
         let viewModel = CalendarAgendaViewModel(model: model, router: AgendaRouterSpy())
         viewModel.retry()
         viewModel.loadMore()
+        viewModel.search("Invoice")
         viewModel.open(task)
-        XCTAssertEqual(model.actions, [.retry, .loadMore, .open(id: "t1")])
+        XCTAssertEqual(model.actions, [.retry, .loadMore, .search("Invoice"), .open(id: "t1")])
     }
 
     @MainActor
@@ -40,6 +41,22 @@ final class CalendarAgendaViewModelTests: XCTestCase {
         model.emit(.openDetails(kind: .task, id: "t1"))
         for _ in 0..<200 where router.calls.count < 2 { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertEqual(router.calls, ["details e1 event 2026-11-16", "details t1 task 2026-11-17"])
+    }
+
+    @MainActor
+    func testOpeningASearchMatchShowsItsDetailsOnItsDay() async throws {
+        let past = CalendarAgendaEntry(id: "p1", kind: .event, title: "Earlier", allDay: true)
+        var state = content
+        state.searchPhase = .results
+        state.matches = [CalendarAgendaDay(day: "2026-10-01", entries: [past])]
+        let model = ScriptedCalendarAgendaScreenModel(state: state)
+        let router = AgendaRouterSpy()
+        let viewModel = CalendarAgendaViewModel(model: model, router: router)
+        let observer = Task { await viewModel.observe() }
+        defer { observer.cancel() }
+        model.emit(.openDetails(kind: .event, id: "p1"))
+        for _ in 0..<200 where router.calls.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(router.calls, ["details p1 event 2026-10-01"])
     }
 }
 
@@ -57,11 +74,11 @@ private final class AgendaRouterSpy: CalendarRouting {
 
     func showInvitations() {}
 
-    func showNewItem(day: String) {}
+    func showNewItem(day: String, startMinutes: Int?, onClose: @escaping @MainActor () -> Void) {}
 
     func showSleepNight(night: String) {}
 
     func showSleepPlan() {}
 
-    func showAgenda(from day: String) {}
+    func showAgenda(from day: String, searching: Bool) {}
 }

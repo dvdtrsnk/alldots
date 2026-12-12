@@ -1,4 +1,4 @@
-import { loadModuleCatalogs, resolveCatalogLabel } from "@semprec/module-registry";
+import { loadModuleCatalogs, resolveCatalogLabel } from "@alldots/module-registry";
 import { getTenantUserLocale } from "../auth/usersStore.js";
 import { toManifestLocale } from "../manifest/catalogResolution.js";
 import { isDeepStrictEqual } from "node:util";
@@ -16,6 +16,7 @@ import {
   type TaskRecurrenceRule,
   type Weekday,
 } from "./taskRecurrenceRule.js";
+import { firstStartOnOrAfter } from "./nextDueDate.js";
 import {
   createTaskRecurrence,
   deactivateTaskRecurrenceSeries,
@@ -106,7 +107,7 @@ export function templateOf(properties: Record<string, unknown>): TaskRecurrenceT
     timeFrom: text(properties.timeFrom),
     timeTo: text(properties.timeTo),
     notifications: properties.notifications === true,
-    persistent: properties.persistent === true,
+    alarm: properties.alarm === true,
     flagged: properties.flagged === true,
     description: text(properties.description),
   };
@@ -167,16 +168,20 @@ export async function applyRecurrenceCommand(
   }
   const request = parseRequest(value);
   const properties = { ...task.properties, ...patch };
-  const date = request.date ?? (isCalendarDate(properties.date) ? properties.date : null);
-  if (!date) throw new ValidationError("A recurring task needs a date", { field: "date" });
-  const rule = resolveRule(request, date);
+  const requestedDate = request.date ?? (isCalendarDate(properties.date) ? properties.date : null);
+  if (!requestedDate) throw new ValidationError("A recurring task needs a date", { field: "date" });
+  const rule = resolveRule(request, requestedDate);
+  // A fixed rule moves the task to its first own day on or after the requested one.
+  const date = firstStartOnOrAfter(rule, requestedDate);
+  if (date === null) throw new ValidationError("The rule has no date on or after the task's date", { field: "rule" });
+  const movesDate = request.date !== undefined || date !== requestedDate;
   if (seriesId && series) {
     if (
       !preserveRouteWrite &&
       series.active &&
       series.mode === request.mode &&
       isDeepStrictEqual(series.rule, rule) &&
-      request.date === undefined
+      !movesDate
     )
       return {};
     const reason = { kind: "changesSeries", seriesId, from: series.rule, to: rule };
@@ -184,14 +189,12 @@ export async function applyRecurrenceCommand(
     const updated = await replaceTaskRecurrenceRule(client, seriesId, {
       mode: request.mode,
       rule,
-      anchorDate: request.date,
+      anchorDate: movesDate ? date : undefined,
     });
     const occurrenceDate =
-      request.date === undefined && isCalendarDate(task.properties.occurrenceDate)
-        ? task.properties.occurrenceDate
-        : date;
+      !movesDate && isCalendarDate(task.properties.occurrenceDate) ? task.properties.occurrenceDate : date;
     return {
-      ...(request.date === undefined ? {} : { date }),
+      ...(movesDate ? { date } : {}),
       seriesId: updated.seriesId,
       occurrenceDate,
       recurrence: { preset: request.preset, mode: request.mode, rule },
@@ -206,7 +209,7 @@ export async function applyRecurrenceCommand(
         : null;
   if (!created) throw new Error(`Task ${task.id} has an active recurrence row but no series property`);
   return {
-    ...(request.date === undefined ? {} : { date }),
+    ...(movesDate ? { date } : {}),
     seriesId: created.seriesId,
     occurrenceDate: date,
     recurrence: { preset: request.preset, mode: request.mode, rule },

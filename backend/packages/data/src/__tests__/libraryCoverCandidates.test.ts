@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Pool, PoolClient } from "pg";
-import { runInTenant } from "@semprec/shared";
+import { runInTenant } from "@alldots/shared";
 import "../domainWriteHooks.js";
 import { createBlob, tenantBlobStorageKey } from "../blobs/blobsStore.js";
 import { createChokePoint } from "../chokePoint/chokePoint.js";
@@ -44,14 +44,16 @@ import { setInvalidationHook, type InvalidationEvent } from "../realtimeHook.js"
 import { createActionRegistry } from "../scheduler/actions.js";
 import { seedSystem } from "../seed/seedSystem.js";
 import { purgeExpiredTrash } from "../trash/purgeExpiredTrash.js";
+import { setAppModulesForTest } from "../testSupport/appModuleFixtures.js";
 import {
   createRuntimeRolePool,
   createTestTenant,
   getTestPool,
   resetDatabase,
   stubDnsLookup,
+  enableAppModulesForTest,
 } from "../testSupport/testDb.js";
-import { CORE_TASK_NAMES, runOnce } from "@semprec/queue";
+import { CORE_TASK_NAMES, runOnce } from "@alldots/queue";
 import { createCoreTaskList } from "../worker.js";
 
 const IMAGE_BYTES = Uint8Array.from([0xff, 0xd8, 0x01, 0xff, 0xd9]);
@@ -71,6 +73,7 @@ let library: SeededLibrary;
 async function seedTenantLibrary(id: string): Promise<SeededLibrary> {
   return runInTenant(id, async () => {
     await seedSystem(runtime);
+    await enableAppModulesForTest(runtime, "books", "movies");
     const { rows } = await runtime.query<{ id: string; owner_module_id: string }>(
       "SELECT id, owner_module_id FROM databases WHERE owner_module_id = ANY($1::text[])",
       [["books", "movies"]],
@@ -166,14 +169,14 @@ async function runJob(
 describe("library cover candidates (issue gh-1812)", () => {
   beforeAll(async () => {
     admin = getTestPool();
-    runtime = await createRuntimeRolePool(admin, "semprec_data");
+    runtime = await createRuntimeRolePool(admin, "alldots_data");
   });
 
   beforeEach(async () => {
     await resetDatabase(admin);
     tenantId = await createTestTenant(admin);
     library = await seedTenantLibrary(tenantId);
-    storageRoot = await mkdtemp(join(tmpdir(), "semprec-cover-candidates-"));
+    storageRoot = await mkdtemp(join(tmpdir(), "alldots-cover-candidates-"));
   });
 
   afterEach(async () => {
@@ -1132,6 +1135,8 @@ describe("library cover candidates (issue gh-1812)", () => {
     }
 
     it("removes the candidates of a purged item and keeps those of another item", async () => {
+      // A trashed Book of a disabled app module is not purged.
+      await setAppModulesForTest(runtime, tenantId, { books: true });
       const purged = await newItem();
       const kept = await newItem();
       await storeCandidates(purged, [candidate(1), candidate(2)]);

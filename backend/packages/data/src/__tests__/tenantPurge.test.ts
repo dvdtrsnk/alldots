@@ -7,13 +7,16 @@ import { Readable } from "node:stream";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { DatabaseError, escapeIdentifier, type Pool, type PoolClient } from "pg";
-import { runInTenant } from "@semprec/shared";
-import { enqueueJob } from "@semprec/queue";
-import { readJobPayloadsByIdentifier } from "@semprec/queue/testSupport";
+import { runInTenant } from "@alldots/shared";
+import { enqueueJob } from "@alldots/queue";
+import { readJobPayloadsByIdentifier } from "@alldots/queue/testSupport";
 import { createAgentRun } from "../agentRuns/agentRunsStore.js";
 import { insertAgentRunEvent } from "../agentRuns/agentRunEventsStore.js";
 import { recordLoginAttempt } from "../auth/loginAttemptsStore.js";
 import { createPasswordResetToken } from "../auth/passwordResetStore.js";
+import { findExternalIdentity, insertExternalIdentity } from "../auth/externalIdentitiesStore.js";
+import { createExternalSignInHandoff } from "../auth/externalSignInHandoffsStore.js";
+import { createExternalSignInState } from "../auth/externalSignInStatesStore.js";
 import { createSession } from "../auth/sessionsStore.js";
 import { createUser } from "../auth/usersStore.js";
 import { ingestUploadedFile } from "../blobs/fileUploadStore.js";
@@ -62,6 +65,8 @@ let mailStorage: LocalFsBlobStorageWriter;
 const countSchema = z.object({ n: z.coerce.number() });
 
 interface SeededTenant {
+  /** The user's own invitation, which an external sign-in state references. */
+  inviteId: string;
   tenantId: string;
   userId: string;
   email: string;
@@ -95,12 +100,12 @@ async function seedTenant(tenantId: string): Promise<SeededTenant> {
     passwordHash: "unused",
     tenantId: await createTestTenant(adminPool),
   });
-  await adminPool.query("INSERT INTO invites (email, token_hash, invited_by, expires_at) VALUES ($1, $2, $3, $4)", [
-    email,
-    `hash-${randomUUID()}`,
-    placeholder.id,
-    new Date(Date.now() + 86_400_000),
-  ]);
+  const { rows: invites } = await adminPool.query<{ id: string }>(
+    "INSERT INTO invites (email, token_hash, invited_by, expires_at) VALUES ($1, $2, $3, $4) RETURNING id",
+    [email, `hash-${randomUUID()}`, placeholder.id, new Date(Date.now() + 86_400_000)],
+  );
+  const inviteId = invites[0]?.id;
+  if (!inviteId) throw new Error("expected the seeded invitation");
   const user = await createUser(adminPool, { email, passwordHash: `hash-${randomUUID()}`, tenantId });
   const session = await createSession(adminPool, {
     userId: user.id,
@@ -121,6 +126,45 @@ async function seedTenant(tenantId: string): Promise<SeededTenant> {
     userId: user.id,
     tokenHash: `hash-${randomUUID()}`,
     expiresAt: new Date(Date.now() + 3_600_000),
+  });
+  // A pending email change. Inserted directly: the fixture also seeds a suspended tenant, whose user can hold a token
+  // requested before the suspension but cannot request one any more.
+  await adminPool.query(
+    "INSERT INTO email_change_tokens (user_id, new_email, token_hash, expires_at) VALUES ($1, $2, $3, $4)",
+    [user.id, `${randomUUID()}@example.com`, `hash-${randomUUID()}`, new Date(Date.now() + 1_800_000)],
+  );
+  await withTransaction(adminPool, async (client) => {
+    await createExternalSignInState(client, {
+      purpose: "link",
+      provider: "google",
+      platform: "web",
+      userId: user.id,
+      sessionId: session.id,
+    });
+    // An acceptance of the user's own invitation in flight: it holds no user, only the invitation.
+    await createExternalSignInState(client, {
+      purpose: "acceptInvitation",
+      inviteId,
+      displayName: null,
+      provider: "google",
+      platform: "web",
+    });
+    const subject = randomUUID();
+    await insertExternalIdentity(client, {
+      userId: user.id,
+      provider: "google",
+      issuer: "https://accounts.google.com",
+      subject,
+      emailAtProvider: email,
+    });
+    const identity = await findExternalIdentity(client, { issuer: "https://accounts.google.com", subject });
+    if (!identity) throw new Error("expected the identity just linked");
+    const code = await createExternalSignInHandoff(client, {
+      identity,
+      platform: "ios",
+      handoffChallenge: "A".repeat(43),
+    });
+    if (code === null) throw new Error("expected a handoff for the identity just linked");
   });
   await recordLoginAttempt(adminPool, { email, ip: "10.1.2.3", succeeded: true });
   await recordLoginAttempt(adminPool, { email, ip: "10.1.2.4", succeeded: false });
@@ -164,6 +208,8 @@ async function seedTenant(tenantId: string): Promise<SeededTenant> {
         { allowedSystemKeys: ["name"] },
       );
       const ingested = await ingestEmailMessage(client, {
+        arrival: "live",
+        contentState: "full",
         emailsDatabaseId,
         filesDatabaseId,
         folderRelationPropertyId: relationId("folder"),
@@ -259,6 +305,7 @@ async function seedTenant(tenantId: string): Promise<SeededTenant> {
   return {
     tenantId,
     userId: user.id,
+    inviteId,
     email,
     databaseIds,
     filePaths,
@@ -278,7 +325,7 @@ async function tenantTables(): Promise<string[]> {
   const { rows } = await adminPool.query<{ relname: string }>(
     `SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
       WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') AND NOT c.relispartition
-        AND obj_description(c.oid, 'pg_class') = 'semprec:tenancy=tenant'
+        AND obj_description(c.oid, 'pg_class') = 'alldots:tenancy=tenant'
       ORDER BY 1`,
   );
   return rows.map((row) => row.relname);
@@ -339,7 +386,7 @@ const CATALOG_FOREIGN_KEYS = "SELECT child.relname AS table_name";
 
 /** Runs `after` once the `nth` statement containing `sqlFragment` returned: a writer already running when deletion began. */
 async function poolRunningAfter(sqlFragment: string, nth: number, after: () => Promise<void>): Promise<Pool> {
-  const hooked = await createRuntimeRolePool(adminPool, "semprec_data");
+  const hooked = await createRuntimeRolePool(adminPool, "alldots_data");
   const realQuery = hooked.query.bind(hooked) as (...args: unknown[]) => Promise<unknown>;
   let seen = 0;
   (hooked as unknown as { query: unknown }).query = async (...args: unknown[]) => {
@@ -443,7 +490,7 @@ async function purgeLockIsFree(tenantId: string): Promise<boolean> {
   const client = await adminPool.connect();
   try {
     const { rows } = await client.query<{ locked: boolean }>(
-      "SELECT pg_try_advisory_lock(hashtextextended('semprec_tenant_purge:' || $1::text, 0)) AS locked",
+      "SELECT pg_try_advisory_lock(hashtextextended('alldots_tenant_purge:' || $1::text, 0)) AS locked",
       [tenantId],
     );
     if (rows[0]?.locked) await client.query("SELECT pg_advisory_unlock_all()");
@@ -456,7 +503,7 @@ async function purgeLockIsFree(tenantId: string): Promise<boolean> {
 describe("tenant purge (issue #1055)", () => {
   beforeAll(async () => {
     adminPool = getTestPool();
-    pool = await createRuntimeRolePool(adminPool, "semprec_data");
+    pool = await createRuntimeRolePool(adminPool, "alldots_data");
   });
 
   afterAll(async () => {
@@ -468,7 +515,7 @@ describe("tenant purge (issue #1055)", () => {
     await resetDatabase(adminPool);
     tenantA = getTenantZeroId();
     await runInTenant(tenantA, () => seedSystem(adminPool));
-    const root = join(tmpdir(), `semprec-test-purge-${randomUUID()}`);
+    const root = join(tmpdir(), `alldots-test-purge-${randomUUID()}`);
     dirs = { files: join(root, "files"), mailAttachments: join(root, "mail") };
     filesStorage = new LocalFsBlobStorageWriter(dirs.files);
     mailStorage = new LocalFsBlobStorageWriter(dirs.mailAttachments);
@@ -554,6 +601,21 @@ describe("tenant purge (issue #1055)", () => {
     for (const path of b.filePaths) expect(existsSync(path)).toBe(true);
     expect(b.filePaths).toHaveLength(3);
 
+    const identityRows = async (
+      table:
+        "user_external_identities" | "external_sign_in_states" | "external_sign_in_handoffs" | "email_change_tokens",
+    ) => {
+      const { rows } = await adminPool.query<Record<string, unknown>>(
+        `SELECT count(*) AS n FROM ${escapeIdentifier(table)} WHERE user_id = $1`,
+        [b.userId],
+      );
+      return countSchema.parse(rows[0]).n;
+    };
+    expect(await identityRows("user_external_identities")).toBe(1);
+    expect(await identityRows("external_sign_in_states")).toBe(1);
+    expect(await identityRows("external_sign_in_handoffs")).toBe(1);
+    expect(await identityRows("email_change_tokens")).toBe(1);
+
     await purge();
 
     expect(await nonEmptyTables(tenantB)).toEqual([]);
@@ -567,6 +629,11 @@ describe("tenant purge (issue #1055)", () => {
       ["sessions", "user_id", b.userId],
       ["push_subscriptions", "user_id", b.userId],
       ["password_reset_tokens", "user_id", b.userId],
+      ["email_change_tokens", "user_id", b.userId],
+      ["user_external_identities", "user_id", b.userId],
+      ["external_sign_in_states", "user_id", b.userId],
+      ["external_sign_in_handoffs", "user_id", b.userId],
+      ["external_sign_in_states", "invite_id", b.inviteId],
       ["login_attempts", "email", b.email],
       ["invites", "email", b.email],
       ["tenant_ai_budgets", "tenant_id", tenantB],
@@ -848,7 +915,7 @@ describe("tenant purge (issue #1055)", () => {
     const rowsBefore = await rowCounts(tenantB);
     const holder = await adminPool.connect();
     try {
-      await holder.query("SELECT pg_advisory_lock(hashtextextended('semprec_tenant_purge:' || $1::text, 0))", [
+      await holder.query("SELECT pg_advisory_lock(hashtextextended('alldots_tenant_purge:' || $1::text, 0))", [
         tenantB,
       ]);
 
@@ -872,7 +939,7 @@ describe("tenant purge (issue #1055)", () => {
     const tenantB = await provisionedTenant();
     const b = await seedTenant(tenantB);
     await beginDeletion(tenantB);
-    const secondPool = await createRuntimeRolePool(adminPool, "semprec_data");
+    const secondPool = await createRuntimeRolePool(adminPool, "alldots_data");
     try {
       await Promise.all([purge(), purge({}, secondPool)]);
     } finally {
@@ -889,7 +956,7 @@ describe("tenant purge (issue #1055)", () => {
     const tenantB = await provisionedTenant();
     await seedTenant(tenantB);
     await beginDeletion(tenantB);
-    const racing = await createRuntimeRolePool(adminPool, "semprec_data");
+    const racing = await createRuntimeRolePool(adminPool, "alldots_data");
     try {
       const realQuery = racing.query.bind(racing) as (...args: unknown[]) => Promise<unknown>;
       let finishedElsewhere = false;
@@ -1025,7 +1092,7 @@ describe("tenant purge (issue #1055)", () => {
     await seedTenant(tenantB);
     await beginDeletion(tenantB);
     const errorSpy = vi.spyOn(logger, "error");
-    const flaky = await createRuntimeRolePool(adminPool, "semprec_data");
+    const flaky = await createRuntimeRolePool(adminPool, "alldots_data");
     let releasedWith: unknown = "never released";
     try {
       const realConnect = flaky.connect.bind(flaky) as () => Promise<PoolClient>;
@@ -1062,13 +1129,13 @@ describe("tenant purge (issue #1055)", () => {
   });
 
   describe("tenant_deletions", () => {
-    it("is classified global and refuses UPDATE and DELETE to semprec_data", async () => {
+    it("is classified global and refuses UPDATE and DELETE to alldots_data", async () => {
       const id = randomUUID();
       await adminPool.query("INSERT INTO tenant_deletions (tenant_id, requested_at) VALUES ($1, now())", [id]);
       const { rows } = await adminPool.query<{ comment: string }>(
         "SELECT obj_description('tenant_deletions'::regclass) AS comment",
       );
-      expect(rows[0]?.comment).toBe("semprec:tenancy=global");
+      expect(rows[0]?.comment).toBe("alldots:tenancy=global");
 
       await expect(
         pool.query("UPDATE tenant_deletions SET requested_at = now() WHERE tenant_id = $1", [id]),

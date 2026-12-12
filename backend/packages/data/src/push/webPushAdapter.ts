@@ -1,5 +1,6 @@
-import webpush, { WebPushError } from "web-push";
-import { createLogger } from "@semprec/shared";
+import https from "node:https";
+import webpush, { WebPushError, type RequestDetails } from "web-push";
+import { createLogger } from "@alldots/shared";
 import { createOutboundHttp, isOutboundAddressNotAllowed } from "../net/outboundAddressPolicy.js";
 import type { NotificationPushPayload, PushSendResult, WebPushTarget } from "./pushSenders.js";
 
@@ -10,6 +11,12 @@ export interface VapidConfig {
   privateKey: string;
   subject: string;
 }
+
+/** A hung push service must not hold a queue worker slot: one deadline for connect, TLS, request and response. */
+const WEB_PUSH_REQUEST_TIMEOUT_MS = 10_000;
+
+/** Only the status is used; a push service's reply body is empty or a short error text. */
+const MAX_WEB_PUSH_RESPONSE_BYTES = 64 * 1024;
 
 /** Provisioned by operations; read lazily on first send. */
 function getVapidConfigFromEnv(): VapidConfig {
@@ -54,6 +61,55 @@ export async function sendWebPushDismiss(
   return sendWebPushMessage(target, { dismiss: notificationIds }, config);
 }
 
+/** Rejects with a `WebPushError` for a non-2xx status, and with an `Error` past the deadline or the response cap. */
+function postWebPushRequest(details: RequestDetails & { body: Buffer }, agent: https.Agent): Promise<void> {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+
+    function settle(failure: Error | null): void {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      if (failure === null) {
+        resolve();
+      } else {
+        request.destroy();
+        reject(failure);
+      }
+    }
+
+    const request = https.request(
+      new URL(details.endpoint),
+      { method: details.method, headers: details.headers, agent },
+      (response) => {
+        let receivedBytes = 0;
+        response.on("data", (chunk: Buffer) => {
+          receivedBytes += chunk.length;
+          if (receivedBytes > MAX_WEB_PUSH_RESPONSE_BYTES) {
+            settle(new Error(`Web push response exceeded ${MAX_WEB_PUSH_RESPONSE_BYTES} bytes`));
+          }
+        });
+        response.on("error", settle);
+        response.on("end", () => {
+          const statusCode = response.statusCode ?? 0;
+          settle(
+            statusCode >= 200 && statusCode <= 299
+              ? null
+              : new WebPushError("Received unexpected response code", statusCode, {}, "", details.endpoint),
+          );
+        });
+      },
+    );
+    const timeout = setTimeout(() => {
+      settle(new Error(`Web push request timed out after ${WEB_PUSH_REQUEST_TIMEOUT_MS}ms`));
+    }, WEB_PUSH_REQUEST_TIMEOUT_MS);
+    timeout.unref();
+
+    request.on("error", settle);
+    request.end(details.body);
+  });
+}
+
 async function sendWebPushMessage(
   target: WebPushTarget,
   message: Record<string, unknown>,
@@ -68,7 +124,7 @@ async function sendWebPushMessage(
 
   const outbound = createOutboundHttp();
   try {
-    await webpush.sendNotification(
+    const details = webpush.generateRequestDetails(
       { endpoint: target.endpoint, keys: { p256dh: target.p256dh, auth: target.authSecret } },
       JSON.stringify(message),
       {
@@ -77,9 +133,9 @@ async function sendWebPushMessage(
           publicKey: resolvedConfig.publicKey,
           privateKey: resolvedConfig.privateKey,
         },
-        agent: outbound.httpsAgent,
       },
     );
+    await postWebPushRequest(details, outbound.httpsAgent);
     return { outcome: "delivered" };
   } catch (error) {
     if (error instanceof WebPushError && (error.statusCode === 404 || error.statusCode === 410)) {

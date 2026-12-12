@@ -4,7 +4,7 @@
 import type { Pool, PoolClient } from "pg";
 import { DateTime } from "luxon";
 import { z } from "zod";
-import { CORE_TASK_NAMES, enqueueJob } from "@semprec/queue";
+import { CORE_TASK_NAMES, enqueueJob } from "@alldots/queue";
 import { eventEnd, getCalendarClock } from "../calendarTime.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { updateItemWithClient } from "../chokePoint/itemWrites.js";
@@ -15,6 +15,7 @@ import { withTransaction } from "../db/pool.js";
 import type { ItemRow } from "../types.js";
 import { TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { firstPlannedDay } from "./taskSinceRule.js";
+import { appendLog, readTrail, trailToStored } from "./taskTrail.js";
 
 /** Its inverse on Events is `hostedTasks`. */
 const HOST_EVENTS_KEY = "hostEvents";
@@ -78,14 +79,18 @@ export interface HostEventsRelation {
 /** `null` without a Tasks database or the relation. */
 export async function loadHostEventsRelation(client: PoolClient): Promise<HostEventsRelation | null> {
   const tasks = await getDatabaseByModuleId(client, TASKS_MODULE_ID);
-  const property = tasks && (await propertiesStore.getPropertyByKey(client, tasks.id, HOST_EVENTS_KEY));
+  return tasks && loadHostEventsRelationIn(client, tasks.id);
+}
+
+/** `loadHostEventsRelation` for a Tasks database the caller already resolved; `null` without the relation. */
+export async function loadHostEventsRelationIn(
+  client: PoolClient,
+  tasksDatabaseId: string,
+): Promise<HostEventsRelation | null> {
+  const property = await propertiesStore.getPropertyByKey(client, tasksDatabaseId, HOST_EVENTS_KEY);
   const definition = property && (await relationsStore.getRelationDefinitionByPropertyId(client, property.id));
-  if (!tasks || !property || !definition) return null;
-  return {
-    tasksDatabaseId: tasks.id,
-    definitionId: definition.id,
-    taskIsItemA: definition.propertyIdA === property.id,
-  };
+  if (!property || !definition) return null;
+  return { tasksDatabaseId, definitionId: definition.id, taskIsItemA: definition.propertyIdA === property.id };
 }
 
 function readCalendarDate(value: unknown): string | null {
@@ -170,7 +175,11 @@ async function enqueueTaskHostEventEnded(client: PoolClient, taskId: string, run
  * Events are read without a lock, so an uncommitted Event update by another transaction is not seen; see
  * docs/architecture/domain-calendar-tasks-and-media.md#host-events-task-in-event.
  */
-export async function recomputeTaskHostState(client: PoolClient, taskId: string): Promise<void> {
+export async function recomputeTaskHostState(
+  client: PoolClient,
+  taskId: string,
+  edge?: { eventId: string; added: boolean },
+): Promise<void> {
   const relation = await loadHostEventsRelation(client);
   if (!relation) return;
   const task = await itemsStore.lockItemById(client, relation.tasksDatabaseId, taskId);
@@ -192,6 +201,21 @@ export async function recomputeTaskHostState(client: PoolClient, taskId: string)
   if (storedEffectiveDate !== state.effectiveDate) patch.effectiveDate = state.effectiveDate;
   const previousDay = storedEffectiveDate ?? readFilled(task.properties.date);
   if (state.effectiveDate !== previousDay) Object.assign(patch, firstPlannedDay(task.properties, clock.today(now)));
+  if (edge !== undefined) {
+    // The trail notes which Event the task was put into or taken out of, in the same write.
+    const event = (await itemsStore.getItemsByIdsIncludingDeleted(client, [edge.eventId]))[0];
+    const eventDay = readCalendarDate(event?.properties.date);
+    const base = Object.hasOwn(patch, "sinceTime") ? patch.sinceTime : task.properties.sinceTime;
+    patch.sinceTime = trailToStored(
+      appendLog(readTrail(base), {
+        at: now.toISOString(),
+        kind: edge.added ? "hosted" : "unhosted",
+        eventId: edge.eventId,
+        ...(typeof event?.properties.name === "string" ? { eventName: event.properties.name } : {}),
+        ...(eventDay !== null ? { day: eventDay } : {}),
+      }),
+    );
+  }
   if (Object.keys(patch).length === 0) return;
   await updateItemWithClient(
     client,

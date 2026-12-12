@@ -31,9 +31,13 @@ final class ItemDetailsViewModelTests: XCTestCase {
         let viewModel = ItemDetailsViewModel(model: model)
         let actions: [ItemDetailsAction] = [
             .retry, .dismissNotice, .loadChoices, .setTitle("A"), .toggleDone, .setDescription("B"), .setPlace("C"),
-            .setFlagged(true), .setDate("2026-10-16"), .setDate(nil), .setTimed(true), .setEnded(false),
+            .setFlagged(true), .setReminder(.alarm), .setDate("2026-10-16"), .setDate(nil), .setTimed(true),
+            .setEnded(false),
             .setTimeFrom("09:00"), .setTimeTo("10:00"), .setAllDay(true), .setRepeat(.weekly), .selectProject("p1"),
-            .selectProject(nil), .togglePerson("u1"), .removeFile("f1"), .unlink(.project), .relink(.people), .delete
+            .selectProject(nil), .togglePerson("u1"), .removeFile("f1"), .unlink(.project), .relink(.people), .delete,
+            .answerAttendance(.accept, onlyOccurrence: false), .answerAttendance(.tentative, onlyOccurrence: true),
+            .invite([Invitee(address: "eva@x.test", name: nil, personId: nil)], onlyOccurrence: true, mailboxId: "m1"),
+            .removeAttendee(address: "petr@x.test", onlyOccurrence: false), .openPerson("p1")
         ]
         actions.forEach(viewModel.send)
         XCTAssertEqual(model.actions, actions)
@@ -62,6 +66,29 @@ final class ItemDetailsViewModelTests: XCTestCase {
     }
 
     @MainActor
+    func testAnAttendeesPersonOpensThroughTheRouterOnce() async throws {
+        let model = ScriptedItemDetailsScreenModel(
+            state: ItemDetailsState(phase: .content),
+            effects: [.showPerson(personId: "p1")]
+        )
+        let router = RouterSpy()
+        let viewModel = ItemDetailsViewModel(model: model, router: router)
+        XCTAssertTrue(viewModel.opensPeople)
+        let observer = Task { await viewModel.observe() }
+        defer { observer.cancel() }
+        try await eventually { router.people == ["p1"] }
+        model.emit(.showPerson(personId: "p2"))
+        try await eventually { router.people == ["p1", "p2"] }
+        XCTAssertFalse(viewModel.deleted)
+    }
+
+    @MainActor
+    func testWithoutARouterAttendeesDoNotOpen() {
+        let viewModel = ItemDetailsViewModel(model: ScriptedItemDetailsScreenModel(state: ItemDetailsState()))
+        XCTAssertFalse(viewModel.opensPeople)
+    }
+
+    @MainActor
     func testReleasingTheViewModelReleasesItsModel() {
         weak var weakModel: ScriptedItemDetailsScreenModel?
         var viewModel: ItemDetailsViewModel?
@@ -76,6 +103,107 @@ final class ItemDetailsViewModelTests: XCTestCase {
         XCTAssertNil(viewModel)
     }
 
+    @MainActor
+    func testClosingSendsTheTypedTitleAndClosesWhenNothingAsks() {
+        let model = ScopeAskingModel(asksScope: false)
+        let viewModel = ItemDetailsViewModel(model: model)
+        viewModel.type("Porada", into: .title)
+        XCTAssertTrue(viewModel.finish())
+        XCTAssertEqual(model.actions, [.setTitle("Porada")])
+        XCTAssertEqual(viewModel.text(.title), "Porada")
+        XCTAssertEqual(viewModel.state.title, "Porada")
+        XCTAssertTrue(viewModel.drafts.isEmpty)
+        XCTAssertTrue(viewModel.finish())
+        XCTAssertEqual(model.actions, [.setTitle("Porada")])
+    }
+
+    @MainActor
+    func testTextTypedAsTheStoredOneIsNotSent() {
+        let model = ScopeAskingModel(asksScope: true)
+        let viewModel = ItemDetailsViewModel(model: model)
+        viewModel.type("Schůzka", into: .title)
+        XCTAssertTrue(viewModel.finish())
+        XCTAssertTrue(model.actions.isEmpty)
+        XCTAssertTrue(viewModel.drafts.isEmpty)
+    }
+
+    @MainActor
+    func testClosingWithATypedChangeOfARepeatingEventWaitsForTheScopeAndThenCloses() {
+        for scope in [CalendarChangeScope.thisEvent, .futureEvents] {
+            let model = ScopeAskingModel(asksScope: true)
+            let viewModel = ItemDetailsViewModel(model: model)
+            viewModel.type("Brno", into: .place)
+            XCTAssertFalse(viewModel.finish())
+            XCTAssertEqual(viewModel.text(.place), "Brno", "The field keeps the typed text while it asks")
+            XCTAssertTrue(viewModel.answerScope(scope))
+            XCTAssertEqual(model.actions, [.setPlace("Brno"), .applyScope(scope)])
+            XCTAssertEqual(viewModel.text(.place), "Brno")
+            XCTAssertTrue(viewModel.drafts.isEmpty)
+        }
+    }
+
+    @MainActor
+    func testACancelledScopeKeepsTheSheetOpenWithTheTypedText() {
+        let model = ScopeAskingModel(asksScope: true)
+        let viewModel = ItemDetailsViewModel(model: model)
+        viewModel.type("Porada", into: .title)
+        XCTAssertFalse(viewModel.finish())
+        XCTAssertFalse(viewModel.answerScope(nil))
+        XCTAssertEqual(model.actions, [.setTitle("Porada"), .cancelScope])
+        XCTAssertEqual(model.state.title, "Schůzka")
+        XCTAssertEqual(viewModel.text(.title), "Porada", "Cancel keeps what the person typed")
+
+        // Closing again asks again, and an answer then writes and closes.
+        XCTAssertFalse(viewModel.finish())
+        XCTAssertTrue(viewModel.answerScope(.thisEvent))
+        XCTAssertEqual(model.actions, [.setTitle("Porada"), .cancelScope, .setTitle("Porada"), .applyScope(.thisEvent)])
+        XCTAssertEqual(viewModel.text(.title), "Porada")
+        XCTAssertTrue(viewModel.drafts.isEmpty)
+    }
+
+    @MainActor
+    func testLeavingAFieldAsksWithoutClosingAndKeepsTheTextUntilAnswered() {
+        let model = ScopeAskingModel(asksScope: true)
+        let viewModel = ItemDetailsViewModel(model: model)
+        viewModel.type("Porada", into: .title)
+        viewModel.leave(.title)
+        // Leaving it again while it asks does not send the held change again.
+        viewModel.leave(.title)
+        XCTAssertEqual(model.actions, [.setTitle("Porada")])
+        XCTAssertEqual(viewModel.text(.title), "Porada")
+        XCTAssertFalse(viewModel.answerScope(.futureEvents))
+        XCTAssertEqual(model.actions, [.setTitle("Porada"), .applyScope(.futureEvents)])
+        XCTAssertEqual(viewModel.text(.title), "Porada")
+    }
+
+    @MainActor
+    func testEachTypedChangeIsAskedAboutInTurnBeforeTheSheetCloses() {
+        let model = ScopeAskingModel(asksScope: true)
+        let viewModel = ItemDetailsViewModel(model: model)
+        viewModel.type("Porada", into: .title)
+        viewModel.type("Brno", into: .place)
+        XCTAssertFalse(viewModel.finish())
+        XCTAssertFalse(viewModel.answerScope(.thisEvent))
+        XCTAssertEqual(viewModel.text(.place), "Brno")
+        XCTAssertTrue(viewModel.answerScope(.thisEvent))
+        XCTAssertEqual(
+            model.actions,
+            [.setTitle("Porada"), .applyScope(.thisEvent), .setPlace("Brno"), .applyScope(.thisEvent)]
+        )
+    }
+
+    @MainActor
+    func testAScopeAskedWhileEditingDoesNotCloseTheSheet() {
+        let model = ScopeAskingModel(asksScope: true)
+        let viewModel = ItemDetailsViewModel(model: model)
+        viewModel.send(.setTimeFrom("10:00"))
+        XCTAssertFalse(viewModel.answerScope(.thisEvent))
+        viewModel.type("Porada", into: .title)
+        XCTAssertFalse(viewModel.finish())
+        XCTAssertTrue(viewModel.answerScope(.thisEvent))
+        XCTAssertFalse(viewModel.answerScope(.thisEvent))
+    }
+
     // MARK: - Helpers
     @MainActor
     private func eventually(_ condition: @MainActor () -> Bool) async throws {
@@ -84,5 +212,73 @@ final class ItemDetailsViewModelTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(10))
         }
         XCTFail("The condition did not hold in time")
+    }
+}
+
+/// The people the sheet asked the app to open.
+@MainActor
+private final class RouterSpy: ItemDetailsRouting {
+
+    // MARK: - Properties
+    private(set) var people: [String] = []
+
+    // MARK: - Methods
+    func showPerson(personId: String) {
+        people.append(personId)
+    }
+}
+
+/// A screen model that, like the shared ViewModel of an occurrence of a repeating event, holds back a title, place or
+/// time change to ask whom it is for, writes it once answered and drops it on Cancel.
+@MainActor
+private final class ScopeAskingModel: ItemDetailsScreenModel {
+
+    // MARK: - Properties
+    private(set) var state = ItemDetailsState(phase: .content, title: "Schůzka", place: "Praha")
+    private(set) var actions: [ItemDetailsAction] = []
+    private let asksScope: Bool
+    private var held: ItemDetailsAction?
+
+    // MARK: - Init
+    init(asksScope: Bool) {
+        self.asksScope = asksScope
+    }
+
+    // MARK: - Methods
+    func states() -> AsyncStream<ItemDetailsState> {
+        AsyncStream { $0.yield(state) }
+    }
+
+    func effects() -> AsyncStream<ItemDetailsEffect> {
+        AsyncStream { _ in }
+    }
+
+    func send(_ action: ItemDetailsAction) {
+        actions.append(action)
+        switch action {
+        case .setTitle, .setPlace, .setTimeFrom:
+            if asksScope {
+                held = action
+                state.askingScope = true
+            } else {
+                write(action)
+            }
+        case .applyScope:
+            held.map(write)
+            held = nil
+            state.askingScope = false
+        case .cancelScope:
+            held = nil
+            state.askingScope = false
+        default: break
+        }
+    }
+
+    private func write(_ action: ItemDetailsAction) {
+        switch action {
+        case .setTitle(let title): state.title = title
+        case .setPlace(let place): state.place = place
+        default: break
+        }
     }
 }

@@ -3,17 +3,23 @@ import { runAfterCommit } from "./db/pool.js";
 import type { CreatedBy } from "./types.js";
 
 /**
- * Realtime invalidation, published over Postgres NOTIFY by `@semprec/realtime` (`wireRealtimeHooks`).
+ * Realtime invalidation, published over Postgres NOTIFY by `@alldots/realtime` (`wireRealtimeHooks`).
  *
  * Always thin, never a full row: the event says "something changed" and the client refetches over REST.
  * `scope: "item"` carries `updatedAt` so a client can skip a stale echo; `scope: "schema"` names only the
  * database, since databases/properties/views have no `updated_at` to compare.
  *
  * Delivery: `approvalRequest`, `agentRuns`, `notificationPreferences`, `badgeCounts` and `account` go only to
- * the sockets of `userId`. `projectAgent`, `sempStatus`, `overview` and `mcpServers` go to every socket of the
- * publisher's tenant regardless of `userId`. Other scopes narrow to `userId` when present and otherwise reach
- * the whole tenant (a background write has no acting user); never another tenant, because the NOTIFY
- * envelope carries the tenant Postgres computed from the publisher's scope.
+ * the sockets of `userId`. `projectAgent`, `sempStatus`, `overview`, `mcpServers` and `appModules` go to every
+ * socket of the publisher's tenant regardless of `userId`. Other scopes narrow to `userId` when present and
+ * otherwise reach the whole tenant (a background write has no acting user); never another tenant, because the
+ * NOTIFY envelope carries the tenant Postgres computed from the publisher's scope. `appModules` can name no user, so
+ * it always reaches the whole tenant.
+ *
+ * `item`, `relation` and `schema` invalidations are withheld while a database they name is closed because its app
+ * module is off; a `relation` one names both ends of its edge (`databaseId` and `counterpartDatabaseId`). A `schema`
+ * invalidation with `appModuleSwitch` is the announcement of that switch itself, so it is delivered either way: it
+ * tells a client to drop or load the database.
  */
 export type InvalidationEvent =
   | {
@@ -27,12 +33,14 @@ export type InvalidationEvent =
   | {
       scope: "relation";
       databaseId: string;
+      /** The database at the other end of the edge, so the realtime server can tell whether either end is closed. */
+      counterpartDatabaseId: string;
       itemId: string;
       propertyKey: string | null;
       op: "put" | "delete" | "metadata";
       userId?: string;
     }
-  | { scope: "schema"; databaseId: string; userId?: string }
+  | { scope: "schema"; databaseId: string; userId?: string; appModuleSwitch?: true }
   | { scope: "approvalRequest"; approvalRequestId: string; userId?: string }
   | { scope: "mailThread"; threadId: string; userId?: string }
   | { scope: "agentRuns"; projectItemId: string | null; agentRunId: string; userId?: string }
@@ -42,7 +50,8 @@ export type InvalidationEvent =
   | { scope: "badgeCounts"; userId: string }
   | { scope: "account"; userId: string }
   | { scope: "overview"; userId?: string }
-  | { scope: "mcpServers"; userId?: string };
+  | { scope: "mcpServers"; userId?: string }
+  | { scope: "appModules"; userId?: undefined };
 
 export type InvalidationHook = (event: InvalidationEvent) => void;
 
@@ -100,7 +109,7 @@ export function notifyDocUpdate(event: DocUpdateEvent): void {
 
 /**
  * Fired once per newly written `notifications` row, never for a deduped replay. Delivered only to
- * `userId`'s sockets. `@semprec/realtime` fetches the full row and broadcasts it, because
+ * `userId`'s sockets. `@alldots/realtime` fetches the full row and broadcasts it, because
  * `notifications.title` is pre-rendered text with no second enforcement layer.
  */
 export interface NotificationCreatedEvent {
@@ -158,7 +167,7 @@ export function notifySessionRevoked(event: SessionRevokedEvent): void {
   sessionRevokedHook(event);
 }
 
-/** Fired for a committed agent-run event; `@semprec/realtime` fetches the row before delivering it to an authorized watcher. */
+/** Fired for a committed agent-run event; `@alldots/realtime` fetches the row before delivering it to an authorized watcher. */
 export interface AgentRunEventNotification {
   agentRunId: string;
   eventId: string;
@@ -178,7 +187,7 @@ export function notifyAgentRunEvent(event: AgentRunEventNotification): void {
 
 /**
  * Ephemeral typing update of an agent run, delivered as the `delta` of an `agent:delta` frame; never stored or
- * replayed. Payload types live in `@semprec/realtime` (`protocolV1.ts`).
+ * replayed. Payload types live in `@alldots/realtime` (`protocolV1.ts`).
  */
 export interface AgentRunDeltaEvent {
   agentRunId: string;

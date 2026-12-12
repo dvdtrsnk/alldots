@@ -12,7 +12,7 @@ push tags:
 ```sh
 cd backend
 pnpm install --frozen-lockfile
-pnpm --filter @semprec/release run release-tag v1.2.3 <full-sha-of-main-head>
+pnpm --filter @alldots/release run release-tag v1.2.3 <full-sha-of-main-head>
 ```
 
 The command tags the commit only when all of these hold, and otherwise exits with code 2 and
@@ -38,7 +38,24 @@ force, so a commit that stopped being the head or a tag that appeared meanwhile 
 refused. Exit code 1 means the command could not finish (git, `gh` or the network failed) —
 read its error; nothing is released unless the push itself succeeded.
 
-Pushing a tag does not deploy anything by itself. A tag is deployed by hand with
+Pushing a tag publishes its GitHub Release with generated notes
+([`release.yml`](../../.github/workflows/release.yml)), and deploys nothing by itself. A tag is deployed by hand with
 `deploy/deploy.sh <tag>` ([deploy/README.md](../../deploy/README.md#deploying-a-release-issue-190)).
-Rolling back to the previous release is `deploy/deploy.sh --rollback <tag>`, and the rules that
-keep it safe are in [migrations.md](migrations.md).
+Rolling back to the previous release is `deploy/deploy.sh --rollback <tag>`; when it is safe is in
+[migrations.md](migrations.md#rollback).
+
+## Deployment workflows (placeholders)
+
+Three GitHub Actions workflows mark where automated deployment and mobile releases will run. None of them deploys
+or uploads anything yet; each only writes what it would have done to its run summary, and the
+two deploy workflows also record a deployment of their GitHub environment.
+
+| Workflow                                                                   | Runs on                                                | Environment   |
+| -------------------------------------------------------------------------- | ------------------------------------------------------ | ------------- |
+| [`deploy-development.yml`](../../.github/workflows/deploy-development.yml) | every push to `develop`, or a manual dispatch          | `development` |
+| [`deploy-production.yml`](../../.github/workflows/deploy-production.yml)   | a pushed `v*.*.*` tag, or a manual dispatch with a tag | `production`  |
+| [`release-mobile.yml`](../../.github/workflows/release-mobile.yml)         | a manual dispatch for `android` or `apple`             | none          |
+
+Until they are filled in, `develop` is deployed nowhere and a release reaches production only
+through `deploy/deploy.sh <tag>` run by hand. Mobile builds carry their own identifiers
+(`mobile/gradle/project.properties`) and an iOS Ad Hoc build is installed by hand through RoamRun.

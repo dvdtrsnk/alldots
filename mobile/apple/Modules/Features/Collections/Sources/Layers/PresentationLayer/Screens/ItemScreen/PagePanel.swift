@@ -13,24 +13,22 @@ struct PagePanel: View {
 
     // MARK: - State
     @State private var isEditing = false
-    @State private var draft = ""
 
     // MARK: - Body
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.small) {
             content
             if page.status == .ready || page.status == .saving {
-                Button {
-                    draft = page.markdown
-                    isEditing = true
-                } label: {
+                Button { isEditing = true } label: {
                     Label { Text("page.edit", bundle: .module) } icon: { Image(systemName: "square.and.pencil") }
                 }
                 .buttonStyle(.borderless)
                 .accessibilityIdentifier(CollectionsIdentifiers.pageEditor)
             }
         }
-        .sheet(isPresented: $isEditing) { editor }
+        .sheet(isPresented: $isEditing) {
+            PageEditorSheet(markdown: page.markdown) { send(.page(.save($0))) }
+        }
     }
 }
 
@@ -53,26 +51,5 @@ private extension PagePanel {
                 MarkdownView(markdown: page.markdown)
             }
         }
-    }
-
-    var editor: some View {
-        NavigationStack {
-            TextEditor(text: $draft)
-                .padding(Theme.Spacing.small)
-                .navigationTitle(Text("page.editor.title", bundle: .module))
-                .inlineNavigationTitle()
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button { isEditing = false } label: { Text("page.cancel", bundle: .module) }
-                    }
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button {
-                            send(.page(.save(draft)))
-                            isEditing = false
-                        } label: { Text("page.save", bundle: .module) }
-                    }
-                }
-        }
-        .accessibilityIdentifier(CollectionsIdentifiers.pageEditor + ".sheet")
     }
 }

@@ -2,13 +2,12 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { inspect } from "node:util";
 import { Readable } from "node:stream";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
-import { CORE_TASK_NAMES, enqueueJob, runOnce, runWorker } from "@semprec/queue";
-import { runInTenant } from "@semprec/shared";
+import { CORE_TASK_NAMES, enqueueJob, runOnce, runWorker } from "@alldots/queue";
+import { runInTenant } from "@alldots/shared";
 import { createLibraryMetadataFetcher } from "../library/libraryMetadataFetcher.js";
 import { LibraryMetadataConfigurationError } from "../library/libraryMetadataConfig.js";
 import { downloadLibraryCover } from "../library/openLibraryFetcher.js";
@@ -65,6 +64,44 @@ import { LIBRARY_GRID_VIEW_TYPE, registerLibraryGridViewType } from "../views/li
 let pool: Pool;
 let chokePoint: ChokePoint;
 
+const queueLogChunks = vi.hoisted(() => [] as string[]);
+const observedStreams = vi.hoisted(() => ({ streams: new WeakSet<object>(), restores: [] as Array<() => void> }));
+vi.mock("@alldots/shared", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@alldots/shared")>();
+  return {
+    ...actual,
+    // Observes the pino destination of every logger, so a test can read what the queue logger wrote.
+    createLogger(name: string) {
+      const logger = actual.createLogger(name);
+      const symbol = Reflect.ownKeys(logger).find(
+        (key) => typeof key === "symbol" && key.description === "pino.stream",
+      );
+      if (typeof symbol !== "symbol") throw new Error("Pino logger destination is unavailable");
+      const stream: unknown = Reflect.get(logger, symbol);
+      if (typeof stream !== "object" || stream === null) throw new Error("Invalid Pino logger destination");
+      if (observedStreams.streams.has(stream)) return logger;
+      const original: unknown = Reflect.get(stream, "write");
+      if (typeof original !== "function") throw new Error("Invalid Pino destination writer");
+      const descriptor = Object.getOwnPropertyDescriptor(stream, "write");
+      if (
+        !Reflect.set(stream, "write", function (this: unknown, ...args: unknown[]) {
+          if (typeof args[0] === "string") queueLogChunks.push(args[0]);
+          return Reflect.apply(original, this, args);
+        })
+      )
+        throw new Error("Cannot observe Pino destination");
+      observedStreams.streams.add(stream);
+      observedStreams.restores.push(() => {
+        if (descriptor) Object.defineProperty(stream, "write", descriptor);
+        else Reflect.deleteProperty(stream, "write");
+      });
+      return logger;
+    },
+  };
+});
+afterAll(() => {
+  for (const restore of observedStreams.restores.reverse()) restore();
+});
 const coverTransport = vi.hoisted(() => ({ active: false, urls: [] as string[] }));
 vi.mock("undici", async (importOriginal) => {
   const actual = await importOriginal<typeof import("undici")>();
@@ -165,7 +202,7 @@ async function withRoots(count: number, run: (roots: string[]) => Promise<void>)
   const roots: string[] = [];
   const failures: unknown[] = [];
   try {
-    for (let i = 0; i < count; i++) roots.push(await mkdtemp(join(tmpdir(), "semprec-library-")));
+    for (let i = 0; i < count; i++) roots.push(await mkdtemp(join(tmpdir(), "alldots-library-")));
     await run(roots);
   } catch (error) {
     failures.push(error);
@@ -1011,24 +1048,26 @@ describe("library module", () => {
     });
   });
 
-  /** Drains the queue and returns everything the worker logged as an error. */
+  /** Drains the queue and returns the queue logger's "Queue job failed" records (where the worker's failure log goes) as JSON lines. */
   async function drainCapturingErrors(fetcher: LibraryMetadataFetcher): Promise<string> {
-    const errorLog = vi.spyOn(console, "error");
-    try {
-      await drainQueue(libraryRegistry(), fetcher);
-      return inspect(errorLog.mock.calls, { depth: 8 });
-    } finally {
-      errorLog.mockRestore();
-    }
+    queueLogChunks.length = 0;
+    await drainQueue(libraryRegistry(), fetcher);
+    const failures = queueLogChunks
+      .flatMap((chunk) => chunk.split("\n").filter(Boolean))
+      .map((line) => z.object({ msg: z.string() }).passthrough().parse(JSON.parse(line)))
+      .filter((record) => record.msg === "Queue job failed");
+    expect(failures).toHaveLength(1);
+    expect(failures[0]).toMatchObject({ name: "queue", errorName: "Error", attempt: 1 });
+    expect(failures[0]).not.toHaveProperty("err");
+    return failures.map((record) => JSON.stringify(record)).join("\n");
   }
 
-  it("keeps a queued 503 response private in its automation row and actual worker log", async () => {
+  it("keeps a queued 503 response private in its automation row and queue failure log", async () => {
     const { itemId } = await newItem("books", {}, false);
     const responseSecret = "private-503-response-secret";
     const fetch = vi.fn(async (_url: string) => new Response(responseSecret, { status: 503 }));
     const captured = await drainCapturingErrors(createLibraryMetadataFetcher({ fetch }));
     expect(fetch).toHaveBeenCalledTimes(2);
-    expect(captured).toContain("Library metadata processing failed");
     const automation = await automationOf(itemId);
     expect(automation).toMatchObject({
       status: "error",
@@ -1046,7 +1085,6 @@ describe("library module", () => {
   it("a failed fetch records the error and increments attempts, leaving the row in 'error'", async () => {
     const { itemId } = await newItem("movies", { name: "Sicario", year: 2015 }, false);
     const captured = await drainCapturingErrors(failingFetcher("private-provider-secret https://secret.invalid"));
-    expect(captured).toContain("Library metadata processing failed");
     expect(captured).not.toContain("private-provider-secret");
     expect(captured).not.toContain("https://secret.invalid");
     const automation = await automationOf(itemId);
@@ -1313,7 +1351,7 @@ describe("library automation_error recipient in a tenant", () => {
   // The first describe's `afterAll` ended the shared pool, so this block opens and closes its own.
   beforeAll(async () => {
     pool = getTestPool();
-    runtimePool = await runInTenant(getTenantZeroId(), () => createRuntimeRolePool(pool, "semprec_data"));
+    runtimePool = await runInTenant(getTenantZeroId(), () => createRuntimeRolePool(pool, "alldots_data"));
   });
 
   beforeEach(async () => {
@@ -1378,7 +1416,7 @@ describe("Books year and ISBN properties", () => {
   let booksId: string;
   beforeEach(async () => {
     admin ??= getTestPool();
-    runtime ??= await createRuntimeRolePool(admin, "semprec_data");
+    runtime ??= await createRuntimeRolePool(admin, "alldots_data");
     await resetDatabase(admin);
     tenantId = await createTestTenant(admin);
     await runInTenant(tenantId, async () => {
@@ -1466,7 +1504,7 @@ describe("library cover override", () => {
   beforeEach(async () => {
     await resetDatabase(pool);
     await seedSystem(pool);
-    storageRoot = await mkdtemp(join(tmpdir(), "semprec-library-cover-override-"));
+    storageRoot = await mkdtemp(join(tmpdir(), "alldots-library-cover-override-"));
     storage = new LocalFsBlobStorageWriter(storageRoot);
   });
 

@@ -19,13 +19,14 @@ import {
   raiseProblem,
   resolveProblem,
   seedSystem,
+  setAppModules,
   setInvalidationHook,
   setProjectMcpGrantForAgentPage,
   syncMcpServerTools,
   updateItemWithClient,
   upsertMcpToolRegistration,
   withTransaction,
-} from "@semprec/data";
+} from "@alldots/data";
 import {
   createRuntimeRolePool,
   createTestProjectItem,
@@ -34,9 +35,9 @@ import {
   getTestPool,
   resetDatabase,
   tenantForNextTestUser,
-} from "@semprec/data/testSupport";
-import { allowLoopbackOutboundForTests, startHttpContractServer } from "@semprec/data/testSupport/mcpContractServers";
-import { runInTenant } from "@semprec/shared";
+} from "@alldots/data/testSupport";
+import { allowLoopbackOutboundForTests, startHttpContractServer } from "@alldots/data/testSupport/mcpContractServers";
+import { runInTenant } from "@alldots/shared";
 import { publishRealtimeMessage } from "../pgNotifyPublisher.js";
 import { createSyncServer, type SyncIdentity, type SyncServer } from "../syncServer.js";
 import { wireRealtimeHooks } from "../wireHooks.js";
@@ -44,8 +45,8 @@ import { wireRealtimeHooks } from "../wireHooks.js";
 const { realtimeWarn } = vi.hoisted(() => ({ realtimeWarn: vi.fn() }));
 
 // Only the realtime package's own logger is replaced so its warnings can be asserted.
-vi.mock("@semprec/shared", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@semprec/shared")>();
+vi.mock("@alldots/shared", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@alldots/shared")>();
   return {
     ...actual,
     createLogger: (name: string) =>
@@ -54,8 +55,10 @@ vi.mock("@semprec/shared", async (importOriginal) => {
 });
 
 let pool: Pool;
+let writerPool: Pool | undefined;
 
 afterAll(async () => {
+  await writerPool?.end();
   await pool?.end();
 });
 
@@ -75,7 +78,7 @@ async function waitUntil(predicate: () => boolean, timeoutMs = 3000): Promise<vo
 
 /** Hand-publishes an envelope, as a foreign or misbehaving publisher could. */
 async function notifyEnvelope(tenantId: string, message: unknown): Promise<void> {
-  await pool.query("SELECT pg_notify($1, $2)", ["semprec_events", JSON.stringify({ tenantId, message })]);
+  await pool.query("SELECT pg_notify($1, $2)", ["alldots_events", JSON.stringify({ tenantId, message })]);
 }
 
 interface Inbox {
@@ -918,6 +921,105 @@ describe("derived realtime invalidations (issues #1863, #1866, #1868, #1918, #19
       expect(first.frames).toEqual([{ type: "invalidate", scope: "overview" }]);
     });
   });
+  describe("appModules scope", () => {
+    /** Two sockets of tenant zero (two users) and a socket of another tenant. */
+    async function connectTenantTwoUsersAndForeign() {
+      const firstId = await createTestUser();
+      const secondId = await createTestUser();
+      const otherTenant = await createTestTenant(pool);
+      return {
+        first: await connect("first", { tenantId: getTenantZeroId(), userId: firstId, sessionId: "session-first" }),
+        second: await connect("second", { tenantId: getTenantZeroId(), userId: secondId, sessionId: "session-second" }),
+        foreign: await connect("foreign", { tenantId: otherTenant, userId: firstId, sessionId: "session-foreign" }),
+      };
+    }
+
+    // The writes, and the NOTIFYs the hooks publish after them, run in tenant zero's scope on a pool of their own: a
+    // connection `pool` opened there would be reused as the next test's LISTEN connection and carry that scope into
+    // the handler that delivers another tenant's message.
+    const writer = () => (writerPool ??= getTestPool());
+
+    const setBooks = (enabled: boolean) =>
+      runInTenant(getTenantZeroId(), () =>
+        withTransaction(writer(), (client) => setAppModules(client, { books: enabled })),
+      );
+
+    async function seedTenantZeroAndFindBooks(): Promise<string> {
+      return runInTenant(getTenantZeroId(), async () => {
+        await seedSystem(writer());
+        const database = (await createChokePoint(writer()).listDatabases()).find(
+          (entry) => entry.ownerModuleId === "books",
+        );
+        if (!database) throw new Error("The Books database was not seeded");
+        return database.id;
+      });
+    }
+
+    it("sends a committed change to every socket of the tenant as appModules, overview and a schema frame of the changed app module's database, and to no other tenant's socket", async () => {
+      const { first, second, foreign } = await connectTenantTwoUsersAndForeign();
+      const booksDatabaseId = await seedTenantZeroAndFindBooks();
+      wireRealtimeHooks(writer());
+
+      await setBooks(true);
+      await waitUntil(() => first.frames.length >= 3 && second.frames.length >= 3);
+      await settle();
+
+      const expected = [
+        { type: "invalidate", scope: "appModules" },
+        { type: "invalidate", scope: "overview" },
+        { type: "invalidate", scope: "schema", databaseId: booksDatabaseId },
+      ];
+      expect(first.frames).toHaveLength(3);
+      expect(first.frames).toEqual(expect.arrayContaining(expected));
+      expect(second.frames).toHaveLength(3);
+      expect(second.frames).toEqual(expect.arrayContaining(expected));
+      expect(foreign.frames).toEqual([]);
+    });
+
+    it("sends nothing for a change that rolls back or changes no value, and still sends a later change", async () => {
+      const { first, second, foreign } = await connectTenantTwoUsersAndForeign();
+      await seedTenantZeroAndFindBooks();
+      wireRealtimeHooks(writer());
+
+      await expect(
+        runInTenant(getTenantZeroId(), () =>
+          withTransaction(writer(), async (client) => {
+            await setAppModules(client, { books: true });
+            throw new Error("force rollback");
+          }),
+        ),
+      ).rejects.toThrow("force rollback");
+      await setBooks(false);
+      await settle();
+      expect(first.frames).toEqual([]);
+      expect(second.frames).toEqual([]);
+      expect(foreign.frames).toEqual([]);
+
+      await setBooks(true);
+      await waitUntil(() => first.frames.length >= 3 && second.frames.length >= 3);
+      await settle();
+      expect(first.frames).toHaveLength(3);
+      expect(second.frames).toHaveLength(3);
+      expect(foreign.frames).toEqual([]);
+    });
+
+    it("sends the frame of a message that names a user to every socket of the tenant, without the extra fields", async () => {
+      const { first, second, foreign } = await connectTenantTwoUsersAndForeign();
+
+      await notifyEnvelope(getTenantZeroId(), {
+        type: "invalidation",
+        scope: "appModules",
+        userId: randomUUID(),
+        key: "books",
+      });
+      await waitUntil(() => first.frames.length >= 1 && second.frames.length >= 1);
+      await settle();
+
+      expect(first.frames).toEqual([{ type: "invalidate", scope: "appModules" }]);
+      expect(second.frames).toEqual([{ type: "invalidate", scope: "appModules" }]);
+      expect(foreign.frames).toEqual([]);
+    });
+  });
   describe("mcpServers scope (issue #2025)", () => {
     let runtimePool: Pool;
     let restoreOutboundPolicy: () => void;
@@ -925,7 +1027,7 @@ describe("derived realtime invalidations (issues #1863, #1866, #1868, #1918, #19
     beforeAll(async () => {
       // The http contract server listens on loopback, which the default outbound policy refuses.
       restoreOutboundPolicy = allowLoopbackOutboundForTests();
-      runtimePool = await createRuntimeRolePool(getTestPool(), "semprec_data");
+      runtimePool = await createRuntimeRolePool(getTestPool(), "alldots_data");
     });
 
     afterAll(async () => {

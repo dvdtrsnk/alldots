@@ -1,4 +1,4 @@
-import type { ChokePoint, CollectionMetadataResolver } from "@semprec/data";
+import type { ChokePoint, CollectionMetadataResolver } from "@alldots/data";
 import type { Pool } from "pg";
 import {
   ApprovalRequiredError,
@@ -7,18 +7,19 @@ import {
   generatePermissionManifest,
   getAgentRun,
   readItemPatchChangeMetadata,
+  resolvePageOwner,
   sensitiveSourceDatabaseIdsByItem,
   withTransaction,
-} from "@semprec/data";
-import type { ModuleRegistry } from "@semprec/module-registry";
+} from "@alldots/data";
+import type { ModuleRegistry } from "@alldots/module-registry";
 import {
   GENERIC_OPERATION_NAMES,
   CAPABILITY_IDS,
   type AuthenticatedActor,
   type CapabilityId,
   type GenericOperationName,
-} from "@semprec/shared";
-import { createGenericOperationGateway, type GenericOperationGateway } from "@semprec/application";
+} from "@alldots/shared";
+import { createGenericOperationGateway, type GenericOperationGateway } from "@alldots/application";
 import { logger } from "../../logger.js";
 import type { ToolResultChange } from "../../toolEventPayload.js";
 
@@ -89,7 +90,7 @@ function answeredItemId(output: unknown): string | undefined {
   return isRecord(output) && typeof output.id === "string" ? output.id : undefined;
 }
 
-/** The operations whose answer carries item content; the others answer with structure or ids. */
+/** The operations whose answer carries item, page or facet content; the others answer with structure or ids. */
 const CONTENT_BEARING_OPERATIONS: ReadonlySet<GenericOperationName> = new Set<GenericOperationName>([
   "item.get",
   "item.create",
@@ -98,6 +99,8 @@ const CONTENT_BEARING_OPERATIONS: ReadonlySet<GenericOperationName> = new Set<Ge
   "item.restore",
   "database.query",
   "view.query",
+  "database.facets",
+  "page.get",
 ]);
 
 /**
@@ -197,11 +200,56 @@ async function queriedDatabaseId(
   args: unknown,
 ): Promise<string | undefined> {
   if (!isRecord(args)) return undefined;
-  if (operation === "database.query") return typeof args.databaseId === "string" ? args.databaseId : undefined;
+  if (operation === "database.query" || operation === "database.facets") {
+    return typeof args.databaseId === "string" ? args.databaseId : undefined;
+  }
   if (operation === "view.query" && typeof args.viewId === "string") {
     return (await chokePoint.getView(args.viewId))?.databaseId ?? undefined;
   }
   return undefined;
+}
+
+/**
+ * A relation or path facet lists items of its target database, which can be a sensitive one although the faceted
+ * database is not: the target of a relation facet, and the second hop's target of a path facet.
+ */
+async function addFacetTargetDatabases(chokePoint: ChokePoint, args: unknown, answer: AnswerDatabases): Promise<void> {
+  if (!isRecord(args) || typeof args.databaseId !== "string" || !Array.isArray(args.facets)) return;
+  const firstHops = await relationTargetDatabases(chokePoint, args.databaseId);
+  for (const facet of args.facets) {
+    if (typeof facet === "string") {
+      if (!firstHops.has(facet)) continue;
+      const target = firstHops.get(facet);
+      if (target === undefined) answer.unresolved = true;
+      else answer.ids.add(target);
+    } else if (isRecord(facet) && Array.isArray(facet.path)) {
+      const path: unknown[] = facet.path;
+      const [first, second] = path;
+      const firstTarget = typeof first === "string" ? firstHops.get(first) : undefined;
+      if (typeof second !== "string" || firstTarget === undefined) {
+        answer.unresolved = true;
+        continue;
+      }
+      const secondTarget = (await relationTargetDatabases(chokePoint, firstTarget)).get(second);
+      if (secondTarget === undefined) answer.unresolved = true;
+      else answer.ids.add(secondTarget);
+    }
+  }
+}
+
+/**
+ * A page belongs to the database of its root host item (a subpage to its host's), whose sensitivity, or the
+ * inherited sensitivity of the host item, decides the page's.
+ */
+async function addPageOwner(pool: Pool, args: unknown, answer: AnswerDatabases): Promise<void> {
+  if (!isRecord(args) || !isItemId(args.itemId)) {
+    answer.unresolved = true;
+    return;
+  }
+  const itemId = args.itemId;
+  const pageOwner = await withTransaction(pool, (client) => resolvePageOwner(client, itemId));
+  answer.ids.add(pageOwner.databaseId);
+  answer.itemIds.add(pageOwner.hostItemId);
 }
 
 /**
@@ -220,6 +268,8 @@ async function isSensitiveAnswer(
   if (!CONTENT_BEARING_OPERATIONS.has(operation)) return false;
   const queried = await queriedDatabaseId(chokePoint, operation, args);
   const answer = await answerDatabases(chokePoint, output);
+  if (operation === "database.facets") await addFacetTargetDatabases(chokePoint, args, answer);
+  if (operation === "page.get") await addPageOwner(pool, args, answer);
   if (answer.unresolved) return true;
   if (queried !== undefined) answer.ids.add(queried);
   for (const databaseId of answer.ids) {
@@ -346,7 +396,7 @@ function createTool(
 }
 
 /**
- * One AgentTool per generic operation, named after the operation (MCP prefixes the same names `semprec.`). Both
+ * One AgentTool per generic operation, named after the operation (MCP prefixes the same names `alldots.`). Both
  * dispatch through `createGenericOperationGateway(pool, resolver)`, the single path into the catalog's business logic
  * in this process.
  *

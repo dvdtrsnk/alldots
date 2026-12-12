@@ -1,15 +1,16 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Pool } from "pg";
-import { runAsSystem } from "@semprec/shared";
+import { runAsSystem } from "@alldots/shared";
 import { getTenantZeroId, getTestPool, resetDatabase, tenantForNextTestUser } from "../testSupport/testDb.js";
 import { hashPassword } from "../auth/passwordHash.js";
-import { createUser } from "../auth/usersStore.js";
+import { createUser, updateUserPasswordHash } from "../auth/usersStore.js";
 import {
   getActiveSessionByTokenHash,
   isSessionActive,
   listActiveSessionsForUser,
   listSessionsForUser,
+  revokeAllSessionsForUser,
 } from "../auth/sessionsStore.js";
 import { setSessionRevokedHook, type SessionRevokedEvent } from "../realtimeHook.js";
 import { countRecentFailedAttempts } from "../auth/loginAttemptsStore.js";
@@ -392,7 +393,7 @@ describe("auth actions (issue #140)", () => {
   describe("sliding session expiry (issue #1512)", () => {
     const DAY_MS = 24 * 60 * 60 * 1000;
 
-    async function loginAs(platform: "web" | "ios" | "macos") {
+    async function loginAs(platform: "web" | "ios" | "macos" | "android") {
       const user = await makeUser(`${platform}-slide@example.com`);
       return login(pool, { email: user.email, password: "s3cret-password", platform, ip: "1.1.1.1" });
     }
@@ -416,6 +417,7 @@ describe("auth actions (issue #140)", () => {
     it.each([
       ["ios", 90],
       ["macos", 90],
+      ["android", 90],
       ["web", 30],
     ] as const)("pushes a %s session expiry to about %i days ahead", async (platform, days) => {
       const { token, session } = await loginAs(platform);
@@ -629,6 +631,57 @@ describe("auth actions (issue #140)", () => {
       await expect(attempt).rejects.toThrow(UnauthorizedError);
       expect(await listSessionsForUser(pool, user.id)).toHaveLength(0);
       expect(await countRecentFailedAttempts(pool, user.email, "1.2.3.4", 3600)).toBe(1);
+    });
+
+    it("refuses a login that verified the old password while a password change of the user is uncommitted", async () => {
+      const user = await makeUser();
+      const newPasswordHash = await hashPassword("new-s3cret-password");
+      let releaseChange!: () => void;
+      const changeHeld = new Promise<void>((resolve) => {
+        releaseChange = resolve;
+      });
+      let markChanged!: () => void;
+      const changedUncommitted = new Promise<void>((resolve) => {
+        markChanged = resolve;
+      });
+      const change = withTransaction(pool, async (client) => {
+        await updateUserPasswordHash(client, user.id, newPasswordHash);
+        await revokeAllSessionsForUser(client, user.id);
+        markChanged();
+        await changeHeld;
+      });
+      await changedUncommitted;
+
+      const attempt = login(pool, { email: user.email, password: "s3cret-password", platform: "web", ip: "1.2.3.4" });
+      const settled = attempt.then(
+        () => "settled",
+        () => "settled",
+      );
+      try {
+        await Promise.race([
+          vi.waitFor(async () => {
+            const { rows } = await pool.query<{ waiting: number }>(
+              "SELECT count(*)::int AS waiting FROM pg_locks WHERE NOT granted",
+            );
+            expect(rows[0]?.waiting).toBeGreaterThan(0);
+          }),
+          settled,
+        ]);
+      } finally {
+        releaseChange();
+      }
+      await change;
+
+      await expect(attempt).rejects.toThrow(UnauthorizedError);
+      expect(await listSessionsForUser(pool, user.id)).toHaveLength(0);
+      expect(await countRecentFailedAttempts(pool, user.email, "1.2.3.4", 3600)).toBe(1);
+      const renewed = await login(pool, {
+        email: user.email,
+        password: "new-s3cret-password",
+        platform: "web",
+        ip: "1.2.3.4",
+      });
+      expect(await isSessionActive(pool, renewed.session.id)).toBe(true);
     });
   });
 
@@ -852,7 +905,7 @@ describe("auth actions (issue #140)", () => {
     let runtime: Pool;
 
     beforeEach(async () => {
-      runtime ??= await createRuntimeRolePool(pool, "semprec_data");
+      runtime ??= await createRuntimeRolePool(pool, "alldots_data");
     });
 
     afterEach(() => {
@@ -1066,7 +1119,7 @@ describe("auth actions (issue #140)", () => {
           const { rows } = await client.query<{ singleKeyFree: boolean; installationKeyFree: boolean }>(
             `SELECT pg_try_advisory_xact_lock(hashtext($2)) AS "singleKeyFree",
                     pg_try_advisory_xact_lock($1::int4, hashtext($2)) AS "installationKeyFree"`,
-            [SESSION_DEVICE_LOCK_CLASS, `semprec_device:${user.id}:${deviceId}`],
+            [SESSION_DEVICE_LOCK_CLASS, `alldots_device:${user.id}:${deviceId}`],
           );
           return rows[0];
         });
@@ -1093,7 +1146,7 @@ describe("auth actions (issue #140)", () => {
         // `FOR UPDATE`, which waits here for the first login. The key has this installation's hash, as the
         // membership key would for a deviceId chosen to collide with it.
         mutation = withTransaction(pool, async (client) => {
-          await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`semprec_device:${user.id}:${deviceId}`]);
+          await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`alldots_device:${user.id}:${deviceId}`]);
           await client.query<{ id: string }>("SELECT id FROM users WHERE id = $1 FOR UPDATE", [user.id]);
         });
         await expectWaitingBackends(2);

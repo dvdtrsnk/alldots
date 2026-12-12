@@ -1,14 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Pool, PoolClient } from "pg";
-import { runAsSystem, runInTenant } from "@semprec/shared";
-import { sealSecret } from "@semprec/credentials";
+import { runAsSystem, runInTenant } from "@alldots/shared";
+import { sealSecret } from "@alldots/credentials";
 import { createRuntimeRolePool, getTestPool, insertItemsWithIds, resetDatabase } from "../testSupport/testDb.js";
 import { createTestTenant, withTenantTransaction } from "../testSupport/tenantFixtures.js";
 import { createUser } from "../auth/usersStore.js";
 import { hashPassword } from "../auth/passwordHash.js";
 import { login } from "../auth/authActions.js";
 import { recordLoginAttempt } from "../auth/loginAttemptsStore.js";
+import { createSession, markSessionReauthenticated, revokeSession } from "../auth/sessionsStore.js";
 import { LOCKOUT_THRESHOLD } from "../auth/loginLockout.js";
 import type { UserRole } from "../auth/types.js";
 import { getDecryptedCredential } from "../credentials/externalCredentialsStore.js";
@@ -16,7 +17,7 @@ import { getOrCreateTenantDataKey } from "../credentials/tenantKeysStore.js";
 import { ChokePointError, NotFoundError, UnauthorizedError } from "../errors.js";
 import { listPushSubscriptionsForUser } from "../push/pushSubscriptionsStore.js";
 import { registerPushSubscription } from "../push/pushSubscriptionActions.js";
-import { type TenantStatus } from "../tenancy/tenantsStore.js";
+import { lockUserTenantBinding, type TenantStatus } from "../tenancy/tenantsStore.js";
 import { TENANT_STATUS_CHANNEL } from "../tenancy/tenantStatusSignal.js";
 import { LastAdminError } from "../tenancy/accountsAdminStore.js";
 import { withTransaction } from "../db/pool.js";
@@ -25,6 +26,7 @@ import {
   deleteAccountAsAdmin,
   deleteOwnAccount,
   ReauthenticationFailedError,
+  ReauthenticationRequiredError,
   SelfDeletionRequiresReauthenticationError,
 } from "../tenancy/deleteAccount.js";
 
@@ -113,7 +115,7 @@ async function seedTenantCredential(tenantId: string): Promise<string> {
       const sealed = await sealSecret(
         "secret",
         dataKey,
-        Buffer.from(`semprec:external-credential:v1:${tenantId}:${itemId}`, "utf8"),
+        Buffer.from(`alldots:external-credential:v1:${tenantId}:${itemId}`, "utf8"),
       );
       await client.query(
         `INSERT INTO external_credentials (item_id, credential_type, ciphertext, nonce, scheme)
@@ -158,6 +160,20 @@ function notifiedTenants(): string[] {
   });
 }
 
+/** Waits until a connection waits on a lock `holderPid` holds; fails after five seconds. */
+async function waitUntilBlockedBy(holderPid: number): Promise<void> {
+  const deadline = Date.now() + 5000;
+  while (Date.now() < deadline) {
+    const { rows } = await adminPool.query<{ waiting: boolean }>(
+      "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1 = ANY (pg_blocking_pids(pid))) AS waiting",
+      [holderPid],
+    );
+    if (rows[0]?.waiting) return;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  throw new Error("no connection waited on the held lock within five seconds");
+}
+
 async function settle(): Promise<void> {
   // A NOTIFY is delivered to an idle listener once its own round trip completes.
   await listener.query("SELECT 1");
@@ -166,7 +182,7 @@ async function settle(): Promise<void> {
 describe("account deletion (issue #1049)", () => {
   beforeAll(async () => {
     adminPool = getTestPool();
-    pool = await createRuntimeRolePool(adminPool, "semprec_data");
+    pool = await createRuntimeRolePool(adminPool, "alldots_data");
   });
 
   afterAll(async () => {
@@ -190,6 +206,20 @@ describe("account deletion (issue #1049)", () => {
   });
 
   describe("deleteOwnAccount", () => {
+    it("refuses an account without a password with reauthentication_failed and deletes nothing", async () => {
+      const tenantId = await createTestTenant(adminPool);
+      const email = `${randomUUID()}@example.test`;
+      const user = await createUser(adminPool, { email, passwordHash: null, tenantId });
+
+      const attempt = deleteOwn({ userId: user.id, email, tenantId }, "anything-at-all");
+
+      await expect(attempt).rejects.toBeInstanceOf(ReauthenticationFailedError);
+      await expect(attempt).rejects.toMatchObject({ status: 403, code: "reauthentication_failed" });
+      expect(await tenantStatusOf(tenantId)).toBe("active");
+      // Not a guess at a password: nothing counts towards a lockout.
+      expect(await failedAttempts(email)).toEqual([]);
+    });
+
     it("moves B to deleting, revokes sessions and push, shreds B's key and notifies; A is untouched", async () => {
       const a = await makeAccount("admin");
       const b = await makeAccount("admin");
@@ -360,6 +390,152 @@ describe("account deletion (issue #1049)", () => {
       expect(correct).toBeInstanceOf(UnauthorizedError);
       expect(wrong).toBeInstanceOf(UnauthorizedError);
       expect((correct as Error).message).toBe((wrong as Error).message);
+    });
+  });
+
+  describe("deleteOwnAccount confirmed by a re-authenticated session instead of a password", () => {
+    async function passwordlessAccount(): Promise<Account> {
+      const tenantId = await createTestTenant(adminPool);
+      const email = `${randomUUID()}@example.test`;
+      const user = await createUser(adminPool, { email, passwordHash: null, tenantId });
+      return { userId: user.id, email, tenantId };
+    }
+
+    async function sessionOf(account: Account): Promise<string> {
+      const session = await createSession(adminPool, {
+        userId: account.userId,
+        tokenHash: randomUUID(),
+        platform: "web",
+        expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+      });
+      return session.id;
+    }
+
+    /** The write the external sign-in callback makes for a re-authentication. */
+    async function markReauthenticated(account: Account, sessionId: string): Promise<void> {
+      await runAsSystem("deleteAccount.test", () =>
+        withTransaction(adminPool, async (client) => {
+          expect(await lockUserTenantBinding(client, account.userId)).not.toBeNull();
+          expect(await markSessionReauthenticated(client, { userId: account.userId, sessionId })).toBe(true);
+        }),
+      );
+    }
+
+    function deleteConfirmedBy(account: Account, sessionId: string): Promise<void> {
+      return runInTenant(account.tenantId, () =>
+        deleteOwnAccount(pool, { userId: account.userId, tenantId: account.tenantId, sessionId }),
+      );
+    }
+
+    async function expectRequiredAndUntouched(attempt: Promise<void>, account: Account): Promise<void> {
+      await expect(attempt).rejects.toBeInstanceOf(ReauthenticationRequiredError);
+      await expect(attempt).rejects.toMatchObject({ status: 403, code: "reauthentication_required" });
+      expect(await tenantStatusOf(account.tenantId)).toBe("active");
+      expect(await failedAttempts(account.email)).toEqual([]);
+      await settle();
+      expect(notifiedTenants()).toEqual([]);
+    }
+
+    it("deletes an account without a password within five minutes of its session's re-authentication", async () => {
+      const account = await passwordlessAccount();
+      const sessionId = await sessionOf(account);
+      await markReauthenticated(account, sessionId);
+
+      await deleteConfirmedBy(account, sessionId);
+
+      expect(await tenantStatusOf(account.tenantId)).toBe("deleting");
+      expect(await activeSessionCount(account.userId)).toBe(0);
+      await settle();
+      expect(notifiedTenants()).toEqual([account.tenantId]);
+    });
+
+    it("deletes a password account the same way, without its password", async () => {
+      await makeAccount("admin");
+      const account = await makeAccount("member");
+      const sessionId = await sessionOf(account);
+      await markReauthenticated(account, sessionId);
+
+      await deleteConfirmedBy(account, sessionId);
+
+      expect(await tenantStatusOf(account.tenantId)).toBe("deleting");
+    });
+
+    it("refuses with reauthentication_required when the session was never re-authenticated", async () => {
+      const account = await passwordlessAccount();
+      const sessionId = await sessionOf(account);
+
+      await expectRequiredAndUntouched(deleteConfirmedBy(account, sessionId), account);
+      expect(await activeSessionCount(account.userId)).toBe(1);
+    });
+
+    it("refuses once the five minutes have passed", async () => {
+      const account = await passwordlessAccount();
+      const sessionId = await sessionOf(account);
+      await markReauthenticated(account, sessionId);
+      // Raw SQL: no API backdates a re-authentication.
+      await adminPool.query("UPDATE sessions SET reauthenticated_at = now() - interval '301 seconds' WHERE id = $1", [
+        sessionId,
+      ]);
+
+      await expectRequiredAndUntouched(deleteConfirmedBy(account, sessionId), account);
+    });
+
+    it("refuses when only another session of the same user was re-authenticated", async () => {
+      const account = await passwordlessAccount();
+      const calling = await sessionOf(account);
+      const other = await sessionOf(account);
+      await markReauthenticated(account, other);
+
+      await expectRequiredAndUntouched(deleteConfirmedBy(account, calling), account);
+    });
+
+    it("refuses when the re-authenticated session was revoked since", async () => {
+      const account = await passwordlessAccount();
+      const sessionId = await sessionOf(account);
+      await markReauthenticated(account, sessionId);
+      await revokeSession(adminPool, sessionId);
+
+      await expectRequiredAndUntouched(deleteConfirmedBy(account, sessionId), account);
+    });
+
+    it("refuses when the session is revoked while the deletion waits for its row lock", async () => {
+      const account = await passwordlessAccount();
+      const sessionId = await sessionOf(account);
+      await markReauthenticated(account, sessionId);
+      const holder = await adminPool.connect();
+      try {
+        await holder.query("BEGIN");
+        await holder.query("SELECT id FROM sessions WHERE id = $1 FOR UPDATE", [sessionId]);
+        const { rows } = await holder.query<{ pid: number }>("SELECT pg_backend_pid() AS pid");
+        const attempt = deleteConfirmedBy(account, sessionId);
+        attempt.catch(() => undefined);
+        await waitUntilBlockedBy(rows[0]!.pid);
+        await holder.query("UPDATE sessions SET revoked_at = now() WHERE id = $1", [sessionId]);
+        await holder.query("COMMIT");
+
+        await expectRequiredAndUntouched(attempt, account);
+      } finally {
+        holder.release();
+      }
+    });
+
+    it("refuses the only active admin with 409 last_admin before the re-authentication is read", async () => {
+      const only = await makeAccount("admin");
+      const sessionId = await sessionOf(only);
+      await markReauthenticated(only, sessionId);
+
+      await expect(deleteConfirmedBy(only, sessionId)).rejects.toBeInstanceOf(LastAdminError);
+      expect(await tenantStatusOf(only.tenantId)).toBe("active");
+    });
+
+    it("answers NotFoundError for an unknown user", async () => {
+      const account = await passwordlessAccount();
+
+      await expect(
+        runInTenant(account.tenantId, () =>
+          deleteOwnAccount(pool, { userId: randomUUID(), tenantId: account.tenantId, sessionId: randomUUID() }),
+        ),
+      ).rejects.toBeInstanceOf(NotFoundError);
     });
   });
 

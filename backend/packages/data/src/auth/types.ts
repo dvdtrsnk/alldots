@@ -1,4 +1,4 @@
-export const SESSION_PLATFORMS = ["web", "ios", "macos"] as const;
+export const SESSION_PLATFORMS = ["web", "ios", "macos", "android"] as const;
 export type SessionPlatform = (typeof SESSION_PLATFORMS)[number];
 
 export type SessionDeliveryChannel = "cookie" | "bearer";
@@ -12,9 +12,10 @@ export const SESSION_DELIVERY_CHANNEL_BY_PLATFORM: Record<SessionPlatform, Sessi
   web: "cookie",
   ios: "bearer",
   macos: "bearer",
+  android: "bearer",
 };
 
-export const SESSION_DEVICE_KINDS = ["iphone", "ipad", "mac", "browser"] as const;
+export const SESSION_DEVICE_KINDS = ["iphone", "ipad", "mac", "browser", "androidPhone", "androidTablet"] as const;
 export type SessionDeviceKind = (typeof SESSION_DEVICE_KINDS)[number];
 
 export type UserRole = "admin" | "member";
@@ -24,7 +25,8 @@ export interface UserRow {
   email: string;
   /** `null` until one is set. */
   displayName: string | null;
-  passwordHash: string;
+  /** `null` for an account created with an external identity until a password is set. */
+  passwordHash: string | null;
   locale: string;
   createdAt: string;
 }

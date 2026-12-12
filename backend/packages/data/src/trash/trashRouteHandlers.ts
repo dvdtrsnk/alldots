@@ -1,7 +1,7 @@
 import { DateTime } from "luxon";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
-import type { ModuleCatalogs } from "@semprec/module-registry";
+import type { ModuleCatalogs } from "@alldots/module-registry";
 import { getCalendarClock, type CalendarClock } from "../calendarTime.js";
 import { requireSingleRow, withSavepoint, withTransaction, type Queryable } from "../db/pool.js";
 import * as databasesStore from "../chokePoint/databasesStore.js";
@@ -10,6 +10,13 @@ import * as itemsStore from "../chokePoint/itemsStore.js";
 import { restoreItemWithClient } from "../chokePoint/itemTrash.js";
 import type { WriterIdentity } from "../chokePoint/writerKind.js";
 import { MAX_SUBPAGE_CHAIN } from "../docs/pageOwnerDatabase.js";
+import { appModuleClosedSql, listClosedAppModuleDatabaseIds } from "../appModules/closedAppModuleDatabases.js";
+import {
+  itemUnderClosedDatabaseSql,
+  listItemIdsUnderClosedDatabases,
+  parentItemIdSql,
+} from "../appModules/closedItemPaths.js";
+import { hideClosedRollupValues } from "../agentGrants/closedSensitiveAggregationAccess.js";
 import { ChokePointError, ForbiddenError, ValidationError } from "../errors.js";
 import {
   createCatalogResolver,
@@ -63,19 +70,13 @@ function encodeCursor(cursor: TrashCursor): string {
 }
 
 /**
- * The item id a `parentItemId` property names, or NULL when absent or not a UUID (never fails the cast).
- * `expression` is SQL written by this file, never taken from a request.
- */
-function parentItemIdSql(expression: string): string {
-  const text = `(${expression} ->> 'parentItemId')`;
-  return `CASE WHEN ${text} ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN ${text}::uuid END`;
-}
-
-/**
- * `WHERE` selecting trashed cascade roots over `items i JOIN databases d`. `$1` non-archived database ids, `$2` all
- * database ids, `$3` the Pages owner module id. A row is not a root when its inline-database owner item, or the item
- * its Pages `parentItemId` names, has the very same `deleted_at`: `itemDeleteWithClient` stamps one `deleted_at` on
- * the whole subtree, so it comes back with that item. Owners in archived databases still count (`$2`).
+ * `WHERE` selecting trashed cascade roots over `items i JOIN databases d`. `$1` the ids of the databases whose trash is
+ * listed (neither archived nor closed), `$2` all database ids, `$3` the Pages owner module id. A row is not a root when
+ * its inline-database owner item, or the item its Pages `parentItemId` names, has the very same `deleted_at`:
+ * `itemDeleteWithClient` stamps one `deleted_at` on the whole subtree, so it comes back with that item. Owners in
+ * archived databases still count (`$2`), so their cascade is not listed as roots of its own. A row under a closed
+ * database, a page or an item of an inline database whose host sits in one, is not a root either, whenever it was
+ * trashed: it belongs to the closed database and its trash is hidden with it.
  */
 const ROOTS_WHERE = `i.database_id = ANY($1::uuid[])
   AND i.deleted_at IS NOT NULL
@@ -93,7 +94,8 @@ const ROOTS_WHERE = `i.database_id = ANY($1::uuid[])
          AND page_parent.id = ${parentItemIdSql("i.properties")}
          AND page_parent.deleted_at = i.deleted_at
     )
-  )`;
+  )
+  AND NOT ${itemUnderClosedDatabaseSql("i")}`;
 
 /** The redundant bound on `deleted_at` alone lets the `deleted_at` index start its scan at the cursor. */
 const AFTER_CURSOR = `AND i.deleted_at <= $5::timestamptz
@@ -131,8 +133,10 @@ interface PageRowInfo {
 }
 
 interface TrashRootsPage {
-  /** At most `limit + 1` rows: the extra one only signals another page. */
-  rows: TrashRootRow[];
+  /** At most `limit` rows, with the rollups over a closed database hidden. */
+  roots: TrashRootRow[];
+  /** Whether a root follows `roots`. */
+  hasMore: boolean;
   pages: Map<string, PageRowInfo>;
   totalCount: number;
   clock: CalendarClock;
@@ -217,14 +221,31 @@ async function readPageRowInfo(
   return info;
 }
 
+/**
+ * An item of an open database can hold a rollup stored over a closed one, which reads as hidden here as it does in
+ * every other read of the item.
+ */
+async function hideClosedRollups(
+  client: PoolClient,
+  rows: readonly TrashRootRow[],
+  closedDatabaseIds: ReadonlySet<string>,
+): Promise<TrashRootRow[]> {
+  const shown = await hideClosedRollupValues(
+    client,
+    rows.map((row) => ({ row, databaseId: row.database_id, computed: row.computed })),
+    closedDatabaseIds,
+  );
+  return shown.map(({ row, computed }) => ({ ...row, computed }));
+}
+
 /** One REPEATABLE READ transaction, so the page, `totalCount` and referenced databases and ancestors share a snapshot. */
 async function readTrashRootsPage(
-  client: Queryable,
+  client: PoolClient,
   limit: number,
   cursor: TrashCursor | null,
 ): Promise<TrashRootsPage> {
   const databaseIds = await readDatabaseIds(client);
-  const rootParams = [databaseIds.notArchived, databaseIds.all, PAGES_MODULE_ID];
+  const rootParams = [databaseIds.listed, databaseIds.all, PAGES_MODULE_ID];
   const { rows } = await client.query<TrashRootRow>(
     `${SELECT_ROOTS}
   ${cursor === null ? "" : AFTER_CURSOR}
@@ -233,8 +254,9 @@ async function readTrashRootsPage(
     cursor === null ? [...rootParams, limit + 1] : [...rootParams, limit + 1, cursor.at, cursor.id],
   );
   const totalCount = await countRoots(client, rootParams);
-  const pages = await readPageRowInfo(client, rows.slice(0, limit), databaseIds.all);
-  return { rows, pages, totalCount, clock: await getCalendarClock(client) };
+  const roots = await hideClosedRollups(client, rows.slice(0, limit), databaseIds.closed);
+  const pages = await readPageRowInfo(client, roots, databaseIds.all);
+  return { roots, hasMore: rows.length > limit, pages, totalCount, clock: await getCalendarClock(client) };
 }
 
 async function countRoots(client: Queryable, rootParams: unknown[]): Promise<number> {
@@ -247,7 +269,7 @@ async function countRoots(client: Queryable, rootParams: unknown[]): Promise<num
 
 export async function countTrashItemRoots(client: Queryable): Promise<number> {
   const databaseIds = await readDatabaseIds(client);
-  return countRoots(client, [databaseIds.notArchived, databaseIds.all, PAGES_MODULE_ID]);
+  return countRoots(client, [databaseIds.listed, databaseIds.all, PAGES_MODULE_ID]);
 }
 
 export async function countArchivedTrashDatabases(client: Queryable): Promise<number> {
@@ -257,14 +279,24 @@ export async function countArchivedTrashDatabases(client: Queryable): Promise<nu
   return requireSingleRow(rows, "archived databases count").total;
 }
 
-async function readDatabaseIds(client: Queryable): Promise<{ all: string[]; notArchived: string[] }> {
-  const { rows } = await client.query<{ all_ids: string[]; not_archived_ids: string[] }>(
+interface DatabaseIds {
+  /** Every database. */
+  all: string[];
+  /** The databases whose trashed items are listed and counted: neither archived nor closed. */
+  listed: string[];
+  /** The closed databases, those of a disabled app module. */
+  closed: ReadonlySet<string>;
+}
+
+async function readDatabaseIds(client: Queryable): Promise<DatabaseIds> {
+  const { rows } = await client.query<{ all_ids: string[]; listed_ids: string[]; closed_ids: string[] }>(
     `SELECT coalesce(array_agg(id), '{}') AS all_ids,
-            coalesce(array_agg(id) FILTER (WHERE archived_at IS NULL), '{}') AS not_archived_ids
-       FROM databases`,
+            coalesce(array_agg(id) FILTER (WHERE archived_at IS NULL AND NOT closed), '{}') AS listed_ids,
+            coalesce(array_agg(id) FILTER (WHERE closed), '{}') AS closed_ids
+       FROM (SELECT d.id, d.archived_at, ${appModuleClosedSql("d", "")} AS closed FROM databases d) AS flagged`,
   );
   const row = requireSingleRow(rows, "database ids");
-  return { all: row.all_ids, notArchived: row.not_archived_ids };
+  return { all: row.all_ids, listed: row.listed_ids, closed: new Set(row.closed_ids) };
 }
 
 let catalogResolverPromise: Promise<CatalogResolver> | undefined;
@@ -323,7 +355,9 @@ function daysUntil(clock: CalendarClock, purgeAt: Date, now: Date): number {
 
 /**
  * `GET /api/trash/items?cursor&limit`: trashed cascade roots across all databases, newest deletion first. Items of
- * archived databases are excluded. A Pages root adds `page: { title, path }` with its ancestors host first.
+ * archived and of closed databases are excluded, from `totalCount` too, and so are items under an item of a closed
+ * database (a Pages root whose host sits in a closed database is not listed). A Pages root adds
+ * `page: { title, path }` with its ancestors host first.
  * `limit` is 1..200 (default 50); `nextCursor` is opaque over `(deleted_at, id)`; `totalCount` ignores the cursor.
  * System databases are named in the caller's `users.locale`.
  */
@@ -336,7 +370,7 @@ export function createTrashItemsRouteHandler(pool: Pool) {
     const page = await withTransaction(pool, (client) => readTrashRootsPage(client, limit, cursor), {
       isolation: "repeatable_read",
     });
-    const roots = page.rows.slice(0, limit);
+    const { roots } = page;
     const names = await resolveDatabaseNames(roots, toManifestLocale(ctx.identity.user.locale));
     const last = roots.at(-1);
     const items = roots.map((row) => {
@@ -361,8 +395,7 @@ export function createTrashItemsRouteHandler(pool: Pool) {
         daysLeft: daysLeft(page.clock, row.deleted_at, now),
       };
     });
-    const nextCursor =
-      page.rows.length > limit && last ? encodeCursor({ at: last.deleted_at_exact, id: last.id }) : null;
+    const nextCursor = page.hasMore && last ? encodeCursor({ at: last.deleted_at_exact, id: last.id }) : null;
     return { status: 200, body: { items, totalCount: page.totalCount, nextCursor } };
   };
 }
@@ -499,8 +532,11 @@ async function restoreOneItem(
 
 /**
  * `POST /api/trash/restore`: one transaction, one savepoint per id, so a refusal rolls back that id alone. Databases
- * restore first, then items, so an item of a database restored by the same request restores with it. Answers
- * `200 { results: [{ id, kind, status }] }`; any non-refusal failure aborts the whole request.
+ * restore first, then items, so an item of a database restored by the same request restores with it. A closed
+ * database, an item of one and an item under one (`itemUnderClosedDatabaseSql`) are `not_found`, and nothing of them
+ * is locked or written; the transaction holds the tenant's app module switches `FOR SHARE`, so a `PATCH` that
+ * disables an app module waits for it. Answers `200 { results: [{ id, kind, status }] }`; any non-refusal failure
+ * aborts the whole request.
  */
 export function createTrashRestoreRouteHandler(pool: Pool) {
   const queueAffinity = createActionQueueAffinity();
@@ -508,17 +544,23 @@ export function createTrashRestoreRouteHandler(pool: Pool) {
     const { itemIds, databaseIds } = parseRestoreBody(ctx.body);
     const actingUserId = ctx.identity.user.id;
     const results = await withTransaction(pool, async (client) => {
+      const closedDatabaseIds = await listClosedAppModuleDatabaseIds(client, { lock: " FOR SHARE" });
       const outcome: RestoreResult[] = [];
       for (const id of databaseIds) {
-        outcome.push({ id, kind: "database", status: await restoreOneDatabase(client, id, actingUserId) });
+        outcome.push({
+          id,
+          kind: "database",
+          status: closedDatabaseIds.has(id) ? "not_found" : await restoreOneDatabase(client, id, actingUserId),
+        });
       }
       const databaseIdOfItem = new Map(
         (await itemsStore.getItemsByIdsIncludingDeleted(client, itemIds)).map((item) => [item.id, item.databaseId]),
       );
+      const itemIdsUnderClosed = await listItemIdsUnderClosedDatabases(client, itemIds);
       for (const id of itemIds) {
         const databaseId = databaseIdOfItem.get(id);
         const status =
-          databaseId === undefined
+          databaseId === undefined || closedDatabaseIds.has(databaseId) || itemIdsUnderClosed.has(id)
             ? "not_found"
             : await restoreOneItem(client, id, databaseId, actingUserId, queueAffinity);
         outcome.push({ id, kind: "item", status });

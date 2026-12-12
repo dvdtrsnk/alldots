@@ -17,8 +17,9 @@ public protocol CalendarRouting: AnyObject {
     /// Opens the invitations sheet.
     func showInvitations()
 
-    /// Opens the new item sheet for `day` (`YYYY-MM-DD`).
-    func showNewItem(day: String)
+    /// Opens the new item sheet for `day` (`YYYY-MM-DD`), starting at `startMinutes` of the day when it is given.
+    /// `onClose` runs once the sheet has closed, cancelled or saved.
+    func showNewItem(day: String, startMinutes: Int?, onClose: @escaping @MainActor () -> Void)
 
     // MARK: - Sleep
     /// Opens the sleep of the evening `night` (`YYYY-MM-DD`) on its own sheet.
@@ -28,8 +29,8 @@ public protocol CalendarRouting: AnyObject {
     func showSleepPlan()
 
     // MARK: - Agenda
-    /// Shows the calendar as a list from `day` (`YYYY-MM-DD`) on.
-    func showAgenda(from day: String)
+    /// Shows the calendar as a list from `day` (`YYYY-MM-DD`) on; `searching` puts the cursor in its search.
+    func showAgenda(from day: String, searching: Bool)
 }
 
 // MARK: - Preview router
@@ -43,11 +44,11 @@ final class PreviewCalendarRouter: CalendarRouting {
 
     func showInvitations() {}
 
-    func showNewItem(day: String) {}
+    func showNewItem(day: String, startMinutes: Int?, onClose: @escaping @MainActor () -> Void) {}
 
     func showSleepNight(night: String) {}
 
     func showSleepPlan() {}
 
-    func showAgenda(from day: String) {}
+    func showAgenda(from day: String, searching: Bool) {}
 }

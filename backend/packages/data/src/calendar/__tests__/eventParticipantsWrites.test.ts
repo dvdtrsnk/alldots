@@ -1,7 +1,7 @@
 import "../../domainWriteHooks.js";
 import { randomUUID } from "node:crypto";
-import { readJobPayloadsByIdentifier } from "@semprec/queue/testSupport";
-import { runInTenant } from "@semprec/shared";
+import { readJobPayloadsByIdentifier } from "@alldots/queue/testSupport";
+import { runInTenant } from "@alldots/shared";
 import type { Pool } from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { z } from "zod";
@@ -14,6 +14,10 @@ import { writeMailboxAddresses } from "../../mail/mailboxAddresses.js";
 import { seedSystem } from "../../seed/seedSystem.js";
 import { setSelfPersonId } from "../../selfPerson.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../../testSupport/testDb.js";
+import {
+  createChangeEventInviteesRouteHandler,
+  createEventAttendanceRouteHandler,
+} from "../eventAttendanceRouteHandlers.js";
 import { CALENDAR_SEND_EVENT_INVITATION_TASK } from "../eventInvitationJob.js";
 import {
   createInviteEventPersonRouteHandler,
@@ -155,7 +159,7 @@ async function failure(call: Promise<unknown>) {
 describe("PUT /api/events/:id/people and POST /api/events/:id/people/:personId/invite (issue #1790)", () => {
   beforeAll(async () => {
     admin = getTestPool();
-    runtime = await createRuntimeRolePool(admin, "semprec_data");
+    runtime = await createRuntimeRolePool(admin, "alldots_data");
   });
 
   beforeEach(async () => {
@@ -865,5 +869,153 @@ describe("PUT /api/events/:id/people and POST /api/events/:id/people/:personId/i
         });
       },
     );
+  });
+  describe("changing the invitees of an Event outside an account calendar", () => {
+    const invitees = (eventId: string, body: unknown) =>
+      createChangeEventInviteesRouteHandler(runtime)({
+        params: { id: eventId },
+        body,
+        identity: { user: { id: USER_ID } },
+      });
+    const attendance = (eventId: string) =>
+      createEventAttendanceRouteHandler(runtime)({ params: { id: eventId }, identity: { user: { id: USER_ID } } });
+
+    it("links and invites a person at the chosen address from the only mailbox, and lists them as invited", async () => {
+      await withMeeting(async (f, { meeting, me, mailbox }) => {
+        const petr = await f.person({ name: "Petr", emails: "petr@example.com, petr.work@example.com" });
+
+        const answer = await invitees(meeting, { add: [{ email: "Petr.Work@example.com", personId: petr }] });
+
+        expect(answer).toEqual({ status: 200, body: { queued: false } });
+        const edges = await f.edges(meeting);
+        expect(edges.get(petr)).toEqual({
+          invitation: { status: "pending", email: "petr.work@example.com", mailboxId: mailbox },
+        });
+        expect(edges.get(me)).toEqual({ role: "organizer" });
+        expect(await queuedKeys()).toEqual([`event-invitation:${meeting}:${petr}:REQUEST:0`]);
+        expect((await attendance(meeting)).body).toEqual({
+          organizer: { name: "Zdenek", email: null, isSelf: true },
+          attendees: [
+            { name: "Petr", email: "petr.work@example.com", isSelf: false, status: "needsAction", personId: petr },
+          ],
+          canRespond: false,
+          canInvite: true,
+          canRemove: true,
+          recurring: false,
+        });
+      });
+    });
+
+    it("invites a linked person on its edge, and leaves an address already invited as it is", async () => {
+      await withMeeting(async (f, { meeting, mailbox }) => {
+        const petr = await f.person({ name: "Petr", emails: "petr@example.com" });
+        await f.link(meeting, petr, { role: "attendee" });
+
+        await invitees(meeting, { add: [{ email: "petr@example.com", personId: petr }] });
+        await invitees(meeting, { add: [{ email: "petr@example.com", personId: petr }] });
+
+        expect((await f.edges(meeting)).get(petr)).toEqual({
+          role: "attendee",
+          invitation: { status: "pending", email: "petr@example.com", mailboxId: mailbox },
+        });
+        expect(await queuedKeys()).toEqual([`event-invitation:${meeting}:${petr}:REQUEST:0`]);
+      });
+    });
+
+    it("withdraws an invitation by its address: the person is unlinked and one CANCEL is queued", async () => {
+      await withMeeting(async (f, { meeting, mailbox }) => {
+        const petr = await f.person({ name: "Petr", emails: "petr@example.com" });
+        const jana = await f.person({ name: "Jana", emails: "jana@example.com" });
+        await f.invite(meeting, petr, { status: "accepted", email: "petr@example.com", mailboxId: mailbox });
+        await f.invite(meeting, jana, { status: "pending", email: "jana@example.com", mailboxId: mailbox });
+
+        const answer = await invitees(meeting, { remove: ["PETR@example.com"] });
+
+        expect(answer).toEqual({ status: 200, body: { queued: false } });
+        const edges = await f.edges(meeting);
+        expect(edges.has(petr)).toBe(false);
+        expect(edges.has(jana)).toBe(true);
+        expect(await queuedKeys()).toEqual([`event-invitation:${meeting}:${petr}:CANCEL:0`]);
+      });
+    });
+
+    it("refuses an address without its person, an address the person does not have and one occurrence, writing nothing", async () => {
+      await withMeeting(async (f, { meeting }) => {
+        const petr = await f.person({ name: "Petr", emails: "petr@example.com" });
+
+        expect(await failure(invitees(meeting, { add: [{ email: "petr@example.com" }] }))).toMatchObject({
+          status: 400,
+          details: { field: "add", reason: "personRequired" },
+        });
+        expect(
+          await failure(invitees(meeting, { add: [{ email: "someone@example.com", personId: petr }] })),
+        ).toMatchObject({ status: 400, details: { field: "add", reason: "personRequired" } });
+        expect(
+          await failure(
+            invitees(meeting, { add: [{ email: "petr@example.com", personId: petr }], onlyOccurrence: true }),
+          ),
+        ).toMatchObject({ status: 400, details: { field: "onlyOccurrence" } });
+        expect(await f.edges(meeting)).toEqual(new Map());
+        expect(await queuedKeys()).toEqual([]);
+      });
+    });
+
+    it("counts a person named twice at one address once, and refuses one named at two addresses, writing nothing", async () => {
+      await withMeeting(async (f, { meeting, mailbox }) => {
+        const petr = await f.person({ name: "Petr", emails: "petr@example.com, petr.work@example.com" });
+
+        expect(
+          await failure(
+            invitees(meeting, {
+              add: [
+                { email: "petr@example.com", personId: petr },
+                { email: "petr.work@example.com", personId: petr },
+              ],
+            }),
+          ),
+        ).toMatchObject({ status: 400, details: { field: "add", reason: "oneAddressPerPerson" } });
+        expect(await f.edges(meeting)).toEqual(new Map());
+        expect(await queuedKeys()).toEqual([]);
+
+        const answer = await invitees(meeting, {
+          add: [
+            { email: "petr@example.com", personId: petr },
+            { email: "PETR@example.com", personId: petr },
+          ],
+        });
+
+        expect(answer).toEqual({ status: 200, body: { queued: false } });
+        expect((await f.edges(meeting)).get(petr)).toEqual({
+          invitation: { status: "pending", email: "petr@example.com", mailboxId: mailbox },
+        });
+        expect(await queuedKeys()).toEqual([`event-invitation:${meeting}:${petr}:REQUEST:0`]);
+      });
+    });
+
+    it("needs the mailbox named when the tenant has several, and sends from the one named", async () => {
+      await withMeeting(async (f, { meeting }) => {
+        const second = await f.mailbox();
+        const petr = await f.person({ name: "Petr", emails: "petr@example.com" });
+        const add = [{ email: "petr@example.com", personId: petr }];
+
+        expect(await failure(invitees(meeting, { add }))).toMatchObject({
+          status: 400,
+          details: { field: "mailboxId", reason: "mailboxRequired" },
+        });
+        expect(await queuedKeys()).toEqual([]);
+
+        await invitees(meeting, { add, mailboxId: second });
+        expect((await f.edges(meeting)).get(petr)).toMatchObject({ invitation: { mailboxId: second } });
+      });
+    });
+
+    it("refuses a body that names no address, more than 50 addresses and an unknown key", async () => {
+      await withMeeting(async (_f, { meeting }) => {
+        const many = Array.from({ length: 51 }, (_, index) => `p${index}@example.com`);
+        for (const body of [{}, { add: [], remove: [] }, { remove: many }, { remove: ["a@example.com"], extra: 1 }]) {
+          expect(await failure(invitees(meeting, body))).toMatchObject({ status: 400 });
+        }
+      });
+    });
   });
 });

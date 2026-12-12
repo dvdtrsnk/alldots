@@ -9,10 +9,12 @@ import type { SystemRelationWriteContext } from "../chokePoint/relationEdgeConte
 import { moveValueLinkItemSources } from "../chokePoint/valueLinksStore.js";
 import { assertValidTimezone } from "../timezone.js";
 import type { ItemRow } from "../types.js";
-import { firstOccurrenceAfter } from "./nextDueDate.js";
+import { firstOccurrenceAfter, occurrenceDatesInRange } from "./nextDueDate.js";
 import {
+  countSeriesOccurrences,
   getTaskRecurrenceBySeriesId,
-  hasSeriesOccurrence,
+  addTaskRecurrenceSkippedDates,
+  findSeriesOccurrence,
   moveTaskRecurrenceToItem,
   type TaskRecurrenceTemplate,
 } from "./taskRecurrenceStore.js";
@@ -27,6 +29,9 @@ const SERIES_PROPERTY_KEYS = ["seriesId", "occurrenceDate", "recurrence"] as con
 const CARRIED_RELATION_KEYS: readonly string[] = ["project", "people", "files"];
 
 const CALENDAR_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Stored closed occurrences ahead of the current one that the advance passes over before it gives up. */
+export const MAX_CLOSED_AHEAD = 1000;
 
 export interface AdvanceTaskRecurrenceInput {
   databaseId: string;
@@ -55,10 +60,15 @@ function isCalendarDate(value: unknown): value is string {
  * - No `seriesId`, or a missing or inactive series row: no-op.
  * - Locks the item first, then the series row.
  * - Only the occurrence the locked row points at advances; any other occurrence is a no-op beyond its own write.
- * - The next date is `firstOccurrenceAfter(rule, occurrenceDate, today)` in `input.timezone`; a floating rule
- *   counts from `completedOn`, or today without one (`wontDo`).
- * - An existing non-deleted occurrence on that date means nothing is created, so at most one per date.
- * - Otherwise the next instance gets the date, `seriesId` and `recurrence`, template `name`/times/`notifications`
+ * - The next date is the rule's first date after the occurrence, not before today in `input.timezone`. An
+ *   occurrence moved later counts from the day it was moved to; a fixed series records the rule dates it passed as
+ *   skipped, so they are neither repeated nor projected. A floating
+ *   rule counts from `completedOn`, or today without one (`wontDo`).
+ * - A series past its end (`until`, a fixed `count`, its last listed date, or a floating `count` its stored
+ *   occurrences have reached) gets no next instance: the completed occurrence is its last.
+ * - A stored done or won't-do occurrence on that date (closed ahead in the calendar) is passed over to the date
+ *   after it. A stored open one becomes the current occurrence and nothing is created, so at most one per date.
+ * - Otherwise the next instance gets the date, `seriesId` and `recurrence`, template `name`/times/`notifications`/`alarm`
  *   and the completed occurrence's `flagged`/`description`. The series row, carried edges and value-link sources
  *   move to it; the template is unchanged.
  *
@@ -85,13 +95,36 @@ export async function advanceTaskRecurrenceWithClient(
   assertValidTimezone(input.timezone);
   const today = DateTime.now().setZone(input.timezone).toFormat("yyyy-MM-dd");
   const completedOn = current.properties.completedOn;
-  const nextDate = firstOccurrenceAfter(
-    series.rule,
-    occurrenceDate,
-    today,
-    isCalendarDate(completedOn) ? completedOn : today,
-  );
-  if (await hasSeriesOccurrence(client, input.databaseId, seriesId, nextDate)) return null;
+  const floatingBase = isCalendarDate(completedOn) ? completedOn : today;
+  const anchorDate = series.anchorDate ?? occurrenceDate;
+  const movedTo = current.properties.date;
+  let after = isCalendarDate(movedTo) && movedTo > occurrenceDate ? movedTo : occurrenceDate;
+  if (series.mode === "fixed" && after > occurrenceDate) {
+    const passed = occurrenceDatesInRange(series.rule, anchorDate, occurrenceDate, after);
+    await addTaskRecurrenceSkippedDates(
+      client,
+      seriesId,
+      passed.filter((date) => date > occurrenceDate),
+    );
+  }
+  const count = "count" in series.rule ? series.rule.count : undefined;
+  if (series.mode === "floating" && count !== undefined) {
+    if ((await countSeriesOccurrences(client, input.databaseId, seriesId)) >= count) return null;
+  }
+  let nextDate: string | null = null;
+  for (let step = 0; step <= MAX_CLOSED_AHEAD; step++) {
+    nextDate = firstOccurrenceAfter(series.rule, after, today, floatingBase, anchorDate);
+    if (nextDate === null) return null;
+    const stored = await findSeriesOccurrence(client, input.databaseId, seriesId, nextDate);
+    if (stored === null) break;
+    if (stored.status === "notDone") {
+      await moveTaskRecurrenceToItem(client, seriesId, stored.id);
+      return null;
+    }
+    after = nextDate;
+    nextDate = null;
+  }
+  if (nextDate === null) throw new Error(`Series ${seriesId} has over ${MAX_CLOSED_AHEAD} occurrences closed ahead`);
 
   const newItem = await createItemWithClient(
     client,
@@ -125,6 +158,7 @@ function templateProperties(template: TaskRecurrenceTemplate): Record<string, un
     timeFrom: template.timeFrom,
     timeTo: template.timeTo,
     notifications: template.notifications,
+    alarm: template.alarm,
   };
 }
 

@@ -82,6 +82,19 @@ describe("select option colors", () => {
   });
 });
 
+describe("select option icons", () => {
+  it.each(["select", "multi_select"] as const)("trims %s icons on write", (type) => {
+    const config = { options: [{ key: "home", icon: " house.fill " }, { key: "plain" }] };
+    assertValidPropertyConfig(type, config);
+    expect(config.options).toEqual([{ key: "home", icon: "house.fill" }, { key: "plain" }]);
+  });
+  it.each(["", "   ", "x".repeat(33), "a\u0000b", 1, null])("rejects invalid icon %j", (icon) => {
+    expect(() => assertValidPropertyConfig("select", { options: [{ key: "x", icon }] })).toThrow(
+      expect.objectContaining({ code: "validation_failed", details: { field: "config" } }),
+    );
+  });
+});
+
 describe("number filter presets (issue #1622)", () => {
   const preset = { value: 5, op: "gte", labelKey: "property.books.rating.preset.5" };
   const emptyPreset = { labelKey: "property.books.rating.preset.none", matchZero: true };

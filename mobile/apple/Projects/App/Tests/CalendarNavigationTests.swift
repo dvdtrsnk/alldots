@@ -1,6 +1,6 @@
 import XCTest
 
-@testable import Semprec
+@testable import Alldots
 
 /// The Calendar router presents its sheets, and the sleep sheets, over the Calendar tab's stack.
 final class CalendarNavigationTests: XCTestCase {
@@ -16,17 +16,32 @@ final class CalendarNavigationTests: XCTestCase {
         let router = AppCalendarRouter(context: context)
         router.showCalendars()
         router.showInvitations()
-        router.showNewItem(day: "2026-10-17")
+        router.showNewItem(day: "2026-10-17", startMinutes: 540) {}
         router.showSleepNight(night: "2026-10-16")
         router.showSleepPlan()
         XCTAssertEqual(
             calendar.sheets,
             [.calendars, .invitations, .newItem(
-                day: "2026-10-17"
+                day: "2026-10-17",
+                startMinutes: 540
             ), .sleepNight(night: "2026-10-16"), .sleepPlan(night: nil)]
         )
         XCTAssertTrue(calendar.pushed.isEmpty)
         XCTAssertTrue(overview.sheets.isEmpty)
+    }
+
+    @MainActor
+    func testTheNewItemSheetTellsItsCallerOnceThatItClosed() {
+        let context = NavigationContext()
+        context.register(CalendarStackSpy(), for: .calendar)
+        let router = AppCalendarRouter(context: context)
+        var closed: [String] = []
+        router.showNewItem(day: "2026-10-17", startMinutes: 540) { closed.append("first") }
+        router.showNewItem(day: "2026-10-18", startMinutes: nil) { closed.append("second") }
+        XCTAssertEqual(closed, ["first"], "A newer sheet closes the caller of the one it replaces")
+        router.newItemSheetClosed()
+        router.newItemSheetClosed()
+        XCTAssertEqual(closed, ["first", "second"])
     }
 
     @MainActor
@@ -51,6 +66,8 @@ final class CalendarNavigationTests: XCTestCase {
             calendar.sheets,
             [.details(ItemDetailsTarget(kind: .event, id: "e1")), .details(ItemDetailsTarget(kind: .task, id: "t1"))]
         )
+        guard case .details(let event) = calendar.sheets.first else { return XCTFail("No sheet") }
+        XCTAssertEqual(event.opening, .details, "The Calendar opens an event on its Podrobnosti")
         XCTAssertTrue(calendar.pushed.isEmpty)
     }
 

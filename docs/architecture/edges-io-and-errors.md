@@ -21,7 +21,7 @@ Transactions and side effects are in [transactions-and-side-effects.md](transact
   trusts the type. It does not re-check states the types exclude and has no defensive "cannot
   happen" branches. A check that guards a write against persisted state belongs in the write's own
   transaction (see [Application port](#application-port)), not in a second validation layer.
-- Shared validators live in `backend/services/semprec-api/src/adapter/requestValidation.ts`
+- Shared validators live in `backend/services/alldots-api/src/adapter/requestValidation.ts`
   (`assertUuid`, `requireJsonObjectBody`, …) and in the catalog's Zod schemas
   (`GENERIC_OPERATION_BINDINGS`, `parseOperationInput`).
 
@@ -46,7 +46,8 @@ provides these, so no route reimplements them:
 - authentication by the session cookie or `Authorization: Bearer`, before the handler runs, and the
   admin gate for `admin: true` routes;
 - a body cap on every read (`readRawBody`/`readJsonBody` with an explicit `maxBytes` per caller, `PayloadTooLargeError`
-  mapped to 413). There is no default cap;
+  mapped to 413). `readRawBody` has no default; a mounted route reads at most 1 MiB unless it declares its own
+  `maxBodyBytes` (a custom route in its manifest entry);
 - errors: a `ChokePointError` becomes `{ error: { code, details } }` at its status through
   `toErrorResponseBody`. `details` pass through `publicErrorDetails`, which drops anything that is not
   a flat record of primitives. A `pg.DatabaseError` (narrowed with `instanceof`) with a classified
@@ -67,10 +68,10 @@ same generic catalog.
 
 - A module manifest may declare `customRoutes`. Each entry has a method, a path under `/api`, a
   `handlerExport` and one of exactly two justifications: `transactional-semantics` or
-  `single-consumer-read`. CRUD over module data belongs on the generic endpoints instead. A custom
+  `single-consumer-read`, and may raise the route's body cap with `maxBodyBytes`. CRUD over module data belongs on the generic endpoints instead. A custom
   route still writes item and database state only through the choke point.
 - `ModuleRegistry` refuses, at startup, two modules that claim the same method and path text.
-  `semprec-api` mounts the active set (`getCustomRouteDefinitions()`) through the shared adapter.
+  `alldots-api` mounts the active set (`getCustomRouteDefinitions()`) through the shared adapter.
 - Matching follows declaration order: modules in load order, then each module's routes in manifest
   order, and the first match wins (`mountRoutes`, `adapter/routeTable.ts`). Routes are not ranked by
   specificity. When two routes of one method in one manifest overlap, the narrower is declared
@@ -132,18 +133,33 @@ same generic catalog.
 
 ### Channels and tenant envelope
 
-- `semprec_events` and `semprec_agent_stream` (`backend/packages/realtime/src/pgNotifyPublisher.ts`)
+- `alldots_events` and `alldots_agent_stream` (`backend/packages/realtime/src/pgNotifyPublisher.ts`)
   carry `{ "tenantId": <uuid>, "message": … }`. Postgres builds the envelope with
   `app_tenant_default()` in the publishing statement, never from the message body. `session_revoked`
   takes the tenant of the session's user instead.
 - The `LISTEN` connection is opened under `runAsSystem`. Each envelope is validated and then handled
   under `runInTenant(envelope.tenantId)`. An envelope that fails validation is dropped with one
   `realtime_message_without_tenant` warning, which names the channel and type and never the content.
-- Delivery goes only through `sendToTenant(tenantId, frame, userId?)` in `syncServer.ts`, to the
-  sockets of that tenant, optionally narrowed to one user. There is no broadcast.
+- Delivery goes only to the sockets that `isRecipient(client, tenantId, userId?)` in `syncServer.ts`
+  chooses: open sockets of that tenant, optionally narrowed to one user. `sendToTenant` sends to them
+  at once; `sendUnlessClosed` sends the `item`, `relation` and `schema` invalidations to them once the
+  closed database gate has let the message through. There is no broadcast.
 - Inbound frames resolve inside the socket's tenant. `doc:open` looks up the document under RLS,
   doc-sync subscriptions are keyed by `tenantId:docId`, and agent watchers and deltas are matched on
   tenant. `forwardNotification` re-checks the fetched row's `userId` against the payload.
+- Every use of a document asks whether its item lies in a closed database (its app module is off), not
+  only `doc:open`: the app module can be switched off while a socket has the document open. `doc:open` of
+  such a document is dropped exactly like an unknown document, and so are a SyncStep1 for it, an update
+  to it (refused without an acknowledgement) and the fan-out of an update of it. In each case the socket
+  also loses its subscription, a re-sent `doc:open` included. A trashed item's document still opens. The
+  closed databases are read from the database in the socket's tenant scope each time, never from a cache.
+- What carries the page content is checked and done in one transaction that holds the app module's
+  switch rows `FOR SHARE` (`withAccessibleDoc` in `docSync.ts`): the answer to a SyncStep1, the bytes of a
+  fan-out, and an update's write. A `PATCH` that closes the database waits for that transaction, so it
+  cannot commit between the check and the read or write it allowed; the frame is sent right after the
+  commit. The lock is taken only for a document of a database that an app module owns
+  (`lockAppModuleSwitchesOfDatabase`): typing in any other page never waits for a `PATCH`. `doc:open`
+  carries no content (the server's SyncStep1 is a state vector), so its check takes no lock.
 
 ### Payloads
 
@@ -158,6 +174,26 @@ same generic catalog.
   At most one lookup runs per key. The trailing read sends the current persisted state, even when
   its `lastEditedAt` is smaller than one already sent. `close` stops new reads and waits for the
   lookups it owns.
+- A database is closed while its app module is off. `item`, `relation` and `schema` invalidations pass
+  `closedDatabaseGate.ts` before they are sent: it reads the tenant's closed databases from the database
+  in the tenant's scope, never from a cache, and drops what names one. A `relation` invalidation names
+  both ends of its edge (`databaseId` and `counterpartDatabaseId`, set where the edge is announced and not
+  sent to a client) and is dropped when either end is closed, and only then. The `schema` invalidation of
+  an app module switch (`appModuleSwitch`) is never checked: it is sent at once, even for a closed
+  database, so a client drops it, and it does not depend on a read that can fail. A document invalidation
+  is dropped when the lookup that resolves it finds its item in a closed database.
+- A `notification` frame, created or read-state, is not sent for an `automation_error` or a `semp_problem` of a
+  closed database: `forwardNotification` fetches the row with `getNotificationById`, which answers `null`
+  for it, so the frame is dropped like one for a deleted notification. That check reads the switches without a
+  lock, so a frame decided just before a `PATCH` closes the database can still arrive after it.
+- The gate decides the messages of a tenant in arrival order, in one read per batch that arrived while the
+  previous read ran. A frame goes to the sockets that were open when its message arrived and still are, and
+  nothing is read for a message that no open socket of the process would receive. A read that fails drops
+  its messages and logs, because a frame about a database that may be closed is never sent unchecked.
+  `close` drops what is still waiting and waits for the reads running. The read takes no lock: a frame is
+  a thin reference to a change that was committed while its database was open, so one decided just before
+  a `PATCH` closes the database can arrive after that `PATCH`'s own frames, as a frame waiting in a slow
+  socket's coalescer can. It carries identifiers only.
 
 ### Backpressure and outages
 
@@ -198,12 +234,16 @@ feature can avoid taking a URL at all, it does.
   documentation, multicast, reserved, ULA, and IPv4-mapped or NAT64 judged by the embedded IPv4).
   Addresses are compared numerically, never as strings.
 - IP-literal hosts and non-`https:` protocols are refused by the client itself, and redirects are
-  refused (`redirect: "error"`).
+  refused (`redirect: "error"`). A caller that must follow redirects asks for `redirect: "manual"`,
+  gets the 3xx back unfollowed and requests the target through the same client, so every hop passes
+  the policy; only the CalDAV session (`calendar/sync/adapters/caldav/caldavHttp.ts`, at most three,
+  each inside the account's credential scope, which only a well-known delegation of an account with no
+  CalDAV server stored may move, once, on the first redirect off the well-known address's origin) does.
 - MCP maps a refusal to `McpConnectionError("address_not_allowed")`. Web push treats it as a
   permanent failure and revokes the subscription.
 - `allowLoopbackOutboundForTests()` throws unless `NODE_ENV=test` and is exported only from test
   support.
-- Host egress filtering by service uid (`deploy/README.md`, "Egress of uid semprec") stays the second
+- Host egress filtering by service uid (`deploy/README.md`, "Egress of uid alldots") stays the second
   layer.
 
 ### Timeouts, caps and release
@@ -276,14 +316,14 @@ Test it through the real route, not a shared test transaction.
 
 ## Shutdown
 
-- A process stops in dependency order. In `semprec-api` (`src/shutdown.ts`) the order is:
+- A process stops in dependency order. In `alldots-api` (`src/shutdown.ts`) the order is:
   1. the tenant deactivation listener, bounded by `LISTENER_CLOSE_TIMEOUT_MS`;
   2. the sync server (1012 to every client, `LISTEN` released);
   3. the HTTP drain (`SHUTDOWN_DRAIN_TIMEOUT_MS`, then `closeAllConnections`);
   4. the Gmail Pub/Sub dispatcher;
   5. the mail live-sync root;
   6. the queue runtime;
-  7. `pool.end()`, bounded by `POOL_END_TIMEOUT_MS`.
+  7. the speech guard pool, then `pool.end()`, each bounded by `POOL_END_TIMEOUT_MS`.
 - A server tearing itself down uses `terminate()`, not a `close()` handshake that one unresponsive
   client can hold forever. The sync server's 1012 close is the exception, and it is safe only
   because its `WebSocketServer` is `noServer: true`.
@@ -297,9 +337,9 @@ Test it through the real route, not a shared test transaction.
 - A workspace package that a compiled entry reaches has `main: dist/index.js`, `types: src/index.ts`,
   and a root export with the ordered conditions `types: ./src/index.ts`, `browser: ./src/index.ts`,
   `default: ./dist/index.js`. Plain Node loads the build, and type checking and browser consumers
-  use source. Subpaths get an entry only where they already exist (`@semprec/queue` and
-  `@semprec/data` `./testSupport`).
-- The three backend Vitest configs alias each such root, spelled exactly `^@semprec/<name>$`, to its
+  use source. Subpaths get an entry only where they already exist (`@alldots/queue` and
+  `@alldots/data` `./testSupport`).
+- The three backend Vitest configs alias each such root, spelled exactly `^@alldots/<name>$`, to its
   `src/index.ts`, so the test tiers run against source.
 - `backend/scripts/check-native-entrypoints.mjs`, run by `deploy/deploy.sh` after the build and
   before migrations or promotion, starts every compiled entry with only `PATH` and `HOME` set. Each

@@ -31,8 +31,8 @@ type CompletedInEventSide = "item_a" | "item_b" | null;
 
 /**
  * One locked chunk of candidates: live, `notDone`, no `seriesId`, effective day (`effectiveDate`, else `date`)
- * before `today`, and visible (`hiddenUntil` empty or past, no `completedInEvent` edge). A task already in the
- * rollover's result state for today (`date` today, no times) is excluded whatever its `effectiveDate`. The first
+ * before `today`, and visible (`hiddenUntil` empty or past, no `completedInEvent` edge). A task already on
+ * today (`date` today) is excluded whatever its `effectiveDate`. The first
  * pass skips locked rows and pages by id; the second waits for them.
  */
 async function lockCandidates(
@@ -60,9 +60,7 @@ async function lockCandidates(
        AND COALESCE(NULLIF(i.properties->>'effectiveDate', ''), i.properties->>'date') ~ '^\\d{4}-\\d{2}-\\d{2}$'
        AND COALESCE(NULLIF(i.properties->>'effectiveDate', ''), i.properties->>'date') < $2
        AND (COALESCE(i.properties->>'hiddenUntil', '') = '' OR (i.properties->>'hiddenUntil')::timestamptz < now())
-       AND NOT (COALESCE(i.properties->>'date', '') = $2
-                AND COALESCE(i.properties->>'timeFrom', '') = ''
-                AND COALESCE(i.properties->>'timeTo', '') = '')
+       AND COALESCE(i.properties->>'date', '') <> $2
        AND ${completedClause}
        AND ($3::uuid IS NULL OR i.id > $3::uuid)
      ORDER BY i.id LIMIT $4 FOR NO KEY UPDATE${input.skipLocked ? " SKIP LOCKED" : ""}`,
@@ -90,7 +88,7 @@ async function completedInEventEdge(
 
 /**
  * The `core.tasksDayRollover` 00:00 heartbeat action: moves every passed one-off unfinished task to today in the
- * tenant zone via `rolloverTaskWithClient` (`date` today, no times, `since` by the first-planned-day rule).
+ * tenant zone via `rolloverTaskWithClient` (`date` today, the time kept, `since` by the first-planned-day rule).
  *
  * The first pass pages by id with `FOR UPDATE SKIP LOCKED`, one transaction per chunk; the second waits for the
  * skipped rows. Each pass is capped at `MAX_SWEEP_CHUNKS_PER_TENANT`; the rest waits for the next run. After every

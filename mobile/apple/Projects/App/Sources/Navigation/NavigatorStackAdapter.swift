@@ -59,4 +59,19 @@ extension NavigationContext {
         }
         register(NavigatorStackAdapter(navigator), for: tab)
     }
+
+    /// Makes the stack `navigator` manages inside a sheet the stack of `tab` while the sheet shows it; again for the
+    /// same navigator, nothing changes.
+    func cover(_ tab: AppTab, with navigator: Navigator) {
+        if let current = stack(for: tab) as? NavigatorStackAdapter, current.navigator.id == navigator.id { return }
+        cover(tab, with: NavigatorStackAdapter(navigator))
+    }
+
+    /// The sheet whose stack `navigator` manages no longer covers `tab`.
+    func uncover(_ tab: AppTab, from navigator: Navigator) {
+        guard let current = stack(for: tab) as? NavigatorStackAdapter, current.navigator.id == navigator.id else {
+            return
+        }
+        uncover(tab, from: current)
+    }
 }

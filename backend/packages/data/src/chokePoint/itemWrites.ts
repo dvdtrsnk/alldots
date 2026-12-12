@@ -1,4 +1,4 @@
-import { BlockInputError, parseMarkdown } from "@semprec/block-model";
+import { BlockInputError, parseMarkdown } from "@alldots/block-model";
 import { ConflictError } from "../errors.js";
 import { projectItemsForRead } from "./itemReadProjection.js";
 import { attachItemPatchChangeMetadata } from "./itemPatchChangeMetadata.js";
@@ -25,7 +25,7 @@ import { triggerOnItemEventHeartbeats, recomputeAllForTimezoneChange } from "../
 import type { ActionQueueAffinity } from "../scheduler/actions.js";
 import { TRANSCRIPTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import type { ChokePointDeps } from "./chokePointDeps.js";
-import { assertDatabaseNotArchived } from "./databaseGuards.js";
+import { assertDatabaseAppModuleOpen, assertDatabaseNotArchived } from "./databaseGuards.js";
 import { assertValidTimezone } from "../timezone.js";
 import { getSystemTimezone, getSystemSettingsItemId } from "../systemSettings.js";
 import {
@@ -420,14 +420,20 @@ export async function createItemReportingReplay(
   options: CreateItemWithClientOptions,
   initialRelations?: readonly ItemCreateInitialRelation[],
 ): Promise<{ item: ItemRow; created: boolean }> {
-  // Also required for an idempotent replay.
+  const writer = options.writer ?? SYSTEM_WRITER;
+  // Both checks also apply to an idempotent replay.
+  if (writer.writerKind !== "system") await assertDatabaseAppModuleOpen(client, input.databaseId);
   await assertWriterDatabaseAccess(client, options.writer, input.databaseId, "write");
   const writable = await assertDatabaseWritableForCreate(client, input.databaseId, input.idempotencyKey);
   if (writable.replay) return { item: writable.replay, created: false };
   const { database } = writable;
 
+  if (writer.writerKind !== "system") {
+    // So `assertSelectValuesKnown` checks the caller's option keys against options no removal changes before this
+    // create commits.
+    await propertiesStore.lockChoicePropertiesForShare(client, input.databaseId, Object.keys(input.properties ?? {}));
+  }
   const properties = await propertiesStore.listPropertiesByDatabase(client, input.databaseId);
-  const writer = options.writer ?? SYSTEM_WRITER;
   assertWritableProperties(properties, Object.keys(input.properties ?? {}), options);
   assertCallerMayWriteDatabase(database, properties, writer, options);
   assertColorValues(properties, input.properties ?? {});
@@ -486,7 +492,10 @@ export async function createItemReportingReplay(
       return itemProperties;
     },
   );
-  if (!created) return { item: inserted, created: false };
+  if (!created) {
+    await assertWriterDatabaseAccess(client, options.writer, input.databaseId, "write", inserted.id);
+    return { item: inserted, created: false };
+  }
 
   // In the same transaction, so a rejection rolls the row back.
   await runItemCreateHooks({
@@ -499,7 +508,7 @@ export async function createItemReportingReplay(
     writer,
     initialRelations,
   });
-  // A create hook may write the new item again (Areas assigns its `position`): answer with the row as stored.
+  // A create hook may write the new item again: answer with the row as stored.
   const item =
     itemsStore.itemPropertyWriteCount(client, inserted.databaseId, inserted.id) === 0
       ? inserted
@@ -566,10 +575,17 @@ export async function updateItemWithClient(
   input: UpdateItemInput,
   options: UpdateItemWithClientOptions = {},
 ): Promise<itemsStore.UpdateItemResult> {
+  const writer = options.writer ?? SYSTEM_WRITER;
+  if (writer.writerKind !== "system") await assertDatabaseAppModuleOpen(client, input.databaseId);
   await assertWriterDatabaseAccess(client, options.writer, input.databaseId, "write", input.itemId);
   const database = await assertDatabaseNotArchived(client, input.databaseId);
-  const properties = await propertiesStore.listPropertiesByDatabase(client, input.databaseId);
   const patchKeys = Object.keys(input.propertiesPatch);
+  // Before the item row (the option removal's order: property row, then items), so `assertSelectValuesKnown`
+  // checks the caller's option keys against options no removal changes before this write commits.
+  if (writer.writerKind !== "system") {
+    await propertiesStore.lockChoicePropertiesForShare(client, input.databaseId, patchKeys);
+  }
+  const properties = await propertiesStore.listPropertiesByDatabase(client, input.databaseId);
   const command = database.ownerModuleId ? getItemUpdateCommand(database.ownerModuleId) : undefined;
   const commandProperty = command && properties.find((property) => property.key === command.key);
   const hasCommand =
@@ -584,7 +600,6 @@ export async function updateItemWithClient(
     hasCommand && command
       ? { ...options, allowedSystemKeys: [...(options.allowedSystemKeys ?? []), command.key] }
       : options;
-  const writer = options.writer ?? SYSTEM_WRITER;
   assertWritableProperties(properties, patchKeys, writeOptions);
   assertCallerMayWriteDatabase(database, properties, writer, writeOptions);
   assertColorValues(properties, input.propertiesPatch);
@@ -765,8 +780,7 @@ export type RolloverTaskInput =
 
 /** Nightly Tasks ownership handover. */
 export async function rolloverTaskWithClient(client: PoolClient, input: RolloverTaskInput): Promise<ItemRow> {
-  const propertiesPatch =
-    input.status === "missed" ? { status: "missed" } : { date: input.date, timeFrom: null, timeTo: null };
+  const propertiesPatch = input.status === "missed" ? { status: "missed" } : { date: input.date };
   return updateItemWithClient(client, { databaseId: input.databaseId, itemId: input.itemId, propertiesPatch });
 }
 

@@ -1,5 +1,5 @@
 import type { PoolClient } from "pg";
-import { NumberFilterConfigSchema, PropertyOptionLabelSchema } from "@semprec/shared";
+import { NumberFilterConfigSchema, PropertyOptionIconSchema, PropertyOptionLabelSchema } from "@alldots/shared";
 import { requireAffectedRows, requireSingleRow } from "../db/pool.js";
 import {
   ConflictError,
@@ -51,6 +51,15 @@ function assertValidSelectOptions(type: PropertyType, config: Record<string, unk
         throw new ValidationError("a select/multi_select option's 'color' must be a hex color", { field: "config" });
       }
       record.color = record.color.toUpperCase();
+    }
+    if (Object.hasOwn(record, "icon")) {
+      const icon = PropertyOptionIconSchema.safeParse(record.icon);
+      if (!icon.success) {
+        throw new ValidationError("a select/multi_select option's 'icon' must be 1 to 32 characters of storable text", {
+          field: "config",
+        });
+      }
+      record.icon = icon.data;
     }
   }
 }
@@ -429,11 +438,16 @@ export async function updatePropertyConfig(
   return mapPropertyRow(requireSingleRow(rows, "properties row"));
 }
 
-/** The caller checks mirror dependencies first. */
-export async function deleteProperty(client: PoolClient, propertyId: string): Promise<void> {
+/** The caller checks mirror dependencies first. A property deleted by a concurrent transaction is `NotFoundError`. */
+export async function deleteProperty(client: PoolClient, propertyId: string): Promise<PropertyRow> {
   const property = await requireProperty(client, propertyId);
   await assertPropertySchemaMutable(client, property);
-  await client.query(`DELETE FROM properties WHERE id = $1`, [propertyId]);
+  const { rows } = await client.query<PropertyDbRow>(
+    `DELETE FROM properties WHERE id = $1 RETURNING ${PROPERTY_COLUMNS}`,
+    [propertyId],
+  );
+  if (!rows[0]) throw new NotFoundError(`Property ${propertyId} not found`);
+  return mapPropertyRow(rows[0]);
 }
 
 /**
@@ -579,6 +593,26 @@ function newOptionKey(label: string, options: readonly StoredOption[]): string {
   return `${base}${suffix}`;
 }
 
+/**
+ * Locks, `FOR SHARE` and in id order, the `select`/`multi_select` properties of `databaseId` among `keys`, so a
+ * caller that validates item values against their options reads them after this statement and holds them until
+ * commit: `removePropertyOption`'s `FOR UPDATE` waits for the caller, or the caller waits and reads the options
+ * without the removed one.
+ */
+export async function lockChoicePropertiesForShare(
+  client: PoolClient,
+  databaseId: string,
+  keys: readonly string[],
+): Promise<void> {
+  if (keys.length === 0) return;
+  await client.query<{ id: string }>(
+    `SELECT id FROM properties
+      WHERE database_id = $1 AND key = ANY($2::text[]) AND type IN ('select', 'multi_select')
+      ORDER BY id FOR SHARE`,
+    [databaseId, keys],
+  );
+}
+
 /** After the same config validation every config write runs. */
 async function writePropertyOptions(
   client: PoolClient,
@@ -603,7 +637,7 @@ async function writePropertyOptions(
 export async function addPropertyOption(
   client: PoolClient,
   propertyId: string,
-  input: { label: string; color?: string },
+  input: { label: string; color?: string; icon?: string },
   catalogResolver: Pick<CatalogResolver, "getCatalogsForDbKey">,
 ): Promise<PropertyOptionWrite> {
   const { property, database, options } = await lockPropertyForOptionWrite(client, propertyId);
@@ -615,20 +649,25 @@ export async function addPropertyOption(
   }
   await assertOptionLabelFree(label, options, property, database, catalogResolver);
   const optionKey = newOptionKey(label, options);
-  const option: StoredOption = { key: optionKey, label, ...(input.color !== undefined ? { color: input.color } : {}) };
+  const option: StoredOption = {
+    key: optionKey,
+    label,
+    ...(input.color !== undefined ? { color: input.color } : {}),
+    ...(input.icon !== undefined ? { icon: input.icon } : {}),
+  };
   const updated = await writePropertyOptions(client, property, [...options, option]);
   return { property: updated, database, optionKey };
 }
 
 /**
- * Writes the label, color or both of one option, also on a schema-locked database; key and position
+ * Writes the label, color, icon or any of them of one option, also on a schema-locked database; key and position
  * stay. Refuses an unknown key, an empty patch, an invalid label and a duplicate label.
  */
 export async function updatePropertyOption(
   client: PoolClient,
   propertyId: string,
   optionKey: string,
-  patch: { label?: string; color?: string },
+  patch: { label?: string; color?: string; icon?: string | null },
   catalogResolver: Pick<CatalogResolver, "getCatalogsForDbKey">,
 ): Promise<PropertyOptionWrite> {
   const { property, database, options } = await lockPropertyForOptionWrite(client, propertyId);
@@ -640,7 +679,7 @@ export async function updatePropertyOption(
       key: optionKey,
     });
   }
-  if (patch.label === undefined && patch.color === undefined) {
+  if (patch.label === undefined && patch.color === undefined && patch.icon === undefined) {
     throw new ValidationError("Patch must include at least one field", { reason: "empty_patch" });
   }
   const next: StoredOption = { ...current };
@@ -651,10 +690,44 @@ export async function updatePropertyOption(
     next.label = label;
   }
   if (patch.color !== undefined) next.color = patch.color;
+  if (patch.icon === null) delete next.icon;
+  else if (patch.icon !== undefined) next.icon = patch.icon;
   const updated = await writePropertyOptions(
     client,
     property,
     options.map((option) => (option === current ? next : option)),
   );
   return { property: updated, database, optionKey };
+}
+
+/**
+ * Removes one option, also on a schema-locked database, and a `config.default` naming it. Refuses an unknown key, and a
+ * system-owned property with `validation_failed` (`reason: "system_owned"`). The property row stays locked until
+ * the caller's transaction ends, so the caller clears the key from item values before another option write or an item
+ * write checked against the options (`lockChoicePropertiesForShare`) can proceed.
+ */
+export async function removePropertyOption(
+  client: PoolClient,
+  propertyId: string,
+  optionKey: string,
+): Promise<{ property: PropertyRow; database: DatabaseRow }> {
+  const { property, database, options } = await lockPropertyForOptionWrite(client, propertyId);
+  if (property.owner === "system") {
+    throw new ValidationError(`Property ${propertyId} is owned by 'system'; its options cannot be removed`, {
+      field: "propertyId",
+      reason: "system_owned",
+    });
+  }
+  if (!options.some((option) => option.key === optionKey)) {
+    throw new NotFoundError(`Property ${propertyId} has no option with the given key`, {
+      resource: "propertyOption",
+      propertyId,
+      key: optionKey,
+    });
+  }
+  const remaining = options.filter((option) => option.key !== optionKey);
+  const { default: storedDefault, ...rest } = property.config;
+  const config = storedDefault === optionKey ? rest : property.config;
+  const updated = await writePropertyOptions(client, { ...property, config }, remaining);
+  return { property: updated, database };
 }

@@ -13,6 +13,7 @@ import { createRelationPropertyOps } from "./relationPropertyOps.js";
 import { createRelationOps } from "./relationOps.js";
 import { createItemWriteOps } from "./itemWrites.js";
 import { createItemWithRelationsOps } from "./itemCreateWithRelations.js";
+import { createPropertyOptionRemovalOps } from "./propertyOptionRemoval.js";
 import { createValueLinkOps } from "./valueLinkOps.js";
 import { createItemTrashOps } from "./itemTrash.js";
 import { getValueLinksForItems } from "./valueLinkReads.js";
@@ -21,7 +22,7 @@ import { listRelatedWithClient, type RelatedResolver } from "./relatedOps.js";
 import { withTransaction } from "../db/pool.js";
 import { getDerivedValuesForItems } from "../derived/derivedValueReads.js";
 import { runAutomationBatchReader } from "./hooks.js";
-import type { ItemAutomationReadPort } from "@semprec/shared";
+import type { ItemAutomationReadPort } from "@alldots/shared";
 import { getItemsByIds } from "./itemsStore.js";
 import { listUnreadableDatabaseIds, type DatabaseReader } from "../agentGrants/agentDatabaseAccess.js";
 
@@ -36,7 +37,8 @@ export function createChokePoint(
   /**
    * The live relation edges of one item from its own side; `null` when the item is not found. A
    * `reader` needs `read` on the item's database and sees an edge into a database it may not read as a
-   * `HiddenItemRelationEntry`; without a reader every edge is returned in full.
+   * `HiddenItemRelationEntry`, except an edge into a closed app-module database, which is left out; without a
+   * reader every edge is returned in full.
    */
   function listItemRelations(itemId: string, relationPropertyId?: string): Promise<VisibleItemRelationEntry[] | null>;
   function listItemRelations(
@@ -63,6 +65,7 @@ export function createChokePoint(
     createRelationOps(deps),
     createItemWriteOps(deps),
     createItemWithRelationsOps(deps),
+    createPropertyOptionRemovalOps(deps),
     createItemReadOps(deps),
     createItemTrashOps(deps),
     createValueLinkOps(deps),
@@ -71,7 +74,8 @@ export function createChokePoint(
     {
       /**
        * The value links for `include=links`. An agent gets no source item from a database its project may
-       * not read; an external client none from a sensitive database.
+       * not read; an external client none from a sensitive database; neither gets one from a closed app-module
+       * database.
        */
       async getValueLinksForItems(
         itemIds: string[],

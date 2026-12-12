@@ -3,7 +3,7 @@
   behavior — a platform check used where a shared abstraction would do is a
   finding, not a style nitpick. Every target builds natively for iOS, iPadOS
   and macOS (not Mac Catalyst) from the same sources, except the XCUITest
-  bundle `SemprecUITests`, which runs on iOS and iPadOS only because macOS
+  bundle `AlldotsUITests`, which runs on iOS and iPadOS only because macOS
   XCUITest needs the Accessibility permission.
   (`docs/adr/2026-10-24-kotlin-multiplatform-below-native-mobile-ui.md`)
 - No new abstraction, helper, or config flag beyond what the current issue's
@@ -88,5 +88,5 @@
   rates: a force unwrap, force try or force cast (`force_unwrapping`,
   `force_try`, `force_cast`) or an import of `SharedSDK` outside CoreKit
   (`kmp_framework_outside_corekit`) is still reported under its task item,
-  naming the SwiftLint rule. CI runs these tools on changes under `mobile/`; a tool also
+  naming the SwiftLint rule. The author's `mobile/scripts/check-changed.mjs` run on the Mac mini runs these tools on what a change under `mobile/` touches; a tool also
   reporting a rated defect does not make it a non-finding.

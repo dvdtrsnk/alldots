@@ -10,6 +10,10 @@ import type { GenericOperationName } from "./operationNames.js";
  * `PropertyCreateInputSchema`'s relation branch, whose `locked` fields are required inputs.
  */
 
+const canonicalUuid = z
+  .string()
+  .regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, "Expected a UUID");
+
 const cursor = z.string().optional();
 const limit = z.number().int().min(1).max(200).default(50);
 
@@ -18,7 +22,7 @@ const jsonObject = z.record(z.string(), z.unknown());
 export const DatabaseListInputSchema = z.object({ cursor, limit }).strict();
 export type DatabaseListInput = z.infer<typeof DatabaseListInputSchema>;
 
-export const DatabaseGetInputSchema = z.object({ databaseId: z.string() }).strict();
+export const DatabaseGetInputSchema = z.object({ databaseId: canonicalUuid }).strict();
 export type DatabaseGetInput = z.infer<typeof DatabaseGetInputSchema>;
 
 /** Lower-case kebab-case icon name; the clients own which names they can render. */
@@ -34,9 +38,6 @@ const DATABASE_CREATE_PROPERTY_TYPES = ["text", "number", "select", "date", "che
 /** Key of the title property created together with `properties`. */
 export const DATABASE_CREATE_TITLE_PROPERTY_KEY = "name";
 const DATABASE_CREATE_MAX_PROPERTIES = 50;
-const canonicalUuid = z
-  .string()
-  .regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, "Expected a UUID");
 
 const DatabaseCreatePropertySchema = z.union([
   z
@@ -62,7 +63,7 @@ export type DatabaseCreateProperty = z.infer<typeof DatabaseCreatePropertySchema
 export const DatabaseCreateInputSchema = z
   .object({
     name: z.string().min(1),
-    parentItemId: z.string().optional(),
+    parentItemId: canonicalUuid.optional(),
     icon: DatabaseIconSchema.optional(),
     color: DatabaseColorSchema.optional(),
     titlePropertyName: z.string().min(1).optional(),
@@ -86,7 +87,7 @@ export type DatabaseCreateInput = z.infer<typeof DatabaseCreateInputSchema>;
 
 export const DatabasePatchInputSchema = z
   .object({
-    databaseId: z.string(),
+    databaseId: canonicalUuid,
     patch: z
       .object({
         name: z.string().min(1).optional(),
@@ -104,21 +105,21 @@ export const DatabasePatchInputSchema = z
   .strict();
 export type DatabasePatchInput = z.infer<typeof DatabasePatchInputSchema>;
 
-export const DatabaseArchiveInputSchema = z.object({ databaseId: z.string() }).strict();
+export const DatabaseArchiveInputSchema = z.object({ databaseId: canonicalUuid }).strict();
 export type DatabaseArchiveInput = z.infer<typeof DatabaseArchiveInputSchema>;
 
-export const DatabaseRestoreInputSchema = z.object({ databaseId: z.string() }).strict();
+export const DatabaseRestoreInputSchema = z.object({ databaseId: canonicalUuid }).strict();
 export type DatabaseRestoreInput = z.infer<typeof DatabaseRestoreInputSchema>;
 
-export const PropertyListInputSchema = z.object({ databaseId: z.string() }).strict();
+export const PropertyListInputSchema = z.object({ databaseId: canonicalUuid }).strict();
 export type PropertyListInput = z.infer<typeof PropertyListInputSchema>;
 
-export const PropertyGetInputSchema = z.object({ propertyId: z.string() }).strict();
+export const PropertyGetInputSchema = z.object({ propertyId: canonicalUuid }).strict();
 export type PropertyGetInput = z.infer<typeof PropertyGetInputSchema>;
 
 export const PropertyGetByKeyInputSchema = z
   .object({
-    databaseId: z.string(),
+    databaseId: canonicalUuid,
     key: z.string(),
     type: z.enum(PROPERTY_TYPES).optional(),
   })
@@ -174,7 +175,7 @@ export type NumberFilterConfig = z.infer<typeof NumberFilterConfigSchema>;
 export const PropertyCreateInputSchema = z.union([
   z
     .object({
-      databaseId: z.string(),
+      databaseId: canonicalUuid,
       key: z.string().min(1),
       name: z.string().min(1),
       type: nonRelationPropertyTypeSchema,
@@ -183,11 +184,11 @@ export const PropertyCreateInputSchema = z.union([
     .strict(),
   z
     .object({
-      databaseId: z.string(),
+      databaseId: canonicalUuid,
       key: z.string().min(1),
       name: z.string().min(1),
       type: z.literal("relation"),
-      targetDatabaseId: z.string(),
+      targetDatabaseId: canonicalUuid,
       cardinality: relationCardinalitySchema,
       locked: z.boolean(),
       inverse: relationPropertySideInputSchema.optional(),
@@ -202,7 +203,7 @@ export type PropertyCreateInput = z.infer<typeof PropertyCreateInputSchema>;
  */
 export const PropertyPatchInputSchema = z
   .object({
-    propertyId: z.string(),
+    propertyId: canonicalUuid,
     patch: z
       .object({
         name: z.string().min(1).optional(),
@@ -214,7 +215,7 @@ export const PropertyPatchInputSchema = z
   .strict();
 export type PropertyPatchInput = z.infer<typeof PropertyPatchInputSchema>;
 
-export const PropertyDeleteInputSchema = z.object({ propertyId: z.string() }).strict();
+export const PropertyDeleteInputSchema = z.object({ propertyId: canonicalUuid }).strict();
 export type PropertyDeleteInput = z.infer<typeof PropertyDeleteInputSchema>;
 
 const PROPERTY_OPTION_LABEL_MAX_LENGTH = 60;
@@ -236,36 +237,58 @@ export const PropertyOptionLabelSchema = z
   .max(PROPERTY_OPTION_LABEL_MAX_LENGTH)
   .refine(isStorableInJsonb, "label must not hold U+0000 or a surrogate without its pair");
 
+/**
+ * Option icon: an SF Symbol name (`house.fill`) or an emoji, 1 to 32 UTF-16 code units and storable in `jsonb`. The
+ * clients decide which they can draw; `null` on an update clears it.
+ */
+export const PropertyOptionIconSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(32)
+  .refine(isStorableInJsonb, "icon must not hold U+0000 or a surrogate without its pair");
+
 /** The operation derives the option key from `label`. */
 export const PropertyOptionAddInputSchema = z
   .object({
     propertyId: canonicalUuid,
     label: PropertyOptionLabelSchema,
     color: DatabaseColorSchema.optional(),
+    icon: PropertyOptionIconSchema.optional(),
   })
   .strict();
 export type PropertyOptionAddInput = z.infer<typeof PropertyOptionAddInputSchema>;
 
-/** The option key itself never changes. An input with neither `label` nor `color` is refused by the operation. */
+/** The option key itself never changes. An input with none of `label`, `color` and `icon` is refused by the operation. */
 export const PropertyOptionUpdateInputSchema = z
   .object({
     propertyId: canonicalUuid,
     key: z.string().min(1),
     label: PropertyOptionLabelSchema.optional(),
     color: DatabaseColorSchema.optional(),
+    icon: PropertyOptionIconSchema.nullable().optional(),
   })
   .strict();
 export type PropertyOptionUpdateInput = z.infer<typeof PropertyOptionUpdateInputSchema>;
 
+/** The option goes, and so does its key from every item value of the property. */
+export const PropertyOptionRemoveInputSchema = z
+  .object({
+    propertyId: canonicalUuid,
+    key: z.string().min(1),
+  })
+  .strict();
+export type PropertyOptionRemoveInput = z.infer<typeof PropertyOptionRemoveInputSchema>;
+
 export const ViewListInputSchema = z.object({ cursor, limit }).strict();
 export type ViewListInput = z.infer<typeof ViewListInputSchema>;
 
-export const ViewGetInputSchema = z.object({ viewId: z.string() }).strict();
+export const ViewGetInputSchema = z.object({ viewId: canonicalUuid }).strict();
 export type ViewGetInput = z.infer<typeof ViewGetInputSchema>;
 
 export const ViewCreateInputSchema = z
   .object({
-    databaseId: z.string().nullable().optional(),
+    databaseId: canonicalUuid.nullable().optional(),
     type: z.string().min(1),
     name: z.string().min(1),
     config: jsonObject.optional(),
@@ -276,7 +299,7 @@ export type ViewCreateInput = z.infer<typeof ViewCreateInputSchema>;
 
 export const ViewPatchInputSchema = z
   .object({
-    viewId: z.string(),
+    viewId: canonicalUuid,
     patch: z
       .object({
         name: z.string().min(1).optional(),
@@ -288,7 +311,7 @@ export const ViewPatchInputSchema = z
   .strict();
 export type ViewPatchInput = z.infer<typeof ViewPatchInputSchema>;
 
-export const ViewDeleteInputSchema = z.object({ viewId: z.string() }).strict();
+export const ViewDeleteInputSchema = z.object({ viewId: canonicalUuid }).strict();
 export type ViewDeleteInput = z.infer<typeof ViewDeleteInputSchema>;
 
 /** Bounds sort-spec fan-out the same way `MAX_FILTER_NODES_PER_LEVEL` bounds filter fan-out. */
@@ -331,10 +354,10 @@ const queryFields = {
   q: itemSearchText.optional(),
 };
 
-export const ViewQueryInputSchema = z.object({ viewId: z.string(), ...queryFields }).strict();
+export const ViewQueryInputSchema = z.object({ viewId: canonicalUuid, ...queryFields }).strict();
 export type ViewQueryInput = z.infer<typeof ViewQueryInputSchema>;
 
-export const DatabaseQueryInputSchema = z.object({ databaseId: z.string(), ...queryFields }).strict();
+export const DatabaseQueryInputSchema = z.object({ databaseId: canonicalUuid, ...queryFields }).strict();
 export type DatabaseQueryInput = z.infer<typeof DatabaseQueryInputSchema>;
 
 const ITEM_COUNT_MAX_ENTRIES = 20;
@@ -395,23 +418,13 @@ export type DatabaseFacetsInput = z.infer<typeof DatabaseFacetsInputSchema>;
  * Search groups in their fixed order. `contact` holds People and Companies; `mail` holds one entry per mail thread;
  * `chat` holds a person's Semp threads and is never given to an agent actor.
  */
-export const SEARCH_GROUP_TYPES = [
-  "task",
-  "event",
-  "project",
-  "area",
-  "contact",
-  "journal",
-  "file",
-  "mail",
-  "chat",
-] as const;
+export const SEARCH_GROUP_TYPES = ["task", "event", "project", "contact", "journal", "file", "mail", "chat"] as const;
 export type SearchGroupType = (typeof SEARCH_GROUP_TYPES)[number];
 
 /** The groups whose results are items, in the order of `SEARCH_GROUP_TYPES`; the others are threads and carry a `threadId`. */
-export const SEARCH_ITEM_GROUP_TYPES = ["task", "event", "project", "area", "contact", "journal", "file"] as const;
+export const SEARCH_ITEM_GROUP_TYPES = ["task", "event", "project", "contact", "journal", "file"] as const;
 export type SearchItemGroupType = (typeof SEARCH_ITEM_GROUP_TYPES)[number];
-const SEARCH_NON_JOURNAL_ITEM_GROUP_TYPES = ["task", "event", "project", "area", "contact", "file"] as const;
+const SEARCH_NON_JOURNAL_ITEM_GROUP_TYPES = ["task", "event", "project", "contact", "file"] as const;
 const SEARCH_THREAD_GROUP_TYPES = ["mail", "chat"] as const;
 
 /** The Journal period types a subpage can be created under; mirrors the data package's `JOURNAL_PERIOD_TYPES`. */
@@ -424,12 +437,10 @@ export const SEARCH_SUBTITLE_KINDS = [
   "place",
   "recurrence",
   "project",
-  "area",
   "people",
   "phone",
   "relationship",
   "status",
-  "count",
   "sender",
   "movedFrom",
   "missedInEvent",
@@ -562,25 +573,25 @@ const viewItemPosition = z.number().int().min(0).max(2147483647);
 
 /** Omitting `position` appends a new item, or leaves an already-present item where it is. */
 export const ViewItemAddInputSchema = z
-  .object({ viewId: z.string(), itemId: z.string(), position: viewItemPosition.optional() })
+  .object({ viewId: canonicalUuid, itemId: canonicalUuid, position: viewItemPosition.optional() })
   .strict();
 export type ViewItemAddInput = z.infer<typeof ViewItemAddInputSchema>;
 
-export const ViewItemRemoveInputSchema = z.object({ viewId: z.string(), itemId: z.string() }).strict();
+export const ViewItemRemoveInputSchema = z.object({ viewId: canonicalUuid, itemId: canonicalUuid }).strict();
 export type ViewItemRemoveInput = z.infer<typeof ViewItemRemoveInputSchema>;
 
 export const ViewItemReorderInputSchema = z
-  .object({ viewId: z.string(), itemId: z.string(), position: viewItemPosition })
+  .object({ viewId: canonicalUuid, itemId: canonicalUuid, position: viewItemPosition })
   .strict();
 export type ViewItemReorderInput = z.infer<typeof ViewItemReorderInputSchema>;
 
-export const ItemGetInputSchema = z.object({ itemId: z.string(), include: includeField }).strict();
+export const ItemGetInputSchema = z.object({ itemId: canonicalUuid, include: includeField }).strict();
 export type ItemGetInput = z.infer<typeof ItemGetInputSchema>;
 
 /** Supplying `idempotencyKey` activates dedup. */
 export const ItemCreateInputSchema = z
   .object({
-    databaseId: z.string(),
+    databaseId: canonicalUuid,
     properties: jsonObject,
     idempotencyKey: z.string().optional(),
     relations: z
@@ -599,7 +610,7 @@ export type ItemCreateInput = z.infer<typeof ItemCreateInputSchema>;
 /** `ifVersion` is required: only item property patches use optimistic concurrency. */
 export const ItemPatchInputSchema = z
   .object({
-    itemId: z.string(),
+    itemId: canonicalUuid,
     properties: jsonObject,
     ifVersion: z.string(),
   })
@@ -609,18 +620,18 @@ export type ItemPatchInput = z.infer<typeof ItemPatchInputSchema>;
 /** Item state after the patch, with the patched keys' values from its write transaction. */
 export type ItemPatchOutput = Item & { previous: Record<string, unknown> };
 
-export const ItemDeleteInputSchema = z.object({ itemId: z.string() }).strict();
+export const ItemDeleteInputSchema = z.object({ itemId: canonicalUuid }).strict();
 export type ItemDeleteInput = z.infer<typeof ItemDeleteInputSchema>;
 
-export const ItemRestoreInputSchema = z.object({ itemId: z.string() }).strict();
+export const ItemRestoreInputSchema = z.object({ itemId: canonicalUuid }).strict();
 export type ItemRestoreInput = z.infer<typeof ItemRestoreInputSchema>;
 
 /** Idempotent create or full metadata replacement. */
 export const RelationPutInputSchema = z
   .object({
-    relationPropertyId: z.string(),
-    callerItemId: z.string(),
-    targetItemId: z.string(),
+    relationPropertyId: canonicalUuid,
+    callerItemId: canonicalUuid,
+    targetItemId: canonicalUuid,
     metadata: jsonObject.optional(),
   })
   .strict();
@@ -638,9 +649,9 @@ export type RelationSetInput = z.infer<typeof RelationSetInputSchema>;
 /** Same endpoints as `RelationPutInputSchema`, without metadata — idempotent unlink. */
 export const RelationDeleteInputSchema = z
   .object({
-    relationPropertyId: z.string(),
-    callerItemId: z.string(),
-    targetItemId: z.string(),
+    relationPropertyId: canonicalUuid,
+    callerItemId: canonicalUuid,
+    targetItemId: canonicalUuid,
   })
   .strict();
 export type RelationDeleteInput = z.infer<typeof RelationDeleteInputSchema>;
@@ -733,7 +744,17 @@ export const PageRenameInputSchema = z.object({ pageItemId: canonicalUuid, title
 export type PageRenameInput = z.infer<typeof PageRenameInputSchema>;
 
 /** Every block type of the block model except `page`. */
-export const PAGE_CONVERT_TARGET_TYPES = ["text", "h1", "h2", "h3", "bullet", "number", "todo", "quote"] as const;
+export const PAGE_CONVERT_TARGET_TYPES = [
+  "text",
+  "h1",
+  "h2",
+  "h3",
+  "bullet",
+  "number",
+  "todo",
+  "quote",
+  "toggle",
+] as const;
 export type PageConvertTargetType = (typeof PAGE_CONVERT_TARGET_TYPES)[number];
 
 /**
@@ -831,6 +852,7 @@ export interface InputByOperation {
   "property.delete": PropertyDeleteInput;
   "property.option.add": PropertyOptionAddInput;
   "property.option.update": PropertyOptionUpdateInput;
+  "property.option.remove": PropertyOptionRemoveInput;
   "view.list": ViewListInput;
   "view.get": ViewGetInput;
   "view.create": ViewCreateInput;

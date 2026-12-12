@@ -5,14 +5,16 @@ import type {
   HiddenRelationTarget,
   ItemRelationTarget,
   ReducedRelationTarget,
-} from "@semprec/shared";
+} from "@alldots/shared";
 import type { CollectionMetadataResolver } from "../manifest/collectionMetadata.js";
 import type { ItemRow, PropertyRow } from "../types.js";
 import { ValidationError } from "../errors.js";
+import { PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { listPropertiesByDatabases } from "./propertiesStore.js";
 import { projectItemForRead } from "./hooks.js";
 import { listUnreadableDatabaseIds, type DatabaseReader } from "../agentGrants/agentDatabaseAccess.js";
 import { itemIdsLinkedToDatabases } from "../agentGrants/inheritedSensitivity.js";
+import { listClosedAppModuleDatabaseIds, pointsIntoClosedDatabase } from "../appModules/closedAppModuleDatabases.js";
 
 export interface RelationExpansionOptions {
   relations: Record<string, string[]> | true;
@@ -21,6 +23,12 @@ export interface RelationExpansionOptions {
   /** A target in one is returned only as `{ id, hidden: true }`, at the top level and inside projected relations. */
   unreadableDatabaseIds?: ReadonlySet<string>;
   /**
+   * A relation property whose target database is in it does not exist for this expansion: it is not selected, so it
+   * has no entry in `relations` (not even an empty one) and naming it is `validation_failed` like an unknown key.
+   * Applies to the expanded items and to the targets' own relation properties.
+   */
+  closedDatabaseIds?: ReadonlySet<string>;
+  /**
    * Also hides a target of a sensitivity-inheriting database (Files, Transcripts, Inbox) linked to a
    * database in `unreadableDatabaseIds`. Set for an agent's project only.
    */
@@ -28,7 +36,8 @@ export interface RelationExpansionOptions {
 }
 /**
  * Hides relation targets in databases the reader may not read, and for an agent's project the targets
- * inheriting sensitivity from them. A person gets `expansion` untouched.
+ * inheriting sensitivity from them. Leaves out the relation properties into closed app-module databases. A person
+ * gets `expansion` untouched.
  */
 export async function expansionForReader(
   client: PoolClient,
@@ -39,8 +48,22 @@ export async function expansionForReader(
   return {
     ...expansion,
     unreadableDatabaseIds: await listUnreadableDatabaseIds(client, reader),
+    closedDatabaseIds: await listClosedAppModuleDatabaseIds(client, { lock: "" }),
     ...(typeof reader === "string" ? { hideInheritedSensitiveTargets: true } : {}),
   };
+}
+
+function withoutClosedTargets(
+  schemas: Map<string, PropertyRow[]>,
+  closedDatabaseIds: ReadonlySet<string> | undefined,
+): Map<string, PropertyRow[]> {
+  if (closedDatabaseIds === undefined || closedDatabaseIds.size === 0) return schemas;
+  return new Map(
+    [...schemas].map(([databaseId, properties]) => [
+      databaseId,
+      properties.filter((property) => !pointsIntoClosedDatabase(property, closedDatabaseIds)),
+    ]),
+  );
 }
 
 /** In one query. */
@@ -78,7 +101,10 @@ export async function expandItemRelations(
   options: RelationExpansionOptions,
 ): Promise<ExpandedItem[]> {
   const sourceIds = options.databaseIds ?? [...new Set(items.map((item) => item.databaseId))];
-  const sourceSchemas = await listPropertiesByDatabases(client, sourceIds);
+  const sourceSchemas = withoutClosedTargets(
+    await listPropertiesByDatabases(client, sourceIds),
+    options.closedDatabaseIds,
+  );
   for (const id of sourceIds) if (!sourceSchemas.has(id)) sourceSchemas.set(id, []);
   if (options.relations !== true && Object.keys(options.relations).length > 5) invalid("include.relations");
   if (sourceIds.length === 0 && options.relations !== true && Object.keys(options.relations).length > 0)
@@ -103,7 +129,7 @@ export async function expandItemRelations(
   const selections = [...selected.values()].flat();
   const propertyIds = selections.map((entry) => entry.property.id);
   const targetDbIds = [...new Set(selections.map((entry) => targetDatabase(entry.property)))];
-  const schemas = await listPropertiesByDatabases(client, targetDbIds);
+  const schemas = withoutClosedTargets(await listPropertiesByDatabases(client, targetDbIds), options.closedDatabaseIds);
   for (const { property, projection } of selections) {
     const schema = schemas.get(targetDatabase(property)) ?? [];
     for (const key of projection)
@@ -324,6 +350,9 @@ export async function expandItemRelations(
           const resolved = typeof value === "string" && value.trim() !== "" ? value : fallback[key];
           if (typeof resolved === "string" && resolved !== "") look[key] = resolved;
         }
+        const areaColor =
+          db.owner_module_id === PROJECTS_MODULE_ID ? firstAreaColor(schema, target.properties) : undefined;
+        if (areaColor !== undefined) look.color = areaColor;
         return {
           id: target.id,
           databaseId: target.databaseId,
@@ -338,4 +367,25 @@ export async function expandItemRelations(
     }
     return { ...item, relations, relationsTruncated };
   });
+}
+
+/**
+ * The colour of the first Area (a `tags` option) of a Project that has one. It wins over the Project's own `color`,
+ * so recolouring an Area recolours every place that shows its Projects without rewriting any of them.
+ */
+function firstAreaColor(schema: PropertyRow[], properties: Record<string, unknown>): string | undefined {
+  const options = schema.find((property) => property.key === "tags")?.config.options;
+  const keys = properties.tags;
+  if (!Array.isArray(options) || !Array.isArray(keys)) return undefined;
+  const colors = new Map<string, string>();
+  for (const option of options as unknown[]) {
+    if (typeof option !== "object" || option === null) continue;
+    const { key, color } = option as { key?: unknown; color?: unknown };
+    if (typeof key === "string" && typeof color === "string" && color !== "") colors.set(key, color);
+  }
+  for (const key of keys as unknown[]) {
+    const color = typeof key === "string" ? colors.get(key) : undefined;
+    if (color !== undefined) return color;
+  }
+  return undefined;
 }

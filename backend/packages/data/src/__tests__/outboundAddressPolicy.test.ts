@@ -1,4 +1,3 @@
-import { createECDH, randomBytes } from "node:crypto";
 import http, { type Server } from "node:http";
 import https from "node:https";
 import webpush from "web-push";
@@ -13,6 +12,7 @@ import {
 } from "../net/outboundAddressPolicy.js";
 import { sendWebPushNotification } from "../push/webPushAdapter.js";
 import { stubDnsLookup, type DnsLookupStub } from "../testSupport/dnsLookupStub.js";
+import { webPushTarget } from "../testSupport/webPushSubscription.js";
 
 interface CountingServer {
   readonly port: number;
@@ -130,19 +130,9 @@ describe("sendWebPushNotification under the default policy (issue #1034)", () =>
   const config = { publicKey: vapid.publicKey, privateKey: vapid.privateKey, subject: "mailto:ops@example.test" };
   const payload = { notificationId: "notif-1", ...NO_IDENTITY_SOURCE, title: "Title", body: null, linkHref: null };
 
-  function subscription(endpoint: string) {
-    const ecdh = createECDH("prime256v1");
-    ecdh.generateKeys();
-    return {
-      endpoint,
-      p256dh: ecdh.getPublicKey().toString("base64url"),
-      authSecret: randomBytes(16).toString("base64url"),
-    };
-  }
-
   it("returns permanent-failure for an endpoint whose host resolves to a private address", async () => {
     stub = stubDnsLookup({ "push.internal.test": ["10.0.0.5"] });
-    const result = await sendWebPushNotification(subscription("https://push.internal.test/send/1"), payload, config);
+    const result = await sendWebPushNotification(webPushTarget("https://push.internal.test/send/1"), payload, config);
     expect(result.outcome).toBe("permanent-failure");
     expect(result.outcome === "permanent-failure" && isOutboundAddressNotAllowed(result.error)).toBe(true);
     expect(stub.calls).toEqual(["push.internal.test"]);
@@ -152,7 +142,7 @@ describe("sendWebPushNotification under the default policy (issue #1034)", () =>
     // `https:` to the counting server's port: the address is refused before any TLS handshake would start.
     stub = stubDnsLookup({ "push.loopback.test": ["127.0.0.1"] });
     const result = await sendWebPushNotification(
-      subscription(`https://push.loopback.test:${server.port}/send/1`),
+      webPushTarget(`https://push.loopback.test:${server.port}/send/1`),
       payload,
       config,
     );
@@ -161,7 +151,7 @@ describe("sendWebPushNotification under the default policy (issue #1034)", () =>
   });
 
   it("returns permanent-failure for an IP-literal endpoint", async () => {
-    const result = await sendWebPushNotification(subscription("https://10.0.0.5/send/1"), payload, config);
+    const result = await sendWebPushNotification(webPushTarget("https://10.0.0.5/send/1"), payload, config);
     expect(result).toEqual({ outcome: "permanent-failure", error: expect.any(OutboundAddressNotAllowedError) });
   });
 
@@ -170,7 +160,7 @@ describe("sendWebPushNotification under the default policy (issue #1034)", () =>
       throw new Error("pool teardown failed");
     });
     try {
-      const result = await sendWebPushNotification(subscription("https://10.0.0.5/send/1"), payload, config);
+      const result = await sendWebPushNotification(webPushTarget("https://10.0.0.5/send/1"), payload, config);
       expect(result).toEqual({ outcome: "permanent-failure", error: expect.any(OutboundAddressNotAllowedError) });
       expect(destroy).toHaveBeenCalledTimes(1);
     } finally {

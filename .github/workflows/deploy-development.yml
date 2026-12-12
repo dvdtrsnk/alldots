@@ -1,0 +1,31 @@
+name: Deploy development
+
+# Placeholder. Where and how `develop` is deployed to a development environment is not
+# decided yet, so this workflow deploys nothing: it only records, in the `development`
+# GitHub environment, which commit a deployment would have taken. Replace the step below
+# once the target is chosen.
+on:
+  push:
+    branches: [develop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Deployments of one environment never overlap, and a queued one is not cancelled, so
+# every commit that reached `develop` keeps its record.
+concurrency:
+  group: deploy-development
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: development
+    steps:
+      - name: Deploy (not configured yet)
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          echo "No development deployment is configured; ${SHA} was not deployed." | tee -a "$GITHUB_STEP_SUMMARY"

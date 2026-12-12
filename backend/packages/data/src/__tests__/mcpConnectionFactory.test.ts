@@ -4,7 +4,7 @@ import net from "node:net";
 import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Pool } from "pg";
-import { runInTenant } from "@semprec/shared";
+import { runInTenant } from "@alldots/shared";
 import {
   createRuntimeRolePool,
   createTenantZeroUser,
@@ -120,6 +120,20 @@ async function credentialAccessLogCount(itemId: string): Promise<string | undefi
   return rows[0]?.count;
 }
 
+/** Moves faked timers on a second at a time, letting real I/O run in between, until `work` settles. */
+async function advanceUntilSettled<T>(work: Promise<T>): Promise<T> {
+  let settled = false;
+  const observed = work.finally(() => {
+    settled = true;
+  });
+  for (let elapsedMs = 0; !settled && elapsedMs < 120_000; elapsedMs += 1_000) {
+    await vi.advanceTimersByTimeAsync(1_000);
+    for (let turn = 0; turn < 20 && !settled; turn++) await new Promise((resolve) => setImmediate(resolve));
+  }
+  if (!settled) throw new Error("the work did not settle within 120 s of faked time");
+  return observed;
+}
+
 describe("MCP connection factory (issue #231)", () => {
   // The contract servers listen on loopback, which the default outbound policy refuses.
   let restoreOutboundPolicy: (() => void) | undefined;
@@ -154,7 +168,7 @@ describe("MCP connection factory (issue #231)", () => {
     it("records stdio invocation connection success and failed handshake in its tenant", async () => {
       await makeSoleTenantAdmin();
       const contract = startStdioContractServer();
-      const runtimePool = await createRuntimeRolePool(pool, "semprec_data");
+      const runtimePool = await createRuntimeRolePool(pool, "alldots_data");
       try {
         const item = await createMcpServerItem(contract.connectionConfig);
         await runInTenant(getTenantZeroId(), async () => {
@@ -250,7 +264,7 @@ describe("MCP connection factory (issue #231)", () => {
           tenantId,
           role,
         });
-        const runtimePool = await createRuntimeRolePool(pool, "semprec_data");
+        const runtimePool = await createRuntimeRolePool(pool, "alldots_data");
         try {
           await runInTenant(tenantId, async () => {
             await seedSystem(runtimePool, createViewTypeRegistry());
@@ -312,7 +326,7 @@ describe("MCP connection factory (issue #231)", () => {
       await makeSoleTenantAdmin();
       const contract = startStdioContractServer();
       const item = await createMcpServerItem(contract.connectionConfig, "sk-stdio-secret");
-      const parentSecretName = "SEMPREC_TEST_PARENT_SECRET";
+      const parentSecretName = "ALLDOTS_TEST_PARENT_SECRET";
       const previous = process.env[parentSecretName];
       process.env[parentSecretName] = "parent-only-value";
       try {
@@ -381,12 +395,17 @@ describe("MCP connection factory (issue #231)", () => {
     it("classifies the real invocation's handshake timeout with the effective timeout", async () => {
       await makeSoleTenantAdmin();
       const item = await createMcpServerItem({ transport: "stdio", command: "sleep", args: ["30"] });
-      const outcome = await executeMcpInvocation(pool, { serverItem: item, toolName: "search" }, {});
-      expect(outcome).toMatchObject({
-        error: true,
-        failure: { failureKind: "timeout", mcpServerItemId: item.id, timeoutMs: 15000 },
-      });
-    }, 25_000);
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        const outcome = executeMcpInvocation(pool, { serverItem: item, toolName: "search" }, {});
+        expect(await advanceUntilSettled(outcome)).toMatchObject({
+          error: true,
+          failure: { failureKind: "timeout", mcpServerItemId: item.id, timeoutMs: 15000 },
+        });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
 
     it("classifies an actual tools/call timeout without cancelling the run", async () => {
       let releaseCall: (() => void) | undefined;
@@ -423,22 +442,21 @@ describe("MCP connection factory (issue #231)", () => {
         const address = server.address();
         if (!address || typeof address === "string") throw new Error("expected a TCP address");
         const item = await createMcpServerItem({ transport: "sse", url: `http://127.0.0.1:${address.port}/sse` });
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
         const call = executeMcpInvocation(pool, { serverItem: item, toolName: "blocked" }, {});
-        await Promise.race([
-          called,
-          new Promise<never>((_, reject) => setTimeout(() => reject(new Error("tool call not received")), 5000)),
-        ]);
-        expect(await call).toMatchObject({
+        await called;
+        expect(await advanceUntilSettled(call)).toMatchObject({
           error: true,
           failure: { failureKind: "timeout", mcpServerItemId: item.id, timeoutMs: 60000 },
         });
       } finally {
+        vi.useRealTimers();
         releaseCall?.();
         await transport?.close();
         server.closeAllConnections();
         await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
       }
-    }, 75_000);
+    });
 
     it.each([401, 403])("classifies an actual SSE initial GET HTTP %i as auth", async (status) => {
       const server = createServer((_req, res) => {
@@ -888,7 +906,7 @@ describe("MCP connection factory (issue #231)", () => {
     ["http", startHttpContractServer],
   ])("records actual %s invocation connection outcomes in the tenant", async (_transport, startServer) => {
     const tenantId = getTenantZeroId();
-    const runtimePool = await createRuntimeRolePool(pool, "semprec_data");
+    const runtimePool = await createRuntimeRolePool(pool, "alldots_data");
     let first: Awaited<ReturnType<typeof startServer>> | undefined;
     let firstStopped = false;
     try {
@@ -951,7 +969,7 @@ describe("MCP connection factory (issue #231)", () => {
 
   it("keeps a real failed invocation's connection state after the caller rolls back", async () => {
     const tenantId = getTenantZeroId();
-    const runtimePool = await createRuntimeRolePool(pool, "semprec_data");
+    const runtimePool = await createRuntimeRolePool(pool, "alldots_data");
     try {
       const contract = await startHttpContractServer();
       const item = await (async () => {

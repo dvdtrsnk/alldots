@@ -32,6 +32,17 @@ final class CalendarItemCopyTests: XCTestCase {
         XCTAssertNil(Color(hex: "orange"))
     }
 
+    /// The new event a long press holds has no calendar colour; its fill must not follow the view's tint, which the
+    /// system dims to near black while the new-event sheet slides up over it.
+    func testAnItemWithoutACalendarColourIsTheFixedAccentNotTheTint() {
+        let newEvent = CalendarItem(
+            id: "new", kind: .event, title: "New Event", color: "", date: "2026-10-16", allDay: false,
+            startMinutes: 600, endMinutes: 660, hasEnd: true, editable: false
+        )
+        XCTAssertEqual(newEvent.tint, CalendarItem.fallbackTint)
+        XCTAssertNotEqual(newEvent.tint, Color.accentColor)
+    }
+
     func testOnlyAnEditableTaskCanBeTicked() {
         XCTAssertTrue(item().canToggle)
         XCTAssertFalse(item(editable: false).canToggle)
@@ -48,10 +59,24 @@ final class CalendarItemCopyTests: XCTestCase {
         XCTAssertEqual(item().identity, "t1@2026-10-16")
     }
 
+    /// An occurrence a write stores under another id keeps its key, so it stays the same view on the timeline.
+    func testTheIdentityFollowsTheKeyNotTheId() {
+        let stored = CalendarItem(
+            id: "stored1", key: "series@2026-10-16", kind: .event, title: "Lunch", color: "#007AFF",
+            date: "2026-10-16", allDay: false, startMinutes: 720, endMinutes: 780
+        )
+        let virtual = CalendarItem(
+            id: "series@2026-10-16", kind: .event, title: "Lunch", color: "#007AFF",
+            date: "2026-10-16", allDay: false, startMinutes: 720, endMinutes: 780
+        )
+
+        XCTAssertEqual(stored.identity, virtual.identity)
+    }
+
     // MARK: - Copy
     func testTheTimeTextShowsTheRangeOrJustTheStart() {
-        XCTAssertEqual(item().timeText, "14:00–15:30")
-        XCTAssertEqual(item(end: 870, hasEnd: false).timeText, "14:00")
+        XCTAssertEqual(item().timeText, CalendarDates.range(from: 840, to: 930))
+        XCTAssertEqual(item(end: 870, hasEnd: false).timeText, CalendarDates.clock(minutes: 840))
         XCTAssertNil(item(start: nil, end: nil).timeText)
     }
 
@@ -73,6 +98,25 @@ final class CalendarItemCopyTests: XCTestCase {
         XCTAssertNil(item().traceDescription)
     }
 
+    func testAMissedTaskSaysItWasNotDoneRatherThanWhereItCameFrom() {
+        let missed = CalendarItem(
+            id: "t1", kind: .task, title: "Stretch", color: "#FF9500", date: "2026-12-04", allDay: true,
+            missed: true, carriedFrom: "2026-12-04"
+        )
+        let carried = CalendarItem(
+            id: "t2", kind: .task, title: "Invoice", color: "#FF9500", date: "2026-12-06", allDay: true,
+            carriedFrom: "2026-12-04"
+        )
+        // The same words as a task not done in its event.
+        XCTAssertEqual(
+            missed.missedDescription,
+            CalendarEventTask(id: "t", title: "T", state: .missed, note: nil).stateNote
+        )
+        XCTAssertNil(missed.carriedDescription)
+        XCTAssertNil(carried.missedDescription)
+        XCTAssertNotNil(carried.carriedDescription)
+    }
+
     func testATaskInAnEventDescribesItsState() {
         func note(_ state: CalendarTaskInEvent, _ text: String? = nil) -> String? {
             CalendarEventTask(id: "t", title: "T", state: state, note: text).stateNote
@@ -83,8 +127,13 @@ final class CalendarItemCopyTests: XCTestCase {
         XCTAssertTrue(note(.moved, "Review")?.contains("Review") == true)
         XCTAssertTrue(note(.doneElsewhere, "Review")?.contains("Review") == true)
         XCTAssertNotEqual(note(.doneElsewhere, "2026-10-17"), note(.doneElsewhere, "Review"))
-        XCTAssertTrue(CalendarEventTask(id: "t", title: "T", state: .doneElsewhere, note: nil).isDone)
+        // Done elsewhere is not done in this event, and says so as a missed task does.
+        XCTAssertTrue(CalendarEventTask(id: "t", title: "T", state: .done, note: nil).isDone)
+        XCTAssertFalse(CalendarEventTask(id: "t", title: "T", state: .doneElsewhere, note: nil).isDone)
         XCTAssertFalse(CalendarEventTask(id: "t", title: "T", state: .missed, note: nil).isDone)
+        XCTAssertTrue(CalendarEventTask(id: "t", title: "T", state: .doneElsewhere, note: nil).isNotDoneHere)
+        XCTAssertTrue(CalendarEventTask(id: "t", title: "T", state: .missed, note: nil).isNotDoneHere)
+        XCTAssertFalse(CalendarEventTask(id: "t", title: "T", state: .open, note: nil).isNotDoneHere)
     }
 
     func testTheCarriedFromTextNamesTheDay() {
@@ -98,13 +147,29 @@ final class CalendarItemCopyTests: XCTestCase {
 
     // MARK: - Geometry
     func testMinutesAndPointsConvertBothWays() {
-        XCTAssertEqual(CalendarGeometry.y(minutes: 60), 56)
-        XCTAssertEqual(CalendarGeometry.minutes(position: 56), 60)
-        XCTAssertEqual(CalendarGeometry.minutes(position: -10), 0)
-        XCTAssertEqual(CalendarGeometry.minutes(position: 100_000), 1440)
-        XCTAssertEqual(CalendarGeometry.height, 56 * 24)
-        XCTAssertEqual(CalendarGeometry.blockHeight(start: 600, end: 601), 22)
-        XCTAssertEqual(CalendarGeometry.blockHeight(start: 600, end: 660), 56)
-        XCTAssertEqual(CalendarGeometry.hourId(7), "hour-7")
+        let geometry = CalendarGeometry()
+        XCTAssertEqual(geometry.y(minutes: 60), 56)
+        XCTAssertEqual(geometry.minutes(position: 56), 60)
+        XCTAssertEqual(geometry.minutes(position: -10), 0)
+        XCTAssertEqual(geometry.minutes(position: 100_000), 1440)
+        XCTAssertEqual(geometry.height, 56 * 24)
+        XCTAssertEqual(geometry.blockHeight(start: 600, end: 601), 22)
+        XCTAssertEqual(geometry.blockHeight(start: 600, end: 660), 56)
+        // A task without an end is one line tall, whatever the hour's height; one with an end is as tall as it lasts.
+        let openTask = item(kind: .task, start: 600, end: 630, hasEnd: false)
+        let timedTask = item(kind: .task, start: 600, end: 720, hasEnd: true)
+        XCTAssertEqual(geometry.blockHeight(of: openTask, start: 600, end: 630), 22)
+        XCTAssertEqual(CalendarGeometry(hourHeight: 112).blockHeight(of: openTask, start: 600, end: 630), 22)
+        XCTAssertEqual(geometry.blockHeight(of: timedTask, start: 600, end: 720), 112)
+        XCTAssertEqual(CalendarGeometry.hourId(7, day: "2026-11-18"), "2026-11-18-hour-7")
+    }
+
+    func testAPinchedHourHeightScalesTheDayWithinItsRange() {
+        let tall = CalendarGeometry(hourHeight: 112)
+        XCTAssertEqual(tall.y(minutes: 90), 168)
+        XCTAssertEqual(tall.minutes(position: 168), 90)
+        XCTAssertEqual(tall.height, 112 * 24)
+        XCTAssertEqual(CalendarGeometry(hourHeight: 1).hourHeight, CalendarGeometry.minimumHourHeight)
+        XCTAssertEqual(CalendarGeometry(hourHeight: 10_000).hourHeight, CalendarGeometry.maximumHourHeight)
     }
 }

@@ -1,0 +1,136 @@
+package cz.alldots.app.domain
+
+import cz.alldots.app.core.EntityRef
+import cz.alldots.app.core.ItemKind
+import cz.alldots.app.core.LinkedValue
+import cz.alldots.app.core.ProjectRef
+import cz.alldots.app.core.RepeatRule
+import cz.alldots.app.core.TaskReminder
+import cz.alldots.app.core.TaskRepeat
+import cz.alldots.app.core.TaskStatus
+import cz.alldots.app.core.ValueLink
+
+/** When something happens: a [date] with an optional start and end time (no start time means all day). */
+data class Schedule(
+    val date: String?,
+    val timeFrom: String?,
+    val timeTo: String?,
+    val endDate: String? = null,
+)
+
+/**
+ * A task or an event as the shared Podrobnosti sheet and the task lists show it. Fields that only one kind has are
+ * empty for the other: tasks have a [status], a [flagged] mark, a [reminder], an [effectiveDate] and a [repeat];
+ * events have a [place], an [endDate] and a [company]. [version] is what the next write must name (`ifVersion`).
+ */
+data class WorkItem(
+    val kind: ItemKind,
+    val id: String,
+    val version: String,
+    val title: String,
+    val schedule: Schedule,
+    val description: String = "",
+    val status: TaskStatus = TaskStatus.NOT_DONE,
+    val effectiveDate: String? = null,
+    val flagged: Boolean = false,
+    val reminder: TaskReminder = TaskReminder.OFF,
+    val repeat: TaskRepeat = TaskRepeat.NONE,
+    /**
+     * The rule of a repeating task, or of the series of an event, `null` when it does not repeat or the server sent a
+     * rule the app cannot read. An event's rule ends on its series' [seriesEnd].
+     */
+    val repeatRule: RepeatRule? = null,
+    val place: String = "",
+    val project: ProjectRef? = null,
+    val people: List<EntityRef> = emptyList(),
+    val files: List<EntityRef> = emptyList(),
+    val hostEvents: List<EntityRef> = emptyList(),
+    val company: EntityRef? = null,
+    val projectLink: ValueLink? = null,
+    val peopleLink: ValueLink? = null,
+    val trail: TaskTrail? = null,
+    /** Where the item stands in a series: the series and the day it is the occurrence of; `null` for no series. */
+    val series: SeriesPlace? = null,
+    /** The last day the series of a repeating event occurs on (`YYYY-MM-DD`), `null` for a series without an end. */
+    val seriesEnd: String? = null,
+) {
+    /** An occurrence the calendar projects but the server has not stored, named `series@YYYY-MM-DD`. */
+    val isUnstoredOccurrence: Boolean get() = '@' in id
+
+    /** The event that carries the rule of this event's series: the series itself or the one it is an occurrence of. */
+    val seriesEventId: String?
+        get() = when {
+            kind != ItemKind.EVENT || repeatRule == null -> null
+            else -> series?.seriesId ?: id
+        }
+
+    /**
+     * Whether this task can skip to its series' next day: an open, stored occurrence of a repeating task. The server
+     * skips only a stored occurrence, and one the calendar projects is not stored until it is changed.
+     */
+    val canSkipOccurrence: Boolean
+        get() = kind == ItemKind.TASK && repeatRule != null && status == TaskStatus.NOT_DONE && !isUnstoredOccurrence
+}
+
+/** An occurrence's place in its series: the series' id and the rule day (`YYYY-MM-DD`) it stands for. */
+data class SeriesPlace(val seriesId: String, val occurrenceDate: String)
+
+/** One thing that happened to a task, as the server notes it in the trail (`kind` as stored). */
+data class TrailLogEntry(
+    val kind: String,
+    val day: String? = null,
+    val fromDay: String? = null,
+    val from: String? = null,
+    val to: String? = null,
+    val eventName: String? = null,
+)
+
+/** What the server keeps of a task's way through the days: the day it was first planned for, how it ended, its log. */
+data class TaskTrail(
+    val since: String?,
+    val completedOn: String?,
+    val firstFrom: String?,
+    val firstTo: String?,
+    val log: List<TrailLogEntry>,
+)
+
+/** Which tasks a list asks for; each is a superset of the one before it. */
+enum class TaskScope { TODAY, PLANNED, ALL }
+
+/** What a person can change on a task or an event; the repository turns each into writes. */
+sealed interface ItemChange {
+    data class Title(val text: String) : ItemChange
+    data class Done(val done: Boolean) : ItemChange
+
+    /** The task will not be done: it closes like a done one, on its day, and a series goes on to its next day. */
+    data object WontDo : ItemChange
+    data class Description(val text: String) : ItemChange
+    data class Place(val text: String) : ItemChange
+    data class Flagged(val flagged: Boolean) : ItemChange
+
+    /** How a task reminds of itself at its time. */
+    data class Reminder(val reminder: TaskReminder) : ItemChange
+    data class Reschedule(val schedule: Schedule) : ItemChange
+    /** A preset, or [TaskRepeat.CUSTOM] with the [rule] the person composed. */
+    data class Repeat(val repeat: TaskRepeat, val rule: RepeatRule? = null) : ItemChange
+
+    /** The last day of a repeating event's series (`YYYY-MM-DD`); `null` repeats it without an end. */
+    data class SeriesEnd(val date: String?) : ItemChange
+
+    /** Moves a repeating task to its next day and keeps no record of this one, unlike [WontDo]. */
+    data object SkipOccurrence : ItemChange
+
+    /** `null` is no project. */
+    data class Project(val projectId: String?) : ItemChange
+    data class AddPerson(val personId: String) : ItemChange
+    data class RemovePerson(val personId: String) : ItemChange
+    data class RemoveFile(val fileId: String) : ItemChange
+    data class Unlink(val value: LinkedValue) : ItemChange
+    data class Relink(val value: LinkedValue) : ItemChange
+}
+
+/** What a person can pick for the project and the people of an item. */
+data class Choices(val projects: List<ProjectRef>, val people: List<EntityRef>)
+
+/** A task to create: it lands on [date] (`null` is no date) and in [projectId] when one is named. */
+data class NewTask(val title: String, val date: String?, val projectId: String?)

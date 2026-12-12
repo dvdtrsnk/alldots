@@ -144,6 +144,7 @@ describe("parseRealtimeMessage (issue #163)", () => {
       type: "invalidation",
       scope: "relation",
       databaseId: RUN_ID,
+      counterpartDatabaseId: DOC_ID,
       itemId: RUN_ID,
       propertyKey: "project",
       op: "put",
@@ -156,6 +157,8 @@ describe("parseRealtimeMessage (issue #163)", () => {
     });
     for (const malformed of [
       { databaseId: "bad" },
+      { counterpartDatabaseId: "bad" },
+      { counterpartDatabaseId: undefined },
       { itemId: null },
       { propertyKey: 3 },
       { propertyKey: undefined },
@@ -301,6 +304,30 @@ describe("parseRealtimeMessage (issue #163)", () => {
     for (const malformed of [
       { scope: "McpServers" },
       { scope: "mcpServer" },
+      { scope: "" },
+      { scope: null },
+      { scope: undefined },
+    ])
+      expect(parseRealtimeMessage({ type: "invalidation", ...malformed })).toBeNull();
+  });
+  it("keeps the app module switch mark of a schema invalidation only when it is exactly true", () => {
+    const schema = { type: "invalidation", scope: "schema", databaseId: RUN_ID };
+    expect(parseRealtimeMessage({ ...schema, appModuleSwitch: true })).toMatchObject({ appModuleSwitch: true });
+    for (const mark of [false, "true", 1, null])
+      expect(parseRealtimeMessage({ ...schema, appModuleSwitch: mark })).not.toHaveProperty("appModuleSwitch");
+    expect(parseRealtimeMessage(schema)).not.toHaveProperty("appModuleSwitch");
+  });
+  it("validates an appModules invalidation and keeps nothing but its scope", () => {
+    const valid = { type: "invalidation", scope: "appModules" };
+    expect(parseRealtimeMessage(valid)).toEqual(valid);
+    // The scope is tenant-wide and names no user or app module: what the message carries beyond it is not kept.
+    expect(parseRealtimeMessage({ ...valid, userId: RUN_ID, key: "books" })).toEqual(valid);
+  });
+  it("drops a message whose scope is not exactly appModules", () => {
+    for (const malformed of [
+      { scope: "AppModules" },
+      { scope: "appModule" },
+      { scope: "appModules " },
       { scope: "" },
       { scope: null },
       { scope: undefined },

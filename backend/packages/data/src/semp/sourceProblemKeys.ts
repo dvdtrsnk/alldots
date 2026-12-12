@@ -4,13 +4,26 @@ export function guidanceProblemKey(projectItemId: string, fingerprint: string): 
   return `guidance:${projectItemId}:${fingerprint}`;
 }
 
+/** The Library metadata problem of one database is keyed `<prefix><databaseId>`. */
+export const AUTOMATION_PROBLEM_KEY_PREFIX = "automation:";
+
 export function automationProblemKey(databaseId: string): string {
-  return `automation:${databaseId}`;
+  return `${AUTOMATION_PROBLEM_KEY_PREFIX}${databaseId}`;
 }
 
 /** Shared by the sync job's failure reports and the stall check, so they merge. */
 export function mailProblemKey(mailboxItemId: string): string {
   return `mail:${mailboxItemId}`;
+}
+
+/** A mailbox's Sent copies that could not be appended; one per mailbox, apart from its sync problem. */
+export function mailSentCopyProblemKey(mailboxItemId: string): string {
+  return `mail:sentCopy:${mailboxItemId}`;
+}
+
+/** An internet account's calendar sync failure; one per account, apart from its mail problem. */
+export function calendarProblemKey(accountItemId: string): string {
+  return `calendar:${accountItemId}`;
 }
 
 export const BACKUP_RESTORE_PROBLEM_KEY = "backup:restoreTest";

@@ -1,8 +1,8 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Pool } from "pg";
-import { CORE_TASK_NAMES, runOnce } from "@semprec/queue";
-import { countJobsByIdentifier } from "@semprec/queue/testSupport";
-import { runInTenant } from "@semprec/shared";
+import { CORE_TASK_NAMES, runOnce } from "@alldots/queue";
+import { countJobsByIdentifier } from "@alldots/queue/testSupport";
+import { runInTenant } from "@alldots/shared";
 import {
   bindToTenantZero,
   createRuntimeRolePool,
@@ -254,7 +254,7 @@ describe("rollup engine", () => {
     const searchUpdate = vi.spyOn(search, "itemSearchUpdateHook");
     await import("../domainWriteHooks.js");
     const isolated = await import("../chokePoint/chokePoint.js");
-    const isolatedShared = await import("@semprec/shared");
+    const isolatedShared = await import("@alldots/shared");
     try {
       hooks.registerItemPreWriteTransform("rollupProbe", async ({ patch }) => ({ ...patch, hours: 10 }));
       const cp = isolated.createChokePoint(pool);
@@ -381,7 +381,7 @@ describe("rollup engine", () => {
     it("keeps archive and recount tenant-scoped and rolls back the queued job with the archive", async () => {
       const tenantA = getTenantZeroId();
       const tenantB = await createTestTenant(pool);
-      const runtime = await createRuntimeRolePool(pool, "semprec_data");
+      const runtime = await createRuntimeRolePool(pool, "alldots_data");
       let failure: { error: unknown } | undefined;
       try {
         const cp = createChokePoint(runtime);
@@ -519,7 +519,7 @@ describe("rollup engine", () => {
     expect(item?.computed[sumProp.key]).toBe(5);
   });
 
-  it("ignores a non-ISO date in a latest rollup and completes the job on its first attempt", async () => {
+  it("ignores a non-ISO or impossible date in a latest rollup and completes the job on its first attempt", async () => {
     const projects = await chokePoint.createDatabase({ name: "P3" });
     const tasks = await chokePoint.createDatabase({ name: "T3" });
     await chokePoint.createProperty({ databaseId: tasks.id, key: "due", name: "Due", type: "date" });
@@ -538,7 +538,7 @@ describe("rollup engine", () => {
     });
     await drainQueue();
     const project = await chokePoint.createItem({ databaseId: projects.id, properties: {} });
-    for (const due of ["2026-01-05", "2026-03-10T12:00:00Z", "tomorrow"]) {
+    for (const due of ["2026-01-05", "2026-03-10T12:00:00Z", "tomorrow", "2026-13-45", "2026-02-30"]) {
       const task = await chokePoint.createItem({ databaseId: tasks.id, properties: { due } });
       await chokePoint.createRelation({
         relationPropertyId: relation.id,

@@ -4,7 +4,9 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// One collection of any database: a list, gallery or board of its items with search, quick filters, order and a
-/// filter sheet. Projects, People, Companies, Events and Files are this screen over different targets.
+/// filter sheet. A heading of the list collapses its rows when tapped, and where the list is sectioned by its
+/// database's section property (a project's tags) a row is moved to another section by dragging it there. Projects,
+/// People, Companies, Events and Files are this screen over different targets.
 struct CollectionScreen: View {
 
     // MARK: - Dependencies
@@ -15,6 +17,10 @@ struct CollectionScreen: View {
     @State private var isNaming = false
     @State private var isImporting = false
     @State private var hasAppeared = false
+    /// The ids of the list's sections whose rows are hidden.
+    @State private var collapsed: Set<String> = []
+    /// The area whose sheet is open.
+    @State private var editedArea: CollectionSection?
 
     // MARK: - Init
     init(viewModel: @autoclosure @escaping () -> CollectionViewModel) {
@@ -70,6 +76,11 @@ private extension CollectionScreen {
                         .presentationDetents([.medium, .large])
                 }
             }
+            .sheet(item: $editedArea) { section in
+                AreaEditSheet(section: section, send: viewModel.send)
+                    .presentationDetents([.large])
+                    .presentationDragIndicator(.visible)
+            }
             .sheet(isPresented: $isNaming) {
                 NewItemSheet(databaseKey: state.header?.key, databaseName: state.header?.name ?? "") { title in
                     viewModel.send(.write(.create(title: title)))
@@ -105,18 +116,36 @@ private extension CollectionScreen {
         }
     }
 
+    @ViewBuilder
     func list(_ state: CollectionState, _ appearance: CollectionAppearance) -> some View {
+        if state.sectionsMovable {
+            CollectionSectionedListView(
+                sections: state.sections,
+                appearance: appearance,
+                hasMore: state.hasMore,
+                collapsed: $collapsed,
+                open: open,
+                edit: { editedArea = $0 },
+                send: viewModel.send
+            )
+            .overlay(alignment: .top) {
+                if state.refreshing { ProgressView().padding(.top, Theme.Spacing.small) }
+            }
+        } else {
+            systemList(state, appearance)
+        }
+    }
+
+    func systemList(_ state: CollectionState, _ appearance: CollectionAppearance) -> some View {
         List {
             ForEach(state.sections) { section in
-                Section {
-                    ForEach(section.rows) { row in
-                        CollectionRowView(row: row, appearance: appearance, showsStatus: state.selectedSort != .group) {
-                            open(row)
-                        }
-                    }
-                } header: {
-                    if section.kind != .none {
-                        CollectionSectionHeader(section: section, format: appearance.format)
+                if section.kind == .none {
+                    Section { rows(of: section, state, appearance) }
+                } else {
+                    Section(isExpanded: expansion(of: section)) {
+                        rows(of: section, state, appearance)
+                    } header: {
+                        header(of: section, appearance)
                     }
                 }
             }
@@ -132,14 +161,34 @@ private extension CollectionScreen {
         }
     }
 
+    /// The rows of `section`; a row shows its status unless the sections are the statuses themselves.
+    func rows(
+        of section: CollectionSection,
+        _ state: CollectionState,
+        _ appearance: CollectionAppearance
+    ) -> some View {
+        ForEach(section.rows) { row in
+            CollectionRowView(row: row, appearance: appearance, showsStatus: state.selectedSort != .group) { open(row) }
+        }
+    }
+
+    /// The heading of `section`, which shows or hides its rows when tapped.
+    func header(of section: CollectionSection, _ appearance: CollectionAppearance) -> some View {
+        CollectionSectionHeading(
+            section: section,
+            format: appearance.format,
+            isExpanded: !collapsed.contains(section.id)
+        ) { toggle(section) }
+    }
+
     @ToolbarContentBuilder
     func toolbar(_ state: CollectionState) -> some ToolbarContent {
         if state.header != nil || !state.quickFilters.isEmpty {
-            ToolbarItem(placement: .primaryAction) {
+            PlainToolbarItem(placement: .primaryAction) {
                 CollectionFilterMenu(state: state, send: viewModel.send)
             }
         }
-        ToolbarItem(placement: .primaryAction) {
+        PlainToolbarItem(placement: .primaryAction) {
             Menu {
                 if state.layouts.count > 1 {
                     Picker(selection: layoutBinding(state)) {
@@ -166,7 +215,7 @@ private extension CollectionScreen {
             .accessibilityIdentifier(CollectionsIdentifiers.layoutMenu)
         }
         if state.canCreate || state.canUpload {
-            ToolbarItem(placement: .primaryAction) {
+            PlainToolbarItem(placement: .primaryAction) {
                 addButton(state)
             }
         }
@@ -195,6 +244,21 @@ private extension CollectionScreen {
         #else
         .automatic
         #endif
+    }
+
+    func expansion(of section: CollectionSection) -> Binding<Bool> {
+        Binding(
+            get: { !collapsed.contains(section.id) },
+            set: { isExpanded in
+                if isExpanded { collapsed.remove(section.id) } else { collapsed.insert(section.id) }
+            }
+        )
+    }
+
+    func toggle(_ section: CollectionSection) {
+        withAnimation {
+            if collapsed.contains(section.id) { collapsed.remove(section.id) } else { collapsed.insert(section.id) }
+        }
     }
 
     func appearance(_ state: CollectionState) -> CollectionAppearance {

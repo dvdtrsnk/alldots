@@ -1,0 +1,84 @@
+package cz.alldots.app.presentation
+
+import cz.alldots.app.core.ItemKind
+import cz.alldots.app.core.TaskRepeat
+import cz.alldots.app.core.TaskStatus
+import cz.alldots.app.domain.ItemChange
+import cz.alldots.app.domain.Schedule
+import cz.alldots.app.domain.ScheduleRules
+import cz.alldots.app.domain.WorkItem
+import cz.alldots.app.domain.singleLineTitle
+
+/** What an edit of the Podrobnosti sheet asks the server to change; `null` for an edit that changes nothing. */
+internal object ItemDetailsChanges {
+    fun of(action: ItemDetailsAction, item: WorkItem): ItemChange? =
+        field(action, item) ?: reminder(action, item) ?: relation(action, item) ?: schedule(action, item)
+
+    private fun field(action: ItemDetailsAction, item: WorkItem): ItemChange? = when (action) {
+        is ItemDetailsAction.SetTitle ->
+            singleLineTitle(action.title).takeIf { it.isNotEmpty() }?.let { ItemChange.Title(it) }
+        ItemDetailsAction.ToggleDone ->
+            ItemChange.Done(item.status == TaskStatus.NOT_DONE || item.status == TaskStatus.MISSED)
+        ItemDetailsAction.Skip -> ItemChange.WontDo
+        is ItemDetailsAction.SetDescription -> ItemChange.Description(action.text)
+        is ItemDetailsAction.SetPlace -> ItemChange.Place(action.text)
+        is ItemDetailsAction.SetFlagged -> ItemChange.Flagged(action.flagged)
+        is ItemDetailsAction.SetRepeat -> ItemChange.Repeat(action.repeat).takeIf { action.repeat != TaskRepeat.CUSTOM }
+        is ItemDetailsAction.SetRepeatRule -> ItemChange.Repeat(TaskRepeat.CUSTOM, action.rule)
+        ItemDetailsAction.SkipOccurrence ->
+            ItemChange.SkipOccurrence.takeIf { item.canSkipOccurrence }
+        is ItemDetailsAction.SetSeriesEnd -> seriesEnd(item, action.date)
+        else -> null
+    }
+
+    /** Only a task with a day reminds; an event never does. */
+    private fun reminder(action: ItemDetailsAction, item: WorkItem): ItemChange? =
+        (action as? ItemDetailsAction.SetReminder)?.let { ItemChange.Reminder(it.reminder) }?.takeIf {
+            item.kind == ItemKind.TASK && item.schedule.date != null && it.reminder != item.reminder
+        }
+
+    private fun relation(action: ItemDetailsAction, item: WorkItem): ItemChange? = when (action) {
+        is ItemDetailsAction.SelectProject -> ItemChange.Project(action.projectId)
+        is ItemDetailsAction.TogglePerson ->
+            if (item.people.any { it.id == action.personId }) {
+                ItemChange.RemovePerson(action.personId)
+            } else {
+                ItemChange.AddPerson(action.personId)
+            }
+        is ItemDetailsAction.RemoveFile -> ItemChange.RemoveFile(action.fileId)
+        is ItemDetailsAction.Unlink -> ItemChange.Unlink(action.value)
+        is ItemDetailsAction.Relink -> ItemChange.Relink(action.value)
+        else -> null
+    }
+
+    private fun schedule(action: ItemDetailsAction, item: WorkItem): ItemChange? {
+        val current = item.schedule
+        val next = when (action) {
+            is ItemDetailsAction.SetDate -> withDate(item, action.date)
+            is ItemDetailsAction.SetTimed ->
+                if (action.timed) ScheduleRules.withDefaultStart(current) else ScheduleRules.withTimeFrom(current, null)
+            is ItemDetailsAction.SetEnded ->
+                if (action.ended) ScheduleRules.withDefaultEnd(current) else ScheduleRules.withTimeTo(current, null)
+            is ItemDetailsAction.SetTimeFrom -> ScheduleRules.withTimeFrom(current, action.time)
+            is ItemDetailsAction.SetTimeTo -> ScheduleRules.withTimeTo(current, action.time)
+            is ItemDetailsAction.SetAllDay ->
+                ScheduleRules.withAllDay(current, action.allDay).takeIf { item.kind == ItemKind.EVENT }
+            else -> null
+        }
+        return next?.takeIf { it != current }?.let { ItemChange.Reschedule(it) }
+    }
+
+    /** A series ends no earlier than the occurrence shown, which would otherwise be gone. */
+    private fun seriesEnd(item: WorkItem, date: String?): ItemChange? {
+        val day = item.schedule.date
+        val possible = item.seriesEventId != null && date != item.seriesEnd
+        return ItemChange.SeriesEnd(date).takeIf { possible && (date == null || day == null || date >= day) }
+    }
+
+    /** An event always has a day, so only a task loses it. */
+    private fun withDate(item: WorkItem, date: String?): Schedule? = when {
+        date != null -> ScheduleRules.withDate(item.schedule, date)
+        item.kind == ItemKind.TASK -> ScheduleRules.withDate(item.schedule, null)
+        else -> null
+    }
+}

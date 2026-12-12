@@ -12,15 +12,16 @@ struct JournalEventRow: View {
     // MARK: - Body
     var body: some View {
         Button(action: onOpen) {
-            HStack(spacing: Theme.Spacing.small) {
-                Circle().fill(color).frame(width: 10, height: 10)
+            HStack(spacing: 14) {
+                Circle().fill(color).frame(width: 12, height: 12)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(event.title).foregroundStyle(.primary)
-                    Text(meta).font(.footnote).foregroundStyle(Theme.Colors.secondaryText)
+                    Text(event.title).font(.body.weight(.semibold)).foregroundStyle(.primary)
+                    Text(meta).font(.subheadline).foregroundStyle(Theme.Colors.secondaryText)
                 }
                 Spacer(minLength: Theme.Spacing.small)
-                Text(time).font(.subheadline).monospacedDigit().foregroundStyle(Theme.Colors.secondaryText)
+                Text(time).font(.body).monospacedDigit().foregroundStyle(Theme.Colors.secondaryText)
             }
+            .padding(.vertical, 2)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
@@ -65,60 +66,6 @@ struct JournalBirthdayRow: View {
     }
 }
 
-/// An Inbox item captured on the selected day: when, its type, its text, its first attachment and where it stands.
-struct JournalInboxRow: View {
-
-    // MARK: - Dependencies
-    let item: JournalInboxItem
-
-    // MARK: - Body
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: Theme.Spacing.small) {
-            Text(item.time ?? "").font(.footnote).monospacedDigit().foregroundStyle(Theme.Colors.secondaryText)
-                .frame(minWidth: 40, alignment: .leading)
-            Text(item.emoji ?? "+")
-            VStack(alignment: .leading, spacing: 4) {
-                if let text = item.text { Text(text) }
-                if let attachment { Label(attachment, systemImage: "paperclip").font(.footnote) }
-                if let status = item.status.message {
-                    Text(status).font(.footnote).foregroundStyle(item.status.color)
-                }
-            }
-            Spacer(minLength: 0)
-        }
-    }
-
-    private var attachment: String? {
-        guard item.attachmentCount > 0 else { return nil }
-        return item.attachmentName ?? String(localized: "journal.inbox.attachment", bundle: .module)
-    }
-}
-
-// MARK: - Status
-private extension JournalInboxStatus {
-
-    var message: String? {
-        switch self {
-        case .none: nil
-        case .pending: String(localized: "journal.inbox.status.pending", bundle: .module)
-        case .failed: String(localized: "journal.inbox.status.failed", bundle: .module)
-        case .needsClarification: String(localized: "journal.inbox.status.needsClarification", bundle: .module)
-        case .proposed: String(localized: "journal.inbox.status.proposed", bundle: .module)
-        case .confirmed: String(localized: "journal.inbox.status.confirmed", bundle: .module)
-        case .rejected: String(localized: "journal.inbox.status.rejected", bundle: .module)
-        case .invalid: String(localized: "journal.inbox.status.invalid", bundle: .module)
-        }
-    }
-
-    var color: Color {
-        switch self {
-        case .failed, .invalid, .rejected: Theme.Colors.destructive
-        case .proposed, .needsClarification: Theme.Colors.accent
-        case .none, .pending, .confirmed: Theme.Colors.secondaryText
-        }
-    }
-}
-
 // MARK: - Preview
 #Preview("Rows") {
     VStack(alignment: .leading, spacing: 12) {
@@ -130,12 +77,6 @@ private extension JournalInboxStatus {
             onOpen: {}
         )
         JournalBirthdayRow(birthday: JournalBirthday(id: "b", personName: "Jana Kovářová"))
-        JournalInboxRow(
-            item: JournalInboxItem(
-                id: "i", time: "18:02", text: "Faktura za obklady", emoji: "💸", status: .proposed,
-                attachmentName: "Fotka 18:02", attachmentCount: 1
-            )
-        )
     }
     .padding()
 }

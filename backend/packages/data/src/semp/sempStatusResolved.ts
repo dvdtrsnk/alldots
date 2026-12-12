@@ -1,9 +1,11 @@
 import type { PoolClient } from "pg";
-import type { ModuleCatalogs } from "@semprec/module-registry";
+import type { ModuleCatalogs } from "@alldots/module-registry";
 import { z } from "zod";
+import { problemSourceClosedSql } from "../appModules/closedProblemSources.js";
 import { getItemsByIds } from "../chokePoint/itemsStore.js";
 import { renderResolutionTitle, type ResolutionTitleParams } from "./sempResolutionTitles.js";
 import type { SempProblemCategory } from "./sempProblemsStore.js";
+import { AUTOMATION_PROBLEM_KEY_PREFIX } from "./sourceProblemKeys.js";
 
 /** How long a resolved problem stays in `resolvedRecent`. */
 export const SEMP_RESOLVED_RECENT_DAYS = 7;
@@ -57,8 +59,10 @@ function keyedId(key: string, prefix: string): string | null {
 }
 
 /**
- * The tenant's recently resolved problems, newest first, without `sourceDeleted` ones. A problem resolved and
- * raised again appears here under its resolved row's id and as an active problem under another.
+ * The tenant's recently resolved problems, newest first, without `sourceDeleted` ones and without those of a closed
+ * database (a disabled app module's: their titles name the database or the item), which are listed again once the
+ * app module is enabled. A problem resolved and raised again appears here under its resolved row's id and as an
+ * active problem under another.
  *
  * Titles are rendered at read time from kinds and source names, so no user text is stored. Names are read in
  * batches per source type, only when needed, so the statement count is bounded independent of the problem
@@ -66,11 +70,12 @@ function keyedId(key: string, prefix: string): string | null {
  */
 export async function readSempResolvedRecent(client: PoolClient, catalogs: ModuleCatalogs, locale: "cs" | "en") {
   const { rows: rawRows } = await client.query<Record<string, unknown>>(
-    `SELECT id, category, kind, resolution_kind, source_id, dedupe_key, project_item_id, resolved_at
-       FROM semp_problems
-      WHERE tenant_id = app_tenant_default() AND resolved_at IS NOT NULL
-        AND resolved_at >= now() - make_interval(days => $1) AND resolution_kind <> $2
-      ORDER BY resolved_at DESC, id DESC LIMIT $3`,
+    `SELECT p.id, p.category, p.kind, p.resolution_kind, p.source_id, p.dedupe_key, p.project_item_id, p.resolved_at
+       FROM semp_problems p
+      WHERE p.tenant_id = app_tenant_default() AND p.resolved_at IS NOT NULL
+        AND p.resolved_at >= now() - make_interval(days => $1) AND p.resolution_kind <> $2
+        AND NOT ${problemSourceClosedSql("p")}
+      ORDER BY p.resolved_at DESC, p.id DESC LIMIT $3`,
     [SEMP_RESOLVED_RECENT_DAYS, SOURCE_DELETED_RESOLUTION_KIND, SEMP_RESOLVED_RECENT_LIMIT],
   );
   const rows = z.array(resolvedRowSchema).parse(rawRows);
@@ -78,6 +83,8 @@ export async function readSempResolvedRecent(client: PoolClient, catalogs: Modul
 
   const itemIds = [
     ...ids(rows, "mailSyncError", (row) => row.source_id),
+    ...ids(rows, "mailSentCopyFailed", (row) => row.source_id),
+    ...ids(rows, "calendarSyncError", (row) => row.source_id),
     ...ids(rows, "transcriptionFailed", (row) => row.source_id),
     ...ids(rows, "guidanceDrift", (row) => row.project_item_id),
   ];
@@ -111,7 +118,7 @@ export async function readSempResolvedRecent(client: PoolClient, catalogs: Modul
           ).rows,
         );
 
-  const databaseIds = ids(rows, "libraryAutomation", (row) => keyedId(row.dedupe_key, "automation:"));
+  const databaseIds = ids(rows, "libraryAutomation", (row) => keyedId(row.dedupe_key, AUTOMATION_PROBLEM_KEY_PREFIX));
   const databaseNames =
     databaseIds.length === 0
       ? []
@@ -150,6 +157,8 @@ export async function readSempResolvedRecent(client: PoolClient, catalogs: Modul
   const paramsOf = (row: z.infer<typeof resolvedRowSchema>): ResolutionTitleParams => {
     switch (row.kind) {
       case "mailSyncError":
+      case "mailSentCopyFailed":
+      case "calendarSyncError":
         return { mailbox: itemName(row.source_id) };
       case "transcriptionFailed":
         return { name: itemName(row.source_id) };
@@ -160,7 +169,7 @@ export async function readSempResolvedRecent(client: PoolClient, catalogs: Modul
       case "guidanceDrift":
         return { project: itemName(row.project_item_id), findingKind: findingKindById.get(row.source_id) };
       case "libraryAutomation":
-        return { database: databaseNameById.get(keyedId(row.dedupe_key, "automation:") ?? "") };
+        return { database: databaseNameById.get(keyedId(row.dedupe_key, AUTOMATION_PROBLEM_KEY_PREFIX) ?? "") };
       default:
         return {};
     }

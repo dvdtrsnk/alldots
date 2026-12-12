@@ -13,6 +13,7 @@ struct TaskRowView: View {
     @Binding var draft: String
     var focus: FocusState<TasksScreen.Focus?>.Binding
     let toggle: () -> Void
+    let skip: () -> Void
     let beginEdit: () -> Void
     let commit: () -> Void
     let openDetails: () -> Void
@@ -23,7 +24,7 @@ struct TaskRowView: View {
             checkbox
             VStack(alignment: .leading, spacing: 2) {
                 title
-                if !meta.isEmpty { Text(meta).font(.subheadline).foregroundStyle(metaStyle) }
+                if !meta.isEmpty { metaText.font(.subheadline) }
             }
             Spacer(minLength: 0)
             if row.flagged {
@@ -41,13 +42,14 @@ struct TaskRowView: View {
 private extension TaskRowView {
 
     var checkbox: some View {
-        Button(action: toggle) {
-            Image(systemName: row.done ? "checkmark.circle.fill" : "circle")
+        TaskMarkButton(onToggle: toggle, onSkip: skip) {
+            Image(systemName: markSymbol)
                 .font(.title2)
-                .foregroundStyle(row.done ? Theme.Colors.accent : Theme.Colors.secondaryText)
+                .foregroundStyle(isClosed ? Theme.Colors.accent : Theme.Colors.secondaryText)
         }
-        .buttonStyle(.borderless)
         .accessibilityLabel(checkLabel)
+        .accessibilityAddTraits(isClosed ? .isSelected : [])
+        .accessibilityAction(named: Text("tasks.row.skip", bundle: .module), skip)
         .accessibilityIdentifier(TasksIdentifiers.checkPrefix + row.id)
     }
 
@@ -62,8 +64,8 @@ private extension TaskRowView {
                 }
         } else {
             Text(row.title)
-                .strikethrough(row.done)
-                .foregroundStyle(row.done ? Theme.Colors.secondaryText : Color.primary)
+                .strikethrough(isClosed)
+                .foregroundStyle(isClosed ? Theme.Colors.secondaryText : Color.primary)
                 .contentShape(Rectangle())
                 .onTapGesture(perform: beginEdit)
         }
@@ -76,14 +78,34 @@ private extension TaskRowView {
             .accessibilityIdentifier(TasksIdentifiers.detailsPrefix + row.id)
     }
 
+    /// The line under the title, with the project's name in the project's color when it has one.
+    var metaText: Text {
+        guard let title = row.projectTitle, let color = Color(hex: row.projectColor),
+              let range = meta.range(of: title) else {
+            return Text(meta).foregroundStyle(metaStyle)
+        }
+        return Text(String(meta[..<range.lowerBound])).foregroundStyle(metaStyle)
+            + Text(title).foregroundStyle(color)
+            + Text(String(meta[range.upperBound...])).foregroundStyle(metaStyle)
+    }
+
     var metaStyle: Color {
-        if row.done { return Theme.Colors.secondaryText }
+        if isClosed { return Theme.Colors.secondaryText }
         if row.overdue { return Theme.Colors.destructive }
         return row.missed ? Color.orange : Theme.Colors.secondaryText
     }
 
+    /// Done, or one the person decided not to do: a task that is no longer open.
+    var isClosed: Bool { row.done || row.skipped }
+
+    /// A check for a done task, a cross for a skipped one.
+    var markSymbol: String {
+        if row.skipped { return "xmark.circle.fill" }
+        return row.done ? "checkmark.circle.fill" : "circle"
+    }
+
     var checkLabel: String {
-        let key: String.LocalizationValue = row.done ? "tasks.row.markOpen" : "tasks.row.markDone"
+        let key: String.LocalizationValue = isClosed ? "tasks.row.markOpen" : "tasks.row.markDone"
         return String(format: String(localized: key, bundle: .module), locale: .current, row.title)
     }
 

@@ -3,9 +3,9 @@ import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { CORE_TASK_NAMES, registerTask, runOnce } from "@semprec/queue";
-import { readJobPayloadsByIdentifier } from "@semprec/queue/testSupport";
-import { runAsSystem, runInTenant } from "@semprec/shared";
+import { CORE_TASK_NAMES, registerTask, runOnce } from "@alldots/queue";
+import { readJobPayloadsByIdentifier } from "@alldots/queue/testSupport";
+import { runAsSystem, runInTenant } from "@alldots/shared";
 import { createUser } from "../auth/usersStore.js";
 import { createChokePoint } from "../chokePoint/chokePoint.js";
 import * as databasesStore from "../chokePoint/databasesStore.js";
@@ -165,7 +165,7 @@ async function systemSettingsItemId(t: ResyncTenant): Promise<string> {
 
 beforeAll(async () => {
   adminPool = getTestPool();
-  dataPool = await createRuntimeRolePool(adminPool, "semprec_data");
+  dataPool = await createRuntimeRolePool(adminPool, "alldots_data");
 });
 
 afterAll(async () => {
@@ -240,12 +240,13 @@ describe("enqueueRemindersResync and the reminders write hooks (issue gh-1879)",
   });
 
   it.each([
-    ["date", { date: "2026-11-21" }],
+    ["date", { date: "2027-11-21" }],
     ["timeFrom", { timeFrom: "09:30" }],
     ["notifications", { notifications: true }],
+    ["alarm", { alarm: true }],
     ["status", { status: "done" }],
   ])("enqueues the resync of the tenant when a Task's %s changes", async (_key, patch) => {
-    const task = await chokePoint(tenant).create(TASKS_MODULE_ID, { name: "Call", date: "2026-11-20" });
+    const task = await chokePoint(tenant).create(TASKS_MODULE_ID, { name: "Call", date: "2027-11-20" });
     await clearJobs();
 
     await chokePoint(tenant).patch(TASKS_MODULE_ID, task.id, patch);
@@ -475,7 +476,7 @@ describe("enqueueRemindersResync and the reminders write hooks (issue gh-1879)",
     const event = await chokePoint(tenant).create(EVENTS_MODULE_ID, EVENT);
     await clearJobs();
 
-    await expect(chokePoint(tenant).patch(EVENTS_MODULE_ID, event.id, { alertMinutes: 7 })).rejects.toMatchObject({
+    await expect(chokePoint(tenant).patch(EVENTS_MODULE_ID, event.id, { alertMinutes: -5 })).rejects.toMatchObject({
       status: 400,
     });
     await expect(

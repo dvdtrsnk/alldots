@@ -18,6 +18,7 @@ import { normalizeEmailAddress } from "../mail/personEmailIndexStore.js";
 import { MAILBOXES_MODULE_ID } from "../seed/emailModuleKeys.js";
 import { EVENTS_MODULE_ID, PEOPLE_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { getSelfPersonId } from "../selfPerson.js";
+import { getEventAccountCalendar, resolveCalendarSyncIds } from "./sync/calendarSyncStore.js";
 import type { ItemRow } from "../types.js";
 import {
   EVENT_PEOPLE_PROPERTY_KEY,
@@ -154,6 +155,20 @@ async function enqueueRequest(
   });
 }
 
+/**
+ * An Event in an account calendar is invited through its provider (`POST /api/calendar/events/:id/attendance/invitees`),
+ * which owns its attendees: an iMIP `REQUEST` from a mailbox would invite to a meeting the provider does not know.
+ */
+async function refuseSyncedEvent(client: PoolClient, eventId: string): Promise<void> {
+  const ids = await resolveCalendarSyncIds(client);
+  if (ids === null || (await getEventAccountCalendar(client, ids, eventId)) === null) return;
+  throw new ConflictError(
+    "An Event in an account calendar is invited through its provider",
+    { field: "event", reason: "syncedEvent" },
+    "syncedEvent",
+  );
+}
+
 export interface ReplaceEventPeopleInput {
   eventId: string;
   /** 8-4-4-4-12 form, lower case. */
@@ -223,6 +238,7 @@ export async function replaceEventPeople(
   );
 
   const sending = added.filter((addition) => addition.email !== null);
+  if (sending.length > 0) await refuseSyncedEvent(client, locked.event.id);
   const mailboxId =
     sending.length > 0 ? await requireLiveMailbox(client, locked.mailboxesDatabaseId, input.mailboxId) : null;
 
@@ -316,6 +332,7 @@ export async function inviteEventPerson(client: PoolClient, input: InviteEventPe
   if (email === null) {
     throw new ValidationError("The person has no email address", { field: "personId", reason: "noEmailAddress" });
   }
+  await refuseSyncedEvent(client, locked.event.id);
   const mailboxId = await requireLiveMailbox(client, locked.mailboxesDatabaseId, input.mailboxId);
 
   const organizerPersonId = organizerPersonToCreate(stored, selfPersonId);
@@ -334,4 +351,150 @@ export async function inviteEventPerson(client: PoolClient, input: InviteEventPe
     SYSTEM_WRITER,
   );
   await enqueueRequest(client, locked.event, person.id, invitation);
+}
+
+export interface ChangeEventInviteesInput {
+  eventId: string;
+  /** Each address must be one of the person's own. */
+  add: readonly { personId: string; email: string }[];
+  /** Addresses whose invitation is withdrawn. */
+  remove: readonly string[];
+  /** Absent: the tenant's only live mailbox with an address. */
+  mailboxId?: string;
+  actingUserId: string;
+}
+
+/** The tenant's only live mailbox with an address; several or none need the caller to name one. */
+async function onlyMailboxWithAddress(client: PoolClient, mailboxesDatabaseId: string): Promise<string> {
+  const { rows } = await client.query<{ id: string; properties: Record<string, unknown> }>(
+    `SELECT id, properties FROM items WHERE database_id = $1 AND deleted_at IS NULL ORDER BY id`,
+    [mailboxesDatabaseId],
+  );
+  const sending = rows.filter((row) => parseAddressListProperty(row.properties.addresses).length > 0);
+  const [only] = sending;
+  if (only === undefined || sending.length > 1) {
+    throw new ValidationError("'mailboxId' names the mailbox the invitations are sent from", {
+      field: "mailboxId",
+      reason: "mailboxRequired",
+    });
+  }
+  return only.id;
+}
+
+/**
+ * Invites people of the People database to an Event outside an account calendar and withdraws invitations, as
+ * `inviteEventPerson` and `replaceEventPeople` do: a person not linked yet is linked with the invitation, a linked one
+ * gets it on the edge, an address already invited is left as it is, a person named twice at the same address counts
+ * once and at two addresses is refused; a withdrawn invitation unlinks its person and queues a `CANCEL`. All
+ * refusals happen before the first write.
+ */
+export async function changeEventInvitees(client: PoolClient, input: ChangeEventInviteesInput): Promise<void> {
+  const locked = await lockLiveEvent(client, input.eventId);
+  await refuseSyncedEvent(client, locked.event.id);
+  const stored = await readStoredParticipants(client, locked);
+  const selfPersonId = await getSelfPersonId(client);
+  const byPerson = new Map(stored.map((participant) => [participant.personId, participant]));
+
+  const additions: { personId: string; email: string; linked: StoredParticipant | undefined }[] = [];
+  const named = new Map<string, string>();
+  for (const { personId, email } of [...input.add].sort((a, b) => a.personId.localeCompare(b.personId))) {
+    const address = normalizeEmailAddress(email);
+    const earlier = named.get(personId);
+    if (earlier === address) continue;
+    if (earlier !== undefined) {
+      throw new ValidationError("A person is invited at one address", { field: "add", reason: "oneAddressPerPerson" });
+    }
+    named.set(personId, address);
+    const person = await lockItemById(client, locked.peopleDatabaseId, personId);
+    const own = person === null ? [] : parseAddressListProperty(person.properties.emails).map(normalizeEmailAddress);
+    if (person === null || person.deletedAt !== null || !own.includes(address)) {
+      throw new ValidationError("Each invited address must belong to the person named with it", {
+        field: "add",
+        reason: "personRequired",
+      });
+    }
+    const linked = byPerson.get(person.id);
+    if (linked?.role === "organizer" || person.id === selfPersonId) {
+      throw new ValidationError("The organizer of an Event and the tenant's own person are not invited", {
+        field: "add",
+        reason: "organizerInvite",
+      });
+    }
+    if (linked?.invitation != null) continue;
+    additions.push({ personId: person.id, email: address, linked });
+  }
+  const removed = new Set(input.remove.map(normalizeEmailAddress));
+  const withdrawn = stored.filter(
+    (participant) =>
+      participant.role !== "organizer" &&
+      participant.invitation !== null &&
+      removed.has(normalizeEmailAddress(participant.invitation.email)),
+  );
+  const mailboxId =
+    additions.length === 0
+      ? null
+      : input.mailboxId === undefined
+        ? await onlyMailboxWithAddress(client, locked.mailboxesDatabaseId)
+        : await requireLiveMailbox(client, locked.mailboxesDatabaseId, input.mailboxId);
+  const organizerPersonId = additions.length > 0 ? organizerPersonToCreate(stored, selfPersonId) : null;
+
+  for (const participant of withdrawn) {
+    const invitation = participant.invitation;
+    if (invitation === null) continue;
+    const edge = await deleteRelationWithClient(
+      client,
+      {
+        relationPropertyId: locked.relationPropertyId,
+        callerItemId: locked.event.id,
+        targetItemId: participant.personId,
+        actingUserId: input.actingUserId,
+      },
+      undefined,
+      USER_WRITER,
+    );
+    if (edge === null) {
+      throw new ConflictError("A participant changed while the invitations were being saved", { field: "remove" });
+    }
+    await enqueueEventInvitation(client, {
+      method: "CANCEL",
+      eventId: locked.event.id,
+      personId: participant.personId,
+      mailboxId: invitation.mailboxId,
+      attendeeEmail: invitation.email,
+      snapshot: await readEventInvitationSnapshot(client, locked.event),
+    });
+  }
+  if (mailboxId === null) return;
+  if (organizerPersonId !== null) await writeOrganizerEdge(client, locked, organizerPersonId);
+  for (const addition of additions) {
+    const invitation = pendingInvitation(addition.email, mailboxId);
+    if (addition.linked === undefined) {
+      await createRelationWithClient(
+        client,
+        {
+          relationPropertyId: locked.relationPropertyId,
+          callerItemId: locked.event.id,
+          targetItemId: addition.personId,
+          metadata: { invitation },
+          actingUserId: input.actingUserId,
+        },
+        undefined,
+        SYSTEM_WRITER,
+      );
+    } else {
+      await updateRelationWithClient(
+        client,
+        {
+          relationPropertyId: locked.relationPropertyId,
+          callerItemId: locked.event.id,
+          targetItemId: addition.personId,
+          metadata: { ...addition.linked.metadata, invitation },
+          actingUserId: input.actingUserId,
+        },
+        undefined,
+        SYSTEM_WRITER,
+      );
+    }
+    await enqueueRequest(client, locked.event, addition.personId, invitation);
+  }
 }

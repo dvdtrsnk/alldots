@@ -35,18 +35,19 @@ RLS in [tenancy-and-security.md](tenancy-and-security.md). Paths are relative to
 - There is no barrel inside `chokePoint/`: a caller imports a symbol from the module that owns it.
   A helper two domains need lives in a shared, domain-neutral module (`authorization.ts`,
   `databaseGuards.ts`, `relationEdgeContext.ts`, `destructiveProjection.ts`, `hooks.ts`).
-- A compound command that spans two write owners (item plus initial edges) lives in its own
-  coordinator module (`itemCreateWithRelations.ts`) that calls both owners on one client; the owners
-  never import each other.
+- A compound command that spans two write owners (item plus initial edges, a select option plus
+  the item values holding it) lives in its own coordinator module (`itemCreateWithRelations.ts`,
+  `propertyOptionRemoval.ts`) that calls both owners on one client; the owners never import each
+  other.
 
 ### Boundary rules (enforced)
 
-| Rule (`backend/dependency-cruiser.rules.json`) | Meaning |
-|---|---|
-| `no-choke-point-domain-cross-import` | A choke-point domain module never imports another one. |
-| `chokepoint-knows-no-domain` | `chokePoint/` never imports a listed domain folder (mail, tasks, inbox, ...); it reaches domains only through the registries in `hooks.ts`. Exceptions: `schemaCoreModuleManifest.ts` and the purge imports of `itemTrash.ts`. |
-| `item-trash-domain-imports-are-purge-only` | `itemTrash.ts` imports listed domains only for `deleteItemDependents`; new purge work registers a purge hook instead. |
-| `no-choke-point-rollup-cycle` | No import cycles across `chokePoint/` and `rollup/`. |
+| Rule (`backend/dependency-cruiser.rules.json`) | Meaning                                                                                                                                                                                                                        |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `no-choke-point-domain-cross-import`           | A choke-point domain module never imports another one.                                                                                                                                                                         |
+| `chokepoint-knows-no-domain`                   | `chokePoint/` never imports a listed domain folder (mail, tasks, inbox, ...); it reaches domains only through the registries in `hooks.ts`. Exceptions: `schemaCoreModuleManifest.ts` and the purge imports of `itemTrash.ts`. |
+| `item-trash-domain-imports-are-purge-only`     | `itemTrash.ts` imports listed domains only for `deleteItemDependents`; new purge work registers a purge hook instead.                                                                                                          |
+| `no-choke-point-rollup-cycle`                  | No import cycles across `chokePoint/` and `rollup/`.                                                                                                                                                                           |
 
 - Production source files are capped at 900 lines (`max-lines` in `backend/eslint.config.mjs`).
 - A domain that needs to call back into a choke-point writer receives the writer as a parameter
@@ -71,9 +72,9 @@ RLS in [tenancy-and-security.md](tenancy-and-security.md). Paths are relative to
   - `allowedSystemKeys` — a trusted in-process owner writes the system keys it computed itself
     (Journal lazy creation, library metadata, Tasks routes).
   - `systemOwnerProcess: "valueLinks"` — the link engine writes a user-owned property only while an
-    `on` value link exists for that item and key (see *Value links*).
+    `on` value link exists for that item and key (see _Value links_).
   - Provider-backed user state (mail flags) converges through desired/current state owned by the
-    sync process (see transactions doc, *Provider write-backs*).
+    sync process (see transactions doc, _Provider write-backs_).
 - Tables outside the item model have one writing store too: e.g. every write to `approval_requests`
   goes through `data/mcp/approvalRequestsStore.ts`; other packages call its exported functions,
   never raw SQL.
@@ -86,7 +87,8 @@ RLS in [tenancy-and-security.md](tenancy-and-security.md). Paths are relative to
 - A single-row read goes through `requireSingleRow(rows, "<what>")` (`data/db/pool.ts`), never
   `rows[0]` passed on unchecked (`noUncheckedIndexedAccess` is on).
 - A `DELETE`/`UPDATE` that must hit a row checks it with `requireAffectedRows(result, "<what>")`;
-  a zero or null `rowCount` is not success.
+  a zero or null `rowCount` is not success. When a concurrent writer can legitimately have removed the row since
+  the caller read it (a delete), `DELETE … RETURNING` with no row is a `NotFoundError`, not a plain `Error`.
 - `@typescript-eslint/no-unsafe-*` is on for production code and off only for tests and fixtures.
 
 ## Canonical keys and reserved names
@@ -108,7 +110,8 @@ RLS in [tenancy-and-security.md](tenancy-and-security.md). Paths are relative to
 
 Order inside the caller's transaction:
 
-1. Writer access to the database; idempotency-key replay check.
+1. For a non-system writer, the app-module check (403 `app_module_disabled`); writer access to the database;
+   idempotency-key replay check.
 2. Caller-key checks: `assertWritableProperties`, `assertCallerMayWriteDatabase`, color and markdown
    validation.
 3. `itemsStore.insertItemWithReplay` reserves the idempotency key, then calls
@@ -119,7 +122,8 @@ Order inside the caller's transaction:
 
 ### Update (`updateItemWithClient`)
 
-1. Writer access, archived-database guard, caller-key ownership, color, markdown and title checks.
+1. For a non-system writer, the app-module check; writer access, archived-database guard, caller-key ownership,
+   color, markdown and title checks.
 2. The owning module's **update pre-lock hooks** (they take locks that must precede the row lock).
 3. Row lock (`itemsStore.lockItemById`) when a transform, an update command, a value-link handoff or a
    select check needs the stored row; `ifVersion` mismatch is a `ConflictError`.
@@ -159,18 +163,18 @@ empties the write registries.
 
 ### Write-time registries (`data/chokePoint/hooks.ts`)
 
-| Registry | Runs | Notes |
-|---|---|---|
-| `registerItemPreWriteTransform` | before insert / on locked row | per module, returns patch |
-| `registerItemUpdatePreLockHook` | update, before the first row lock | per module; may only take locks |
-| `registerItemDelete/Restore/PurgePreLockHook` | trash/restore/purge, before the root lock | per module |
-| `registerItemCreateHook` | after a real insert | gets `initialRelations` (see below) |
-| `registerItemUpdateHook` | after the row update | |
-| `registerItemDeleteHook` / `registerItemRestoreHook` | per trashed/restored row of the cascade | restore gets `deletedAtExact` |
-| `registerItemPurgeHook` | per row actually removed by the purge | gets the locked removed row |
-| `registerRelationEdgeWrite/Delete/ChangedHook` | relation edge writes | |
-| `registerRelationEdgeBeforeLinkBreakHook` | user/agent edge write, before link break | lock only |
-| `registerItemUpdateCommand`, `registerItemCascadeExpansion`, `registerItemDeleteApprovalGuard`, `registerItemPatchApprovalContribution`, `registerItemDeleteImpactReader` | module-specific extensions of update, trash and approval | per module |
+| Registry                                                                                                                                                                  | Runs                                                     | Notes                               |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- | ----------------------------------- |
+| `registerItemPreWriteTransform`                                                                                                                                           | before insert / on locked row                            | per module, returns patch           |
+| `registerItemUpdatePreLockHook`                                                                                                                                           | update, before the first row lock                        | per module; may only take locks     |
+| `registerItemDelete/Restore/PurgePreLockHook`                                                                                                                             | trash/restore/purge, before the root lock                | per module                          |
+| `registerItemCreateHook`                                                                                                                                                  | after a real insert                                      | gets `initialRelations` (see below) |
+| `registerItemUpdateHook`                                                                                                                                                  | after the row update                                     |                                     |
+| `registerItemDeleteHook` / `registerItemRestoreHook`                                                                                                                      | per trashed/restored row of the cascade                  | restore gets `deletedAtExact`       |
+| `registerItemPurgeHook`                                                                                                                                                   | per row actually removed by the purge                    | gets the locked removed row         |
+| `registerRelationEdgeWrite/Delete/ChangedHook`                                                                                                                            | relation edge writes                                     |                                     |
+| `registerRelationEdgeBeforeLinkBreakHook`                                                                                                                                 | user/agent edge write, before link break                 | lock only                           |
+| `registerItemUpdateCommand`, `registerItemCascadeExpansion`, `registerItemDeleteApprovalGuard`, `registerItemPatchApprovalContribution`, `registerItemDeleteImpactReader` | module-specific extensions of update, trash and approval | per module                          |
 
 - `Set` semantics: registering the same function twice is a no-op; hooks run sequentially in
   registration order inside the caller's transaction; the first rejection rolls the write back.
@@ -183,12 +187,12 @@ empties the write registries.
 
 ### Read-time registries
 
-| Registry | Owner module | Rule |
-|---|---|---|
-| `registerAutomationBatchReader` | `chokePoint/hooks.ts` | exactly one reader; a different second one throws; unregistered use fails |
-| `registerItemReadProjection` | `chokePoint/hooks.ts` | synchronous per-item read projection |
-| `registerRelatedRowContributor(databaseKey, fn)` | `chokePoint/relatedContributors.ts` | contributed row replaces the generic row of its database, then passes the same grant/archive/order filters; read-only |
-| `registerItemSearchGroup` / `registerThreadSearchGroup` | `search/searchGroupRegistry.ts` | one definition per group type; same object twice is a no-op, a different one throws; the group decides its actor rule |
+| Registry                                                | Owner module                        | Rule                                                                                                                  |
+| ------------------------------------------------------- | ----------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `registerAutomationBatchReader`                         | `chokePoint/hooks.ts`               | exactly one reader; a different second one throws; unregistered use fails                                             |
+| `registerItemReadProjection`                            | `chokePoint/hooks.ts`               | synchronous per-item read projection                                                                                  |
+| `registerRelatedRowContributor(databaseKey, fn)`        | `chokePoint/relatedContributors.ts` | contributed row replaces the generic row of its database, then passes the same grant/archive/order filters; read-only |
+| `registerItemSearchGroup` / `registerThreadSearchGroup` | `search/searchGroupRegistry.ts`     | one definition per group type; same object twice is a no-op, a different one throws; the group decides its actor rule |
 
 - A read contributor uses the read transaction's client for its own domain's reads only; it must not
   write.
@@ -217,38 +221,49 @@ empties the write registries.
   of the writer's own row lock, so concurrent item writers queue on the item row as they did without keys.
   A delete that leaves a `NO ACTION` dependent behind fails the commit.
 
-| Column | On item delete | Why |
-|---|---|---|
-| `item_relations.item_a`, `.item_b`; `view_items.item_id`; `item_search_index.item_id`; `docs.item_id` (doc children cascade from `docs`); `value_links.item_id` (sources cascade from the link); `task_recurrence.item_id`; `project_kept_dates.item_id`; `item_automation.item_id`; `item_origins.item_id`; `library_cover_candidates.item_id`; `calendar_feed_state.calendar_item_id`; `agent_database_grants.project_item_id`; `recording_requests.file_item_id`; `transcript_action_item_states.transcript_item_id` | `CASCADE` | Rows derived from or keyed by the item whose removal is a plain delete with no side effect. |
-| `mail_account_server_settings.mailbox_item_id`; `mail_account_sync_state.item_id`; `mail_attachments.message_item_id` (blobs and Files items stay); `mail_message_flag_sync_state.message_item_id`; `external_credentials.item_id` | `CASCADE` | Plain deletes with no side effect; mailbox removal deletes the settings, sync state and credential itself when the mailbox is trashed. An MCP server's credential goes with its item too. |
-| `mail_folder_sync_state.item_id`; `mail_drafts.email_item_id`; `mail_oauth_states.mailbox_item_id`; `mcp_server_connection_state.mcp_server_item_id`; `person_email_index.item_id` | `CASCADE` | State of the item that no reader needs once it is gone; a purged person's addresses become claimable by another person. |
-| `idempotency_keys.item_id` | `CASCADE` | Reserved before its item is inserted in the same transaction (`insertItemWithReplay`); a replay that finds no key creates the item again. |
-| `value_link_sources.source_item_id` | `NO ACTION` | Removing the sources ends links left without one and invalidates their items (`deleteItemDependents`). |
-| `inbox_attachments.inbox_item_id` | `NO ACTION` | Removing an attachment releases its blobs when unreferenced (`deleteItemDependents`); a cascade would leak them. |
-| `mail_message_meta.item_id` | `NO ACTION` | Removing the meta row may trash the thread's Threads item and delete the thread (`mailItemPurgeHook`). |
-| `item_origins.inbox_item_id`, `.source_transcript_id`; `mail_drafts.source_email_item_id`; `recording_requests.event_item_id`, `.project_item_id`; `transcript_action_item_states.task_item_id`, `.owner_person_id`; `task_recurrence.trashed_active_item_id`; `semp_problems.project_item_id`; `semp_threads.subject_proposal_id`; `views.creator_project_item_id` | `SET NULL (column)` | Optional references whose row outlives the item; every reader already treats the item as possibly gone, and null reads the same as a missing item. |
-| `item_origins.proposal_id` | no key | Provenance read after its Processing proposals card is purged (siblings grouped by card); `NOT NULL`. |
-| `databases.parent_item_id`, `.owner_project_item_id` | no key | `items.database_id` references `databases`, so a key would close a cycle the tenant purge cannot order; an inline database whose owner is purged while it still holds items outlives the owner. |
-| `mail_message_meta.mailbox_item_id`; `mail_drafts.mailbox_item_id`; `mail_message_move_sync_state.mailbox_item_id` | no key | A mailbox and its emails are separate purge roots in no fixed order; the email's rows must outlive a purged mailbox. |
-| `mail_message_move_sync_state.message_item_id` | no key | The provider-move ledger, which no path deletes; a cascade would drop an operation the drain may still own, `NO ACTION` would block every moved message's purge. |
-| `mail_threads.item_id` | no key | The thread row belongs to its messages and is deleted with the last of them; it can outlive its Threads item, and a key would block that purge or cascade into the messages. |
-| `credential_access_log.item_id`; `ai_gateway_calls.project_item_id`; `agent_runs.project_item_id` | no key | History that must keep the id after the item goes. Writers may name a purged project (a heartbeat of a purged project still runs), and a gateway call must never fail to record its cost. |
-| `agent_run_read_allowances.item_id` | no key | Per-turn rows built from stored message references, which may name items purged since. |
-| `project_heartbeats.project_item_id`; `project_agent_guidance`, `project_agent_guidance_versions`, `agent_guidance_drift_findings` (`.project_item_id`); `mcp_tool_registrations.mcp_server_item_id`; `project_mcp_grants.project_item_id` | no key | Agent state with no purge path: it outlives its project or MCP server. A cascade would skip the domain delete (guidance) or run into run history that `NO ACTION`/`RESTRICT` keys protect (heartbeats, registrations); `NO ACTION` would block the project's purge; the grants route accepts an unchecked project id. |
-| `semp_threads.subject_inbox_item_id` | no key | A thread stays listed after its subject is gone (`subject_exists`); `NOT NULL` for an item thread and its messages are protected by `ai_gateway_calls`. |
-| `semp_problems.source_id`, `notifications.source_id` | no key | Polymorphic, keyed by `source_table`. |
+| Column                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | On item delete      | Why                                                                                                                                                                                                                                                                                                                   |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `item_relations.item_a`, `.item_b`; `view_items.item_id`; `item_search_index.item_id`; `docs.item_id` (doc children cascade from `docs`); `value_links.item_id` (sources cascade from the link); `task_recurrence.item_id`; `project_kept_dates.item_id`; `item_automation.item_id`; `item_origins.item_id`; `library_cover_candidates.item_id`; `calendar_feed_state.calendar_item_id`; `calendar_account_sync_state.account_item_id`; `calendar_event_push_state.event_item_id`; `calendar_remote_state.calendar_item_id`; `calendar_push_channels.account_item_id`, `.calendar_item_id`; `event_remote_state.event_item_id`, `.calendar_item_id`; `agent_database_grants.project_item_id`; `project_mail_signals.project_item_id`; `recording_requests.file_item_id`; `transcript_action_item_states.transcript_item_id` | `CASCADE`           | Rows derived from or keyed by the item whose removal is a plain delete with no side effect.                                                                                                                                                                                                                           |
+| `mail_account_server_settings.mailbox_item_id`; `mail_account_sync_state.item_id`; `mail_attachments.message_item_id` (blobs and Files items stay); `mail_message_flag_sync_state.message_item_id`; `mail_message_content_cache.item_id`; `external_credentials.item_id`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | `CASCADE`           | Plain deletes with no side effect; mailbox removal deletes the settings, sync state and credential itself when the mailbox is trashed. An MCP server's credential goes with its item too.                                                                                                                             |
+| `mail_folder_sync_state.item_id`; `mail_drafts.email_item_id`; `mail_oauth_states.mailbox_item_id`; `mail_sent_copies.mailbox_item_id`; `mcp_server_connection_state.mcp_server_item_id`; `person_email_index.item_id`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | `CASCADE`           | State of the item that no reader needs once it is gone; a purged person's addresses become claimable by another person.                                                                                                                                                                                               |
+| `idempotency_keys.item_id`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | `CASCADE`           | Reserved before its item is inserted in the same transaction (`insertItemWithReplay`); a replay that finds no key creates the item again.                                                                                                                                                                             |
+| `value_link_sources.source_item_id`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         | `NO ACTION`         | Removing the sources ends links left without one and invalidates their items (`deleteItemDependents`).                                                                                                                                                                                                                |
+| `inbox_attachments.inbox_item_id`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | `NO ACTION`         | Removing an attachment releases its blobs when unreferenced (`deleteItemDependents`); a cascade would leak them.                                                                                                                                                                                                      |
+| `mail_message_meta.item_id`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | `NO ACTION`         | Removing the meta row may trash the thread's Threads item and delete the thread (`mailItemPurgeHook`).                                                                                                                                                                                                                |
+| `item_origins.inbox_item_id`, `.source_transcript_id`; `mail_drafts.source_email_item_id`; `recording_requests.event_item_id`, `.project_item_id`; `transcript_action_item_states.task_item_id`, `.owner_person_id`; `task_recurrence.trashed_active_item_id`; `semp_problems.project_item_id`; `semp_threads.subject_proposal_id`; `views.creator_project_item_id`                                                                                                                                                                                                                                                                                                                                                                                                                                                         | `SET NULL (column)` | Optional references whose row outlives the item; every reader already treats the item as possibly gone, and null reads the same as a missing item.                                                                                                                                                                    |
+| `item_origins.proposal_id`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | no key              | Provenance read after its Processing proposals card is purged (siblings grouped by card); `NOT NULL`.                                                                                                                                                                                                                 |
+| `databases.parent_item_id`, `.owner_project_item_id`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | no key              | `items.database_id` references `databases`, so a key would close a cycle the tenant purge cannot order; an inline database whose owner is purged while it still holds items outlives the owner.                                                                                                                       |
+| `mail_message_meta.mailbox_item_id`; `mail_drafts.mailbox_item_id`; `mail_message_move_sync_state.mailbox_item_id`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | no key              | A mailbox and its emails are separate purge roots in no fixed order; the email's rows must outlive a purged mailbox.                                                                                                                                                                                                  |
+| `mail_message_move_sync_state.message_item_id`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | no key              | The provider-move ledger, which no path deletes; a cascade would drop an operation the drain may still own, `NO ACTION` would block every moved message's purge.                                                                                                                                                      |
+| `mail_threads.item_id`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | no key              | The thread row belongs to its messages and is deleted with the last of them; it can outlive its Threads item, and a key would block that purge or cascade into the messages.                                                                                                                                          |
+| `credential_access_log.item_id`; `ai_gateway_calls.project_item_id`; `agent_runs.project_item_id`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | no key              | History that must keep the id after the item goes. Writers may name a purged project (a heartbeat of a purged project still runs), and a gateway call must never fail to record its cost.                                                                                                                             |
+| `agent_run_read_allowances.item_id`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         | no key              | Per-turn rows built from stored message references, which may name items purged since.                                                                                                                                                                                                                                |
+| `project_heartbeats.project_item_id`; `project_agent_guidance`, `project_agent_guidance_versions`, `agent_guidance_drift_findings` (`.project_item_id`); `mcp_tool_registrations.mcp_server_item_id`; `project_mcp_grants.project_item_id`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | no key              | Agent state with no purge path: it outlives its project or MCP server. A cascade would skip the domain delete (guidance) or run into run history that `NO ACTION`/`RESTRICT` keys protect (heartbeats, registrations); `NO ACTION` would block the project's purge; the grants route accepts an unchecked project id. |
+| `semp_threads.subject_inbox_item_id`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | no key              | A thread stays listed after its subject is gone (`subject_exists`); `NOT NULL` for an item thread and its messages are protected by `ai_gateway_calls`.                                                                                                                                                               |
+| `semp_problems.source_id`, `notifications.source_id`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | no key              | Polymorphic, keyed by `source_table`.                                                                                                                                                                                                                                                                                 |
 
 ### Properties
 
 - A seed schema-locks system databases (`databases.schema_locked`). `assertDatabaseSchemaUnlocked`
   (`data/chokePoint/propertiesStore.ts`) refuses create, retype, config change and delete with
   403 `schema_locked`; display names stay writable.
-- The only exception: `property.option.add` and `property.option.update` change `config.options` of
-  a select/multi-select on a locked database. They never remove, reorder or rekey an option.
+- The only exception: `property.option.add`, `property.option.update` and `property.option.remove`
+  change `config.options` of a select/multi-select on a locked database. Add and update never
+  remove, reorder or rekey an option.
   Labels are 1–60 UTF-16 units without NUL or lone surrogates; a label equal (case/diacritic-
   insensitive, against stored labels and both catalogs) to another option's is 409
-  `option_label_exists`; at most 100 options. Both run under `SELECT ... FOR UPDATE` on the
+  `option_label_exists`; at most 100 options. All three run under `SELECT ... FOR UPDATE` on the
   property row, as does `property.patch`.
+- `property.option.remove` (REST only, `DELETE /api/properties/:id/options/:key`, 204) refuses a
+  system-owned property (400 `system_owned`). In its transaction it drops the option and a
+  `config.default` naming it, then clears the key from every item value holding it, live and
+  trashed: a select becomes `null`, a multi_select loses the key. Live items are written through
+  `updateItemWithClient` as the system writer (hooks, item invalidation, search reindex); trashed
+  items get the value set directly (`setTrashedItemProperty`). A user or agent item create or update
+  holds every select/multi-select property its own keys name `FOR SHARE` from before the option
+  check (`assertSelectValuesKnown`) to commit, so a removal and such a write serialize on the
+  property row and no user or agent write stores the removed key after the removal commits.
+  System writers skip the option check and take no such lock.
 - Property read order is `initial_position ASC NULLS LAST, key`. `createDatabaseWithProperties`
   stores positions (title 0, then input order); every later property has a null position.
 
@@ -263,8 +278,20 @@ empties the write registries.
 - Create hooks receive `initialRelations` (property id + target ids) as an announcement, not a fact:
   nothing is checked or written yet. A hook may leave a write to the create (the default-calendar
   hook writes no calendar edge when the create names one).
-- Realtime relation invalidations collapse to one final event per item/property key per transaction
-  (`runAfterCommitKeyed`).
+- Realtime relation invalidations collapse to one final event per item, property key and counterpart
+  database per transaction (`runAfterCommitKeyed`). The counterpart database is in the key because the
+  realtime server withholds an event whose other end is closed.
+
+### Values derived from a project
+
+- An Event's company is read through its project (`data/derived/`); an Event without a live project
+  shows its own `company` edges only.
+- While an Event has a live project, the choke point refuses a new own `company` edge
+  (`assertNotDerivedValueWrite`, `GUARDED_DERIVED_VALUE_SOURCES`). An Event's own `company` edge is
+  not removed when it gets a project.
+- A change of a project's `company` edge queues `derivedValuesInvalidate`, which announces the
+  project's live Events after commit (`derived/projectDerivedValueInvalidation.ts`).
+- An Inbox card offers no field for a value derived from the project.
 
 ### Value links
 
@@ -291,16 +318,28 @@ empties the write registries.
   `owner_violation`, reason `system_owned`), and only the system may set the key
   (`assertSystemKeyWritable`, reason `system_key_reserved`). Seeds create system views with
   `createdBy: "system"`.
+- A module manifest's database descriptor carries the collection hints a client renders with
+  (`quickFilters`, `defaultSort`, `dateLabels`, `collectionFilter`, `pickerFilter`,
+  `facetBarProperty`; `packages/module-registry/src/manifest.ts`). The registry validates their
+  shape when the module loads; `GET /api/schema` publishes them per database. `facetBarProperty`
+  names the property whose values section a collection's list (the name is kept from when they
+  were a chip bar) and is absent for a database
+  that declares none; the schema handler publishes it only when it is a `select` or
+  `multi_select` property of that database in the response, and any other declaration fails the
+  request with 500 instead of being published or dropped.
 
 ## Pages and blocks
 
-### Block model (`shared/block-model/`, package `@semprec/block-model`)
+### Block model (`shared/block-model/`, package `@alldots/block-model`)
 
 - A page is the Yjs document of an item (`docs.item_id`, at most one per item). Blocks are `Y.Map`s
   in `doc.getMap('blocks')`; order is the flat `Y.Array` `doc.getArray('order')`; hierarchy is only
   `indent` (0–5).
-- Closed type set: `text`, `h1`–`h3`, `bullet`, `number`, `todo`, `quote`, `page`. Inline text is
-  `Y.Text` with `bold`, `italic`, `code`, `link`.
+- Closed type set: `text`, `h1`–`h3`, `bullet`, `number`, `todo`, `quote`, `toggle`, `page`. Inline text
+  is `Y.Text` with `bold`, `italic`, `code`, `link`, `strike`, `underline`, and `color`/`highlight`
+  holding a key of the closed `INLINE_COLORS` registry (an unknown key is dropped on read). A
+  `toggle` block's children are the following blocks with a greater indent; `h1`–`h3` carry an
+  optional boolean `toggle` (a toggle heading). Collapsed state is client UI state, never stored.
 - Server-side writes validate strictly (400). Sync (`WS /api/sync`) cannot reject partial updates, so
   readers normalize at read time with a pure function; reading never writes.
 - Markdown is only a serialization; the canonical serializer/parser in `shared/block-model/` is the
@@ -311,7 +350,7 @@ empties the write registries.
 
 - A subpage is an item of the tenant's hidden `pages` system database (owner module `pages`), created
   on first use under an advisory lock (`data/docs/pagesDatabase.ts`). Its address is
-  `semprec://page/<itemId>`.
+  `alldots://page/<itemId>`.
 - Its system-owned `parentItemId` (text, not a relation) names the host or parent page. Only the
   creation owner (`createSubpage`) sets it; nothing reparents pages. A page is never its own ancestor.
 - The `page` block's `text` in the parent document is the title's source of truth; the Pages item's
@@ -324,7 +363,8 @@ empties the write registries.
 
 - Pages are reached only through catalog operations (`page.*` in `operationNames.ts`, all on
   `core.item.read`/`core.item.write`); there is no page CRUD route. Deleting a page is `item.delete`.
-- `page.get` never creates a document; `page.ensure` is idempotent.
+- `page.get` never creates a document; `page.ensure` is idempotent. A page whose only block is an empty,
+  unindented `text` block (what `deleteBlocks` leaves in an emptied page) reads as an empty body too.
 - A page's version is `docEtag` (`data/docs/pageMarkdown.ts`): base64url SHA-256 of the encoded Yjs
   snapshot. `GET /api/items/:id/page.md` sends it as a strong `ETag`; `PUT` of the same URL requires
   `If-Match` (428 without, 409 when stale).
@@ -355,6 +395,19 @@ empties the write registries.
   bytes are removed after commit, best-effort, in both storage roots.
 - A purge hook failure rolls back that call; the sweep logs it and continues. The tenant erase runs
   no purge hook.
+- A closed database (one of a disabled app module, see *App modules*) has no trash for the person and none for the
+  sweep, and neither has what hangs under one of its items: a Pages subpage hosted by an item of a closed database and
+  an item of an inline database that such an item owns. They belong to the item they hang under, whether they were
+  trashed alone or in the epoch of their host (`itemUnderClosedDatabaseSql`, the walk of
+  `assertReaderItemPathAccess` in SQL, in `appModules/closedItemPaths.ts`). `GET /api/trash/items` and the account
+  summary's trash count leave out both, and a rollup over a closed database in a listed item reads as
+  `{ value: null, hidden: true }`. `POST /api/trash/restore` answers `not_found` for the id of a closed database, for
+  an item of one and for an item under one, as it does for an id that does not exist, and locks and writes nothing
+  for them. The sweep does not select such an item (`findItemsDeletedBefore`), and `purgeExpiredTrashSubtree` purges
+  nothing for such a root. Retention is counted from `deleted_at` alone, so the first sweep after the app module is
+  enabled purges what expired meanwhile. The trash listings read the switches without a lock. The restore and the
+  purge hold the tenant's switches `FOR SHARE` until they commit (`listClosedAppModuleDatabaseIds` with a lock), so a
+  `PATCH` that disables an app module waits for them.
 
 ### Pages and hosts (`data/docs/pageTrash.ts`)
 
@@ -374,3 +427,76 @@ empties the write registries.
   transaction that removes dependent schema in other databases (rollups over it, paired relation
   sides, one-directional relations targeting it) and deletes the database. Every
   deleting transaction first re-checks the database under `FOR NO KEY UPDATE`.
+
+## App modules
+
+An app module is an optional part of Alldots (Books, Movies/TV, Recipes) that the signed-in person switches on or
+off. It is not a module-registry manifest: the `library` manifest declares both Books and Movies. The decision
+and its gates are in
+[a disabled app module closes its databases to every reader](../adr/2026-12-10-a-disabled-app-module-closes-its-databases-to-every-reader.md).
+
+- **Catalog** (`data/appModules/appModuleCatalog.ts`). `APP_MODULES` is a constant, ordered list of
+  `{ key, databaseModuleIds }`: a canonical camelCase key and the `owner_module_id` values of the databases the app
+  module owns. `AppModuleKey` is the union of the keys. The catalog is code, so adding an app module is a code change.
+- **Table**. `tenant_app_modules (tenant_id, module_key, enabled, updated_at)` holds one row per catalog key per
+  tenant, primary key `(tenant_id, module_key)`, under the same row-level security as every tenant table. The
+  seed (`seedAppModules`, called by `seedSystem`) inserts every catalog key with `enabled = false`, so a new account
+  starts with every app module off. A catalog key without a row counts as off.
+- **Store** (`data/appModules/appModulesStore.ts`) owns the table: other code calls its functions and writes no SQL
+  against it. The one exception is read-only: `appModules/closedAppModuleDatabases.ts` reads the switch rows
+  (`appModuleClosedSql` is spliced into the access expressions of `agentGrants/agentDatabaseAccess.ts` so one statement
+  decides and locks, `listClosedAppModuleDatabaseIds` and `lockAppModuleSwitchesOfDatabase`), and nothing there writes.
+  A locking `listClosedAppModuleDatabaseIds` first takes every switch row in `module_key` order, as `setAppModules`
+  does, so the scan of `databases` does not decide the order the rows are taken in.
+  `getAppModules` answers every catalog key in catalog order. `setAppModules` works in the caller's transaction: it
+  first inserts a named key that has no row (off), because `FOR UPDATE` locks only rows that exist and the insert waits
+  for a concurrent insert of the same key; it then locks the named rows `FOR UPDATE` in `module_key` order, writes them
+  and returns the state after the write. A value counts as changed when it differs from the locked row.
+- **API** (`data/appModules/appModulesRoutes.ts`). `GET /api/app-modules` answers `{ modules: [{ key, enabled }] }`.
+  `PATCH /api/app-modules` takes `{ modules: { <key>: boolean, … } }`, refuses an unknown key, a non-boolean value, an
+  empty or missing `modules` object and any other top-level field with 400 before writing, and answers the same body as
+  `GET` from the transaction of the write. Both routes answer a signed-in person only. They are custom routes: no
+  generic operation, agent tool or `/mcp` tool exposes them, because a switch is a user preference and not data an
+  agent proposes.
+- **Writes** (`assertDatabaseAppModuleOpen` in `chokePoint/databaseGuards.ts`). A write that a person, an agent run or
+  an external `/mcp` client requested against a closed database is refused with 403 `app_module_disabled`, next to
+  `database_archived`; the message names the database id and no item content. The check runs in `createItemReportingReplay`
+  (an idempotent replay included), `updateItemWithClient`, `itemDeleteWithClient` and `restoreItemWithClient` for the
+  root's database, in the relation writes (`create`, `set`, `update`, `delete`, and the assertions that precede a
+  create) for both endpoint databases of the edge, and in link unlink and relink (the item's database and, when the
+  relinked property is a relation, both endpoint databases). It never runs for the system writer, so a hook or a link
+  rule that writes as a consequence of an allowed write is not refused: soft-deleting a Person that a Movies/TV item
+  links by `watchedWith` succeeds while `movies` is off, and the edge goes with the Person when it is purged exactly
+  as with `movies` on. A delete or restore reads the root's database only; the databases of its cascade rows are left
+  to the per-writer cascade access check (`assertWriterCascadeAccess`), which refuses a closed one to an agent run or
+  an external client with `forbidden` and does not check a person. It runs before the writer's per-database access
+  check, so every actor gets the same answer, and `computeDestructiveResourceProjection` runs it for each kind it
+  projects (`item.patch`, `relation.put`, `relation.set`, `item.delete`, `relation.delete`, `link.unlink`), so no
+  approval request is stored for a closed database. `item.delete` and `relation.delete` always reach the projection
+  first; the other kinds reach it after the write's own check passed, so the projection answers a switch that was
+  turned off since. It reads the switch rows `FOR SHARE` in the write's transaction after taking them in
+  `module_key` order (`lockAppModuleSwitchesOfDatabase`), so a `PATCH /api/app-modules` that disables the app module
+  waits for a write that passed the check and a write that starts after it commits is refused. Every caller of these
+  functions with a non-system writer inherits the refusal, the Inbox confirm and the Library and Recipes routes
+  included.
+- **Realtime**. A call of `setAppModules` that changes at least one value publishes after commit the tenant-wide
+  scope `appModules` and `overview`, and one `schema` invalidation per database of each changed app module. A call
+  that changes nothing, or whose transaction rolls back, publishes nothing. Those `schema` invalidations carry
+  `appModuleSwitch`, which makes the realtime server send them without checking the closed databases, so one
+  about a database that has just closed arrives; every other invalidation about a closed database is withheld
+  ([Realtime](edges-io-and-errors.md#realtime)).
+- **Problems and notifications** (`appModules/closedProblemSources.ts`). A `semp_problems` row whose `source_table` is
+  `item_automation` names an item as its source (the Library metadata and the transcription failures). While that
+  item's database is closed, the problem is left out of the active problems, the active count and the services' state
+  of `GET /api/semp-status`, and so out of `GET /api/semp-status/summary`, the Overview `problemCount` and the
+  profile's `problemCount`; a problem resolved within the last seven days is likewise left out of its
+  `resolvedRecent`, whose titles name the database or the item. The Library problem is keyed per database
+  (`automation:<databaseId>`) and keeps the first failing item as its source, so the database named by the key closes
+  it too: it stays closed after that item was purged. A notification is left out when it is an `automation_error` with such a source, or a
+  `semp_problem` whose problem has one: it is not in `GET /api/notifications/unread` or `/resolved`, `POST
+  /api/notifications/mark-all-read` leaves it unread, `POST /api/notifications/:id/visit` answers it as an unknown id,
+  and `getNotificationById` answers `null`, so the push job (`notificationFanoutJob.ts`) sends nothing and claims no
+  delivery and the realtime server sends no `notification` frame. Every one of these reads the switch rows without a
+  lock. Nothing is resolved, deleted or read by being left out, so the problem and the notification show as they are
+  once the app module is on, and `raiseProblem`, `resolveProblem` and `resolveNotificationsBySource` keep working on
+  them. A push skipped while the app module was off is not queued again when it is switched on.

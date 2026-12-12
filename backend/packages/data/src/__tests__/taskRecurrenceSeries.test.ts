@@ -2,9 +2,9 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Pool } from "pg";
 import { z } from "zod";
-import { CORE_TASK_NAMES } from "@semprec/queue";
-import { countJobsByIdentifier } from "@semprec/queue/testSupport";
-import { runInTenant } from "@semprec/shared";
+import { CORE_TASK_NAMES } from "@alldots/queue";
+import { countJobsByIdentifier } from "@alldots/queue/testSupport";
+import { runInTenant } from "@alldots/shared";
 import "../domainWriteHooks.js";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
 import {
@@ -77,7 +77,7 @@ const queryText = z.union([z.string(), z.object({ text: z.string() }).transform(
 async function observedPool(
   before?: (sql: string, values: readonly unknown[]) => Promise<void>,
 ): Promise<{ pool: Pool; pids: Set<number> }> {
-  const observed = await createRuntimeRolePool(admin, "semprec_data");
+  const observed = await createRuntimeRolePool(admin, "alldots_data");
   const pids = new Set<number>();
   const restore = new Map<object, PropertyDescriptor | undefined>();
   observed.on("acquire", (client) => {
@@ -175,7 +175,7 @@ async function notificationCount(tenantId: string): Promise<number> {
 describe("recurring task series (issues #1605, #1670)", () => {
   beforeAll(async () => {
     admin = getTestPool();
-    pool = await createRuntimeRolePool(admin, "semprec_data");
+    pool = await createRuntimeRolePool(admin, "alldots_data");
   });
   beforeEach(async () => {
     await resetDatabase(admin);
@@ -427,7 +427,7 @@ describe("recurring task series (issues #1605, #1670)", () => {
       }
     });
 
-    it("takes name, times and notifications from the template and flag and description from the completed item", async () => {
+    it("takes name, times, notifications and alarm from the template and flag and description from the completed item", async () => {
       const task = await runInTenant(tenant, () =>
         cp.createItem({
           databaseId: tasks,
@@ -453,7 +453,7 @@ describe("recurring task series (issues #1605, #1670)", () => {
             timeFrom: "09:00",
             timeTo: "10:30",
             notifications: true,
-            persistent: true,
+            alarm: true,
             flagged: false,
             description: "Template notes",
           },
@@ -463,13 +463,12 @@ describe("recurring task series (issues #1605, #1670)", () => {
       const next = (await occurrencesOf(tenant, seriesId)).find((o) => o.id !== task.id);
       if (!next) throw new Error("No next occurrence");
       const nextProperties = (await runInTenant(tenant, () => cp.getItem(tasks, next.id)))?.properties;
-      // The legacy template's `persistent: true` is not copied.
-      expect(nextProperties && Object.hasOwn(nextProperties, "persistent")).toBe(false);
       expect(nextProperties).toMatchObject({
         name: "Template name",
         timeFrom: "09:00",
         timeTo: "10:30",
         notifications: true,
+        alarm: true,
         flagged: true,
         description: "Current notes",
         date: "2026-10-19",

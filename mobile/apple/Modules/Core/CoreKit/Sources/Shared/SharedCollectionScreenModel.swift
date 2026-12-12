@@ -60,6 +60,7 @@ extension SharedCollectionScreenModel {
             layout: layout(state.layout),
             sections: state.sections.map(section),
             filterSheet: state.filterSheet.map(sheet),
+            sectionsMovable: state.sectionsMovable,
             activeFilterCount: Int(state.activeFilterCount),
             hasMore: state.hasMore,
             loadingMore: state.loadingMore,
@@ -82,6 +83,10 @@ extension SharedCollectionScreenModel {
         case .loadMore: SharedSDK.CollectionActionLoadMore.shared
         case .openItem(let id): SharedSDK.CollectionActionOpenItem(id: id)
         case .dismissWriteFailure: SharedSDK.CollectionActionDismissWriteFailure.shared
+        case .moveToSection(let itemId, let fromSection, let toSection):
+            SharedSDK.CollectionActionMoveToSection(itemId: itemId, from: fromSection, to: toSection)
+        case .editSection(let key, let label, let color, let icon):
+            SharedSDK.CollectionActionEditSection(key: key, label: label, color: color, icon: icon)
         case .filter(let filter): filterAction(filter)
         case .write(let write): writeAction(write)
         }
@@ -117,7 +122,6 @@ extension SharedCollectionScreenModel {
     static func target(_ target: CollectionTarget) -> any SharedSDK.CollectionTarget {
         switch target {
         case .whole(let key, let id): SharedSDK.CollectionTargetWhole(databaseKey: key, databaseId: id)
-        case .ofArea(let key, let areaId): SharedSDK.CollectionTargetOfArea(databaseKey: key, areaId: areaId)
         case .ofItem(let key, let relationKey, let itemId):
             SharedSDK.CollectionTargetOfItem(databaseKey: key, relationKey: relationKey, itemId: itemId)
         case .matching(let key, let id, let filterJson):
@@ -193,13 +197,15 @@ extension SharedCollectionScreenModel {
         case .letter: kind = .letter
         case .past: kind = .past
         case .noValue: kind = .noValue
+        case .unsorted: kind = .unsorted
         }
         return CollectionSection(
             kind: kind,
             key: section.key,
             label: section.label,
             color: section.color,
-            rows: section.rows.map(row)
+            rows: section.rows.map(row),
+            icon: section.icon
         )
     }
 
@@ -224,17 +230,19 @@ extension SharedCollectionScreenModel {
                     propertyKey: group.propertyKey,
                     name: group.name,
                     kind: FieldKind(group.kind),
-                    options: group.options.map { option in
-                        FilterOption(
-                            value: option.value,
-                            label: option.label,
-                            color: option.color,
-                            count: option.count.map { Int($0.int32Value) },
-                            selected: option.selected
-                        )
-                    }
+                    options: group.options.map(option)
                 )
             }
+        )
+    }
+
+    static func option(_ option: SharedSDK.FilterOption) -> FilterOption {
+        FilterOption(
+            value: option.value,
+            label: option.label,
+            color: option.color,
+            count: option.count.map { Int($0.int32Value) },
+            selected: option.selected
         )
     }
 }

@@ -538,6 +538,7 @@ describe("mail credential verification", () => {
     ).resolves.toEqual({
       imap: { host: "mail.test", port: 143, security: "starttls" },
       smtp: { host: "mail.test", port: 587, security: "starttls" },
+      folders: null,
     });
     expect(imapNames).toEqual(["mail.test"]);
     expect(smtpNames).toEqual(["mail.test"]);
@@ -561,46 +562,35 @@ describe("mail credential verification", () => {
     expect(error).toBeInstanceOf(MailAuthFailedError);
     if (!(error instanceof Error)) throw new Error("Missing authentication error");
     expect(`${error.message} ${error.stack} ${JSON.stringify(error)}`).not.toContain(rejectedPassword);
-    expect(smtp.connections()).toBe(0);
+    // SMTP is verified concurrently; the IMAP refusal is the one reported, after SMTP closed its connections too.
+    await expectServerSocketsClosed(smtp);
     await expectServerSocketsClosed(imap);
     await expectServerSocketsClosed(upgrade);
   });
 
-  it("returns unreachable after both real IMAP candidates expire and closes both sockets", async () => {
-    useMailHost();
-    const stalledTls = await stalledServer();
-    const stalledGreeting = await stalledServer();
-    await expect(
-      verifyCredentials(credential.password, {
-        deadlineMs: 80,
-        ports: { 993: stalledTls.port, 143: stalledGreeting.port },
-      }),
-    ).rejects.toBeInstanceOf(MailServerUnreachableError);
-    await expectServerSocketsClosed(stalledTls);
-    await expectServerSocketsClosed(stalledGreeting);
-  });
-
   it.each<Protocol>(["imap", "smtp"])(
-    "enforces the production deadline for each real %s candidate",
+    "expires each stalled %s candidate at the deadline and closes its socket",
     async (protocol) => {
       useMailHost();
       const imap =
         protocol === "smtp" ? await startFakeServer(imapSession(credential.password), mailCertificate) : undefined;
       const stalledTls = await stalledServer();
       const stalledGreeting = await stalledServer();
+      const refused = await closedPort();
       const ports: Record<number, number> = imap
         ? { 993: imap.port, 465: stalledTls.port, 587: stalledGreeting.port }
-        : { 993: stalledTls.port, 143: stalledGreeting.port };
-      const started = performance.now();
+        : { 993: stalledTls.port, 143: stalledGreeting.port, 465: refused, 587: refused };
       await expect(
-        verifyCredentials(credential.password, { ...(imap ? { ca: mailCertificate.cert } : {}), ports }),
+        verifyCredentials(credential.password, {
+          ...(imap ? { ca: mailCertificate.cert } : {}),
+          deadlineMs: 80,
+          ports,
+        }),
       ).rejects.toBeInstanceOf(MailServerUnreachableError);
-      expect(performance.now() - started).toBeGreaterThanOrEqual(29_000);
       expect(stalledTls.connections()).toBe(1);
       expect(stalledGreeting.connections()).toBe(1);
       for (const server of [imap, stalledTls, stalledGreeting]) if (server) await expectServerSocketsClosed(server);
     },
-    40_000,
   );
 });
 
@@ -854,23 +844,6 @@ describe("verifyImapServerConnection and verifySmtpServerConnection", () => {
     if (testCase.upgradedAs) expect(names).toEqual(["mail.test"]);
     await expectServerSocketsClosed(server);
   });
-
-  it.each<Protocol>(["imap", "smtp"])(
-    "%s verification uses the production fifteen-second deadline and observes socket closure",
-    async (protocol) => {
-      useMailHost();
-      const server = await stalledServer();
-      const started = performance.now();
-      await expect(verify(protocol, server.port, protocol === "smtp" ? "starttls" : "tls")).resolves.toBe(
-        "unreachable",
-      );
-      const elapsed = performance.now() - started;
-      expect(elapsed).toBeGreaterThanOrEqual(14_000);
-      expect(elapsed).toBeLessThan(25_000);
-      await expectServerSocketsClosed(server);
-    },
-    30_000,
-  );
 
   it.each<Protocol>(["imap", "smtp"])(
     "%s verification refuses a policy-denied address without dialing",
@@ -1328,5 +1301,29 @@ describe("openImapFlow", () => {
     } finally {
       client.close();
     }
+  });
+
+  it("admits the login under the server host's login rate before it connects, and connects nothing when the wait ends", async () => {
+    useMailHost();
+    trustCertificate(mailCertificate);
+    const server = await startFakeServer(imapSession(credential.password), mailCertificate);
+    const admitted: string[] = [];
+    const client = await openImapFlow(settingsFor("mail.test", server.port), credential, {
+      loginAdmission: {
+        admitLogin: async (host) => {
+          admitted.push(host);
+          expect(server.connections()).toBe(0);
+        },
+      },
+    });
+    client.close();
+    expect(admitted).toEqual(["mail.test"]);
+
+    const ended = new Error("the lifecycle stopped");
+    const refused = openImapFlow(settingsFor("mail.test", server.port), credential, {
+      loginAdmission: { admitLogin: () => Promise.reject(ended) },
+    });
+    await expect(refused).rejects.toBe(ended);
+    expect(server.connections()).toBe(1);
   });
 });

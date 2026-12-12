@@ -26,9 +26,17 @@ public struct ItemDetailsState: Equatable, Sendable {
     public var kind: ItemKind
     public var title: String
     public var done: Bool
+    /// The person decided not to do the task: a cross where a done task has a check.
+    public var skipped: Bool
+    /// An occurrence of a repeating task that was not done on its day: history, its series goes on from the open one.
+    public var missed: Bool
+    /// What happened to the task, oldest first; empty for a task that never moved.
+    public var history: [ItemHistoryEntry]
     public var description: String
     public var place: String
     public var flagged: Bool
+    /// How a task reminds of itself at its time (or at 9:00 without one); always `off` for an event.
+    public var reminder: TaskReminder
     public var date: String?
     public var endDate: String?
     public var timeFrom: String?
@@ -36,6 +44,13 @@ public struct ItemDetailsState: Equatable, Sendable {
     public var allDay: Bool
     public var lengthMinutes: Int?
     public var repeats: TaskRepeat
+    /// The rule of a repeating task, for its label and the custom editor, or of an event's series; `nil` when it does
+    /// not repeat.
+    public var repeatRule: RepeatRule?
+    /// The last day of an event's series, `yyyy-MM-dd`; `nil` for a series without an end.
+    public var seriesEnd: String?
+    /// An open occurrence of a repeating task, which can move to its next day.
+    public var canSkipOccurrence: Bool
     public var project: ProjectRef?
     public var people: [EntityRef]
     public var files: [EntityRef]
@@ -48,15 +63,29 @@ public struct ItemDetailsState: Equatable, Sendable {
     public var personChoices: [EntityRef]
     /// A write that failed; the sheet shows what the server holds again.
     public var notice: FailureKind?
+    /// Who an event's meeting invites and how each answered; `nil` for a task, for an event without attendees and
+    /// until it is read.
+    public var attendance: ItemAttendance?
+    /// The person's answer that was sent and that no read has returned yet.
+    public var sentAnswer: AttendanceReply?
+    /// An occurrence of a repeating event: deleting it asks whether the later occurrences go too.
+    public var repeating: Bool
+    /// A change of an occurrence of a repeating event waits to be told whether it is for this occurrence alone or for
+    /// the later ones too.
+    public var askingScope: Bool
 
     public init(
         phase: ItemDetailsPhase = .loading,
         kind: ItemKind = .task,
         title: String = "",
         done: Bool = false,
+        skipped: Bool = false,
+        missed: Bool = false,
+        history: [ItemHistoryEntry] = [],
         description: String = "",
         place: String = "",
         flagged: Bool = false,
+        reminder: TaskReminder = .off,
         date: String? = nil,
         endDate: String? = nil,
         timeFrom: String? = nil,
@@ -64,6 +93,9 @@ public struct ItemDetailsState: Equatable, Sendable {
         allDay: Bool = false,
         lengthMinutes: Int? = nil,
         repeats: TaskRepeat = .never,
+        repeatRule: RepeatRule? = nil,
+        seriesEnd: String? = nil,
+        canSkipOccurrence: Bool = false,
         project: ProjectRef? = nil,
         people: [EntityRef] = [],
         files: [EntityRef] = [],
@@ -74,15 +106,23 @@ public struct ItemDetailsState: Equatable, Sendable {
         choices: ChoicesPhase = .idle,
         projectChoices: [ProjectRef] = [],
         personChoices: [EntityRef] = [],
-        notice: FailureKind? = nil
+        notice: FailureKind? = nil,
+        attendance: ItemAttendance? = nil,
+        sentAnswer: AttendanceReply? = nil,
+        repeating: Bool = false,
+        askingScope: Bool = false
     ) {
         self.phase = phase
         self.kind = kind
         self.title = title
         self.done = done
+        self.skipped = skipped
+        self.missed = missed
+        self.history = history
         self.description = description
         self.place = place
         self.flagged = flagged
+        self.reminder = reminder
         self.date = date
         self.endDate = endDate
         self.timeFrom = timeFrom
@@ -90,6 +130,9 @@ public struct ItemDetailsState: Equatable, Sendable {
         self.allDay = allDay
         self.lengthMinutes = lengthMinutes
         self.repeats = repeats
+        self.repeatRule = repeatRule
+        self.seriesEnd = seriesEnd
+        self.canSkipOccurrence = canSkipOccurrence
         self.project = project
         self.people = people
         self.files = files
@@ -101,6 +144,49 @@ public struct ItemDetailsState: Equatable, Sendable {
         self.projectChoices = projectChoices
         self.personChoices = personChoices
         self.notice = notice
+        self.attendance = attendance
+        self.sentAnswer = sentAnswer
+        self.repeating = repeating
+        self.askingScope = askingScope
+    }
+}
+
+/// What a line of a task's history says.
+public enum ItemHistoryKind: Equatable, Sendable {
+
+    case planned
+    case notDone
+    case dateChanged
+    case timeChanged
+    case reopened
+    case hosted
+    case unhosted
+    case done
+    case wontDo
+}
+
+/// One line of a task's history. `day` is the day it happened on or began, `otherDay` the day a date was moved from
+/// or the last day of a run of days not done; `time` is `HH:mm` or `HH:mm-HH:mm`, `nil` for all day.
+public struct ItemHistoryEntry: Equatable, Sendable {
+
+    public let kind: ItemHistoryKind
+    public let day: String?
+    public let otherDay: String?
+    public let time: String?
+    public let eventName: String?
+
+    public init(
+        kind: ItemHistoryKind,
+        day: String?,
+        otherDay: String? = nil,
+        time: String? = nil,
+        eventName: String? = nil
+    ) {
+        self.kind = kind
+        self.day = day
+        self.otherDay = otherDay
+        self.time = time
+        self.eventName = eventName
     }
 }
 
@@ -112,9 +198,13 @@ public enum ItemDetailsAction: Equatable, Sendable {
     case loadChoices
     case setTitle(String)
     case toggleDone
+    /// The quick second tap on the check mark: the task will not be done.
+    case skip
     case setDescription(String)
     case setPlace(String)
     case setFlagged(Bool)
+    /// How a task reminds of itself at its time; an event and a task without a day ignore it.
+    case setReminder(TaskReminder)
     /// A new day; `nil` removes the day (and so the times) of a task. An event always has a day.
     case setDate(String?)
     /// The start switch of a task: on starts at 9:00, off removes start and end.
@@ -125,7 +215,18 @@ public enum ItemDetailsAction: Equatable, Sendable {
     case setTimeTo(String)
     /// The all-day switch of an event.
     case setAllDay(Bool)
+    /// A preset; `custom` is set with `setRepeatRule`.
     case setRepeat(TaskRepeat)
+    /// A rule the person composed in the custom repeat editor.
+    case setRepeatRule(RepeatRule)
+    /// Moves a repeating task to its next day without keeping this one, unlike `skip` (won't do).
+    case skipOccurrence
+    /// The last day of a repeating event's series; `nil` repeats it without an end.
+    case setSeriesEnd(String?)
+    /// The answer to `askingScope`: the change waiting for it is for this occurrence alone or the later ones too.
+    case applyScope(CalendarChangeScope)
+    /// The question of `askingScope` was cancelled: the change waiting for it is dropped.
+    case cancelScope
     /// `nil` is no project.
     case selectProject(String?)
     case togglePerson(String)
@@ -136,12 +237,26 @@ public enum ItemDetailsAction: Equatable, Sendable {
     case relink(LinkedValue)
     /// Moves the item to the trash.
     case delete
+    /// Deletes an occurrence of a repeating event and every later one.
+    case deleteFollowing
+    /// Answers an event's meeting: with `onlyOccurrence` this occurrence of a recurring event alone, else the whole
+    /// meeting. An event that is not recurring is always answered whole.
+    case answerAttendance(AttendanceReply, onlyOccurrence: Bool)
+    /// Invites people to an event's meeting: with `onlyOccurrence` this occurrence of a recurring event alone, else
+    /// all its events. `mailboxId` is the mailbox an event that invites by mail sends the invitations from.
+    case invite([Invitee], onlyOccurrence: Bool, mailboxId: String?)
+    /// Removes the attendee with the address, with `onlyOccurrence` from this occurrence alone.
+    case removeAttendee(address: String, onlyOccurrence: Bool)
+    /// Opens the People item of an attendee.
+    case openPerson(String)
 }
 
 public enum ItemDetailsEffect: Equatable, Sendable {
 
     /// The item is in the trash: the sheet closes.
     case deleted
+    /// Shows the People item `personId`.
+    case showPerson(personId: String)
 }
 
 public typealias ItemDetailsScreenModel = ScreenModel<ItemDetailsState, ItemDetailsAction, ItemDetailsEffect>

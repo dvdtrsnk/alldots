@@ -34,10 +34,12 @@ final class SharedCollectionMappingTests: XCTestCase {
     func testCollectionMapsEverySectionKind() {
         let kinds: [(SharedSDK.SectionKind, CoreKit.SectionKind)] = [
             (.none, CoreKit.SectionKind.none), (.option, .option), (.day, .day), (.month, .month),
-            (.letter, .letter), (.past, .past), (.noValue, .noValue)
+            (.letter, .letter), (.past, .past), (.noValue, .noValue), (.unsorted, .unsorted)
         ]
         for (kotlin, native) in kinds {
-            let section = SharedSDK.CollectionSection(kind: kotlin, key: "k", label: "l", color: nil, rows: [])
+            let section = SharedSDK.CollectionSection(
+                kind: kotlin, key: "k", label: "l", color: nil, rows: [], icon: nil
+            )
             XCTAssertEqual(SharedCollectionScreenModel.section(section).kind, native)
         }
     }
@@ -64,7 +66,7 @@ final class SharedCollectionMappingTests: XCTestCase {
         let mapped = SharedCollectionScreenModel.state(fullState())
         let row = CollectionRow(
             id: "p1",
-            title: "Semprec",
+            title: "Alldots",
             group: FieldOption(key: "inProgress", label: "In progress", color: "#007AFF"),
             date: "2027-01-31",
             subtitle: [.text("t")],
@@ -92,6 +94,11 @@ final class SharedCollectionMappingTests: XCTestCase {
     }
 
     @MainActor
+    func testCollectionMapsWhetherSectionsAreMovable() {
+        XCTAssertTrue(SharedCollectionScreenModel.state(fullState()).sectionsMovable)
+    }
+
+    @MainActor
     func testCollectionMapsAFailureAndTheInitialState() {
         let failed = SharedSDK.CollectionState(
             phase: .error,
@@ -107,6 +114,7 @@ final class SharedCollectionMappingTests: XCTestCase {
             layout: .list,
             sections: [],
             filterSheet: nil,
+            sectionsMovable: false,
             activeFilterCount: 0,
             hasMore: false,
             loadingMore: false,
@@ -125,10 +133,10 @@ final class SharedCollectionMappingTests: XCTestCase {
 private extension SharedCollectionMappingTests {
 
     func fullState() -> SharedSDK.CollectionState {
-        let option = SharedSDK.OptionView(key: "inProgress", label: "In progress", color: "#007AFF")
+        let option = SharedSDK.OptionView(key: "inProgress", label: "In progress", color: "#007AFF", icon: nil)
         let row = SharedSDK.CollectionRow(
             id: "p1",
-            title: "Semprec",
+            title: "Alldots",
             group: option,
             date: "2027-01-31",
             subtitle: [SharedSDK.FieldContentText(text: "t")],
@@ -156,10 +164,11 @@ private extension SharedCollectionMappingTests {
             layout: .board,
             sections: [
                 SharedSDK.CollectionSection(
-                    kind: .option, key: "inProgress", label: "In progress", color: "#007AFF", rows: [row]
+                    kind: .option, key: "inProgress", label: "In progress", color: "#007AFF", rows: [row], icon: nil
                 )
             ],
             filterSheet: sheet(),
+            sectionsMovable: true,
             activeFilterCount: 2,
             hasMore: true,
             loadingMore: true,

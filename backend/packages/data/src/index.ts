@@ -16,6 +16,7 @@ export { readItemPatchChangeMetadata } from "./chokePoint/itemPatchChangeMetadat
 export { assertRuntimeRole, RuntimeRoleAssertionError } from "./db/runtimeRoleAssertion.js";
 export { assertNotDerivedValueWrite } from "./chokePoint/derivedValueGuard.js";
 export { runMigrations } from "./db/migrate.js";
+export { installQueueSchema } from "./db/queueSchema.js";
 export * from "./errors.js";
 export * from "./types.js";
 export { normalizeWallClockTime } from "./timezone.js";
@@ -83,7 +84,13 @@ export { requireApprovalForWrite } from "./chokePoint/writeApproval.js";
 export { postApprovalOutcomeMessage } from "./mcp/approvalOutcomeMessage.js";
 export { getDatabaseByModuleId, type CreateDatabaseInput } from "./chokePoint/databasesStore.js";
 export { type CreatePropertyInput, listPropertiesByDatabase } from "./chokePoint/propertiesStore.js";
-export { findIdempotentReplay, getItemById, getItemsByIds, lockItemById } from "./chokePoint/itemsStore.js";
+export {
+  findIdempotentReplay,
+  getItemById,
+  getItemsByIds,
+  getItemsByIdsIncludingDeleted,
+  lockItemById,
+} from "./chokePoint/itemsStore.js";
 export { findFileItemByBlobId, type ListItemsOptions, writeComputed } from "./chokePoint/itemsStore.js";
 export type { CreateViewInput, PatchViewInput } from "./chokePoint/viewsStore.js";
 export * from "./chokePoint/viewTypeRegistry.js";
@@ -100,7 +107,6 @@ export * from "./views/filterTree.js";
 export { compileFilterNode, type FilterProperty, type FilterProperties } from "./views/filterCompiler.js";
 export * from "./views/sortSpec.js";
 export { compileSort } from "./views/sortCompiler.js";
-export { expandAreaFilter, resolveDatabaseAreaFilters } from "./views/areaFilter.js";
 export * from "./views/viewConfig.js";
 export * from "./views/mailboxClientViewType.js";
 export { buildFilterProperties } from "./views/filterProperties.js";
@@ -174,6 +180,15 @@ export {
   type OrderableCollection,
 } from "./manifest/collectionMetadata.js";
 export * from "./manifest/fullModuleRegistry.js";
+export * from "./appModules/appModuleCatalog.js";
+export * from "./appModules/appModulesStore.js";
+export {
+  appModuleClosedSql,
+  listClosedAppModuleDatabaseIds,
+  lockAppModuleSwitchesOfDatabase,
+  type AppModuleSwitchLock,
+} from "./appModules/closedAppModuleDatabases.js";
+export { createGetAppModulesRouteHandler, createPatchAppModulesRouteHandler } from "./appModules/appModulesRoutes.js";
 export * from "./notifications/findings.js";
 export * from "./notifications/notificationKinds.js";
 export * from "./notifications/notify.js";
@@ -312,8 +327,9 @@ export {
   type MailLiveSyncRoot,
   type MailLiveSyncRootOptions,
 } from "./mail/mailLiveSyncRoot.js";
+export { bindMailboxServiceLiveSyncStop } from "./mail/mailboxServiceHooks.js";
 export { resolveMailModuleIds, type MailModuleIds } from "./mail/mailModuleIds.js";
-// The Gmail watch and Graph subscription owners, hosted by semprec-api.
+// The Gmail watch and Graph subscription owners, hosted by alldots-api.
 export {
   createGmailPubSubDispatcher,
   createGmailWatchLifecycleFactory,
@@ -334,6 +350,7 @@ export {
   type MailServerSettingsInput,
 } from "./mail/mailServerSettingsStore.js";
 export {
+  classifyImapConnectFailure,
   createSmtpTransporter,
   openImapConnection,
   openImapFlow,
@@ -355,6 +372,7 @@ export {
   type ImapIdleFlowOptions,
 } from "./mail/imapIdleClient.js";
 export { imapConnectionLimitForProvider, sharedImapConnectionLimiter } from "./mail/imapConnectionLimiter.js";
+export { sharedImapSessionPool, type ImapSessionPool } from "./mail/imapSessionPool.js";
 export { getDecryptedCredential } from "./credentials/externalCredentialsStore.js";
 export {
   MailConnectionLimitError,
@@ -373,6 +391,7 @@ export {
 } from "./mail/mailCredentialVerification.js";
 export { isImapConnectionLimitError } from "./mail/imapFlowClient.js";
 export type { ImapMailClient } from "./mail/imapReconcile.js";
+export { recordPendingSentCopy, type PendingSentCopy } from "./mail/mailSentCopies.js";
 export {
   createMailTransportFactory,
   type MailTransport,
@@ -406,6 +425,8 @@ export { GOOGLE_TOKEN_URL, MICROSOFT_TOKEN_URL } from "./mail/oauthTokenExchange
 export { GmailRestClient } from "./mail/gmailRestClient.js";
 export { GraphRestClient } from "./mail/graphRestClient.js";
 export type { MailSyncAdapterFactory } from "./mail/mailSyncJob.js";
+export type { MailContentProviders, MailProviderAccess } from "./mail/mailMessageContent.js";
+export { bindMailAgentRemoteSearch } from "./mail/mailRemoteSearch.js";
 export type { MailSendAdapterFactory } from "./mail/send.js";
 export {
   createImapMailFlagWritebackAdapter,
@@ -431,7 +452,9 @@ export {
 } from "./docs/canvas.js";
 export {
   loadDoc as loadYDoc,
+  loadDocWithClient as loadYDocWithClient,
   mutateDoc as mutateYDoc,
+  mutateDocWithClient as mutateYDocWithClient,
   getDocUpdateById,
   DEFAULT_COMPACTION_THRESHOLD,
   runCompactionSweep,
@@ -469,7 +492,7 @@ export {
 } from "./docs/pageMarkdown.js";
 export { readProjectNotes } from "./docs/projectNotesRead.js";
 export { listPageChanges, type PageChange, type PageChangeKind } from "./docs/pageChanges.js";
-export { resolvePageOwnerDatabase } from "./docs/pageOwnerDatabase.js";
+export { resolvePageOwner, resolvePageOwnerDatabase } from "./docs/pageOwnerDatabase.js";
 export { computePageReplaceProjection, type PageReplaceCheck } from "./docs/pageReplaceApproval.js";
 export { convertPageToBlockWithClient } from "./docs/pageOperations.js";
 export { computePageConvertProjection, type PageConvertCheck } from "./docs/pageConvertApproval.js";
@@ -522,14 +545,17 @@ export {
 export {
   createTaskRecurrenceClearRouteHandler,
   createTaskRecurrenceSetRouteHandler,
+  createTaskRecurrenceSkipRouteHandler,
 } from "./tasks/taskRecurrenceRoutes.js";
 export { createTaskSeriesPatchRouteHandler } from "./tasks/taskSeriesRoutes.js";
 export { createTaskOccurrenceMaterializeRouteHandler } from "./tasks/taskOccurrenceRoutes.js";
 export {
   createTaskHostEventPutRouteHandler,
+  createTaskCompleteInEventRouteHandler,
   createTaskHostEventRemoveRouteHandler,
   createTaskHostEventsClearRouteHandler,
 } from "./tasks/taskHostEventRouteHandlers.js";
+export { createTaskDayTimeRouteHandler } from "./tasks/taskDayTimeRouteHandler.js";
 export { createTasksDayRolloverAction, TASKS_DAY_ROLLOVER_ACTION_ID } from "./tasks/tasksDayRolloverAction.js";
 export * from "./calendar/calendarHeartbeatActions.js";
 export { firstOccurrenceAfter, latestOccurrenceOnOrBefore } from "./tasks/nextDueDate.js";
@@ -625,7 +651,6 @@ export {
 } from "./calendar/eventParticipantsRouteHandlers.js";
 export { duplicateCalendarItem } from "./calendar/duplicateCalendarItem.js";
 export { createDuplicateCalendarItemRouteHandler } from "./calendar/duplicateCalendarItemRouteHandler.js";
-export { createAreaOverviewRouteHandler } from "./areas/areaOverviewRouteHandler.js";
 export { createEventInCalendar } from "./calendar/defaultCalendarCreateHook.js";
 export { setThreadTaskPeopleDelivery, type ThreadTaskPeopleDelivery } from "./mail/threadTaskPeople.js";
 export {
@@ -636,6 +661,8 @@ export {
   type EventInvitationSnapshot,
 } from "./calendar/eventInvitationJob.js";
 export { setInvitationReplyDelivery, type InvitationReplyDelivery } from "./calendar/invitationReplyJob.js";
+export * from "./calendar/sync/adapters/composition.js";
+export * from "./calendar/sync/calendarPushComposition.js";
 export {
   eventRecurrenceOccursOn,
   parseEventRecurrenceRule,
@@ -652,33 +679,8 @@ export {
 } from "./calendar/materializeEventOccurrence.js";
 export { manifest as inboxPipelineModuleManifest } from "./inbox/inboxModuleManifest.js";
 
-export * from "./auth/types.js";
-export * from "./auth/passwordHash.js";
-export * from "./auth/token.js";
-export * from "./auth/locales.js";
-export * from "./auth/usersStore.js";
-export * from "./auth/sessionsStore.js";
-export * from "./auth/userAgentDevice.js";
-export * from "./auth/loginAttemptsStore.js";
-export * from "./auth/emailNormalization.js";
-// Explicit so `DISPLAY_NAME_MAX_LENGTH` stays out of the frozen public surface (`publicSurface.test.ts`).
-export { normalizeDisplayName } from "./auth/displayName.js";
-export * from "./auth/loginLockout.js";
-export * from "./auth/authActions.js";
-export * from "./auth/nativeBridge.js";
-export * from "./auth/passwordResetStore.js";
-export * from "./auth/passwordResetMail.js";
-// Explicit so `PASSWORD_RESET_REQUEST_MIN_DURATION_MS` stays out of the frozen public surface.
-export {
-  PASSWORD_RESET_TOKEN_TTL_SECONDS,
-  PASSWORD_RESET_RATE_LIMIT_WINDOW_SECONDS,
-  PASSWORD_RESET_MAX_REQUESTS_PER_WINDOW,
-  requestPasswordReset,
-  resetPassword,
-  type RequestPasswordResetInput,
-  type ResetPasswordInput,
-} from "./auth/passwordResetActions.js";
-export * from "./auth/passwordChangeActions.js";
+// The account, session and sign-in surface; `auth/index.ts` lists it.
+export * from "./auth/index.js";
 
 export * from "./push/types.js";
 export * from "./push/pushSubscriptionsStore.js";
@@ -886,7 +888,6 @@ export {
 } from "./semp/sempThreadsListStore.js";
 export { enqueueSempMessage } from "./semp/sempMessageQueue.js";
 export * from "./semp/sempTurnCancellation.js";
-export { reindexSempMessageSearch, type SempMessageSearchReindexOptions } from "./semp/sempMessageSearch.js";
 export { validateSempMessageRefs } from "./semp/sempMessageRefs.js";
 export { readSempRefContext, type SempRefContext, type SempRefReadOptions } from "./semp/sempRefReadContext.js";
 export { listSleepNightReadItemIds } from "./semp/sempSleepNightContext.js";
@@ -923,6 +924,7 @@ export {
   createMailOauthCompleteRouteHandler,
   createMailOauthStartRouteHandler,
 } from "./mail/mailOauthRouteHandlers.js";
+export { resolveMailOauthRedirectUrl } from "./mail/mailOauthStatesStore.js";
 export { createMailboxPasswordConnectRouteHandler } from "./mail/mailboxPasswordRouteHandlers.js";
 export { createMailSummaryRouteHandler } from "./mail/mailSummary.js";
 export { createMailFolderListRouteHandler } from "./mail/mailFolderList.js";

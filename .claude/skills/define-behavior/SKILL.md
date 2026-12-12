@@ -1,6 +1,6 @@
 ---
 name: define-behavior
-description: Turn a feature idea into a user-approved behavior specification and a batch of dependency-ordered, self-contained repository issues (epic + implementation issues) in dvdtrsnk/semprec, finishing with a bounded, consensus-gated two-agent audit and automatic spec:approved labeling. Invoked explicitly as /define-behavior <idea>; supports a dry-run mode.
+description: Turn a feature idea into a user-approved behavior specification and a batch of dependency-ordered, self-contained repository issues (epic + implementation issues) in dvdtrsnk/alldots, finishing with a bounded, consensus-gated two-agent audit and automatic spec:approved labeling. Invoked explicitly as /define-behavior <idea>; supports a dry-run mode.
 disable-model-invocation: true
 ---
 
@@ -22,31 +22,16 @@ The two compose as `dry-run audit #N`, which reads the live issue and writes
 nothing at all — no edit, no label. There are no draft files to edit in this
 combination, so report the findings and the edits you would have made instead.
 
-The pipeline this feeds is fully autonomous: once an issue carries `agent:ready`
-(this skill also sets `spec:approved` alongside it — see Phase 5), Relay
-dispatches a BB worker to implement it with **no human in the loop**, reading
-nothing but the issue body and, for each of its blockers, the pull request that
-closed it (see "Hand-over context" in `.github/ISSUE_FORMAT.md`). That is why
-this skill is deliberately slow and thorough up front — every ambiguity you
-leave in an issue becomes a wrong guess made by an unsupervised agent at 3 a.m.
+The pipeline this feeds is autonomous: once an issue carries `spec:approved` (see
+Phase 5), an implementing agent works from it **with no human in the loop**, reading
+nothing but the issue body and, for each of its blockers, that issue's handover
+(see "Hand-over context" in `.github/ISSUE_FORMAT.md`). That is why this skill is
+deliberately slow and thorough up front — every ambiguity you leave in an issue
+becomes a wrong guess made by an unsupervised agent at 3 a.m.
 
 Converse with the user in the language they use. Everything written to the repository or GitHub is
 English. The issue structure contract is `.github/ISSUE_FORMAT.md` — read it
 before Phase 4 and follow it exactly.
-
-## Model-tier contract
-
-Read `.github/ISSUE_FORMAT.md` for the canonical metadata grammar and difficulty
-rubric. Every implementation issue/draft has physical first-line Blocked by,
-physical second-line `**Model tier:** low|medium|high` and an English Context
-`Model tier rationale:`. Epics and harvest payloads are exempt.
-
-Estimate from the full Task/criteria and repository code. Validate every body
-with `.github/scripts/validate-issue-model-tier.mjs` before creation/publication
-and immediately before adding `spec:approved` or `agent:ready`. Triage proposal
-validation applies the same rule before publishing. Auditors treat malformed
-metadata as C6; a different difficulty estimate alone is advisory, not a blocking
-finding. Preserve the protected-path and proposed-follow-up label contracts.
 
 ## Phase 1 — Recon (subagents, keep it cheap)
 
@@ -104,12 +89,11 @@ in the spec, go back to the user — do not fill it silently.
    capability that issue delivers, or when the two would otherwise collide on
    the same file (a hotspot — see step 8 below and
    `.github/ISSUE_FORMAT.md`'s "Touches and conflict hotspots"). Issues with no
-   such dependency between them are concurrently eligible once created — Relay
-   may implement several of them at once, up to `implement-issue`'s
-   `max-concurrent` — so leaving an unrelated issue off another's `Blocked by:`
+   such dependency between them are concurrently eligible once created — several
+   can be implemented at once — so leaving an unrelated issue off another's `Blocked by:`
    line is what buys that parallelism, not something to add "to be safe."
    Each issue must be implementable by an agent that reads only that issue
-   (plus, for each blocker, the pull request that closed it). Inline
+   (plus, for each blocker, its handover). Inline
    everything it needs — copy context in, do not point elsewhere. **One issue
    implements exactly one mechanism** — not one
    coherent-sounding bundle of mechanisms: a bundled issue's PR carries every
@@ -127,12 +111,9 @@ in the spec, go back to the user — do not fill it silently.
    cross-batch blocker, verify (recon findings or a
    quick look at the issue) that the cited issue actually *delivers* the needed
    capability — if unsure, block on the latest issue known to already use it.
-   If an issue's Task would touch a path under `.relay/config.yml`'s
-   `protected-paths` (`.relay/**`, `.github/workflows/**`,
-   `.github/scripts/check-protected-paths.mjs`) or change branch protection,
-   flag it now, per `.github/ISSUE_FORMAT.md`'s "Protected paths" note: it is
-   maintainer-implemented, not dispatched to Relay, and Phase 5 must never label
-   it `agent:ready`.
+   If an issue's Task would change `.github/workflows/` or branch protection,
+   flag it now, per `.github/ISSUE_FORMAT.md`: it is maintainer-implemented and
+   Phase 5 must not approve it.
 4. Avoid forward references: an issue's Context may point to its predecessors
    freely, but reference a *later* sibling only when genuinely needed.
 5. If decomposition genuinely requires a new architectural decision (not
@@ -191,7 +172,7 @@ in the spec, go back to the user — do not fill it silently.
    **dry-run:** write separate draft files into the scratchpad using `#TBD-NN`
    for in-batch placeholders. Do not mutate the canonical `issues/` directory.
 
-## Phase 5 — Bounded audit, then arm the pipeline
+## Phase 5 — Bounded audit, then approve
 
 The audit is **two rounds at most**, and what gets fixed is decided by agreement
 between the auditors, not by whether a finding was raised at all.
@@ -201,7 +182,7 @@ Every fix lengthens the issue, and a longer issue offers more surface to the nex
 round, so the loop generates defects as fast as it removes them: renumbered steps
 that leave stale references, a rule number that reads as an issue number, a
 paragraph added to answer a critique of a paragraph. A specification that is
-right and dispatched beats one that is perfect and still unlabeled.
+right and approved beats one that is perfect and still unapproved.
 
 ### Round 1
 
@@ -278,36 +259,32 @@ Apply the consensus gate again. Then stop: there is no round 3.
 ### Terminal states
 
 - **No blocking finding survives round 2, real mode** → label every implementation
-  issue — NEVER the epic, and NEVER an issue flagged in Phase 4 as touching a
-  protected path or requiring admin rights — both `spec:approved` **and**
-  `agent:ready`: Relay's `implement-issue` workflow dispatches on `agent:ready`
-  (`.relay/workflows/implement-issue.md`), not on `spec:approved` alone. Open
-  advisory findings do not hold the labels back; list them to the user instead,
-  so they can decide. Report: batch summary, issue numbers, the advisory
-  findings left on the table, any issue deliberately left unarmed because it
-  touches a protected path, and that Relay picks up the first eligible issue on
-  its next tick.
+  issue — NEVER the epic, and NEVER an issue flagged in Phase 4 as requiring
+  workflow changes or admin rights — `spec:approved`. Open advisory findings do
+  not hold the approval back; list them to the user instead, so they can decide.
+  Report: batch summary, issue numbers, the advisory findings left on the table,
+  and any issue deliberately left unapproved because it is maintainer-implemented.
 - **No blocking finding survives round 2, dry-run** → report the summary, the file
   paths and the advisory findings; no labeling.
 - **A blocking finding passes the gate in round 2** → if its `fix` is a single
   mechanical edit (a name, a number, a reference), apply it and then finish in
-  whichever of the two terminal states above matches your mode — labeling in real
-  mode, reporting without labels in dry-run — without a third round to confirm
-  the edit. Dry-run never labels, in this state or any other. If the fix is
+  whichever of the two terminal states above matches your mode — approving in real
+  mode, reporting without approvals in dry-run — without a third round to confirm
+  the edit. Dry-run never approves, in this state or any other. If the fix is
   anything larger than a single mechanical edit, leave
-  everything unlabeled and hand it to the user with the finding and its proof.
+  everything unapproved and hand it to the user with the finding and its proof.
   Round 2 has then found either a real defect your fix missed or a defect your fix
   created, and both are decisions worth a human; a third round is how this phase
-  used to spend forty minutes and still arm nothing.
+  used to spend forty minutes and still approve nothing.
 - **A finding that is actually a spec gap** → back to the user, per Phase 3. Do not
   decide it here.
 
-An unarmed batch is a safe state; a wrongly armed one is not.
+An unapproved batch is a safe state; a wrongly approved one is not.
 
 ## Auditing an issue this skill did not create
 
 `/define-behavior audit #N` — the user asking for an existing hand-written issue
-to be armed — runs Phase 5 and nothing else: same prompt file, same two auditors,
+to be approved — runs Phase 5 and nothing else: same prompt file, same two auditors,
 same consensus gate, same two-round bound, same terminal states. Judge coverage
 against the issue's own Context and Task rather than an epic spec, and tell the
 auditors there is deliberately no epic. Do not improvise a fresh audit prompt for these; the
@@ -319,6 +296,5 @@ All references to issue numbers in the audit mean canonical repository ids.
 Read and edit `issues/items/<id>.md`; never use GitHub Issues operations.
 After the authorized audit, approve each eligible record with
 `node .github/scripts/issues.mjs approve <id> <expected-file-sha256> <actor>`.
-Read its new checksum before a separate `queue` command. Protected-path work
-remains maintainer-implemented. Publish these changes through a reviewed PR;
+Protected-path work remains maintainer-implemented. Publish these changes through a reviewed PR;
 no proposed follow-up becomes approved without the owner's authorization.

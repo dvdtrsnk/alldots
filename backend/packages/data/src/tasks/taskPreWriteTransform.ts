@@ -10,12 +10,16 @@ import { ValidationError } from "../errors.js";
 import { assertValidTimezone, normalizeWallClockTime } from "../timezone.js";
 import { getSystemTimezone } from "../systemSettings.js";
 import { deriveTaskTime } from "./deriveTaskTime.js";
-import { taskSinceRule } from "./taskSinceRule.js";
+import { firstPlannedDay, taskSinceRule } from "./taskSinceRule.js";
+import { appendLog, readTrail, trailToStored, withBaseTime, withSegment, type Trail } from "./taskTrail.js";
 import { firstOccurrenceAfter } from "./nextDueDate.js";
 import { getTaskRecurrenceBySeriesId } from "./taskRecurrenceStore.js";
 import { computeTaskHostState, loadHostEventsRelation, readLiveHostEvents } from "./taskHostEventState.js";
 
 const CALENDAR_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+
+/** A task closed for good on a day: done, or one the person decided not to do. */
+const isClosedStatus = (status: unknown): boolean => status === "done" || status === "wontDo";
 
 /**
  * Judges the resulting state of a create or patch (stored values merged with the patch) and returns normalized
@@ -53,14 +57,14 @@ export const prepareTaskProposal: ItemPreWritePreparation = async ({ stored, pat
   let prepared = await prepareTaskWrite({ stored, patch });
   const oldStatus = stored?.properties.status;
   const status = Object.hasOwn(patch, "status") ? patch.status : oldStatus;
-  const enteringDone = status === "done" && oldStatus !== "done";
-  const leavingDone =
-    stored !== null &&
-    Object.hasOwn(patch, "status") &&
-    status !== oldStatus &&
-    (status === "notDone" || status === "wontDo");
-  if (leavingDone && !Object.hasOwn(patch, "completedOn")) prepared = { ...prepared, completedOn: null };
-  return { patch: prepared, deferredKeys: enteringDone && !Object.hasOwn(patch, "completedOn") ? ["completedOn"] : [] };
+  const enteringClosed = isClosedStatus(status) && !isClosedStatus(oldStatus);
+  const leavingClosed =
+    stored !== null && Object.hasOwn(patch, "status") && status !== oldStatus && status === "notDone";
+  if (leavingClosed && !Object.hasOwn(patch, "completedOn")) prepared = { ...prepared, completedOn: null };
+  return {
+    patch: prepared,
+    deferredKeys: enteringClosed && !Object.hasOwn(patch, "completedOn") ? ["completedOn"] : [],
+  };
 };
 
 /** `applyTaskRules`, then `effectiveDate` for a create and for a write naming `date`. */
@@ -88,18 +92,64 @@ async function withEffectiveDate(
   return { ...output, effectiveDate };
 }
 
-async function applyTaskRules(context: ItemPreWriteTransformContext): Promise<Record<string, unknown>> {
+/**
+ * A one-off `notDone` task given a day before today lands on today at once, as the nightly rollover would have moved
+ * it: `date` today with the time it was given, and `since` (with `sinceTime`) keeping the day and time it was
+ * planned for, so the days between show it as not done. A task that already has a `since` keeps it, one in an Event is placed by its Events and a
+ * recurring occurrence keeps its date. A system writer's patch and any other patch are returned as they are.
+ */
+async function rollPastDate(context: ItemPreWriteTransformContext): Promise<Record<string, unknown>> {
   const { stored, patch, client } = context;
+  const planned = patch.date;
+  // System writers (the nightly rollover, series handovers, sync) place a task where they mean it.
+  if (context.writer.writerKind === "system") return patch;
+  if (
+    typeof planned !== "string" ||
+    !CALENDAR_DATE_PATTERN.test(planned) ||
+    !DateTime.fromISO(planned, { zone: "utc" }).isValid
+  ) {
+    return patch;
+  }
+  const old = stored?.properties ?? {};
+  const status = Object.hasOwn(patch, "status") ? patch.status : (old.status ?? "notDone");
+  const seriesId = Object.hasOwn(patch, "seriesId") ? patch.seriesId : old.seriesId;
+  if (status !== "notDone" || (typeof seriesId === "string" && seriesId !== "")) return patch;
+  const zone = await getSystemTimezone(client);
+  assertValidTimezone(zone);
+  const today = DateTime.now().setZone(zone).toFormat("yyyy-MM-dd");
+  if (planned >= today) return patch;
+  if (stored !== null) {
+    const relation = await loadHostEventsRelation(client);
+    if (relation && (await readLiveHostEvents(client, relation, stored.id)).length > 0) return patch;
+  }
+  // The times the write names are checked as for any other day before they are put aside.
+  await prepareTaskWrite({ stored, patch });
+  const rolled: Record<string, unknown> = { ...patch, date: today };
+  if (old.since == null || old.since === "") {
+    rolled.since = planned;
+    const from = normalizeWallClockTime(patch.timeFrom !== undefined ? patch.timeFrom : (old.timeFrom ?? null), {
+      field: "timeFrom",
+    });
+    const to = normalizeWallClockTime(patch.timeTo !== undefined ? patch.timeTo : (old.timeTo ?? null), {
+      field: "timeTo",
+      allow2400: true,
+    });
+    const trail = withBaseTime(readTrail(old.sinceTime), from, to);
+    rolled.sinceTime = trailToStored(trail);
+  }
+  return rolled;
+}
+
+async function applyTaskRules(context: ItemPreWriteTransformContext): Promise<Record<string, unknown>> {
+  const { stored, client } = context;
+  const patch = await rollPastDate(context);
   assertMissedWritable(patch, context.writer.writerKind);
   let output = await prepareTaskWrite({ stored, patch });
   const old = stored?.properties ?? {};
   const status = Object.hasOwn(patch, "status") ? patch.status : old.status;
-  const enteringDone = status === "done" && old.status !== "done";
-  const leavingDone =
-    stored !== null &&
-    Object.hasOwn(patch, "status") &&
-    status !== old.status &&
-    (status === "notDone" || status === "wontDo");
+  const enteringClosed = isClosedStatus(status) && !isClosedStatus(old.status);
+  const leavingClosed =
+    stored !== null && Object.hasOwn(patch, "status") && status !== old.status && status === "notDone";
   // A past series occurrence set back from done to notDone is missed once its next date has come.
   const reopenedOccurrence =
     stored !== null &&
@@ -110,11 +160,13 @@ async function applyTaskRules(context: ItemPreWriteTransformContext): Promise<Re
     CALENDAR_DATE_PATTERN.test(old.occurrenceDate) &&
     DateTime.fromISO(old.occurrenceDate, { zone: "utc" }).isValid;
   const needsDay =
-    enteringDone ||
+    enteringClosed ||
     reopenedOccurrence ||
     Object.hasOwn(patch, "completedOn") ||
-    (stored !== null && Object.hasOwn(patch, "date"));
-  if (!needsDay && !leavingDone) return output;
+    (stored !== null && Object.hasOwn(patch, "date")) ||
+    leavingClosed;
+  const timeNamed = Object.hasOwn(patch, "timeFrom") || Object.hasOwn(patch, "timeTo");
+  if (!needsDay && !timeNamed) return withTrail(context, output, { leavingClosed, today: "" });
   const now = DateTime.utc();
   let today = "";
   if (needsDay) {
@@ -129,14 +181,14 @@ async function applyTaskRules(context: ItemPreWriteTransformContext): Promise<Re
       !CALENDAR_DATE_PATTERN.test(value) ||
       !DateTime.fromISO(value, { zone: "utc" }).isValid ||
       value > today ||
-      status !== "done"
+      !isClosedStatus(status)
     ) {
-      throw new ValidationError("Property 'completedOn' must be a nonfuture completion day of a done task", {
+      throw new ValidationError("Property 'completedOn' must be a nonfuture completion day of a closed task", {
         field: "completedOn",
       });
     }
   }
-  if (enteringDone) {
+  if (enteringClosed) {
     if (Object.hasOwn(patch, "completedOn") && patch.completedOn == null)
       throw new ValidationError("Property 'completedOn' must be a completion day", { field: "completedOn" });
     output = {
@@ -144,8 +196,15 @@ async function applyTaskRules(context: ItemPreWriteTransformContext): Promise<Re
       completedOn: Object.hasOwn(patch, "completedOn") ? patch.completedOn : today,
       completedAt: now.toISO(),
     };
-  } else if (leavingDone) {
+  } else if (leavingClosed) {
     output = { ...output, completedOn: null, completedAt: null };
+    // A reopened task is on today again, from the day it was first planned for.
+    const date = Object.hasOwn(output, "date") ? output.date : old.date;
+    const series = Object.hasOwn(output, "seriesId") ? output.seriesId : old.seriesId;
+    if (typeof date === "string" && date !== "" && date < today && !(typeof series === "string" && series !== "")) {
+      const reopened = { ...old, ...output, status: "notDone", effectiveDate: old.effectiveDate ?? date };
+      output = { ...output, date: today, ...firstPlannedDay(reopened, today) };
+    }
   }
   if (stored && Object.hasOwn(patch, "date")) output = { ...output, ...taskSinceRule(old, output, today) };
   if (reopenedOccurrence && typeof old.seriesId === "string" && typeof old.occurrenceDate === "string") {
@@ -154,11 +213,63 @@ async function applyTaskRules(context: ItemPreWriteTransformContext): Promise<Re
     const series = await getTaskRecurrenceBySeriesId(client, old.seriesId, true);
     if (series) {
       const occurrenceDate = old.occurrenceDate;
-      const next = firstOccurrenceAfter(series.rule, occurrenceDate, occurrenceDate, occurrenceDate);
-      if (next <= today) output = { ...output, status: "missed" };
+      const next = firstOccurrenceAfter(
+        series.rule,
+        occurrenceDate,
+        occurrenceDate,
+        occurrenceDate,
+        series.anchorDate ?? occurrenceDate,
+      );
+      if (next !== null && next <= today) output = { ...output, status: "missed" };
     }
   }
-  return output;
+  return withTrail(context, output, { leavingClosed, today });
+}
+
+/**
+ * Records, for a user's or agent's write to a task on a chain of days (it has a `since`), the time that applies from
+ * the day it was set, and what changed in its log. A write that already names `sinceTime` (a trusted route writing
+ * the trail itself) and a system write are left alone.
+ */
+function withTrail(
+  context: ItemPreWriteTransformContext,
+  output: Record<string, unknown>,
+  state: { leavingClosed: boolean; today: string },
+): Record<string, unknown> {
+  const { stored, patch } = context;
+  if (stored === null || context.writer.writerKind === "system" || Object.hasOwn(patch, "sinceTime")) return output;
+  const old = stored.properties;
+  const chainStart = Object.hasOwn(output, "since") ? output.since : old.since;
+  if (typeof chainStart !== "string" || chainStart === "") return output;
+  const at = new Date().toISOString();
+  let trail: Trail = readTrail(Object.hasOwn(output, "sinceTime") ? output.sinceTime : old.sinceTime);
+  const before = JSON.stringify(trail);
+  const resulting = (key: "timeFrom" | "timeTo"): string | null => {
+    const value = Object.hasOwn(output, key) ? output[key] : old[key];
+    return typeof value === "string" && value !== "" ? value : null;
+  };
+  const from = resulting("timeFrom");
+  const to = resulting("timeTo");
+  const day = typeof output.date === "string" && output.date !== "" ? output.date : old.date;
+  const oldFrom = typeof old.timeFrom === "string" && old.timeFrom !== "" ? old.timeFrom : null;
+  const oldTo = typeof old.timeTo === "string" && old.timeTo !== "" ? old.timeTo : null;
+  if (typeof day === "string" && day !== "" && (from !== oldFrom || to !== oldTo)) {
+    trail = appendLog(withSegment(trail, day, from, to), { at, kind: "time", day, from, to });
+  }
+  // The day the task lands on: a day before today given by the write lands on today.
+  const landed = Object.hasOwn(output, "date") ? output.date : patch.date;
+  if (
+    Object.hasOwn(patch, "date") &&
+    typeof landed === "string" &&
+    typeof old.date === "string" &&
+    old.date !== "" &&
+    landed !== old.date
+  ) {
+    trail = appendLog(trail, { at, kind: "date", fromDay: old.date, day: landed });
+  }
+  if (state.leavingClosed) trail = appendLog(trail, { at, kind: "reopened", day: state.today });
+  if (JSON.stringify(trail) === before) return output;
+  return { ...output, sinceTime: trailToStored(trail) };
 }
 
 /** `null`, empty and non-strings are refused; which strings are allowed is `assertSelectValuesKnown`'s job. */

@@ -1,15 +1,15 @@
 // Maps the projection of `projectTaskOccurrences` to timeline entries; computes no recurrence itself.
 import { DateTime } from "luxon";
 import type { PoolClient } from "pg";
-import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { projectTaskOccurrences, type ProjectedTaskOccurrence } from "../tasks/projectTaskOccurrences.js";
 import { logger } from "./logger.js";
 import {
   effectiveTo,
-  readCalendarIds,
   readOrphanedSeriesTaskRows,
   readSchedule,
+  resolveProjectColors,
+  reminderInputs,
   toShownTaskItems,
   type StoredRow,
 } from "./timelineRead.js";
@@ -84,6 +84,7 @@ function virtualEntry(
     calendarId: tasksCalendarId,
     status,
     place: null,
+    ...reminderInputs("task", occurrence.properties),
     project: null,
     people: [],
     transcript: null,
@@ -103,19 +104,64 @@ function virtualEntry(
 }
 
 function storedRows(occurrences: StoredOccurrence[]): StoredRow[] {
-  return occurrences
-    .filter(({ item }) => item.properties.status !== "wontDo")
-    .map(({ item }) => ({
-      id: item.id,
-      properties: item.properties,
-      updated_at: new Date(item.updatedAt),
-      version: item.version,
-    }));
+  return occurrences.map(({ item }) => ({
+    id: item.id,
+    properties: item.properties,
+    updated_at: new Date(item.updatedAt),
+    version: item.version,
+  }));
 }
 
 interface OccurrenceKey {
   seriesId: string;
   occurrenceDate: string | null;
+}
+
+/**
+ * One Project per series: the latest-edited stored occurrence that has a Project decides it for every occurrence of
+ * the series, stored or virtual, past or future, so moving a recurring task into a Project moves them all.
+ * A series with no Project on any occurrence keeps what its entries show.
+ */
+async function applySeriesProjects(
+  client: PoolClient,
+  tasksDatabaseId: string,
+  context: CalendarTimelineContext,
+  entries: CalendarTaskOccurrence[],
+): Promise<void> {
+  const seriesIds = [...new Set(entries.map((entry) => entry.seriesId))];
+  if (seriesIds.length === 0) return;
+  const { rows } = await client.query<{ series_id: string; project_id: string }>(
+    `SELECT DISTINCT ON (s.series_id) s.series_id,
+            CASE WHEN d.property_id_a = p.id THEN e.item_b ELSE e.item_a END AS project_id
+       FROM (SELECT i.id, i.updated_at, i.properties->>'seriesId' AS series_id
+               FROM items i
+              WHERE i.database_id = $1 AND i.deleted_at IS NULL AND i.properties->>'seriesId' = ANY($2::text[])) s
+       JOIN properties p ON p.database_id = $1 AND p.type = 'relation' AND p.key = 'project'
+       JOIN relation_definitions d ON p.id IN (d.property_id_a, d.property_id_b)
+       JOIN item_relations e ON e.relation_definition_id = d.id
+        AND ((d.property_id_a = p.id AND e.item_a = s.id) OR (d.property_id_b = p.id AND e.item_b = s.id))
+      ORDER BY s.series_id, s.updated_at DESC, e.id`,
+    [tasksDatabaseId, seriesIds],
+  );
+  if (rows.length === 0) return;
+  const projects = await context.lookups.itemsByIds([...new Set(rows.map((row) => row.project_id))]);
+  const colors = await resolveProjectColors(context.lookups, projects);
+  const byId = new Map(projects.map((project) => [project.id, project]));
+  const projectOfSeries = new Map<string, { id: string; name: string; color: string | null }>();
+  for (const row of rows) {
+    const project = byId.get(row.project_id);
+    if (project === undefined) continue;
+    const name = project.properties.name;
+    projectOfSeries.set(row.series_id, {
+      id: project.id,
+      name: typeof name === "string" ? name : "",
+      color: colors.get(project.id) ?? null,
+    });
+  }
+  for (const entry of entries) {
+    const project = projectOfSeries.get(entry.seriesId);
+    if (project !== undefined) entry.project = project;
+  }
 }
 
 /**
@@ -128,7 +174,7 @@ export async function readTaskOccurrenceTimelineItems(
   client: PoolClient,
   context: CalendarTimelineContext,
 ): Promise<CalendarTaskOccurrence[]> {
-  const tasks = await getDatabaseByModuleId(client, TASKS_MODULE_ID);
+  const tasks = await context.lookups.database(TASKS_MODULE_ID);
   if (!tasks) return [];
   const projected: ProjectedTaskOccurrence[] = [];
   for (const window of projectionWindows(context.from, context.to)) {
@@ -139,7 +185,7 @@ export async function readTaskOccurrenceTimelineItems(
 
   const entries: CalendarTaskOccurrence[] = [];
   if (virtual.length > 0) {
-    const { tasksCalendarId } = await readCalendarIds(client);
+    const tasksCalendarId = (await context.lookups.calendarIds()).systemCalendarIds.get("tasks") ?? null;
     for (const occurrence of virtual) {
       const entry = virtualEntry(occurrence, tasks.id, tasksCalendarId, context);
       if (entry !== null) entries.push(entry);
@@ -170,5 +216,6 @@ export async function readTaskOccurrenceTimelineItems(
       overridden: true,
     });
   }
+  await applySeriesProjects(client, tasks.id, context, entries);
   return entries;
 }

@@ -6,6 +6,9 @@ import { fixedRecurrenceRuleSchema, type FixedRecurrenceRule } from "../tasks/ta
 
 export const EVENT_RECURRENCE_PROPERTY_KEY = "recurrence";
 
+/** The inclusive last day of a series with a `recurrence` rule. */
+export const EVENT_RECURRENCE_END_PROPERTY_KEY = "recurrenceEnd";
+
 /** Every fixed Tasks rule except the yearly one, which Events do not build. */
 export type EventRecurrenceRule = Exclude<FixedRecurrenceRule, { kind: "yearDates" }>;
 

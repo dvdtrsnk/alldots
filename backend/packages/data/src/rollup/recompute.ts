@@ -1,6 +1,6 @@
 // Rollup recompute scheduling and execution: job keys, per-cell/backfill/per-edge enqueues, and the task handlers.
 import type { Pool, PoolClient } from "pg";
-import { CORE_TASK_NAMES, enqueueJob } from "@semprec/queue";
+import { CORE_TASK_NAMES, enqueueJob } from "@alldots/queue";
 import { runAfterCommit, withTransaction, type Queryable } from "../db/pool.js";
 import { getProperty } from "../chokePoint/propertiesStore.js";
 import * as propertiesStore from "../chokePoint/propertiesStore.js";
@@ -10,6 +10,7 @@ import { findDependenciesByRelationDefinition, getRollupDependency } from "./dep
 import { parseRollupConfig, type RollupAggregation } from "./config.js";
 import { tenantLane } from "../tenancy/tenantLane.js";
 import { notifyInvalidation } from "../realtimeHook.js";
+import { guardedDateTime } from "../views/storedValueGuards.js";
 
 const ROLLUP_RECOMPUTE_LANE = "rollup-recompute";
 const ROLLUP_BACKFILL_LANE = "rollup-backfill";
@@ -53,9 +54,9 @@ export async function enqueueRollupBackfill(client: Queryable, rollupPropertyId:
   );
 }
 
-// `date` values are unvalidated JSON strings; a garbage one is skipped rather than failing the `::timestamptz` cast.
-const ISO_DATE_PATTERN = "'^\\d{4}-\\d{2}-\\d{2}(T[\\d:.+\\-Z]*)?$'";
-const GUARDED_TIMESTAMP = `(CASE WHEN (t.properties ->> $3) ~ ${ISO_DATE_PATTERN} THEN (t.properties ->> $3)::timestamptz END)`;
+// `date` values are unvalidated JSON strings; one that does not read as a timestamp is skipped rather than failing
+// the `::timestamptz` cast.
+const GUARDED_TIMESTAMP = guardedDateTime("t.properties ->> $3", "timestamptz");
 
 function aggregationSql(aggregation: RollupAggregation): { select: string } {
   switch (aggregation) {

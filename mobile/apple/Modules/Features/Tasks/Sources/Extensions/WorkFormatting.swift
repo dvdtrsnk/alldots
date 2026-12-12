@@ -25,13 +25,20 @@ enum WorkFormatting {
         locale: Locale = .current
     ) -> String {
         if let word = relativeWord(day, today: today, calendar: calendar) { return word }
-        return compactDay(day, calendar: calendar, locale: locale)
+        return compactDay(day, today: today, calendar: calendar, locale: locale)
     }
 
-    /// The weekday and the day without a relative word (`čt 22. 10.`), or `day` itself when it is no day.
-    static func compactDay(_ day: String, calendar: Calendar = .current, locale: Locale = .current) -> String {
+    /// The weekday and the day without a relative word (`čt 22. 10.`), with its year when that is not today's
+    /// (`čt 25. 11. 2027`), or `day` itself when it is no day.
+    static func compactDay(
+        _ day: String,
+        today: String,
+        calendar: Calendar = .current,
+        locale: Locale = .current
+    ) -> String {
         guard let date = date(day, calendar: calendar) else { return day }
-        return date.formatted(.dateTime.weekday(.abbreviated).day().month(.defaultDigits).locale(locale))
+        let style = Date.FormatStyle.dateTime.weekday(.abbreviated).day().month(.defaultDigits).locale(locale)
+        return date.formatted(day.prefix(4) != today.prefix(4) ? style.year() : style)
     }
 
     /// The day as the Datum row of the sheet writes it: `Dnes, pátek 16. 10.`, or `Pátek 16. 10.`.
@@ -42,7 +49,10 @@ enum WorkFormatting {
         locale: Locale = .current
     ) -> String {
         guard let date = date(day, calendar: calendar) else { return day }
-        let long = date.formatted(.dateTime.weekday(.wide).day().month(.defaultDigits).locale(locale))
+        // A day in another year than today names its year, so a preview reaching into next year reads unambiguously.
+        let otherYear = day.prefix(4) != today.prefix(4)
+        let style = Date.FormatStyle.dateTime.weekday(.wide).day().month(.defaultDigits).locale(locale)
+        let long = date.formatted(otherYear ? style.year() : style)
         if let word = relativeWord(day, today: today, calendar: calendar) {
             return String(format: String(localized: "day.relativeLong", bundle: .module), locale: locale, word, long)
         }
@@ -91,7 +101,13 @@ enum WorkFormatting {
             parts.append(contentsOf: whenParts(of: row, in: group, today: today, calendar: calendar, locale: locale))
         }
         if let project = row.projectTitle { parts.append(project) }
-        if row.repeats != .never { parts.append("↻ " + repeatTitle(row.repeats).lowercased(with: locale)) }
+        if row.repeats != .never {
+            let title = RepeatRuleFormatting.title(
+                row.repeats, rule: row.repeatRule, calendar: calendar, locale: locale
+            )
+            // Only the first letter: the rest may hold weekday or month names, which English capitalizes.
+            parts.append("↻ " + title.prefix(1).lowercased(with: locale) + title.dropFirst())
+        }
         return parts.joined(separator: " · ")
     }
 
@@ -100,7 +116,7 @@ enum WorkFormatting {
         if distance(from: today, to: day, calendar: calendar) == -1 {
             return String(localized: "task.movedFromYesterday", bundle: .module)
         }
-        let compact = compactDay(day, calendar: calendar, locale: locale)
+        let compact = compactDay(day, today: today, calendar: calendar, locale: locale)
         return String(format: String(localized: "task.movedFrom", bundle: .module), locale: locale, compact)
     }
 
@@ -128,12 +144,14 @@ enum WorkFormatting {
         case .weekdays: String(localized: "repeat.weekdays", bundle: .module)
         case .weekly: String(localized: "repeat.weekly", bundle: .module)
         case .monthly: String(localized: "repeat.monthly", bundle: .module)
+        case .yearly: String(localized: "repeat.yearly", bundle: .module)
         case .custom: String(localized: "repeat.custom", bundle: .module)
         }
     }
 
     // MARK: - Dates
-    private static func date(_ day: String, calendar: Calendar) -> Date? {
+    /// The date of the `yyyy-MM-dd` day; nil when it is no day.
+    static func date(_ day: String, calendar: Calendar) -> Date? {
         let numbers = day.split(separator: "-").compactMap { Int($0) }
         guard numbers.count == 3 else { return nil }
         return calendar.date(from: DateComponents(year: numbers[0], month: numbers[1], day: numbers[2]))

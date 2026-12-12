@@ -4,11 +4,14 @@ import { getTenantZeroId, tenantZeroSessionOptions } from "./tenantFixtures.js";
 // Test-only re-exports of production writers for cross-package fixtures, kept off the production entry point.
 export { storeCredential } from "../credentials/externalCredentialsStore.js";
 export { ensureMailAccountSyncState, recordProviderAccountAddress } from "../mail/mailAccountSyncStateStore.js";
+export { ensureMailFolderSyncState, recordBackfill, recordReconcile } from "../mail/mailFolderSyncStateStore.js";
 export { writeMailboxAddresses } from "../mail/mailboxAddresses.js";
 export { ensureFolderItem } from "../mail/folderDiscovery.js";
 export { ingestEmailMessage } from "../mail/ingest.js";
 export { createThreadTask } from "../mail/threadTasks.js";
 export { reconcileGmailAccount, type GmailMailClient } from "../mail/gmailReconcile.js";
+export { gmailHistory, recentGmailListing } from "./gmailListing.js";
+export { UNGUARDED_MAIL_SYNC_PASS } from "./mailSyncPass.js";
 export {
   bindToTenantZero,
   createRuntimeRolePool,
@@ -21,6 +24,7 @@ export {
   tenantZeroSessionOptions,
   withTenantTransaction,
 } from "./tenantFixtures.js";
+export { enableAppModulesForTest, setAppModulesForTest } from "./appModuleFixtures.js";
 export { insertItemsWithIds } from "./itemFixtures.js";
 export { createTestModuleItem, createTestProjectItem } from "./projectFixtures.js";
 export { recordingTransport, sendAdapters, transportFor } from "./mailSendFakes.js";
@@ -102,3 +106,4 @@ export {
   reviseProposalWithClient,
   updateProposalValuesWithClient,
 } from "../inbox/proposalActions.js";
+export { pinServerDay } from "./pinServerDay.js";

@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Pool } from "pg";
-import { runInTenant } from "@semprec/shared";
+import { runInTenant } from "@alldots/shared";
 import "../domainWriteHooks.js";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
 import { withTransaction } from "../db/pool.js";
@@ -63,7 +63,7 @@ const occurrence = (tenantId: string, tasks: string, seriesId: string, occurrenc
 describe("projectTaskOccurrences (issue #1672)", () => {
   beforeAll(async () => {
     admin = getTestPool();
-    pool = await createRuntimeRolePool(admin, "semprec_data");
+    pool = await createRuntimeRolePool(admin, "alldots_data");
   });
   beforeEach(async () => {
     await resetDatabase(admin);
@@ -122,12 +122,24 @@ describe("projectTaskOccurrences (issue #1672)", () => {
         timeFrom: null,
         timeTo: null,
         notifications: false,
+        alarm: false,
         flagged: true,
         description: null,
         date: "2026-10-17",
         status: "notDone",
       },
     });
+  });
+
+  it("a stored occurrence moved into the range from before it is returned once, without a virtual one beside it", async () => {
+    const { tasks, seriesId } = await seriesStartingOn(tenant, "2026-10-12", { kind: "weekdays", days: ["mon"] });
+    const stored = await occurrence(tenant, tasks, seriesId, "2026-10-19", "notDone");
+    await runInTenant(tenant, () =>
+      cp.updateItem({ databaseId: tasks, itemId: stored, propertiesPatch: { date: "2026-10-22" } }),
+    );
+
+    const projected = await project(tenant, "2026-10-21", "2026-10-23", "2026-10-16");
+    expect(projected.map((o) => (o.virtual ? `virtual ${o.occurrenceDate}` : o.item.id))).toEqual([stored]);
   });
 
   it("a stored missed occurrence is returned as the item", async () => {
@@ -256,7 +268,7 @@ describe("projectTaskOccurrences (issue #1672)", () => {
   });
 
   it("reads with one query per kind whatever the range, and with one when there is no series", async () => {
-    const counted = await createRuntimeRolePool(admin, "semprec_data");
+    const counted = await createRuntimeRolePool(admin, "alldots_data");
     try {
       const countQueries = (from: string, to: string) =>
         runInTenant(tenant, () =>

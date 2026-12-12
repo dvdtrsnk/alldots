@@ -157,6 +157,21 @@ describe("verify: the SwiftLint pin", () => {
 describe("verify: the apple step's commands", { skip: !onAppleSilicon && "verify's apple step runs on Apple silicon only" }, () => {
   const UDID = "0A1B2C3D-0000-4000-8000-00000000A1B2";
   const END = "<end of call>";
+  /** The testing environment of a test target as build-for-testing writes it into the macOS xctestrun. */
+  const TESTING_ENVIRONMENT = {
+    DYLD_FRAMEWORK_PATH: "__TESTROOT__/Debug:__SHAREDFRAMEWORKS__",
+    DYLD_LIBRARY_PATH: "__TESTROOT__/Debug:__PLATFORMS__/MacOSX.platform/Developer/usr/lib",
+    __XPC_DYLD_FRAMEWORK_PATH: "__TESTROOT__/Debug",
+    __XPC_DYLD_LIBRARY_PATH: "__TESTROOT__/Debug",
+    XCODE_SCHEME_NAME: "Alldots",
+  };
+  const environmentXml = Object.entries(TESTING_ENVIRONMENT)
+    .map(([key, value]) => `<key>${key}</key><string>${value}</string>`)
+    .join("");
+  const targetXml = (argumentsXml) =>
+    `<dict>${argumentsXml}<key>TestingEnvironmentVariables</key><dict>${environmentXml}</dict></dict>`;
+  const XCTESTRUN = `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict><key>CoreKitTests</key>${targetXml("<key>CommandLineArguments</key><array><string>-AppleLocale</string><string>en_US</string></array>")}<key>AlldotsTests</key>${targetXml("")}<key>__xctestrun_metadata__</key><dict><key>FormatVersion</key><integer>1</integer></dict></dict></plist>`;
   /**
    * Runs `verify apple` plus `args` with fake Apple tools that succeed. The fake xcodebuild records each call's
    * arguments; a test writes a result bundle whose summary reports one passed test, `uiTestsPassed` for the UI test
@@ -173,14 +188,22 @@ describe("verify: the apple step's commands", { skip: !onAppleSilicon && "verify
       `#!/bin/sh
 [ "$1" = -version ] && { echo "Xcode 26.0"; echo "Build version 17A1"; exit 0; }
 printf '%s\\n' "$@" '${END}' >>"$CALLS"
-[ "$1" = test ] || exit 0
 action=$1
 while [ $# -gt 1 ]; do
-    case $1 in -scheme) scheme=$2 ;; -resultBundlePath) bundle=$2 ;; esac
+    case $1 in
+        -scheme) scheme=$2 ;; -resultBundlePath) bundle=$2 ;; -derivedDataPath) derived=$2 ;; -destination) destination=$2 ;;
+    esac
     shift
 done
+if [ "$action" = build-for-testing ] && [ "$destination" = platform=macOS,arch=arm64 ]; then
+    mkdir -p "$derived/Build/Products"
+    cat >"$derived/Build/Products/\${scheme}_macosx27.2-arm64.xctestrun" <<'PLIST'
+${XCTESTRUN}
+PLIST
+fi
+[ "$action" = test ] || [ "$action" = test-without-building ] || exit 0
 passed=1
-[ "$scheme" = SemprecUITests ] && passed=$UI_TESTS_PASSED
+[ "$scheme" = AlldotsUITests ] && passed=$UI_TESTS_PASSED
 mkdir -p "$bundle" && printf '{"passedTests":%s,"failedTests":0}' "$passed" >"$bundle/summary.json"
 `,
       true,
@@ -222,18 +245,21 @@ exit 1
   };
 
   const BUILDS = ["Debug", "Release"].flatMap((configuration) =>
-    ["iOS Simulator", "iOS", "macOS"].map((platform) => `build Semprec ${configuration} generic/platform=${platform} unsigned`),
+    ["iOS Simulator", "iOS", "macOS"].map((platform) => `build Alldots ${configuration} generic/platform=${platform} unsigned`),
   );
 
-  /** The UI test target is iOS only and outside the Semprec scheme, so verify builds it without a device. */
-  const UI_TEST_BUILD = "build-for-testing SemprecUITests - generic/platform=iOS Simulator unsigned";
+  /** The UI test target is iOS only and outside the Alldots scheme, so verify builds it without a device. */
+  const UI_TEST_BUILD = "build-for-testing AlldotsUITests - generic/platform=iOS Simulator unsigned";
+
+  /** On macOS the tests are built, then run from a copy of their xctestrun. */
+  const MACOS_TESTS = ["build-for-testing Alldots - platform=macOS,arch=arm64", "test-without-building - - platform=macOS,arch=arm64"];
 
   it("builds Debug and Release for the iOS Simulator, an iOS device and macOS, then the UI tests, then tests on macOS", () => {
     const { status, output, root, xcodebuild } = verifyApple();
     assert.equal(status, 0, output);
-    assert.deepEqual(xcodebuild.map(shown), [...BUILDS, UI_TEST_BUILD, "test Semprec - platform=macOS,arch=arm64"], output);
-    for (const call of xcodebuild) {
-      assert.equal(call[call.indexOf("-workspace") + 1], "Semprec.xcworkspace", call.join(" "));
+    assert.deepEqual(xcodebuild.map(shown), [...BUILDS, UI_TEST_BUILD, ...MACOS_TESTS], output);
+    for (const call of xcodebuild.filter((call) => call[0] !== "test-without-building")) {
+      assert.equal(call[call.indexOf("-workspace") + 1], "Alldots.xcworkspace", call.join(" "));
       assert.equal(call[call.indexOf("-derivedDataPath") + 1], path.join(root, "apple/build/DerivedData"), call.join(" "));
     }
     for (const configuration of ["Debug", "Release"]) {
@@ -241,18 +267,45 @@ exit 1
     }
   });
 
+  it("runs the macOS tests from a copy of their xctestrun that loads no framework from the build products directory and does not symbolicate in the test host", () => {
+    const { status, output, root, xcodebuild } = verifyApple();
+    assert.equal(status, 0, output);
+    const products = path.join(root, "apple/build/DerivedData/Build/Products");
+    const copy = path.join(products, "Alldots_macosx-bundled.xctestrun");
+    const run = xcodebuild.find((call) => call[0] === "test-without-building");
+    assert.equal(run[run.indexOf("-xctestrun") + 1], copy, run.join(" "));
+    const converted = spawnSync("plutil", ["-convert", "json", "-o", "-", copy], { encoding: "utf8" });
+    assert.equal(converted.status, 0, converted.stderr);
+    const xctestrun = JSON.parse(converted.stdout);
+    for (const target of ["CoreKitTests", "AlldotsTests"]) {
+      assert.deepEqual(
+        xctestrun[target].TestingEnvironmentVariables,
+        {
+          DYLD_FRAMEWORK_PATH: "__SHAREDFRAMEWORKS__",
+          DYLD_LIBRARY_PATH: "__PLATFORMS__/MacOSX.platform/Developer/usr/lib",
+          XCODE_SCHEME_NAME: "Alldots",
+        },
+        target,
+      );
+    }
+    const symbolication = ["-XCTDisableAggressiveSymbolication", "YES"];
+    assert.deepEqual(xctestrun.CoreKitTests.CommandLineArguments, ["-AppleLocale", "en_US", ...symbolication]);
+    assert.deepEqual(xctestrun.AlldotsTests.CommandLineArguments, symbolication);
+    assert.deepEqual(xctestrun.__xctestrun_metadata__, { FormatVersion: 1 });
+  });
+
   it("lists the tests and the UI tests on an iOS simulator as NOT RUN without --ios-simulator, naming the flag", () => {
     const { output } = verifyApple();
     assert.match(output, /^  NOT RUN +test on an iOS simulator +pass --ios-simulator <UDID> to run it$/m, output);
-    assert.match(output, /^  NOT RUN +UI tests on an iOS simulator +pass --ios-simulator <UDID> to run it; SemprecUITests runs on iOS only$/m, output);
+    assert.match(output, /^  NOT RUN +UI tests on an iOS simulator +pass --ios-simulator <UDID> to run it; AlldotsUITests runs on iOS only$/m, output);
   });
 
-  it("runs the Semprec tests and then the SemprecUITests scheme on the simulator --ios-simulator names", () => {
+  it("runs the Alldots tests and then the AlldotsUITests scheme on the simulator --ios-simulator names", () => {
     const { status, output, xcodebuild } = verifyApple(["--ios-simulator", UDID]);
     assert.equal(status, 0, output);
     assert.deepEqual(
       xcodebuild.map(shown),
-      [...BUILDS, UI_TEST_BUILD, "test Semprec - platform=macOS,arch=arm64", `test Semprec - id=${UDID}`, `test SemprecUITests - id=${UDID}`],
+      [...BUILDS, UI_TEST_BUILD, ...MACOS_TESTS, `test Alldots - id=${UDID}`, `test AlldotsUITests - id=${UDID}`],
       output,
     );
     assert.match(output, new RegExp(`^  PASS +UI tests on iOS simulator ${UDID} +\\d+s +1 tests passed$`, "m"), output);
@@ -285,9 +338,9 @@ describe("kmp-framework: the SDK and the configuration", { skip: !onMac && "kmp-
   };
   const lines = (output) => output.trim().split("\n");
   const SDKS = [
-    { sdk: "iphoneos27.1", target: "IosArm64", core: "CoreKit.framework/Frameworks", app: "Semprec.app/Frameworks" },
-    { sdk: "iphonesimulator27.1", target: "IosSimulatorArm64", core: "CoreKit.framework/Frameworks", app: "Semprec.app/Frameworks" },
-    { sdk: "macosx27.0", target: "MacosArm64", core: "CoreKit.framework/Versions/A/Frameworks", app: "Semprec.app/Contents/Frameworks" },
+    { sdk: "iphoneos27.1", target: "IosArm64", core: "CoreKit.framework/Frameworks", app: "Alldots.app/Frameworks" },
+    { sdk: "iphonesimulator27.1", target: "IosSimulatorArm64", core: "CoreKit.framework/Frameworks", app: "Alldots.app/Frameworks" },
+    { sdk: "macosx27.0", target: "MacosArm64", core: "CoreKit.framework/Versions/A/Frameworks", app: "Alldots.app/Contents/Frameworks" },
   ];
 
   for (const { sdk, target, core } of SDKS) {
@@ -322,11 +375,11 @@ describe("kmp-framework: the SDK and the configuration", { skip: !onMac && "kmp-
 
   it("--embed refuses the other platform's frameworks folder and a target that is no app, without running Gradle", () => {
     const refused = [
-      { SDK_NAME: "iphoneos27.1", FRAMEWORKS_FOLDER_PATH: "Semprec.app/Contents/Frameworks", WRAPPER_EXTENSION: "app" },
-      { SDK_NAME: "iphonesimulator27.1", FRAMEWORKS_FOLDER_PATH: "Semprec.app/Contents/Frameworks", WRAPPER_EXTENSION: "app" },
-      { SDK_NAME: "macosx27.0", FRAMEWORKS_FOLDER_PATH: "Semprec.app/Frameworks", WRAPPER_EXTENSION: "app" },
+      { SDK_NAME: "iphoneos27.1", FRAMEWORKS_FOLDER_PATH: "Alldots.app/Contents/Frameworks", WRAPPER_EXTENSION: "app" },
+      { SDK_NAME: "iphonesimulator27.1", FRAMEWORKS_FOLDER_PATH: "Alldots.app/Contents/Frameworks", WRAPPER_EXTENSION: "app" },
+      { SDK_NAME: "macosx27.0", FRAMEWORKS_FOLDER_PATH: "Alldots.app/Frameworks", WRAPPER_EXTENSION: "app" },
       { SDK_NAME: "iphoneos27.1", FRAMEWORKS_FOLDER_PATH: "CoreKit.framework/Frameworks", WRAPPER_EXTENSION: "framework" },
-      { SDK_NAME: "macosx27.0", FRAMEWORKS_FOLDER_PATH: "Semprec.app/Contents/Frameworks" },
+      { SDK_NAME: "macosx27.0", FRAMEWORKS_FOLDER_PATH: "Alldots.app/Contents/Frameworks" },
     ];
     for (const env of refused) {
       const { status, output } = phase("--embed", env);

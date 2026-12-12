@@ -1,6 +1,6 @@
 import type { PoolClient } from "pg";
 import { NotFoundError, ValidationError } from "../errors.js";
-import { SEARCH_MAX_QUERY_LENGTH } from "@semprec/shared";
+import { SEARCH_MAX_QUERY_LENGTH } from "@alldots/shared";
 import type { ItemRow, PropertyRow, ViewItemRow, ViewRow } from "../types.js";
 import {
   countItems,
@@ -22,6 +22,7 @@ import {
   type SortProperties,
 } from "./sortCompiler.js";
 import { parseFilterNode, type FilterNode } from "./filterTree.js";
+import { isNumericText, isTimestampText } from "./storedValueGuards.js";
 import { parseSortConfig, sortConfigSchema, type SortSpec } from "./sortSpec.js";
 import { parseViewConfig, projectProperties, type ViewConfig } from "./viewConfig.js";
 import { excludeInheritedSensitiveItems } from "../agentGrants/agentDatabaseAccess.js";
@@ -58,9 +59,10 @@ export interface QueryViewOptions {
    */
   excludeInheritedSensitiveFor?: string;
   /**
-   * Sensitive databases an agent's project may not read: filtering on a relation into one or on a rollup aggregating
-   * one, or sorting by such a rollup, is refused with `ForbiddenError` (stored and request config alike). Absent for
-   * a person.
+   * Databases the reader may not reach through a filter, a sort, a grouping or a rollup: filtering on a relation into
+   * one or on a rollup aggregating one, or sorting by such a rollup, is refused with `ForbiddenError` (stored and
+   * request config alike). For an agent's project these are the sensitive databases it may not read plus the closed
+   * app-module databases, for an external client the closed app-module databases. Absent for a person.
    */
   closedDatabaseIds?: ReadonlySet<string>;
 }
@@ -101,30 +103,27 @@ function encodeSortCursor(
     v: sortSpecs.map((sort) => {
       // A system key's value is the timestamp at full precision, as its sort expression orders by.
       if (sort.system !== undefined) return sort.system === "createdAt" ? exact.createdAt : exact.updatedAt;
-      const source = properties.get(sort.property)?.type === "rollup" ? item.computed : item.properties;
-      return source[sort.property] ?? null;
+      const property = properties.get(sort.property);
+      const value = (property?.type === "rollup" ? item.computed : item.properties)[sort.property] ?? null;
+      return property !== undefined && !castableTo(sortKeyCast(property), value) ? null : value;
     }),
     id: item.id,
   };
   return Buffer.from(JSON.stringify(payload)).toString("base64url");
 }
 
-const NUMERIC_TEXT_RE = /^\s*[-+]?(\d+(\.\d*)?|\.\d+)([eE][-+]?\d+)?\s*$/;
-
 /**
- * Whether a cursor value survives the key's `::numeric`/`::timestamptz` cast, so a foreign value is a 400 rather
- * than a cast failure in the query. Other keys sort by uncast `properties ->> key` text and property values are not
- * type-checked on write, so any JSON value is a legitimate cursor value there.
+ * Whether a value can be a cursor value of the key's `::numeric`/`::timestamptz` sort, so a foreign value is a 400.
+ * A stored value that fails this reads as NULL in the sort, so the cursor carries `null` for it. Other keys sort by
+ * uncast `properties ->> key` text and property values are not type-checked on write, so any JSON value is a
+ * legitimate cursor value there.
  */
 function castableTo(cast: ReturnType<typeof sortKeyCast>, value: unknown): boolean {
   if (value === null) return true;
   if (cast === "::numeric") {
-    return (
-      (typeof value === "number" && Number.isFinite(value)) ||
-      (typeof value === "string" && NUMERIC_TEXT_RE.test(value))
-    );
+    return (typeof value === "number" && Number.isFinite(value)) || (typeof value === "string" && isNumericText(value));
   }
-  if (cast === "::timestamptz") return typeof value === "string" && !Number.isNaN(Date.parse(value));
+  if (cast === "::timestamptz") return typeof value === "string" && isTimestampText(value);
   return true;
 }
 

@@ -3,9 +3,9 @@ import { randomUUID } from "node:crypto";
 import { isAgentRunEventId, isUuid, type AgentDeltaChunk } from "./protocolV1.js";
 
 /** The one durable channel for every recoverable realtime message kind, distinguished by `type`. */
-export const REALTIME_CHANNEL = "semprec_events";
+export const REALTIME_CHANNEL = "alldots_events";
 /** Ephemeral typing traffic is deliberately isolated from durable realtime references. */
-export const AGENT_STREAM_CHANNEL = "semprec_agent_stream";
+export const AGENT_STREAM_CHANNEL = "alldots_agent_stream";
 const MAX_AGENT_STREAM_NOTIFY_BYTES = 7_500;
 const AGENT_STREAM_CHUNK_BYTES = 7_000;
 
@@ -24,11 +24,13 @@ export type RealtimeMessage =
       updatedAt: string;
       userId?: string;
     }
-  | { type: "invalidation"; scope: "schema"; databaseId: string; userId?: string }
+  | { type: "invalidation"; scope: "schema"; databaseId: string; userId?: string; appModuleSwitch?: true }
   | {
       type: "invalidation";
       scope: "relation";
       databaseId: string;
+      /** The database at the other end of the edge. It is not sent to a client; the sync server checks it. */
+      counterpartDatabaseId: string;
       itemId: string;
       propertyKey: string | null;
       op: "put" | "delete" | "metadata";
@@ -51,6 +53,7 @@ export type RealtimeMessage =
   | { type: "invalidation"; scope: "account"; userId: string }
   | { type: "invalidation"; scope: "overview" }
   | { type: "invalidation"; scope: "mcpServers" }
+  | { type: "invalidation"; scope: "appModules" }
   | {
       type: "invalidation";
       scope: "inboxCards";
@@ -188,6 +191,7 @@ export function parseRealtimeMessage(raw: unknown): RealtimeMessage | null {
       if (value.scope === "relation") {
         if (
           !isUuid(value.databaseId) ||
+          !isUuid(value.counterpartDatabaseId) ||
           !isUuid(value.itemId) ||
           !(value.propertyKey === null || typeof value.propertyKey === "string") ||
           !(value.op === "put" || value.op === "delete" || value.op === "metadata") ||
@@ -198,6 +202,7 @@ export function parseRealtimeMessage(raw: unknown): RealtimeMessage | null {
           type: "invalidation",
           scope: "relation",
           databaseId: value.databaseId,
+          counterpartDatabaseId: value.counterpartDatabaseId,
           itemId: value.itemId,
           propertyKey: value.propertyKey,
           op: value.op,
@@ -226,7 +231,13 @@ export function parseRealtimeMessage(raw: unknown): RealtimeMessage | null {
       }
       if (value.scope === "schema") {
         if (typeof value.databaseId === "string" && isOptionalString(value.userId)) {
-          return { type: "invalidation", scope: "schema", databaseId: value.databaseId, userId: value.userId };
+          return {
+            type: "invalidation",
+            scope: "schema",
+            databaseId: value.databaseId,
+            userId: value.userId,
+            ...(value.appModuleSwitch === true ? { appModuleSwitch: true } : {}),
+          };
         }
         return null;
       }
@@ -274,6 +285,9 @@ export function parseRealtimeMessage(raw: unknown): RealtimeMessage | null {
       }
       if (value.scope === "mcpServers") {
         return { type: "invalidation", scope: "mcpServers" };
+      }
+      if (value.scope === "appModules") {
+        return { type: "invalidation", scope: "appModules" };
       }
       if (value.scope === "notificationPreferences" || value.scope === "badgeCounts" || value.scope === "account") {
         // Per-user: no valid user means no socket it may go to, so it is malformed.
@@ -400,12 +414,12 @@ function parseEnvelope<M>(raw: unknown, parseMessage: (inner: unknown) => M | nu
   return message ? { tenantId: value.tenantId, message } : null;
 }
 
-/** Validates a `semprec_events` payload: a uuid `tenantId` and a valid `RealtimeMessage`, else `null`. */
+/** Validates a `alldots_events` payload: a uuid `tenantId` and a valid `RealtimeMessage`, else `null`. */
 export function parseRealtimeEnvelope(raw: unknown): RealtimeEnvelope<RealtimeMessage> | null {
   return parseEnvelope(raw, parseRealtimeMessage);
 }
 
-/** Validates a `semprec_agent_stream` payload: a uuid `tenantId` and a valid `AgentStreamMessage`, else `null`. */
+/** Validates a `alldots_agent_stream` payload: a uuid `tenantId` and a valid `AgentStreamMessage`, else `null`. */
 export function parseAgentStreamEnvelope(raw: unknown): RealtimeEnvelope<AgentStreamMessage> | null {
   return parseEnvelope(raw, parseAgentStreamMessage);
 }

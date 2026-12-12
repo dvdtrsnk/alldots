@@ -20,6 +20,8 @@ import { loadResolverLinkRules } from "../valueLinks/linkResolver.js";
 import { relinkResolverLink } from "../valueLinks/linkPropagation.js";
 import { withPropagationHop } from "../valueLinks/propagationContext.js";
 import { assertWriterDatabaseAccess } from "../agentGrants/agentDatabaseAccess.js";
+import { assertDatabaseAppModuleOpen } from "./databaseGuards.js";
+import { assertRelationDatabasesAppModuleOpen, loadRelationEdgeContext } from "./relationEdgeContext.js";
 
 export interface LinkInput {
   itemId: string;
@@ -134,6 +136,7 @@ export async function changeValueLinkWithClient(
   if (!visible) throw new NotFoundError("Item not found", { resource: "item", itemId: input.itemId });
   const item = await itemsStore.lockItemById(client, visible.databaseId, input.itemId);
   if (!item || item.deletedAt) throw new NotFoundError("Item not found", { resource: "item", itemId: input.itemId });
+  await assertDatabaseAppModuleOpen(client, item.databaseId);
   await assertWriterDatabaseAccess(client, identity, item.databaseId, "write", item.id);
   const link = await valueLinksStore.lockValueLink(client, item.id, input.propertyKey);
   if (!link) conflict();
@@ -157,6 +160,7 @@ export async function changeValueLinkWithClient(
     if (live === 0) conflict();
     const values = await withoutOmittedValues(client, link.ruleKey, sourced);
     if (property.type === "relation") {
+      await assertRelationDatabasesAppModuleOpen(client, await loadRelationEdgeContext(client, property.id));
       const definition = await relationsStore.getRelationDefinitionByPropertyId(client, property.id);
       if (!definition) conflict();
       const many =

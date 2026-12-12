@@ -8,7 +8,7 @@ import { openBlobFromRoots } from "../../blobs/openBlobFromRoots.js";
 import { LocalFsBlobStorageWriter } from "../blobStorage.js";
 
 it("keeps the stream failure when partial-byte cleanup also fails", async () => {
-  const root = await mkdtemp(join(tmpdir(), "semprec-storage-failure-"));
+  const root = await mkdtemp(join(tmpdir(), "alldots-storage-failure-"));
   try {
     const storage = new LocalFsBlobStorageWriter(root);
     const original = new Error("primary stream failure");
@@ -26,7 +26,7 @@ it("keeps the stream failure when partial-byte cleanup also fails", async () => 
 });
 
 it("opens real primary and alternate roots, preserves ranges and reports both missing", async () => {
-  const root = await mkdtemp(join(tmpdir(), "semprec-roots-"));
+  const root = await mkdtemp(join(tmpdir(), "alldots-roots-"));
   try {
     const primary = new LocalFsBlobStorageWriter(join(root, "primary"));
     const alternate = new LocalFsBlobStorageWriter(join(root, "alternate"));
@@ -54,7 +54,7 @@ it("opens real primary and alternate roots, preserves ranges and reports both mi
 });
 
 it("preserves a non-ENOENT primary error without opening the alternate", async () => {
-  const root = await mkdtemp(join(tmpdir(), "semprec-roots-error-"));
+  const root = await mkdtemp(join(tmpdir(), "alldots-roots-error-"));
   try {
     const primary = new LocalFsBlobStorageWriter(join(root, "primary"));
     const alternate = new LocalFsBlobStorageWriter(join(root, "alternate"));
@@ -459,6 +459,7 @@ it("reports an unobserved cleanup deadline and safely observes the eventual late
   const closed = new Promise<void>((resolve) => stream.once("close", resolve));
   vi.spyOn(primary, "readStream").mockReturnValue(stream);
   const second = vi.spyOn(alternate, "readStream");
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
   const opened = openBlobFromRoots({ primary, alternate, storageKey: "key" });
   const observed = opened.then(
     () => {},
@@ -467,6 +468,7 @@ it("reports an unobserved cleanup deadline and safely observes the eventual late
   try {
     await vi.waitFor(() => expect(release).toBeDefined());
     stream.emit("error", cleanup);
+    await vi.advanceTimersByTimeAsync(5_000);
     let failure: unknown;
     try {
       await opened;
@@ -488,9 +490,10 @@ it("reports an unobserved cleanup deadline and safely observes the eventual late
     await closed;
     expect(stream.listenerCount("error")).toBe(0);
     expect(stream.listenerCount("close")).toBe(0);
+    vi.useRealTimers();
     vi.restoreAllMocks();
   }
-}, 15_000);
+});
 
 it("refuses an already aborted open without opening either root", async () => {
   const primary = new LocalFsBlobStorageWriter("/unused-primary");
@@ -512,7 +515,7 @@ it("refuses an already aborted open without opening either root", async () => {
 it.each(["primary", "alternate"] as const)(
   "settles an aborted stalled %s initial read without admitting another root",
   async (stalledRoot) => {
-    const root = await mkdtemp(join(tmpdir(), "semprec-roots-abort-"));
+    const root = await mkdtemp(join(tmpdir(), "alldots-roots-abort-"));
     try {
       const primary = new LocalFsBlobStorageWriter(join(root, "primary"));
       const alternate = new LocalFsBlobStorageWriter(join(root, "alternate"));

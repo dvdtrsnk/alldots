@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Pool } from "pg";
-import { runInTenant } from "@semprec/shared";
+import { runInTenant } from "@alldots/shared";
 import { z } from "zod";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
@@ -169,7 +169,7 @@ async function runBlockedTogether<T>(
 describe("select options on schema-locked databases (issue #1699)", () => {
   beforeAll(async () => {
     admin = getTestPool();
-    runtime = await createRuntimeRolePool(admin, "semprec_data");
+    runtime = await createRuntimeRolePool(admin, "alldots_data");
     const role = await runtime.query<{ rolsuper: boolean; rolbypassrls: boolean }>(
       "SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user",
     );
@@ -520,6 +520,23 @@ describe("select options on schema-locked databases (issue #1699)", () => {
         ],
       });
       expect(invalidation).toHaveBeenCalledExactlyOnceWith({ scope: "schema", databaseId: tags.databaseId, userId });
+    });
+
+    it("stores an icon on an added option, replaces it, and clears it with null while the rest stays", async () => {
+      const tags = await healthProperty(first, "tags");
+      const added = await inFirst(() =>
+        chokePoint.addPropertyOption(tags.id, { label: "Domov", color: "#eb4d3d", icon: "house.fill" }),
+      );
+      expect(added).toEqual({ key: "domov", label: "Domov", color: "#EB4D3D", icon: "house.fill" });
+
+      const emoji = await inFirst(() => chokePoint.updatePropertyOption(tags.id, "domov", { icon: "🏠" }, "en"));
+      expect(emoji).toEqual({ key: "domov", label: "Domov", color: "#EB4D3D", icon: "🏠" });
+      expect((await stored(first, tags.id)).config).toEqual({
+        options: [...SEEDED_TAGS, { key: "domov", label: "Domov", color: "#EB4D3D", icon: "🏠" }],
+      });
+
+      const cleared = await inFirst(() => chokePoint.updatePropertyOption(tags.id, "domov", { icon: null }, "en"));
+      expect(cleared).toEqual({ key: "domov", label: "Domov", color: "#EB4D3D" });
     });
 
     it.each([

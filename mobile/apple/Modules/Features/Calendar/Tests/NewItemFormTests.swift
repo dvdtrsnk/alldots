@@ -22,6 +22,17 @@ final class NewItemFormTests: XCTestCase {
         XCTAssertEqual(form.endMinutes, NewItemForm.latestDefaultStart + 60)
     }
 
+    func testAGivenStartIsKeptWithinTheTimesWhoseHourFitsTheDay() {
+        let cases: [(given: Int, start: Int)] = [
+            (19 * 60, 19 * 60), (23 * 60, NewItemForm.latestDefaultStart), (-30, 0)
+        ]
+        for (given, start) in cases {
+            let form = NewItemForm(day: "2026-10-16", startMinutes: given, now: at(hour: 9, minute: 30), calendar: utc)
+            XCTAssertEqual(form.startMinutes, start, "given \(given)")
+            XCTAssertEqual(form.endMinutes, start + 60, "given \(given)")
+        }
+    }
+
     func testOnlyATitleWithTextCanBeSubmitted() {
         var form = makeForm()
         XCTAssertFalse(form.canSubmit)
@@ -43,6 +54,30 @@ final class NewItemFormTests: XCTestCase {
                 endMinutes: 660, place: "Karlín", calendarId: "work"
             )
         )
+    }
+
+    func testOnlyARepeatingEventCarriesTheDayItsRepeatEnds() {
+        var form = makeForm()
+        form.title = "Course"
+        form.repeatEnd = "2026-11-20"
+        XCTAssertEqual(form.draft.repeatEnd, "", "An event that does not repeat has no end of its repeat")
+        form.repeatRule = .daily
+        XCTAssertEqual(form.draft.repeatEnd, "2026-11-20")
+        form.kind = .task
+        XCTAssertEqual(form.draft.repeatEnd, "")
+        form.kind = .event
+        form.repeatEnd = nil
+        XCTAssertEqual(form.draft.repeatEnd, "")
+    }
+
+    func testMovingTheDayPastTheRepeatEndMovesTheEndToIt() {
+        var form = makeForm()
+        form.repeatRule = .weekly
+        form.repeatEnd = "2026-10-20"
+        form.moveDay(to: "2026-10-18")
+        XCTAssertEqual(form.repeatEnd, "2026-10-20")
+        form.moveDay(to: "2026-10-25")
+        XCTAssertEqual(form.repeatEnd, "2026-10-25")
     }
 
     func testAnEventWithoutATimeHasNoEnd() {

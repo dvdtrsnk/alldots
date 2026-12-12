@@ -2,6 +2,7 @@ import type { Pool, PoolClient } from "pg";
 import { requireAffectedRows, requireSingleRow, runAfterCommit } from "../db/pool.js";
 import { assertKnownValue } from "../dbRowValidation.js";
 import { notifySessionRevoked } from "../realtimeHook.js";
+import { lockUserTenantBinding } from "../tenancy/tenantsStore.js";
 import { SESSION_DEVICE_KINDS, SESSION_PLATFORMS, type SessionDeviceKind, type SessionRow } from "./types.js";
 
 /**
@@ -181,6 +182,49 @@ export async function revokeSessionsForDevice(
   if ((result.rowCount ?? 0) === 0) return [];
   for (const row of result.rows) fireSessionRevoked(client, row.id);
   return result.rows.map((row) => row.id);
+}
+
+/**
+ * How long a re-authentication with a linked identity confirms a sensitive write, and the most an identity provider's
+ * `auth_time` may be old for that re-authentication to count.
+ */
+export const REAUTHENTICATION_WINDOW_SECONDS = 300;
+
+/**
+ * Marks an active session of `userId` re-authenticated now; `false` when it is revoked, expired or not the user's. The
+ * caller has locked the user and tenant rows (`lockUserTenantBinding`) first.
+ */
+export async function markSessionReauthenticated(
+  client: PoolClient,
+  input: { userId: string; sessionId: string },
+): Promise<boolean> {
+  const { rowCount } = await client.query(
+    `UPDATE sessions SET reauthenticated_at = now()
+      WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL AND expires_at > now()`,
+    [input.sessionId, input.userId],
+  );
+  return rowCount === 1;
+}
+
+/**
+ * The one decision whether a write may rely on a re-authentication: `sessionId` is an active session of `userId` marked
+ * at most `REAUTHENTICATION_WINDOW_SECONDS` ago. Runs in the transaction of that write and locks, in this order, the
+ * user row, the tenant row (`lockUserTenantBinding`) and the session row (`FOR SHARE`), so a revocation or a new mark
+ * of the session waits for the write's commit.
+ */
+export async function isRecentlyReauthenticated(
+  client: PoolClient,
+  input: { userId: string; sessionId: string },
+): Promise<boolean> {
+  if (!(await lockUserTenantBinding(client, input.userId))) return false;
+  const { rows } = await client.query<{ id: string }>(
+    `SELECT id FROM sessions
+      WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL AND expires_at > now()
+        AND reauthenticated_at > now() - make_interval(secs => $3::double precision)
+        FOR SHARE`,
+    [input.sessionId, input.userId, REAUTHENTICATION_WINDOW_SECONDS],
+  );
+  return rows.length === 1;
 }
 
 /** Heartbeat fallback for sockets whose LISTEN connection missed the revocation NOTIFY. */

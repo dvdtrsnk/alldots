@@ -16,7 +16,7 @@ import { applyRollupConfig } from "../rollup/config.js";
 import { enqueueRollupBackfill } from "../rollup/recompute.js";
 import { assertRelationDeletable, assertSourceDeletable, assertSourceRetypeAllowed } from "../rollup/mirror.js";
 import { enqueuePropertyTypeMigration, isConversionSupported } from "../migrationJob/propertyTypeMigration.js";
-import { currentTenantScope } from "@semprec/shared";
+import { currentTenantScope } from "@alldots/shared";
 import { enqueueItemSearchBackfill } from "../search/itemSearchBackfill.js";
 import { EMAILS_MODULE_ID } from "../seed/emailModuleKeys.js";
 import {
@@ -35,17 +35,16 @@ import {
 import { loadFullModuleRegistry } from "../manifest/fullModuleRegistry.js";
 
 /**
- * After a property changes, its database's search documents are rebuilt by the backfill
- * (`onlyMissing: false`) queued in this transaction, so existing values become searchable or stop
- * being. The job key names the database, so repeated writes collapse. Emails are not reindexed (mail
- * owns their rows). Outside a tenant scope the job cannot be keyed, so nothing is queued.
+ * After a property changes, its database's search documents are rebuilt by the backfill queued in
+ * this transaction, so existing values become searchable or stop being. The job key names the
+ * database, so repeated writes collapse. Emails are not reindexed (mail owns their rows). Outside a tenant scope the job cannot be keyed, so nothing is queued.
  */
-async function enqueuePropertySearchReindex(client: PoolClient, databaseIds: Iterable<string>): Promise<void> {
+export async function enqueuePropertySearchReindex(client: PoolClient, databaseIds: Iterable<string>): Promise<void> {
   if (currentTenantScope()?.kind !== "tenant") return;
   for (const databaseId of new Set(databaseIds)) {
     const database = await databasesStore.getDatabase(client, databaseId);
     if (!database || database.ownerModuleId === EMAILS_MODULE_ID) continue;
-    await enqueueItemSearchBackfill(client, { databaseId, onlyMissing: false });
+    await enqueueItemSearchBackfill(client, { databaseId });
   }
 }
 
@@ -119,13 +118,13 @@ export async function propertyDeleteWithClient(
   } else {
     await assertSourceDeletable(client, property.databaseId, property.key);
   }
-  await propertiesStore.deleteProperty(client, id);
+  const deleted = await propertiesStore.deleteProperty(client, id);
   await enqueuePropertySearchReindex(client, invalidatedDatabaseIds);
   runAfterCommit(client, () => {
     for (const databaseId of invalidatedDatabaseIds)
       notifyInvalidation({ scope: "schema", databaseId, userId: actingUserId });
   });
-  return property;
+  return deleted;
 }
 
 /** Shared by `updatePropertyConfig` and `updateProperty`, so the latter runs it in one transaction with a rename/retype. */
@@ -385,7 +384,7 @@ export function createPropertyOps(deps: Pick<ChokePointDeps, "pool" | "computedK
      */
     async addPropertyOption(
       propertyId: string,
-      input: { label: string; color?: string },
+      input: { label: string; color?: string; icon?: string },
       actingUserId?: string,
     ): Promise<ResolvedOption> {
       const catalogResolver = await getOptionCatalogResolver();
@@ -402,7 +401,7 @@ export function createPropertyOps(deps: Pick<ChokePointDeps, "pool" | "computedK
     async updatePropertyOption(
       propertyId: string,
       optionKey: string,
-      patch: { label?: string; color?: string },
+      patch: { label?: string; color?: string; icon?: string | null },
       locale: string,
       actingUserId?: string,
     ): Promise<ResolvedOption> {
@@ -420,8 +419,8 @@ export function createPropertyOps(deps: Pick<ChokePointDeps, "pool" | "computedK
     },
 
     /**
-     * Returns the row as this transaction read it immediately before deletion, so a concurrent rename
-     * cannot make the response describe a state the deleted row never had.
+     * Returns the row the DELETE removed, so a concurrent rename cannot make the response describe a state
+     * the deleted row never had.
      */
     async deleteProperty(id: string, actingUserId?: string, reader?: DatabaseReader): Promise<PropertyRow> {
       return withTransaction(pool, async (client) => {

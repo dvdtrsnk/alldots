@@ -20,8 +20,8 @@ import { EVENTS_MODULE_ID, TRANSCRIPTS_MODULE_ID } from "../seed/tenDatabaseKeys
 import { getCalendarClock, type CalendarClock } from "../calendarTime.js";
 import { formatOccurrenceId } from "../calendar/eventOccurrenceId.js";
 import { expandEventOccurrences, readLiveEventSeries } from "../calendar/eventOccurrences.js";
-import { eventRecurrenceOccursOn } from "../calendar/eventRecurrenceRule.js";
-import { readEventSeries } from "../calendar/eventSeries.js";
+import { eventSeriesOccursOn, readEventSeries } from "../calendar/eventSeries.js";
+import { createCalendarTimelineLookups } from "../calendar/timelineLookups.js";
 import { getTenantUserLocale } from "../auth/usersStore.js";
 import { ConflictError, NotFoundError, ValidationError } from "../errors.js";
 import type { ItemRow } from "../types.js";
@@ -171,7 +171,7 @@ async function listOverlappingEvents(
 
 function standsForItsFirstOccurrence(properties: Record<string, unknown>): boolean {
   const definition = readEventSeries(properties);
-  return definition !== null && eventRecurrenceOccursOn(definition.rule, definition.startDate, definition.startDate);
+  return definition !== null && eventSeriesOccursOn(definition, definition.startDate);
 }
 
 /** Touching boundaries do not overlap. */
@@ -201,6 +201,7 @@ async function listVirtualOccurrences(
     from: clock.instantToWallClock(new Date(recording.startMs)).date,
     to,
     timezone: clock.zone,
+    lookups: createCalendarTimelineLookups(client),
   });
   return entries
     .flatMap((entry) => {

@@ -11,15 +11,15 @@ import {
   withTransaction,
   type ChokePoint,
   type DocStore,
-} from "@semprec/data";
+} from "@alldots/data";
 import {
   createRuntimeRolePool,
   createTestTenant,
   getTenantZeroId,
   getTestPool,
   resetDatabase,
-} from "@semprec/data/testSupport";
-import { runInTenant } from "@semprec/shared";
+} from "@alldots/data/testSupport";
+import { runInTenant } from "@alldots/shared";
 import { createDocSyncRegistry, type DocSyncRegistry } from "../docSync.js";
 import { appendClientUpdateId, decodeDocId, parseBinaryFrame } from "../protocolV1.js";
 
@@ -328,7 +328,7 @@ describe("createDocSyncRegistry tenant isolation (issue #1026)", () => {
     tenantA = getTenantZeroId();
     tenantB = await createTestTenant(pool);
     // RLS applies only to a runtime role, so the registry under test reads through one.
-    runtimePool = await createRuntimeRolePool(pool, "semprec_data");
+    runtimePool = await createRuntimeRolePool(pool, "alldots_data");
     registry = createDocSyncRegistry(runtimePool);
   });
 
@@ -541,7 +541,7 @@ describe("createDocSyncRegistry doc:ack (issue #1362)", () => {
     await resetDatabase(pool);
     tenantA = getTenantZeroId();
     tenantB = await createTestTenant(pool);
-    runtimePool = await createRuntimeRolePool(pool, "semprec_data");
+    runtimePool = await createRuntimeRolePool(pool, "alldots_data");
     registry = createDocSyncRegistry(runtimePool);
     docId = await runInTenant(tenantA, async () => {
       const db = await createChokePoint(runtimePool).createDatabase({ name: "Pages" });
@@ -553,6 +553,7 @@ describe("createDocSyncRegistry doc:ack (issue #1362)", () => {
   });
 
   afterEach(async () => {
+    vi.useRealTimers();
     await runtimePool.end();
   });
 
@@ -761,6 +762,10 @@ describe("createDocSyncRegistry doc:ack (issue #1362)", () => {
   });
 
   it("sends no ack for a frame over the per-socket rate limit", async () => {
+    // The limiter counts frames per one-second window of `Date.now()`, and every frame does database work first, so on a
+    // slow runner 51 real-time frames can span two windows. Only `Date` is faked and it stands still, so all 51 frames
+    // fall in one window however long each takes; timers and the database's own clock are untouched.
+    vi.useFakeTimers({ toFake: ["Date"] });
     const socket = new FakeSocket();
     await registry.handleOpen(socket as unknown as never, tenantA, docId);
     for (let i = 0; i < 50; i++) {

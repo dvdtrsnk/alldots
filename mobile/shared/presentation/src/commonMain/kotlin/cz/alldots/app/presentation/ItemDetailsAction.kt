@@ -1,0 +1,107 @@
+package cz.alldots.app.presentation
+
+import cz.alldots.app.core.LinkedValue
+import cz.alldots.app.core.RepeatRule
+import cz.alldots.app.core.TaskReminder
+import cz.alldots.app.core.TaskRepeat
+
+sealed interface ItemDetailsAction {
+    /** Loads the item again behind the failure screen. */
+    data object Retry : ItemDetailsAction
+    data object DismissNotice : ItemDetailsAction
+
+    /** Loads the projects and people a person can pick, once. */
+    data object LoadChoices : ItemDetailsAction
+    data class SetTitle(val title: String) : ItemDetailsAction
+    data object ToggleDone : ItemDetailsAction
+
+    /** The quick second tap on the check mark: the task will not be done. */
+    data object Skip : ItemDetailsAction
+    data class SetDescription(val text: String) : ItemDetailsAction
+    data class SetPlace(val text: String) : ItemDetailsAction
+    data class SetFlagged(val flagged: Boolean) : ItemDetailsAction
+
+    /** How a task reminds of itself at its time; an event and a task without a day ignore it. */
+    data class SetReminder(val reminder: TaskReminder) : ItemDetailsAction
+
+    /** A new day; `null` removes the day (and so the times) of a task. An event always has a day. */
+    data class SetDate(val date: String?) : ItemDetailsAction
+
+    /** The start switch of a task: on starts at 9:00, off removes start and end. */
+    data class SetTimed(val timed: Boolean) : ItemDetailsAction
+
+    /** The end switch of a task: on ends half an hour after the start, off removes the end. */
+    data class SetEnded(val ended: Boolean) : ItemDetailsAction
+    data class SetTimeFrom(val time: String) : ItemDetailsAction
+    data class SetTimeTo(val time: String) : ItemDetailsAction
+
+    /** The all-day switch of an event. */
+    data class SetAllDay(val allDay: Boolean) : ItemDetailsAction
+    /** A preset; [TaskRepeat.CUSTOM] is set with [SetRepeatRule]. */
+    data class SetRepeat(val repeat: TaskRepeat) : ItemDetailsAction
+
+    /** A rule the person composed in the custom repeat editor. */
+    data class SetRepeatRule(val rule: RepeatRule) : ItemDetailsAction
+
+    /** The last day of a repeating event's series, `YYYY-MM-DD`; `null` repeats it without an end. */
+    data class SetSeriesEnd(val date: String?) : ItemDetailsAction
+
+    /**
+     * The answer to [ItemDetailsState.askingScope]: the change waiting for it is written to this occurrence alone or
+     * to it and every later occurrence of its series.
+     */
+    data class ApplyScope(val scope: CalendarChangeScope) : ItemDetailsAction
+
+    /** The question of [ItemDetailsState.askingScope] was cancelled: the change waiting for it is dropped. */
+    data object CancelScope : ItemDetailsAction
+
+    /** Moves a repeating task to its next day without keeping this one, unlike [Skip] (won't do). */
+    data object SkipOccurrence : ItemDetailsAction
+
+    /** `null` is no project. */
+    data class SelectProject(val projectId: String?) : ItemDetailsAction
+    data class TogglePerson(val personId: String) : ItemDetailsAction
+    data class RemoveFile(val fileId: String) : ItemDetailsAction
+
+    /** Stops the project or the people following their source. */
+    data class Unlink(val value: LinkedValue) : ItemDetailsAction
+
+    /** Makes the project or the people follow their source again. */
+    data class Relink(val value: LinkedValue) : ItemDetailsAction
+
+    /** Moves the item to the trash. */
+    data object Delete : ItemDetailsAction
+
+    /** Deletes an occurrence of a repeating event and every later one, by ending its series before its day. */
+    data object DeleteFollowing : ItemDetailsAction
+
+    /**
+     * Answers an event's meeting with [reply]: with [onlyOccurrence] this occurrence of a recurring event alone, else
+     * the whole meeting (all its events). An event that is not recurring is always answered whole.
+     */
+    data class AnswerAttendance(val reply: AttendanceReply, val onlyOccurrence: Boolean) : ItemDetailsAction
+
+    /**
+     * Invites [invitees] to an event's meeting: with [onlyOccurrence] this occurrence of a recurring event alone, else
+     * all its events. [mailboxId] is the mailbox an event that invites by mail sends the invitations from.
+     */
+    data class Invite(
+        val invitees: List<Invitee>,
+        val onlyOccurrence: Boolean,
+        val mailboxId: String?,
+    ) : ItemDetailsAction
+
+    /** Removes the attendee with the address [address], with [onlyOccurrence] from this occurrence alone. */
+    data class RemoveAttendee(val address: String, val onlyOccurrence: Boolean) : ItemDetailsAction
+
+    /** Opens the People item [personId] of an attendee. */
+    data class OpenPerson(val personId: String) : ItemDetailsAction
+}
+
+sealed interface ItemDetailsEffect {
+    /** The item is in the trash: the sheet closes. */
+    data object Deleted : ItemDetailsEffect
+
+    /** Shows the People item [personId]. */
+    data class ShowPerson(val personId: String) : ItemDetailsEffect
+}

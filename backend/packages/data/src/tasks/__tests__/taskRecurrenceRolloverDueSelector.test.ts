@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Pool } from "pg";
-import { runInTenant } from "@semprec/shared";
+import { runInTenant } from "@alldots/shared";
 import { createRuntimeRolePool, getTenantZeroId, getTestPool, resetDatabase } from "../../testSupport/testDb.js";
 import { firstOccurrenceAfter, latestOccurrenceOnOrBefore } from "../nextDueDate.js";
 import type { TaskRecurrenceMode, TaskRecurrenceRule } from "../taskRecurrenceRule.js";
@@ -10,7 +10,7 @@ let runtime: Pool;
 beforeAll(async () => {
   admin = getTestPool();
   await resetDatabase(admin);
-  runtime = await createRuntimeRolePool(admin, "semprec_data");
+  runtime = await createRuntimeRolePool(admin, "alldots_data");
 });
 afterAll(async () => {
   const results = await Promise.allSettled([runtime?.end(), admin?.end()]);
@@ -101,7 +101,7 @@ describe("recurring rollover SQL preselection", () => {
     "matches the canonical TS owner for $mode $occurrence → $today",
     async ({ mode, rule, occurrence, anchor, today }) => {
       const expected =
-        firstOccurrenceAfter(rule, occurrence, occurrence, anchor) <= today &&
+        (firstOccurrenceAfter(rule, occurrence, occurrence, anchor) ?? "9999-12-31") <= today &&
         latestOccurrenceOnOrBefore(rule, anchor, today) !== null;
       const actual = await runInTenant(getTenantZeroId(), () =>
         runtime.query<{ due: boolean }>(
@@ -110,6 +110,35 @@ describe("recurring rollover SQL preselection", () => {
         ),
       );
       expect(actual.rows).toEqual([{ due: expected }]);
+    },
+  );
+  // Rules only the TypeScript owner matches: the selector keeps every started overdue series, a superset of the due
+  // ones, and closeMissedOccurrence decides.
+  const ownerOnly: { mode: TaskRecurrenceMode; rule: TaskRecurrenceRule; due: boolean }[] = [
+    { mode: "fixed", rule: { kind: "days", interval: 4 }, due: true },
+    { mode: "fixed", rule: { kind: "days", interval: 30 }, due: false },
+    { mode: "fixed", rule: { kind: "weekdays", days: ["mon"], interval: 2 }, due: true },
+    { mode: "fixed", rule: { kind: "monthDates", dates: [-1] }, due: false },
+    { mode: "fixed", rule: { kind: "monthWorkday", n: 1 }, due: false },
+    { mode: "fixed", rule: { kind: "yearNthWeekday", month: 2, n: 1, weekday: "mon" }, due: false },
+    { mode: "fixed", rule: { kind: "dates", dates: ["2026-01-01", "2026-01-10"] }, due: true },
+    { mode: "fixed", rule: { kind: "weekdays", days: ["mon"], until: "2026-01-04" }, due: false },
+    { mode: "floating", rule: { unit: "days", n: 2, skipWeekends: true }, due: true },
+  ];
+  it.each(ownerOnly)(
+    "keeps $mode $rule.kind$rule.unit as a candidate, a superset of due",
+    async ({ mode, rule, due }) => {
+      const expected =
+        (firstOccurrenceAfter(rule, "2026-01-01", "2026-01-01", "2026-01-01") ?? "9999-12-31") <= "2026-01-20" &&
+        latestOccurrenceOnOrBefore(rule, "2026-01-01", "2026-01-20") !== null;
+      expect(expected).toBe(due);
+      const actual = await runInTenant(getTenantZeroId(), () =>
+        runtime.query<{ due: boolean }>(
+          "SELECT task_recurrence_due_for_rollover($1, $2::jsonb, $3::date, $4::date, $5::date) AS due",
+          [mode, JSON.stringify(rule), "2026-01-01", "2026-01-01", "2026-01-20"],
+        ),
+      );
+      expect(actual.rows).toEqual([{ due: true }]);
     },
   );
   it("rejects an impossible historical ordinal rather than skipping it", async () => {

@@ -2,8 +2,8 @@ import CoreKit
 import DesignSystem
 import SwiftUI
 
-/// The calendar as a list: the stored events and tasks from a day on, a section a day, with a search over what is
-/// loaded. Scrolling to the end reads the next page; an entry opens in Podrobnosti.
+/// The calendar as a list: the stored events and tasks from a day on, a section a day, with a search over the whole
+/// calendar, past days too. Scrolling to the end reads the next page; an entry opens in Podrobnosti.
 struct CalendarAgendaScreen: View {
 
     // MARK: - Dependencies
@@ -11,9 +11,11 @@ struct CalendarAgendaScreen: View {
 
     // MARK: - State
     @State private var query = ""
+    @State private var searching: Bool
 
     // MARK: - Init
-    init(viewModel: @autoclosure @escaping () -> CalendarAgendaViewModel) {
+    init(searching: Bool = false, viewModel: @autoclosure @escaping () -> CalendarAgendaViewModel) {
+        _searching = State(initialValue: searching)
         _viewModel = StateObject(wrappedValue: viewModel())
     }
 
@@ -22,7 +24,8 @@ struct CalendarAgendaScreen: View {
         content
             .navigationTitle(Text("calendar.agenda", bundle: .module))
             .inlineNavigationTitle()
-            .searchable(text: $query, prompt: Text("calendar.agenda.search", bundle: .module))
+            .searchable(text: $query, isPresented: $searching, prompt: Text("calendar.agenda.search", bundle: .module))
+            .onChange(of: query) { _, text in viewModel.search(text) }
             .accessibilityIdentifier(CalendarIdentifiers.agendaList)
             .task { await viewModel.observe() }
     }
@@ -32,29 +35,50 @@ struct CalendarAgendaScreen: View {
 private extension CalendarAgendaScreen {
 
     @ViewBuilder var content: some View {
+        if viewModel.state.searchPhase == .idle {
+            agenda
+        } else {
+            searchResults
+        }
+    }
+
+    @ViewBuilder var agenda: some View {
         switch viewModel.state.phase {
         case .loading:
             StatusView(.loading)
         case .failure(let failure):
             StatusView(.failure(message: Text(FailureKind.message(for: failure)), retry: viewModel.retry))
         case .content:
-            if shownDays.isEmpty && !viewModel.state.hasMore {
-                ContentUnavailableView {
-                    Label {
-                        Text(query.isEmpty ? "calendar.agenda.empty" : "calendar.agenda.noMatch", bundle: .module)
-                    } icon: {
-                        Image(systemName: "calendar")
-                    }
-                }
+            if viewModel.state.days.isEmpty && !viewModel.state.hasMore {
+                unavailable("calendar.agenda.empty")
             } else {
-                list
+                list(viewModel.state.days, more: viewModel.state.hasMore)
             }
         }
     }
 
-    var list: some View {
+    @ViewBuilder var searchResults: some View {
+        switch viewModel.state.searchPhase {
+        case .idle, .searching:
+            StatusView(.loading)
+        case .empty:
+            unavailable("calendar.agenda.noMatch")
+        case .failure(let failure):
+            StatusView(.failure(message: Text(FailureKind.message(for: failure)), retry: { viewModel.search(query) }))
+        case .results:
+            list(viewModel.state.matches, more: false)
+        }
+    }
+
+    func unavailable(_ title: LocalizedStringKey) -> some View {
+        ContentUnavailableView {
+            Label { Text(title, bundle: .module) } icon: { Image(systemName: "calendar") }
+        }
+    }
+
+    func list(_ days: [CalendarAgendaDay], more hasMore: Bool) -> some View {
         List {
-            ForEach(shownDays) { day in
+            ForEach(days) { day in
                 Section {
                     ForEach(day.entries) { entry in
                         Button { viewModel.open(entry) } label: { CalendarAgendaRow(entry: entry) }
@@ -66,7 +90,7 @@ private extension CalendarAgendaScreen {
                     Text(CalendarDates.dayTitle(day.day))
                 }
             }
-            if viewModel.state.hasMore {
+            if hasMore {
                 more
             }
         }
@@ -90,18 +114,6 @@ private extension CalendarAgendaScreen {
             }
         }
     }
-
-    /// The days with the entries whose title or place holds the search text; all of them without one.
-    var shownDays: [CalendarAgendaDay] {
-        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return viewModel.state.days }
-        return viewModel.state.days.compactMap { day in
-            let entries = day.entries.filter { entry in
-                entry.title.localizedStandardContains(text) || (entry.place?.localizedStandardContains(text) ?? false)
-            }
-            return entries.isEmpty ? nil : CalendarAgendaDay(day: day.day, entries: entries)
-        }
-    }
 }
 
 /// One event or task of the agenda: when, what and where.
@@ -116,19 +128,22 @@ private struct CalendarAgendaRow: View {
             Text(when)
         } label: {
             Label {
-                Text(entry.title).strikethrough(entry.done)
+                // A finished task is quieter, as a completed reminder in the system Calendar is, and not struck out.
+                Text(entry.title).foregroundStyle(entry.done ? .secondary : .primary)
                 if let place = entry.place { Text(place) }
+                if let missed = entry.missedDescription { Text(missed).foregroundStyle(Color.orange) }
             } icon: {
-                Image(systemName: icon).foregroundStyle(entry.kind == .event ? Color.accentColor : Color.secondary)
+                Image(systemName: entry.symbolName)
+                    .foregroundStyle(iconTint)
             }
         }
     }
 
-    private var icon: String {
-        switch entry.kind {
-        case .event: "calendar"
-        case .task: entry.done ? "checkmark.circle.fill" : "circle"
-        }
+    /// An event's symbol and a finished task's are in colour, a missed task's ring is orange as a warning, as in the
+    /// calendar; an open task's ring is quiet.
+    private var iconTint: Color {
+        if entry.kind == .event || entry.done { return Color.accentColor }
+        return entry.missed ? Color.orange : Color.secondary
     }
 
     private var when: String {
@@ -147,6 +162,7 @@ private struct CalendarAgendaRow: View {
                 days: [
                     CalendarAgendaDay(day: "2026-11-16", entries: [
                         CalendarAgendaEntry(id: "t1", kind: .task, title: "Poslat nabídku", allDay: true, done: true),
+                        CalendarAgendaEntry(id: "t2", kind: .task, title: "Protáhnout se", allDay: true, missed: true),
                         CalendarAgendaEntry(
                             id: "e1", kind: .event, title: "Schůzka", timeFrom: "14:00", timeTo: "15:00", place: "Praha"
                         )
