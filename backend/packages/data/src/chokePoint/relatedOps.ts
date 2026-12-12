@@ -134,7 +134,8 @@ function compareRows(
  * the `NotFoundError` of an item that does not exist. A reader's counts leave out the satellites of a disabled app
  * module, and the record itself is `null` when it is one.
  *
- * A database with a route (`relatedRoutes.ts`) is counted by the route's filter. Threads has no filter;
+ * A database with a route (`relatedRoutes.ts`) is counted by the route's filter, unless the reader may not read it:
+ * its route is then not counted and its key is not ranked in the declared order. Threads has no filter;
  * a client opens it by the record's id. Contributor rows (`relatedContributors.ts`) replace the row of
  * their database.
  *
@@ -176,10 +177,12 @@ export async function listRelatedWithClient(
     });
   }
 
+  const unreadable = reader !== undefined ? await listUnreadableDatabaseIds(client, reader) : new Set<string>();
+
   const routes = routesOf(viewed, item.id);
   for (const [databaseKey, route] of routes) {
     const database = databases.find((candidate) => candidate.key === databaseKey);
-    if (!database) continue;
+    if (!database || unreadable.has(database.id)) continue;
     await applyRoute(client, rows, database, route, reader);
   }
 
@@ -190,8 +193,11 @@ export async function listRelatedWithClient(
     }
   }
 
-  const unreadable = reader !== undefined ? await listUnreadableDatabaseIds(client, reader) : new Set<string>();
   const declaredOrder = resolver.relatedOrder?.(viewed);
+  const unreadableKeys = new Set(
+    databases.flatMap((database) => (database.key !== null && unreadable.has(database.id) ? [database.key] : [])),
+  );
+  const order = (declaredOrder?.order ?? []).filter((key) => !unreadableKeys.has(key));
   const omitted = new Set(declaredOrder?.omit ?? []);
   const listed = [...rows.values()].flatMap((row) => {
     const database = databasesById.get(row.databaseId);
@@ -200,7 +206,7 @@ export async function listRelatedWithClient(
     if (!isListable(database, resolver)) return [];
     return [{ database, row }];
   });
-  listed.sort((a, b) => compareRows(a, b, declaredOrder?.order ?? [], resolver));
+  listed.sort((a, b) => compareRows(a, b, order, resolver));
   return listed.map(({ database, row }) => ({
     ...row,
     filter: database.key === THREADS_MODULE_ID ? null : row.filter,

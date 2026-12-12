@@ -653,7 +653,11 @@ and its gates are in
     recurring series shows the Project of its latest-edited stored occurrence, and that pick leaves a satellite out in
     its own query (`appModuleSatelliteHiddenSql`), so the series shows what it would show if the edge to the hidden
     project did not exist. The switches are read without a lock, like the listings. The Events, Tasks and Calendars
-    databases belong to no app module, so no database of the timeline is closed yet.
+    databases belong to no app module, but the transcript of an Event and its status do come from one: the
+    Transcripts database. `readEventTranscripts` reads them in one statement that joins that database, and while
+    `transcripts` is off the statement finds no row, so an Event and a real occurrence of a recurring series carry
+    `transcript: null`, as an Event without a transcript does. The Journal day (`GET /api/journal/periods/:type/:period`
+    with `day`) lists the Events of that same read, so it lists no transcript either.
 - **Realtime**. A call of `setAppModules` that changes at least one value publishes after commit the tenant-wide
   scope `appModules` and `overview`, and one `schema` invalidation per database of each changed app module. It also
   refreshes the badge of the tenant's person, because the pending approvals the badge counts leave out those of a
@@ -756,7 +760,11 @@ and its gates are in
   transcript or the run's grants. While Transcripts is on, the routes still leave out what another disabled app module
   hides: the system project of a closed Books, Movies or Recipes is no project of a transcript (`context.project`, the
   sources of its links, the `projectId` filter of the list), a source file only that app module links to has no
-  playback, and `POST /api/transcriptions` answers 404 for it as for an id that names nothing.
+  playback, and `POST /api/transcriptions` answers 404 for it as for an id that names nothing. The calendar
+  timeline and the Journal day leave the transcript of an Event out (*Calendar timeline* above). The related
+  collections (`GET /api/items/:id/related`) list no Transcripts collection: the database is one the person may not
+  read, and for such a reader `listRelatedWithClient` neither counts its route in `relatedRoutes.ts` nor ranks its key
+  in the declared related order.
 - **Inbox** (`inbox/proposalClosedTargets.ts`). The Inbox types and the pending proposal cards that target a closed
   database are left out of what the person sees and of what an agent reads or is told, and an action on such a card is
   refused with 403 `app_module_disabled`
