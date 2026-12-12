@@ -128,8 +128,10 @@ import {
 } from "../trash/trashRouteHandlers.js";
 import { seedAppModuleLeakChannels, type AppModuleLeakChannels } from "../testSupport/appModuleLeakChannels.js";
 import {
+  APP_MODULES_WITHOUT_SYSTEM_PROJECT,
   seedAppModuleLeakData,
   seedAppModuleLeakWorld,
+  systemOf,
   type AppModuleLeakData,
   type AppModuleLeakWorld,
 } from "../testSupport/appModuleLeakFixtures.js";
@@ -150,6 +152,23 @@ import {
   resetDatabase,
   setAppModulesForTest,
 } from "../testSupport/testDb.js";
+import { writeTranscriptContent } from "../testSupport/transcriptFixtures.js";
+import { TRANSCRIPTION_OWNER_PROCESS, transcriptionSourceLink } from "../transcription/transcriptionJob.js";
+import {
+  createCreateTranscriptionRouteHandler,
+  createEventTranscriptActionItemsRouteHandler,
+  createRerunTranscriptionRouteHandler,
+  createTranscriptActionItemStateRouteHandler,
+  createTranscriptActionItemTaskRemoveRouteHandler,
+  createTranscriptActionItemTaskRouteHandler,
+  createTranscriptDeleteRouteHandler,
+  createTranscriptDetailRouteHandler,
+  createTranscriptListRouteHandler,
+  createTranscriptSpeakerAssignRouteHandler,
+  createTranscriptSpeakerCandidatesRouteHandler,
+  createTranscriptSpeakersRouteHandler,
+  createTranscriptSummariesRouteHandler,
+} from "../transcription/transcriptionRouteHandlers.js";
 import type { DatabaseRow, ItemRow } from "../types.js";
 
 // A disabled app module closes its databases to every reader, and the surfaces below tell nothing of what it holds,
@@ -183,9 +202,13 @@ import type { DatabaseRow, ItemRow } from "../types.js";
 // agent's project and an external client and asserts that every one is told it does not exist.
 //
 // Adding an app module to the catalog is covered by the rows, but not for free. The fixture seeds exactly one database
-// per app module and needs a select property and an item that holds a choice in it, and it throws otherwise, so an
-// app module with several databases (Transcripts and its recordings) needs the fixture extended first, and
-// `LIBRARY_APP_MODULES` names the app modules whose items the Library locate finds.
+// per app module and needs a select property and an item that holds a choice in it (a select only the system writes is
+// written by its process), and it throws otherwise, so an app module with several databases needs the fixture extended
+// first. `LIBRARY_APP_MODULES` names the app modules whose items the Library locate finds. An app module whose database
+// has no system project (`APP_MODULES_WITHOUT_SYSTEM_PROJECT`: Transcripts is declared next to the core databases) gets
+// the same data without the project and what hangs off it (its run, heartbeat, guidance, Event and the archived inline
+// database below it), so the rows that probe the project are asked of the others only and the counts that include the
+// project drop by it. The routes of the transcripts are a row of their own, asked of Transcripts only.
 
 const SEEDING_TEST_TIMEOUT_MS = 300_000;
 const CASE_TEST_TIMEOUT_MS = 120_000;
@@ -372,11 +395,15 @@ function withoutEchoes(value: unknown, ids: readonly string[]): unknown {
 
 interface Surface {
   name: string;
+  /** The app modules the surface is asked of; every app module when it is left out. */
+  appliesTo?: (key: AppModuleKey) => boolean;
   run(f: AppModuleLeakData): Promise<void>;
 }
 
 interface SurfaceDefinition<T> {
   name: string;
+  /** See `Surface.appliesTo`. */
+  appliesTo?: Surface["appliesTo"];
   /** What the surface answers, in the tenant's scope. Read with the app module on, off, and on again. */
   observe(f: AppModuleLeakData): Promise<T>;
   /** The values of `f.secrets` the surface shows while the app module is on, so a clean answer is not an empty one. */
@@ -392,6 +419,7 @@ interface SurfaceDefinition<T> {
 function defineSurface<T>(definition: SurfaceDefinition<T>): Surface {
   return {
     name: definition.name,
+    appliesTo: definition.appliesTo,
     async run(f) {
       await setModules(ALL_ON);
       const open = plain(await definition.observe(f));
@@ -430,6 +458,7 @@ async function genericReads({ reader, agent }: ReaderCase, f: AppModuleLeakData)
   const expansion = { relations: { [f.relationProperty.key]: [] as string[] }, resolver: metadataResolver };
   const projectsExpansion = { relations: { projects: [] as string[] }, resolver: metadataResolver };
   const databaseId = f.database.id;
+  const { system } = f;
   const deleteImpactOf = (itemId: string) =>
     read(() =>
       withTransaction(dataPool, (client) => computeDeleteImpact(client, itemId, metadataResolver, reader), {
@@ -443,7 +472,7 @@ async function genericReads({ reader, agent }: ReaderCase, f: AppModuleLeakData)
     itemGet: await read(() => cp.findItem(f.item.id, undefined, reader, agent?.runId)),
     itemInDatabase: await read(() => cp.getItem(databaseId, f.item.id, undefined, reader)),
     filesItemGet: await read(() => cp.findItem(f.filesItem.id, undefined, reader, agent?.runId)),
-    systemProjectGet: await read(() => cp.findItem(f.systemProject.id, undefined, reader, agent?.runId)),
+    systemProjectGet: system ? await read(() => cp.findItem(system.project.id, undefined, reader, agent?.runId)) : null,
     list: await read(() => cp.listItems(databaseId, { reader })),
     query: await read(() => cp.queryDatabaseItems(databaseId, {}, undefined, reader)),
     count: await read(() => cp.countItemsBatch([{ databaseId }], { resolver: metadataResolver, ...options }, reader)),
@@ -515,20 +544,35 @@ async function genericReads({ reader, agent }: ReaderCase, f: AppModuleLeakData)
     // The links of a Person that stays visible, whose sources are the app module's items, and the derived company of
     // an Event of its system project.
     valueLinks: await read(async () =>
-      Object.fromEntries(await cp.getValueLinksForItems([f.holder.id, f.event.id], true, undefined, reader)),
-    ),
-    derivedValues: await read(async () => Object.fromEntries(await cp.getDerivedValuesForItems([f.event.id], reader))),
-    // Derived values a caller computed for itself, without the reader, still lose the system project as a link source.
-    valueLinksPreloaded: await read(async () =>
       Object.fromEntries(
-        await cp.getValueLinksForItems([f.event.id], true, await cp.getDerivedValuesForItems([f.event.id]), reader),
+        await cp.getValueLinksForItems([f.holder.id, ...(system ? [system.event.id] : [])], true, undefined, reader),
       ),
     ),
+    derivedValues: system
+      ? await read(async () => Object.fromEntries(await cp.getDerivedValuesForItems([system.event.id], reader)))
+      : null,
+    // Derived values a caller computed for itself, without the reader, still lose the system project as a link source.
+    valueLinksPreloaded: system
+      ? await read(async () =>
+          Object.fromEntries(
+            await cp.getValueLinksForItems(
+              [system.event.id],
+              true,
+              await cp.getDerivedValuesForItems([system.event.id]),
+              reader,
+            ),
+          ),
+        )
+      : null,
     // The satellites by the other ways they are asked for: through their database, and for the relations they hold.
     filesItemInDatabase: await read(() => cp.getItem(world.files.id, f.filesItem.id, undefined, reader)),
-    systemProjectInDatabase: await read(() => cp.getItem(world.projects.id, f.systemProject.id, undefined, reader)),
+    systemProjectInDatabase: system
+      ? await read(() => cp.getItem(world.projects.id, system.project.id, undefined, reader))
+      : null,
     relationsOfFilesItem: await read(() => cp.listItemRelations(f.filesItem.id, undefined, reader)),
-    relationsOfSystemProject: await read(() => cp.listItemRelations(f.systemProject.id, undefined, reader)),
+    relationsOfSystemProject: system
+      ? await read(() => cp.listItemRelations(system.project.id, undefined, reader))
+      : null,
     missingItemRelations: await read(() => cp.listItemRelations(MISSING_ID, undefined, reader)),
     // The relation from People into the database is no property of People for the reader, however it is asked for.
     peopleProperties: await read(() => cp.listProperties(world.people.id, reader)),
@@ -568,7 +612,7 @@ async function genericReads({ reader, agent }: ReaderCase, f: AppModuleLeakData)
     ),
     deleteImpactOfItem: await deleteImpactOf(f.item.id),
     deleteImpactOfFilesItem: await deleteImpactOf(f.filesItem.id),
-    deleteImpactOfSystemProject: await deleteImpactOf(f.systemProject.id),
+    deleteImpactOfSystemProject: system ? await deleteImpactOf(system.project.id) : null,
     deleteImpactOfPerson: await deleteImpactOf(world.person.id),
   };
 }
@@ -587,6 +631,9 @@ const FILES_FACET = "type";
 const recentPageChanges = () => ({ since: new Date(Date.now() - 1_000), by: "user", limit: 100 }) as const;
 
 type GenericReads = Plain<Awaited<ReturnType<typeof genericReads>>>;
+
+/** The reads every app module is asked, as opposed to the ones that name its system project, which may not exist. */
+type AlwaysRead = { [Name in keyof GenericReads]: null extends GenericReads[Name] ? never : Name }[keyof GenericReads];
 
 const INLINE_READERS = ["person", "agent", "external"] as const satisfies readonly ReaderKind[];
 
@@ -626,12 +673,16 @@ const archivedInlineProbes = (f: AppModuleLeakData): InlineProbe[] => [
     item,
     itemLive: false,
   })),
-  {
-    label: "archived with a live item below the system project",
-    database: f.archivedInlineWithItem.database,
-    item: f.archivedInlineWithItem.item,
-    itemLive: true,
-  },
+  ...(f.system
+    ? [
+        {
+          label: "archived with a live item below the system project",
+          database: f.system.archivedInlineWithItem.database,
+          item: f.system.archivedInlineWithItem.item,
+          itemLive: true,
+        },
+      ]
+    : []),
   ...f.hostedInlineDatabases.map(({ host, database }) => ({
     label: `archived below the ${host}`,
     database,
@@ -776,11 +827,14 @@ function expectGenericReadsClosed(
   f: AppModuleLeakData,
   kind: ReaderKind,
 ): void {
+  const { system } = f;
+  /** The ids of the system project, which an app module without one has none of. */
+  const systemProjectIds = system ? [system.project.id] : [];
   for (const name of POINT_READS) expect(failureOfAttempt(closed[name]), name).toMatchObject(REFUSALS[kind]);
   for (const name of SCHEMA_READS) expect(failureOfAttempt(closed[name]), name).toMatchObject(REFUSALS.person);
   // Satellites answer as an item that does not exist.
   expect(closed.filesItemGet).toEqual({ ok: null });
-  expect(closed.systemProjectGet).toEqual({ ok: null });
+  if (system) expect(closed.systemProjectGet).toEqual({ ok: null });
   // The relation into the database, and everything built on it, is gone from the open records.
   expect(closed.relationsOfPerson).toEqual({ ok: [] });
   const relatedOf = (answer: GenericReads["relatedOfPerson"]) => okOf(answer) ?? [];
@@ -799,7 +853,7 @@ function expectGenericReadsClosed(
   // an expansion as an invalid projection, a filter, a facet, a grouping and a sort as a database nobody may read.
   const INVALID_PROJECTION = { status: 400, code: "validation_failed" };
   const UNREADABLE = { status: 403, code: "forbidden" };
-  const reachingIn: readonly (readonly [keyof GenericReads, { status: number; code: string }])[] = [
+  const reachingIn: readonly (readonly [AlwaysRead, { status: number; code: string }])[] = [
     ["personWithRelations", INVALID_PROJECTION],
     ["peopleQuery", INVALID_PROJECTION],
     ["peopleFilteredByRelation", UNREADABLE],
@@ -813,25 +867,25 @@ function expectGenericReadsClosed(
   }
   // The relations and the Projects of a Person that stays visible lose what leads into the app module.
   expectOpenShows("personRelations", open.personRelations, f.item.id);
-  expectOpenShows("personWithProjects", open.personWithProjects, f.systemProject.id);
-  expectOpenShows("peopleWithProjects", open.peopleWithProjects, f.systemProject.id);
+  expectOpenShows("personWithProjects", open.personWithProjects, ...systemProjectIds);
+  expectOpenShows("peopleWithProjects", open.peopleWithProjects, ...systemProjectIds);
   expect(JSON.stringify(closed.personRelations)).not.toContain(f.item.id);
   const projectIdsOf = (answer: GenericReads["personWithProjects"]) =>
     expandedProjectsSchema.parse(okOf(answer)).relations.projects.map((entry) => entry.id);
   expect(projectIdsOf(closed.personWithProjects)).toEqual(
-    projectIdsOf(open.personWithProjects).filter((id) => id !== f.systemProject.id),
+    projectIdsOf(open.personWithProjects).filter((id) => !systemProjectIds.includes(id)),
   );
   // A curated view lists what it holds without the app module's items, live and in the trash.
   const memberIds = (answer: GenericReads["curatedView"]) =>
     okOf(answer)
       .items.map((item) => item.id)
       .sort();
-  expect(memberIds(open.curatedView)).toEqual([f.item.id, f.filesItem.id, f.systemProject.id, world.person.id].sort());
+  expect(memberIds(open.curatedView)).toEqual([f.item.id, f.filesItem.id, ...systemProjectIds, world.person.id].sort());
   expect(memberIds(closed.curatedView)).toEqual([world.person.id]);
   expect(okOf(closed.curatedView).totalCount).toBe(1);
   // The trash listing of a view reads its members through another statement, and answers the trashed ones as well.
   expect(memberIds(open.curatedViewTrash)).toEqual(
-    [f.item.id, f.filesItem.id, f.systemProject.id, world.person.id, f.trashedItem.id, f.trashedFilesItem.id].sort(),
+    [f.item.id, f.filesItem.id, ...systemProjectIds, world.person.id, f.trashedItem.id, f.trashedFilesItem.id].sort(),
   );
   expect(memberIds(closed.curatedViewTrash)).toEqual([world.person.id]);
   expect(okOf(closed.curatedViewTrash).totalCount).toBe(1);
@@ -840,34 +894,45 @@ function expectGenericReadsClosed(
   const linkSources = (answer: GenericReads["valueLinks"], itemId: string, key: string) =>
     (okOf(answer)[itemId]?.[key]?.sources ?? []).map((source) => ("itemId" in source ? source.itemId : source.domain));
   expect(linkSources(open.valueLinks, f.holder.id, "name").sort()).toEqual(
-    [f.item.id, f.systemProject.id, f.filesItem.id].sort(),
+    [f.item.id, ...systemProjectIds, f.filesItem.id].sort(),
   );
   expect(linkSources(closed.valueLinks, f.holder.id, "name")).toEqual([]);
   expect(linkSources(closed.valueLinks, f.holder.id, f.relationProperty.key)).toEqual([world.person.id]);
-  expect(linkSources(open.valueLinks, f.event.id, "company")).toEqual([f.systemProject.id]);
-  expect(okOf(closed.valueLinks)[f.event.id]).toBeUndefined();
-  expect(linkSources(open.valueLinksPreloaded, f.event.id, "company")).toEqual([f.systemProject.id]);
-  expect(linkSources(closed.valueLinksPreloaded, f.event.id, "company")).toEqual([]);
-  expect(okOf(open.derivedValues)[f.event.id]?.company).toMatchObject({
-    projectIds: [f.systemProject.id],
-    values: [{ id: world.company.id }],
-  });
-  expect(okOf(closed.derivedValues)).toEqual({});
+  if (system) {
+    const eventId = system.event.id;
+    expect(linkSources(open.valueLinks, eventId, "company")).toEqual([system.project.id]);
+    expect(okOf(closed.valueLinks)[eventId]).toBeUndefined();
+    const [openPreloaded, closedPreloaded] = [
+      open.valueLinksPreloaded ?? failedProbe("valueLinksPreloaded"),
+      closed.valueLinksPreloaded ?? failedProbe("valueLinksPreloaded"),
+    ];
+    expect(linkSources(openPreloaded, eventId, "company")).toEqual([system.project.id]);
+    expect(linkSources(closedPreloaded, eventId, "company")).toEqual([]);
+    expect(okOf(open.derivedValues ?? failedProbe("derivedValues"))[eventId]?.company).toMatchObject({
+      projectIds: [system.project.id],
+      values: [{ id: world.company.id }],
+    });
+    expect(okOf(closed.derivedValues ?? failedProbe("derivedValues"))).toEqual({});
+  }
   // The satellites answer as an item that does not exist by whichever way they are asked for.
   expect(closed.missingItemRelations).toEqual({ ok: null });
   for (const name of [
     "filesItemInDatabase",
-    "systemProjectInDatabase",
     "relationsOfFilesItem",
-    "relationsOfSystemProject",
+    ...(system ? (["systemProjectInDatabase", "relationsOfSystemProject"] as const) : []),
   ] as const) {
     expect(closed[name], name).toEqual({ ok: null });
     expect(open[name], name).toMatchObject({ ok: expect.anything() });
   }
   // The relation from People into the database is no property of People, however the reader asks for it.
   const propertyIds = (answer: GenericReads["peopleProperties"]) => okOf(answer).map((property) => property.id);
-  // So is the one into the inline database below the item, which no app module owns.
-  const intoTheApp = [f.relationProperty.id, f.inlineRelation.property.id];
+  // So is the one into the inline database below the item, which no app module owns, and the one the seed gave People
+  // into the app module's database, if it has one (Transcripts: the transcripts of a Person).
+  const databaseIds = f.databases.map((database) => database.id);
+  const builtIn = okOf(open.peopleProperties).filter(
+    ({ type, config }) => type === "relation" && databaseIds.includes(String(config["targetDatabaseId"])),
+  );
+  const intoTheApp = [f.relationProperty.id, f.inlineRelation.property.id, ...builtIn.map(({ id }) => id)];
   expect(propertyIds(open.peopleProperties)).toEqual(expect.arrayContaining(intoTheApp));
   expect(propertyIds(closed.peopleProperties)).toEqual(
     propertyIds(open.peopleProperties).filter((id) => !intoTheApp.includes(id)),
@@ -879,26 +944,35 @@ function expectGenericReadsClosed(
   // The Projects of the Persons lose the system project, as a count, a group, a facet, a filter and a nested relation.
   const projectsCount = (answer: GenericReads["relatedOfPerson"]) =>
     relatedOf(answer).find((entry) => entry.databaseId === world.projects.id)?.count;
-  expect(projectsCount(open.relatedOfPerson)).toBeGreaterThan(1);
-  expect(projectsCount(closed.relatedOfPerson)).toBe((projectsCount(open.relatedOfPerson) ?? 0) - 1);
+  expect(projectsCount(open.relatedOfPerson)).toBeGreaterThan(systemProjectIds.length);
+  expect(projectsCount(closed.relatedOfPerson)).toBe(
+    (projectsCount(open.relatedOfPerson) ?? 0) - systemProjectIds.length,
+  );
   for (const name of ["countGroupedByProjects", "peopleFacetsThroughProjects", "agentProjectWithPeople"] as const) {
-    expectOpenShows(name, open[name], f.systemProject.id);
-    expect(LOWER(JSON.stringify(closed[name])), name).not.toContain(LOWER(f.systemProject.id));
+    expectOpenShows(name, open[name], ...systemProjectIds);
+    for (const id of systemProjectIds) expect(LOWER(JSON.stringify(closed[name])), name).not.toContain(LOWER(id));
   }
   const facetTotal = (answer: GenericReads["filesFacets"]) => okOf(answer)[0]?.all;
   expect(facetTotal(open.filesFacets)).toBeGreaterThan(0);
   // The Files item that is linked to the item only goes, and so does the one linked to inline databases below it only.
   expect(facetTotal(closed.filesFacets)).toBe((facetTotal(open.filesFacets) ?? 0) - 2);
   const personIds = (answer: GenericReads["peopleWithAProject"]) => okOf(answer).items.map((person) => person.id);
-  expect(personIds(open.peopleWithAProject)).toContain(f.holder.id);
-  expect(personIds(closed.peopleWithAProject)).not.toContain(f.holder.id);
+  // The holder has a Project only when the app module has a system project to give it.
+  if (system) {
+    expect(personIds(open.peopleWithAProject)).toContain(f.holder.id);
+    expect(personIds(closed.peopleWithAProject)).not.toContain(f.holder.id);
+  } else {
+    expect(personIds(open.peopleWithAProject)).not.toContain(f.holder.id);
+  }
   expect(personIds(closed.peopleWithAProject)).toContain(world.person.id);
   // The delete impact of an item the app module hides answers as for an item that does not exist, and the one of a
   // Person no longer counts what it holds there.
   expect(closed.deleteImpactOfFilesItem).toEqual({ ok: null });
-  expect(closed.deleteImpactOfSystemProject).toEqual({ ok: null });
   expect(okOf(open.deleteImpactOfFilesItem)).not.toBeNull();
-  expect(okOf(open.deleteImpactOfSystemProject)).not.toBeNull();
+  if (system) {
+    expect(closed.deleteImpactOfSystemProject).toEqual({ ok: null });
+    expect(okOf(open.deleteImpactOfSystemProject ?? failedProbe("deleteImpactOfSystemProject"))).not.toBeNull();
+  }
   const relatedKeys = (answer: GenericReads["deleteImpactOfPerson"]) =>
     (okOf(answer)?.related ?? []).map((entry) => entry.databaseKey);
   expect(relatedKeys(open.deleteImpactOfPerson)).toContain(f.database.ownerModuleId);
@@ -910,9 +984,9 @@ function expectGenericReadsClosed(
   expectOpenShows("subpageSummary", open.subpageSummary, f.subpageText);
   // Counts of the open databases drop by what only the app module needed.
   expect(countOf(closed.filesCount)).toBe(countOf(open.filesCount) - 2);
-  expect(countOf(closed.projectsCount)).toBe(countOf(open.projectsCount) - 1);
+  expect(countOf(closed.projectsCount)).toBe(countOf(open.projectsCount) - systemProjectIds.length);
   expect(listLength(closed.filesList)).toBe(listLength(open.filesList) - 2);
-  expect(listLength(closed.projectsList)).toBe(listLength(open.projectsList) - 1);
+  expect(listLength(closed.projectsList)).toBe(listLength(open.projectsList) - systemProjectIds.length);
   // A rollup over the relation reads as hidden, whatever it counted.
   expect(okOf(open.personItem)?.computed[f.rollupProperty.key]).toBe(1);
   expect(okOf(closed.personItem)?.computed[f.rollupProperty.key]).toEqual({ value: null, hidden: true });
@@ -1075,7 +1149,9 @@ function inlineDatabasesOf(f: AppModuleLeakData): { id: string; name: string }[]
   return [
     { id: f.archivedInlineDatabase.id, name: f.archivedInlineName },
     ...f.blobInlineDatabases.map(({ database, name }) => ({ id: database.id, name })),
-    { id: f.archivedInlineWithItem.database.id, name: f.archivedInlineWithItem.name },
+    ...(f.system
+      ? [{ id: f.system.archivedInlineWithItem.database.id, name: f.system.archivedInlineWithItem.name }]
+      : []),
     ...f.hostedInlineDatabases.map(({ database, name }) => ({ id: database.id, name })),
   ];
 }
@@ -1352,7 +1428,7 @@ async function membershipWritesOf(
   const members: Record<string, string> = {
     item: f.item.id,
     trashedItem: f.trashedItem.id,
-    systemProject: f.systemProject.id,
+    ...(f.system ? { systemProject: f.system.project.id } : {}),
     filesItem: f.filesItem.id,
     trashedFilesItem: f.trashedFilesItem.id,
   };
@@ -1484,14 +1560,17 @@ async function heartbeatWritesOf(f: AppModuleLeakData) {
     read(async () =>
       heartbeatOutcome(await createHeartbeatSetEnabledTool(dataPool)(runId, { heartbeatId, enabled: true })),
     );
-  const fired = await read(async () => {
-    const answer = await createHeartbeatTriggerTool(dataPool)(f.systemProjectRunId, {
-      heartbeatId: f.systemHeartbeatId,
-    });
-    if (!answer.error)
-      await adminPool.query("SELECT graphile_worker.remove_job($1)", [manualHeartbeatFireJobKey(f.systemHeartbeatId)]);
-    return heartbeatOutcome(answer);
-  });
+  const { system } = f;
+  const fired = system
+    ? await read(async () => {
+        const answer = await createHeartbeatTriggerTool(dataPool)(system.runId, { heartbeatId: system.heartbeatId });
+        if (!answer.error)
+          await adminPool.query("SELECT graphile_worker.remove_job($1)", [
+            manualHeartbeatFireJobKey(system.heartbeatId),
+          ]);
+        return heartbeatOutcome(answer);
+      })
+    : null;
   return {
     created: await created(f.database.id),
     ruleMoved: await ruleMoved(f.database.id),
@@ -1703,7 +1782,7 @@ function raisedIdsOfModule(f: AppModuleLeakData) {
 
 /** The name the problems of the app module's system project carry as their project. */
 function systemProjectNameOf(f: AppModuleLeakData): string {
-  const name = f.systemProject.properties["name"];
+  const name = systemOf(f).project.properties["name"];
   if (typeof name !== "string" || name === "") throw new Error(`The system project of ${f.appModule} has no name`);
   return name;
 }
@@ -1960,6 +2039,76 @@ function announcedTo(f: AppModuleLeakData, databaseId: string): Promise<Attempt<
   });
 }
 
+/** The text a speaker of the fixture's transcript says, which a closed route may not tell. */
+const TRANSCRIPT_SPOKEN = "Let us start with the budget of the leak matrix.";
+
+/** What the transcript routes need beyond the fixture's transcript: its words, its meeting notes and an Event it is of. */
+interface TranscriptRoutesWorld {
+  eventId: string;
+  eventName: string;
+}
+
+let transcriptRoutesWorld: TranscriptRoutesWorld | null = null;
+
+function transcriptRoutesOf(): TranscriptRoutesWorld {
+  if (!transcriptRoutesWorld) throw new Error("The transcript routes were not given an Event to read");
+  return transcriptRoutesWorld;
+}
+
+/**
+ * Gives the fixture's transcript what the pipeline writes (the link to the file it was made from, the segments and the
+ * meeting notes) and an Event it belongs to, once and while the app module is on, through the production writes. The
+ * link and the automation row the fixture already holds are what a rerun needs, so a rerun that is not refused would
+ * queue the transcription and answer 202.
+ */
+async function giveTranscriptRoutesContent(f: AppModuleLeakData): Promise<TranscriptRoutesWorld> {
+  if (transcriptRoutesWorld) return transcriptRoutesWorld;
+  const eventName = `Leak transcript event ${randomUUID().slice(0, 8)}`;
+  await inTransaction((client) =>
+    updateItemWithClient(
+      client,
+      {
+        databaseId: f.database.id,
+        itemId: f.item.id,
+        propertiesPatch: { link: transcriptionSourceLink(f.filesItem.id) },
+      },
+      { allowedSystemKeys: ["link"], systemOwnerProcess: TRANSCRIPTION_OWNER_PROCESS },
+    ),
+  );
+  await inTransaction((client) =>
+    writeTranscriptContent(client, f.database.id, f.item.id, {
+      segments: [{ speaker: "SPEAKER_00", text: TRANSCRIPT_SPOKEN, startsAt: 0, endsAt: 3 }],
+      meetingNotes: {
+        title: f.title,
+        summary: "{SPEAKER_00} opens the budget.",
+        shortSummary: "{SPEAKER_00} opens the budget.",
+        decisions: [],
+        actionItems: [{ text: "Send the budget", ownerSpeaker: "SPEAKER_00", due: null, startsAt: 0 }],
+      },
+    }),
+  );
+  const event = await inTenant(() =>
+    world.chokePoint.createItem({ databaseId: world.events.id, properties: { name: eventName, date: "2026-03-03" } }),
+  );
+  const eventProperty = await inTenant(() => world.chokePoint.getPropertyByKey(f.database.id, "event"));
+  if (!eventProperty) throw new Error("Transcripts has no event relation");
+  await inTenant(() =>
+    world.chokePoint.createRelation({
+      relationPropertyId: eventProperty.id,
+      callerItemId: f.item.id,
+      targetItemId: event.id,
+    }),
+  );
+  transcriptRoutesWorld = { eventId: event.id, eventName };
+  return transcriptRoutesWorld;
+}
+
+const transcriptIdentity = () => ({ user: { id: world.userId, locale: "en" } });
+const transcriptUrl = (path: string) => ({ req: { url: path }, identity: transcriptIdentity() });
+
+/** What every probe of the transcript routes is asked while the app module is off: the same refusal as a missing id. */
+const TRANSCRIPT_NOT_FOUND = { status: 404, code: "not_found" };
+
 const SURFACES: Surface[] = [
   defineSurface({
     name: "the person's generic reads",
@@ -1968,7 +2117,9 @@ const SURFACES: Surface[] = [
       breadcrumbs: await read(() => world.chokePoint.getItemPath(f.item.id, undefined, PERSON)),
       satellitePaths: {
         filesItem: await read(() => world.chokePoint.getItemPath(f.filesItem.id, undefined, PERSON)),
-        systemProject: await read(() => world.chokePoint.getItemPath(f.systemProject.id, undefined, PERSON)),
+        systemProject: f.system
+          ? await read(() => world.chokePoint.getItemPath(systemOf(f).project.id, undefined, PERSON))
+          : null,
         pageBelowSatellite: await read(async () =>
           (await world.chokePoint.getItemPath(f.satelliteSubpageId, undefined, PERSON)).map((item) => item.id),
         ),
@@ -1989,7 +2140,7 @@ const SURFACES: Surface[] = [
       f.view.id,
       f.relationProperty.id,
       f.filesItem.id,
-      f.systemProject.id,
+      ...(f.system ? [f.system.project.id] : []),
       f.pageText,
       f.subpageText,
     ],
@@ -1998,7 +2149,8 @@ const SURFACES: Surface[] = [
       expectGenericReadsClosed(closed, open, f, "person");
       expect(failureOfAttempt(closed.breadcrumbs)).toMatchObject(REFUSALS.person);
       // A satellite has no path: it answers as an item that does not exist, which is an empty chain.
-      expect(closed.satellitePaths).toMatchObject({ filesItem: { ok: [] }, systemProject: { ok: [] } });
+      expect(closed.satellitePaths).toMatchObject({ filesItem: { ok: [] } });
+      if (f.system) expect(closed.satellitePaths.systemProject).toEqual({ ok: [] });
       expect(okOf(open.satellitePaths.filesItem).map((item) => item.id)).toEqual([f.filesItem.id]);
       // A page below one is hidden with it and has no path either.
       expect(open.satellitePaths.pageBelowSatellite).toEqual({ ok: [f.filesItem.id, f.satelliteSubpageId] });
@@ -2065,7 +2217,15 @@ const SURFACES: Surface[] = [
         await inTransaction((client) => clearForRun(client, agent.runId));
       }
     },
-    shows: (f) => [f.database.id, f.item.id, f.title, f.view.id, f.relationProperty.id, f.systemProject.id, f.pageText],
+    shows: (f) => [
+      f.database.id,
+      f.item.id,
+      f.title,
+      f.view.id,
+      f.relationProperty.id,
+      ...(f.system ? [f.system.project.id] : []),
+      f.pageText,
+    ],
     // A refusal names the database it refuses, as it does for a sensitive database the project may not read.
     echoes: (f) => [f.database.id, f.item.id, f.view.id, f.subpage.id],
     expectClosed: ({ reads, schema, searches }, open, f) => {
@@ -2089,7 +2249,15 @@ const SURFACES: Surface[] = [
         ),
       ),
     }),
-    shows: (f) => [f.database.id, f.item.id, f.title, f.view.id, f.relationProperty.id, f.systemProject.id, f.pageText],
+    shows: (f) => [
+      f.database.id,
+      f.item.id,
+      f.title,
+      f.view.id,
+      f.relationProperty.id,
+      ...(f.system ? [f.system.project.id] : []),
+      f.pageText,
+    ],
     echoes: (f) => [f.database.id, f.item.id, f.view.id, f.subpage.id],
     expectClosed: ({ reads, schema }, open, f) => {
       expectGenericReadsClosed(reads, open.reads, f, "external");
@@ -2121,11 +2289,13 @@ const SURFACES: Surface[] = [
         callerItemId: f.item.id,
         targetItemId: world.person.id,
       };
-      const toSystemProject = {
-        relationPropertyId: peopleProjects.id,
-        callerItemId: f.holder.id,
-        targetItemId: f.systemProject.id,
-      };
+      const toSystemProject = f.system
+        ? {
+            relationPropertyId: peopleProjects.id,
+            callerItemId: f.holder.id,
+            targetItemId: f.system.project.id,
+          }
+        : null;
       const writes: Record<string, Record<string, Attempt<string>>> = {};
       for (const [who, writer] of Object.entries(requestingWriters())) {
         const accepted = () => "accepted";
@@ -2177,13 +2347,21 @@ const SURFACES: Surface[] = [
               { writer, queueAffinity },
             ).then(accepted),
           ),
-          updateSystemProject: await observed((client) =>
-            updateItemWithClient(
-              client,
-              { databaseId: world.projects.id, itemId: f.systemProject.id, propertiesPatch: { name: WRITTEN } },
-              { writer, queueAffinity },
-            ).then(accepted),
-          ),
+          ...(f.system
+            ? {
+                updateSystemProject: await observed((client) =>
+                  updateItemWithClient(
+                    client,
+                    {
+                      databaseId: world.projects.id,
+                      itemId: systemOf(f).project.id,
+                      propertiesPatch: { name: WRITTEN },
+                    },
+                    { writer, queueAffinity },
+                  ).then(accepted),
+                ),
+              }
+            : {}),
           relateSatellite: await observed((client) =>
             createRelationWithClient(
               client,
@@ -2244,12 +2422,16 @@ const SURFACES: Surface[] = [
           unrelateFromItem: await observed((client) =>
             deleteRelationWithClient(client, fromItem, undefined, writer).then(accepted),
           ),
-          relateSystemProject: await observed((client) =>
-            createRelationWithClient(client, toSystemProject, undefined, writer).then(accepted),
-          ),
-          unrelateSystemProject: await observed((client) =>
-            deleteRelationWithClient(client, toSystemProject, undefined, writer).then(accepted),
-          ),
+          ...(toSystemProject
+            ? {
+                relateSystemProject: await observed((client) =>
+                  createRelationWithClient(client, toSystemProject, undefined, writer).then(accepted),
+                ),
+                unrelateSystemProject: await observed((client) =>
+                  deleteRelationWithClient(client, toSystemProject, undefined, writer).then(accepted),
+                ),
+              }
+            : {}),
           // A relink of a Person's link follows the edge the other Person has into the database.
           relinkRelationLink: await observed((client) =>
             changeValueLinkWithClient(
@@ -2275,10 +2457,9 @@ const SURFACES: Surface[] = [
       f.item.id,
       f.filesItem.id,
       f.trashedFilesItem.id,
-      f.systemProject.id,
+      ...(f.system ? [f.system.project.id, f.system.heartbeatId] : []),
       f.watchingHeartbeatId,
       f.inlineWatchingHeartbeatId,
-      f.systemHeartbeatId,
       f.subpage.id,
       f.trashedSubpage.id,
       f.satelliteSubpageId,
@@ -2293,7 +2474,13 @@ const SURFACES: Surface[] = [
           Object.entries(observation.writes).map(([who, byName]) => [who, Object.keys(byName).length]),
         );
       // Every writer asks for each of these; a person's request also reaches the projections that name no agent project.
-      expect(countsOf(open)).toEqual({ person: 61, agentRun: 56, externalClient: 51 });
+      // The three writes that name the system project are asked only where the app module has one.
+      const noSystemProject = f.system === null ? 3 : 0;
+      expect(countsOf(open)).toEqual({
+        person: 61 - noSystemProject,
+        agentRun: 56 - noSystemProject,
+        externalClient: 51 - noSystemProject,
+      });
       expect(countsOf(closed)).toEqual(countsOf(open));
       for (const [name, answer] of answers(open)) {
         expect(answer, name).toEqual(
@@ -2309,6 +2496,7 @@ const SURFACES: Surface[] = [
       // The heartbeat tools: allowed while the app module is on, and told what a missing database or heartbeat is told.
       for (const [name, answer] of Object.entries(open.heartbeats)) {
         if (name.endsWith("Missing") || name.endsWith("ForMissing")) continue;
+        if (name === "fired" && f.system === null) continue;
         expect(answer, name).toEqual({ ok: "accepted" });
       }
       const missingDatabase = failureOfAttempt(closed.heartbeats.createdForMissing).message;
@@ -2321,9 +2509,13 @@ const SURFACES: Surface[] = [
       ] as const) {
         expect(refusalShape(answer, heartbeatId)).toBe(refusalShape(closed.heartbeats.switchedMissing, MISSING_ID));
       }
-      expect(refusalShape(closed.heartbeats.fired, f.systemHeartbeatId)).toBe(
-        refusalShape(closed.heartbeats.switchedMissing, MISSING_ID),
-      );
+      if (f.system) {
+        expect(refusalShape(closed.heartbeats.fired ?? failedProbe("fired"), f.system.heartbeatId)).toBe(
+          refusalShape(closed.heartbeats.switchedMissing, MISSING_ID),
+        );
+      } else {
+        expect(closed.heartbeats.fired).toBeNull();
+      }
     },
   }),
 
@@ -2339,22 +2531,24 @@ const SURFACES: Surface[] = [
     echoes: (f) => [
       f.item.id,
       f.trashedItem.id,
-      f.systemProject.id,
+      ...(f.system ? [f.system.project.id] : []),
       f.filesItem.id,
       f.trashedFilesItem.id,
       f.subpage.id,
       f.satelliteSubpageId,
       inlineTargetOf(f).item.id,
     ],
-    expectClosed: (closed, open) => {
+    expectClosed: (closed, open, f) => {
       const attempts = (observation: typeof open) =>
         Object.values(observation.writes).flatMap((byWriter) => Object.entries(byWriter));
       const countsOf = (observation: typeof open) =>
         Object.fromEntries(
           Object.entries(observation.writes).map(([who, byName]) => [who, Object.keys(byName).length]),
         );
-      // Four adds, and a removal and a move of each of the five members, asked by each reader.
-      expect(countsOf(open)).toEqual({ person: 14, agentRun: 14, externalClient: 14 });
+      // Four adds, and a removal and a move of each of the members (five, or four without a system project), asked by
+      // each reader.
+      const total = f.system ? 14 : 12;
+      expect(countsOf(open)).toEqual({ person: total, agentRun: total, externalClient: total });
       expect(countsOf(closed)).toEqual(countsOf(open));
       for (const [name, { answer }] of attempts(open)) expect(answer, name).toEqual({ ok: "accepted" });
       // An accepted add of an item that is no member yet changes the members, so the probe sees a change when there is one.
@@ -2412,7 +2606,7 @@ const SURFACES: Surface[] = [
         bodyOf(trashDatabasesSchema, open.databases),
       ];
       const inlineIds = inlineDatabasesOf(f).map(({ id }) => id);
-      expect(inlineIds).toHaveLength(7);
+      expect(inlineIds).toHaveLength(f.system ? 7 : 6);
       for (const id of inlineIds) {
         expect(openDatabases.databases.map((database) => database.id)).toContain(id);
         expect(closedDatabases.databases.map((database) => database.id)).not.toContain(id);
@@ -2576,7 +2770,14 @@ const SURFACES: Surface[] = [
         }),
       ),
     }),
-    shows: (f) => [f.item.id, f.title, f.systemProject.id, f.filesItem.id, f.pageText, f.card.cardId],
+    shows: (f) => [
+      f.item.id,
+      f.title,
+      ...(f.system ? [f.system.project.id] : []),
+      f.filesItem.id,
+      f.pageText,
+      f.card.cardId,
+    ],
     echoes: (f) => f.semp.refs.flatMap((ref) => ("itemId" in ref ? [ref.itemId] : [])),
     expectClosed: ({ contexts, agentContexts, history, validated, inboxSource, personRef, changeCards }, open, f) => {
       // Every reference to an item the app module hides reads as an item that no longer exists.
@@ -2587,7 +2788,7 @@ const SURFACES: Surface[] = [
       // The Person is still read, without the system project of the app module among the projects it names.
       const projectNames = (answer: typeof personRef) =>
         relationNamesSchema.parse(okOf(answer)).details.relations.projects?.names ?? [];
-      expect(projectNames(personRef)).toHaveLength(projectNames(open.personRef).length - 1);
+      expect(projectNames(personRef)).toHaveLength(projectNames(open.personRef).length - (f.system ? 1 : 0));
       expect(okOf(history).filter(({ role }) => role === "user")).toEqual([
         { role: "user", text: `Look at ${f.appModule}`, context: [] },
       ]);
@@ -2618,7 +2819,7 @@ const SURFACES: Surface[] = [
       return {
         chatRun: await read(() => list(world.agent.chatRunId, {})),
         projectRun: await read(() => list(world.agent.runId, {})),
-        systemProjectRun: await read(() => list(f.systemProjectRunId, {})),
+        systemProjectRun: f.system ? await read(() => list(systemOf(f).runId, {})) : null,
         history: await read(() => history(world.agent.chatRunId, { heartbeatId: f.watchingHeartbeatId })),
         inlineHistory: await read(() => history(world.agent.chatRunId, { heartbeatId: f.inlineWatchingHeartbeatId })),
         // The sweep selects what is due; it is asked in a transaction that is rolled back.
@@ -2635,8 +2836,11 @@ const SURFACES: Surface[] = [
     shows: (f) => [f.watchingHeartbeatId, f.inlineWatchingHeartbeatId, ...f.heartbeatIds],
     echoes: (f) => [f.watchingHeartbeatId, f.inlineWatchingHeartbeatId],
     expectClosed: (closed, open, f) => {
-      // Something of the app module was due, so the clean sweep is not an idle one.
-      expect(okOf(open.swept).filter((id) => f.heartbeatIds.includes(id))).not.toEqual([]);
+      // Something of the app module was due, so the clean sweep is not an idle one; an app module without a system
+      // project owns no timed heartbeat, so nothing of it is due.
+      const dueOfModule = okOf(open.swept).filter((id) => f.heartbeatIds.includes(id));
+      if (f.system) expect(dueOfModule).not.toEqual([]);
+      else expect(dueOfModule).toEqual([]);
       expect(okOf(closed.swept)).toHaveLength(
         okOf(open.swept).length - okOf(open.swept).filter((id) => f.heartbeatIds.includes(id)).length,
       );
@@ -2675,15 +2879,17 @@ const SURFACES: Surface[] = [
 
   defineSurface({
     name: "the routes keyed by a project id",
+    // The routes of a system project; an app module without one has none to probe.
+    appliesTo: (key) => !APP_MODULES_WITHOUT_SYSTEM_PROJECT.includes(key),
     observe: async (f) => ({
-      system: await projectIdRoutesOf(f.systemProject.id, f.systemHeartbeatId, f.guidance.findingId),
+      system: await projectIdRoutesOf(systemOf(f).project.id, systemOf(f).heartbeatId, systemOf(f).guidance.findingId),
       // A project, a heartbeat and a finding that do not exist, which is what the closed ones are told.
       missing: await projectIdRoutesOf(MISSING_ID, MISSING_ID, MISSING_ID),
       // A project that no app module owns.
       visible: await projectIdRoutesOf(control.projectItemId, control.heartbeatId, control.findingId),
     }),
-    shows: (f) => [f.systemHeartbeatId, f.guidance.guidanceText, f.guidance.driftClaim],
-    echoes: (f) => [f.systemHeartbeatId],
+    shows: (f) => [systemOf(f).heartbeatId, systemOf(f).guidance.guidanceText, systemOf(f).guidance.driftClaim],
+    echoes: (f) => [systemOf(f).heartbeatId],
     expectClosed: (closed, open, f) => {
       const routes = [
         "guidance",
@@ -2705,7 +2911,7 @@ const SURFACES: Surface[] = [
       // Each route answers for the system project as it does for a project that does not exist, and queues nothing.
       for (const route of routes) {
         expect(failureOfAttempt(closed.system[route]), route).toMatchObject({ status: 404, code: "not_found" });
-        expect(refusalShape(closed.system[route], f.systemProject.id, f.systemHeartbeatId), route).toBe(
+        expect(refusalShape(closed.system[route], systemOf(f).project.id, systemOf(f).heartbeatId), route).toBe(
           refusalShape(closed.missing[route], MISSING_ID),
         );
       }
@@ -2784,6 +2990,14 @@ const SURFACES: Surface[] = [
       relationCatalog: await read(() =>
         inTransaction((client) => readProposalRelationCatalog(client, world.people.id)),
       ),
+      // The keys of the relation properties of People that point into the database, which the switch does not change.
+      relationsIntoDatabase: (
+        await adminPool.query<{ key: string }>(
+          `SELECT key FROM properties WHERE database_id = $1 AND type = 'relation'
+              AND config ->> 'targetDatabaseId' = ANY($2::text[]) ORDER BY key`,
+          [world.people.id, f.databases.map((database) => database.id)],
+        )
+      ).rows.map(({ key }) => key),
       ...(await proposalWritesOf(f)),
     }),
     shows: (f) => [
@@ -2855,6 +3069,7 @@ const SURFACES: Surface[] = [
       expect(catalogKeys(open.relationCatalog)).toContain(f.relationProperty.key);
       // Nor is it offered the relations into an inline database that hangs under what the app module hides.
       const hidden = new Set([
+        ...open.relationsIntoDatabase,
         f.relationProperty.key,
         f.inlineRelation.property.key,
         f.inlineRelation.filesProperty.key,
@@ -2949,7 +3164,9 @@ const SURFACES: Surface[] = [
         pushed: await pushedOf(asked),
         // A run of the system project, and one of the visible project's heartbeat that watches its database.
         lastActivity: {
-          system: await lastActivityMovedBy({ projectItemId: f.systemProject.id, triggeredBy: "supervisor" }),
+          system: f.system
+            ? await lastActivityMovedBy({ projectItemId: f.system.project.id, triggeredBy: "supervisor" })
+            : null,
           watching: await lastActivityMovedBy({
             projectItemId: world.agent.projectItemId,
             heartbeatId: f.watchingHeartbeatId,
@@ -2966,7 +3183,7 @@ const SURFACES: Surface[] = [
         ...hidden.notifications,
         ...hidden.sources,
         ...raisedOf(f).heartbeatNames,
-        systemProjectNameOf(f),
+        ...(f.system ? [systemProjectNameOf(f)] : []),
       ];
     },
     expectClosed: (closed, open, f) => {
@@ -2990,9 +3207,12 @@ const SURFACES: Surface[] = [
       expect(without(without(listed(openReport), hidden.activeProblems), listed(closedReport))).toHaveLength(1);
       expect(without(without(resolved(openReport), hidden.resolvedProblems), resolved(closedReport))).toHaveLength(1);
       // Nor do they name the project, its heartbeats, a run or a thread, whether as a name or as an action.
-      expect(openReport.problems.map(({ projectName }) => projectName)).toContain(systemProjectNameOf(f));
-      expect(closedReport.problems.map(({ projectName }) => projectName)).not.toContain(systemProjectNameOf(f));
-      expect(namedIn(closedReport, [...hidden.sources, ...raisedOf(f).heartbeatNames, systemProjectNameOf(f)])).toEqual(
+      const systemProjectNames = f.system ? [systemProjectNameOf(f)] : [];
+      for (const name of systemProjectNames) {
+        expect(openReport.problems.map(({ projectName }) => projectName)).toContain(name);
+        expect(closedReport.problems.map(({ projectName }) => projectName)).not.toContain(name);
+      }
+      expect(namedIn(closedReport, [...hidden.sources, ...raisedOf(f).heartbeatNames, ...systemProjectNames])).toEqual(
         [],
       );
 
@@ -3040,8 +3260,11 @@ const SURFACES: Surface[] = [
       // A run that starts at the system project, or at the heartbeat that watches the database, moves the last activity
       // of the agents service while the app module is on. While it is off the time stays that of the newest run the
       // person may be told of, which is the one the world holds with the app module on as well.
-      for (const probe of ["system", "watching"] as const) {
-        const [openProbe, closedProbe] = [okOf(open.lastActivity[probe]), okOf(closed.lastActivity[probe])];
+      for (const probe of f.system ? (["system", "watching"] as const) : (["watching"] as const)) {
+        const [openProbe, closedProbe] = [
+          okOf(open.lastActivity[probe] ?? failedProbe(probe)),
+          okOf(closed.lastActivity[probe] ?? failedProbe(probe)),
+        ];
         expect(openProbe.before).not.toBeNull();
         expect(openProbe.moved).toBe(true);
         expect(closedProbe).toEqual({ before: openProbe.before, moved: false });
@@ -3079,13 +3302,13 @@ const SURFACES: Surface[] = [
     },
     shows: (f) => {
       const { project, watching, heartbeatNames } = raisedOf(f);
-      return [project.heartbeat.threadId, watching.threadId, ...heartbeatNames];
+      return [...(project ? [project.heartbeat.threadId] : []), watching.threadId, ...heartbeatNames];
     },
     expectClosed: (closed, open, f) => {
       const { project, watching, heartbeatNames } = raisedOf(f);
       // The tick thread of the heartbeat of the system project, and of the heartbeat of a visible project whose rule
       // names the database, are the ones of the app module.
-      const hiddenThreads = [project.heartbeat.threadId, watching.threadId];
+      const hiddenThreads = [...(project ? [project.heartbeat.threadId] : []), watching.threadId];
       const rowsOf = (answer: typeof open.ticks) => okOf(answer).rows;
       expect(open.threads.map(({ id }) => id)).toEqual(expect.arrayContaining(hiddenThreads));
       expect(closed.threads).toEqual(open.threads.filter(({ id }) => !hiddenThreads.includes(id)));
@@ -3093,7 +3316,9 @@ const SURFACES: Surface[] = [
       // The control project's tick thread, and those of the other app modules, are still listed.
       const others = APP_MODULES.filter(({ key }) => key !== f.appModule).flatMap(({ key }) => {
         const other = raised.get(key);
-        return other === undefined ? [] : [other.project.heartbeat.threadId, other.watching.threadId];
+        return other === undefined
+          ? []
+          : [...(other.project ? [other.project.heartbeat.threadId] : []), other.watching.threadId];
       });
       expect(rowsOf(closed.ticks).map(({ id }) => id)).toEqual(
         expect.arrayContaining([control.raised.heartbeat.threadId, ...others]),
@@ -3336,7 +3561,7 @@ const SURFACES: Surface[] = [
         f.archivedInlineDatabase,
         ...f.hostedInlineDatabases.map(({ database }) => database),
         ...f.blobInlineDatabases.map(({ database }) => database),
-        f.archivedInlineWithItem.database,
+        ...(f.system ? [f.system.archivedInlineWithItem.database] : []),
       ];
       for (const { id } of hanging) {
         expect(idsOf(open.listed)).toContain(id);
@@ -3488,7 +3713,7 @@ const SURFACES: Surface[] = [
       // and the pages. An item trashed with the page that owns its database is no item of it while the app module is on
       // or off, which is the trash's rule for any item.
       const archivedProbes = archivedInlineProbes(f);
-      expect(archivedProbes).toHaveLength(7);
+      expect(archivedProbes).toHaveLength(f.system ? 7 : 6);
       expect(closed.archived.map(({ kind, label }) => `${kind}: ${label}`)).toEqual(
         INLINE_READERS.flatMap((kind) => archivedProbes.map(({ label }) => `${kind}: ${label}`)),
       );
@@ -3734,6 +3959,96 @@ const SURFACES: Surface[] = [
       expect(okOf(refs.history)).toEqual([1]);
     },
   }),
+
+  defineSurface({
+    // The routes the `systemDatabases` manifest declares for the Transcripts database read it with SQL of their own. The
+    // reads are asked while the app module is on, off and on again; the writes are asked while it is off only, where each
+    // is refused and leaves the stored rows as they were (while it is on they would change them, which the routes' own
+    // test asserts).
+    name: "the transcript routes",
+    appliesTo: (key) => key === "transcripts",
+    observe: async (f) => {
+      const { eventId } = await giveTranscriptRoutesContent(f);
+      const id = f.item.id;
+      const identity = transcriptIdentity();
+      return {
+        list: await read(() => createTranscriptListRouteHandler(dataPool)(transcriptUrl("/api/transcripts"))),
+        detail: await read(() => createTranscriptDetailRouteHandler(dataPool)({ params: { id }, identity })),
+        speakers: await read(() => createTranscriptSpeakersRouteHandler(dataPool)({ params: { id }, identity })),
+        candidates: await read(() =>
+          createTranscriptSpeakerCandidatesRouteHandler(dataPool)({ params: { id }, identity }),
+        ),
+        summaries: await read(() =>
+          createTranscriptSummariesRouteHandler(dataPool)(
+            transcriptUrl(`/api/transcript-summaries?eventIds=${eventId}`),
+          ),
+        ),
+        eventActionItems: await read(() =>
+          createEventTranscriptActionItemsRouteHandler(dataPool)({ params: { id: eventId }, identity }),
+        ),
+      };
+    },
+    shows: (f) => [
+      f.item.id,
+      f.title,
+      ...(f.text === null ? [] : [f.text]),
+      TRANSCRIPT_SPOKEN,
+      transcriptRoutesOf().eventName,
+    ],
+    // A refusal names nothing but the route's own word for what is missing and, as it does for an id that names nothing,
+    // the transcript the request named (the speakers route).
+    echoes: (f) => [f.item.id],
+    expectClosed: (closed, open, f) => {
+      const { eventId } = transcriptRoutesOf();
+      const listed = (answer: typeof open.list) =>
+        z
+          .object({ body: z.object({ transcripts: z.array(z.object({ id: z.string() }).passthrough()) }) })
+          .parse(okOf(answer))
+          .body.transcripts.map((transcript) => transcript.id);
+      expect(listed(open.list)).toContain(f.item.id);
+      for (const name of ["list", "detail", "speakers", "candidates", "eventActionItems"] as const) {
+        expect(okOf(open[name]), name).toMatchObject({ status: 200 });
+        expect(failureOfAttempt(closed[name]), name).toMatchObject(TRANSCRIPT_NOT_FOUND);
+      }
+      // The summaries are asked for the Event that has a transcript, and say there is none while the app module is off.
+      expect(okOf(open.summaries)).toMatchObject({ status: 200, body: { [eventId]: { count: 1 } } });
+      expect(okOf(closed.summaries)).toEqual({ status: 200, body: { [eventId]: { count: 0, doneCount: 0 } } });
+      expect(namedIn(closed, [TRANSCRIPT_SPOKEN, transcriptRoutesOf().eventName])).toEqual([]);
+    },
+    whileClosed: async (f) => {
+      const id = f.item.id;
+      const identity = transcriptIdentity();
+      const params = { id, actionItemId: "0" };
+      const before = JSON.stringify(await storedState());
+      const asked = {
+        create: await read(() =>
+          createCreateTranscriptionRouteHandler(dataPool)({ params: {}, body: { fileItemId: f.filesItem.id } }),
+        ),
+        rerun: await read(() => createRerunTranscriptionRouteHandler(dataPool)({ params: { id }, body: undefined })),
+        remove: await read(() => createTranscriptDeleteRouteHandler(dataPool)({ params: { id }, identity })),
+        assign: await read(() =>
+          createTranscriptSpeakerAssignRouteHandler(dataPool)({
+            params: { id, speaker: "SPEAKER_00" },
+            body: { personId: world.person.id },
+            identity,
+          }),
+        ),
+        state: await read(() =>
+          createTranscriptActionItemStateRouteHandler(dataPool)({ params, body: { state: "noted" } }),
+        ),
+        addTask: await read(() => createTranscriptActionItemTaskRouteHandler(dataPool)({ params, body: {}, identity })),
+        removeTask: await read(() =>
+          createTranscriptActionItemTaskRemoveRouteHandler(dataPool)({ params, body: undefined, identity }),
+        ),
+      };
+      for (const [name, answer] of Object.entries(asked)) {
+        expect(failureOfAttempt(answer), name).toMatchObject(
+          name === "create" ? { status: 403, code: "app_module_disabled" } : TRANSCRIPT_NOT_FOUND,
+        );
+      }
+      expect(JSON.stringify(await storedState())).toBe(before);
+    },
+  }),
 ];
 
 /** The ids of the items a list or a query answered. */
@@ -3747,13 +4062,15 @@ function failedProbe(name: string): never {
 }
 
 describe.each(APP_MODULES)("the app module $key", ({ key }) => {
-  it.each(SURFACES)(
-    "$name",
-    async (surface) => {
-      const f = fixtures.get(key);
-      if (!f) throw new Error(`${key} was not seeded`);
-      await surface.run(f);
-    },
-    CASE_TEST_TIMEOUT_MS,
-  );
+  for (const surface of SURFACES) {
+    it.skipIf(surface.appliesTo?.(key) === false)(
+      surface.name,
+      async () => {
+        const f = fixtures.get(key);
+        if (!f) throw new Error(`${key} was not seeded`);
+        await surface.run(f);
+      },
+      CASE_TEST_TIMEOUT_MS,
+    );
+  }
 });

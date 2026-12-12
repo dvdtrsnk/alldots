@@ -30,6 +30,7 @@ import {
   createTestTenant,
   getTestPool,
   resetDatabase,
+  enableAppModulesForTest,
 } from "../testSupport/testDb.js";
 import { TRANSCRIPTION_OWNER_PROCESS } from "../transcription/transcriptionJob.js";
 import { handleLinkPropagation } from "../valueLinks/linkPropagation.js";
@@ -102,6 +103,7 @@ async function seedTenant(): Promise<{ tenant: string; schema: Schema }> {
   const tenant = await createTestTenant(admin);
   return runInTenant(tenant, async () => {
     await seedSystem(fixture.pool, createViewTypeRegistry());
+    await enableAppModulesForTest(fixture.pool, "transcripts");
     const databases = await fixture.cp.listDatabases();
     const db = (moduleId: DatabaseKey): string => {
       const found = databases.find((database) => database.ownerModuleId === moduleId);

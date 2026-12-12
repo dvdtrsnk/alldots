@@ -39,7 +39,7 @@ import type { DatabaseRow, ItemRow, PropertyRow, ViewRow } from "../types.js";
 
 const SEEDING_TEST_TIMEOUT_MS = 180_000;
 const APP_MODULE_DISABLED = { status: 403, code: "app_module_disabled" };
-const ALL_OFF: Record<AppModuleKey, boolean> = { books: false, movies: false, recipes: false };
+const ALL_OFF: Record<AppModuleKey, boolean> = { books: false, movies: false, recipes: false, transcripts: false };
 const USER: Actor = { type: "user" };
 
 const PERSON: DatabaseReader = PERSON_READER;

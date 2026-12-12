@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { Settings } from "luxon";
 import { runInTenant } from "@alldots/shared";
-import { getTenantZeroId } from "../testSupport/testDb.js";
+import { getTenantZeroId, enableAppModulesForTest } from "../testSupport/testDb.js";
 import { createItemWithClient, updateItemWithClient } from "../chokePoint/itemWrites.js";
 import type { Pool } from "pg";
 import { CORE_TASK_NAMES } from "@alldots/queue";
@@ -922,6 +922,7 @@ describe("title validation on item writes", () => {
   it("exempts Transcripts for every writer kind", async () => {
     await runInTenant(getTenantZeroId(), async () => {
       await seedSystem(pool);
+      await enableAppModulesForTest(pool, "transcripts");
       const { rows } = await pool.query<{ id: string }>("SELECT id FROM databases WHERE owner_module_id = $1", [
         "transcripts",
       ]);

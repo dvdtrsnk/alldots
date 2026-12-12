@@ -7,6 +7,7 @@ import {
   getTenantZeroId,
   getTestPool,
   resetDatabase,
+  enableAppModulesForTest,
 } from "@alldots/data/testSupport";
 import {
   createAgentRun,
@@ -122,6 +123,7 @@ describe("marking the answers that return an item linked to a sensitive record (
     admin = getTestPool();
     await resetDatabase(admin);
     await seedSystem(admin, createViewTypeRegistry());
+    await enableAppModulesForTest(admin, "transcripts");
     userId = (await createTenantZeroUser(admin)).id;
     registry = await loadFullModuleRegistry();
     runtime = await createRuntimeRolePool(admin, "alldots_data");

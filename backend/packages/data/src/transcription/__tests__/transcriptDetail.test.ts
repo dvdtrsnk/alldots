@@ -10,7 +10,13 @@ import { createRelationWithClient } from "../../chokePoint/relationOps.js";
 import { withTransaction } from "../../db/pool.js";
 import { ensureItemAutomation, recordItemAutomationFailure } from "../../library/itemAutomationStore.js";
 import { seedSystem } from "../../seed/seedSystem.js";
-import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../../testSupport/testDb.js";
+import {
+  createRuntimeRolePool,
+  createTestTenant,
+  getTestPool,
+  resetDatabase,
+  setAppModulesForTest,
+} from "../../testSupport/testDb.js";
 import { createTranscriptDetailRouteHandler } from "../transcriptionRouteHandlers.js";
 
 let admin: Pool;
@@ -32,7 +38,10 @@ describe("transcript detail", () => {
     await resetDatabase(admin);
     tenant = await createTestTenant(admin);
     foreign = await createTestTenant(admin);
-    for (const id of [tenant, foreign]) await runInTenant(id, () => seedSystem(runtime));
+    for (const id of [tenant, foreign]) {
+      await runInTenant(id, () => seedSystem(runtime));
+      await setAppModulesForTest(runtime, id, { transcripts: true });
+    }
   });
   afterAll(async () => {
     await runtime.end();

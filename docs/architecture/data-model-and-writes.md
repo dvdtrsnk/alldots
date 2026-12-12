@@ -446,8 +446,9 @@ empties the write registries.
 
 ## App modules
 
-An app module is an optional part of Alldots (Books, Movies/TV, Recipes) that the signed-in person switches on or
-off. It is not a module-registry manifest: the `library` manifest declares both Books and Movies. The decision
+An app module is an optional part of Alldots (Books, Movies/TV, Recipes, Transcripts) that the signed-in person switches
+on or off. It is not a module-registry manifest: the `library` manifest declares both Books and Movies, and the
+`systemDatabases` manifest declares Transcripts next to the core databases. The decision
 and its gates are in
 [a disabled app module closes its databases to every reader](../adr/2026-12-10-a-disabled-app-module-closes-its-databases-to-every-reader.md).
 
@@ -740,6 +741,22 @@ and its gates are in
   the request answers 404 `not_found` instead. The reads of the summary, the heartbeats list and the guidance run in
   read committed, which waits for the `PATCH` and then reads the new state. The other routes keyed by a project id (the
   database and MCP grants, the mail signals) do not apply the rule.
+- **Transcripts** (`transcription/transcriptsAppModule.ts`). The Transcripts database is the only database of the
+  `transcripts` app module and has no system project, so no system project is hidden with it; a Files or Inbox item
+  that only items of its database link to is still a satellite. The custom routes of the signed-in person decide
+  before they read or write a row: while the app module is off they answer 404 `not_found`, with the message and
+  details the route gives for an id that does not exist, for every id (`GET /api/transcripts`, `GET` and
+  `DELETE /api/transcripts/:id`, the speaker, speaker-candidate and action-item routes under `/api/transcripts/:id/`,
+  `POST /api/transcriptions/:id/rerun`, and `GET /api/events/:id/transcript-action-items`, which says the Event is not
+  found), and `POST /api/transcriptions` is refused with 403 `app_module_disabled`, as every requested write to a
+  closed database is. `GET /api/transcript-summaries` counts no transcript, so every id it is asked for has zero.
+  These routes take the switch row `FOR SHARE` in their own transaction, so a `PATCH /api/app-modules` that disables
+  the app module waits for one that passed; the summaries read it without a lock, like the listings. The agent tools
+  `transcript.get` and `transcript.segment.get` answer as for a transcript that does not exist, before they read the
+  transcript or the run's grants. While Transcripts is on, the routes still leave out what another disabled app module
+  hides: the system project of a closed Books, Movies or Recipes is no project of a transcript (`context.project`, the
+  sources of its links, the `projectId` filter of the list), a source file only that app module links to has no
+  playback, and `POST /api/transcriptions` answers 404 for it as for an id that names nothing.
 - **Inbox** (`inbox/proposalClosedTargets.ts`). The Inbox types and the pending proposal cards that target a closed
   database are left out of what the person sees and of what an agent reads or is told, and an action on such a card is
   refused with 403 `app_module_disabled`

@@ -27,6 +27,7 @@ const ALL_OFF = [
   { key: "books", enabled: false },
   { key: "movies", enabled: false },
   { key: "recipes", enabled: false },
+  { key: "transcripts", enabled: false },
 ];
 
 beforeAll(async () => {
@@ -88,11 +89,12 @@ async function databaseIdOf(tenantId: string, moduleId: string): Promise<string>
 }
 
 describe("app modules", () => {
-  it("lists books, movies and recipes in that order, each owning the database of the same module id", () => {
+  it("lists books, movies, recipes and transcripts in that order, each owning the database of the same module id", () => {
     expect(APP_MODULES).toEqual([
       { key: "books", databaseModuleIds: ["books"] },
       { key: "movies", databaseModuleIds: ["movies"] },
       { key: "recipes", databaseModuleIds: ["recipes"] },
+      { key: "transcripts", databaseModuleIds: ["transcripts"] },
     ]);
   });
 
@@ -119,6 +121,7 @@ describe("app modules", () => {
         ["books", false],
         ["movies", true],
         ["recipes", false],
+        ["transcripts", false],
       ]);
     });
 
@@ -136,9 +139,15 @@ describe("app modules", () => {
           { key: "books", enabled: false },
           { key: "movies", enabled: true },
           { key: "recipes", enabled: false },
+          { key: "transcripts", enabled: false },
         ],
       });
-      expect((await storedRows(tenant)).map((row) => row.module_key)).toEqual(["books", "movies", "recipes"]);
+      expect((await storedRows(tenant)).map((row) => row.module_key)).toEqual([
+        "books",
+        "movies",
+        "recipes",
+        "transcripts",
+      ]);
     });
   });
 
@@ -157,6 +166,7 @@ describe("app modules", () => {
             { key: "books", enabled: true },
             { key: "movies", enabled: false },
             { key: "recipes", enabled: false },
+            { key: "transcripts", enabled: false },
           ],
         },
       });
@@ -165,7 +175,7 @@ describe("app modules", () => {
       expect(after.find((row) => row.module_key === "books")?.updated_at.getTime()).toBeGreaterThan(
         before.find((row) => row.module_key === "books")?.updated_at.getTime() ?? Infinity,
       );
-      for (const key of ["movies", "recipes"]) {
+      for (const key of ["movies", "recipes", "transcripts"]) {
         expect(after.find((row) => row.module_key === key)).toEqual(before.find((row) => row.module_key === key));
       }
     });
@@ -180,6 +190,7 @@ describe("app modules", () => {
           { key: "books", enabled: true },
           { key: "movies", enabled: false },
           { key: "recipes", enabled: true },
+          { key: "transcripts", enabled: false },
         ],
       });
 
@@ -189,6 +200,7 @@ describe("app modules", () => {
           { key: "books", enabled: false },
           { key: "movies", enabled: false },
           { key: "recipes", enabled: true },
+          { key: "transcripts", enabled: false },
         ],
       });
     });
@@ -262,6 +274,7 @@ describe("app modules", () => {
           { key: "books", enabled: true },
           { key: "movies", enabled: false },
           { key: "recipes", enabled: true },
+          { key: "transcripts", enabled: false },
         ],
       });
       expect((await getAppModulesRoute(tenantB)).body).toEqual({
@@ -269,13 +282,14 @@ describe("app modules", () => {
           { key: "books", enabled: false },
           { key: "movies", enabled: true },
           { key: "recipes", enabled: false },
+          { key: "transcripts", enabled: false },
         ],
       });
 
       const seenByB = await inTenantTransaction(tenantB, (client) =>
         client.query<{ tenant_id: string }>("SELECT tenant_id FROM tenant_app_modules"),
       );
-      expect(seenByB.rows.map((row) => row.tenant_id)).toEqual([tenantB, tenantB, tenantB]);
+      expect(seenByB.rows.map((row) => row.tenant_id)).toEqual([tenantB, tenantB, tenantB, tenantB]);
       await expect(
         inTenantTransaction(tenantB, (client) =>
           client.query("UPDATE tenant_app_modules SET enabled = false WHERE tenant_id = $1", [tenantA]),
@@ -292,6 +306,7 @@ describe("app modules", () => {
         ["books", true],
         ["movies", false],
         ["recipes", true],
+        ["transcripts", false],
       ]);
     });
   });
@@ -361,6 +376,7 @@ describe("app modules", () => {
           { key: "books", enabled: false },
           { key: "movies", enabled: true },
           { key: "recipes", enabled: false },
+          { key: "transcripts", enabled: false },
         ],
       });
     });
@@ -436,6 +452,7 @@ describe("app modules", () => {
             { key: "books", enabled: finalEnabled },
             { key: "movies", enabled: false },
             { key: "recipes", enabled: false },
+            { key: "transcripts", enabled: false },
           ],
         });
       },
@@ -479,6 +496,7 @@ describe("app modules", () => {
           { key: "books", enabled: true },
           { key: "movies", enabled: false },
           { key: "recipes", enabled: false },
+          { key: "transcripts", enabled: false },
         ],
       });
     });
@@ -498,6 +516,7 @@ describe("app modules", () => {
         { key: "books", enabled: false },
         { key: "movies", enabled: true },
         { key: "recipes", enabled: false },
+        { key: "transcripts", enabled: false },
       ]);
       expect(await runInTenant(tenant, () => getAppModules(runtimePool))).toEqual(state);
     });

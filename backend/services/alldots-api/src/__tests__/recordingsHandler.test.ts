@@ -8,7 +8,13 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import { runAsSystem, runInTenant } from "@alldots/shared";
-import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "@alldots/data/testSupport";
+import {
+  createRuntimeRolePool,
+  createTestTenant,
+  getTestPool,
+  resetDatabase,
+  setAppModulesForTest,
+} from "@alldots/data/testSupport";
 import {
   createChokePoint,
   createFilesTranscriptionTriggerAction,
@@ -118,7 +124,10 @@ describe("POST /api/recordings through the dispatcher", () => {
     await resetDatabase(admin);
     tenantA = await createTestTenant(admin);
     tenantB = await createTestTenant(admin);
-    for (const tenant of [tenantA, tenantB]) await runInTenant(tenant, () => seedSystem(runtime));
+    for (const tenant of [tenantA, tenantB]) {
+      await runInTenant(tenant, () => seedSystem(runtime));
+      await setAppModulesForTest(runtime, tenant, { transcripts: true });
+    }
     authA = await session(tenantA);
     authB = await session(tenantB);
     const moduleRegistry = await loadFullModuleRegistry();

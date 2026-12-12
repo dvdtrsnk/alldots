@@ -19,6 +19,22 @@ export async function userProperty(
   return properties.find((property) => property.owner === "user" && types.includes(property.type)) ?? null;
 }
 
+/**
+ * A select property of the database an item can hold a choice in: a writable one, else one the system owns, which the
+ * item is then created through the owning process (Transcripts holds its pipeline status only).
+ */
+export async function selectProperty(
+  world: Pick<AppModuleLeakWorld, "tenantId" | "chokePoint">,
+  databaseId: string,
+): Promise<PropertyRow | null> {
+  const properties = await runInTenant(world.tenantId, () => world.chokePoint.listProperties(databaseId));
+  return (
+    properties.find((property) => property.type === "select" && property.owner === "user") ??
+    properties.find((property) => property.type === "select") ??
+    null
+  );
+}
+
 /** A blob row of a small image, through the production write, and its id. */
 export async function newBlob(world: Pick<AppModuleLeakWorld, "tenantId" | "pool">): Promise<string> {
   const blob = await runInTenant(world.tenantId, () =>

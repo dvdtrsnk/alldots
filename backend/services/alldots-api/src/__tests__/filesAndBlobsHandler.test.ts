@@ -136,6 +136,8 @@ describe("files and blobs routes (issue #158)", () => {
 
   it("restores a deleted-stop transcript and runs its queued HTTP rerun from committed checkpoints", async () => {
     const headers = await authHeader();
+    // A new tenant starts with Transcripts off, and the restore and the rerun reach into the Transcripts database.
+    await inTenantZero(() => enableAppModulesForTest(pool, "transcripts"));
     await withFixtureStorage(tmpBlobDir, async () => {
       const first = await runTranscriptionFixture(
         {

@@ -7,6 +7,7 @@ import {
   getTestPool,
   resetDatabase,
   withTenantTransaction,
+  enableAppModulesForTest,
 } from "../../testSupport/testDb.js";
 import { createViewTypeRegistry } from "../../chokePoint/viewTypeRegistry.js";
 import { seedSystem } from "../../seed/seedSystem.js";
@@ -262,6 +263,7 @@ describe("Transcript speaker mappings (issue #185)", () => {
     pool ??= getTestPool();
     await resetDatabase(pool);
     await seedSystem(pool, createViewTypeRegistry());
+    await enableAppModulesForTest(pool, "transcripts");
     transcriptsId = await databaseIdFor("transcripts");
     peopleId = await databaseIdFor("people");
     speakersPropertyId = await propertyIdFor(transcriptsId, "speakers");
