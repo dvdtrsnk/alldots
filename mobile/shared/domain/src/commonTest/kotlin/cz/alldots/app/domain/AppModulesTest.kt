@@ -56,6 +56,7 @@ class AppModulesTest {
                 AppModuleKey.BOOKS to "books",
                 AppModuleKey.MOVIES to "movies",
                 AppModuleKey.RECIPES to "recipes",
+                AppModuleKey.TRANSCRIPTS to "transcripts",
             ),
             AppModuleKey.entries.associateWith { it.wireKey },
         )

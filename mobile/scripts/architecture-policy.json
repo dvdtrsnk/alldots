@@ -1190,6 +1190,8 @@
         "modules.movies.description",
         "modules.recipes.name",
         "modules.recipes.description",
+        "modules.transcripts.name",
+        "modules.transcripts.description",
         "modules.off.title",
         "modules.off.message",
         "modules.off.confirm",

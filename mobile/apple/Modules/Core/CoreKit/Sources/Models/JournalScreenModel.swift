@@ -244,6 +244,8 @@ public struct JournalState: Equatable, Sendable {
     public var after: JournalPeriodContent?
     /// The Inbox attachment the person opened, while it is made ready, shown or failed.
     public var attachment: AttachmentPreview?
+    /// Whether the Transcripts app module is switched on, which the "transcript ready" mark of an event depends on.
+    public var transcriptsEnabled: Bool
 
     public init(
         phase: JournalPhase,
@@ -259,7 +261,8 @@ public struct JournalState: Equatable, Sendable {
         shown: JournalSelection? = nil,
         before: JournalPeriodContent? = nil,
         after: JournalPeriodContent? = nil,
-        attachment: AttachmentPreview? = nil
+        attachment: AttachmentPreview? = nil,
+        transcriptsEnabled: Bool = false
     ) {
         self.phase = phase
         self.selection = selection
@@ -275,6 +278,7 @@ public struct JournalState: Equatable, Sendable {
         self.before = before
         self.after = after
         self.attachment = attachment
+        self.transcriptsEnabled = transcriptsEnabled
     }
 }
 

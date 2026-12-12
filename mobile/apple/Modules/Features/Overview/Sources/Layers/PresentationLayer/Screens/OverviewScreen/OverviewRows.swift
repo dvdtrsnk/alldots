@@ -30,7 +30,14 @@ enum OverviewRows {
                 trailing: content.mailUnread > 0 ? .count(content.mailUnread) : .none,
                 target: .mail,
                 identifier: OverviewIdentifiers.rowPrefix + "mail"
-            ),
+            )
+        ] + recordings(content)
+    }
+
+    /// The Recordings row, which belongs to the Transcripts app module.
+    private static func recordings(_ content: OverviewContent) -> [OverviewRow] {
+        guard content.transcriptsEnabled else { return [] }
+        return [
             OverviewRow(
                 id: "recordings",
                 symbol: "mic",

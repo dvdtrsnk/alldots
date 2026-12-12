@@ -76,7 +76,8 @@ public struct MeetingPersonRow: Equatable, Sendable, Identifiable {
 }
 
 /// The page of an event. `date` and `endDate` are `YYYY-MM-DD`, `timeFrom` and `timeTo` `HH:MM`; no `timeFrom` is an
-/// all-day event.
+/// all-day event. `transcriptsEnabled` is whether the Transcripts app module is switched on, which the suggestions, the
+/// recordings and the recorder depend on.
 public struct MeetingState: Equatable, Sendable {
 
     public var phase: MeetingPhase
@@ -96,6 +97,7 @@ public struct MeetingState: Equatable, Sendable {
     public var recordings: [RecordingRow]
     public var working: Bool
     public var writeFailure: Failed?
+    public var transcriptsEnabled: Bool
 
     public init(
         phase: MeetingPhase = .loading,
@@ -114,7 +116,8 @@ public struct MeetingState: Equatable, Sendable {
         suggestions: [MeetingSuggestionRow] = [],
         recordings: [RecordingRow] = [],
         working: Bool = false,
-        writeFailure: Failed? = nil
+        writeFailure: Failed? = nil,
+        transcriptsEnabled: Bool = false
     ) {
         self.phase = phase
         self.failure = failure
@@ -133,6 +136,7 @@ public struct MeetingState: Equatable, Sendable {
         self.recordings = recordings
         self.working = working
         self.writeFailure = writeFailure
+        self.transcriptsEnabled = transcriptsEnabled
     }
 }
 

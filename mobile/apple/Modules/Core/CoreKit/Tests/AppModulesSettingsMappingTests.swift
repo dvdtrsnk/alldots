@@ -22,7 +22,8 @@ final class AppModulesSettingsMappingTests: XCTestCase {
                 modules: [
                     SharedSDK.AppModuleSwitch(key: .books, enabled: true),
                     SharedSDK.AppModuleSwitch(key: .movies, enabled: false),
-                    SharedSDK.AppModuleSwitch(key: .recipes, enabled: true)
+                    SharedSDK.AppModuleSwitch(key: .recipes, enabled: true),
+                    SharedSDK.AppModuleSwitch(key: .transcripts, enabled: false)
                 ]
             )
         )
@@ -34,7 +35,8 @@ final class AppModulesSettingsMappingTests: XCTestCase {
                 modules: [
                     AppModuleSwitch(key: .books, enabled: true),
                     AppModuleSwitch(key: .movies, enabled: false),
-                    AppModuleSwitch(key: .recipes, enabled: true)
+                    AppModuleSwitch(key: .recipes, enabled: true),
+                    AppModuleSwitch(key: .transcripts, enabled: false)
                 ]
             )
         )
@@ -45,7 +47,7 @@ final class AppModulesSettingsMappingTests: XCTestCase {
     @MainActor
     func testEveryAppModuleKeyMapsBothWays() {
         let keys: [(CoreKit.AppModuleKey, SharedSDK.AppModuleKey)] = [
-            (.books, .books), (.movies, .movies), (.recipes, .recipes)
+            (.books, .books), (.movies, .movies), (.recipes, .recipes), (.transcripts, .transcripts)
         ]
         XCTAssertEqual(keys.count, CoreKit.AppModuleKey.allCases.count)
         XCTAssertEqual(keys.count, SharedSDK.AppModuleKey.allCases.count)
@@ -71,7 +73,7 @@ final class AppModulesSettingsMappingTests: XCTestCase {
     func testEveryActionMapsToItsKotlinAction() throws {
         XCTAssertTrue(SharedAppModulesSettingsScreenModel.action(.retry) is SharedSDK.AppModulesSettingsActionRetry)
         let pairs: [(CoreKit.AppModuleKey, SharedSDK.AppModuleKey)] = [
-            (.books, .books), (.movies, .movies), (.recipes, .recipes)
+            (.books, .books), (.movies, .movies), (.recipes, .recipes), (.transcripts, .transcripts)
         ]
         for (swift, shared) in pairs {
             for enabled in [true, false] {

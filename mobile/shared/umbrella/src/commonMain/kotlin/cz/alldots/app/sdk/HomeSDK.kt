@@ -190,6 +190,7 @@ class HomeSDK(
         InMemoryRecentSearches(),
         auth,
         auth.api.changes.events,
+        auth.api.enabledAppModules,
     )
 
     // The calendar data changes of the window, which its calendar and its Podrobnosti sheets share.

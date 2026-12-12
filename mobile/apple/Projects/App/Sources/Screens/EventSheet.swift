@@ -5,10 +5,12 @@ import SwiftUI
 import TasksFeature
 
 /// The sheet of an event: its Podrobnosti, which set the event, and its page, with its notes, recordings and
-/// transcripts, and a switch between the two at the top of the sheet, as the new item sheet switches between an event
-/// and a task. It opens on the page its target names. Each page is made the first time it is shown and stays as it
-/// was while the other one is in front. The page has its own stack: while the sheet shows it, the stack covers the one
-/// of the tab the sheet was presented over, so a transcript or the notes the page opens are pushed inside the sheet.
+/// transcripts (the recordings, the suggestions of its transcripts and the recorder only while the Transcripts app
+/// module is switched on), and a switch between the two at the top of the sheet, as the new item sheet switches
+/// between an event and a task. It opens on the page its target names. Each page is made the first time it is shown
+/// and stays as it was while the other one is in front. The page has its own stack: while the sheet shows it, the
+/// stack covers the one of the tab the sheet was presented over, so a transcript or the notes the page opens are
+/// pushed inside the sheet.
 struct EventSheet: View {
 
     // MARK: - Dependencies

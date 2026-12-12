@@ -5,6 +5,7 @@ enum class AppModuleKey(val wireKey: String) {
     BOOKS("books"),
     MOVIES("movies"),
     RECIPES("recipes"),
+    TRANSCRIPTS("transcripts"),
     ;
 
     companion object {

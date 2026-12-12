@@ -17,6 +17,7 @@ class JournalSDK internal constructor(api: AuthenticatedApi, attachments: FileIn
         captures,
         attachments,
         api.changes.events,
+        api.enabledAppModules,
     )
 
     /** [initialDay] is the device's current day, `YYYY-MM-DD`. */

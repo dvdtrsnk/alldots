@@ -37,7 +37,8 @@ enum JournalKotlin {
         shown: SharedSDK.JournalSelection? = nil,
         before: SharedSDK.JournalPeriodContent? = nil,
         after: SharedSDK.JournalPeriodContent? = nil,
-        attachment: SharedSDK.AttachmentPreviewState? = nil
+        attachment: SharedSDK.AttachmentPreviewState? = nil,
+        transcriptsEnabled: Bool = false
     ) -> SharedSDK.JournalState {
         SharedSDK.JournalState(
             phase: phase,
@@ -54,7 +55,8 @@ enum JournalKotlin {
             shown: shown,
             before: before,
             after: after,
-            attachment: attachment
+            attachment: attachment,
+            transcriptsEnabled: transcriptsEnabled
         )
     }
 

@@ -1,5 +1,6 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.domain.InboxAttachmentFiles
 import cz.alldots.app.domain.InboxCaptureRepository
 import cz.alldots.app.domain.InboxItemRepository
@@ -23,10 +24,17 @@ class JournalViewModelFactory(
     private val items: InboxItemRepository,
     private val attachments: InboxAttachmentFiles,
     private val changes: Flow<Unit> = emptyFlow(),
+    private val enabledAppModules: Flow<Set<AppModuleKey>> = emptyFlow(),
 ) {
     /** One new ViewModel per call; the caller owns it (see [ScreenViewModel]). [initialDay] is `YYYY-MM-DD`. */
     fun journalViewModel(initialDay: String): JournalViewModel =
-        JournalViewModel(initialDay, LoadJournalPeriod(repository), OpenInboxAttachment(attachments), changes)
+        JournalViewModel(
+            initialDay,
+            LoadJournalPeriod(repository),
+            OpenInboxAttachment(attachments),
+            changes,
+            enabledAppModules,
+        )
 
     /** One new ViewModel per call; the caller owns it. The capture row of the diary's Inbox and its items' changes. */
     fun inboxCaptureViewModel(): InboxCaptureViewModel = InboxCaptureViewModel(captures, items)

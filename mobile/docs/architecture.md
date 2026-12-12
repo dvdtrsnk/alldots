@@ -430,10 +430,11 @@ app was not running is noticed for the app modules it
 switched off (`docs/adr/2026-12-12-mobile-the-first-load-after-a-launch-compares-with-the-list-the-device-kept.md`).
 A frame leaves the list kept saying that every app module may be on, as the answers read after it are under a list
 nobody read, until the socket has read the list after the frame (`switchedByFrame`, which also applies the switch once
-more) and the device keeps that one; the echo of the window's own switch is such a frame. A connect whose read of the list
-failed reads it again, with the backoff of a reconnect, while the socket is up and no list is loaded, and tells the windows
-when it is (`SyncSocket`); what a window kept in memory of a read made before the list (`HttpCollectionReads`' schema, which
-`LoadedAppModules.isLoaded` stamps) is read again once the list is loaded, switch or not. Until the first list is
+more) and the device keeps that one; the echo of the window's own switch is such a frame. A connect or a frame whose
+read of the list failed reads it again, with the backoff of a reconnect, while the socket is up and no list is loaded or the
+last read failed (`LoadedAppModules.needsRead`), and tells the windows when one succeeded (`SyncSocket`); what a
+window kept in memory of a read made before the list (`HttpCollectionReads`' schema, which `LoadedAppModules.isLoaded`
+stamps) is read again once the list is loaded, switch or not. Until the first list is
 loaded the offline layer does not answer from what the device kept of a database an
 app module owns (`UnloadedAppModules`: a read of such a database, or of an item in it, or the server's copy of its note
 page, goes to the server alone) and
@@ -467,6 +468,22 @@ state of its shared ViewModel the moment it appears (`takeCurrentState` of the c
 called from their `onAppear`) or, where it was never reported as gone, when its observer restarts, so it shows the state
 of a screen that finished and not what it had when it was covered
 (`docs/adr/2026-12-12-mobile-screens-of-an-app-module-leave-when-it-is-switched-off.md`).
+A screen that stays open and only hides what belongs to an app module follows the other direction
+(`docs/adr/2026-12-12-mobile-a-screen-that-hides-the-entry-points-of-an-app-module-follows-the-enabled-list.md`):
+`AuthenticatedApi.enabledAppModules` emits the app modules the loaded list has on, and the empty set until a list is
+loaded, so such an app module counts as off until then and appears within the one frame that switched it on, without a
+restart (`followAppModule`, which the ViewModel of the screen calls with the module it hides things of). A connect or a
+frame whose read of the list failed is read again by the sync socket until a read succeeds, so the flag does not stay
+stale. Transcripts
+(`AppModuleKey.TRANSCRIPTS`, wire key `transcripts`) is the first: while it is off the Overview has no Recordings row
+(`OverviewState.transcriptsEnabled`), the Journal no "transcript ready" mark on an event
+(`JournalState.transcriptsEnabled`), the status of Semp the generic icon on a transcription problem
+(`SempStatusState.transcriptsEnabled`), and the page of an event neither suggestions, recordings nor recorder
+(`MeetingState.transcriptsEnabled`). The page of an event does not read the suggestions and the recordings while the
+flag is off, as the server answers not found to both and the page would fail as a whole, and it drops them from the
+page, and stops reading the recordings that are still being processed, when the flag goes off. The page keeps the
+recorder while it holds a take or a file (`MeetingState.showsRecorder(_:)`), so a take that is open when the flag goes off
+can still be stopped or thrown away.
 Frames within 300 ms of each other raise once. The topics are revisions of
 `SyncChanges` (`shared/domain`), which `HomeSDK` shares with `CalendarSDK` and
 `MailSDK`: the calendar reloads on `CALENDAR` and `INVITATIONS`, the calendars sheet on

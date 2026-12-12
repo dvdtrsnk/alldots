@@ -102,6 +102,13 @@ class AuthenticatedApi(
      */
     val switchedOffAppModules: Flow<Set<AppModuleKey>> get() = loadedAppModules.switchedOff
 
+    /**
+     * The app modules the signed-in account has switched on, as the windows of the process last learned the list, each
+     * time that changes; empty until a list is learned, so every app module counts as off until then
+     * ([LoadedAppModules.enabled]). A screen that offers an app module's entry points shows them only while it is here.
+     */
+    val enabledAppModules: Flow<Set<AppModuleKey>> get() = loadedAppModules.enabled
+
     /** The session the calls go out with, or `null` when nobody is signed in. */
     fun session(): StoredSession? = storage.load()
 
