@@ -173,21 +173,24 @@ afterAll(async () => {
   await runtimePool?.end();
 });
 
+interface Marker {
+  itemId: string;
+  notificationId: string;
+}
+
 /**
- * Waits until everything sent before has been decided: the NOTIFYs of the work under test have gone out, and a frame
- * about an open database and a notification of no app module, sent after them, have arrived. NOTIFYs arrive in the
- * order they were sent and a tenant's messages are decided in the order they arrived.
+ * Sends a frame about an open database and a notification of no app module, in one transaction, and waits until both
+ * have arrived.
  */
-async function drained(): Promise<void> {
-  while (hookQueries.size > 0) await Promise.all([...hookQueries]);
-  const markerItemId = randomUUID();
-  const markerNotificationId = await inTenant(() =>
+async function sendMarker(): Promise<Marker> {
+  const itemId = randomUUID();
+  const notificationId = await inTenant(() =>
     withTransaction(runtimePool, async (client) => {
       await publishRealtimeMessage(runtimePool, {
         type: "invalidation",
         scope: "item",
         databaseId: world.people.id,
-        itemId: markerItemId,
+        itemId,
         op: "update",
         updatedAt: new Date().toISOString(),
       });
@@ -204,19 +207,32 @@ async function drained(): Promise<void> {
   );
   await waitUntil(
     () =>
-      frames.some((frame) => frame.itemId === markerItemId) &&
-      frames.some((frame) => isFrame(frame.notification) && frame.notification.id === markerNotificationId),
+      frames.some((frame) => frame.itemId === itemId) &&
+      frames.some((frame) => isFrame(frame.notification) && frame.notification.id === notificationId),
   );
-  // The frame of a notification waits for a read of its own that the frame of a later notification does not wait for,
-  // so the marker's may arrive first: the reads of every NOTIFY before the marker's have begun, so wait for them and
-  // for the frames they send.
+  return { itemId, notificationId };
+}
+
+/**
+ * Waits until everything sent before has been decided: the NOTIFYs of the work under test have gone out, and a frame
+ * about an open database and a notification of no app module, sent after them, have arrived. NOTIFYs arrive in the
+ * order they were sent and a tenant's messages are decided in the order they arrived. The frame of a notification waits
+ * for a read of its own, though, that the frame of a later notification does not wait for, so the first marker's frames
+ * may pass those of an earlier notification. By the time they arrive the reads of every earlier NOTIFY have begun, and
+ * once the server's reads are done their frames are sent, so a second marker, sent after that, arrives behind them.
+ */
+async function drained(): Promise<void> {
+  while (hookQueries.size > 0) await Promise.all([...hookQueries]);
+  const first = await sendMarker();
   while (serverQueries.size > 0) await Promise.all([...serverQueries]);
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  const second = await sendMarker();
   // Only what the work under test sent remains.
-  frames = frames.filter(
-    (frame) =>
-      frame.itemId !== markerItemId && !(isFrame(frame.notification) && frame.notification.id === markerNotificationId),
-  );
+  const isMarker = (frame: Frame) =>
+    [first, second].some(
+      ({ itemId, notificationId }) =>
+        frame.itemId === itemId || (isFrame(frame.notification) && frame.notification.id === notificationId),
+    );
+  frames = frames.filter((frame) => !isMarker(frame));
 }
 
 interface Batch {
