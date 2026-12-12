@@ -10,7 +10,7 @@ final class LoginViewModelTests: XCTestCase {
     @MainActor
     func testStartsFromTheCurrentStateAndRepublishesChanges() async throws {
         let model = ScriptedLoginScreenModel(state: .editing(resetRequested: false))
-        let viewModel = LoginViewModel(model: model)
+        let viewModel = LoginViewModel(model: model, router: AuthRouterSpy())
         XCTAssertEqual(viewModel.state, .editing(resetRequested: false))
         let ended = expectation(description: "The observation ended")
         let observer = Task {
@@ -30,15 +30,17 @@ final class LoginViewModelTests: XCTestCase {
     @MainActor
     func testIntentsAreForwardedToTheModel() {
         let model = ScriptedLoginScreenModel(state: .editing(resetRequested: false))
-        let viewModel = LoginViewModel(model: model)
-        viewModel.signIn(server: "s.example", email: "a@b.cz", password: "secret")
-        viewModel.forgotPassword(server: "s.example", email: "a@b.cz")
-        viewModel.edited()
+        let viewModel = LoginViewModel(model: model, router: AuthRouterSpy())
+        viewModel.signIn(email: "a@b.cz", password: "secret")
+        viewModel.forgotPassword(email: "a@b.cz")
+        viewModel.emailEdited("0000")
+        viewModel.passwordEdited()
         XCTAssertEqual(
             model.actions,
             [
-                .signIn(server: "s.example", email: "a@b.cz", password: "secret"),
-                .forgotPassword(server: "s.example", email: "a@b.cz"),
+                .signIn(email: "a@b.cz", password: "secret"),
+                .forgotPassword(email: "a@b.cz"),
+                .emailEdited("0000"),
                 .edited
             ]
         )
@@ -51,7 +53,7 @@ final class LoginViewModelTests: XCTestCase {
         do {
             let model = ScriptedLoginScreenModel(state: .signingIn(provider: nil))
             weakModel = model
-            viewModel = LoginViewModel(model: model)
+            viewModel = LoginViewModel(model: model, router: AuthRouterSpy())
         }
         XCTAssertNotNil(weakModel)
         viewModel = nil
@@ -95,11 +97,25 @@ final class LoginViewModelTests: XCTestCase {
     }
 
     @MainActor
-    func testAProviderSignInIsForwardedWithTheServer() {
+    func testAProviderSignInIsForwarded() {
         let model = ScriptedLoginScreenModel(state: .editing(resetRequested: false))
-        let viewModel = LoginViewModel(model: model)
-        viewModel.signIn(server: "s.example", with: .google, providers: providers())
-        XCTAssertEqual(model.actions, [.signInWith(server: "s.example", provider: .google)])
+        let viewModel = LoginViewModel(model: model, router: AuthRouterSpy())
+        viewModel.signIn(with: .google, providers: providers())
+        XCTAssertEqual(model.actions, [.signInWith(.google)])
+    }
+
+    @MainActor
+    func testTheDebugMenuEffectAsksTheRouterOnceAndReportsNothing() async throws {
+        let model = ScriptedLoginScreenModel(state: .editing(resetRequested: false))
+        let router = AuthRouterSpy()
+        let viewModel = LoginViewModel(model: model, router: router)
+        model.emit(.openDebugMenu)
+        let observer = Task { await viewModel.observe() }
+        defer { observer.cancel() }
+        try await eventually { router.debugMenus == 1 }
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(router.debugMenus, 1, "An effect raised before observation must open the menu once")
+        XCTAssertEqual(model.actions, [], "Opening the menu reports nothing to the shared ViewModel")
     }
 
     @MainActor
@@ -113,10 +129,10 @@ final class LoginViewModelTests: XCTestCase {
         ]
         for (providers, expected) in outcomes {
             let model = ScriptedLoginScreenModel(state: .editing(resetRequested: false))
-            let viewModel = LoginViewModel(model: model)
+            let viewModel = LoginViewModel(model: model, router: AuthRouterSpy())
             let observer = Task { await viewModel.observe() }
             defer { observer.cancel() }
-            viewModel.signIn(server: "s", with: .google, providers: providers)
+            viewModel.signIn(with: .google, providers: providers)
             model.emit(.openBrowser(url: "https://accounts.example/auth"))
             try await eventually { model.actions.last == expected }
         }
@@ -145,10 +161,10 @@ final class LoginViewModelTests: XCTestCase {
         ]
         for (providers, expected) in outcomes {
             let model = ScriptedLoginScreenModel(state: .editing(resetRequested: false))
-            let viewModel = LoginViewModel(model: model)
+            let viewModel = LoginViewModel(model: model, router: AuthRouterSpy())
             let observer = Task { await viewModel.observe() }
             defer { observer.cancel() }
-            viewModel.signIn(server: "s", with: .apple, providers: providers)
+            viewModel.signIn(with: .apple, providers: providers)
             model.emit(.askApple(nonce: "the-nonce"))
             try await eventually { model.actions.last == expected }
         }
@@ -158,7 +174,7 @@ final class LoginViewModelTests: XCTestCase {
     @MainActor
     func testAnAskBeforeAnyProviderSignInFails() async throws {
         let model = ScriptedLoginScreenModel(state: .editing(resetRequested: false))
-        let viewModel = LoginViewModel(model: model)
+        let viewModel = LoginViewModel(model: model, router: AuthRouterSpy())
         let observer = Task { await viewModel.observe() }
         defer { observer.cancel() }
         model.emit(.openBrowser(url: "https://accounts.example/auth"))
@@ -169,9 +185,9 @@ final class LoginViewModelTests: XCTestCase {
     func testReleasingTheViewModelClosesTheShownSheet() async throws {
         let sheet = Recorder()
         let model = ScriptedLoginScreenModel(state: .editing(resetRequested: false))
-        var viewModel: LoginViewModel? = LoginViewModel(model: model)
+        var viewModel: LoginViewModel? = LoginViewModel(model: model, router: AuthRouterSpy())
         let observer = Task { [viewModel] in await viewModel?.observe() }
-        viewModel?.signIn(server: "s", with: .google, providers: providers(browser: { url in
+        viewModel?.signIn(with: .google, providers: providers(browser: { url in
             sheet.values.append("shown")
             do {
                 try await Task.sleep(for: .seconds(60))
@@ -187,7 +203,7 @@ final class LoginViewModelTests: XCTestCase {
         await observer.value
         viewModel = nil
         try await eventually { sheet.values == ["shown", "closed"] }
-        XCTAssertEqual(model.actions, [.signInWith(server: "s", provider: .google)])
+        XCTAssertEqual(model.actions, [.signInWith(.google)])
     }
 
     @MainActor
@@ -195,10 +211,10 @@ final class LoginViewModelTests: XCTestCase {
         let callback = try XCTUnwrap(URL(string: "alldots://sign-in?handoff=code"))
         let asks = Recorder()
         let model = ScriptedLoginScreenModel(state: .editing(resetRequested: false))
-        let viewModel = LoginViewModel(model: model)
+        let viewModel = LoginViewModel(model: model, router: AuthRouterSpy())
         let observer = Task { await viewModel.observe() }
         defer { observer.cancel() }
-        viewModel.signIn(server: "s", with: .google, providers: providers(browser: { url in
+        viewModel.signIn(with: .google, providers: providers(browser: { url in
             asks.values.append(url.absoluteString)
             if url.absoluteString.hasSuffix("first") {
                 do {
@@ -217,7 +233,7 @@ final class LoginViewModelTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(100))
         XCTAssertEqual(
             model.actions,
-            [.signInWith(server: "s", provider: .google), .browserReturned(callbackUrl: callback.absoluteString)]
+            [.signInWith(.google), .browserReturned(callbackUrl: callback.absoluteString)]
         )
     }
 
@@ -249,6 +265,19 @@ final class LoginViewModelTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(10))
         }
         XCTFail("The condition did not hold in time")
+    }
+}
+
+/// Counts the debug menus the login screen asked for.
+@MainActor
+private final class AuthRouterSpy: AuthRouting {
+
+    // MARK: - Properties
+    private(set) var debugMenus = 0
+
+    // MARK: - Protocol conformance
+    func showDebugMenu() {
+        debugMenus += 1
     }
 }
 
