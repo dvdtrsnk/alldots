@@ -7,7 +7,7 @@ name: Deploy production
 # step below once automated production deployment is decided.
 on:
   push:
-    tags: ['v*.*.*']
+    tags: ["v*.*.*"]
   workflow_dispatch:
     inputs:
       tag:
