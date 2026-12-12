@@ -250,7 +250,7 @@ function hangingItemsOf(f: AppModuleLeakData): Array<{ name: string; databaseId:
 }
 
 /** Every kind of change that tells a connected client about a database, made through the production writers. */
-async function changes(f: AppModuleLeakData): Promise<string[]> {
+async function changes(f: AppModuleLeakData): Promise<{ created: string[]; notificationId: string }> {
   const cp = world.chokePoint;
   const relation = {
     relationPropertyId: f.relationProperty.id,
@@ -265,6 +265,7 @@ async function changes(f: AppModuleLeakData): Promise<string[]> {
     targetItemId: inline.item.id,
   };
   const created: string[] = [];
+  const written: { notificationId?: string } = {};
   await inTenant(async () => {
     await cp.updateItem({ databaseId: f.database.id, itemId: f.item.id, propertiesPatch: { name: f.title } });
     const item = await cp.createItem({ databaseId: f.database.id, properties: { name: `Changed ${f.appModule}` } });
@@ -323,26 +324,37 @@ async function changes(f: AppModuleLeakData): Promise<string[]> {
     const view = await cp.createView({ databaseId: f.database.id, type: "table", name: `Changed ${f.appModule}` });
     created.push(view.id);
     await cp.deleteView({ id: view.id, actor: { type: "user" } });
-    created.push(
-      await withTransaction(runtimePool, (client) =>
-        writeNotification(client, {
-          userId: world.userId,
-          kind: "automation_error",
-          linkHref: `?page=library-item&id=${f.item.id}`,
-          sourceTable: "item_automation",
-          sourceId: f.item.id,
-          transitionInstance: randomUUID(),
-        }),
-      ),
+    written.notificationId = await withTransaction(runtimePool, (client) =>
+      writeNotification(client, {
+        userId: world.userId,
+        kind: "automation_error",
+        linkHref: `?page=library-item&id=${f.item.id}`,
+        sourceTable: "item_automation",
+        sourceId: f.item.id,
+        transitionInstance: randomUUID(),
+      }),
     );
+    created.push(written.notificationId);
   });
-  return created;
+  if (written.notificationId === undefined) throw new Error("The changes wrote no notification");
+  return { created, notificationId: written.notificationId };
 }
 
-async function batchOf(f: AppModuleLeakData): Promise<Batch> {
+/**
+ * Makes the changes and returns what the client received. `notified` is whether the app module is on, so that the client
+ * must receive the notification of the changes: the server fetches each notification frame with a query of its own,
+ * and the marker `drained` waits for is fetched by another one that can finish first, so the batch waits for it.
+ */
+async function batchOf(f: AppModuleLeakData, { notified }: { notified: boolean }): Promise<Batch> {
   frames = [];
-  const created = await changes(f);
+  const { created, notificationId } = await changes(f);
   await drained();
+  if (notified) {
+    await waitUntil(
+      () => frames.some((frame) => isFrame(frame.notification) && frame.notification.id === notificationId),
+      15_000,
+    );
+  }
   const named = new Map([
     [f.database.id, "<database>"],
     [f.item.id, "<item>"],
@@ -455,7 +467,7 @@ describe.each(APP_MODULES)("the app module $key", ({ key }) => {
       if (!f) throw new Error(`${key} was not seeded`);
       await setModules(ALL_ON);
       await drained();
-      const open = await batchOf(f);
+      const open = await batchOf(f, { notified: true });
       // The surface sees the changes while the app module is on, as item, relation, schema and notification frames.
       expect(open.frames.length).toBeGreaterThan(0);
       expect(open.frames.some((text) => text.includes('"scope":"item"') && text.includes("<database>"))).toBe(true);
@@ -479,7 +491,7 @@ describe.each(APP_MODULES)("the app module $key", ({ key }) => {
 
       await setModules({ [key]: false });
       await drained();
-      const closed = await batchOf(f);
+      const closed = await batchOf(f, { notified: false });
       const closedText = JSON.stringify(closed.received).toLowerCase();
       const leaked = [
         ...f.secrets,
@@ -494,7 +506,7 @@ describe.each(APP_MODULES)("the app module $key", ({ key }) => {
 
       await setModules({ [key]: true });
       await drained();
-      const reopened = await batchOf(f);
+      const reopened = await batchOf(f, { notified: true });
       expect(reopened.frames).toEqual(open.frames);
     },
     CASE_TEST_TIMEOUT_MS,
