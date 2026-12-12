@@ -1,7 +1,9 @@
 package cz.alldots.app.presentation
 
 import androidx.lifecycle.ViewModelStore
+import cz.alldots.app.core.AppModuleKey
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
@@ -16,6 +18,21 @@ private class EchoViewModel : ScreenViewModel<Int, String, String>(0) {
     override fun onAction(action: String) {
         update { it + 1 }
         emit(action)
+    }
+}
+
+/** Shows [shown] as its state, and ends itself when [module] is switched off or when it is told to. */
+private class FinishingViewModel(
+    switchedOff: Flow<Set<AppModuleKey>>,
+    module: AppModuleKey?,
+) : ScreenViewModel<String, String, String>("shown") {
+    init {
+        finishWhenSwitchedOff(switchedOff, { module }, last = "gone", farewell = "bye")
+    }
+
+    override fun onAction(action: String) {
+        if (isClosed) return
+        finish(last = action, farewell = "bye")
     }
 }
 
@@ -110,4 +127,38 @@ class ScreenViewModelTest : MainDispatcherTest() {
         store.clear()
         assertEquals(listOf("early"), vm.effects.toList())
     }
+    @Test fun `finishing shows the last state, hands the farewell to a later collector and closes`() =
+        runTest(dispatcher) {
+            val vm = FinishingViewModel(SwitchedOff().flow, AppModuleKey.BOOKS)
+            vm.onAction("over")
+            vm.onAction("again")
+            assertTrue(vm.isClosed)
+            assertEquals("over", vm.state.value)
+            val received = mutableListOf<String>()
+            val collector = launch { received += vm.effects.toList() }
+            runCurrent()
+            assertTrue(collector.isCompleted)
+            assertEquals(listOf("bye"), received)
+        }
+
+    @Test fun `a screen finishes once when its app module is reported switched off and not for another`() =
+        runTest(dispatcher) {
+            val switched = SwitchedOff()
+            val vm = FinishingViewModel(switched.flow, AppModuleKey.BOOKS)
+            val unrelated = FinishingViewModel(switched.flow, null)
+            runCurrent()
+            switched.switchOff(AppModuleKey.MOVIES)
+            runCurrent()
+            assertFalse(vm.isClosed)
+            switched.switchOff(AppModuleKey.BOOKS)
+            runCurrent()
+            switched.switchOn(AppModuleKey.BOOKS)
+            switched.switchOff(AppModuleKey.BOOKS)
+            runCurrent()
+            assertEquals("gone", vm.state.value)
+            assertEquals(listOf("bye"), vm.effects.toList())
+            assertFalse(unrelated.isClosed)
+            assertEquals("shown", unrelated.state.value)
+            unrelated.close()
+        }
 }

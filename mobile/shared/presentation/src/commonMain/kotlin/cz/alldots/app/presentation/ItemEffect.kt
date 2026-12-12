@@ -10,6 +10,9 @@ sealed interface ItemEffect {
      */
     data class OpenCollection(val databaseId: String, val databaseKey: String?, val filterJson: String?) : ItemEffect
 
-    /** The item was deleted; its screen is to be closed. */
+    /**
+     * The item is gone, deleted or hidden because its app module was switched off; its screen is to be closed on its
+     * own.
+     */
     data object Close : ItemEffect
 }

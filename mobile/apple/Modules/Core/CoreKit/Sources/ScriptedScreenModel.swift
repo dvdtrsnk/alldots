@@ -7,6 +7,8 @@ public final class ScriptedScreenModel<State: Equatable & Sendable, Action: Send
     // MARK: - Properties
     public private(set) var state: State
     public private(set) var actions: [Action] = []
+    /// How many times an observer started to follow the state: once for each time a screen's task began.
+    public private(set) var observations = 0
     private var stateContinuation: AsyncStream<State>.Continuation?
     private let effectQueue = EffectQueue<Effect>()
 
@@ -19,6 +21,7 @@ public final class ScriptedScreenModel<State: Equatable & Sendable, Action: Send
 
     // MARK: - ScreenModel
     public func states() -> AsyncStream<State> {
+        observations += 1
         let (stream, continuation) = AsyncStream.makeStream(of: State.self, bufferingPolicy: .bufferingNewest(1))
         continuation.yield(state)
         stateContinuation = continuation

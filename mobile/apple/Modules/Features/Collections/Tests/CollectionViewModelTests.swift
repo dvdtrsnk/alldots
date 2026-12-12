@@ -104,6 +104,44 @@ final class CollectionViewModelTests: XCTestCase {
     }
 
     @MainActor
+    func testTheCloseEffectMarksTheScreenAsClosingAndRoutesNothing() async throws {
+        let model = ScriptedCollectionScreenModel(state: CollectionState(), effects: [.close])
+        let router = RouterSpy()
+        let viewModel = CollectionViewModel(model: model, router: router)
+        XCTAssertFalse(viewModel.isClosing, "An effect nobody observed yet closes nothing")
+        let observer = Task { await viewModel.observe() }
+        try await eventually { viewModel.isClosing }
+        XCTAssertTrue(viewModel.isClosing)
+        XCTAssertTrue(router.items.isEmpty && router.events.isEmpty)
+        observer.cancel()
+    }
+
+    @MainActor
+    func testARevealedScreenTakesTheModelsStateWithoutBeingObserved() {
+        let model = ScriptedCollectionScreenModel(state: loaded)
+        let viewModel = CollectionViewModel(model: model, router: RouterSpy())
+        XCTAssertEqual(viewModel.state.header?.name, "Projects")
+        // The shared ViewModel finished while the screen was covered and nobody observed it.
+        model.publish(CollectionState())
+        XCTAssertEqual(viewModel.state.header?.name, "Projects", "Nothing observes, so the copy is still the old one")
+        viewModel.takeCurrentState()
+        XCTAssertEqual(viewModel.state, CollectionState())
+        XCTAssertNil(viewModel.state.header, "Nothing of the finished screen is left to render")
+        XCTAssertEqual(model.observations, 0)
+    }
+
+    @MainActor
+    func testAnEffectOtherThanCloseLeavesTheScreenOpen() async throws {
+        let model = ScriptedCollectionScreenModel(state: loaded, effects: [.openItem(itemId: "p1", databaseKey: nil)])
+        let router = RouterSpy()
+        let viewModel = CollectionViewModel(model: model, router: router)
+        let observer = Task { await viewModel.observe() }
+        try await eventually { router.items.count == 1 }
+        XCTAssertFalse(viewModel.isClosing)
+        observer.cancel()
+    }
+
+    @MainActor
     func testAnEventOpensTheSharedEventSheetInsteadOfTheGenericItem() async throws {
         let model = ScriptedCollectionScreenModel(
             state: loaded,

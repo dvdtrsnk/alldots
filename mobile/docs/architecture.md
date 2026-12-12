@@ -142,7 +142,8 @@ extends the multiplatform AndroidX `ViewModel`:
   scope is cancelled and `onCleared()` closes the channel, so clearing ends the
   same. Afterwards `isClosed` is `true`, the state keeps its last value, an effect
   emitted is dropped, and the effect flow still hands out the effects emitted
-  before and then completes.
+  before and then completes. A ViewModel whose screen is to leave its stack on its
+  own sends that one last effect and closes itself (`finish`).
 
 | ViewModel | State | Actions | Effects |
 | --- | --- | --- | --- |
@@ -445,6 +446,26 @@ read again, quietly, on that frame, after a connect and when the offline layer t
 again behind a kept one differs; they keep the value of a switch whose own write is under way. On Apple they are the
 Modules page of the profile sheet (`AppModulesSettingsScreen` of the Account feature): a switch that goes on is sent at
 once, one that goes off asks first, which is the feature ViewModel's own state and sends nothing until it is confirmed.
+The profile reads its summary again, quietly, on the same events, so its trash count follows a switch.
+`AuthenticatedApi.switchedOffAppModules` emits the app modules the loaded list has off, and the loaded list is stored
+before the open screens are told to read again. A collection or an item that is showing a database an app module owns
+(`AppModuleKey.owningDatabase`) finishes when its app module appears there: its state goes back to its start, one
+`Close` effect is sent and the ViewModel closes (`ScreenViewModel.finish`). A screen that is still reading finishes when
+its read answers: with data of a module that is reported off, or with not found for a module that went off after the
+screen opened. A collection opened by its id, as the overview opens one, has no database key before its schema read
+answers, so its target names the owning module (`CollectionTarget.ownerModuleId`, which the overview row carries) and an
+open that found the database remembers it for a retry; an item knows its module from the key of the database the caller
+expects it in. A collection also finishes when a quiet read of it finds the database gone; an item, as one deleted
+elsewhere, sets `deleted` and sends `Close`. The page of an item has no app module of its own to name (the server hides
+the page of an item an app module owns as not found, as for one that was deleted), so the note editor of a page finishes
+on a read that finds the page gone only when an app module was switched off since the editor opened
+(`ScreenViewModel.anAppModuleWentOffSinceOpening`), whether it is the first read, a retry or a reread, and a page found
+gone with no switch stays as it was. On Apple the collection screen and the note editor dismiss themselves on that effect
+and the item screen on `deleted`; a screen that another covers leaves when it is revealed, and takes the state of its
+shared ViewModel the moment it appears (`takeCurrentState` of the collection, item and note editor screens, called from
+their `onAppear`), before its observer restarts, so it shows the state
+of a screen that finished and not what it had when it was covered
+(`docs/adr/2026-12-12-mobile-screens-of-an-app-module-leave-when-it-is-switched-off.md`).
 Frames within 300 ms of each other raise once. The topics are revisions of
 `SyncChanges` (`shared/domain`), which `HomeSDK` shares with `CalendarSDK` and
 `MailSDK`: the calendar reloads on `CALENDAR` and `INVITATIONS`, the calendars sheet on

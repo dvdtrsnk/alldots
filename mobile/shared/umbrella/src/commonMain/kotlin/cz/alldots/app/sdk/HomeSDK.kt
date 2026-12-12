@@ -163,6 +163,7 @@ class HomeSDK(
                 collectionReads,
                 HttpCollectionWrites(auth.api, collectionReads),
                 auth.api.changes.events,
+                auth.api.switchedOffAppModules,
             ),
         )
 

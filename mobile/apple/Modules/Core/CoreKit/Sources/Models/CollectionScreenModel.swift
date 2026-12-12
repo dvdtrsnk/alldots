@@ -5,8 +5,10 @@ import Foundation
 /// different targets.
 public enum CollectionTarget: Equatable, Sendable, Hashable {
 
-    /// Every item of the database.
-    case whole(databaseKey: String?, databaseId: String?)
+    /// Every item of the database. `ownerModuleId` is the module that owns it when the caller knows it without reading
+    /// the schema, as the overview row that opens a database by its id does: it tells the screen which app module's
+    /// switch it leaves for even when the app module is switched off before the schema read answers.
+    case whole(databaseKey: String?, databaseId: String?, ownerModuleId: String? = nil)
     /// The items whose relation `relationKey` holds the item `itemId` (the files of a project).
     case ofItem(databaseKey: String, relationKey: String, itemId: String)
     /// The items a filter selects, such as the filter of an item's related collection.
@@ -311,6 +313,8 @@ public enum CollectionAction: Equatable, Sendable {
 public enum CollectionEffect: Equatable, Sendable {
 
     case openItem(itemId: String, databaseKey: String?)
+    /// The collection's app module was switched off: the screen leaves the stack on its own.
+    case close
 }
 
 public typealias CollectionScreenModel = ScreenModel<CollectionState, CollectionAction, CollectionEffect>
