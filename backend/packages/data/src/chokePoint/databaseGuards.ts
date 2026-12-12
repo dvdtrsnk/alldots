@@ -7,6 +7,7 @@ import {
   isAppModuleSatellite,
   lockAppModuleSwitchesOfDatabase,
 } from "../appModules/closedAppModuleDatabases.js";
+import { listClosedDatabaseOptionKeys } from "../appModules/closedDatabaseOptions.js";
 import * as databasesStore from "./databasesStore.js";
 import * as propertiesStore from "./propertiesStore.js";
 import * as viewsStore from "./viewsStore.js";
@@ -78,6 +79,30 @@ export async function assertPropertyAppModuleOpen(client: PoolClient, propertyId
   await assertDatabaseAppModuleOpen(client, property.databaseId);
   const target = property.type === "relation" ? property.config.targetDatabaseId : undefined;
   if (typeof target === "string") await assertDatabaseAppModuleOpen(client, target);
+}
+
+/**
+ * `assertDatabaseAppModuleOpen` for a write the actor requested against the option `optionKey` of a property: refused
+ * with 403 `app_module_disabled` when the option names a database of a disabled app module (the option a reader is
+ * not told, `listClosedDatabaseOptionKeys`), whether or not it is stored. The switch rows are locked as
+ * `assertDatabaseAppModuleOpen` locks them, and only for the one property that can name databases (the select
+ * `targetDatabase` of the Inbox item types database): any other property, a select keyed like it in another database
+ * included, takes no switch row. A property that does not exist passes: the checks that follow answer for it. The
+ * message names no option.
+ */
+export async function assertPropertyOptionAppModuleOpen(
+  client: PoolClient,
+  propertyId: string,
+  optionKey: string,
+): Promise<void> {
+  const property = await propertiesStore.getProperty(client, propertyId);
+  if (!property) return;
+  if (!(await listClosedDatabaseOptionKeys(client, property, " FOR SHARE")).has(optionKey)) return;
+  throw new ForbiddenError(
+    `Property ${propertyId} has an option of an app module that is switched off and cannot be written to`,
+    { resource: "propertyOption", propertyId },
+    "app_module_disabled",
+  );
 }
 
 /**

@@ -5,7 +5,7 @@
 import type { PoolClient } from "pg";
 import { runAfterCommit, withTransaction } from "../db/pool.js";
 import { notifyInvalidation } from "../realtimeHook.js";
-import { ForbiddenError, NotFoundError, ValidationError } from "../errors.js";
+import { ForbiddenError, NotFoundError, OptionLabelExistsError, ValidationError } from "../errors.js";
 import type { DatabaseRow, PropertyRow, PropertyType } from "../types.js";
 import type { ChokePointDeps } from "./chokePointDeps.js";
 import * as propertiesStore from "./propertiesStore.js";
@@ -22,9 +22,15 @@ import { EMAILS_MODULE_ID } from "../seed/emailModuleKeys.js";
 import type { DatabaseReader } from "../agentGrants/agentDatabaseAccess.js";
 import { leaveOutClosedRelationProperties } from "../appModules/closedAppModuleDatabases.js";
 import {
+  leaveOutClosedDatabaseOptionsOfProperties,
+  leaveOutClosedDatabaseOptionsOfProperty,
+} from "../appModules/closedDatabaseOptions.js";
+import { assertPropertyOptionAppModuleOpen } from "./databaseGuards.js";
+import {
   assertReaderDatabaseRead,
   assertReaderDatabaseWrite,
   assertReaderPropertyAccess,
+  assertReaderPropertyOptionWrite,
   assertReaderPropertyWrite,
 } from "./readerObjectAccess.js";
 import {
@@ -91,6 +97,32 @@ async function finishOptionWrite(
     notifyInvalidation({ scope: "schema", databaseId: property.databaseId, userId: actingUserId }),
   );
   return option;
+}
+
+/**
+ * The store write of an option (`write`) for a reader. A label another option already has is `option_label_exists`
+ * with that option's key; when that option names a database of a disabled app module the reader is not told it, so the
+ * conflict is refused as a write to that option (`assertPropertyOptionAppModuleOpen`: 403 `app_module_disabled`) and the
+ * key stays out of the answer. Both option writes that check a label (`add`, `update`) go through here. The check runs
+ * after the store took the property row and, for the one property that can name databases (the select `targetDatabase`
+ * of the Inbox item types database, no other), takes the switch rows `FOR SHARE` then; `setAppModules` locks the switch
+ * rows and no property row, so the order cannot deadlock. Without a reader
+ * the conflict is the system writer's and passes as it is.
+ */
+async function writeOptionRefusingHiddenLabelConflict(
+  client: PoolClient,
+  reader: DatabaseReader | undefined,
+  propertyId: string,
+  write: () => Promise<propertiesStore.PropertyOptionWrite>,
+): Promise<propertiesStore.PropertyOptionWrite> {
+  try {
+    return await write();
+  } catch (error) {
+    if (reader !== undefined && error instanceof OptionLabelExistsError) {
+      await assertPropertyOptionAppModuleOpen(client, propertyId, error.details.key);
+    }
+    throw error;
+  }
 }
 
 /** Transaction-scoped counterpart to `chokePoint.deleteProperty`, for `ApprovedOperationExecutor`'s locked transaction. */
@@ -210,6 +242,17 @@ async function updatePropertyWithClient(
   return { property, typeChanged };
 }
 
+/**
+ * What a reader the closed databases are hidden from is told of `properties`: no relation property into a closed
+ * database and no option that names one.
+ */
+async function describeToReader<T extends Pick<PropertyRow, "databaseId" | "key" | "type" | "config">>(
+  client: PoolClient,
+  properties: T[],
+): Promise<T[]> {
+  return leaveOutClosedDatabaseOptionsOfProperties(client, await leaveOutClosedRelationProperties(client, properties));
+}
+
 export function createPropertyOps(deps: Pick<ChokePointDeps, "pool" | "computedKeyRegistry">) {
   const { pool, computedKeyRegistry } = deps;
   return {
@@ -219,16 +262,16 @@ export function createPropertyOps(deps: Pick<ChokePointDeps, "pool" | "computedK
      * for a database that does not exist, to every reader; a write requested against one is refused 403
      * `app_module_disabled`, also when the other side of a relation lies in it. `listProperties`, `getProperty` and
      * `findPropertiesByKey` also leave out a relation property into a closed app-module database for a reader: it
-     * does not exist for it, as in the schema.
+     * does not exist for it, as in the schema. They and the answer of `updateProperty` and
+     * `updatePropertyWithDatabase` leave out the options that name a closed app-module database too, and
+     * `addPropertyOption` and `updatePropertyOption` (each for a label such an option has) and `removePropertyOption`
+     * refuse a write that names one with 403 `app_module_disabled`. The stored property keeps every option.
      */
     async listProperties(databaseId: string, reader?: DatabaseReader): Promise<PropertyRow[]> {
       return withTransaction(pool, async (client) => {
         if (reader === undefined) return propertiesStore.listPropertiesByDatabase(client, databaseId);
         await assertReaderDatabaseRead(client, reader, databaseId);
-        return leaveOutClosedRelationProperties(
-          client,
-          await propertiesStore.listPropertiesByDatabase(client, databaseId),
-        );
+        return describeToReader(client, await propertiesStore.listPropertiesByDatabase(client, databaseId));
       });
     },
     async getProperty(id: string, reader?: DatabaseReader): Promise<PropertyRow | null> {
@@ -236,7 +279,7 @@ export function createPropertyOps(deps: Pick<ChokePointDeps, "pool" | "computedK
         if (reader === undefined) return propertiesStore.getProperty(client, id);
         await assertReaderPropertyAccess(client, reader, id, "read");
         const property = await propertiesStore.getProperty(client, id);
-        return property === null ? null : ((await leaveOutClosedRelationProperties(client, [property]))[0] ?? null);
+        return property === null ? null : ((await describeToReader(client, [property]))[0] ?? null);
       });
     },
 
@@ -255,10 +298,7 @@ export function createPropertyOps(deps: Pick<ChokePointDeps, "pool" | "computedK
       return withTransaction(pool, async (client) => {
         if (reader === undefined) return propertiesStore.findPropertiesByKey(client, databaseId, key, type);
         await assertReaderDatabaseRead(client, reader, databaseId);
-        return leaveOutClosedRelationProperties(
-          client,
-          await propertiesStore.findPropertiesByKey(client, databaseId, key, type),
-        );
+        return describeToReader(client, await propertiesStore.findPropertiesByKey(client, databaseId, key, type));
       });
     },
 
@@ -351,7 +391,13 @@ export function createPropertyOps(deps: Pick<ChokePointDeps, "pool" | "computedK
         runAfterCommit(client, () =>
           notifyInvalidation({ scope: "schema", databaseId: result.property.databaseId, userId: actingUserId }),
         );
-        return result;
+        return {
+          ...result,
+          property:
+            reader === undefined
+              ? result.property
+              : await leaveOutClosedDatabaseOptionsOfProperty(client, result.property),
+        };
       });
     },
 
@@ -375,7 +421,14 @@ export function createPropertyOps(deps: Pick<ChokePointDeps, "pool" | "computedK
         runAfterCommit(client, () =>
           notifyInvalidation({ scope: "schema", databaseId: result.property.databaseId, userId: actingUserId }),
         );
-        return { ...result, database };
+        return {
+          ...result,
+          property:
+            reader === undefined
+              ? result.property
+              : await leaveOutClosedDatabaseOptionsOfProperty(client, result.property),
+          database,
+        };
       });
     },
 
@@ -393,7 +446,9 @@ export function createPropertyOps(deps: Pick<ChokePointDeps, "pool" | "computedK
       const catalogResolver = await getOptionCatalogResolver();
       return withTransaction(pool, async (client) => {
         if (reader !== undefined) await assertReaderPropertyWrite(client, reader, propertyId);
-        const written = await propertiesStore.addPropertyOption(client, propertyId, input, catalogResolver);
+        const written = await writeOptionRefusingHiddenLabelConflict(client, reader, propertyId, () =>
+          propertiesStore.addPropertyOption(client, propertyId, input, catalogResolver),
+        );
         return finishOptionWrite(client, written, catalogResolver, "en", actingUserId);
       });
     },
@@ -412,13 +467,9 @@ export function createPropertyOps(deps: Pick<ChokePointDeps, "pool" | "computedK
     ): Promise<ResolvedOption> {
       const catalogResolver = await getOptionCatalogResolver();
       return withTransaction(pool, async (client) => {
-        if (reader !== undefined) await assertReaderPropertyWrite(client, reader, propertyId);
-        const written = await propertiesStore.updatePropertyOption(
-          client,
-          propertyId,
-          optionKey,
-          patch,
-          catalogResolver,
+        if (reader !== undefined) await assertReaderPropertyOptionWrite(client, reader, propertyId, optionKey);
+        const written = await writeOptionRefusingHiddenLabelConflict(client, reader, propertyId, () =>
+          propertiesStore.updatePropertyOption(client, propertyId, optionKey, patch, catalogResolver),
         );
         return finishOptionWrite(client, written, catalogResolver, locale, actingUserId);
       });

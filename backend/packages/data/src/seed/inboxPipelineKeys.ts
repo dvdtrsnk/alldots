@@ -4,6 +4,12 @@ export const INBOX_ITEM_TYPES_MODULE_ID = "inboxItemTypes";
 export const PROCESSING_PROPOSALS_MODULE_ID = "processingProposals";
 
 /**
+ * The key of the select property of Inbox item types whose option keys are `databases.owner_module_id` values: the
+ * databases a type may target.
+ */
+export const INBOX_TYPE_TARGET_DATABASE_KEY = "targetDatabase";
+
+/**
  * Databases the Alldots project owns but its agent may not write: the agent's only write surface is
  * Processing proposals. Used by the permission manifest and by `assertValidProposalEnvelope`, which is
  * the actual enforcement: a user `revise` could otherwise target one of these and `confirm` would write

@@ -621,6 +621,7 @@ export {
 export { buildTargetCatalog, type TargetCatalog } from "./inbox/proposalTargetCatalog.js";
 export {
   MAX_PROPOSAL_OPERATIONS,
+  listOpenRecognitionTargets,
   listWritableProposalTargets,
   type ProposalComputationOperation,
   type WritableProposalTarget,

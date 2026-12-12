@@ -135,9 +135,9 @@ describe("default Inbox item types seeding (issue gh-1977)", () => {
       ]);
     });
 
-    it("passes the type write validation for every row", () => {
+    it("passes the type write validation for every row", async () => {
       for (const spec of DEFAULT_INBOX_TYPES) {
-        expect(() => assertValidProcessingConfig(spec.processingMethod, spec.targetDatabase)).not.toThrow();
+        await expect(assertValidProcessingConfig(spec.processingMethod, spec.targetDatabase)).resolves.toBeUndefined();
       }
     });
 

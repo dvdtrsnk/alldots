@@ -9,7 +9,12 @@ import type { SystemRelationWriteContext } from "../chokePoint/relationEdgeConte
 import type { ComputedKeyRegistry } from "../chokePoint/computedKeyRegistry.js";
 import type { ViewTypeRegistry } from "../chokePoint/viewTypeRegistry.js";
 import type { DatabaseRow } from "../types.js";
-import { INBOX_ITEM_TYPES_MODULE_ID, INBOX_MODULE_ID, PROCESSING_PROPOSALS_MODULE_ID } from "./inboxPipelineKeys.js";
+import {
+  INBOX_ITEM_TYPES_MODULE_ID,
+  INBOX_MODULE_ID,
+  INBOX_TYPE_TARGET_DATABASE_KEY,
+  PROCESSING_PROPOSALS_MODULE_ID,
+} from "./inboxPipelineKeys.js";
 import { THREADS_MODULE_ID } from "./emailModuleKeys.js";
 import { CORE_DATABASE_MODULE_IDS } from "./tenDatabaseKeys.js";
 import { INBOX_TYPE_MODULE_TARGET_DATABASES, PROCESSING_METHODS } from "../inbox/inboxTypesStore.js";
@@ -119,7 +124,7 @@ export async function seedInboxPipelineInTransaction(
     },
     // Not a `relation` (whose target is fixed): stores the target's `owner_module_id`; the item is decided at run time.
     {
-      key: "targetDatabase",
+      key: INBOX_TYPE_TARGET_DATABASE_KEY,
       name: "Target database",
       type: "select",
       owner: "user",

@@ -38,6 +38,7 @@ import {
   assertViewAppModuleOpen,
 } from "./databaseGuards.js";
 import { assertWriterDeleteCascadeAccess } from "./itemSubtreeAccess.js";
+import { leaveOutClosedDatabaseOptionsOfProperty } from "../appModules/closedDatabaseOptions.js";
 
 /** The approval-gated destructive kinds a `resource_snapshot` can carry; the `page_*` and `journal_merge` kinds are computed outside the choke point. */
 export type ResourceSnapshotKind =
@@ -356,6 +357,13 @@ export async function computeDestructiveResourceProjection(
         databaseSchemaLocked: database.schemaLocked,
         databaseArchivedAt: database.archivedAt,
       };
+      // The snapshot hashes the stored property, so a switch of an app module never makes a pending request conflict.
+      // What is reported of the property leaves out the options that name a closed database, as every read does.
+      const reported = {
+        ...(await leaveOutClosedDatabaseOptionsOfProperty(client, property)),
+        databaseSchemaLocked: database.schemaLocked,
+        databaseArchivedAt: database.archivedAt,
+      };
       if (property.type === "relation") {
         const reldef = await relationsStore.getRelationDefinitionByPropertyId(client, property.id);
         if (reldef) {
@@ -363,7 +371,7 @@ export async function computeDestructiveResourceProjection(
             await assertRelationDeletable(client, reldef.id);
           } catch (err) {
             if (err instanceof ValidationError) {
-              throw new ValidationError(err.message, { ...detailsObject(err.details), currentResource: projected });
+              throw new ValidationError(err.message, { ...detailsObject(err.details), currentResource: reported });
             }
             throw err;
           }
@@ -372,13 +380,13 @@ export async function computeDestructiveResourceProjection(
             const otherProperty = await propertiesStore.getProperty(client, otherPropertyId);
             if (otherProperty?.locked) {
               throw new ForbiddenError(`Cannot delete: the paired relation property ${otherPropertyId} is locked`, {
-                currentResource: projected,
+                currentResource: reported,
               });
             }
           }
         }
       }
-      return { snapshot: buildResourceSnapshot("property_delete", property.id, projected), currentResource: projected };
+      return { snapshot: buildResourceSnapshot("property_delete", property.id, projected), currentResource: reported };
     }
     case "view.delete": {
       await assertViewAppModuleOpen(client, check.input.viewId);
