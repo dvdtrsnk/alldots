@@ -83,10 +83,10 @@ internal class LoadedAppModules(private val api: AuthenticatedApi) {
     }
 
     /**
-     * The stamp of a list read under the count [asked] when the count is [applied] after its own apply. Only this switch
-     * since the request went out: the list is what the kept data reflects. Another switch applied meanwhile (a frame,
-     * the window's own `PATCH`, another window) may be one the list was read before, so it keeps the older stamp, which
-     * no later refresh trusts.
+     * The stamp of a list read under the count [asked] when the count is [applied] after its own apply. Only this
+     * switch since the request went out: the list is what the kept data reflects. Another switch applied meanwhile (a
+     * frame, the window's own `PATCH`, another window) may be one the list was read before, so it keeps the older
+     * stamp, which no later refresh trusts.
      */
     private fun stamp(asked: Long, applied: Long): Long = if (applied == asked + 1) applied else asked
 

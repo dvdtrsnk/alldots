@@ -31,10 +31,10 @@ internal class KeptAppModules(private val store: OfflineStore) {
     }
 
     /**
-     * Keeps the list the windows of the process loaded for [account], as it is when the store's lock is taken, so of two
-     * lists kept at once the file ends up holding the later one. A list whose stamp is not the count of the switches
-     * applied ([LoadedList.switches], [OfflineStore.answersCleared]) was overtaken by a switch, and is kept as every app
-     * module being on.
+     * Keeps the list the windows of the process loaded for [account], as it is when the store's lock is taken, so of
+     * two lists kept at once the file ends up holding the later one. A list whose stamp is not the count of the
+     * switches applied ([LoadedList.switches], [OfflineStore.answersCleared]) was overtaken by a switch, and is kept
+     * as every app module being on.
      */
     @OptIn(ExperimentalAtomicApi::class)
     suspend fun keepLoaded(account: String) {

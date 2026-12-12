@@ -165,7 +165,7 @@ class AppModulesLaunchTest {
             assertEquals(BOOKS_ON_LIST + (AppModuleKey.BOOKS to false), launch.keptList())
         }
 
-    @Test fun `a read of an app module's database before the list is loaded goes to the server and forgets the answer`() =
+    @Test fun `a read of an app module's database before the list is loaded goes to the server alone`() =
         runTest {
             firstLaunch()
             server.books = false
