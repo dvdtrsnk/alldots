@@ -1309,7 +1309,8 @@ async function membershipWrite(f: AppModuleLeakData, write: () => Promise<unknow
   const before = await membersOf();
   const answer = await read(() => write().then(() => "accepted"));
   const changed = JSON.stringify(await membersOf()) !== JSON.stringify(before);
-  // The positions a probe moved cannot be put back through the choke point, which shifts its neighbours.
+  // The members are written back with SQL as the admin role, test code only: a removed member that is trashed cannot be
+  // added back through the choke point (`addViewItem` refuses a trashed item), and a moved member shifts its neighbours.
   await adminPool.query("DELETE FROM view_items WHERE view_id = $1", [viewId]);
   for (const { item_id, position } of before) {
     await adminPool.query("INSERT INTO view_items (view_id, item_id, position, tenant_id) VALUES ($1, $2, $3, $4)", [
