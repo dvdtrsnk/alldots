@@ -80,28 +80,19 @@ function heartbeatClosedSql(heartbeatIdSql: string, tenantIdSql: string): string
 }
 
 /**
- * A boolean SQL expression: true when the agent run with id `runIdSql` in the tenant `tenantIdSql` ran in a project that
- * owns a closed database, or was started by a heartbeat a disabled app module owns. Both arguments are SQL written by
- * this code, never taken from a request. A run that does not exist is not closed.
+ * A boolean SQL expression: true when the `semp_problems` row aliased `problemAlias` has an item of a closed database as
+ * its source, or is the Library problem of a closed database (its key `automation:<id>` names the database, so it stays
+ * closed after the first failing item it names was purged). `problemAlias` is a table alias written by the caller,
+ * never taken from a request.
  */
-function agentRunClosedSql(runIdSql: string, tenantIdSql: string): string {
-  return `EXISTS (
-    SELECT 1 FROM agent_runs source_run
-     WHERE source_run.id = ${runIdSql} AND source_run.tenant_id = ${tenantIdSql}
-       AND (${projectOwnsClosedDatabaseSql("source_run.project_item_id")}
-            OR ${heartbeatClosedSql("source_run.heartbeat_id", "source_run.tenant_id")}))`;
-}
-
-/**
- * A boolean SQL expression: true when the guidance drift finding with id `findingIdSql` in the tenant `tenantIdSql` is
- * about a project that owns a closed database. Both arguments are SQL written by this code, never taken from a request.
- * A finding that does not exist is not closed.
- */
-function guidanceFindingClosedSql(findingIdSql: string, tenantIdSql: string): string {
-  return `EXISTS (
-    SELECT 1 FROM agent_guidance_drift_findings source_finding
-     WHERE source_finding.id = ${findingIdSql} AND source_finding.tenant_id = ${tenantIdSql}
-       AND ${projectOwnsClosedDatabaseSql("source_finding.project_item_id")})`;
+function problemItemSourceClosedSql(problemAlias: string): string {
+  const keyedDatabaseId = uuidOrNullSql(
+    `substring(${problemAlias}.dedupe_key from ${AUTOMATION_PROBLEM_KEY_PREFIX.length + 1})`,
+  );
+  return `(${problemAlias}.source_table = ${sqlLiteral(ITEM_SOURCE_TABLE)}
+      AND (${itemInClosedDatabaseSql(`${problemAlias}.source_id`, `${problemAlias}.tenant_id`)}
+        OR (starts_with(${problemAlias}.dedupe_key, ${sqlLiteral(AUTOMATION_PROBLEM_KEY_PREFIX)})
+          AND ${databaseClosedSql(keyedDatabaseId, `${problemAlias}.tenant_id`)})))`;
 }
 
 /**
@@ -113,13 +104,7 @@ function guidanceFindingClosedSql(findingIdSql: string, tenantIdSql: string): st
  * Reads the switches without a lock, like the other listings.
  */
 export function problemSourceClosedSql(problemAlias: string): string {
-  const keyedDatabaseId = uuidOrNullSql(
-    `substring(${problemAlias}.dedupe_key from ${AUTOMATION_PROBLEM_KEY_PREFIX.length + 1})`,
-  );
-  return `((${problemAlias}.source_table = ${sqlLiteral(ITEM_SOURCE_TABLE)}
-      AND (${itemInClosedDatabaseSql(`${problemAlias}.source_id`, `${problemAlias}.tenant_id`)}
-        OR (starts_with(${problemAlias}.dedupe_key, ${sqlLiteral(AUTOMATION_PROBLEM_KEY_PREFIX)})
-          AND ${databaseClosedSql(keyedDatabaseId, `${problemAlias}.tenant_id`)})))
+  return `(${problemItemSourceClosedSql(problemAlias)}
     OR (${problemAlias}.source_table = ${sqlLiteral(HEARTBEAT_SOURCE_TABLE)}
       AND ${heartbeatClosedSql(`${problemAlias}.source_id`, `${problemAlias}.tenant_id`)})
     OR ${projectOwnsClosedDatabaseSql(`${problemAlias}.project_item_id`)})`;
@@ -134,29 +119,51 @@ export function problemSourceClosedSql(problemAlias: string): string {
  * (`approvalRequestClosedSql`). Every other notification is never closed. `notificationAlias` is a table alias written by
  * the caller (`n`, or `notifications` itself), never taken from a request. `notifications.source_id` is text, so it is
  * read as a UUID only when it is one.
+ *
+ * The heartbeat and the project a notification is about are read first, and the closers of heartbeats and of projects
+ * stand once each below them, because the planner plans every copy of them, whichever kind of notification takes its
+ * branch, and the cost of reading a notification grows with each.
  */
 export function notificationSourceClosedSql(notificationAlias: string): string {
   const sourceId = uuidOrNullSql(`${notificationAlias}.source_id`);
   const tenantId = `${notificationAlias}.tenant_id`;
-  return `(CASE
+  const isKind = (kinds: readonly string[], sourceTable: string): string =>
+    `${notificationAlias}.kind IN (${kinds.map(sqlLiteral).join(", ")})
+         AND ${notificationAlias}.source_table = ${sqlLiteral(sourceTable)}`;
+  const heartbeatError = isKind([HEARTBEAT_ERROR_KIND], HEARTBEAT_SOURCE_TABLE);
+  const runError = isKind([RUN_ERROR_KIND], RUN_SOURCE_TABLE);
+  const drift = isKind(GUIDANCE_DRIFT_KINDS, FINDING_SOURCE_TABLE);
+  const problem = isKind([PROBLEM_KIND], PROBLEM_SOURCE_TABLE);
+  const heartbeatId = `(CASE
+    WHEN ${heartbeatError} THEN ${sourceId}
+    WHEN ${runError}
+      THEN (SELECT source_run.heartbeat_id FROM agent_runs source_run
+             WHERE source_run.id = ${sourceId} AND source_run.tenant_id = ${tenantId})
+    WHEN ${problem}
+      THEN (SELECT source_problem.source_id FROM semp_problems source_problem
+             WHERE source_problem.id = ${sourceId} AND source_problem.tenant_id = ${tenantId}
+               AND source_problem.source_table = ${sqlLiteral(HEARTBEAT_SOURCE_TABLE)})
+  END)`;
+  const projectId = `(CASE
+    WHEN ${runError}
+      THEN (SELECT source_run.project_item_id FROM agent_runs source_run
+             WHERE source_run.id = ${sourceId} AND source_run.tenant_id = ${tenantId})
+    WHEN ${drift}
+      THEN (SELECT source_finding.project_item_id FROM agent_guidance_drift_findings source_finding
+             WHERE source_finding.id = ${sourceId} AND source_finding.tenant_id = ${tenantId})
+    WHEN ${problem}
+      THEN (SELECT source_problem.project_item_id FROM semp_problems source_problem
+             WHERE source_problem.id = ${sourceId} AND source_problem.tenant_id = ${tenantId})
+  END)`;
+  return `((CASE
     WHEN ${notificationAlias}.kind = ${sqlLiteral(AUTOMATION_ERROR_KIND)}
          AND ${notificationAlias}.source_table = ${sqlLiteral(ITEM_SOURCE_TABLE)}
       THEN ${itemInClosedDatabaseSql(sourceId, tenantId)}
-    WHEN ${notificationAlias}.kind = ${sqlLiteral(PROBLEM_KIND)}
-         AND ${notificationAlias}.source_table = ${sqlLiteral(PROBLEM_SOURCE_TABLE)}
+    WHEN ${problem}
       THEN EXISTS (
         SELECT 1 FROM semp_problems source_problem
          WHERE source_problem.id = ${sourceId} AND source_problem.tenant_id = ${tenantId}
-           AND ${problemSourceClosedSql("source_problem")})
-    WHEN ${notificationAlias}.kind = ${sqlLiteral(HEARTBEAT_ERROR_KIND)}
-         AND ${notificationAlias}.source_table = ${sqlLiteral(HEARTBEAT_SOURCE_TABLE)}
-      THEN ${heartbeatClosedSql(sourceId, tenantId)}
-    WHEN ${notificationAlias}.kind = ${sqlLiteral(RUN_ERROR_KIND)}
-         AND ${notificationAlias}.source_table = ${sqlLiteral(RUN_SOURCE_TABLE)}
-      THEN ${agentRunClosedSql(sourceId, tenantId)}
-    WHEN ${notificationAlias}.kind IN (${GUIDANCE_DRIFT_KINDS.map(sqlLiteral).join(", ")})
-         AND ${notificationAlias}.source_table = ${sqlLiteral(FINDING_SOURCE_TABLE)}
-      THEN ${guidanceFindingClosedSql(sourceId, tenantId)}
+           AND ${problemItemSourceClosedSql("source_problem")})
     WHEN ${notificationAlias}.kind = ${sqlLiteral(APPROVAL_PENDING_KIND)}
          AND ${notificationAlias}.source_table = ${sqlLiteral(APPROVAL_SOURCE_TABLE)}
       THEN EXISTS (
@@ -164,5 +171,7 @@ export function notificationSourceClosedSql(notificationAlias: string): string {
          WHERE source_request.id = ${sourceId} AND source_request.tenant_id = ${tenantId}
            AND ${approvalRequestClosedSql("source_request")})
     ELSE false
-  END)`;
+  END)
+    OR ${projectOwnsClosedDatabaseSql(projectId)}
+    OR ${heartbeatClosedSql(heartbeatId, tenantId)})`;
 }
