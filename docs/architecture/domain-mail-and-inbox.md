@@ -1200,6 +1200,9 @@ on-demand content and attachment reads and the provider search.
   and a direct target of recognition that is not in it leaves the card in `needsClarification`, because the target
   database is taken from the catalog. The `relations` of an entry (`readProposalRelationCatalog`) leave out a relation
   property that points into a closed database, so the model reads no property of an open database that names one.
+  The response schema of the call lists the direct targets a candidate may name (`candidates[].targetDatabaseKey`) without
+  the databases of a disabled app module (`listOpenRecognitionTargets`). An answer that names one anyway is read as
+  before, and the card then waits for a clarification.
 - Plus capture facts, `text` or `transcribedText`, and for recompute the card's previous state. Budget
   900 KiB (`REQUEST_BUDGET_BYTES`); workspace entries are dropped events → companies → people →
   projects; item text and facts are never cut.
@@ -1244,6 +1247,9 @@ on-demand content and attachment reads and the provider search.
   changed: once the app module is on again it is listed, counted and confirmable.
 - `GET /api/inbox-types` leaves out an active type whose target database is closed (`listClosedInboxTargetKeys`, which
   recognition and the target catalog use as well).
+- The refusal of an Inbox type write whose `targetDatabase` is no target lists the targets without the databases of a
+  disabled app module (`assertValidProcessingConfig`). A type that names one is still accepted: a tick of an item typed
+  to it computes nothing while the app module is off.
 - `GET /api/proposals/:id/options` (`listProposalOptions`) offers no item a disabled app module hides
   (`listAppModuleSatelliteIds`), whatever the field: not a page under a hidden host for `page`, and not the system
   project of a closed database for `project` and `mcpProjects`, even when the card's own envelope names it as the

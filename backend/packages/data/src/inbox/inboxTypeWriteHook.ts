@@ -2,6 +2,7 @@
 // write's own transaction; a refusal rolls it back.
 import type { PoolClient } from "pg";
 import type { ItemCreateHook, ItemUpdateHook } from "../chokePoint/hooks.js";
+import { listClosedAppModuleOwnerIds } from "../appModules/closedDatabaseOptions.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { ValidationError } from "../errors.js";
 import { INBOX_ITEM_TYPES_MODULE_ID } from "../seed/inboxPipelineKeys.js";
@@ -16,7 +17,7 @@ async function assertValidTypeTarget(
   resolvedMethod: unknown,
   resolvedTarget: unknown,
 ): Promise<void> {
-  assertValidProcessingConfig(resolvedMethod, resolvedTarget);
+  assertValidProcessingConfig(resolvedMethod, resolvedTarget, await listClosedAppModuleOwnerIds(client));
   if (resolvedMethod !== "database") return;
   const moduleTarget = INBOX_TYPE_MODULE_TARGET_DATABASES.find((moduleId) => moduleId === resolvedTarget);
   if (moduleTarget === undefined) return;

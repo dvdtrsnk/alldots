@@ -22,6 +22,10 @@ import { EMAILS_MODULE_ID } from "../seed/emailModuleKeys.js";
 import type { DatabaseReader } from "../agentGrants/agentDatabaseAccess.js";
 import { leaveOutClosedRelationProperties } from "../appModules/closedAppModuleDatabases.js";
 import {
+  leaveOutClosedDatabaseOptionsOfProperties,
+  leaveOutClosedDatabaseOptionsOfProperty,
+} from "../appModules/closedDatabaseOptions.js";
+import {
   assertReaderDatabaseRead,
   assertReaderDatabaseWrite,
   assertReaderPropertyAccess,
@@ -210,6 +214,17 @@ async function updatePropertyWithClient(
   return { property, typeChanged };
 }
 
+/**
+ * What a reader the closed databases are hidden from is told of `properties`: no relation property into a closed
+ * database and no option that names one.
+ */
+async function describeToReader<T extends Pick<PropertyRow, "databaseId" | "key" | "type" | "config">>(
+  client: PoolClient,
+  properties: T[],
+): Promise<T[]> {
+  return leaveOutClosedDatabaseOptionsOfProperties(client, await leaveOutClosedRelationProperties(client, properties));
+}
+
 export function createPropertyOps(deps: Pick<ChokePointDeps, "pool" | "computedKeyRegistry">) {
   const { pool, computedKeyRegistry } = deps;
   return {
@@ -219,16 +234,14 @@ export function createPropertyOps(deps: Pick<ChokePointDeps, "pool" | "computedK
      * for a database that does not exist, to every reader; a write requested against one is refused 403
      * `app_module_disabled`, also when the other side of a relation lies in it. `listProperties`, `getProperty` and
      * `findPropertiesByKey` also leave out a relation property into a closed app-module database for a reader: it
-     * does not exist for it, as in the schema.
+     * does not exist for it, as in the schema. They and the answer of `updateProperty` and
+     * `updatePropertyWithDatabase` leave out the options that name a closed app-module database too.
      */
     async listProperties(databaseId: string, reader?: DatabaseReader): Promise<PropertyRow[]> {
       return withTransaction(pool, async (client) => {
         if (reader === undefined) return propertiesStore.listPropertiesByDatabase(client, databaseId);
         await assertReaderDatabaseRead(client, reader, databaseId);
-        return leaveOutClosedRelationProperties(
-          client,
-          await propertiesStore.listPropertiesByDatabase(client, databaseId),
-        );
+        return describeToReader(client, await propertiesStore.listPropertiesByDatabase(client, databaseId));
       });
     },
     async getProperty(id: string, reader?: DatabaseReader): Promise<PropertyRow | null> {
@@ -236,7 +249,7 @@ export function createPropertyOps(deps: Pick<ChokePointDeps, "pool" | "computedK
         if (reader === undefined) return propertiesStore.getProperty(client, id);
         await assertReaderPropertyAccess(client, reader, id, "read");
         const property = await propertiesStore.getProperty(client, id);
-        return property === null ? null : ((await leaveOutClosedRelationProperties(client, [property]))[0] ?? null);
+        return property === null ? null : ((await describeToReader(client, [property]))[0] ?? null);
       });
     },
 
@@ -255,10 +268,7 @@ export function createPropertyOps(deps: Pick<ChokePointDeps, "pool" | "computedK
       return withTransaction(pool, async (client) => {
         if (reader === undefined) return propertiesStore.findPropertiesByKey(client, databaseId, key, type);
         await assertReaderDatabaseRead(client, reader, databaseId);
-        return leaveOutClosedRelationProperties(
-          client,
-          await propertiesStore.findPropertiesByKey(client, databaseId, key, type),
-        );
+        return describeToReader(client, await propertiesStore.findPropertiesByKey(client, databaseId, key, type));
       });
     },
 
@@ -351,7 +361,13 @@ export function createPropertyOps(deps: Pick<ChokePointDeps, "pool" | "computedK
         runAfterCommit(client, () =>
           notifyInvalidation({ scope: "schema", databaseId: result.property.databaseId, userId: actingUserId }),
         );
-        return result;
+        return {
+          ...result,
+          property:
+            reader === undefined
+              ? result.property
+              : await leaveOutClosedDatabaseOptionsOfProperty(client, result.property),
+        };
       });
     },
 
@@ -375,7 +391,14 @@ export function createPropertyOps(deps: Pick<ChokePointDeps, "pool" | "computedK
         runAfterCommit(client, () =>
           notifyInvalidation({ scope: "schema", databaseId: result.property.databaseId, userId: actingUserId }),
         );
-        return { ...result, database };
+        return {
+          ...result,
+          property:
+            reader === undefined
+              ? result.property
+              : await leaveOutClosedDatabaseOptionsOfProperty(client, result.property),
+          database,
+        };
       });
     },
 

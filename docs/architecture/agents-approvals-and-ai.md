@@ -310,7 +310,12 @@ The project set on a mail thread never takes part in a send decision.
   Relation targets and breadcrumb ancestors in unreadable databases come back as `{ id, hidden: true }`, except those in
   a closed database, which are left out. The schema projection (the Semp prompt's data schema) omits a closed database
   and every relation property of an open database that points into one; so does relation expansion, where such a
-  property has no key in `relations` and naming it is `validation_failed` like an unknown key. A live Semp conversation
+  property has no key in `relations` and naming it is `validation_failed` like an unknown key. The option keys of one
+  select are `databases.owner_module_id` values: `targetDatabase` of the Inbox item types lists the databases a type may
+  target. The option that names a closed database is left out of the schema projection, of `property.list`,
+  `property.get` and `property.getByKey`, of the answer of `property.patch` and of the permission manifest the guidance
+  drift check reads (`appModules/closedDatabaseOptions.ts`); the stored property keeps every option, so it is listed
+  again once the app module is on. A live Semp conversation
   keeps the prompt it was woken with, so the Semp message task adds the sorted ids of the closed databases to the token
   `SempConversation.ensureFresh` compares: a switch pauses the idle conversation and the next turn wakes it with a
   rebuilt schema. The person takes the reads and page operations among these paths, and `GET /api/schema` omits as the

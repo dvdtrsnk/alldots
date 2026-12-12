@@ -245,6 +245,44 @@ describe("recognition", () => {
       expect(JSON.stringify(card?.properties.typeCandidates)).not.toContain(recipeType.id);
     }
   });
+
+  it.each([
+    ["off", false],
+    ["on", true],
+  ])(
+    "lets the model name the Recipes database as a direct target only while recipes is %s",
+    async (_state, enabled) => {
+      await enableRecipes(enabled);
+      const recipesDatabaseId = await databaseIdOf(RECIPES_MODULE_ID);
+      const itemId = await captureItem({ text: LINK });
+      // A model that names the Recipes database whether or not it was told it may; the writable targets of a closed
+      // database are empty, so the computation binds the candidate to no database id.
+      const compute = (): Promise<ProposalComputationResult> => {
+        const candidate = { targetDatabaseKey: RECIPES_MODULE_ID, confidence: 0.95 };
+        return Promise.resolve({
+          properties: { name: "Beef goulash" },
+          candidates: [candidate],
+          recognitionBinding: {
+            candidate,
+            type: null,
+            targetModuleId: RECIPES_MODULE_ID,
+            targetDatabaseId: enabled ? recipesDatabaseId : null,
+          },
+        });
+      };
+
+      const [card, ...rest] = await tickWrote(itemId, compute);
+
+      expect(rest).toEqual([]);
+      if (enabled) {
+        expect(card?.properties.status).toBe("proposed");
+        expect(proposalEnvelopeSchema.parse(card?.properties.proposal)).toMatchObject({ target: recipesDatabaseId });
+      } else {
+        expect(card?.properties.status).toBe("needsClarification");
+        expect(card?.properties.proposal ?? null).toBeNull();
+      }
+    },
+  );
 });
 
 describe("an item that is typed", () => {
