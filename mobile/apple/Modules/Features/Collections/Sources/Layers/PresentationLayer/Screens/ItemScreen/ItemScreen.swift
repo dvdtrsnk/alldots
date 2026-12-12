@@ -31,7 +31,7 @@ struct ItemScreen: View {
                 viewModel.takeCurrentState()
                 if hasAppeared { viewModel.send(.refresh) } else { hasAppeared = true }
             }
-            .onChange(of: viewModel.state.deleted) { _, deleted in
+            .onChange(of: viewModel.state.deleted, initial: true) { _, deleted in
                 if deleted { dismiss() }
             }
     }
