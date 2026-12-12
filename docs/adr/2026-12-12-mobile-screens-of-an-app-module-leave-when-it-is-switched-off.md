@@ -41,17 +41,32 @@ databases, stays what it was before the switch.
   finishes the same way instead of showing the data or the failure; a retry that finds the database gone does the same.
   A screen that opened while its app module was already off, and has not seen it on since, shows the failure of its read
   as before: it was opened for an answer that is a failure.
+- **The screen knows its app module before it reads.** A collection opened by its canonical key has the app module in
+  the key. One opened by its id, as the overview opens each of its rows, has none until the schema read answers with the
+  database, and that read is the one that no longer lists it when the app module went off meanwhile. The target of such a
+  collection therefore names the module that owns the database (`CollectionTarget.ownerModuleId`: the overview row
+  carries it), and the database an open found replaces it and is kept for a retry, so a collection that read its database
+  once and failed later still knows its module. An item knows its module from the key of the database the caller expects
+  it in; an item opened without one, and a collection whose target names no module, are attributed to their app module
+  once their read has answered with the database, and show the failure of a read that never did.
 - **A quiet read that finds the database gone finishes a collection too.** When the server answers a read of a
   collection that is showing rows of an app module's database with not found, the collection finishes the same way and
   shows no failure: the answer can be faster than the list. An item already closes on such an answer, as one deleted
   elsewhere, by setting `deleted` and sending `Close` (it keeps its other state, and the host closes its screen as for
   a delete). A collection that is not an app module's keeps showing the failure.
-- **The page of an item finishes the same way.** A page screen has no app module key, but the server answers for the
-  page of a hidden item (a satellite of an app module such as its system project, or a subpage under one, or an item of
-  its database) as for one that does not exist. When a quiet read of a page of an item (`NoteEditorSource.Page`) is
-  answered with not found, and no change is waiting to be written or arrived meanwhile, the note editor finishes
-  (`NoteEditorEffect.Close`), as an item deleted elsewhere does; a Journal period and a text its owner keeps are not
-  items an app module can close and are never ended by it.
+- **The page of an item finishes the same way, when a switch is the likely reason.** A page screen has no app module
+  key, and cannot get one: the page of a project note belongs to a project, and the page of a hidden item (a satellite
+  of an app module such as its system project, or a subpage under one, or an item of its database) is answered as one
+  that does not exist, which is also how a page that was deleted is answered. The switch is the evidence instead: when a
+  read of a page of an item (`NoteEditorSource.Page`) is answered with not found, and the window reported an app module
+  as switched off that was not off, without a break, since the editor opened (`ScreenViewModel.anAppModuleWentOffSinceOpening`),
+  and no change is waiting to be written or arrived meanwhile, the note editor finishes (`NoteEditorEffect.Close`). That
+  holds for the first read, a retry and a read made again after a change event, and a screen that is still reading
+  finishes when its read answers, as a collection does. A page that is not found with no app module switched off since
+  it opened was deleted, and stays on screen as it did before this decision, as does a page that is not found while only
+  app modules that were off when it opened are off; a Journal period and a text its owner keeps are not items an app
+  module can close and are never ended by it. The change event that follows a switch always comes after the list it
+  switched, so a read the server answered before the window knew of the switch is made again.
 - **Apple: the screen leaves the stack by itself.** The collection screen dismisses itself when the effect reaches it,
   the note editor of a page likewise, the item screen when its state says it is deleted, as it does for an item deleted
   here; the items of an app module open in a sheet, which that closes. NavigatorUI removes entries only from the end of a
@@ -59,7 +74,11 @@ databases, stays what it was before the switch.
   waits for the next one, and it leaves when it is revealed. The screens above it are never touched. A covered screen
   is therefore the one exception to leaving at once, against the issue's wording that every such screen leaves the
   stack on its own: removing it from the middle is not possible, and dismissing it from above would take the screens
-  above it with it.
+  above it with it. What the covered screen shows is not left to its observer: a screen that appears takes the state of
+  its shared ViewModel at once (`takeCurrentState` of the collection and item screens; the note editor applies the
+  model's state in the refresh it sends when it appears), which the shared model offers synchronously, before its
+  observer restarts, and that state is the one of a screen that finished, so nothing of the module is rendered for it
+  beyond the one render pass that can precede the screen's `onAppear`.
 - **Android: nothing to do yet.** The Android app has no profile, collection or item screen. The shared ViewModels do
   all of it, so a screen added there collects the effect and closes the entry.
 
@@ -72,19 +91,30 @@ databases, stays what it was before the switch.
   an answer that is not read, as when the list is not, would leave it open. It stays as the second way out.
 - **Reading the profile again only where the module is switched.** A switch made on another device reaches the window as
   a frame and would leave the count stale.
+- **Closing a page on every not-found answer.** The page of a project that was deleted on another device would then
+  close too, which no app module asked for; the switch since the editor opened keeps the screens of other pages as they
+  were.
+- **Observing a screen while another covers it.** Its state would be reset before it is revealed, but every covered screen
+  would then map each state of its shared ViewModel, and its effects would need a second consumer that dismisses only
+  when the screen is visible. Reading the state once when the screen appears costs one read.
 
 ## Consequences
 
 - The profile makes one more request for every change event of its window while it exists, the same as the other screens
   that follow their window.
-- A collection that another screen covers leaves when that screen is gone. It keeps the state it had when it was covered
-  (the title and the rows of the module) until its observer starts again, which is at once when it is revealed, and then
-  shows the state of a screen that finished, without a title, while it dismisses itself. A person can therefore see it
-  for the moment between the screen above it going away and its observer starting; the stale state cannot be reset
-  while the screen has no observer, and hiding it for every collection that is revealed would blank each one that is
-  returned to.
+- A collection that another screen covers leaves when that screen is gone. It holds the state it had when it was covered
+  (the title and the rows of the module) until it is revealed, as nothing observes it, and takes the state of its shared
+  ViewModel when it appears, which is the state of a screen that finished, without a title, while it dismisses itself
+  once its observer has restarted and taken the effect. What can still be rendered is the render pass before the
+  screen's `onAppear` runs; hiding what a covered screen holds for every screen that is revealed would blank each one
+  that is returned to, and keeping every covered screen observed would map each of its states for nothing. The stack
+  entry of such a screen stays until it is revealed, which no one sees; this stays a deviation from the issue's wording
+  that the screen leaves the stack on its own, which only the issue's author can accept, as a screen cannot be removed
+  from the middle of a stack.
 - A ViewModel that finished is closed: it sends nothing and ignores every action, and its host closing it again changes
   nothing.
 - A note editor of a page that is gone ends only when nothing waits to be written and nothing arrived meanwhile, so a
   change that was typed is never dropped with the screen; a write the server refuses is shown as the failed write it
   is.
+- A page that is deleted elsewhere while no app module is switched off is not closed by this decision: the screens of
+  the pages of other items keep what they did, and are touched only after a switch.

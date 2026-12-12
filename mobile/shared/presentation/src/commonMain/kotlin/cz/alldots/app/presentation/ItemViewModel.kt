@@ -28,7 +28,10 @@ import kotlinx.coroutines.launch
  * already: the state goes back to its start with [ItemState.deleted] set, so nothing of the item is shown,
  * [ItemEffect.Close] is sent once, and the ViewModel closes. An item that is still being read when its app module goes
  * off leaves when the read answers, with the item read before the switch or with not found, and never shows either;
- * one that was opened while its app module was off already shows the failure of its read.
+ * one that was opened while its app module was off already shows the failure of its read. While the first read is
+ * under way the app module of the item is known only from [databaseKeyHint], the key of the database the caller
+ * expects it in, which every route that opens an item from a collection or a relation passes; an item opened without
+ * one is attributed to its app module once its read has answered with it.
  */
 class ItemViewModel internal constructor(
     private val itemId: String,

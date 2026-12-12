@@ -68,6 +68,8 @@ private const val BOOKS = """{"databaseId":"books-db","key":"books","name":"Book
 private const val PROJECTS = """{"databaseId":"projects-db","key":"projects","name":"Projects","properties":$NAME}"""
 private const val BOOK = """{"id":"b1","databaseId":"books-db","properties":{"name":"Dune"}}"""
 private const val PROJECT = """{"id":"pr1","databaseId":"projects-db","properties":{"name":"Alpha"}}"""
+/** Books as the overview opens its row: by the id of its database, naming the module that owns it, without a key. */
+private val BOOKS_BY_ID = CollectionTarget.Whole(null, "books-db", "books")
 private const val TRASH_WITH_BOOKS = 5
 private const val TRASH_WITHOUT_BOOKS = 1
 
@@ -78,7 +80,8 @@ private fun modules(on: Map<String, Boolean>) = """{"modules":[{"key":"books","e
  * The account summary, the app modules, the schema, the collections and the items of Books and Projects, and
  * `WS /api/sync` on the loopback interface, for a server whose Books app module is [booksOn]. While it is off the
  * server no longer answers the schema, the collection or the items of Books and counts less in the trash, as the real
- * one does. [holdNextSummary] keeps the answer of the next read of the summary at the server until it is released.
+ * one does. [holdNextSummary] and [holdNextSchema] keep the answer of the next read of the summary or of the schema at
+ * the server until it is released.
  */
 private class LiveSwitchServer {
     private val on = ConcurrentHashMap(mapOf("books" to true, "movies" to true, "recipes" to false))
@@ -91,6 +94,8 @@ private class LiveSwitchServer {
     val sockets = Channel<DefaultWebSocketServerSession>(Channel.UNLIMITED)
     @Volatile private var held: CompletableDeferred<Unit>? = null
     val heldArrived = CompletableDeferred<Unit>()
+    @Volatile private var heldSchema: CompletableDeferred<Unit>? = null
+    val heldSchemaArrived = CompletableDeferred<Unit>()
     private val port = ServerSocket(0).use { it.localPort }
     val url = "http://127.0.0.1:$port"
     private val server: EmbeddedServer<*, *> = embeddedServer(CIO, port = port, host = "127.0.0.1") {
@@ -105,6 +110,11 @@ private class LiveSwitchServer {
                 call.respondText(modules(on), ContentType.Application.Json)
             }
             get("/api/schema") {
+                heldSchema?.let { gate ->
+                    heldSchema = null
+                    heldSchemaArrived.complete(Unit)
+                    gate.await()
+                }
                 val databases = if (booksOn) "$BOOKS,$PROJECTS" else PROJECTS
                 call.respondText(
                     """{"tenant":{"timezone":"Europe/Prague","today":"2026-12-10"},"databases":[$databases]}""",
@@ -149,6 +159,8 @@ private class LiveSwitchServer {
     }.start(wait = false)
 
     fun holdNextSummary(): CompletableDeferred<Unit> = CompletableDeferred<Unit>().also { held = it }
+
+    fun holdNextSchema(): CompletableDeferred<Unit> = CompletableDeferred<Unit>().also { heldSchema = it }
 
     fun stop() = server.stop(gracePeriodMillis = 0, timeoutMillis = 500)
 }
@@ -267,7 +279,7 @@ class AppModuleSwitchScreensLiveSDKTest {
         runBlocking<Unit> {
             val sdk = HomeSDK(sessionStorage = storage).owned()
             val settings = sdk.account.appModulesSettingsViewModel().owned()
-            val books = sdk.collections.collectionViewModel(CollectionTarget.Whole("books", null)).owned()
+            val books = sdk.collections.collectionViewModel(BOOKS_BY_ID).owned()
             val book = sdk.collections.itemViewModel("b1", "books").owned()
             val projects = sdk.collections.collectionViewModel(CollectionTarget.Whole("projects", null)).owned()
             val project = sdk.collections.itemViewModel("pr1", "projects").owned()
@@ -303,7 +315,7 @@ class AppModuleSwitchScreensLiveSDKTest {
 
     @Test fun `an appModules frame closes the collection and item of Books that are open`() = runBlocking<Unit> {
         val sdk = HomeSDK(sessionStorage = storage).owned()
-        val books = sdk.collections.collectionViewModel(CollectionTarget.Whole("books", null)).owned()
+        val books = sdk.collections.collectionViewModel(BOOKS_BY_ID).owned()
         val book = sdk.collections.itemViewModel("b1", "books").owned()
         books.showingRows()
         book.showingItem()
@@ -329,6 +341,32 @@ class AppModuleSwitchScreensLiveSDKTest {
         assertEquals(emptyList(), books.effects.toList())
         assertEquals(emptyList(), book.effects.toList())
     }
+
+    @Test fun `a collection of Books opened by its id leaves when Books goes off while its schema read is held`() =
+        runBlocking<Unit> {
+            val sdk = HomeSDK(sessionStorage = storage).owned()
+            val settings = sdk.account.appModulesSettingsViewModel().owned()
+            settings.showing(books = true)
+            val gate = server.holdNextSchema()
+            val books = sdk.collections.collectionViewModel(BOOKS_BY_ID).owned()
+            withTimeout(LIVE_WAIT_MILLIS) { server.heldSchemaArrived.await() }
+            val bookStates = books.recorded()
+
+            settings.switchBooks(on = false)
+            // The switch shows at once; the held read is released only when the server holds Books off and the window
+            // has the list that says so, so what it answers is the schema without Books.
+            withTimeout(LIVE_WAIT_MILLIS) { while (server.booksOn) delay(10) }
+            delay(SETTLE_MILLIS)
+            assertTrue(books.state.value.phase == CollectionPhase.LOADING)
+            gate.complete(Unit)
+
+            assertEquals(CollectionEffect.Close, withTimeout(LIVE_WAIT_MILLIS) { books.effects.first() })
+            delay(SETTLE_MILLIS)
+            assertEquals(CollectionState(), books.state.value)
+            assertTrue(bookStates.none { it.phase == CollectionPhase.ERROR || it.failure != null })
+            books.close()
+            assertEquals(emptyList(), books.effects.toList())
+        }
 
     @Test fun `a collection of Books opened while Books is on stays when Movies is switched off`() =
         runBlocking<Unit> {

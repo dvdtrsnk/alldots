@@ -117,6 +117,20 @@ final class CollectionViewModelTests: XCTestCase {
     }
 
     @MainActor
+    func testARevealedScreenTakesTheModelsStateWithoutBeingObserved() {
+        let model = ScriptedCollectionScreenModel(state: loaded)
+        let viewModel = CollectionViewModel(model: model, router: RouterSpy())
+        XCTAssertEqual(viewModel.state.header?.name, "Projects")
+        // The shared ViewModel finished while the screen was covered and nobody observed it.
+        model.publish(CollectionState())
+        XCTAssertEqual(viewModel.state.header?.name, "Projects", "Nothing observes, so the copy is still the old one")
+        viewModel.takeCurrentState()
+        XCTAssertEqual(viewModel.state, CollectionState())
+        XCTAssertNil(viewModel.state.header, "Nothing of the finished screen is left to render")
+        XCTAssertEqual(model.observations, 0)
+    }
+
+    @MainActor
     func testAnEffectOtherThanCloseLeavesTheScreenOpen() async throws {
         let model = ScriptedCollectionScreenModel(state: loaded, effects: [.openItem(itemId: "p1", databaseKey: nil)])
         let router = RouterSpy()

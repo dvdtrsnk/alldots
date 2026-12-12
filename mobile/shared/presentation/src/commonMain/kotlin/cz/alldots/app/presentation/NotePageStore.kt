@@ -40,7 +40,7 @@ internal class NotePageStore(
     private val repositories: NoteRepositories,
     private val newId: () -> String,
     private val settings: NoteEditorSettings,
-    private val gone: () -> Unit,
+    private val gone: () -> Boolean,
 ) {
     private val reads = NoteReads(source, repositories)
     var blocks: List<NoteBlock> = emptyList()
@@ -65,6 +65,7 @@ internal class NotePageStore(
         host.scope.coroutineContext.job.invokeOnCompletion { writer.launch { persist(ensurePage = false) } }
     }
 
+    /** Reads the page; a page not found that [gone] says an app module was switched off for ends the editor. */
     fun load() {
         loadJob?.cancel()
         waitJob?.cancel()
@@ -74,7 +75,10 @@ internal class NotePageStore(
             ensureActive()
             when (answered) {
                 is Answer.Done -> apply(answered.value)
-                is Answer.Rejected -> host.update { it.copy(phase = NoteEditorPhase.ERROR, failure = answered.kind) }
+                is Answer.Rejected -> {
+                    if (isGone(source, answered) && gone()) return@launch
+                    host.update { it.copy(phase = NoteEditorPhase.ERROR, failure = answered.kind) }
+                }
             }
         }
     }
@@ -90,10 +94,11 @@ internal class NotePageStore(
      * the Markdown handed to the owner last (most often the owner's echo of it) or a change has not been handed to
      * the owner yet.
      *
-     * A page the server answers with not found, deleted or hidden because the app module that owns it was switched
-     * off, ends the editor ([gone]); a Journal period without a page, which answers nothing, is not one. The answer
-     * counts only when nothing changed meanwhile, as for any other answer, so a change typed since is never dropped
-     * with the screen.
+     * A page the server answers with not found ends the editor when [gone] says an app module was switched off since
+     * the editor opened, as the server answers so for the page of an item the module hides; a page that is not found
+     * with no app module switched off was deleted, and stays as it was. A Journal period without a page, which answers
+     * nothing, is not one. The answer counts only when nothing changed meanwhile, as for any other answer, so a change
+     * typed since is never dropped with the screen.
      */
     fun reread(text: String? = null) {
         if (host.state.phase != NoteEditorPhase.CONTENT) return
@@ -109,12 +114,7 @@ internal class NotePageStore(
             val answered = reads.fetch()
             ensureActive()
             val current = generation == seen && !host.state.saving
-            val pageGone = source is NoteEditorSource.Page &&
-                (answered as? Answer.Rejected)?.kind == FailureKind.NOT_FOUND
-            if (current && pageGone) {
-                gone()
-                return@launch
-            }
+            if (current && isGone(source, answered) && gone()) return@launch
             // The version this device holds already (most often the echo of its own write) is not applied again:
             // applying it in place would race with typing the editor has not reported yet.
             val news = (answered as? Answer.Done)?.value
@@ -290,3 +290,7 @@ internal fun NoteEditorState.reloaded() =
 
 internal fun NoteEditorState.failed(kind: FailureKind?) =
     copy(saving = false, working = false, problem = NoteEditorProblem.FAILED, problemFailure = kind)
+
+/** Whether [answered] says the page of an item is not there: deleted, or hidden by an app module that went off. */
+private fun isGone(source: NoteEditorSource, answered: Answer<*>): Boolean =
+    source is NoteEditorSource.Page && (answered as? Answer.Rejected)?.kind == FailureKind.NOT_FOUND

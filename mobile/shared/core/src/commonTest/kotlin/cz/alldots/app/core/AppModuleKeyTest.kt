@@ -21,4 +21,11 @@ class AppModuleKeyTest {
             assertNull(AppModuleKey.owningDatabase(it), "database key $it")
         }
     }
+
+    @Test fun `an app module is named by the id of its module and a module that is not one has none`() {
+        AppModuleKey.entries.forEach { assertEquals(it, AppModuleKey.ofModule(it.wireKey)) }
+        listOf("events", "people", "journal", "Books", "", null).forEach {
+            assertNull(AppModuleKey.ofModule(it), "module id $it")
+        }
+    }
 }

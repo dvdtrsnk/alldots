@@ -85,7 +85,11 @@ final class SharedCollectionActionMappingTests: XCTestCase {
         let target = SharedCollectionScreenModel.target
         XCTAssertEqual(
             target(.whole(databaseKey: "projects", databaseId: nil)) as? NSObject,
-            SharedSDK.CollectionTargetWhole(databaseKey: "projects", databaseId: nil)
+            SharedSDK.CollectionTargetWhole(databaseKey: "projects", databaseId: nil, ownerModuleId: nil)
+        )
+        XCTAssertEqual(
+            target(.whole(databaseKey: nil, databaseId: "db-books", ownerModuleId: "books")) as? NSObject,
+            SharedSDK.CollectionTargetWhole(databaseKey: nil, databaseId: "db-books", ownerModuleId: "books")
         )
         XCTAssertEqual(
             target(.ofItem(databaseKey: "files", relationKey: "projects", itemId: "p1")) as? NSObject,

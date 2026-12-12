@@ -7,7 +7,7 @@ import cz.alldots.app.domain.FieldValue
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 
-/** The database of [module], opened as the app opens it: by its canonical key, which is the module's own. */
+/** The database of [module]: its canonical key is the module's own, and its id is `db-` and that key. */
 fun moduleDb(module: AppModuleKey) = projectsDb.copy(
     id = "db-${module.wireKey}",
     key = module.wireKey,

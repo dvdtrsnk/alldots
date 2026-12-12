@@ -129,11 +129,23 @@ abstract class ScreenViewModel<State : Any, Action : Any, Effect : Any>(initialS
         farewell: Effect,
     ) {
         departure = { finish(last, farewell) }
+        followSwitchedOff(switchedOff) { off -> if (module()?.let { it in off } == true) departure?.invoke() }
+    }
+
+    /**
+     * Follows the app modules the window reports as switched off ([switchedOff]) for as long as the screen lives,
+     * without ending it, for a screen that cannot tell which app module it belongs to: it asks
+     * [anAppModuleWentOffSinceOpening] when something it reads says its data is gone. [reported] runs on every report.
+     */
+    protected fun followSwitchedOff(
+        switchedOff: Flow<Set<AppModuleKey>>,
+        reported: (Set<AppModuleKey>) -> Unit = {},
+    ) {
         viewModelScope.launch {
             switchedOff.collect { off ->
                 offAtOpening = reportedOff?.let { offAtOpening intersect off } ?: off
                 reportedOff = off
-                if (module()?.let { it in off } == true) departure?.invoke()
+                reported(off)
             }
         }
     }
@@ -151,4 +163,12 @@ abstract class ScreenViewModel<State : Any, Action : Any, Effect : Any>(initialS
         if (leave != null && off) leave()
         return leave != null && off
     }
+
+    /**
+     * Whether the window reported an app module as switched off that was not off, without a break, since this screen
+     * opened: what a screen that cannot name its app module knows about why its data may be gone. `false` before the
+     * window reported anything and for the app modules that were off when the screen opened, as for
+     * [finishIfSwitchedOff] with `sinceOpening`.
+     */
+    protected fun anAppModuleWentOffSinceOpening(): Boolean = reportedOff?.any { it !in offAtOpening } == true
 }

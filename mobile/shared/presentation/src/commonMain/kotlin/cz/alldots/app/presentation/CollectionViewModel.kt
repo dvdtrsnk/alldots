@@ -30,7 +30,10 @@ import kotlinx.coroutines.launch
  * of the collection and no error is shown, [CollectionEffect.Close] is sent once, and the ViewModel closes. A
  * collection that is still reading when its app module goes off leaves when the read answers, with the rows it was
  * read before the switch or with not found, and never shows either; one that was opened while its app module was off
- * already shows the failure of its read.
+ * already shows the failure of its read. Which app module a collection belongs to is known from its target before the
+ * schema is read, by the database key or by [CollectionTarget.ownerModuleId], which a collection opened by its id (as
+ * the overview opens one) carries; the database the first open finds is remembered for a retry. A collection whose
+ * target names neither is attributed to its app module only once its schema read has answered with the database.
  */
 class CollectionViewModel internal constructor(
     private val config: CollectionConfig,
@@ -42,6 +45,18 @@ class CollectionViewModel internal constructor(
 ) : ScreenViewModel<CollectionState, CollectionAction, CollectionEffect>(CollectionState()) {
     private var inputs = Inputs()
     private var loaded: CollectionLoaded? = null
+
+    /**
+     * The app module the collection belongs to, `null` for a database of none: what the target says before the schema
+     * is read, replaced by what the database an open finds says, and kept across a retry, so the open step can tell
+     * that a database the schema no longer lists was the one of the module that was switched off.
+     */
+    private var owner: AppModuleKey? =
+        if (config.databaseKey != null) {
+            AppModuleKey.owningDatabase(config.databaseKey)
+        } else {
+            AppModuleKey.ofModule(config.ownerModuleId)
+        }
     private var facets: List<FacetResult> = emptyList()
     private var loadJob: Job? = null
     private var moreJob: Job? = null
@@ -95,12 +110,12 @@ class CollectionViewModel internal constructor(
             ensureActive()
             when (opening) {
                 is Answer.Rejected -> {
-                    val module = AppModuleKey.owningDatabase(config.databaseKey)
-                    val gone = opening.kind == FailureKind.NOT_FOUND && finishIfSwitchedOff(module, sinceOpening = true)
+                    val gone = opening.kind == FailureKind.NOT_FOUND && finishIfSwitchedOff(owner, sinceOpening = true)
                     if (!gone) update { collectionFailure(opening.kind) }
                 }
                 is Answer.Done -> {
                     val database = opening.value.database
+                    owner = AppModuleKey.owningDatabase(database.key)
                     val chip = database.quickFilters.firstOrNull { it.isDefault } ?: database.quickFilters.firstOrNull()
                     inputs = Inputs(quickKey = chip?.key)
                     val page = answer { reads.query(database, inputs.queryOf(config, database, null)) }

@@ -24,9 +24,22 @@ class CollectionViewModelSwitchedOffTest : MainDispatcherTest() {
     private val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     private val factory = CollectionViewModelFactory(fake, fake, changes, switched.flow)
 
-    private fun TestScope.open(key: String): Pair<CollectionViewModel, List<CollectionEffect>> {
+    private fun TestScope.open(key: String): Pair<CollectionViewModel, List<CollectionEffect>> =
+        open(CollectionTarget.Whole(key, null))
+
+    /**
+     * Opens the database of [module] as the app opens an overview row: by its id, without a key, with the module that
+     * owns it as the row names it, or without that when [named] is `false`.
+     */
+    private fun TestScope.openById(
+        module: AppModuleKey,
+        named: Boolean = true,
+    ): Pair<CollectionViewModel, List<CollectionEffect>> =
+        open(CollectionTarget.Whole(null, moduleDb(module).id, if (named) module.wireKey else null))
+
+    private fun TestScope.open(target: CollectionTarget): Pair<CollectionViewModel, List<CollectionEffect>> {
         val seen = mutableListOf<CollectionEffect>()
-        val vm = factory.collectionViewModel(CollectionTarget.Whole(key, null))
+        val vm = factory.collectionViewModel(target)
         backgroundScope.launch { vm.effects.collect { seen += it } }
         runCurrent()
         return vm to seen
@@ -205,6 +218,134 @@ class CollectionViewModelSwitchedOffTest : MainDispatcherTest() {
             }
             leavesWhenItsFirstReadAnswersAfterTheSwitch(gate)
         }
+
+    @Test fun `a collection opened by its id leaves for its own module whose schema read is still in flight`() =
+        runTest(dispatcher) {
+            AppModuleKey.entries.forEach { module ->
+                val gate = CompletableDeferred<Unit>()
+                fake.schemaAnswer = {
+                    gate.await()
+                    RepositoryResult.Content(closedModulesSchema)
+                }
+                val (vm, seen) = openById(module)
+                val shown = mutableListOf<CollectionState>()
+                backgroundScope.launch { vm.state.collect { shown += it } }
+                runCurrent()
+                switched.switchOff(module)
+                runCurrent()
+                assertTrue(seen.isEmpty(), "$module: nothing is sent before the read answers")
+                gate.complete(Unit)
+                runCurrent()
+                assertEquals(CollectionState(), vm.state.value, "$module")
+                assertEquals(listOf<CollectionEffect>(CollectionEffect.Close), seen, "$module")
+                assertTrue(vm.isClosed)
+                assertTrue(shown.none { it.phase != CollectionPhase.LOADING || it.failure != null }, "$module")
+                switched.switchOn(module)
+                runCurrent()
+            }
+        }
+
+    @Test fun `a collection opened by its id leaves when its schema read finds its database gone on a retry`() =
+        runTest(dispatcher) {
+            fake.schemaAnswer = { failure(FailureKind.UNAVAILABLE) }
+            val (vm, seen) = openById(AppModuleKey.BOOKS)
+            assertEquals(CollectionPhase.ERROR, vm.state.value.phase)
+            switched.switchOff(AppModuleKey.BOOKS)
+            runCurrent()
+            assertTrue(seen.isEmpty())
+            fake.schemaAnswer = { RepositoryResult.Content(closedModulesSchema) }
+            vm.onAction(CollectionAction.Retry)
+            runCurrent()
+            assertEquals(CollectionState(), vm.state.value)
+            assertEquals(listOf<CollectionEffect>(CollectionEffect.Close), seen)
+            assertTrue(vm.isClosed)
+        }
+
+    @Test fun `a collection opened by its id that found its database remembers its module for a retry`() =
+        runTest(dispatcher) {
+            fake.queryAnswer = { _, _ -> failure(FailureKind.UNAVAILABLE) }
+            val (vm, seen) = openById(AppModuleKey.BOOKS, named = false)
+            assertEquals(CollectionPhase.ERROR, vm.state.value.phase)
+            switched.switchOff(AppModuleKey.BOOKS)
+            runCurrent()
+            assertTrue(seen.isEmpty())
+            fake.schemaAnswer = { RepositoryResult.Content(closedModulesSchema) }
+            vm.onAction(CollectionAction.Retry)
+            runCurrent()
+            assertEquals(CollectionState(), vm.state.value)
+            assertEquals(listOf<CollectionEffect>(CollectionEffect.Close), seen)
+        }
+
+    @Test fun `a collection opened by its id leaves only for the module its row names`() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        fake.schemaAnswer = {
+            gate.await()
+            RepositoryResult.Content(closedModulesSchema)
+        }
+        val (vm, seen) = openById(AppModuleKey.BOOKS)
+        switched.switchOff(AppModuleKey.MOVIES, AppModuleKey.RECIPES)
+        runCurrent()
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(CollectionPhase.ERROR, vm.state.value.phase)
+        assertEquals(FailureKind.NOT_FOUND, vm.state.value.failure)
+        assertTrue(seen.isEmpty())
+        assertFalse(vm.isClosed)
+        vm.close()
+    }
+
+    @Test fun `a collection opened by its id with no module named shows the failure of a database it never found`() =
+        runTest(dispatcher) {
+            val gate = CompletableDeferred<Unit>()
+            fake.schemaAnswer = {
+                gate.await()
+                RepositoryResult.Content(closedModulesSchema)
+            }
+            val (vm, seen) = openById(AppModuleKey.BOOKS, named = false)
+            switched.switchOff(AppModuleKey.BOOKS)
+            runCurrent()
+            gate.complete(Unit)
+            runCurrent()
+            assertEquals(CollectionPhase.ERROR, vm.state.value.phase)
+            assertEquals(FailureKind.NOT_FOUND, vm.state.value.failure)
+            assertTrue(seen.isEmpty())
+            vm.close()
+        }
+
+    @Test fun `a collection of no app module opened by its id shows the failure of a database that is gone`() =
+        runTest(dispatcher) {
+            val gate = CompletableDeferred<Unit>()
+            fake.schemaAnswer = {
+                gate.await()
+                RepositoryResult.Content(CollectionSchema("2026-10-16", listOf(projectsDb)))
+            }
+            val (vm, seen) = open(CollectionTarget.Whole(null, peopleDb.id, peopleDb.key))
+            switched.switchOff(AppModuleKey.BOOKS)
+            runCurrent()
+            gate.complete(Unit)
+            runCurrent()
+            assertEquals(CollectionPhase.ERROR, vm.state.value.phase)
+            assertEquals(FailureKind.NOT_FOUND, vm.state.value.failure)
+            assertTrue(seen.isEmpty())
+            assertFalse(vm.isClosed)
+            vm.close()
+        }
+
+    @Test fun `the module of the database an open found replaces the one the target named`() = runTest(dispatcher) {
+        fake.schemaAnswer = { RepositoryResult.Content(closedModulesSchema) }
+        fake.queryAnswer = { _, _ -> page(alpha) }
+        val (vm, seen) = open(CollectionTarget.Whole(null, projectsDb.id, AppModuleKey.BOOKS.wireKey))
+        assertEquals(CollectionPhase.CONTENT, vm.state.value.phase)
+        switched.switchOff(AppModuleKey.BOOKS)
+        runCurrent()
+        assertTrue(seen.isEmpty())
+        fake.schemaAnswer = { RepositoryResult.Content(CollectionSchema("2026-10-16", listOf(peopleDb))) }
+        vm.onAction(CollectionAction.Retry)
+        runCurrent()
+        assertEquals(CollectionPhase.ERROR, vm.state.value.phase)
+        assertTrue(seen.isEmpty())
+        vm.close()
+    }
 
     @Test fun `a collection opened while its app module is off already shows the failure of its read`() =
         runTest(dispatcher) {
