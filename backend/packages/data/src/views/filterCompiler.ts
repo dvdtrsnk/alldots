@@ -63,8 +63,8 @@ function isRelationEmptinessCondition(node: FilterCondition): node is RelationEm
  * reader reads an edge to a satellite as one that does not exist, so a relation condition must not match it either: it
  * would tell which items link to the hidden item, or that any does.
  */
-function notSatellite(hideSatellites: boolean, params: unknown[], ref: { itemId: string; databaseId: string }): string {
-  return hideSatellites ? `AND NOT ${appModuleSatelliteHiddenSql(params, ref)}` : "";
+function notSatellite(hideSatellites: boolean, ref: { itemId: string; databaseId: string }): string {
+  return hideSatellites ? `AND NOT ${appModuleSatelliteHiddenSql(ref)}` : "";
 }
 
 /**
@@ -89,7 +89,7 @@ function compileRelationEmptinessCondition(
   const definitionParam = params.length;
   params.push(property.targetDatabaseId);
   const databaseParam = params.length;
-  const visibleOnly = notSatellite(hideSatellites, params, { itemId: "live.id", databaseId: "live.database_id" });
+  const visibleOnly = notSatellite(hideSatellites, { itemId: "live.id", databaseId: "live.database_id" });
   const exists = `EXISTS (
     SELECT 1 FROM item_relations r
     CROSS JOIN LATERAL (
@@ -131,7 +131,7 @@ function compileRelationCondition(
   const exists = hideSatellites
     ? `EXISTS (SELECT 1 FROM item_relations r JOIN items sat_target ON sat_target.id = r.${targetSide}
          WHERE r.relation_definition_id = $${definitionParam} AND r.${ownSide} = items.id AND r.${targetSide} = $${targetParam}::uuid
-           ${notSatellite(true, params, { itemId: "sat_target.id", databaseId: "sat_target.database_id" })})`
+           ${notSatellite(true, { itemId: "sat_target.id", databaseId: "sat_target.database_id" })})`
     : `EXISTS (SELECT 1 FROM item_relations r WHERE r.relation_definition_id = $${definitionParam} AND r.${ownSide} = items.id AND r.${targetSide} = $${targetParam}::uuid)`;
   return node.type === "relation_contains" ? exists : `(NOT ${exists})`;
 }
@@ -175,13 +175,13 @@ function compileRelationPathCondition(
   const secondParam = params.length;
   params.push(node.value);
   const valueParam = params.length;
-  const visibleIntermediate = notSatellite(hideSatellites, params, {
+  const visibleIntermediate = notSatellite(hideSatellites, {
     itemId: "intermediate.id",
     databaseId: "intermediate.database_id",
   });
   const visibleEnd = hideSatellites
     ? `AND EXISTS (SELECT 1 FROM items path_end WHERE path_end.id = path_second.${secondTarget}
-         ${notSatellite(true, params, { itemId: "path_end.id", databaseId: "path_end.database_id" })})`
+         ${notSatellite(true, { itemId: "path_end.id", databaseId: "path_end.database_id" })})`
     : "";
   return `EXISTS (
     SELECT 1 FROM item_relations path_first

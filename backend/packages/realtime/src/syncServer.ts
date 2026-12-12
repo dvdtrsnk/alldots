@@ -262,9 +262,10 @@ export async function createSyncServer(pool: Pool, options: SyncServerOptions): 
   }
 
   /**
-   * Sends an invalidation that names a database once the gate has found that database open, to the sockets of
-   * `tenantId` (narrowed to `userId`) that were open when the message arrived and still are. Without such a socket
-   * nothing is read, because every process hears every tenant's messages.
+   * Sends an invalidation that names a database (and an item of it) once the gate has found that database open and the
+   * item not hidden by a disabled app module, to the sockets of `tenantId` (narrowed to `userId`) that were open when
+   * the message arrived and still are. Without such a socket nothing is read, because every process hears every
+   * tenant's messages.
    */
   function sendUnlessClosed(
     tenantId: string,

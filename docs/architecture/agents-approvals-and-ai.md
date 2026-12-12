@@ -163,6 +163,55 @@ The project set on a mail thread never takes part in a send decision.
   a new decision.
 - The `approval_pending` notification goes to the actor of the requesting run.
 
+### Requests that name a disabled app module's data
+
+- A request is closed while it names something a disabled app module hides (`approvalRequestClosedSql` in
+  `appModules/closedApprovalRequests.ts`): the item of an `item_delete`, `item_patch`, `link_unlink`, `relation_put`,
+  `relation_set`, `page_replace` or `page_convert` snapshot, the database of `database_archive`, the property of
+  `property_delete`, the view of `view_delete`, and the ids of a generic operation's `canonicalInput` (`itemId`,
+  `callerItemId`, `targetItemId`, `databaseId`, `propertyId`, `relationPropertyId`, `viewId`). An item counts when it
+  lies in a closed database, under an item of one, is a satellite or lies under one (data-model-and-writes.md, *App
+  modules*). The heartbeat write tools are read from their typed arguments: `heartbeat.create` names the project of
+  the new heartbeat and, for an `onItemEvent` rule, the database it fires on; `heartbeat.update` and
+  `heartbeat.setEnabled` name a heartbeat; `heartbeat.update` also names a rule. A project that owns a closed
+  database, a heartbeat of one and a rule on a closed database close the request (`closedAppModuleHeartbeatSql` and
+  `ruleNamesClosedDatabaseSql` in `scheduler/closedAppModuleHeartbeats.ts`, the rule the agents' heartbeat listings hide
+  by). The person's reads use that same rule, which is stricter than the person's own heartbeat routes
+  (`ClosedHeartbeatReader`): an `onItemEvent` heartbeat of another project that watches a closed database is still in
+  that project's list, but a request that gives a heartbeat such a rule is closed, since it names the closed database.
+  The request's own `description` is not read. A snapshot of another kind (a
+  `relation_delete` edge, a `page_restore` document) is closed by the item ids of its operation's input, and a
+  `journal_merge` period names none, so it is never closed. Neither is a request of an external `/mcp` tool, a module
+  tool other than the heartbeat tools, or a mail send: their arguments are opaque to the gate.
+- `insertPendingApprovalRequest`, the one place a request is inserted, stores the databases the request names in
+  `approval_requests.database_ids`: the database of each item, property and view, the database it archives, and the
+  database a relation property points into. They are read while what the request names exists, so a request stays
+  closed after its approved operation deleted the property or the view, or after the item was purged. A request that
+  was decided is closed the same way as a pending one.
+- The person's reads of requests leave a closed one out as one that does not exist: the pending and the decided list,
+  the page and the queue (`listApprovalRequestsQueue`, `listApprovalRequestsQueuePage`, so the Inbox's approval cards
+  as well), every count (the pending count, the badge and `GET /api/badge-counts`, the project's pending approvals, the
+  Inbox count and the Overview `inboxPending`, and the pending approval a chat thread shows in the thread list), the
+  point read by id, the live step states, the run detail (`getAgentRunDetail` leaves it out of the counts and the
+  `requestIds` of the run that asked) and a Semp reference to it (`readSempRefContext` answers `null`,
+  `validateSempMessageRefs` refuses it like an id that names nothing, and the history leaves the reference out). The
+  decision (`decideApprovalRequest` and `decideAndEnqueueApprovalRequest`) answers it as an unknown request, so it is
+  neither approved nor rejected; it reads the app-module switches `FOR SHARE` first, so a `PATCH /api/app-modules` that
+  disables the app module waits for a decision that passed and cannot be overtaken by it.
+- The `approval_pending` notification of such a request is closed with it (`notificationSourceClosedSql`): it is not
+  listed unread or resolved, not found by id, and the push job sends nothing and claims no delivery.
+- What a run displays is not left out: the display status of a run (`deriveRunDisplayStatus`, in the run detail, the run
+  list and the project's agent summary) is derived from every pending request of the run, so a run that asked for a
+  decision does not read as done. It says that the run waits and names no request; no count or id beside it includes
+  a closed one. The agent's own reads of its approval outcome (`getSempMessageTurn`) and the guard that refuses to
+  regenerate a reply whose turn asked (`sempReplyWroteOrAsked`) read every request on purpose: gating them would let an
+  agent turn run on, or a reply be regenerated, as if the request had not been made.
+- Nothing is written: the request stays `pending`, keeps its snapshot and its notification, and is listed, counted,
+  pushed and decidable once the app module is on. A switch that changes refreshes the badge of the tenant's person
+  (`setAppModules` queues the device badge job and announces `badgeCounts`), because the approvals it counts change. It
+  queues no notification job: a push the job skipped while the app module was off is sent when the job runs again.
+  The other reads take no lock, as the listings do.
+
 ## Grants and sensitive data
 
 ### Capabilities and MCP grants
@@ -191,26 +240,28 @@ The project set on a mail thread never takes part in a send decision.
   ignored); a sensitive database without a row is `none`; a user-created database without a row is `write`. Only
   `agentDatabaseGrantsAdminStore.ts` writes rows (user routes); a purged project's rows go through their foreign key
   (data-model-and-writes.md, *Storage*).
-- A closed database, one owned by a disabled app module (data-model-and-writes.md, *App modules*), is `none` for an
-  agent project, for an external `/mcp` client and for the signed-in person, ahead of grants, defaults and the per-turn
-  allowance: `appModuleClosedSql` is the first branch of the access expression of every reader. For these readers it is
-  omitted rather than hidden: on the guarded paths below no `{ id, hidden: true }` stands in for it and nothing says it
-  exists. The refusal of an agent's or an external client's point check of an item, a relation or a page is the one an
-  ungranted sensitive database gets, so it does not tell the two apart; the reads of a database, a property and a view
-  are not that refusal, they answer `not_found` (the person's bullet and *Guarded paths* below). An item or relation
-  write the project or client requests against a closed database is the exception: the app-module write check
-  (data-model-and-writes.md, *App modules*) runs ahead of the access check and answers 403 `app_module_disabled`, and
-  the approval projection of `item.patch`, `relation.put`, `relation.set`, `item.delete`, `relation.delete` and
-  `link.unlink` answers it too, before an approval request is stored. A database, property or view write is refused the
-  same way, to all three requesters (see the person's bullet below), and the approval projection of `database.archive`,
-  `property.delete` and `view.delete` answers it too.
+- A closed database, one owned by a disabled app module or an inline database that hangs under an item such a module
+  hides (data-model-and-writes.md, *App modules*), is `none` for an agent project, for an external `/mcp` client and
+  for the signed-in person, ahead of grants, defaults and the per-turn allowance: `databaseClosedSql` is the first
+  branch of the access expression of every reader (`appModuleClosedSql`, the owner test alone, is only for a place
+  that means the owner). For these readers it is omitted rather than hidden: on the guarded paths below no
+  `{ id, hidden: true }` stands in for it and nothing says it exists. The refusal of an agent's or an external client's
+  point check of an item, a relation or a page is the one an ungranted sensitive database gets, so it does not tell
+  the two apart; the reads of a database, a property and a view are not that refusal, they answer `not_found` (the
+  person's bullet and *Guarded paths* below). An item or relation write the project or client requests against a
+  closed database is the exception: the app-module write check (data-model-and-writes.md, *App modules*) runs ahead of
+  the access check and answers 403 `app_module_disabled`, and the approval projection of `item.patch`, `relation.put`,
+  `relation.set`, `item.delete`, `relation.delete` and `link.unlink` answers it too, before an approval request is
+  stored. A database, property or view write is refused the same way, to all three requesters (see the person's bullet
+  below), and the approval projection of `database.archive`, `property.delete` and `view.delete` answers it too.
 - A satellite of a disabled app module, an item of an open database that exists only for it (the system project of a
-  closed database, a Files or Inbox item whose live links all lead to closed databases; data-model-and-writes.md,
-  *App modules*), is hidden from all three readers in the listings and answers a point read as an item that does not
-  exist. That answer follows the database's own access check, so grants and inherited sensitivity decide first: an
-  agent project without `read` on Projects or Files gets the grant refusal, not the missing item. A write requested
-  against one gets the same 403 `app_module_disabled` as a write to a closed database, and that one runs ahead of the
-  access check.
+  closed database, a Files or Inbox item whose live links all lead to items that lie in or under a closed database, a
+  Pages subpage that hangs under what the module hides; data-model-and-writes.md, *App modules*), is hidden from all
+  three readers in the listings and answers a point read as an item that does not exist. That answer follows the
+  database's own access check, so grants and inherited sensitivity decide first: an agent project without `read` on
+  Projects or Files gets the grant refusal, not the missing item. A write requested against one gets the same 403
+  `app_module_disabled` as a write to a closed database, and that one runs ahead of the access check. So does the
+  creation of an inline database below an item the module hides (`database.create` with a `parentItemId`).
 - The signed-in person is the third reader (`PERSON_READER`): a REST session that is not acting for an agent, which
   `readerOf` in `genericApplicationService.ts` maps to it. Its access is `none` for a closed database and `write`
   otherwise; sensitivity, grants and the per-turn allowance do not apply, so the person still reads every sensitive
@@ -239,8 +290,8 @@ The project set on a mail thread never takes part in a send decision.
 - `assertAgentDatabaseAccess` runs in the transaction of the guarded read or write, locking the decision row
   `FOR SHARE`, so a revoke of an existing row waits for passed checks. Never pre-check in the gateway. The same point
   check reads the app-module switch rows `FOR SHARE`, so a `PATCH /api/app-modules` that disables the module waits for
-  the transactions that passed it. When an app module owns the checked database, the check first locks every switch row
-  of the tenant in `module_key` order (`lockAppModuleSwitchesOfDatabase`), the order `setAppModules` locks the rows it
+  the transactions that passed it. When an app module owns the checked database, or it is an inline database, the check
+  first locks every switch row of the tenant in `module_key` order (`lockAppModuleSwitchesOfDatabase`), the order `setAppModules` locks the rows it
   changes in, so a transaction that checks the databases of several app modules one after the other cannot deadlock
   with a `PATCH` that names several keys. Only the point check holds a switch: the listings and aggregation lists
   (`listUnreadableDatabaseIds`, `listClosedAppModuleDatabaseIds`) read without a lock, so a `PATCH` does not wait for a

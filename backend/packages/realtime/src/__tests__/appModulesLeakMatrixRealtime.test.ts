@@ -222,6 +222,33 @@ function shaped(frame: Frame, named: ReadonlyMap<string, string>): string {
   return text.replace(UUID, "<id>").replace(TIMESTAMP, "<time>");
 }
 
+/** The live inline database that hangs under the item: a database no app module owns, and one it closes. */
+function inlineTargetOf(f: AppModuleLeakData) {
+  const target = f.liveInlineDatabases.find(({ host }) => host === "item");
+  if (!target) throw new Error("The live inline database below the item was not seeded");
+  return target;
+}
+
+/**
+ * The items of open databases that a disabled app module hides: the system project that owns its database, the Files
+ * item that only the item links to, the item's subpage, the page below the Files item and the pages two steps below the
+ * item.
+ */
+function hangingItemsOf(f: AppModuleLeakData): Array<{ name: string; databaseId: string; itemId: string }> {
+  const pagesDatabaseId = f.subpage.databaseId;
+  return [
+    { name: "system project", databaseId: f.systemProject.databaseId, itemId: f.systemProject.id },
+    { name: "Files item", databaseId: f.filesItem.databaseId, itemId: f.filesItem.id },
+    { name: "subpage", databaseId: pagesDatabaseId, itemId: f.subpage.id },
+    { name: "page below the Files item", databaseId: pagesDatabaseId, itemId: f.satelliteSubpageId },
+    ...f.deepPages.map(({ host, page }) => ({
+      name: `page two steps below the ${host}`,
+      databaseId: page.databaseId,
+      itemId: page.id,
+    })),
+  ];
+}
+
 /** Every kind of change that tells a connected client about a database, made through the production writers. */
 async function changes(f: AppModuleLeakData): Promise<string[]> {
   const cp = world.chokePoint;
@@ -229,6 +256,13 @@ async function changes(f: AppModuleLeakData): Promise<string[]> {
     relationPropertyId: f.relationProperty.id,
     callerItemId: world.person.id,
     targetItemId: f.item.id,
+  };
+  // The same changes to the inline database below the item and to the relation from People into it.
+  const inline = inlineTargetOf(f);
+  const inlineRelation = {
+    relationPropertyId: f.inlineRelation.property.id,
+    callerItemId: world.person.id,
+    targetItemId: inline.item.id,
   };
   const created: string[] = [];
   await inTenant(async () => {
@@ -239,6 +273,53 @@ async function changes(f: AppModuleLeakData): Promise<string[]> {
     await cp.restoreItem(f.database.id, item.id);
     await cp.deleteRelation(relation);
     await cp.createRelation(relation);
+    await cp.updateItem({
+      databaseId: inline.database.id,
+      itemId: inline.item.id,
+      propertiesPatch: { name: inline.itemTitle },
+    });
+    const inlineItem = await cp.createItem({
+      databaseId: inline.database.id,
+      properties: { name: `Changed inline ${f.appModule}` },
+    });
+    created.push(inlineItem.id);
+    await cp.softDeleteItem(inline.database.id, inlineItem.id);
+    await cp.restoreItem(inline.database.id, inlineItem.id);
+    await cp.deleteRelation(inlineRelation);
+    await cp.createRelation(inlineRelation);
+    // The same for what lies in an open database and exists for the app module alone: the Files item that only the item
+    // links to is written (a real write), and every one of them (the system project, the item's subpage, the pages below
+    // the Files item and below what the app module hides included) is announced by the messages its writers publish,
+    // as a write to a page also changes the document of its parent, which this row does not time.
+    await cp.updateItem({
+      databaseId: world.files.id,
+      itemId: f.filesItem.id,
+      propertiesPatch: { name: `${f.filesTitle} changed` },
+    });
+    await cp.updateItem({
+      databaseId: world.files.id,
+      itemId: f.filesItem.id,
+      propertiesPatch: { name: f.filesTitle },
+    });
+    for (const { databaseId, itemId } of hangingItemsOf(f)) {
+      await publishRealtimeMessage(runtimePool, {
+        type: "invalidation",
+        scope: "item",
+        databaseId,
+        itemId,
+        op: "update",
+        updatedAt: new Date().toISOString(),
+      });
+      await publishRealtimeMessage(runtimePool, {
+        type: "invalidation",
+        scope: "relation",
+        databaseId,
+        counterpartDatabaseId: world.people.id,
+        itemId,
+        propertyKey: null,
+        op: "put",
+      });
+    }
     const view = await cp.createView({ databaseId: f.database.id, type: "table", name: `Changed ${f.appModule}` });
     created.push(view.id);
     await cp.deleteView({ id: view.id, actor: { type: "user" } });
@@ -268,6 +349,13 @@ async function batchOf(f: AppModuleLeakData): Promise<Batch> {
     [world.person.id, "<person>"],
     [world.people.id, "<people>"],
     [f.relationProperty.id, "<relation>"],
+    [inlineTargetOf(f).database.id, "<inline database>"],
+    [inlineTargetOf(f).item.id, "<inline item>"],
+    [f.inlineRelation.property.id, "<inline relation>"],
+    [world.files.id, "<files>"],
+    [f.systemProject.databaseId, "<projects>"],
+    [f.subpage.databaseId, "<pages>"],
+    ...hangingItemsOf(f).map(({ name, itemId }): [string, string] => [itemId, `<${name}>`]),
   ]);
   return { created, received: frames, frames: frames.map((frame) => shaped(frame, named)).sort() };
 }
@@ -279,13 +367,18 @@ interface DocPage {
   docId: string;
 }
 
-/** The pages of the item, of its subpage and of a satellite, which the app module closes, and of an open item. */
+/**
+ * The pages of the item, of its subpage and of a satellite, which the app module closes, those that hang under what it
+ * closes (the item of an inline database, the page of that item and the page of the subpage), and of an open item.
+ */
 async function docPagesOf(f: AppModuleLeakData): Promise<DocPage[]> {
   const docs = createDocStore(runtimePool);
   const items = [
     { name: "item", itemId: f.item.id },
     { name: "subpage", itemId: f.subpage.id },
     { name: "satellite subpage", itemId: f.satelliteSubpageId },
+    { name: "inline item", itemId: inlineTargetOf(f).item.id },
+    ...f.deepPages.map(({ host, page }) => ({ name: `deep page of the ${host}`, itemId: page.id })),
     { name: "control", itemId: f.holder.id },
   ];
   const pages: DocPage[] = [];
@@ -369,14 +462,33 @@ describe.each(APP_MODULES)("the app module $key", ({ key }) => {
       expect(open.frames.some((text) => text.includes('"scope":"relation"'))).toBe(true);
       expect(open.frames.some((text) => text.includes('"scope":"schema"') && text.includes("<database>"))).toBe(true);
       expect(open.frames.some((text) => text.includes('"type":"notification"'))).toBe(true);
+      // And the inline database below the item is as open as any other database while the app module is on.
+      expect(open.frames.some((text) => text.includes('"scope":"item"') && text.includes("<inline database>"))).toBe(
+        true,
+      );
+      // So is every item of an open database that exists for the app module alone: the Files item, the system project and
+      // the pages that hang under the item, each told about as an item and as the source of a relation.
+      for (const { name } of hangingItemsOf(f)) {
+        for (const scope of ["item", "relation"]) {
+          expect(
+            open.frames.some((text) => text.includes(`"scope":"${scope}"`) && text.includes(`<${name}>`)),
+            `${scope} frame about the ${name}`,
+          ).toBe(true);
+        }
+      }
 
       await setModules({ [key]: false });
       await drained();
       const closed = await batchOf(f);
       const closedText = JSON.stringify(closed.received).toLowerCase();
-      const leaked = [...f.secrets, ...open.created, ...closed.created].filter((value) =>
-        closedText.includes(value.toLowerCase()),
-      );
+      const leaked = [
+        ...f.secrets,
+        ...open.created,
+        ...closed.created,
+        inlineTargetOf(f).database.id,
+        inlineTargetOf(f).item.id,
+        f.inlineRelation.property.id,
+      ].filter((value) => closedText.includes(value.toLowerCase()));
       expect(leaked).toEqual([]);
       expect(closed.frames).toEqual([]);
 

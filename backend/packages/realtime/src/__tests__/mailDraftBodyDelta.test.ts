@@ -32,6 +32,7 @@ import {
 } from "@alldots/data/testSupport";
 import type { MailDraftBodyDelta } from "../protocolV1.js";
 import { logger } from "../logger.js";
+import { publishRealtimeMessage } from "../pgNotifyPublisher.js";
 import { createSyncServer, type SyncIdentity, type SyncServer } from "../syncServer.js";
 import { wireRealtimeHooks } from "../wireHooks.js";
 
@@ -171,6 +172,30 @@ async function connectAs(token: string, tenantId: string, userId: string): Promi
   return client;
 }
 
+/**
+ * Returns once every frame the setup writes of `t` caused has left the sync server. The server reads the closed app
+ * module databases of the tenant before it sends an invalidation, so a frame of the setup can still be on its way when
+ * the sockets of a test connect, and would reach them as if the test had caused it. A schema invalidation of no database
+ * is published after the setup, and the frames of a tenant leave the server in the order they arrived: a probe that has
+ * received it has been sent everything before it.
+ */
+async function drainSetupFrames(t: MailTenant): Promise<void> {
+  const probe = await connectAs("probe", t.tenantId, t.userId);
+  const received = collectAllFrames(probe);
+  const databaseId = randomUUID();
+  await runInTenant(t.tenantId, () =>
+    publishRealtimeMessage(runtime, { type: "invalidation", scope: "schema", databaseId }),
+  );
+  await waitUntil(
+    () =>
+      received.some(
+        (frame) => frame.type === "invalidate" && frame.scope === "schema" && frame.databaseId === databaseId,
+      ),
+    15_000,
+  );
+  probe.close();
+}
+
 /** Other frame types are not observed here. */
 function collectDeltaFrames(client: WebSocket): Record<string, unknown>[] {
   const frames: Record<string, unknown>[] = [];
@@ -249,6 +274,7 @@ describe("mail draft body deltas of a run that rewrites a draft (issue gh-1948)"
   it("sends the draft id and the new body to the run's user, and nothing to another user or another tenant", async () => {
     const run = await runOf(tenant, true);
     const draftId = await createdDraftId(tenant, run.id);
+    await drainSetupFrames(tenant);
     const own = await connectAs("own", tenant.tenantId, tenant.userId);
     const sameTenantOther = await connectAs("sameTenantOther", tenant.tenantId, tenant.secondUserId);
     // The other tenant's socket claims the run user's id: only the tenant boundary can refuse it.

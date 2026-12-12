@@ -130,10 +130,12 @@
   tenant-scoped. Log ids and counts.
 - A new path that exposes database content to anyone, the signed-in person included, must
   take the databases of disabled app modules into account: through the reader's access check
-  (`assertReaderDatabaseAccess`), the unreadable and closed lists, or `appModuleClosedSql`. A path
+  (`assertReaderDatabaseAccess`), the unreadable and closed lists, or `databaseClosedSql` (a database an
+  app module owns or an inline database under an item it hides; `appModuleClosedSql` is the owner test
+  alone, for a place that means the owner, so a new reader that uses only it leaks the inline databases). A path
   that reads items, relations, counts, facets, pages or schema without one of them leaks a
   closed database and is high (`docs/architecture/agents-approvals-and-ai.md`, *Per-database
-  grants*). A new listing, count or lookup of items of Projects, Files or Inbox, and a new path that
+  grants*). A new listing, count or lookup of items of Projects, Files, Inbox or Pages, and a new path that
   resolves one as a relation target, a link source, a derived project or the operand of a relation filter,
   must also leave out the satellites of a disabled app module (`appModuleSatelliteHiddenSql`), or a system
   project and a linked-only Files or Inbox item show through it: high. A route that reads the data layer outside the

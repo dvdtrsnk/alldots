@@ -95,8 +95,8 @@ function contentDispositionHeader(kind: "inline" | "attachment", filename: strin
  * `null` when the blob is not visible in the caller's tenant, so a foreign and an unknown id take
  * the same path, and when only a disabled app module holds it (`isBlobHeldOnlyByHiddenItems`). The filename is the
  * `name` of the lowest-id Files item pointing at the blob that is not a satellite of a disabled app module (the
- * convergence lookup `POST /api/files` dedup uses, without the satellite filter), so the name of an item the person
- * cannot see never reaches the response; the blob id names the file when no such item exists.
+ * lookup the `POST /api/files` dedup uses, with the same satellite filter), so the name of an item the person cannot
+ * see never reaches the response; the blob id names the file when no such item exists.
  */
 async function resolveDownload(
   pool: Pool,

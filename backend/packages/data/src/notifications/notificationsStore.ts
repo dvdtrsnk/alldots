@@ -75,9 +75,10 @@ const NOTIFICATION_COLUMNS =
   "id, user_id, kind, title, body, link_href, source_table, source_id, transition_instance, payload, created_at, read_at, resolved_at";
 
 /**
- * Leaves out the notifications of a disabled app module: an `automation_error` or a `semp_problem` whose source item
- * lies in a closed database. Applies to a query that aliases `notifications` as `n`. Nothing is resolved or read by
- * being left out, so the notification shows as it is once the app module is enabled.
+ * Leaves out the notifications of a disabled app module: the kinds `notificationSourceClosedSql` closes, an
+ * `automation_error` or a `semp_problem` whose source lies in a closed database and an `approval_pending` whose
+ * approval request names what a disabled app module hides. Applies to a query that aliases `notifications` as `n`.
+ * Nothing is resolved or read by being left out, so the notification shows as it is once the app module is enabled.
  */
 const NOT_CLOSED_SQL = `NOT ${notificationSourceClosedSql("n")}`;
 

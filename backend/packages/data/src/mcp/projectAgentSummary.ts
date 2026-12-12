@@ -1,5 +1,6 @@
 import type { PoolClient } from "pg";
 import { getAgentRunsByIds, type AgentRunRow } from "../agentRuns/agentRunsStore.js";
+import { approvalRequestClosedSql } from "../appModules/closedApprovalRequests.js";
 import { deriveRunDisplayStatus } from "../agentRuns/agentRunDisplayStatus.js";
 import { replyOutcomeOfStoredSteps, type ReplyOutcome } from "../agentRuns/replyOutcome.js";
 import { requireSingleRow } from "../db/pool.js";
@@ -13,7 +14,10 @@ export interface ProjectAgentAttention {
   activeDriftFindings: number;
   /** User-origin heartbeats whose last occurrence reads `failed` in `GET /api/projects/:id/heartbeats`. */
   failingHeartbeats: number;
-  /** `approval_requests` with status `pending` whose run belongs to the project. */
+  /**
+   * `approval_requests` with status `pending` whose run belongs to the project, without those that name what a
+   * disabled app module hides.
+   */
   pendingApprovals: number;
   needsAttention: boolean;
 }
@@ -30,6 +34,10 @@ export interface ProjectAgentSummary {
   attention: ProjectAgentAttention;
 }
 
+/**
+ * Not gated by `approvalRequestClosedSql`, on purpose: the count only feeds the display status of a run, which tells
+ * that the run waits for a decision without naming a request. The attention count of the project below is gated.
+ */
 async function readPendingApprovalCounts(client: PoolClient, runIds: readonly string[]): Promise<Map<string, number>> {
   const { rows } = await client.query<{ agent_run_id: string; pending: number }>(
     `SELECT agent_run_id, count(*)::int AS pending
@@ -104,7 +112,7 @@ export async function getProjectAgentSummary(client: PoolClient, projectItemId: 
     `SELECT count(*)::int AS pending
      FROM approval_requests ar
      JOIN agent_runs r ON r.id = ar.agent_run_id
-     WHERE r.project_item_id = $1 AND ar.status = 'pending'`,
+     WHERE r.project_item_id = $1 AND ar.status = 'pending' AND NOT ${approvalRequestClosedSql("ar")}`,
     [projectItemId],
   );
   const activeDriftFindings = requireSingleRow(drift.rows, "the active drift finding count").active;
