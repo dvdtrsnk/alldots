@@ -55,7 +55,8 @@ function namesClosedOwner(option: unknown, closedOwnerIds: ReadonlySet<string>):
 /**
  * The option keys of `property`, whichever database it belongs to, that name a database of a disabled app module: empty
  * unless `property` is the select that lists databases in the Inbox item types database. Reads nothing unless the
- * property could name databases.
+ * property could name databases, and decides which database owns it before it reads the switches or, with `lock`, locks
+ * them: a select keyed like it in a database of the person's own names no database and takes no switch row.
  */
 export async function listClosedDatabaseOptionKeys(
   client: Queryable,
@@ -63,13 +64,12 @@ export async function listClosedDatabaseOptionKeys(
   lock: AppModuleSwitchLock = "",
 ): Promise<ReadonlySet<string>> {
   if (!namesDatabases(INBOX_ITEM_TYPES_MODULE_ID, property)) return NO_KEYS;
-  const closedOwnerIds = await listClosedAppModuleOwnerIds(client, lock);
-  if (closedOwnerIds.size === 0) return NO_KEYS;
   const { rows } = await client.query<IdRow>("SELECT id FROM databases WHERE id = $1 AND owner_module_id = $2", [
     property.databaseId,
     INBOX_ITEM_TYPES_MODULE_ID,
   ]);
-  return rows.length > 0 ? closedOwnerIds : NO_KEYS;
+  if (rows.length === 0) return NO_KEYS;
+  return listClosedAppModuleOwnerIds(client, lock);
 }
 
 /**

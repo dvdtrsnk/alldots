@@ -104,8 +104,9 @@ async function finishOptionWrite(
  * with that option's key; when that option names a database of a disabled app module the reader is not told it, so the
  * conflict is refused as a write to that option (`assertPropertyOptionAppModuleOpen`: 403 `app_module_disabled`) and the
  * key stays out of the answer. Both option writes that check a label (`add`, `update`) go through here. The check runs
- * after the store took the property row and, for the one property that can name databases, takes the switch rows `FOR
- * SHARE` then; `setAppModules` locks the switch rows and no property row, so the order cannot deadlock. Without a reader
+ * after the store took the property row and, for the one property that can name databases (the select `targetDatabase`
+ * of the Inbox item types database, no other), takes the switch rows `FOR SHARE` then; `setAppModules` locks the switch
+ * rows and no property row, so the order cannot deadlock. Without a reader
  * the conflict is the system writer's and passes as it is.
  */
 async function writeOptionRefusingHiddenLabelConflict(

@@ -261,7 +261,7 @@ empties the write registries.
   `update` also when the label they set is the one that option stores, checked once the store reports
   `option_label_exists` for it (`writeOptionRefusingHiddenLabelConflict`, after the row lock), so the refusal never
   carries the key of an option the reader is not told. The check takes the switch rows of the tenant `FOR SHARE`, and
-  does so only for that property. A conflict with an option that is not hidden stays 409 `option_label_exists` with its
+  does so only for that property of that database (a select keyed `targetDatabase` in another database takes none). A conflict with an option that is not hidden stays 409 `option_label_exists` with its
   key. A call without a reader is the system writer's and is not refused.
 - `property.option.remove` (REST only, `DELETE /api/properties/:id/options/:key`, 204) refuses a
   system-owned property (400 `system_owned`). In its transaction it drops the option and a

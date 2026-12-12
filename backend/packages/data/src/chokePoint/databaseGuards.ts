@@ -85,8 +85,10 @@ export async function assertPropertyAppModuleOpen(client: PoolClient, propertyId
  * `assertDatabaseAppModuleOpen` for a write the actor requested against the option `optionKey` of a property: refused
  * with 403 `app_module_disabled` when the option names a database of a disabled app module (the option a reader is
  * not told, `listClosedDatabaseOptionKeys`), whether or not it is stored. The switch rows are locked as
- * `assertDatabaseAppModuleOpen` locks them, for the one property that can name databases. A property that does not
- * exist passes: the checks that follow answer for it. The message names no option.
+ * `assertDatabaseAppModuleOpen` locks them, and only for the one property that can name databases (the select
+ * `targetDatabase` of the Inbox item types database): any other property, a select keyed like it in another database
+ * included, takes no switch row. A property that does not exist passes: the checks that follow answer for it. The
+ * message names no option.
  */
 export async function assertPropertyOptionAppModuleOpen(
   client: PoolClient,

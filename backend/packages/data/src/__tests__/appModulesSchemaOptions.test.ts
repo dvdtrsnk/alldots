@@ -12,6 +12,7 @@ import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { computeDestructiveResourceProjection } from "../chokePoint/destructiveProjection.js";
 import { getProperty } from "../chokePoint/propertiesStore.js";
+import { assertReaderPropertyOptionWrite } from "../chokePoint/readerObjectAccess.js";
 import { createViewTypeRegistry } from "../chokePoint/viewTypeRegistry.js";
 import { withTransaction } from "../db/pool.js";
 import { ForbiddenError, OptionLabelExistsError, ValidationError } from "../errors.js";
@@ -534,6 +535,80 @@ describe("a write that names the option of a database of a disabled app module",
       before.map((option) => (option.key === "tasks" ? { ...option, color: "#336699" } : option)),
     );
   });
+});
+
+describe("the switch rows the check of an option write takes", () => {
+  /** Whether no transaction holds a switch row of the tenant: all of them can be locked at once without waiting. */
+  async function switchesAreFree(): Promise<boolean> {
+    const client = await adminPool.connect();
+    try {
+      await client.query("BEGIN");
+      try {
+        await client.query("SELECT 1 FROM tenant_app_modules WHERE tenant_id = $1 FOR UPDATE NOWAIT", [tenantId]);
+        return true;
+      } catch (error) {
+        // 55P03: another transaction holds a row. Anything else is a failure of the test.
+        if (error instanceof Error && Reflect.get(error, "code") === "55P03") return false;
+        throw error;
+      } finally {
+        await client.query("ROLLBACK");
+      }
+    } finally {
+      client.release();
+    }
+  }
+
+  // Only the select `targetDatabase` of the Inbox item types lists databases, so only a write that names one of its
+  // options has to see the switches as they are when it commits. A select that merely looks like it names no database,
+  // takes no switch row and makes the `PATCH /api/app-modules` of nobody wait.
+  const LISTS_DATABASES = "the select targetDatabase of the Inbox item types";
+  const LOOKS_LIKE_IT = "a select keyed targetDatabase of a database of the person's own";
+  it.each<{
+    name: string;
+    property: () => PropertyRow;
+    state: "on" | "off";
+    holds: boolean;
+    refuses: boolean;
+  }>([
+    { name: LISTS_DATABASES, property: () => targetProperty, state: "on", holds: true, refuses: false },
+    { name: LISTS_DATABASES, property: () => targetProperty, state: "off", holds: true, refuses: true },
+    { name: LOOKS_LIKE_IT, property: () => shelfTarget, state: "on", holds: false, refuses: false },
+    { name: LOOKS_LIKE_IT, property: () => shelfTarget, state: "off", holds: false, refuses: false },
+    {
+      name: "another select of the Inbox item types",
+      property: () => statusProperty,
+      state: "off",
+      holds: false,
+      refuses: false,
+    },
+    {
+      name: "another select of a database of the person's own",
+      property: () => shelfCategory,
+      state: "off",
+      holds: false,
+      refuses: false,
+    },
+  ])(
+    "checks the write of an option of $name with the switch rows held: $holds, and the write refused: $refuses, with every app module $state",
+    async ({ property, state, holds, refuses }) => {
+      await setModules(state === "on" ? ALL_ON : ALL_OFF);
+      expect(await switchesAreFree()).toBe(true);
+
+      const outcome = await inTransaction(async (client) => {
+        const refused = await assertReaderPropertyOptionWrite(client, PERSON_READER, property().id, "books").then(
+          () => false,
+          (error: unknown) => {
+            if (error instanceof ForbiddenError && error.code === "app_module_disabled") return true;
+            throw error;
+          },
+        );
+        return { refused, held: !(await switchesAreFree()) };
+      });
+
+      expect(outcome).toEqual({ refused: refuses, held: holds });
+      expect(await switchesAreFree()).toBe(true);
+    },
+  );
 });
 
 describe("the projection of a request to delete the property", () => {
