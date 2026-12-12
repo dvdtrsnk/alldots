@@ -20,7 +20,7 @@
     "nodemailer": "^9.0.6",
     "pg": "^8.23.0",
     "ws": "^8.18.0",
-    "zod": "^4.1.11"
+    "zod": "^4.6.6"
   },
   "devDependencies": {
     "@alldots/credentials": "workspace:*",
