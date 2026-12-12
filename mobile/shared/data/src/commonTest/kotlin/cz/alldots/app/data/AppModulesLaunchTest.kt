@@ -8,24 +8,50 @@ import io.ktor.client.engine.mock.MockRequestHandleScope
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Runnable
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import kotlin.coroutines.CoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.test.fail
 
 private const val APP_MODULES = "/api/app-modules"
+private const val AWAIT_ROUNDS = 500
+private const val AWAIT_ROUND_MILLIS = 10L
 private val SESSION = StoredSession("https://s.example", "tok")
 private val ACCOUNT = accountKey(SESSION)
 
 private const val BOOKS_ITEM = """{"id":"b1","databaseId":"books-db","properties":{"title":"Dune"}}"""
 private const val OTHER_BOOK = """{"id":"b2","databaseId":"books-db","properties":{"title":"Emma"}}"""
 private const val TASK_ITEM = """{"id":"t1","databaseId":"tasks-db","properties":{"name":"Call"}}"""
+private const val PROJECT_TARGET = """{"id":"p1","title":"Home","databaseKey":"projects"}"""
+private const val BOOK_TARGET = """{"id":"b1","title":"Dune","databaseKey":"books"}"""
+private const val TASK_WITH_BOOK = """{"id":"t1","databaseId":"tasks-db","properties":{"name":"Call"},
+    "relations":{"reading":[$BOOK_TARGET],"project":[$PROJECT_TARGET]}}"""
+private const val TASK_WITHOUT_BOOK = """{"id":"t1","databaseId":"tasks-db","properties":{"name":"Call"},
+    "relations":{"reading":[],"project":[$PROJECT_TARGET]}}"""
+private const val OVERVIEW_WITH_BOOKS = """{"inboxPending":1,"collections":[
+    {"databaseId":"tasks-db","ownerModuleId":"tasks"},{"databaseId":"books-db","ownerModuleId":"books"}]}"""
+private const val OVERVIEW_WITHOUT_BOOKS =
+    """{"inboxPending":1,"collections":[{"databaseId":"tasks-db","ownerModuleId":"tasks"}]}"""
+private const val RELATED_WITH_BOOKS = """[{"databaseKey":"books","databaseId":"books-db","count":1},
+    {"databaseKey":"projects","databaseId":"projects-db","count":2}]"""
+private const val RELATED_WITHOUT_BOOKS = """[{"databaseKey":"projects","databaseId":"projects-db","count":2}]"""
 private const val CATALOG_WITH_BOOKS = """{"databases":[{"id":"tasks-db","key":"tasks"},
     {"id":"books-db","key":"books","ownerModuleId":"books"}],"nextCursor":null}"""
 private const val CATALOG_WITHOUT_BOOKS = """{"databases":[{"id":"tasks-db","key":"tasks"}],"nextCursor":null}"""
@@ -49,13 +75,47 @@ private val BOOKS_READS = listOf(
     read(HttpMethod.Get, "/api/items/b1/page"),
 )
 
+private val CATALOG_READ = read(HttpMethod.Get, "/api/databases", listOf("limit" to "200"))
+private val TASK_READ = read(HttpMethod.Get, "/api/items/t1", listOf("include" to "links,relations"))
+private val OVERVIEW_READ = read(HttpMethod.Get, "/api/overview")
+private val RELATED_READ = read(HttpMethod.Get, "/api/items/t1/related")
+
 /** The reads of other databases and the ones that only list databases, which the offline layer keeps too. */
 private val OTHER_READS = listOf(
     read(HttpMethod.Post, "/api/databases/tasks-db/query"),
-    read(HttpMethod.Get, "/api/items/t1", listOf("include" to "links,relations")),
-    read(HttpMethod.Get, "/api/databases", listOf("limit" to "200")),
-    read(HttpMethod.Get, "/api/overview"),
+    TASK_READ,
+    CATALOG_READ,
+    OVERVIEW_READ,
+    RELATED_READ,
 )
+
+/** What the device answers the reads that name Books with while the list is not loaded: what the server omits. */
+private val WITHOUT_BOOKS = mapOf(
+    CATALOG_READ to CATALOG_WITHOUT_BOOKS,
+    OVERVIEW_READ to OVERVIEW_WITHOUT_BOOKS,
+    TASK_READ to TASK_WITHOUT_BOOK,
+    RELATED_READ to RELATED_WITHOUT_BOOKS,
+)
+
+/** What the device answers the same reads with once the list is loaded and Books is on. */
+private val WITH_BOOKS = mapOf(
+    CATALOG_READ to CATALOG_WITH_BOOKS,
+    OVERVIEW_READ to OVERVIEW_WITH_BOOKS,
+    TASK_READ to TASK_WITH_BOOK,
+    RELATED_READ to RELATED_WITH_BOOKS,
+)
+
+/** A dispatcher that runs [onDispatch] before it hands each task to [delegate]. */
+private class HookedDispatcher(private val delegate: CoroutineDispatcher) : CoroutineDispatcher() {
+    var onDispatch: () -> Unit = {}
+
+    override fun isDispatchNeeded(context: CoroutineContext): Boolean = delegate.isDispatchNeeded(context)
+
+    override fun dispatch(context: CoroutineContext, block: Runnable) {
+        onDispatch()
+        delegate.dispatch(context, block)
+    }
+}
 
 /** What the server answers a read of the list that fails, as a status and a body. */
 private val FAILING_READS = listOf(
@@ -101,8 +161,10 @@ private class LaunchServer {
 
     private fun MockRequestHandleScope.otherRoute(route: String) = when (route) {
         "GET /api/databases" -> respond(if (books) CATALOG_WITH_BOOKS else CATALOG_WITHOUT_BOOKS)
+        "GET /api/overview" -> respond(if (books) OVERVIEW_WITH_BOOKS else OVERVIEW_WITHOUT_BOOKS)
+        "GET /api/items/t1/related" -> respond(if (books) RELATED_WITH_BOOKS else RELATED_WITHOUT_BOOKS)
         "POST /api/databases/tasks-db/query" -> respond("""{"items":[$TASK_ITEM],"nextCursor":null}""")
-        "GET /api/items/t1" -> respond(TASK_ITEM)
+        "GET /api/items/t1" -> respond(if (books) TASK_WITH_BOOK else TASK_WITHOUT_BOOK)
         else -> respond("""{"n":1}""")
     }
 }
@@ -118,18 +180,36 @@ private class Launch(val api: AuthenticatedApi, val store: OfflineStore, private
         return answer is ApiResponse.Success
     }
 
+    /** What the device answers [request] with while the server is cut off, or `null` when it answers nothing. */
+    suspend fun keptBody(request: ApiRequest): JsonElement? {
+        val before = server.reachable
+        server.reachable = false
+        val answer = api.send(request.method, request.path, request.query, request.body)
+        server.reachable = before
+        return (answer as? ApiResponse.Success)?.let { Json.parseToJsonElement(it.body) }
+    }
+
     suspend fun keptList() = store.appModules.list(ACCOUNT)
+
+    /** The answer the store holds for [request] as a JSON tree, or `null` when it holds none. */
+    suspend fun keptTree(request: ApiRequest): JsonElement? =
+        store.answers.answer(ACCOUNT, request.key())?.let { Json.parseToJsonElement(it.body) }
 
     suspend fun keepsAnswerOf(request: ApiRequest) = store.answers.answer(ACCOUNT, request.key()) != null
 }
 
-@OptIn(ExperimentalCoroutinesApi::class)
+@OptIn(ExperimentalCoroutinesApi::class, ExperimentalAtomicApi::class)
 class AppModulesLaunchTest {
     private val directory = newTestDirectory()
     private val server = LaunchServer()
 
-    private fun TestScope.launchOver(directory: String, server: LaunchServer, token: String = SESSION.token): Launch {
-        val store = OfflineStore(directory, StandardTestDispatcher(testScheduler))
+    private fun TestScope.launchOver(
+        directory: String,
+        server: LaunchServer,
+        token: String = SESSION.token,
+        dispatcher: CoroutineDispatcher = StandardTestDispatcher(testScheduler),
+    ): Launch {
+        val store = OfflineStore(directory, dispatcher)
         val storage = InMemorySessionStorage().apply { save(StoredSession(SESSION.serverUrl, token)) }
         val layer = OfflineLayer(store, backgroundScope)
         return Launch(AuthenticatedApi(ApiClient(server.engine()), storage, offline = layer) {}, store, server)
@@ -144,6 +224,16 @@ class AppModulesLaunchTest {
         if (load) first.api.loadedAppModules.refresh()
     }
 
+    /** Lets the reads that go out behind the answers given at once finish: the mock server answers on its own thread. */
+    private suspend fun TestScope.awaiting(done: suspend () -> Boolean) {
+        repeat(AWAIT_ROUNDS) {
+            testScheduler.advanceUntilIdle()
+            if (done()) return
+            withContext(Dispatchers.Default) { delay(AWAIT_ROUND_MILLIS) }
+        }
+        fail("the reads behind the kept answers did not finish")
+    }
+
     @Test fun `an app module switched off while the app was closed is closed after the first list of the launch`() =
         runTest {
             firstLaunch()
@@ -155,6 +245,10 @@ class AppModulesLaunchTest {
             server.reachable = false
             BOOKS_READS.forEach { assertFalse(launch.isKept(it), "${it.path} before the list") }
             OTHER_READS.forEach { assertTrue(launch.isKept(it), "${it.path} before the list") }
+            // The answers that list databases and hold relations are the server's answers for Books being off.
+            WITHOUT_BOOKS.forEach { (request, shown) ->
+                assertEquals(Json.parseToJsonElement(shown), launch.keptBody(request), "${request.path} before")
+            }
             server.reachable = true
             launch.api.loadedAppModules.refresh()
 
@@ -191,6 +285,9 @@ class AppModulesLaunchTest {
             assertEquals(0, launch.api.appModuleSwitches())
             server.reachable = false
             (BOOKS_READS + OTHER_READS).forEach { assertTrue(launch.isKept(it), "${it.path} after the list") }
+            WITH_BOOKS.forEach { (request, shown) ->
+                assertEquals(Json.parseToJsonElement(shown), launch.keptBody(request), "${request.path} after")
+            }
         }
 
     @Test fun `an item that a list holds is not answered from that copy while its database is held back`() = runTest {
@@ -207,15 +304,68 @@ class AppModulesLaunchTest {
         assertTrue(launch.isKept(unseen))
     }
 
-    @Test fun `answers of a database that no kept catalog gives to an app module are not held back`() = runTest {
-        val first = launch()
-        first.api.send(HttpMethod.Post, "/api/databases/books-db/query", body = "{}")
-        first.api.loadedAppModules.refresh()
-        val launch = launch()
-        server.reachable = false
+    @Test fun `answers of a database that no catalog the device read gives to an app module are not held back`() =
+        runTest {
+            val first = launch()
+            first.api.send(HttpMethod.Post, "/api/databases/books-db/query", body = "{}")
+            first.api.loadedAppModules.refresh()
+            val launch = launch()
+            server.reachable = false
 
-        assertTrue(launch.isKept(BOOKS_READS.first()))
-    }
+            assertTrue(launch.isKept(BOOKS_READS.first()))
+        }
+
+    @Test fun `a catalog that the server already answers without the app module does not open its databases`() =
+        runTest {
+            firstLaunch()
+            server.books = false
+            val launch = launch()
+
+            // The screens read the catalog first, and the server's answer, which no longer names Books, replaces the
+            // kept one before any Books read is made and before the list is loaded.
+            launch.api.send(CATALOG_READ.method, CATALOG_READ.path, CATALOG_READ.query)
+            val withoutBooks = Json.parseToJsonElement(CATALOG_WITHOUT_BOOKS)
+            awaiting { launch.keptTree(CATALOG_READ) == withoutBooks }
+
+            BOOKS_READS.forEach { request ->
+                val answer = launch.api.send(request.method, request.path, request.query, request.body)
+                assertEquals(HttpStatusCode.NotFound.value, assertIs<ApiResponse.Failure>(answer).status, request.path)
+            }
+            server.reachable = false
+            BOOKS_READS.forEach { assertFalse(launch.isKept(it), "${it.path} offline") }
+        }
+
+    @Test fun `the related list and the page of an item that no kept answer places are held back before the list`() =
+        runTest {
+            val first = launch()
+            first.api.send(CATALOG_READ.method, CATALOG_READ.path, CATALOG_READ.query)
+            val unplaced = listOf("/api/items/zz/related", "/api/items/zz/page").map { read(HttpMethod.Get, it) }
+            unplaced.forEach { first.api.send(it.method, it.path) }
+            first.api.loadedAppModules.refresh()
+            val launch = launch()
+            server.reachable = false
+
+            unplaced.forEach { assertFalse(launch.isKept(it), "${it.path} before the list") }
+
+            server.reachable = true
+            launch.api.loadedAppModules.refresh()
+            server.reachable = false
+            unplaced.forEach { assertTrue(launch.isKept(it), "${it.path} after the list") }
+        }
+
+    @Test fun `a list that is loaded is kept on the device even when the window that read it ends meanwhile`() =
+        runTest {
+            val dispatcher = HookedDispatcher(StandardTestDispatcher(testScheduler))
+            val window = launchOver(directory, server, dispatcher = dispatcher)
+            val reading = launch { window.api.loadedAppModules.refresh() }
+            // The window ends when the list has just become the loaded one and is about to be written.
+            dispatcher.onDispatch = { if (window.store.loadedAppModules.load() != null) reading.cancel() }
+
+            reading.join()
+
+            assertTrue(reading.isCancelled)
+            assertEquals(BOOKS_ON_LIST, launch().keptList())
+        }
 
     @Test fun `a first list drops the answers only for an app module that was on and is off`() = runTest {
         class Case(val kept: String?, val read: String, val drops: Long)

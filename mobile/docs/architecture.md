@@ -423,14 +423,18 @@ its request went out under or, when its own apply is the only switch since, the 
 stored over one stamped higher), so a connect after a frame applies a
 switch once more, for all windows together, rather than miss one. A read that fails keeps the loaded list and drops
 nothing. Every list that becomes the loaded one is also kept on the device, per account, next to the answers
-(`KeptAppModules`), and the first list a process loads is compared with it: an app module the kept list has on and the
-list read has off applies the switch, so a switch made while the app was not running is noticed for the app modules it
+(`KeptAppModules`), even when the window that read it ends meanwhile, and the first list a process loads is compared
+with it: an app module the kept list has on and the list read has off applies the switch, so a switch made while the
+app was not running is noticed for the app modules it
 switched off (`docs/adr/2026-12-12-mobile-the-first-load-after-a-launch-compares-with-the-list-the-device-kept.md`).
 A frame leaves the list kept saying that every app module may be on, as the answers read after it are under a list
 nobody read. Until the first list is loaded the offline layer does not answer from what the device kept of a database an
-app module owns (`UnloadedAppModules`: a read of such a database, or of an item in it, goes to the server alone); the
-databases are the ones the kept `GET /api/databases` answers give an app module as their owner. The app modules
-settings follow the window's change events like every other screen, so they
+app module owns (`UnloadedAppModules`: a read of such a database, or of an item in it, goes to the server alone) and
+answers every other kept answer without what names one, as the server does for an app module that is off (the entries
+of the catalog, the schema and the overview, the relation targets of an item, the related collections). The databases
+are the ones a `GET /api/databases` answer ever gave an app module as their owner; the device keeps their ids and keys
+(`app-module-databases.json`), because the server's own catalog stops naming them once the app module is off. The app
+modules settings follow the window's change events like every other screen, so they
 read again, quietly, on that frame, after a connect and when the offline layer tells the windows that an answer read
 again behind a kept one differs; they keep the value of a switch whose own write is under way. On Apple they are the
 Modules page of the profile sheet (`AppModulesSettingsScreen` of the Account feature): a switch that goes on is sent at

@@ -1,6 +1,5 @@
 package cz.alldots.app.data
 
-import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.domain.SessionUser
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -185,11 +184,13 @@ internal class KeptAnswers(private val store: OfflineStore, private val maxAnswe
     /**
      * Keeps [answer] for [key]; an answer too long to keep leaves the one kept before. With [clears], the
      * [OfflineStore.answersCleared] its request went out under, an answer is not kept when the answers were cleared
-     * since: it may hold what the clear removed.
+     * since: it may hold what the clear removed. A catalog page, kept or not, tells which databases the app modules own
+     * ([KeptAppModules.learnOwned]), which a clear of the answers does not make untrue.
      */
     suspend fun keep(account: String, key: String, answer: KeptAnswer, clears: Long? = null) {
         if (answer.isTooLong()) return
         store.using(account, keeping = true) {
+            if (isCatalogKey(key)) store.appModules.learnOwned(account, answer.body)
             if (clears != null && clears != store.answersCleared) return@using
             // Read before the file is written: reading the index deletes the files it does not name.
             val names = indexOf(account)
@@ -238,21 +239,6 @@ internal class KeptAnswers(private val store: OfflineStore, private val maxAnswe
                         ?.let { parsed(it.body)?.itemWithId(id, whole) }
                 }
         }
-
-    /**
-     * The ids of the databases an app module owns, as the kept answers of `GET /api/databases` list them: a database
-     * whose `ownerModuleId` is the key of an app module. Empty when no such answer is kept.
-     */
-    suspend fun appModuleDatabaseIds(account: String): Set<String> = store.using(account, keeping = false) {
-        val owners = AppModuleKey.entries.map { it.wireKey }.toSet()
-        indexOf(account).flatMap { name ->
-            val file = readCacheFile(path(account, name))
-                ?.let { text -> decodeOrNull { store.json.decodeFromString(KeptAnswerFile.serializer(), text) } }
-                ?.takeIf { it.version == OFFLINE_FILE_VERSION && it.account == account && it.isCatalogRead() }
-            val page = file?.let { decodeOrNull { ApiJson.decodeFromString(DatabasePageDto.serializer(), it.body) } }
-            page?.databases.orEmpty().filter { it.ownerModuleId in owners }.map { it.id }
-        }.toSet()
-    }.orEmpty()
 
     /** Forgets what is held in memory; called by the store, with its lock held, when the account changes or ends. */
     fun reset() {
@@ -362,13 +348,13 @@ private data class KeptAnswerFile(
 ) {
     fun belongsTo(account: String, key: String) =
         version == OFFLINE_FILE_VERSION && this.account == account && this.key == key
+}
 
-    /** Whether the answer is the one of a `GET /api/databases`, whatever its query ([ApiRequest.key]). */
-    fun isCatalogRead(): Boolean {
-        val request = parsed(key) as? JsonArray ?: return false
-        fun part(index: Int) = (request.getOrNull(index) as? JsonPrimitive)?.contentOrNull
-        return part(0) == "GET" && part(1) == "/api/databases"
-    }
+/** Whether [key], a request key ([ApiRequest.key]), is the one of a `GET /api/databases`, whatever its query. */
+private fun isCatalogKey(key: String): Boolean {
+    val request = parsed(key) as? JsonArray ?: return false
+    fun part(index: Int) = (request.getOrNull(index) as? JsonPrimitive)?.contentOrNull
+    return part(0) == "GET" && part(1) == "/api/databases"
 }
 
 @Serializable

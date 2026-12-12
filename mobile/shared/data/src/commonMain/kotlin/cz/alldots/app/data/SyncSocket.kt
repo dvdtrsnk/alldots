@@ -59,8 +59,10 @@ internal fun nextReconnectDelayMillis(attempt: Int, random: () -> Double): Long 
  * frames, so each connect, which is also how a window coming to the foreground ([start] after [stop]) reconnects,
  * reads the app modules from the server before it tells the offline layer ([LoadedAppModules.refresh], for at most
  * [appModulesReadTimeoutMillis]): a list that differs from the one the windows of the process loaded is applied as a
- * frame is, without one. A connect that cannot read the list applies nothing, and a process only loads the list at
- * the first connect that reads it.
+ * frame is, without one. A connect that cannot read the list applies nothing. The first list a process loads, at the
+ * first connect that reads it, is compared with the list the device kept from the launches before, and applies a
+ * switch when an app module that list has on is off in it; a device that kept no list only loads it
+ * ([LoadedAppModules.refresh]).
  */
 class SyncSocket internal constructor(
     private val api: AuthenticatedApi,

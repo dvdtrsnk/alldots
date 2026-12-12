@@ -1,6 +1,7 @@
 package cz.alldots.app.data
 
 import cz.alldots.app.core.AppModuleKey
+import io.ktor.http.HttpMethod
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -124,5 +125,82 @@ class KeptAppModulesTest {
         store.clear()
 
         assertNull(readCacheFile(file("a1")))
+    }
+
+    private fun ownedFile(account: String) = "$directory/offline/$account/app-module-databases.json"
+
+    private val catalog = ApiRequest(HttpMethod.Get, "/api/databases", listOf("limit" to "200"))
+
+    private fun page(vararg databases: String) =
+        KeptAnswer(200, """{"databases":[${databases.joinToString(",")}]}""", null)
+
+    private val books = """{"id":"books-db","key":"books","ownerModuleId":"books"}"""
+    private val movies = """{"id":"movies-db","key":"movies","ownerModuleId":"movies"}"""
+    private val tasks = """{"id":"tasks-db","key":"tasks"}"""
+
+    @Test fun `the databases the app modules own outlive the catalog that named them`() = runTest {
+        val store = store()
+        store.answers.keep("a1", catalog.key(), page(tasks, books))
+
+        // The server's catalog for an app module that is off no longer names the database.
+        store.answers.keep("a1", catalog.key(), page(tasks))
+        store.clearAnswers()
+
+        assertEquals(OwnedDatabases(setOf("books-db"), setOf("books")), store().appModules.ownedDatabases("a1"))
+    }
+
+    @Test fun `every catalog page adds the databases it names to those known`() = runTest {
+        val store = store()
+        store.answers.keep("a1", catalog.key(), page(books))
+        store.answers.keep("a1", catalog.key(), page(movies))
+
+        assertEquals(
+            OwnedDatabases(setOf("books-db", "movies-db"), setOf("books", "movies")),
+            store().appModules.ownedDatabases("a1"),
+        )
+    }
+
+    @Test fun `a catalog read that went out before the answers were cleared still tells the owned databases`() =
+        runTest {
+            val store = store()
+            val sentBefore = store.answersClearedNow()
+            store.clearAnswers()
+
+            store.answers.keep("a1", catalog.key(), page(books), clears = sentBefore)
+
+            assertNull(store.answers.answer("a1", catalog.key()))
+            assertEquals(OwnedDatabases(setOf("books-db"), setOf("books")), store().appModules.ownedDatabases("a1"))
+        }
+
+    @Test fun `the owned databases belong to one account and go with it`() = runTest {
+        store().answers.keep("a1", catalog.key(), page(books))
+        assertEquals(OwnedDatabases(), store().appModules.ownedDatabases("a2"))
+
+        store().answers.keep("a2", catalog.key(), page(movies))
+        assertNull(readCacheFile(ownedFile("a1")))
+        assertEquals(OwnedDatabases(setOf("movies-db"), setOf("movies")), store().appModules.ownedDatabases("a2"))
+
+        val store = store()
+        store.clear()
+        assertNull(readCacheFile(ownedFile("a2")))
+    }
+
+    @Test fun `a damaged owned databases file or one of another version or account reads as nothing`() = runTest {
+        val store = store()
+        val damaged = "{\"version\":1,\"account\":\"a1\",\"ids\":"
+        val otherVersion = """{"version":2,"account":"a1","ids":["books-db"],"keys":["books"]}"""
+        val otherAccount = """{"version":1,"account":"a2","ids":["books-db"],"keys":["books"]}"""
+
+        listOf(damaged, otherVersion, otherAccount).forEach { text ->
+            writeCacheFile(ownedFile("a1"), text)
+            assertEquals(OwnedDatabases(), store.appModules.ownedDatabases("a1"), text)
+            assertNull(readCacheFile(ownedFile("a1")), text)
+        }
+    }
+
+    @Test fun `a catalog that names no app module's database writes no file`() = runTest {
+        store().answers.keep("a1", catalog.key(), page(tasks))
+
+        assertNull(readCacheFile(ownedFile("a1")))
     }
 }

@@ -471,7 +471,7 @@ class SyncSocketTest {
         val window = offlineWindow()
         server.start()
         signIn()
-        // Kept before the socket ever connected, as by an earlier run: the first connect only loads the list.
+        // Kept before the socket ever connected, as by an earlier run that kept no list: the first connect only loads it.
         assertIs<ApiResponse.Success>(window.readBooks())
         window.socket.start()
         connection()
@@ -530,7 +530,8 @@ class SyncSocketTest {
             assertIs<ApiResponse.Success>(window.readBooks())
 
             // Nothing says what the kept answers reflect, so the list read at the next connect is the baseline, as it
-            // is at a first connect: the switch made while the socket was away is not noticed.
+            // is at a first connect of a device that kept no list: the switch made while the socket was away is not
+            // noticed.
             whileTheSocketIsDown {
                 server.switchBooks(false)
                 server.appModulesReply = null

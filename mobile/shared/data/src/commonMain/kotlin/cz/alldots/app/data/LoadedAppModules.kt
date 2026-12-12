@@ -2,6 +2,8 @@ package cz.alldots.app.data
 
 import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.domain.RepositoryResult
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 
@@ -108,7 +110,9 @@ internal class LoadedAppModules(private val api: AuthenticatedApi) {
 
     /**
      * Stores [list] unless the loaded list of the same account is stamped higher, which is what a later switch left,
-     * and keeps it on the device ([KeptAppModules.keepLoaded]) when it was stored.
+     * and keeps it on the device ([KeptAppModules.keepLoaded]) when it was stored. Once the list is stored the answers
+     * read after it are read under it, so it is kept even when the window that read it ends meanwhile: the file would
+     * otherwise say what an earlier list did, and the next launch would compare with that.
      */
     private suspend fun keep(list: LoadedList) {
         while (true) {
@@ -116,6 +120,6 @@ internal class LoadedAppModules(private val api: AuthenticatedApi) {
             if (current != null && current.account == list.account && current.switches > list.switches) return
             if (loaded.compareAndSet(current, list)) break
         }
-        api.offline?.store?.appModules?.keepLoaded(list.account)
+        withContext(NonCancellable) { api.offline?.store?.appModules?.keepLoaded(list.account) }
     }
 }
