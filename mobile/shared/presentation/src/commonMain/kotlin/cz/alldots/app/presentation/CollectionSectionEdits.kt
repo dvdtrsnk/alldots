@@ -53,9 +53,10 @@ internal class CollectionSectionEdits(
     private suspend fun reopen() {
         val opening = answer(open)
         currentCoroutineContext().ensureActive()
-        val opened = (opening as? Answer.Done)?.value ?: return
-        val now = loaded() ?: return
-        show(CollectionLoaded(opened, now.items, now.nextCursor))
+        when (opening) {
+            is Answer.Rejected -> host.update { it.copy(writeFailure = Failed(opening.kind)) }
+            is Answer.Done -> loaded()?.let { now -> show(CollectionLoaded(opening.value, now.items, now.nextCursor)) }
+        }
     }
 
     fun cancel() {

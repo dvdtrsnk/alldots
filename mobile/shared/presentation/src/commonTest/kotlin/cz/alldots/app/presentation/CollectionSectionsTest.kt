@@ -125,7 +125,12 @@ class CollectionSectionsTest : MainDispatcherTest() {
         vm.close()
     }
 
-    private fun schemaWithTag(key: String, label: String, color: String? = null): CollectionSchema = testSchema.with(
+    private fun schemaWithTag(
+        key: String,
+        label: String,
+        color: String? = null,
+        icon: String? = null,
+    ): CollectionSchema = testSchema.with(
         taggedProjects.copy(
             properties = taggedProjects.properties.map { property ->
                 if (property.key != "tags") {
@@ -133,7 +138,7 @@ class CollectionSectionsTest : MainDispatcherTest() {
                 } else {
                     property.copy(
                         options = property.options.map {
-                            if (it.key == key) it.copy(label = label, color = color ?: it.color) else it
+                            if (it.key == key) it.copy(label = label, color = color ?: it.color, icon = icon) else it
                         },
                     )
                 }
@@ -144,7 +149,7 @@ class CollectionSectionsTest : MainDispatcherTest() {
     @Test fun `editing an area writes the changed fields and shows the database again with the choice changed`() =
         runTest(dispatcher) {
             val vm = open(tagged("p1", "Alpha", "a"))
-            fake.schemaAnswer = { RepositoryResult.Content(schemaWithTag("a", "Home", "#FF3B30")) }
+            fake.schemaAnswer = { RepositoryResult.Content(schemaWithTag("a", "Home", "#FF3B30", "house.fill")) }
             vm.onAction(CollectionAction.EditSection("a", " Home ", "#FF3B30", "house.fill"))
             runCurrent()
             assertEquals(
@@ -154,6 +159,7 @@ class CollectionSectionsTest : MainDispatcherTest() {
             val section = vm.state.value.sections.first { it.key == "a" }
             assertEquals("Home", section.label)
             assertEquals("#FF3B30", section.color)
+            assertEquals("house.fill", section.icon)
             assertEquals(listOf("p1"), section.rows.map { it.id })
             assertNull(vm.state.value.writeFailure)
             vm.close()
@@ -170,6 +176,18 @@ class CollectionSectionsTest : MainDispatcherTest() {
         assertEquals("A", vm.state.value.sections.first { it.key == "a" }.label)
         vm.close()
     }
+
+    @Test fun `an edit that went through but whose database could not be opened again reports the failure`() =
+        runTest(dispatcher) {
+            val vm = open(tagged("p1", "Alpha", "a"))
+            fake.schemaAnswer = { failure(FailureKind.UNAVAILABLE) }
+            vm.onAction(CollectionAction.EditSection("a", "Home", null, null))
+            runCurrent()
+            assertEquals(listOf("updateOption:id-tags:a:Home:null", "refreshSchema"), fake.calls.take(2))
+            assertEquals(FailureKind.UNAVAILABLE, vm.state.value.writeFailure?.kind)
+            assertEquals(listOf("p1"), vm.state.value.sections.first { it.key == "a" }.rows.map { it.id })
+            vm.close()
+        }
 
     @Test fun `an edit of a choice the section property does not have is rejected without a write`() =
         runTest(dispatcher) {

@@ -175,7 +175,7 @@ private extension AreaEditSheet {
             }
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(Text(verbatim: symbol))
+        .accessibilityLabel(Text(LocalizedStringKey("area.icon.symbol.\(symbol)"), bundle: .module))
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier(CollectionsIdentifiers.areaIconPrefix + symbol)
     }
