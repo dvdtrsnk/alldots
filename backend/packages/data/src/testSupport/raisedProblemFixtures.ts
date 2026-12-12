@@ -284,7 +284,7 @@ export function raisedIdsOf(raised: { project: RaisedAtProject; heartbeats?: rea
   resolvedProblems: string[];
   /** Every notification written, including the ones announcing a problem. */
   notifications: string[];
-  /** The notifications that announce a problem, the only kind that is pushed. */
+  /** The notifications that announce a problem, the only ones of these that are pushed. */
   problemNotifications: string[];
   /** The runs, threads and heartbeats that no reader may name. */
   sources: string[];

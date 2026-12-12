@@ -22,8 +22,9 @@ import { AUTOMATION_PROBLEM_KEY_PREFIX } from "../semp/sourceProblemKeys.js";
 //   (`closedAppModuleHeartbeatSql`). Its failed fire, its problem and the failed runs it started are left out.
 // - A guidance drift finding of such a project, with its two notifications (found, resolved).
 //
-// A problem of another source and a notification of another kind name nothing of an app module's, so they are never
-// closed here, except an `approval_pending` notification, whose text and push name what its approval request is about.
+// A problem that names none of these and a notification of another kind name nothing of an app module's, so they are
+// never closed here, except an `approval_pending` notification, whose text and push name what its approval request is
+// about.
 
 const ITEM_SOURCE_TABLE = "item_automation";
 const PROBLEM_SOURCE_TABLE = "semp_problems";
