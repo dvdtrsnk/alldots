@@ -25,6 +25,7 @@ import {
   getTestPool,
   resetDatabase,
   withTenantTransaction,
+  enableAppModulesForTest,
 } from "../../testSupport/testDb.js";
 import { TRANSCRIPTION_CREATE_COMPUTED_KEY } from "../../transcription/transcriptionComputedKeys.js";
 import {
@@ -273,6 +274,7 @@ beforeEach(async () => {
   pool ??= getTestPool();
   await resetDatabase(pool);
   await seedSystem(pool, createViewTypeRegistry());
+  await enableAppModulesForTest(pool, "transcripts");
   databaseIds = {
     inboxDatabaseId: await databaseIdFor("inbox"),
     inboxItemTypesDatabaseId: await databaseIdFor("inboxItemTypes"),

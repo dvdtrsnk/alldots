@@ -186,7 +186,7 @@ same generic catalog.
   names an item (the one that holds the edge, for a relation), and the gate drops it when a disabled app
   module hides that item although its database is open (`listAppModuleHiddenItemIds`): a Pages subpage
   under a hidden host, a satellite such as the system project of a closed database or a Files item only it
-  links to, what hangs under a satellite, and a proposal card that writes into a closed database, trashed
+  links to, what hangs under a satellite, and a proposal card that targets a closed database, trashed
   or live. The item test is skipped while no database is closed. The other end of an
   edge is known by its database only, so an edge from an open item to a hidden item of an open database
   (a satellite project) is still announced as a change of the open item, which a client refetches and

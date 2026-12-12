@@ -14,6 +14,7 @@ import {
   getTestPool,
   resetDatabase,
   tenantForNextTestUser,
+  enableAppModulesForTest,
 } from "@alldots/data/testSupport";
 import {
   createAgentRun,
@@ -86,6 +87,7 @@ describe("createNotificationsRequestListener", () => {
     pool ??= getTestPool();
     await resetDatabase(pool);
     await seedSystem(pool, createViewTypeRegistry());
+    await enableAppModulesForTest(pool, "transcripts");
 
     server = createServer(createNotificationsRequestListener(pool));
     await new Promise<void>((resolve) => server.listen(0, resolve));

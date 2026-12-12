@@ -1217,7 +1217,17 @@ on-demand content and attachment reads and the provider search.
   `splitInboxSourceWithClient` (`inbox/proposalSplit.ts`) for siblings: primary locked `FOR UPDATE`, not decided,
   ≤ 10 cards total (`MAX_SPLIT_CARDS`); siblings carry `splitFromProposalId` and are ignored by the tick.
 - Recording cards: an `inbox` card with `entityKind: "transcription"` (derived kind `recording`) is built by the
-  tick without a model call for the first `recording` audio attachment. Its confirm moves the attachment into
+  tick without a model call for the first `recording` audio attachment. While the `transcripts` app module is off the
+  tick writes no such card and leaves an existing one as it is (the item keeps its attachments, so the first tick after
+  the app module is on proposes or revises it); the switch is read without a lock. Nothing runs a tick when the app
+  module is switched on (the tick is driven by the `create`, `update` and `delete` events of an Inbox item, and the
+  switch is none of them), so a card that an edit of its item sent back to `computing` while it was off (the edit is not
+  refused, as for every closed card) stays `computing` until a tick runs for the item, and the Inbox lists it as
+  `computeFailed` once it is past `COMPUTING_TIMEOUT_MS`, which the person retries (`recompute`). An item whose long
+  recording reached the Inbox while the app module was off has no card until its next tick trigger, an edit of the item
+  or another event on it: the work resumes on the next trigger, not on the switch, as a file created while it is off
+  gets no transcription job from the Files trigger (domain-calendar-tasks-and-media.md, *The Transcripts app module*),
+  and nothing is lost, since the item keeps its attachments. The confirm of a recording card moves the attachment into
   Files and calls `recordRecordingIntake` with the card's parameters (`inbox/recordingCardConfirm.ts`);
   `followUp: transcriptionQueued` only when both jobs were read back.
 - `kind: mailThread`: produced only by the mail module through `proposeThreadTask`
@@ -1237,9 +1247,11 @@ on-demand content and attachment reads and the provider search.
   module or lies under one, as the person's reads treat it (`closedItemPaths.ts`, `listItemIdsInClosedScope`): a page
   under a Recipe, an item of an inline database that a Recipe owns, a page under a Files item that only a Recipe links
   to, and an inline database itself, which the item that owns it decides. An id is read as Postgres prints it, so an
-  upper-case id names the same target. A target that does not exist names no database. A card without an envelope, a
-  `transcription` envelope and an envelope that cannot be read (an unknown kind included) target nothing. A card that
-  targets a closed database is a closed card.
+  upper-case id names the same target. A target that does not exist names no database. A card without an envelope and
+  an envelope that cannot be read (an unknown kind included) target nothing. A `transcription` envelope (a recording
+  card) targets the Transcripts database, which the transcript it makes lies in, and so does every card of kind
+  `transcript` (the Event and speaker cards of a transcript), whatever its status and whether or not it holds an
+  envelope. A card that targets a closed database is a closed card.
 - `GET /api/inbox/cards` and `GET /api/inbox/cards/count` (the Inbox badge of the clients) leave out an open closed
   card, and so do `countOpenInboxCards` and the Overview `inboxPending`. The list and its `total` are built from the
   same set of hidden card ids, so they agree. The reads take no lock, and no envelope is read while no database is

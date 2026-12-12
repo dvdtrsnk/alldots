@@ -15,6 +15,7 @@ import {
   getTenantZeroId,
   getTestPool,
   resetDatabase,
+  enableAppModulesForTest,
 } from "../testSupport/testDb.js";
 import { runInTenant } from "@alldots/shared";
 import { createViewTypeRegistry, type ViewTypeRegistry } from "../chokePoint/viewTypeRegistry.js";
@@ -718,6 +719,8 @@ describe("Processing proposal confirm/reject/revise (issue #105)", () => {
 
   /** A `kind = 'transcript'` card as the match step emits it: no Event in the window, so a create-Event proposal. */
   async function createTranscript(durationSeconds = 3600): Promise<{ cardId: string; transcriptId: string }> {
+    // A card of kind transcript is closed to every reader and every action while Transcripts is off.
+    await enableAppModulesForTest(pool, "transcripts");
     const transcriptsId = await databaseIdFor("transcripts");
     const transcript = await withTransaction(pool, (client) =>
       createItemWithClient(
@@ -5328,6 +5331,8 @@ describe("Processing proposal confirm/reject/revise (issue #105)", () => {
       ["of kind mailThread", "mailThread"],
       ["without a kind, so only a card of an Inbox item is recomputed", undefined],
     ])("refuses a card %s with a ValidationError on kind", async (_label, kind) => {
+      // A card of kind transcript is refused with 403 app_module_disabled while Transcripts is off.
+      await enableAppModulesForTest(pool, "transcripts");
       const cardId = await bareCard(kind, "proposed");
 
       const error = await expectNothingWritten(cardId, () => recompute(cardId));

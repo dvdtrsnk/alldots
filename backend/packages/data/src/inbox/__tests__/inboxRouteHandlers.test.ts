@@ -8,7 +8,13 @@ import {
   type InboxCardsInvalidationEvent,
   type InvalidationEvent,
 } from "../../realtimeHook.js";
-import { createTenantZeroUser, getTenantZeroId, getTestPool, resetDatabase } from "../../testSupport/testDb.js";
+import {
+  createTenantZeroUser,
+  getTenantZeroId,
+  getTestPool,
+  resetDatabase,
+  enableAppModulesForTest,
+} from "../../testSupport/testDb.js";
 import { createViewTypeRegistry, type ViewTypeRegistry } from "../../chokePoint/viewTypeRegistry.js";
 import { seedSystem } from "../../seed/seedSystem.js";
 import { createPool, withTransaction } from "../../db/pool.js";
@@ -443,6 +449,7 @@ describe("inbox custom route handlers", () => {
     viewTypeRegistry = createViewTypeRegistry();
     await resetDatabase(pool);
     await seedSystem(pool, viewTypeRegistry);
+    await enableAppModulesForTest(pool, "transcripts");
     inboxId = await databaseIdFor("inbox");
     typesId = await databaseIdFor("inboxItemTypes");
     proposalsId = await databaseIdFor("processingProposals");

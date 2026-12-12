@@ -45,8 +45,8 @@ import type { DatabaseRow, ItemRow, PropertyRow } from "../types.js";
 
 const SEEDING_TEST_TIMEOUT_MS = 180_000;
 const APP_MODULE_DISABLED = { status: 403, code: "app_module_disabled" };
-const ALL_OFF: Record<AppModuleKey, boolean> = { books: false, movies: false, recipes: false };
-const ALL_ON: Record<AppModuleKey, boolean> = { books: true, movies: true, recipes: true };
+const ALL_OFF: Record<AppModuleKey, boolean> = { books: false, movies: false, recipes: false, transcripts: false };
+const ALL_ON: Record<AppModuleKey, boolean> = { books: true, movies: true, recipes: true, transcripts: true };
 /** How long a change that must wait for a lock is given to show up as blocked in Postgres. */
 const LOCK_PATIENCE_MS = 10_000;
 const POLL_MS = 20;

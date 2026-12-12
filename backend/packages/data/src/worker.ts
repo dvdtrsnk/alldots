@@ -81,7 +81,11 @@ import { handleQueueFailedJobsPruneTask } from "./observability/queueFailedJobsP
 import { handleTenantExportExpirySweepTask, handleTenantExportTask } from "./tenancy/tenantExportJob.js";
 import { handleTenantPurgeTask, type TenantPurgeDirs } from "./tenancy/tenantPurgeJob.js";
 import type { AppleTokenRevoker } from "./auth/appleTokenRevocation.js";
-import { handlePeopleLastContactRecomputeTask, handlePeopleLastContactSweep } from "./people/lastContact.js";
+import {
+  handlePeopleLastContactRecomputeTask,
+  handlePeopleLastContactSweep,
+  handlePeopleLastContactTranscriptsRecomputeTask,
+} from "./people/lastContact.js";
 import { handleDerivedValuesInvalidateTask } from "./derived/projectDerivedValueInvalidation.js";
 
 function requireString(payload: unknown, field: string): string {
@@ -332,6 +336,9 @@ export function createCoreTaskList(
     },
     [CORE_TASK_NAMES.PEOPLE_LAST_CONTACT_SWEEP]: async () => {
       await handlePeopleLastContactSweep(pool);
+    },
+    [CORE_TASK_NAMES.PEOPLE_LAST_CONTACT_TRANSCRIPTS_RECOMPUTE]: async (payload) => {
+      await handlePeopleLastContactTranscriptsRecomputeTask(pool, payload);
     },
     [CORE_TASK_NAMES.DERIVED_VALUES_INVALIDATE]: async (payload) => {
       await handleDerivedValuesInvalidateTask(pool, payload);

@@ -23,8 +23,10 @@ import { listProposalOptions, type ProposalOption, type ProposalOptionField } fr
 import type { BlobStorageWriter } from "../mail/blobStorage.js";
 import { INBOX_MODULE_ID, PROCESSING_PROPOSALS_MODULE_ID } from "../seed/inboxPipelineKeys.js";
 import {
+  APP_MODULES_WITHOUT_SYSTEM_PROJECT,
   seedAppModuleLeakData,
   seedAppModuleLeakWorld,
+  systemOf,
   type AppModuleLeakData,
   type AppModuleLeakWorld,
 } from "../testSupport/appModuleLeakFixtures.js";
@@ -142,17 +144,18 @@ describe.each(APP_MODULES)("the app module $key", ({ key }) => {
       CASE_TEST_TIMEOUT_MS,
     );
 
-    it(
+    it.skipIf(APP_MODULES_WITHOUT_SYSTEM_PROJECT.includes(key))(
       "offers no system project of the app module's database to the MCP projects picker",
       async () => {
         const f = leakOf(key);
+        const { project } = systemOf(f);
         const open = await optionsOf(f.openCard.cardId, "mcpProjects");
-        expect(idsOf(open), "the system project is offered while the app module is on").toContain(f.systemProject.id);
+        expect(idsOf(open), "the system project is offered while the app module is on").toContain(project.id);
 
         await setModules({ [key]: false });
         const closed = await optionsOf(f.openCard.cardId, "mcpProjects");
-        expect(idsOf(closed)).not.toContain(f.systemProject.id);
-        expect(closed).toEqual(open.filter(({ id }) => id !== f.systemProject.id));
+        expect(idsOf(closed)).not.toContain(project.id);
+        expect(closed).toEqual(open.filter(({ id }) => id !== project.id));
 
         await setModules({ [key]: true });
         expect(await optionsOf(f.openCard.cardId, "mcpProjects")).toEqual(open);

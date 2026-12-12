@@ -38,6 +38,7 @@ export { recordingTransport, sendAdapters, transportFor } from "./mailSendFakes.
 export { stubDnsLookup, type DnsLookupStub } from "./dnsLookupStub.js";
 export { writePageTextBlocks } from "./pageFixtures.js";
 export { createSeriesOccurrence, startTaskSeries } from "./taskSeriesFixtures.js";
+export { createTranscriptRecord } from "./transcriptFixtures.js";
 export { finishTickRunWithMessage, getOrCreateTickThread } from "../semp/sempTickThreadStore.js";
 export {
   registerItemCreateHook,

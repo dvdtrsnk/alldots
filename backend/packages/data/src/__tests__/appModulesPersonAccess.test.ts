@@ -41,7 +41,7 @@ import type { DatabaseRow, ItemRow, PropertyRow } from "../types.js";
 const SEEDING_TEST_TIMEOUT_MS = 180_000;
 const FORBIDDEN = { status: 403, code: "forbidden" };
 const HIDDEN_ROLLUP = { value: null, hidden: true };
-const ALL_OFF: Record<AppModuleKey, boolean> = { books: false, movies: false, recipes: false };
+const ALL_OFF: Record<AppModuleKey, boolean> = { books: false, movies: false, recipes: false, transcripts: false };
 /** How long a change that must wait for a lock is given to show up as blocked in Postgres. */
 const LOCK_PATIENCE_MS = 10_000;
 /** How long a change that must not wait is given; a lock that is not meant to exist would block it for good. */
@@ -596,7 +596,7 @@ describe("the list of databases, the schema and the Overview", () => {
     expect(open).toContain(books.id);
     expect(open).not.toContain(movies.id);
 
-    await setModules({ books: true, movies: true, recipes: true });
+    await setModules({ books: true, movies: true, recipes: true, transcripts: true });
     expect(await listed()).toEqual(expect.arrayContaining([books.id, movies.id, recipes.id]));
   });
 

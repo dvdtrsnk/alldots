@@ -7,7 +7,13 @@ import { Readable } from "node:stream";
 import type { Pool, PoolClient } from "pg";
 import { runAsSystem, runInTenant, type SempMessageRef } from "@alldots/shared";
 import { CORE_TASK_NAMES, enqueueJob, runOnce } from "@alldots/queue";
-import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
+import {
+  createRuntimeRolePool,
+  createTestTenant,
+  getTestPool,
+  resetDatabase,
+  setAppModulesForTest,
+} from "../testSupport/testDb.js";
 import {
   createAgentRun,
   createChokePoint,
@@ -398,6 +404,7 @@ describe("Semp history reference resolution", () => {
     const tenant = await createTestTenant(admin);
     await createUser(admin, { tenantId: tenant, email: `${randomUUID()}@example.test`, passwordHash: "unused" });
     await runInTenant(tenant, () => seedSystem(runtime));
+    await setAppModulesForTest(runtime, tenant, { transcripts: true });
     const db = (moduleId: string) =>
       runInTenant(tenant, () => withTransaction(runtime, (client) => getDatabaseByModuleId(client, moduleId)));
     const tasks = await db("tasks");

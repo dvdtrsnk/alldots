@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { appModuleSatelliteHiddenSql } from "../appModules/closedAppModuleDatabases.js";
 import type { Queryable } from "../db/pool.js";
 import { ITEM_AUTOMATION_ERROR_CODES, ITEM_AUTOMATION_STATUSES } from "../library/itemAutomationStore.js";
 import { DEFAULT_TIMEZONE } from "../systemSettings.js";
@@ -53,7 +54,9 @@ const rowSchema = z.object({
 
 /**
  * `GET /api/transcripts` as one SQL statement. Every relation endpoint counts only when it is a live
- * item of the expected database, so an unknown, foreign or trashed filter target yields an empty list.
+ * item of the expected database, so an unknown, foreign or trashed filter target yields an empty list; so does the
+ * system project of a disabled app module (a satellite), which the person cannot see. The switches are read without a
+ * lock, as the listings do; the route's gate holds them.
  *
  * Pairing precedence: `processing` while processing; `none` on `error`; `event` with a live Event
  * edge; `awaitingEvent` (oldest card by `created_at`, id) when a `proposed`/`needsClarification`
@@ -99,7 +102,8 @@ WITH schema_ids AS (
   FROM properties p JOIN relation_definitions rd ON rd.tenant_id = p.tenant_id AND p.id IN (rd.property_id_a, rd.property_id_b)
   WHERE p.tenant_id = app_tenant_default() AND p.database_id = (SELECT proposals FROM schema_ids) AND p.key = 'sourceTranscript'
 ), linked AS (
-  -- Every live endpoint of a transcript's event, speakers, people and project edges.
+  -- Every live endpoint of a transcript's event, speakers, people and project edges. A Project that is a satellite of a
+  -- disabled app module is no endpoint, so it neither matches the project filter nor is told.
   SELECT tr.key, CASE WHEN tr.transcript_is_a THEN r.item_a ELSE r.item_b END AS transcript_id, target.id AS target_id,
     target.properties AS target_properties, r.metadata
   FROM transcript_relation tr
@@ -109,6 +113,7 @@ WITH schema_ids AS (
     AND target.database_id = CASE tr.key WHEN 'event' THEN (SELECT events FROM schema_ids)
       WHEN 'project' THEN (SELECT projects FROM schema_ids) ELSE (SELECT people FROM schema_ids) END
     AND target.deleted_at IS NULL
+    AND (tr.key <> 'project' OR NOT ${appModuleSatelliteHiddenSql({ itemId: "target.id", databaseId: "target.database_id" })})
 ), cards AS (
   SELECT CASE WHEN sr.card_is_a THEN r.item_b ELSE r.item_a END AS transcript_id, card.id, card.created_at, card.properties
   FROM source_relation sr

@@ -10,7 +10,13 @@ import { createRelationWithClient } from "../chokePoint/relationOps.js";
 import { withTransaction } from "../db/pool.js";
 import { seedSystem } from "../seed/seedSystem.js";
 import { getSystemSettingsDatabaseId, getSystemSettingsItemId } from "../systemSettings.js";
-import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
+import {
+  createRuntimeRolePool,
+  createTestTenant,
+  getTestPool,
+  resetDatabase,
+  setAppModulesForTest,
+} from "../testSupport/testDb.js";
 import { transcriptionSourceLink, TRANSCRIPTION_OWNER_PROCESS } from "../transcription/transcriptionJob.js";
 import {
   createTranscriptDetailRouteHandler,
@@ -48,6 +54,7 @@ describe("the display name and the suggested name of a transcript (issue #1830)"
     await resetDatabase(admin);
     tenant = await createTestTenant(admin);
     await runInTenant(tenant, () => seedSystem(runtime));
+    await setAppModulesForTest(runtime, tenant, { transcripts: true });
   });
 
   afterAll(async () => {

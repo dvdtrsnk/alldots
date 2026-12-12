@@ -91,6 +91,8 @@ import {
   createRuntimeRolePool,
   createTestTenant,
   createThreadTask,
+  createTranscriptRecord,
+  enableAppModulesForTest,
   ensureFolderItem,
   ensureMailAccountSyncState,
   getTenantZeroId,
@@ -717,6 +719,38 @@ async function createPersonWithEvent(tenant: Tenant, date: string, timeFrom?: st
     await relate(eventsId, "people", event.id, person.id);
     await removeJob(`people-last-contact:${person.id}`);
     return { personId: person.id, eventId: event.id };
+  });
+}
+
+const TRANSCRIPT_SPEAKER_NAME = "Transcript speaker";
+
+/**
+ * A person who speaks in a transcript of the past, written as the pipeline writes it, while Transcripts is on. The
+ * speaker edge queues the person's `lastContact` recompute; it is removed here, so only the job under test can set the
+ * value.
+ */
+async function createPersonSpeakingInTranscript(tenant: Tenant, date: string): Promise<string> {
+  const peopleId = await moduleDatabaseId(tenant, "people");
+  const transcriptsId = await moduleDatabaseId(tenant, "transcripts");
+  return inTenant(tenant, async () => {
+    await enableAppModulesForTest(pool, "transcripts");
+    const person = await chokePoint.createItem({ databaseId: peopleId, properties: { name: TRANSCRIPT_SPEAKER_NAME } });
+    const transcript = await createTranscriptRecord(pool, transcriptsId, {
+      name: "Call",
+      date: `${date}T10:00:00.000Z`,
+      segments: [{ speaker: "SPEAKER_00", text: "Hello", startsAt: 0, endsAt: 1 }],
+    });
+    const speakersPropertyId = await propertyId(transcriptsId, "speakers");
+    await withTransaction(pool, (client) =>
+      createRelationWithClient(client, {
+        relationPropertyId: speakersPropertyId,
+        callerItemId: transcript.id,
+        targetItemId: person.id,
+        metadata: { speaker: "SPEAKER_00" },
+      }),
+    );
+    await removeJob(`people-last-contact:${person.id}`);
+    return person.id;
   });
 }
 
@@ -1977,6 +2011,20 @@ const cases: Record<string, TaskCase> = {
     },
     async expectDone(tenant, payload) {
       expect(await itemProperty(tenant, str(payload, "personId"), "lastContact")).toBe(PAST_EVENT_DATE);
+    },
+  },
+  [CORE_TASK_NAMES.PEOPLE_LAST_CONTACT_TRANSCRIPTS_RECOMPUTE]: {
+    tenancy: "tenant",
+    async seed(tenant) {
+      await createPersonSpeakingInTranscript(tenant, PAST_EVENT_DATE);
+      return {};
+    },
+    async expectDone(tenant) {
+      const [speaker] = await rows<{ id: string }>(tenant, "SELECT id FROM items WHERE properties ->> 'name' = $1", [
+        TRANSCRIPT_SPEAKER_NAME,
+      ]);
+      if (!speaker) throw new Error("expected the transcript speaker to exist");
+      expect(await itemProperty(tenant, speaker.id, "lastContact")).toBe(PAST_EVENT_DATE);
     },
   },
   [CORE_TASK_NAMES.DERIVED_VALUES_INVALIDATE]: {

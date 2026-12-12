@@ -41,6 +41,7 @@ import {
   createTestTenant,
   getTestPool,
   resetDatabase,
+  enableAppModulesForTest,
 } from "../testSupport/testDb.js";
 import type { DatabaseRow, ItemRow, PropertyRow } from "../types.js";
 import type { RelationExpansionOptions } from "../chokePoint/relationExpansion.js";
@@ -146,6 +147,7 @@ describe("sensitivity inherited through relation edges (issue #1999)", () => {
     tenantId = await createTestTenant(adminPool);
     await createUser(adminPool, { tenantId, email: `${randomUUID()}@example.test`, passwordHash: "unused" });
     await inTenant(() => seedSystem(dataPool, createViewTypeRegistry()));
+    await inTenant(() => enableAppModulesForTest(dataPool, "transcripts"));
     cp = createChokePoint(dataPool);
     health = await systemDatabase(HEALTH_RECORDS_MODULE_ID);
     sleepNights = await systemDatabase(SLEEP_NIGHTS_MODULE_ID);

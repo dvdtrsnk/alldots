@@ -44,7 +44,7 @@ const ALL_CAPABILITIES = new Set(CAPABILITY_IDS);
 const FORBIDDEN = { status: 403, code: "forbidden" };
 const NOT_FOUND = { status: 404, code: "not_found" };
 const SEEDING_TEST_TIMEOUT_MS = 120_000;
-const ALL_OFF: Record<AppModuleKey, boolean> = { books: false, movies: false, recipes: false };
+const ALL_OFF: Record<AppModuleKey, boolean> = { books: false, movies: false, recipes: false, transcripts: false };
 
 let pool: Pool;
 let chokePoint: ChokePoint;

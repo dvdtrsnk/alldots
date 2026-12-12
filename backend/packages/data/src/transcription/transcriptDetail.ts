@@ -1,8 +1,9 @@
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import { loadModuleCatalogs, resolveCatalogLabel, type ModuleCatalogs } from "@alldots/module-registry";
+import { isAppModuleSatellite, listClosedAppModuleDatabaseIds } from "../appModules/closedAppModuleDatabases.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
-import { getItemById, getItemsByIds } from "../chokePoint/itemsStore.js";
+import { getItemById, getItemsByIdsAmong, visibleDatabaseIds } from "../chokePoint/itemsStore.js";
 import { getPropertyByKey } from "../chokePoint/propertiesStore.js";
 import { getRelationDefinitionByPropertyId, listRelationsForItem, otherSide } from "../chokePoint/relationsStore.js";
 import { getValueLinksForItems, type ValueLinkEntry, type ValueLinkSource } from "../chokePoint/valueLinkReads.js";
@@ -61,17 +62,24 @@ const contextItemSchema = z.object({ name: z.string().nullish() });
 
 /**
  * `project` and `company` are `null` without a live item; `people` is ordered by name, then id. A
- * relation the tenant's Transcripts database lacks reads as no value.
+ * relation the tenant's Transcripts database lacks reads as no value. The reader is the person, so a Project that is a
+ * satellite of a disabled app module (the system project of a closed database) is no value and no source of a link,
+ * as it is for every other reader; the switches are read without a lock, as the listings do.
  */
 async function readTranscriptContext(client: PoolClient, transcriptsDatabaseId: string, transcriptId: string) {
-  const links = (await getValueLinksForItems(client, [transcriptId])).get(transcriptId) ?? {};
+  const closedDatabaseIds = await listClosedAppModuleDatabaseIds(client, { lock: "" });
+  const links =
+    (await getValueLinksForItems(client, [transcriptId], false, undefined, closedDatabaseIds)).get(transcriptId) ?? {};
+  const databaseIds = await visibleDatabaseIds(client);
   const readValues = async (propertyKey: "project" | "company" | "people"): Promise<TranscriptContextValue[]> => {
     const property = await getPropertyByKey(client, transcriptsDatabaseId, propertyKey);
     const definition = property && (await getRelationDefinitionByPropertyId(client, property.id));
     const edges = definition ? await listRelationsForItem(client, definition.id, transcriptId) : [];
-    const items = await getItemsByIds(
+    const items = await getItemsByIdsAmong(
       client,
       edges.map((edge) => otherSide(edge, transcriptId)),
+      databaseIds,
+      { hideSatellites: true },
     );
     const entry = links[propertyKey];
     const state: TranscriptContextLinkState = entry
@@ -126,7 +134,11 @@ export async function readTranscriptDetail(client: PoolClient, transcriptId: str
       : null;
   const fileId = readTranscriptionSourceFileItemId(transcript.properties.link);
   const files = fileId && (await getDatabaseByModuleId(client, FILES_MODULE_ID));
-  const file = files && fileId ? await getItemById(client, files.id, fileId) : null;
+  // A source file that only a disabled app module's items link to is hidden with it, so it has no playback.
+  const file =
+    files && fileId && !(await isAppModuleSatellite(client, fileId))
+      ? await getItemById(client, files.id, fileId)
+      : null;
   const blobId = file ? readBlobId(file.properties) : undefined;
   const blob = blobId ? await getBlob(client, blobId) : null;
   const playback = blob ? { blobId: blob.id, mimeType: blob.mimeType } : null;

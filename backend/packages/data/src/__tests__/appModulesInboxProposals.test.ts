@@ -71,7 +71,7 @@ const SEEDING_HOOK_TIMEOUT_MS = 90_000;
 const LOCK_PATIENCE_MS = 10_000;
 const POLL_MS = 20;
 const LINK = "https://recipes.example.com/goulash";
-const ALL_OFF: Record<AppModuleKey, boolean> = { books: false, movies: false, recipes: false };
+const ALL_OFF: Record<AppModuleKey, boolean> = { books: false, movies: false, recipes: false, transcripts: false };
 const APP_MODULE_DISABLED = { status: 403, code: "app_module_disabled" };
 const NOT_FOUND = { error: true, result: "Proposal not found" };
 
@@ -609,7 +609,13 @@ describe("pending proposals in the cards, their count and the Overview", () => {
       { id: "none", proposal: null },
     ];
 
-    const ids = await inTenant(tenant, (client) => listClosedProposalIds(client, proposals, closed));
+    const ids = await inTenant(tenant, (client) =>
+      listClosedProposalIds(
+        client,
+        proposals.map((proposal) => ({ ...proposal, kind: "inbox" })),
+        closed,
+      ),
+    );
 
     expect([...ids]).toEqual(["readable"]);
   });

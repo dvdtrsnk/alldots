@@ -36,8 +36,14 @@ import { createDispatcher } from "../app.js";
 
 const PASSWORD = "s3cret-password";
 const TARGET_KEY = "targetDatabase";
+const ALL_ON: Record<AppModuleKey, boolean> = { books: true, movies: true, recipes: true, transcripts: true };
 const MODULE_KEYS: readonly AppModuleKey[] = APP_MODULES.map(({ key }) => key);
-const OPTION_LABELS: Record<AppModuleKey, string> = { books: "Books", movies: "Movies", recipes: "Recipes" };
+const OPTION_LABELS: Record<AppModuleKey, string> = {
+  books: "Books",
+  movies: "Movies",
+  recipes: "Recipes",
+  transcripts: "Transcripts",
+};
 const tmpBlobDir = join(tmpdir(), `alldots-test-blobs-${randomUUID()}`);
 
 const noopMailer: PasswordResetMailer = {
@@ -135,19 +141,23 @@ describe("the options of the Inbox item type targets over REST and /mcp", () => 
     if (!address || typeof address === "string") throw new Error("expected a bound TCP address");
     baseUrl = `http://127.0.0.1:${address.port}`;
 
-    // Recipes is the only wave 1 app module an Inbox type may target. The options of the other two are added through
-    // the production route, so the rule is shown not to be one of Recipes alone: a database becomes a target the same way.
+    // The seeded options already name Recipes and Transcripts (an Inbox type may target Recipes, and Transcripts is a
+    // select option no Inbox type may target), and neither stores a label. The options of Books and Movies are added
+    // through the production route, so the rule is shown not to be one of the seeded options alone: a database becomes
+    // a target the same way.
     for (const label of ["Books", "Movies"]) {
       const answer = await rest("POST", `/api/properties/${targetProperty.id}/options`, { label });
       expect(answer.status).toBe(201);
     }
-    // Every option of an app module then has a stored label, so a label can be taken by one. The option of Recipes is
-    // written while the app module is on: a write that names it is refused while it is off.
-    await setModules({ recipes: true });
-    const labelled = await rest("PATCH", `/api/properties/${targetProperty.id}/options/recipes`, {
-      label: OPTION_LABELS.recipes,
-    });
-    expect(labelled.status).toBe(200);
+    // Every option of an app module then has a stored label, so a label can be taken by one. The options of Recipes and
+    // Transcripts are written while their app modules are on: a write that names one is refused while it is off.
+    await setModules({ recipes: true, transcripts: true });
+    for (const key of ["recipes", "transcripts"] as const) {
+      const labelled = await rest("PATCH", `/api/properties/${targetProperty.id}/options/${key}`, {
+        label: OPTION_LABELS[key],
+      });
+      expect(labelled.status).toBe(200);
+    }
   }, 180_000);
 
   afterAll(async () => {
@@ -290,7 +300,7 @@ describe("the options of the Inbox item type targets over REST and /mcp", () => 
     it.each(CHANNELS)(
       "is left out of $name while the app module is off, and told again, unchanged, once it is on",
       async ({ optionKeys }) => {
-        await setModules({ books: true, movies: true, recipes: true });
+        await setModules(ALL_ON);
         const open = await optionKeys();
         expect(open).toContain(moduleKey);
 
@@ -344,7 +354,7 @@ describe("the options of the Inbox item type targets over REST and /mcp", () => 
       it.each(WRITES)(
         "answers 403 app_module_disabled to $name while the app module is off, writes nothing, and serves it once it is on",
         async ({ call, statusWhenOn }) => {
-          await setModules({ books: true, movies: true, recipes: true });
+          await setModules(ALL_ON);
           const before = await toldOptions();
 
           await setModules({ [moduleKey]: false });

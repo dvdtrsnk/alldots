@@ -134,9 +134,9 @@ function credentialNotAllowed(): ValidationError {
  * - `newOptions` are created before the item, so options, item and card commit together.
  * - Edges written or deleted on existing items are recorded in the confirmation entry, so undo reverses only those.
  *
- * `ifVersion` is checked after the lock, the `confirmed` answer and the refusal of other statuses (409). A card whose
- * envelope writes to a database of a disabled app module is refused with 403 `app_module_disabled` once it is
- * locked, whatever its status, and nothing is written.
+ * `ifVersion` is checked after the lock, the `confirmed` answer and the refusal of other statuses (409). A card that
+ * targets a closed database (`assertProposalTargetsOpen`) is refused with 403 `app_module_disabled` once it is locked,
+ * whatever its status, and nothing is written.
  */
 export async function confirmProposalWithClient(
   client: PoolClient,

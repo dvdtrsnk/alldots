@@ -45,7 +45,7 @@ const metadataResolver: CollectionMetadataResolver = {
 
 const ALL_CAPABILITIES = new Set(CAPABILITY_IDS);
 const SEEDING_TEST_TIMEOUT_MS = 120_000;
-const ALL_OFF: Record<AppModuleKey, boolean> = { books: false, movies: false, recipes: false };
+const ALL_OFF: Record<AppModuleKey, boolean> = { books: false, movies: false, recipes: false, transcripts: false };
 const APP_MODULE_DISABLED = { status: 403, code: "app_module_disabled" };
 
 let pool: Pool;

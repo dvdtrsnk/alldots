@@ -64,8 +64,8 @@ const storedCardSchema = z.object({
  * The card context for a thread about Inbox item `itemId`, from the newest live card whose `sourceInbox` edge leads to
  * it: an open card gives status, source, effective envelope, edited keys and history; a `confirmed` card gives status,
  * source and its created items (which the thread may edit while the card stays read-only); otherwise `null`. A card
- * whose stored envelope writes to a database of a disabled app module gives `null` whatever its status, so the
- * assistant is told nothing of what it holds.
+ * that targets a closed database (`isProposalTargetClosed`) gives `null` whatever its status, so the assistant is told
+ * nothing of what it holds.
  */
 export async function loadInboxCardThreadContext(
   client: PoolClient,
