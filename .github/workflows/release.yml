@@ -1,45 +1,36 @@
 name: Release
 
+# A release is a `vMAJOR.MINOR.PATCH` annotated tag on `main`, created only by the guarded
+# release command (docs/operations/releases.md). This workflow publishes the GitHub Release
+# for a tag that command pushed; it never creates or moves a tag itself.
 on:
   push:
-    branches: [main]
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: write
 
 concurrency:
-  group: release-main
+  group: release-${{ github.ref_name }}
   cancel-in-progress: false
 
 jobs:
   release:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: write
+    timeout-minutes: 5
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Determine version
-        id: version
-        run: echo "version=$(jq -r '.version' backend/package.json)" >> "$GITHUB_OUTPUT"
-
-      - name: Create GitHub Release
+      - name: Publish the GitHub Release
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          VERSION: ${{ steps.version.outputs.version }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
         run: |
-          if [ "$VERSION" = "0.0.0" ]; then
-            echo "package.json is still at the unreleased placeholder version (0.0.0) — skipping release."
-            exit 0
-          fi
-          if [ "$VERSION" = "null" ]; then
-            echo "::error::backend/package.json has no .version field; refusing to tag a vnull release."
+          set -euo pipefail
+          if ! [[ "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::${TAG} is not a vMAJOR.MINOR.PATCH release tag."
             exit 1
           fi
-          TAG="v${VERSION}"
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "Release ${TAG} already exists — main was pushed without a version bump. Skipping."
+          if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "GitHub Release ${TAG} already exists."
             exit 0
           fi
-          gh release create "$TAG" --target main --title "$TAG" --generate-notes
+          gh release create "$TAG" -R "$GITHUB_REPOSITORY" --verify-tag --title "$TAG" --generate-notes

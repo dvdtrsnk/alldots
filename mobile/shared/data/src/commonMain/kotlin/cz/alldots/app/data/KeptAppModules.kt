@@ -39,7 +39,7 @@ internal class KeptAppModules(private val store: OfflineStore) {
     suspend fun list(account: String): Map<AppModuleKey, Boolean>? = store.using(account, keeping = false) {
         val path = path(account)
         val text = readCacheFile(path) ?: return@using null
-        val file = decoded(text)
+        val file = decodedOrNull { store.json.decodeFromString(KeptAppModulesFile.serializer(), text) }
         if (file == null || file.version != OFFLINE_FILE_VERSION || file.account != account) {
             deleteCachePath(path)
             return@using null
@@ -98,15 +98,6 @@ internal class KeptAppModules(private val store: OfflineStore) {
             ?.takeIf { it.version == OFFLINE_FILE_VERSION && it.account == account }
         if (file == null) deleteCachePath(path)
         return file?.let { OwnedDatabases(it.ids.toSet(), it.keys.toSet()) } ?: OwnedDatabases()
-    }
-
-    /** The file [text] holds, or `null` when it is not one: a damaged file. */
-    private fun decoded(text: String): KeptAppModulesFile? = try {
-        store.json.decodeFromString(KeptAppModulesFile.serializer(), text)
-    } catch (_: SerializationException) {
-        null
-    } catch (_: IllegalArgumentException) {
-        null
     }
 
     private fun write(account: String, modules: Map<AppModuleKey, Boolean>) {

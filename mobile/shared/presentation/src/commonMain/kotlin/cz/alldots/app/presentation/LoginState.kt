@@ -8,11 +8,10 @@ enum class LoginPhase { EDITING, SIGNING_IN, FAILED }
 enum class LoginProvider { GOOGLE, MICROSOFT, APPLE }
 
 /**
- * Why a sign-in with a provider failed: [NO_SERVER] the server address is missing or unreadable, [NOT_LINKED] the
- * identity belongs to no account yet, [UNAVAILABLE] the server could not start it (unreachable, or the provider is not
- * set up there), [FAILED] anything else.
+ * Why a sign-in with a provider failed: [NOT_LINKED] the identity belongs to no account yet, [UNAVAILABLE] the server
+ * could not start it (unreachable, or the provider is not set up there), [FAILED] anything else.
  */
-enum class ProviderSignInFailure { NO_SERVER, NOT_LINKED, UNAVAILABLE, FAILED }
+enum class ProviderSignInFailure { NOT_LINKED, UNAVAILABLE, FAILED }
 
 /**
  * The sign-in form's outcome; the text being typed stays in the native fields and is handed over by
@@ -45,4 +44,7 @@ sealed interface LoginEffect {
      * how it ended with [LoginAction.AppleAuthorized], [LoginAction.ProviderCancelled] or [LoginAction.ProviderFailed].
      */
     data class AskApple(val nonce: String) : LoginEffect
+
+    /** Opens the debug menu, where the deployment the app signs in to is chosen. */
+    data object OpenDebugMenu : LoginEffect
 }

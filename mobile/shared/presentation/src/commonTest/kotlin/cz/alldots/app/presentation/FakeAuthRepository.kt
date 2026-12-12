@@ -22,7 +22,8 @@ val testSession = Session("https://s.example", SessionUser("u1", "a@b.cz", "cs",
  * Scripted auth: [signInAnswer] is what [signIn] returns and [passwordResetAnswer] what [resetPassword] returns, once
  * [gate] (if set) is completed; with [passwordResetError] set, [resetPassword] throws it instead. The provider starts
  * answer [externalStartAnswer] and [appleStartAnswer] after [gate] (or throw [startError]); their finishes answer
- * [finishAnswer] once [finishGate] (if set) is completed, signing in on a [ExternalSignInOutcome.SignedIn].
+ * [finishAnswer] once [finishGate] (if set) is completed, signing in on a [ExternalSignInOutcome.SignedIn]. A sign-out
+ * waits for [signOutGate] (if set) before it signs out.
  */
 class FakeAuthRepository(
     initial: SessionStatus = SessionStatus.Restoring,
@@ -41,6 +42,7 @@ class FakeAuthRepository(
         RepositoryResult.Content(ExternalSignInOutcome.SignedIn(testSession)),
     var finishGate: CompletableDeferred<Unit>? = null,
     var startError: Exception? = null,
+    var signOutGate: CompletableDeferred<Unit>? = null,
 ) : AuthRepository {
     private val mutableStatus = MutableStateFlow(initial)
     override val status: StateFlow<SessionStatus> = mutableStatus
@@ -128,6 +130,7 @@ class FakeAuthRepository(
     }
 
     override suspend fun signOut() {
+        signOutGate?.await()
         signOuts += 1
         mutableStatus.value = SessionStatus.SignedOut
     }

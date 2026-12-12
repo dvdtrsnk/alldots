@@ -6,6 +6,7 @@ import cz.alldots.app.domain.LoadPlaceholderItems
 import cz.alldots.app.domain.RequestPasswordReset
 import cz.alldots.app.domain.ResetPassword
 import cz.alldots.app.domain.RestoreSession
+import cz.alldots.app.domain.ServerEnvironments
 import cz.alldots.app.domain.SignIn
 import cz.alldots.app.domain.SignInWithProvider
 import cz.alldots.app.domain.SignOut
@@ -22,6 +23,7 @@ class HomeViewModelFactory(
     private val loadItems: LoadPlaceholderItems,
     private val loadItem: LoadPlaceholderItem,
     private val auth: AuthRepository,
+    private val environments: ServerEnvironments,
 ) {
     /** One new ViewModel per call; the caller owns it (see [ScreenViewModel]). */
     fun homeViewModel(): HomeViewModel = HomeViewModel(loadItems)
@@ -37,7 +39,10 @@ class HomeViewModelFactory(
 
     /** One new ViewModel per call; the caller owns it (see [ScreenViewModel]). */
     fun loginViewModel(): LoginViewModel =
-        LoginViewModel(SignIn(auth), RequestPasswordReset(auth), SignInWithProvider(auth))
+        LoginViewModel(SignIn(auth), RequestPasswordReset(auth), SignInWithProvider(auth), environments)
+
+    /** One new ViewModel per call; the caller owns it (see [ScreenViewModel]). */
+    fun serverEnvironmentViewModel(): ServerEnvironmentViewModel = ServerEnvironmentViewModel(environments)
 
     /** One new ViewModel per call; the caller owns it (see [ScreenViewModel]). */
     fun passwordResetViewModel(serverUrl: String, token: String): PasswordResetViewModel =

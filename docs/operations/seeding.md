@@ -45,10 +45,10 @@ list yet, so a repeated run adds none.
 
 ## When it runs
 
-`deploy/deploy.sh` runs it on every deploy, right after the migrations CLI and under the same
-`ALLDOTS_MIGRATE_DATABASE_URL`, before the release is activated. A seed failure fails the deploy
-with `seed failed` and leaves `current` and the services untouched (see
-[`deploy/README.md`](../../deploy/README.md)).
+Every deploy runs it right after the migrations CLI and under the same
+`ALLDOTS_MIGRATE_DATABASE_URL`, before the new services start. A seed failure fails the deploy
+with `seed failed` before the services are replaced (see
+[`deploy/docker/README.md`](../../deploy/docker/README.md)).
 
 ## Running it by hand
 

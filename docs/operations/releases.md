@@ -38,7 +38,25 @@ force, so a commit that stopped being the head or a tag that appeared meanwhile 
 refused. Exit code 1 means the command could not finish (git, `gh` or the network failed) —
 read its error; nothing is released unless the push itself succeeded.
 
-Pushing a tag does not deploy anything by itself. A tag is deployed by hand with
-`deploy/deploy.sh <tag>` ([deploy/README.md](../../deploy/README.md#deploying-a-release-issue-190)).
-Rolling back to the previous release is `deploy/deploy.sh --rollback <tag>`; when it is safe is in
+Pushing a tag publishes its GitHub Release with generated notes
+([`release.yml`](../../.github/workflows/release.yml)) and deploys it to production
+([`deploy-production.yml`](../../.github/workflows/deploy-production.yml)). Rolling back to the
+previous release is a re-run of that workflow on the previous tag
+(`gh workflow run deploy-production.yml --ref <tag>`); when it is safe is in
 [migrations.md](migrations.md#rollback).
+
+## Deployment workflows
+
+| Workflow                                                                   | Runs on                                                   | Environment   | Deploys to                    |
+| -------------------------------------------------------------------------- | --------------------------------------------------------- | ------------- | ----------------------------- |
+| [`deploy-development.yml`](../../.github/workflows/deploy-development.yml) | every push to `develop`, or a manual dispatch on it       | `development` | `https://api-dev.alldots.app` |
+| [`deploy-production.yml`](../../.github/workflows/deploy-production.yml)   | a pushed `v*.*.*` tag, or a manual dispatch on such a tag | `production`  | `https://api.alldots.app`     |
+| [`release-mobile.yml`](../../.github/workflows/release-mobile.yml)         | a manual dispatch for `android` or `apple`                | none          | nothing yet (placeholder)     |
+
+Both deploy workflows run `deploy/docker/ship.sh` with their environment's
+`DEPLOY_SSH_PRIVATE_KEY` and fail unless the host reports the deployed label and `/healthz`
+answers 200 ([deploy/docker/README.md](../../deploy/docker/README.md)). The `development`
+environment's secrets are available only to `develop`, the `production` environment's only to
+`v*.*.*` tags, and the production workflow also refuses a tag that is not annotated or not on
+`main`. Mobile builds carry their own identifiers
+(`mobile/gradle/project.properties`) and an iOS Ad Hoc build is installed by hand through RoamRun.

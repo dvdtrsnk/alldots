@@ -1,14 +1,21 @@
 package cz.alldots.app.presentation
 
 sealed interface LoginAction {
-    data class SignIn(val server: String, val email: String, val password: String) : LoginAction
-    data class ForgotPassword(val server: String, val email: String) : LoginAction
+    /**
+     * Signs in at the chosen deployment. With [email] exactly `0000` nothing is sent and nothing shown: the tenth such
+     * sign-in in a row opens the debug menu instead ([LoginEffect.OpenDebugMenu]).
+     */
+    data class SignIn(val email: String, val password: String) : LoginAction
+    data class ForgotPassword(val email: String) : LoginAction
 
-    /** The person changed a field: an earlier failure or reset notice no longer applies. */
+    /** The person changed the password: an earlier failure or reset notice no longer applies. */
     data object Edited : LoginAction
 
-    /** Signs in at [server] with [provider] instead of a password. */
-    data class SignInWith(val server: String, val provider: LoginProvider) : LoginAction
+    /** The person changed the e-mail to [email]: as [Edited], and any other value than the debug code starts over. */
+    data class EmailEdited(val email: String) : LoginAction
+
+    /** Signs in at the chosen deployment with [provider] instead of a password. */
+    data class SignInWith(val provider: LoginProvider) : LoginAction
 
     /** The browser of a Google or Microsoft sign-in came back to `alldots://sign-in` at [callbackUrl]. */
     data class BrowserReturned(val callbackUrl: String) : LoginAction

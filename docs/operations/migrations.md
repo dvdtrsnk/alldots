@@ -36,13 +36,14 @@ and change the seed and module manifests in the same change. Add no second migra
 backfill, no data conversion and no reader branch for an older shape: no database with data from an
 earlier version is carried.
 
-A local database is recreated from the baseline after a schema change. On the deployed host the
-operator wipes the database before every deploy; `deploy.sh` itself never drops data.
+A local database is recreated from the baseline after a schema change. A deploy records the
+baseline's hash per environment: when it changes, dev's database and data are recreated from it,
+and a prod deploy is refused until an operator runs `alldots-deploy prod reset-database` on the
+host ([deploy/docker/README.md](../../deploy/docker/README.md#deploying)).
 
 ## Rollback
 
-`sudo deploy/deploy.sh --rollback <previous-tag>` repoints `current` to the previous release
-without touching the database ([deploy/README.md](../../deploy/README.md#rolling-back-issue-191)).
-Nothing keeps the schema compatible with an older release, so a rollback is safe only when the two
-releases have the same baseline. Otherwise the way forward is a fixed release, deployed onto a
-wiped database.
+A rollback deploys the previous release tag again (re-run `deploy-production.yml` on it) without
+touching the database. Nothing keeps the schema compatible with an older release, so a rollback
+is safe only when the two releases have the same baseline; across a baseline change the prod
+deploy refuses it. Otherwise the way forward is a fixed release, deployed onto a reset database.
