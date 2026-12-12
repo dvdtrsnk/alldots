@@ -283,7 +283,10 @@ The project set on a mail thread never takes part in a send decision.
   reader of `schemaReaderOf` and are refused with the same 403 ahead of its access check, so a closed database is told
   the same to the person, an agent run and an external client; the write of a relation property is also refused when
   the database it points into is closed, where its paired side lives, and so is the creation of a database with a
-  relation property into one. The rollup values in the response of a write are
+  relation property into one. The membership writes of a curated view (`viewItem.add`, `viewItem.remove`,
+  `viewItem.reorder`) carry that reader too: one that names an item of a closed database or a satellite is refused with
+  the same 403 to each of the three, ahead of the external client's own `write` check of the item's databases (an agent
+  run has no per-grant check on membership writes; data-model-and-writes.md, *App modules*). The rollup values in the response of a write are
   hidden as in a read (`hideClosedRollupValuesForWriter`). A REST route that must find a closed object for a write of
   the person (the relation property of `PUT /api/items/:id/relations/…`, the database of a property create or delete)
   looks it up without the reader, so the refusal is not that of a lookup.

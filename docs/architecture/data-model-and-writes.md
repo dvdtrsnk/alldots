@@ -506,6 +506,19 @@ and its gates are in
   not refused, so the seed and provisioning create and change the databases of a disabled app module as before. The
   reads of the same objects answer a closed database as one that does not exist (agents-approvals-and-ai.md,
   *Per-database grants*).
+- **Curated view membership** (`assertReaderViewMemberWrite` in `chokePoint/readerObjectAccess.ts`). A curated view
+  lies in no database, so its members are written through the item a request names. `viewItem.add`, `viewItem.remove`
+  and `viewItem.reorder` carry the reader of `schemaReaderOf` (the person's for the person and an agent run, the
+  external client's own for `/mcp`). A request that names an item of a closed database, which is one an app module owns
+  or an inline database that hangs under an item it hides, or a satellite is refused with 403 `app_module_disabled`
+  before the view is looked up. The item counts live or trashed, so a member added while the app module was on cannot
+  be removed or moved while it is off, and the membership rows stay as they are. A request for an id that is no item is
+  answered as before (`not_found`). The refusal comes from `assertViewMemberAppModuleOpen`, which takes the switch rows
+  `FOR SHARE` in the write's transaction as the other guards do, and names the item the request named, not its
+  database. An external client is then checked against the item's databases as before; an agent run has no per-grant
+  check on membership. A call to the choke point without a reader is the system writer's and is not refused. What a
+  curated view lists leaves out the members that lie in a closed database or are satellites for every reader
+  (`view.query`, live and in the trash), and lists them again once the app module is on.
 - **Satellites** (`appModuleSatelliteHiddenSql` in `appModules/closedAppModuleDatabases.ts`). Some items of open
   databases exist only for an app module: the system project that owns a closed database
   (`databases.owner_project_item_id`), an item of the Files or Inbox database that has at least one live relation
