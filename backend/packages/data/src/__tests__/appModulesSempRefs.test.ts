@@ -139,9 +139,13 @@ async function subpageUnder(host: ItemRow, title: string): Promise<ItemRow> {
   return page;
 }
 
-/** An item of an inline database that `host` owns; the database hangs under the host (`databases.parent_item_id`). */
+/**
+ * An item of an inline database that `host` owns; the database hangs under the host (`databases.parent_item_id`). The
+ * tenant starts with every app module off and `database.create` refuses a host they hide, so the database is made
+ * through the one that asks no one.
+ */
 async function inlineItemUnder(host: ItemRow, name: string): Promise<ItemRow> {
-  const inline = await inTenant(() => cp.createDatabase({ name: `Notes of ${name}`, parentItemId: host.id }));
+  const inline = await inTenant(() => cp.createInlineDatabase({ name: `Notes of ${name}`, parentItemId: host.id }));
   await inTenant(() => cp.createProperty({ databaseId: inline.id, key: "name", name: "Name", type: "title" }));
   return inTenant(() => cp.createItem({ databaseId: inline.id, properties: { name } }));
 }

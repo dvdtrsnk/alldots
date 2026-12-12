@@ -192,9 +192,7 @@ function startStatement(scope: FacetScope): FacetStatement {
     );
   }
   if (scope.hideAppModuleSatellites) {
-    conditions.push(
-      `NOT ${appModuleSatelliteHiddenSql(params, { itemId: "items.id", databaseId: "items.database_id" })}`,
-    );
+    conditions.push(`NOT ${appModuleSatelliteHiddenSql({ itemId: "items.id", databaseId: "items.database_id" })}`);
   }
   const openSql = scope.open
     ? compileFilterNode(
@@ -350,7 +348,7 @@ async function countRelationTargets(
   const [first, second] = hops;
   const notSatellite = (alias: string): string =>
     scope.hideAppModuleSatellites
-      ? ` AND NOT ${appModuleSatelliteHiddenSql(statement.params, { itemId: `${alias}.id`, databaseId: `${alias}.database_id` })}`
+      ? ` AND NOT ${appModuleSatelliteHiddenSql({ itemId: `${alias}.id`, databaseId: `${alias}.database_id` })}`
       : "";
   const liveDatabase = (alias: string, databaseParam: string): string =>
     `EXISTS (SELECT 1 FROM databases ${alias} WHERE ${alias}.id = ${databaseParam}::uuid AND ${alias}.archived_at IS NULL)`;

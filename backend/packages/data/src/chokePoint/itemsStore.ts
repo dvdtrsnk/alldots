@@ -1,7 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { appModuleClosedSql, appModuleSatelliteHiddenSql } from "../appModules/closedAppModuleDatabases.js";
-import { itemUnderAppModuleSatelliteSql, itemUnderClosedDatabaseSql } from "../appModules/closedItemPaths.js";
+import {
+  appModuleClosedSql,
+  appModuleSatelliteHiddenSql,
+  itemUnderAppModuleSatelliteSql,
+  itemUnderClosedDatabaseSql,
+  satelliteOfClosedDatabaseSql,
+} from "../appModules/closedAppModuleDatabases.js";
 import { requireAffectedRows, requireSingleRow, TransactionLocal, type Queryable } from "../db/pool.js";
 import { ConflictError, NotFoundError } from "../errors.js";
 import type { ItemRow } from "../types.js";
@@ -432,8 +437,8 @@ export async function listItemsByTextProperty(
  * onto one blob and reuse the first Files item. Also resolves a download filename from a blob id.
  *
  * With `hideSatellites` (a lookup whose answer reaches the person) a satellite of a disabled app module is no match,
- * so the lowest-id Files item the person can see is returned. Reads the switches without a lock, as the other
- * satellite filters do: the caller holds them.
+ * so the lowest-id Files item the person can see is returned. Reads the switches without a lock, as the listings that
+ * filter satellites do.
  */
 export async function findFileItemByBlobId(
   client: Queryable,
@@ -443,7 +448,7 @@ export async function findFileItemByBlobId(
 ): Promise<ItemRow | null> {
   const params: unknown[] = [databaseId, blobId];
   const notSatellite = hideSatellites
-    ? ` AND NOT ${appModuleSatelliteHiddenSql(params, { itemId: "items.id", databaseId: "items.database_id" })}`
+    ? ` AND NOT ${appModuleSatelliteHiddenSql({ itemId: "items.id", databaseId: "items.database_id" })}`
     : "";
   const { rows } = await client.query<ItemDbRow>(
     `SELECT id, database_id, properties, computed, created_at, updated_at, deleted_at, version FROM items
@@ -474,8 +479,8 @@ export async function findItemsDeletedBefore(
   );
   const databaseIds = requireSingleRow(databaseRows, "live databases").ids;
   const params: unknown[] = [olderThan, after?.databaseId ?? null, after?.id ?? null, limit, databaseIds];
-  const satellite = appModuleSatelliteHiddenSql(params, { itemId: "i.id", databaseId: "i.database_id" });
-  const underSatellite = itemUnderAppModuleSatelliteSql(params, "i");
+  const satellite = satelliteOfClosedDatabaseSql({ itemId: "i.id", databaseId: "i.database_id" });
+  const underSatellite = itemUnderAppModuleSatelliteSql("i");
   const { rows } = await client.query<ItemDbRow>(
     `SELECT id, database_id, properties, computed, created_at, updated_at, deleted_at, version
      FROM items i
@@ -707,7 +712,7 @@ export async function countItemsGrouped(
     params.push(grouping.targetDatabaseId);
     const targetDatabaseParam = params.length;
     const satelliteTargetSql = options.hideSatelliteTargets
-      ? `AND NOT ${appModuleSatelliteHiddenSql(params, { itemId: "live_target.id", databaseId: "live_target.database_id" })}`
+      ? `AND NOT ${appModuleSatelliteHiddenSql({ itemId: "live_target.id", databaseId: "live_target.database_id" })}`
       : "";
     groupedSql = `SELECT matched.id, target.id::text AS group_key
        FROM (SELECT items.id FROM items WHERE ${where}) matched

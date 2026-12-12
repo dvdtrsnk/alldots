@@ -62,14 +62,15 @@ function sendFrame(ws: WebSocket, docId: string, payload: Uint8Array): void {
 /**
  * Whether a socket may use the document: it exists, so does its item (a trashed item's page stays openable, because it
  * is restorable), and the person is not refused the page because an app module is off. That is the check of the page
- * operations (`isPageOpenToPerson`): the item's database is not closed, the item is not a satellite of a disabled app
- * module, and a subpage's root host is neither. Every use of a document asks, not only `doc:open`, because the app
+ * operations (`isPageOpenToPerson`): the item's database is not closed (one an app module owns, or an inline database
+ * under an item it hides), the item is not a satellite of a disabled app module, and a subpage's root host is neither. Every use of a document asks, not only `doc:open`, because the app
  * module can be switched off while a socket has the document open. The closed databases are read from the database in
  * the caller's tenant scope, never from a cache.
  *
  * The check holds the app module's switch rows `FOR SHARE` until the caller's transaction ends where an app module can
- * close the page, so a `PATCH` that disables the app module waits for whatever the caller does after the check. It
- * locks nothing for a page that no app module can close: typing in such a page never waits for a `PATCH`.
+ * close the page (a host in a database an app module owns, an inline database, or Projects, Files, Inbox or Pages), so
+ * a `PATCH` that disables the app module waits for whatever the caller does after the check. It locks nothing for a
+ * page that no app module can close: typing in such a page never waits for a `PATCH`.
  */
 async function isDocAccessible(client: PoolClient, docId: string): Promise<boolean> {
   const doc = await getDocById(client, docId);

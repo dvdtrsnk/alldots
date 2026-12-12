@@ -1,6 +1,5 @@
 import type { PoolClient } from "pg";
-import { listClosedAppModuleDatabaseIds } from "../appModules/closedAppModuleDatabases.js";
-import { databaseUnderClosedHostSql } from "../appModules/closedItemPaths.js";
+import { databaseUnderClosedHostSql, listClosedAppModuleDatabaseIds } from "../appModules/closedAppModuleDatabases.js";
 import { requireAffectedRows, requireSingleRow } from "../db/pool.js";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "../errors.js";
 import type { DatabaseRow } from "../types.js";
@@ -356,13 +355,12 @@ export async function lockExpiredArchivedDatabase(client: PoolClient, id: string
     [id],
   );
   if (owned.length > 0) await listClosedAppModuleDatabaseIds(client, { lock: " FOR SHARE" });
-  const params: unknown[] = [id];
   const { rows } = await client.query<{ id: string }>(
     `SELECT d.id FROM databases d
       WHERE d.id = $1 AND d.archived_at IS NOT NULL AND NOT d.system AND d.purge_at < now()
-        AND NOT ${databaseUnderClosedHostSql(params, "d")}
+        AND NOT ${databaseUnderClosedHostSql("d")}
       FOR NO KEY UPDATE OF d`,
-    params,
+    [id],
   );
   return rows.length === 1;
 }

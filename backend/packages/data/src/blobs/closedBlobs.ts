@@ -33,7 +33,7 @@ export async function isBlobHeldOnlyByHiddenItems(client: PoolClient, blobId: st
      )
      SELECT EXISTS (SELECT 1 FROM ref)
         AND NOT EXISTS (SELECT 1 FROM ref
-                         WHERE NOT ${itemInClosedScopeSql(params, "ref", 2)})
+                         WHERE NOT ${itemInClosedScopeSql("ref", 2)})
         AND NOT EXISTS (SELECT 1 FROM mail_attachments WHERE blob_id = $3::uuid)
         AND NOT EXISTS (SELECT 1 FROM inbox_attachments
                          WHERE blob_id = $3::uuid OR thumbnail_blob_id = $3::uuid OR reduced_blob_id = $3::uuid)

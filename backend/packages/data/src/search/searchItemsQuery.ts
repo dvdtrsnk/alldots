@@ -48,7 +48,7 @@ function groupFilter(group: SearchItemGroupType, params: unknown[], agentProject
     conditions.push(`AND i.properties ->> 'type' = ANY($${params.length}::text[])
         AND jsonb_typeof(i.properties -> 'period') = 'string' AND i.properties ->> 'period' <> ''`);
   }
-  conditions.push(`AND NOT ${appModuleSatelliteHiddenSql(params, { itemId: "i.id", databaseId: "i.database_id" })}`);
+  conditions.push(`AND NOT ${appModuleSatelliteHiddenSql({ itemId: "i.id", databaseId: "i.database_id" })}`);
   if (agentProjectItemId !== undefined) {
     const denied = inheritedSensitivityDeniedSql(
       params,

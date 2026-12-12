@@ -46,7 +46,7 @@ function hiddenMemberConditions(exclusions: ViewMemberExclusions, params: unknow
     ...(exclusions.excludeInheritedSensitiveFor === undefined
       ? []
       : [`NOT ${inheritedSensitivityDeniedSql(params, ref, exclusions.excludeInheritedSensitiveFor)}`]),
-    ...(exclusions.excludeAppModuleSatellites === true ? [`NOT ${appModuleSatelliteHiddenSql(params, ref)}`] : []),
+    ...(exclusions.excludeAppModuleSatellites === true ? [`NOT ${appModuleSatelliteHiddenSql(ref)}`] : []),
   ];
 }
 

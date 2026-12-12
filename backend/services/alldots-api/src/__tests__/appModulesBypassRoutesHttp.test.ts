@@ -261,7 +261,7 @@ describe("the routes that read outside the generic service, for a disabled app m
       expect(pathBody.parse(shown.body).path?.map((entry) => entry.id)).toEqual([dune.id]);
     });
 
-    it("leaves the closed database's item out of the path of a page it hosts, and shows it with books on", async () => {
+    it("answers the path of a page that the closed database's item hosts as an item that does not exist, and shows it with books on", async () => {
       await setModules({ books: true });
       const created = await call("POST", `/api/items/${dune.id}/page/subpages`, { title: "Notes" });
       expect(created.status).toBe(201);
@@ -275,7 +275,11 @@ describe("the routes that read outside the generic service, for a disabled app m
       expect(await pathOf()).toEqual([dune.id, page]);
 
       await setModules({ books: false });
-      expect(await pathOf()).toEqual([page]);
+      const missing = randomUUID();
+      const hidden = await call("GET", `/api/items/${page}?include=path`);
+      const absent = await call("GET", `/api/items/${missing}?include=path`);
+      expect(hidden.status).toBe(404);
+      expect(shapeOf(hidden, page)).toBe(shapeOf(absent, missing));
     });
   });
 

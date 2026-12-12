@@ -1238,10 +1238,18 @@ on-demand content and attachment reads and the provider search.
 - `GET /api/inbox/cards` and `GET /api/inbox/cards/count` (the Inbox badge of the clients) leave out an open closed
   card, and so do `countOpenInboxCards` and the Overview `inboxPending`. The list and its `total` are built from the
   same set of hidden card ids, so they agree. The reads take no lock, and no envelope is read while no database is
-  closed. Approval cards are not proposal cards and are not left out. The card is not changed: once the app module is
-  on again it is listed, counted and confirmable.
+  closed. An approval card is left out by the rule of its approval request, not by the envelope rule (a request that
+  names what a disabled app module hides is closed, agents-approvals-and-ai.md, *Requests that name a disabled app
+  module's data*), and so is counted out of `countOpenInboxCards` and the Overview `inboxPending`. The card is not
+  changed: once the app module is on again it is listed, counted and confirmable.
 - `GET /api/inbox-types` leaves out an active type whose target database is closed (`listClosedInboxTargetKeys`, which
   recognition and the target catalog use as well).
+- `GET /api/proposals/:id/options` (`listProposalOptions`) offers no item a disabled app module hides
+  (`listAppModuleSatelliteIds`), whatever the field: not a page under a hidden host for `page`, and not the system
+  project of a closed database for `project` and `mcpProjects`, even when the card's own envelope names it as the
+  current value. That is deliberate and not limited to `page`: an option is a listing of items, and every other
+  listing leaves a satellite out, so offering one would name an item the person cannot read. It reads the switches
+  without a lock, as the listings do, and offers what it offered before once the app module is on.
 - Confirm, recompute and revise (`proposalActions.ts`, `proposalConfirm.ts`, `proposalRecompute.ts`), and the thread
   revise and split (`proposalThreadRevision.ts`, `proposalSplit.ts`, the `inbox.proposal.revise` and
   `inbox.proposal.split` tools) answer a closed card with 403 `app_module_disabled` and write nothing, whatever the
@@ -1258,6 +1266,10 @@ on-demand content and attachment reads and the provider search.
   module is on. A Semp message's ref to a closed card, the cards listed as related to an Inbox item a ref names, and the
   change cards of a reply that name a closed card are left out the same way (`listAppModuleHiddenItemIds`,
   data-model-and-writes.md, *App modules*).
+- A Journal day lists the Inbox entries on it with the `proposalSummary` of each proposed card and the `openTarget`
+  of each confirmed one. For a closed card both are `null` in what a reader is served and the entry stays,
+  and the origin of an item that card created (`GET /api/items/:id/origin`) answers as for a missing item, or leaves the
+  item out of the siblings of one that stays visible (data-model-and-writes.md, *App modules*).
 - Rejecting, reopening and editing the values, options or overrides of a closed card are not refused.
 
 ### Proposal steps
@@ -1297,8 +1309,8 @@ on-demand content and attachment reads and the provider search.
 - Merge: thread guard → both Threads items (UUID order) → definition reservations (id order) → edges.
 - Draft writers: Emails item → `mail_drafts` row → Files item.
 - Attachment save: mail-thread guard → `mail_attachments` row → blob → Files item and its edges.
-- Inbox: source item → attachment row; source → blob; card holders never wait for the source and source
-  holders never wait for a card.
+- Inbox: source item → attachment row; source → blob (→ the switch rows `FOR SHARE`, when the step looks a Files item
+  up for the bytes); card holders never wait for the source and source holders never wait for a card.
 - Inbox card action, the app modules' switch rows being taken `FOR SHARE` in `module_key` order: confirm, recompute and
   the person's revise take the card row, then the switch rows, then the rest of the action. The thread revise and
   the `inbox.proposal.revise` tool take the card row, the `sourceInbox` edge (share), then the switch rows; the split

@@ -187,14 +187,15 @@ class AppModulesLiveSDKTest {
         settings.showing(books = false)
         sdk.sync.start()
         val socket = withTimeout(LIVE_WAIT_MILLIS) { server.sockets.receive() }
-        // The connect raised every topic, which read the list again; nothing but the frame reads it after that.
-        readsReach(2)
+        // The connect raised every topic, which read the list again, and read it from the server itself to load it;
+        // nothing but the frame reads it after that.
+        readsReach(3)
         server.modules = BOOKS_ON
 
         socket.send(Frame.Text(APP_MODULES_INVALIDATION))
 
         settings.showing(books = true)
-        readsReach(3)
+        readsReach(4)
     }
 
     @Test fun `a switch made while this window had no socket shows once the kept answer was read again behind`() =
@@ -223,7 +224,7 @@ class AppModulesLiveSDKTest {
             settings.showing(books = false)
             sdk.sync.start()
             val socket = withTimeout(LIVE_WAIT_MILLIS) { server.sockets.receive() }
-            readsReach(2)
+            readsReach(3)
             server.schema = WITH_BOOKS_DATABASE
             server.modules = BOOKS_ON
 
@@ -231,7 +232,7 @@ class AppModulesLiveSDKTest {
 
             // The settings read the list again once the frame was handled, and nothing but the frame made them.
             settings.showing(books = true)
-            readsReach(3)
+            readsReach(4)
             val opened = open(sdk, CollectionTarget.Whole("books", null)).settled()
             assertEquals(CollectionPhase.EMPTY, opened.phase)
         }

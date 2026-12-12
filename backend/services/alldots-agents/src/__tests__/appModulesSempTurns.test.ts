@@ -194,7 +194,9 @@ beforeAll(async () => {
         ),
       ),
     );
-    const inline = await inTenant(() => cp.createDatabase({ name: `Notes of ${name}`, parentItemId: host.id }));
+    // The tenant starts with every app module off and `database.create` refuses a host they hide, so the database is
+    // made through the one that asks no one.
+    const inline = await inTenant(() => cp.createInlineDatabase({ name: `Notes of ${name}`, parentItemId: host.id }));
     await inTenant(() => cp.createProperty({ databaseId: inline.id, key: "name", name: "Name", type: "title" }));
     return { page, inlineItem: await newItem(inline.id, { name: `${name} note` }) };
   };

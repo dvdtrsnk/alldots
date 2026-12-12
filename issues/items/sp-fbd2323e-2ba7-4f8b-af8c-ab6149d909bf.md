@@ -3,18 +3,18 @@ schemaVersion: 1
 id: "sp-fbd2323e-2ba7-4f8b-af8c-ab6149d909bf"
 title: "[app-modules-gaps 05/05] Leave a disabled app module out of system health and the project-id routes"
 kind: "implementation"
-state: "open"
-stateReason: null
+state: "closed"
+stateReason: "completed"
 labels: ["spec:approved"]
 parent: "sp-4db92567-573a-40be-b522-41df8fce620e"
 assignees: []
 milestone: null
 createdAt: "2026-12-11T17:28:08.929Z"
-updatedAt: "2026-12-11T17:28:14.549Z"
-closedAt: null
+updatedAt: "2026-12-11T19:41:56.407Z"
+closedAt: "2026-12-11T19:41:56.407Z"
 source: null
 approval: {"specSha256":"aab06a0f3ac57e125cde71f19a91dedf1d7fe95f2eb5358ad18e1e1a18fbbc45","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-11T17:28:14.549Z"}
-resolution: null
+resolution: {"pullRequests":[],"commit":"66c24194027f11ed6921f502d100b9af682a7c6e","at":"2026-12-11T19:41:56.407Z"}
 ---
 **Blocked by:** none
 

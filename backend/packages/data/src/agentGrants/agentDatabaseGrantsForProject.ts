@@ -1,4 +1,5 @@
 import type { PoolClient } from "pg";
+import { assertDatabaseAppModuleOpen } from "../chokePoint/databaseGuards.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { NotFoundError, ValidationError } from "../errors.js";
 import { PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
@@ -59,13 +60,16 @@ interface DatabaseIdentityRow {
  * Sets one project's access to one database and returns the row as the list shows it. The default access removes
  * the stored decision instead of storing it. Project and database rows are locked `FOR SHARE` so neither can be
  * trashed between the checks and the write. A non-sensitive system database is always open, so a decision for it
- * is a `ValidationError`.
+ * is a `ValidationError`. A closed database is refused with 403 `app_module_disabled`, before anything names it.
  */
 export async function setAgentDatabaseGrantForProjectSettings(
   client: PoolClient,
   input: SetAgentDatabaseGrantForProjectInput,
 ): Promise<ProjectDatabaseAccessRow> {
   await requireLiveProject(client, input.projectItemId, " FOR SHARE");
+  // The answer names the database, which a closed one (a disabled app module's, or an inline one under an item it
+  // hides) is not told to the person: the write is refused like any write to it.
+  await assertDatabaseAppModuleOpen(client, input.databaseId);
   const { rows } = await client.query<DatabaseIdentityRow>(
     "SELECT id, key, name, system, sensitive FROM databases WHERE id = $1 FOR SHARE",
     [input.databaseId],

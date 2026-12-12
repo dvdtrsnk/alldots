@@ -15,7 +15,7 @@ import { listUnreadableDatabaseIds } from "../agentGrants/agentDatabaseAccess.js
 import { listAppModuleHiddenItemIds } from "../appModules/appModuleHiddenItems.js";
 import { itemIdsLinkedToDatabases } from "../agentGrants/inheritedSensitivity.js";
 import { getTaskRecurrenceBySeriesId } from "../tasks/taskRecurrenceStore.js";
-import { getApprovalRequest } from "../mcp/approvalRequestsStore.js";
+import { getApprovalRequestUnlessClosed } from "../mcp/approvalRequestsStore.js";
 import { getBlob } from "../blobs/blobsStore.js";
 import { readMailDraftRefDetails } from "../mail/mailDraftRefExpansion.js";
 import { resolveMailThreadRefTargets } from "../mail/mailThreadRef.js";
@@ -291,7 +291,8 @@ export async function readSempRefContext(
     };
   }
   if (ref.kind === "approvalRequest") {
-    const request = await getApprovalRequest(client, ref.approvalRequestId);
+    // A request that names what a disabled app module hides reads as one that does not exist.
+    const request = await getApprovalRequestUnlessClosed(client, ref.approvalRequestId);
     if (!request) return null;
     return {
       label: request.description?.key ?? "",

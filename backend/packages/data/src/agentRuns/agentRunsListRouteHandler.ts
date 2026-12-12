@@ -94,6 +94,11 @@ async function readHeartbeatNames(client: PoolClient, runs: readonly AgentRunRow
   return new Map(rows.map((row) => [row.id, row.name]));
 }
 
+/**
+ * Not gated by `approvalRequestClosedSql`, on purpose: the count only feeds the display status, which tells that a run
+ * waits for a decision without naming a request, and a run that asked must not read as done because the request names
+ * what a disabled app module hides. No row carries the count, so nothing else of such a request is told.
+ */
 async function readPendingApprovalCounts(client: PoolClient, runIds: readonly string[]): Promise<Map<string, number>> {
   if (runIds.length === 0) return new Map();
   const { rows } = await client.query<{ agent_run_id: string; pending: number }>(
@@ -109,7 +114,8 @@ async function readPendingApprovalCounts(client: PoolClient, runIds: readonly st
 /**
  * Matches the reply-scoped run detail: a request belongs to the answer whose turn made its tool call (a
  * `toolCallId` of the message's stored steps, or of a `tool_use` in its event range; a turn without `event_to_id`
- * ends before the next reply's first event). A request without a tool call id belongs to no answer.
+ * ends before the next reply's first event). A request without a tool call id belongs to no answer. Not gated by
+ * `approvalRequestClosedSql` either, for the reason `readPendingApprovalCounts` gives.
  */
 async function readPendingApprovalCountsOfAnswers(
   client: PoolClient,

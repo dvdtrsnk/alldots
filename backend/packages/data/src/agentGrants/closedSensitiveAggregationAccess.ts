@@ -5,6 +5,7 @@ import { closedDatabaseRefusal, ConcealedDatabaseIds } from "../views/closedData
 import type { SortSpec } from "../views/sortSpec.js";
 import type { WriterIdentity } from "../chokePoint/writerKind.js";
 import { listClosedAppModuleDatabaseIds } from "../appModules/closedAppModuleDatabases.js";
+import { hideClosedComputedValues } from "../appModules/closedComputedValues.js";
 import {
   isPersonReader,
   listClosedSensitiveDatabaseIds,
@@ -59,7 +60,8 @@ export async function assertNoSortOverClosedRollup(
 
 /**
  * Every rollup whose source database is closed reads as `{ value: null, hidden: true }`, whether or not a value
- * exists, so absence says nothing either. Everything else is unchanged.
+ * exists, so absence says nothing either. A derived value that quotes what a closed app module holds is left out of the
+ * computed values (`hideClosedComputedValues`). Everything else is unchanged.
  */
 export async function hideClosedRollupValues<T extends Pick<ItemRow, "databaseId" | "computed">>(
   client: PoolClient,
@@ -67,6 +69,14 @@ export async function hideClosedRollupValues<T extends Pick<ItemRow, "databaseId
   closed: ReadonlySet<string> | undefined,
 ): Promise<T[]> {
   if (closed === undefined || closed.size === 0 || items.length === 0) return items;
+  return hideClosedComputedValues(client, await hideRollupsOfClosedSources(client, items, closed));
+}
+
+async function hideRollupsOfClosedSources<T extends Pick<ItemRow, "databaseId" | "computed">>(
+  client: PoolClient,
+  items: T[],
+  closed: ReadonlySet<string>,
+): Promise<T[]> {
   const hiddenKeysByDatabase = new Map<string, string[]>();
   for (const row of await listRollupSourcesByDatabases(client, [...new Set(items.map((item) => item.databaseId))])) {
     if (!closed.has(row.sourceDatabaseId)) continue;

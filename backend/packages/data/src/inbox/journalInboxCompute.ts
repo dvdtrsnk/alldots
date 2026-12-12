@@ -271,6 +271,58 @@ async function buildProposalSummary(
   };
 }
 
+/**
+ * The card each entry of the Journal reports on: the first live card that an Inbox item's `sourceInbox` edges lead to.
+ * An Inbox item without a live card is absent. Two statements for any number of Inbox items: the edges of all of them,
+ * then the cards the edges lead to, so the generic reads of a Journal day (`journalInboxClosedTargetsHider`) can resolve
+ * the card of every entry of a page.
+ */
+export async function listJournalEntryCards(
+  client: PoolClient,
+  processingProposalsDatabaseId: string,
+  inboxItemIds: readonly string[],
+): Promise<Map<string, ItemRow>> {
+  const cards = new Map<string, ItemRow>();
+  if (inboxItemIds.length === 0) return cards;
+  const sourceInboxProperty = await propertiesStore.getPropertyByKey(
+    client,
+    processingProposalsDatabaseId,
+    "sourceInbox",
+  );
+  const relationDefinition = sourceInboxProperty
+    ? await relationsStore.getRelationDefinitionByPropertyId(client, sourceInboxProperty.id)
+    : null;
+  if (!relationDefinition) return cards;
+  const edges = await relationsStore.listRelationsForItems(client, relationDefinition.id, [...inboxItemIds]);
+  const wanted = new Set(inboxItemIds);
+  const leadsTo = new Map<string, string[]>();
+  for (const edge of edges) {
+    for (const [inboxItemId, other] of [
+      [edge.itemA, edge.itemB],
+      [edge.itemB, edge.itemA],
+    ] as const) {
+      if (wanted.has(inboxItemId)) leadsTo.set(inboxItemId, [...(leadsTo.get(inboxItemId) ?? []), other]);
+    }
+  }
+  const proposals = new Map(
+    (
+      await itemsStore.getItemsByIdsInDatabaseIncludingDeleted(client, processingProposalsDatabaseId, [
+        ...new Set([...leadsTo.values()].flat()),
+      ])
+    ).map((proposal) => [proposal.id, proposal] as const),
+  );
+  for (const inboxItemId of inboxItemIds) {
+    for (const cardId of leadsTo.get(inboxItemId) ?? []) {
+      const proposal = proposals.get(cardId);
+      if (proposal && !proposal.deletedAt) {
+        cards.set(inboxItemId, proposal);
+        break;
+      }
+    }
+  }
+  return cards;
+}
+
 /** Reads Inbox purely through the `journalDay` relation. */
 async function computeJournalInboxItems(
   client: PoolClient,
@@ -297,14 +349,11 @@ async function computeJournalInboxItems(
     ? await relationsStore.getRelationDefinitionByPropertyId(client, typeProperty.id)
     : null;
 
-  const sourceInboxProperty = await propertiesStore.getPropertyByKey(
+  const cardsByInboxItem = await listJournalEntryCards(
     client,
     databases.processingProposals.id,
-    "sourceInbox",
+    items.map((item) => item.id),
   );
-  const sourceInboxRelationDefinition = sourceInboxProperty
-    ? await relationsStore.getRelationDefinitionByPropertyId(client, sourceInboxProperty.id)
-    : null;
 
   const attachmentsByItem = await listInboxAttachmentSummaries(
     client,
@@ -333,21 +382,7 @@ async function computeJournalInboxItems(
       }
     }
 
-    let card: ItemRow | null = null;
-    if (sourceInboxRelationDefinition) {
-      const edges = await relationsStore.listRelationsForItem(client, sourceInboxRelationDefinition.id, item.id);
-      for (const edge of edges) {
-        const proposal = await itemsStore.getItemById(
-          client,
-          databases.processingProposals.id,
-          relationsStore.otherSide(edge, item.id),
-        );
-        if (proposal && !proposal.deletedAt) {
-          card = proposal;
-          break;
-        }
-      }
-    }
+    const card = cardsByInboxItem.get(item.id) ?? null;
     const status = card && typeof card.properties.status === "string" ? card.properties.status : null;
 
     summaries.push({
