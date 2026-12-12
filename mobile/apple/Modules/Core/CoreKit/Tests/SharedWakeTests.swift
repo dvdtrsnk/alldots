@@ -208,7 +208,8 @@ final class SharedWakeTests: XCTestCase {
             dataDirectory: nil,
             wake: push.wake,
             sleepAlarms: push.sleepAlarms,
-            debugAlarms: push.debugAlarms
+            debugAlarms: push.debugAlarms,
+            serverEnvironments: SharedSDK.InMemoryServerEnvironmentStorage()
         )
         let model = SharedWakeGuardScreenModel(home.sleep.wakeGuardViewModel())
         let covered = await Self.firstState(of: model) { $0.phase == .scanning }

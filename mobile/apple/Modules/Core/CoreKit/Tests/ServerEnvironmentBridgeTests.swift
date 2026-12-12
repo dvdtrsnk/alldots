@@ -70,7 +70,7 @@ final class ServerEnvironmentBridgeTests: XCTestCase {
         for _ in 0..<9 { model.send(.signIn(email: "0000", password: "")) }
         XCTAssertEqual(model.state, .editing(resetRequested: false))
         model.send(.signIn(email: "0000", password: ""))
-        var received: [LoginEffect] = []
+        var received: [CoreKit.LoginEffect] = []
         for await effect in model.effects() {
             received.append(effect)
             break
@@ -106,9 +106,9 @@ private extension ServerEnvironmentBridgeTests {
     func waitForState(
         _ model: any ServerEnvironmentScreenModel,
         timeout: TimeInterval = 5,
-        until predicate: @escaping @Sendable (ServerEnvironmentState) -> Bool
-    ) async -> ServerEnvironmentState? {
-        let found = Received<ServerEnvironmentState>()
+        until predicate: @escaping @Sendable (CoreKit.ServerEnvironmentState) -> Bool
+    ) async -> CoreKit.ServerEnvironmentState? {
+        let found = Received<CoreKit.ServerEnvironmentState>()
         let matched = XCTestExpectation(description: "A matching state arrived")
         let observer = Task { @MainActor in
             for await state in model.states() where predicate(state) {
