@@ -28,7 +28,7 @@ class ServerEnvironmentViewModelTest : MainDispatcherTest() {
         chosen.close()
     }
 
-    @Test fun `picking another deployment signs out, then keeps the choice`() = runTest(dispatcher) {
+    @Test fun `picking another deployment signs out and then keeps the choice`() = runTest(dispatcher) {
         val gate = CompletableDeferred<Unit>()
         val auth = FakeAuthRepository(signOutGate = gate)
         val vm = menu(auth)
