@@ -74,9 +74,26 @@ struct CollectionSectionHeading: View {
             .onLongPressGesture(minimumDuration: 0.4) { edit?() }
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits([.isHeader, .isButton])
-            .accessibilityAction(named: Text("area.edit.title", bundle: .module)) { edit?() }
+            .modifier(AreaEditAccessibilityAction(edit: edit))
             .accessibilityAction(.default, toggle)
         .accessibilityValue(Text(isExpanded ? "section.expanded" : "section.collapsed", bundle: .module))
         .accessibilityIdentifier(CollectionsIdentifiers.sectionPrefix + section.id)
+    }
+}
+
+/// The named VoiceOver action that opens the area sheet, present only for a section that has one.
+private struct AreaEditAccessibilityAction: ViewModifier {
+
+    // MARK: - Dependencies
+    let edit: (() -> Void)?
+
+    // MARK: - Body
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if let edit {
+            content.accessibilityAction(named: Text("area.edit.title", bundle: .module), edit)
+        } else {
+            content
+        }
     }
 }

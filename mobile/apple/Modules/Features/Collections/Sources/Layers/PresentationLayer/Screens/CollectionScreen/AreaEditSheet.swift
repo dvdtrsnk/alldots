@@ -225,7 +225,8 @@ extension AreaEditSheet {
     ) -> CollectionAction? {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let label = (!trimmed.isEmpty && trimmed != section.label) ? trimmed : nil
-        let color = colorHex.caseInsensitiveCompare(section.color ?? "") == .orderedSame ? nil : colorHex
+        let baseline = section.color ?? AreaStyle.defaultHex
+        let color = colorHex.caseInsensitiveCompare(baseline) == .orderedSame ? nil : colorHex
         let changedIcon = icon != section.icon ? icon : nil
         guard label != nil || color != nil || changedIcon != nil else { return nil }
         return .editSection(key: section.key, label: label, color: color, icon: changedIcon)

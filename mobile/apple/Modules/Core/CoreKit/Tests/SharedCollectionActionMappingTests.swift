@@ -32,6 +32,14 @@ final class SharedCollectionActionMappingTests: XCTestCase {
             action(.moveToSection(itemId: "p1", fromSection: "client", toSection: "")) as? NSObject,
             SharedSDK.CollectionActionMoveToSection(itemId: "p1", from: "client", to: "")
         )
+        XCTAssertEqual(
+            action(.editSection(key: "home", label: "Domov", color: "#EB4D3D", icon: "house.fill")) as? NSObject,
+            SharedSDK.CollectionActionEditSection(key: "home", label: "Domov", color: "#EB4D3D", icon: "house.fill")
+        )
+        XCTAssertEqual(
+            action(.editSection(key: "home", label: nil, color: nil, icon: nil)) as? NSObject,
+            SharedSDK.CollectionActionEditSection(key: "home", label: nil, color: nil, icon: nil)
+        )
     }
 
     @MainActor

@@ -1,5 +1,5 @@
 import type { PoolClient } from "pg";
-import { NumberFilterConfigSchema, PropertyOptionLabelSchema } from "@alldots/shared";
+import { NumberFilterConfigSchema, PropertyOptionIconSchema, PropertyOptionLabelSchema } from "@alldots/shared";
 import { requireAffectedRows, requireSingleRow } from "../db/pool.js";
 import {
   ConflictError,
@@ -51,6 +51,15 @@ function assertValidSelectOptions(type: PropertyType, config: Record<string, unk
         throw new ValidationError("a select/multi_select option's 'color' must be a hex color", { field: "config" });
       }
       record.color = record.color.toUpperCase();
+    }
+    if (Object.hasOwn(record, "icon")) {
+      const icon = PropertyOptionIconSchema.safeParse(record.icon);
+      if (!icon.success) {
+        throw new ValidationError("a select/multi_select option's 'icon' must be 1 to 32 characters of storable text", {
+          field: "config",
+        });
+      }
+      record.icon = icon.data;
     }
   }
 }
