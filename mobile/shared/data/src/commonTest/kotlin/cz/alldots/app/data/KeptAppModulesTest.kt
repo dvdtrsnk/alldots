@@ -87,7 +87,7 @@ class KeptAppModulesTest {
         assertNull(store().appModules.list("a1"))
     }
 
-    @Test fun `a file that is damaged, of another version or of another account reads as nothing and is deleted`() =
+    @Test fun `a damaged file or one of another version or account reads as nothing and is deleted`() =
         runTest {
             val store = store()
             val damaged = "{\"version\":1,\"account\":\"a1\",\"modules\":"
