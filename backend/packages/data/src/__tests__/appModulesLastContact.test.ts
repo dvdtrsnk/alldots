@@ -336,8 +336,8 @@ describe("lastContact while the transcripts app module is off", () => {
 });
 
 describe("a person in the trash while the transcripts switch changes", () => {
-  // The Trash lists a trashed person's stored properties, so the job writes the value of a trashed person too, and the
-  // restore queues the recompute a write's recompute skipped.
+  // The Trash lists a trashed person's stored properties, so the job writes the value of a trashed person too; the
+  // restore queues no recompute, so the value the person comes back with is the one the job wrote.
   it.each([
     { name: "the app module goes off", startsOn: true, inTrash: null, afterRestore: null },
     { name: "the app module goes on", startsOn: false, inTrash: MARCH_3, afterRestore: MARCH_3 },
@@ -358,7 +358,6 @@ describe("a person in the trash while the transcripts switch changes", () => {
       expect(await lastContactInTrash(tenantA, person)).toBe(inTrash);
 
       await restorePerson(tenantA, c, person);
-      await runJobs();
       expect(await lastContactOf(tenantA, c, person)).toBe(afterRestore);
     },
   );

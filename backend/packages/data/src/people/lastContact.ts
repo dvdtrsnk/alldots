@@ -219,8 +219,7 @@ interface SourceDateRow {
  * is read in this statement without a lock: a change of the `transcripts` switch queues the recompute of the people a
  * transcript names, which runs after the change committed and reads the switch again, so a value computed from the old
  * switch is replaced. The recompute a write queues skips a trashed person; the one the switch queues writes it too
- * (`handlePeopleLastContactTranscriptsRecomputeTask`), and restoring the person queues it again
- * (`peopleLastContactItemRestoreHook`).
+ * (`handlePeopleLastContactTranscriptsRecomputeTask`).
  */
 async function latestContact(
   client: PoolClient,
@@ -375,8 +374,7 @@ const transcriptsRecomputePayloadSchema = z.object({}).strict();
  * through the one writer of `lastContact`. Run after the `transcripts` switch changed: the recompute of each person
  * reads the switch then, so the people end up with the value of the last change however many jobs ran. A person whose
  * value does not change is not written. A trashed person is written too (`includeTrashedPerson`), so the Trash does
- * not keep showing the date of a recording the switch hides; the recompute a write queues leaves it alone, and
- * restoring it queues one.
+ * not keep showing the date of a recording the switch hides; the recompute a write queues leaves it alone.
  */
 export async function handlePeopleLastContactTranscriptsRecomputeTask(pool: Pool, payload: unknown): Promise<void> {
   transcriptsRecomputePayloadSchema.parse(payload);

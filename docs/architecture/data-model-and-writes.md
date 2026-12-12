@@ -771,12 +771,10 @@ and its gates are in
   writes only when the value changes. The recompute a write queues leaves a trashed person as it is, because the
   choke point's item update refuses a trashed row; the job's recompute (`includeTrashedPerson`) writes it with
   `setTrashedItemProperty`, so the Trash list (`GET /api/trash/items` lists a trashed person's properties) never shows
-  the date of a recording the switch hides. Restoring a person queues that person's recompute
-  (`peopleLastContactItemRestoreHook`), so a source that changed while the person was in the trash counts at the
-  restore. Each recompute reads the switch when it runs, so changes made in a row collapse
-  onto the one pending job and the last one decides; a switch change that happens while the job runs queues another. A
-  rolled-back change queues nothing. The write hooks of a transcript queue the recompute of its speakers whether or not
-  the app module is on; while it is off, that recompute ignores the transcript.
+  the date of a recording the switch hides. Each recompute reads the switch when it runs, so changes made in a row
+  collapse onto the one pending job and the last one decides; a switch change that happens while the job runs queues
+  another. A rolled-back change queues nothing. The write hooks of a transcript queue the recompute of its speakers
+  whether or not the app module is on; while it is off, that recompute ignores the transcript.
 - **Inbox** (`inbox/proposalClosedTargets.ts`). The Inbox types and the pending proposal cards that target a closed
   database are left out of what the person sees and of what an agent reads or is told, and an action on such a card is
   refused with 403 `app_module_disabled`
