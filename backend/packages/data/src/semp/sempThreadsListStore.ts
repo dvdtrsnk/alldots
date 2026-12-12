@@ -8,6 +8,7 @@ import { assertKnownValue } from "../dbRowValidation.js";
 import { ValidationError } from "../errors.js";
 import { toManifestLocale } from "../manifest/catalogResolution.js";
 import { assertDescriptionShape, type ApprovalDescription } from "../mcp/approvalRequestsStore.js";
+import { closedAppModuleHeartbeatSql } from "../scheduler/closedAppModuleHeartbeats.js";
 import { INBOX_MODULE_ID } from "../seed/inboxPipelineKeys.js";
 import { buildSempThreadMessageSearch } from "./sempMessageSearch.js";
 
@@ -203,6 +204,11 @@ function heartbeatOf(row: ThreadListDbRow, projectNames: Map<string, string | nu
  * blank the row. The pending approval is the newest one of a run with this `thread_id`; a delegated run carries
  * its parent's thread id.
  *
+ * The tick thread of a heartbeat a disabled app module owns (`closedAppModuleHeartbeatSql`) is left out before the
+ * page is cut, so the row that carries the heartbeat's name and its project's is not listed, not found by the search and
+ * not the end of a page; the thread is listed again once the app module is on. The switches are read without a lock,
+ * like the other listings.
+ *
  * `search` matches, before the page is cut, when any of three rules does:
  * - substring (`unaccent` + `ILIKE`) of what the title is resolved from;
  * - substring of the first 140 code points of the previewed message's stored text. That text still has its
@@ -261,6 +267,7 @@ export async function listSempThreads(
        ) last_message ON true
        LEFT JOIN pending ON pending.tenant_id = t.tenant_id AND pending.thread_id = t.id
       WHERE t.kind = ANY($1::text[])
+        AND NOT ${closedAppModuleHeartbeatSql("h")}
         AND ($2::uuid IS NULL OR t.subject_inbox_item_id = $2::uuid)
         AND ($3::timestamptz IS NULL OR (t.last_activity_at, t.id) < ($3::timestamptz, $4::uuid))
         AND (needle.pattern IS NULL

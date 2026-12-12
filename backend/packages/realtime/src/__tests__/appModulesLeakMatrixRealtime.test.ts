@@ -54,6 +54,8 @@ let frames: Frame[] = [];
 let documents: string[] = [];
 /** The NOTIFYs that the fire-and-forget hooks of `wireHooks` are still sending. */
 const hookQueries = new Set<Promise<unknown>>();
+/** The queries the server runs on the pool it was given, which are the reads that decide its frames. */
+const serverQueries = new Set<Promise<unknown>>();
 
 const inTenant = <T>(fn: () => Promise<T>): Promise<T> => runInTenant(world.tenantId, fn);
 const setModules = (modules: Partial<Record<AppModuleKey, boolean>>): Promise<void> =>
@@ -94,6 +96,15 @@ function poolRecordingQueries(pool: Pool, record: (query: Promise<unknown>) => v
   });
 }
 
+function trackServerQuery(query: Promise<unknown>): void {
+  const tracked = query.then(
+    () => undefined,
+    () => undefined,
+  );
+  serverQueries.add(tracked);
+  void tracked.then(() => serverQueries.delete(tracked));
+}
+
 /** The production hooks, publishing through a pool whose queries are recorded, so `drained` can wait for the NOTIFYs. */
 function wireHooks(): void {
   wireRealtimeHooks(
@@ -109,7 +120,7 @@ function wireHooks(): void {
 }
 
 async function startServer(): Promise<void> {
-  syncServer = await createSyncServer(runtimePool, {
+  syncServer = await createSyncServer(poolRecordingQueries(runtimePool, trackServerQuery), {
     authenticate: async () => ({ tenantId: world.tenantId, userId: world.userId, sessionId: randomUUID() }),
     revalidateSession: async () => true,
     heartbeatIntervalMs: 30_000,
@@ -162,21 +173,24 @@ afterAll(async () => {
   await runtimePool?.end();
 });
 
+interface Marker {
+  itemId: string;
+  notificationId: string;
+}
+
 /**
- * Waits until everything sent before has been decided: the NOTIFYs of the work under test have gone out, and a frame
- * about an open database and a notification of no app module, sent after them, have arrived. NOTIFYs arrive in the
- * order they were sent and a tenant's messages are decided in the order they arrived.
+ * Sends a frame about an open database and a notification of no app module, in one transaction, and waits until both
+ * have arrived.
  */
-async function drained(): Promise<void> {
-  while (hookQueries.size > 0) await Promise.all([...hookQueries]);
-  const markerItemId = randomUUID();
-  const markerNotificationId = await inTenant(() =>
+async function sendMarker(): Promise<Marker> {
+  const itemId = randomUUID();
+  const notificationId = await inTenant(() =>
     withTransaction(runtimePool, async (client) => {
       await publishRealtimeMessage(runtimePool, {
         type: "invalidation",
         scope: "item",
         databaseId: world.people.id,
-        itemId: markerItemId,
+        itemId,
         op: "update",
         updatedAt: new Date().toISOString(),
       });
@@ -193,14 +207,32 @@ async function drained(): Promise<void> {
   );
   await waitUntil(
     () =>
-      frames.some((frame) => frame.itemId === markerItemId) &&
-      frames.some((frame) => isFrame(frame.notification) && frame.notification.id === markerNotificationId),
+      frames.some((frame) => frame.itemId === itemId) &&
+      frames.some((frame) => isFrame(frame.notification) && frame.notification.id === notificationId),
   );
+  return { itemId, notificationId };
+}
+
+/**
+ * Waits until everything sent before has been decided: the NOTIFYs of the work under test have gone out, and a frame
+ * about an open database and a notification of no app module, sent after them, have arrived. NOTIFYs arrive in the
+ * order they were sent and a tenant's messages are decided in the order they arrived. The frame of a notification waits
+ * for a read of its own, though, that the frame of a later notification does not wait for, so the first marker's frames
+ * may pass those of an earlier notification. By the time they arrive the reads of every earlier NOTIFY have begun, and
+ * once the server's reads are done their frames are sent, so a second marker, sent after that, arrives behind them.
+ */
+async function drained(): Promise<void> {
+  while (hookQueries.size > 0) await Promise.all([...hookQueries]);
+  const first = await sendMarker();
+  while (serverQueries.size > 0) await Promise.all([...serverQueries]);
+  const second = await sendMarker();
   // Only what the work under test sent remains.
-  frames = frames.filter(
-    (frame) =>
-      frame.itemId !== markerItemId && !(isFrame(frame.notification) && frame.notification.id === markerNotificationId),
-  );
+  const isMarker = (frame: Frame) =>
+    [first, second].some(
+      ({ itemId, notificationId }) =>
+        frame.itemId === itemId || (isFrame(frame.notification) && frame.notification.id === notificationId),
+    );
+  frames = frames.filter((frame) => !isMarker(frame));
 }
 
 interface Batch {

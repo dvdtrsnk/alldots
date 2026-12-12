@@ -12,7 +12,7 @@ import {
 } from "../agentGrants/agentDatabaseGrantsForProject.js";
 import { allowItemsForTurn, clearForRun } from "../agentGrants/agentRunReadAllowancesStore.js";
 import { getAgentRunDetail } from "../agentRuns/agentRunDetail.js";
-import { getAgentRun } from "../agentRuns/agentRunsStore.js";
+import { createAgentRun, getAgentRun } from "../agentRuns/agentRunsStore.js";
 import { APP_MODULES, type AppModuleKey } from "../appModules/appModuleCatalog.js";
 import { isBlobHeldOnlyByHiddenItems } from "../blobs/closedBlobs.js";
 import {
@@ -67,9 +67,13 @@ import { listApprovalRequestsQueue, listApprovalRequestsQueuePage } from "../mcp
 import { getProjectAgentSummary } from "../mcp/projectAgentSummary.js";
 import { computeBadgeForUser, loadBadgeCounts } from "../notifications/badgeCount.js";
 import { handleNotificationFanoutTask } from "../notifications/notificationFanoutJob.js";
+import { patchNotificationPreferences } from "../notifications/notificationPreferencesStore.js";
 import {
   getNotificationById,
+  listResolvedNotificationIds,
   listUnreadNotificationsForUser,
+  markAllNotificationsRead,
+  resolveNotificationsBySource,
   visitNotification,
 } from "../notifications/notificationsStore.js";
 import type { PushSenders } from "../push/pushSenders.js";
@@ -109,9 +113,9 @@ import { searchItemGroups, type SearchItemGroupsInput } from "../search/searchIt
 import { validateSempMessageRefs } from "../semp/sempMessageRefs.js";
 import { resolveSempHistoryContexts } from "../semp/sempRefHistory.js";
 import { readSempRefContext } from "../semp/sempRefReadContext.js";
-import { getSempStatusReport } from "../semp/sempStatusReport.js";
+import { getSempStatusReport, readSempStatusReport } from "../semp/sempStatusReport.js";
 import { getSempStatusSummary } from "../semp/sempStatusSummary.js";
-import { listSempThreads } from "../semp/sempThreadsListStore.js";
+import { listSempThreads, type SempThreadListRow } from "../semp/sempThreadsListStore.js";
 import { listSempThreadMessages } from "../sempThreads/sempThreadsStore.js";
 import { getProfileAccountSummary } from "../tenancy/profileAccountSummary.js";
 import { computeDeleteImpact } from "../trash/deleteImpact.js";
@@ -130,6 +134,15 @@ import {
   type AppModuleLeakWorld,
 } from "../testSupport/appModuleLeakFixtures.js";
 import { seedGuidanceWithDriftFinding } from "../testSupport/appModuleLeakGuidance.js";
+import { seedAppModuleLeakRaised, type AppModuleLeakRaised } from "../testSupport/appModuleLeakRaised.js";
+import {
+  failReply,
+  nameTestProject,
+  raiseAtProject,
+  raisedIdsOf,
+  type RaisedAtProject,
+  type RaisedAtReply,
+} from "../testSupport/raisedProblemFixtures.js";
 import {
   createRuntimeRolePool,
   createTestProjectItem,
@@ -150,11 +163,14 @@ import type { DatabaseRow, ItemRow } from "../types.js";
 //
 // What this proves, and what it does not. The surfaces are the service calls an entry point makes (the generic reads of
 // the person, of an agent run's project and of an external client, the requested and the projected writes, the
-// membership writes of a curated view, the page calls, the Inbox card actions, the heartbeat tools, the trash, the Semp history and status, search, delete impact,
-// the Library locate, the origin of an item, the Inbox entries of a Journal day, the approval requests of a run with
-// their notifications, the system health report, the permission manifest of a project and the route handlers keyed by
-// the id of a system project, of one of its heartbeats or of one of its drift findings), so a gate removed from one of
-// them fails the row of that call. It does not drive the HTTP routes, the gateway's operations or the `/mcp` tools:
+// membership writes of a curated view, the page calls, the Inbox card actions, the heartbeat tools, the trash, the Semp
+// history, status and threads list, the problems and notifications that a failed heartbeat, reply, run or guidance
+// finding of a system project raised and the last activity of the agents service that a run of such a project or
+// heartbeat moves, search, delete impact, the Library locate, the origin of an item, the Inbox entries of a Journal
+// day, the approval requests of a run with their notifications, the system health report, the permission manifest of a
+// project and the route handlers keyed by the id of a system project, of one of its heartbeats or of one of its drift
+// findings), so a gate removed from one of them fails the row of that call. It does not drive the HTTP routes, the
+// gateway's operations or the `/mcp` tools:
 // their wiring is checked by `appModulesBypassRoutes.test.ts` and `genericOperationAppModules.test.ts`. The Inbox tick
 // (`readTickSnapshot` is private to its action), the notification writers that are given a database, and the realtime
 // channels (`appModulesLeakMatrixRealtime.test.ts`) have their own tests, and a gate that only they reach is not
@@ -199,11 +215,20 @@ let dataPool: Pool;
 let world: AppModuleLeakWorld;
 const fixtures = new Map<AppModuleKey, AppModuleLeakData>();
 const channels = new Map<AppModuleKey, AppModuleLeakChannels>();
+const raised = new Map<AppModuleKey, AppModuleLeakRaised>();
 /**
  * A project that owns no database, with a user's heartbeat that watches nothing, guidance and a drift finding, for the
- * routes keyed by a project id.
+ * routes keyed by a project id. Every raise point has failed at it, as it has at each app module's system project, so
+ * that what an app module hides can be told from what any project raises.
  */
-let control: { projectItemId: string; heartbeatId: string; findingId: string };
+let control: {
+  projectItemId: string;
+  heartbeatId: string;
+  findingId: string;
+  raised: RaisedAtProject;
+  /** A reply that failed in an ordinary chat thread, which no app module hides. */
+  chatReply: RaisedAtReply;
+};
 
 const inTenant = <T>(fn: () => Promise<T>): Promise<T> => runInTenant(world.tenantId, fn);
 const inTransaction = <T>(fn: (client: PoolClient) => Promise<T>): Promise<T> =>
@@ -220,8 +245,10 @@ beforeAll(async () => {
     const data = await seedAppModuleLeakData(world, key);
     fixtures.set(key, data);
     channels.set(key, await seedAppModuleLeakChannels(world, data));
+    raised.set(key, await seedAppModuleLeakRaised(world, data));
   }
   const projectItemId = await inTenant(() => createTestProjectItem(dataPool));
+  await nameTestProject(world, projectItemId, "Control project");
   const heartbeat = await inTenant(() =>
     withTransaction(dataPool, (client) =>
       createHeartbeat(client, {
@@ -234,7 +261,13 @@ beforeAll(async () => {
     ),
   );
   const { findingId } = await seedGuidanceWithDriftFinding(world, projectItemId, "control");
-  control = { projectItemId, heartbeatId: heartbeat.id, findingId };
+  control = {
+    projectItemId,
+    heartbeatId: heartbeat.id,
+    findingId,
+    raised: await raiseAtProject(world, { id: projectItemId, heartbeatId: heartbeat.id }),
+    chatReply: await failReply(world),
+  };
 }, SEEDING_TEST_TIMEOUT_MS);
 
 afterEach(async () => {
@@ -1652,6 +1685,35 @@ function approvalIdsOf(f: AppModuleLeakData) {
   };
 }
 
+/** What failed at the app module's system project and at the heartbeat of the agent's project that watches its database. */
+function raisedOf(f: AppModuleLeakData): AppModuleLeakRaised {
+  const found = raised.get(f.appModule);
+  if (!found) throw new Error(`What was raised for ${f.appModule} was not seeded`);
+  return found;
+}
+
+/** The ids of the problems, notifications, runs and tick threads that `raisedOf` names, and of what the control project raised. */
+function raisedIdsOfModule(f: AppModuleLeakData) {
+  const { project, watching } = raisedOf(f);
+  return {
+    hidden: raisedIdsOf({ project, heartbeats: [watching] }),
+    visible: raisedIdsOf({ project: control.raised, replies: [control.chatReply] }),
+  };
+}
+
+/** The name the problems of the app module's system project carry as their project. */
+function systemProjectNameOf(f: AppModuleLeakData): string {
+  const name = f.systemProject.properties["name"];
+  if (typeof name !== "string" || name === "") throw new Error(`The system project of ${f.appModule} has no name`);
+  return name;
+}
+
+/** The values of `values` that `answer` names, whichever case it writes them in. */
+function namedIn(answer: unknown, values: readonly string[]): string[] {
+  const text = LOWER(JSON.stringify(answer));
+  return values.filter((value) => text.includes(LOWER(value)));
+}
+
 const PUSH_AT = new Date("2026-10-16T14:00:00+02:00");
 const PUSH_ENDPOINT = `https://push.example/${randomUUID()}`;
 
@@ -1673,6 +1735,29 @@ async function pushedOf(ids: readonly string[]): Promise<string[]> {
     await inTenant(() => handleNotificationFanoutTask(dataPool, { notificationId }, senders));
   }
   return sendWebPush.mock.calls.map(([, payload]) => payload.notificationId).sort();
+}
+
+/**
+ * The last activity of the `agents` service of the status report before a run starts, and whether the run moves it. The
+ * run starts in a transaction that is rolled back, so it is the newest run of the world: it moves the time exactly when
+ * it is a run the person may be told of.
+ */
+async function lastActivityMovedBy(run: {
+  projectItemId: string;
+  heartbeatId?: string;
+  triggeredBy: "supervisor" | "heartbeat";
+}) {
+  return observed(async (client) => {
+    const lastActivity = async (): Promise<string | null> => {
+      const { report } = await readSempStatusReport(client);
+      const agents = report.services.find((service) => service.key === "agents");
+      if (!agents) throw new Error("The status report has no agents service");
+      return agents.lastActivityAt;
+    };
+    const before = await lastActivity();
+    await createAgentRun(client, { ...run, task: "Look around" });
+    return { before, moved: (await lastActivity()) !== before };
+  });
 }
 
 /** What the detail of each run counts and lists of its approval requests, and the status it still shows. */
@@ -1948,7 +2033,10 @@ const SURFACES: Surface[] = [
       // on the Journal day), the pending request of an MCP run that deletes its item (an approval card) and its
       // automation problem are not counted.
       expect(closedSummary.inboxPending).toBe(openSummary.inboxPending - 6);
-      expect(closedSummary.problemCount).toBe(openSummary.problemCount - 1);
+      // The problems that a failed heartbeat, run or guidance finding of its system project raised are not counted either.
+      expect(closedSummary.problemCount).toBe(
+        openSummary.problemCount - 1 - raisedIdsOfModule(f).hidden.activeProblems.length,
+      );
     },
   }),
 
@@ -2796,22 +2884,227 @@ const SURFACES: Surface[] = [
     }),
     shows: (f) => [f.item.id, ...f.notificationIds],
     expectClosed: (closed, open, f) => {
-      // The automation problem of the item is not counted, listed or announced.
-      expect(okOf(closed.summary).activeCount).toBe(okOf(open.summary).activeCount - 1);
-      expect(okOf(closed.report).activeCount).toBe(okOf(open.report).activeCount - 1);
-      expect(okOf(closed.report).problems).toHaveLength(okOf(open.report).problems.length - 1);
-      // The problem that recovered once is not listed as resolved either.
+      // The automation problem of the item is not counted, listed or announced, nor are the problems that a failed
+      // heartbeat, run or guidance finding of the system project raised.
+      const { hidden } = raisedIdsOfModule(f);
+      const problems = 1 + hidden.activeProblems.length;
+      expect(okOf(closed.summary).activeCount).toBe(okOf(open.summary).activeCount - problems);
+      expect(okOf(closed.report).activeCount).toBe(okOf(open.report).activeCount - problems);
+      expect(okOf(closed.report).problems).toHaveLength(okOf(open.report).problems.length - problems);
+      // The problem that recovered once, and the one of a dismissed finding, are not listed as resolved either.
       expect(okOf(open.report).resolvedRecent.length).toBeGreaterThan(0);
-      expect(okOf(closed.report).resolvedRecent).toHaveLength(okOf(open.report).resolvedRecent.length - 1);
-      expect(okOf(closed.profile).problemCount).toBe(okOf(open.profile).problemCount - 1);
-      // And the notifications of the approval requests that name the app module's data.
+      expect(okOf(closed.report).resolvedRecent).toHaveLength(
+        okOf(open.report).resolvedRecent.length - 1 - hidden.resolvedProblems.length,
+      );
+      expect(okOf(closed.profile).problemCount).toBe(okOf(open.profile).problemCount - problems);
+      // And the notifications of the approval requests that name the app module's data, and the ones the failures raised.
       expect(okOf(closed.unread)).toHaveLength(
-        okOf(open.unread).length - f.notificationIds.length - approvalIdsOf(f).notifications.length,
+        okOf(open.unread).length -
+          f.notificationIds.length -
+          approvalIdsOf(f).notifications.length -
+          hidden.notifications.length,
       );
       // Its notifications are not found by their ids, and a visit does not read them.
       expect(closed.byId).toEqual(f.notificationIds.map(() => ({ ok: null })));
       expect(closed.visited).toEqual(f.notificationIds.map(() => ({ ok: null })));
       expect(open.visited).toEqual(f.notificationIds.map((id) => ({ ok: id })));
+    },
+  }),
+
+  defineSurface({
+    name: "the raised problems and notifications",
+    observe: async (f) => {
+      // What a failed heartbeat, run or guidance finding of the system project raised, and of the control project.
+      const { hidden, visible } = raisedIdsOfModule(f);
+      // The problems are warnings, and the default level pushes only critical ones.
+      await inTransaction((client) => patchNotificationPreferences(client, world.userId, { problemsLevel: "all" }));
+      const asked = [...hidden.notifications, ...visible.notifications];
+      return {
+        report: await read(() => getSempStatusReport(dataPool)),
+        summary: await read(() => getSempStatusSummary(dataPool)),
+        overview: await read(() => getOverviewSummary(dataPool, { ownerUserId: world.userId })),
+        profile: await read(() => getProfileAccountSummary(dataPool, { userId: world.userId })),
+        unread: await read(() => inTransaction((client) => listUnreadNotificationsForUser(client, world.userId))),
+        byId: await Promise.all(
+          asked.map((id) => read(() => inTransaction((client) => getNotificationById(client, id)))),
+        ),
+        visited: await Promise.all(
+          asked.map((id) =>
+            observed(async (client) => (await visitNotification(client, world.userId, id))?.id ?? null),
+          ),
+        ),
+        // What a mark-all-read would read, and what the resolved list holds once every raised notification is resolved
+        // by its source, as its recovery does. Both are rolled back.
+        markedRead: await observed(async (client) =>
+          (await markAllNotificationsRead(client, world.userId)).map(({ id }) => id).sort(),
+        ),
+        resolved: await observed(async (client) => {
+          for (const { sourceTable, sourceId } of [...hidden.notificationSources, ...visible.notificationSources]) {
+            await resolveNotificationsBySource(client, { sourceTable, sourceId });
+          }
+          return (await listResolvedNotificationIds(client, world.userId, "2000-01-01T00:00:00.000Z", 500)).map(
+            ({ id }) => id,
+          );
+        }),
+        pushed: await pushedOf(asked),
+        // A run of the system project, and one of the visible project's heartbeat that watches its database.
+        lastActivity: {
+          system: await lastActivityMovedBy({ projectItemId: f.systemProject.id, triggeredBy: "supervisor" }),
+          watching: await lastActivityMovedBy({
+            projectItemId: world.agent.projectItemId,
+            heartbeatId: f.watchingHeartbeatId,
+            triggeredBy: "heartbeat",
+          }),
+        },
+      };
+    },
+    shows: (f) => {
+      const { hidden } = raisedIdsOfModule(f);
+      return [
+        ...hidden.activeProblems,
+        ...hidden.resolvedProblems,
+        ...hidden.notifications,
+        ...hidden.sources,
+        ...raisedOf(f).heartbeatNames,
+        systemProjectNameOf(f),
+      ];
+    },
+    expectClosed: (closed, open, f) => {
+      const { hidden, visible } = raisedIdsOfModule(f);
+      const listed = (report: Plain<Awaited<ReturnType<typeof getSempStatusReport>>>) =>
+        report.problems.map(({ id }) => id);
+      const resolved = (report: Plain<Awaited<ReturnType<typeof getSempStatusReport>>>) =>
+        report.resolvedRecent.map(({ id }) => id);
+      const [openReport, closedReport] = [okOf(open.report), okOf(closed.report)];
+
+      // Every problem is listed while the app module is on, and only the app module's own leave with it, besides the
+      // automation problem of the item and the one that recovered, which another gate hides.
+      expect(listed(openReport)).toEqual(expect.arrayContaining([...hidden.activeProblems, ...visible.activeProblems]));
+      expect(resolved(openReport)).toEqual(
+        expect.arrayContaining([...hidden.resolvedProblems, ...visible.resolvedProblems]),
+      );
+      expect(listed(closedReport).filter((id) => hidden.activeProblems.includes(id))).toEqual([]);
+      expect(resolved(closedReport).filter((id) => hidden.resolvedProblems.includes(id))).toEqual([]);
+      expect(listed(closedReport)).toEqual(expect.arrayContaining(visible.activeProblems));
+      expect(resolved(closedReport)).toEqual(expect.arrayContaining(visible.resolvedProblems));
+      expect(without(without(listed(openReport), hidden.activeProblems), listed(closedReport))).toHaveLength(1);
+      expect(without(without(resolved(openReport), hidden.resolvedProblems), resolved(closedReport))).toHaveLength(1);
+      // Nor do they name the project, its heartbeats, a run or a thread, whether as a name or as an action.
+      expect(openReport.problems.map(({ projectName }) => projectName)).toContain(systemProjectNameOf(f));
+      expect(closedReport.problems.map(({ projectName }) => projectName)).not.toContain(systemProjectNameOf(f));
+      expect(namedIn(closedReport, [...hidden.sources, ...raisedOf(f).heartbeatNames, systemProjectNameOf(f)])).toEqual(
+        [],
+      );
+
+      // Every count is the report's, with the app module on and with it off.
+      for (const answer of [open, closed]) {
+        const count = okOf(answer.report).activeCount;
+        expect(okOf(answer.report).problems).toHaveLength(count);
+        expect(okOf(answer.summary).activeCount).toBe(count);
+        expect(okOf(answer.overview).problemCount).toBe(count);
+        expect(okOf(answer.profile).problemCount).toBe(count);
+      }
+
+      // The notifications are listed while it is on, and not found, read by a visit or pushed while it is off. The ones
+      // of the control project, which is no app module's, answer as they did.
+      const unreadIds = (answer: typeof open) => okOf(answer.unread).map(({ id }) => id);
+      expect(unreadIds(open)).toEqual(expect.arrayContaining([...hidden.notifications, ...visible.notifications]));
+      expect(unreadIds(closed).filter((id) => hidden.notifications.includes(id))).toEqual([]);
+      expect(unreadIds(closed)).toEqual(expect.arrayContaining(visible.notifications));
+      const [hiddenCount, visibleCount] = [hidden.notifications.length, visible.notifications.length];
+      const found = (answer: typeof open.byId) => answer.map((entry) => okOf(entry) !== null);
+      expect(found(open.byId)).toEqual(Array.from({ length: hiddenCount + visibleCount }, () => true));
+      expect(found(closed.byId)).toEqual([
+        ...Array.from({ length: hiddenCount }, () => false),
+        ...Array.from({ length: visibleCount }, () => true),
+      ]);
+      expect(closed.visited).toEqual([
+        ...hidden.notifications.map(() => ({ ok: null })),
+        ...visible.notifications.map((id) => ({ ok: id })),
+      ]);
+      expect(open.pushed).toEqual([...hidden.problemNotifications, ...visible.problemNotifications].sort());
+      expect(closed.pushed).toEqual([...visible.problemNotifications].sort());
+      expect(namedIn(closed.unread, [...hidden.notifications, ...hidden.sources])).toEqual([]);
+
+      // A mark-all-read reads the ones the person sees and leaves the others unread, and the resolved list holds the
+      // others only once the app module is on.
+      expect(okOf(open.markedRead)).toEqual(
+        expect.arrayContaining([...hidden.notifications, ...visible.notifications]),
+      );
+      expect(okOf(closed.markedRead).filter((id) => hidden.notifications.includes(id))).toEqual([]);
+      expect(okOf(closed.markedRead)).toEqual(expect.arrayContaining(visible.notifications));
+      expect(okOf(open.resolved)).toEqual(expect.arrayContaining([...hidden.notifications, ...visible.notifications]));
+      expect(okOf(closed.resolved).filter((id) => hidden.notifications.includes(id))).toEqual([]);
+      expect(okOf(closed.resolved)).toEqual(expect.arrayContaining(visible.notifications));
+
+      // A run that starts at the system project, or at the heartbeat that watches the database, moves the last activity
+      // of the agents service while the app module is on. While it is off the time stays that of the newest run the
+      // person may be told of, which is the one the world holds with the app module on as well.
+      for (const probe of ["system", "watching"] as const) {
+        const [openProbe, closedProbe] = [okOf(open.lastActivity[probe]), okOf(closed.lastActivity[probe])];
+        expect(openProbe.before).not.toBeNull();
+        expect(openProbe.moved).toBe(true);
+        expect(closedProbe).toEqual({ before: openProbe.before, moved: false });
+      }
+    },
+  }),
+
+  defineSurface({
+    name: "the Semp threads list",
+    observe: async (f) => {
+      const listed = (input: { kinds?: SempThreadListRow["kind"][]; search?: string } = {}) =>
+        read(() =>
+          inTransaction((client) =>
+            listSempThreads(client, {
+              kinds: input.kinds ?? ["chat", "item", "tick"],
+              subjectInboxItemId: null,
+              search: input.search ?? null,
+              cursor: null,
+              limit: 200,
+              locale: "en",
+            }),
+          ),
+        );
+      const { heartbeatNames } = raisedOf(f);
+      const all = okOf(await listed()).rows;
+      return {
+        // The threads of every kind, by id and kind: the Inbox card threads the list shows carry the ids of cards that
+        // the Inbox's own gates close, which this surface does not decide.
+        threads: all.map(({ id, kind }) => ({ id, kind })),
+        ticks: await listed({ kinds: ["tick"] }),
+        // A search by the name of each failing heartbeat, which its tick thread carries as its title.
+        searches: await Promise.all(heartbeatNames.map((name) => listed({ search: name }))),
+        controlSearch: await listed({ search: "Control check" }),
+      };
+    },
+    shows: (f) => {
+      const { project, watching, heartbeatNames } = raisedOf(f);
+      return [project.heartbeat.threadId, watching.threadId, ...heartbeatNames];
+    },
+    expectClosed: (closed, open, f) => {
+      const { project, watching, heartbeatNames } = raisedOf(f);
+      // The tick thread of the heartbeat of the system project, and of the heartbeat of a visible project whose rule
+      // names the database, are the ones of the app module.
+      const hiddenThreads = [project.heartbeat.threadId, watching.threadId];
+      const rowsOf = (answer: typeof open.ticks) => okOf(answer).rows;
+      expect(open.threads.map(({ id }) => id)).toEqual(expect.arrayContaining(hiddenThreads));
+      expect(closed.threads).toEqual(open.threads.filter(({ id }) => !hiddenThreads.includes(id)));
+      expect(rowsOf(closed.ticks)).toEqual(rowsOf(open.ticks).filter(({ id }) => !hiddenThreads.includes(id)));
+      // The control project's tick thread, and those of the other app modules, are still listed.
+      const others = APP_MODULES.filter(({ key }) => key !== f.appModule).flatMap(({ key }) => {
+        const other = raised.get(key);
+        return other === undefined ? [] : [other.project.heartbeat.threadId, other.watching.threadId];
+      });
+      expect(rowsOf(closed.ticks).map(({ id }) => id)).toEqual(
+        expect.arrayContaining([control.raised.heartbeat.threadId, ...others]),
+      );
+      expect(rowsOf(open.controlSearch).map(({ id }) => id)).toEqual([control.raised.heartbeat.threadId]);
+      expect(closed.controlSearch).toEqual(open.controlSearch);
+      // A search for the name of a heartbeat finds its tick thread while the app module is on, and nothing while it is off.
+      expect(open.searches.map((answer) => rowsOf(answer).map(({ title }) => title))).toEqual(
+        heartbeatNames.map((name) => [name]),
+      );
+      expect(closed.searches.map((answer) => rowsOf(answer))).toEqual(heartbeatNames.map(() => []));
     },
   }),
 
