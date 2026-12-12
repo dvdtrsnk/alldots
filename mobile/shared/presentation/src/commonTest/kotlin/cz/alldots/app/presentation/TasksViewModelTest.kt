@@ -54,6 +54,8 @@ class TasksViewModelTest : MainDispatcherTest() {
         val late = vm.rows(TaskSectionKind.TODAY).last()
         assertEquals("2026-10-13", late.movedFrom)
         assertEquals("Alldots iOS", late.projectTitle)
+        assertEquals("#007AFF", late.projectColor)
+        assertNull(vm.rows(TaskSectionKind.TODAY).first { it.id == "b" }.projectColor)
         assertFalse(late.overdue)
         assertEquals(3, state.openCount)
         assertEquals(

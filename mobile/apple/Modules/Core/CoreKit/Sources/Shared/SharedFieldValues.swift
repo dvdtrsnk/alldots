@@ -4,7 +4,7 @@
 extension FieldOption {
 
     init(_ option: SharedSDK.OptionView) {
-        self.init(key: option.key, label: option.label, color: option.color)
+        self.init(key: option.key, label: option.label, color: option.color, icon: option.icon)
     }
 }
 

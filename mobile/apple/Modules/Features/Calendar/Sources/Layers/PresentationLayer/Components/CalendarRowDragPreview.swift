@@ -119,13 +119,13 @@ private extension CalendarRowDragPreview {
 
     /// The task as the block it would become, the minutes it would start at in the gutter beside it.
     func block(start: Int) -> some View {
-        let end = start + CalendarRowDragPreview.shortBlockMinutes
-        let height = geometry.blockHeight(start: start, end: end)
+        let end = start + CalendarGeometry.shortBlockMinutes
         let top = timelineTop() + geometry.y(minutes: start)
         let item = CalendarItem(
             id: row.taskId, kind: .task, title: row.title, color: host?.color ?? "#8E8E93", date: day,
             allDay: false, startMinutes: start, endMinutes: end, done: row.done
         )
+        let height = geometry.blockHeight(of: item, start: start, end: end)
         return ZStack(alignment: .topLeading) {
             // Only the minutes, as the system Calendar labels a held block; on the full hour its own label says it.
             if start % 60 != 0 {
@@ -183,8 +183,6 @@ private extension CalendarRowDragPreview {
 // MARK: - Constants
 extension CalendarRowDragPreview {
 
-    /// How long a task without an end is drawn, as the shared layer plans it.
-    static let shortBlockMinutes = 30
     /// The quarter hours a dropped task is planned at, as the shared layer snaps it.
     static let stepMinutes = 15
     /// How far above the finger the card floats, so the finger does not hide it.
@@ -194,6 +192,6 @@ extension CalendarRowDragPreview {
     /// the day, as the shared layer plans a dropped task.
     static func snapped(_ minutes: Int) -> Int {
         let steps = Int((Double(minutes) / Double(stepMinutes)).rounded())
-        return min(max(steps * stepMinutes, 0), CalendarGeometry.minutesPerDay - shortBlockMinutes)
+        return min(max(steps * stepMinutes, 0), CalendarGeometry.minutesPerDay - CalendarGeometry.shortBlockMinutes)
     }
 }

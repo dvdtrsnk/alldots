@@ -24,7 +24,7 @@ struct TaskRowView: View {
             checkbox
             VStack(alignment: .leading, spacing: 2) {
                 title
-                if !meta.isEmpty { Text(meta).font(.subheadline).foregroundStyle(metaStyle) }
+                if !meta.isEmpty { metaText.font(.subheadline) }
             }
             Spacer(minLength: 0)
             if row.flagged {
@@ -76,6 +76,17 @@ private extension TaskRowView {
             .buttonStyle(.borderless)
             .accessibilityLabel(detailsLabel)
             .accessibilityIdentifier(TasksIdentifiers.detailsPrefix + row.id)
+    }
+
+    /// The line under the title, with the project's name in the project's color when it has one.
+    var metaText: Text {
+        guard let title = row.projectTitle, let color = Color(hex: row.projectColor),
+              let range = meta.range(of: title) else {
+            return Text(meta).foregroundStyle(metaStyle)
+        }
+        return Text(String(meta[..<range.lowerBound])).foregroundStyle(metaStyle)
+            + Text(title).foregroundStyle(color)
+            + Text(String(meta[range.upperBound...])).foregroundStyle(metaStyle)
     }
 
     var metaStyle: Color {

@@ -111,7 +111,7 @@ private extension CalendarTimelineView {
         let columns = max(item.columns, 1)
         let columnWidth = width / CGFloat(columns)
         let stepIn = CGFloat(item.depth) * Self.cascadeStep
-        let height = geometry.blockHeight(start: range.start, end: range.end)
+        let height = geometry.blockHeight(of: item, start: range.start, end: range.end)
         let selected = selectedItemId == item.id
         let dragging = drag?.itemId == item.id
         let target = drag?.intoEventId == item.id
@@ -170,7 +170,7 @@ private extension CalendarTimelineView {
         if let drag, drag.date == day.date, !drag.allDay, drag.intoEventId == nil,
             let item = day.items.first(where: { $0.id == drag.itemId }),
             let start = item.startMinutes, let end = item.endMinutes {
-            let height = geometry.blockHeight(start: start, end: end)
+            let height = geometry.blockHeight(of: item, start: start, end: end)
             RoundedRectangle(cornerRadius: 6)
                 .fill(item.tint.opacity(0.25))
                 .frame(width: max(width / CGFloat(max(item.columns, 1)) - 2, 0), height: height)
@@ -367,7 +367,7 @@ private extension CalendarTimelineView {
             let columnWidth = width / CGFloat(max(item.columns, 1))
             let left = CGFloat(item.column) * columnWidth + CGFloat(item.depth) * Self.cascadeStep
             let blockTop = geometry.y(minutes: range.start)
-            let blockBottom = blockTop + geometry.blockHeight(start: range.start, end: range.end)
+            let blockBottom = blockTop + geometry.blockHeight(of: item, start: range.start, end: range.end)
             return left < labelWidth && blockTop < top + Self.labelHeight && blockBottom > top
         }
     }

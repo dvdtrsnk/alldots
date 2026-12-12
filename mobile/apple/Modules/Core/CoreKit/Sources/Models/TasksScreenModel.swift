@@ -46,6 +46,8 @@ public struct TaskRow: Equatable, Sendable, Identifiable {
     public let timeTo: String?
     public let movedFrom: String?
     public let projectTitle: String?
+    /// The project's `#RRGGBB` colour, which its area gives it.
+    public let projectColor: String?
     public let repeats: TaskRepeat
     /// The rule of a repeating task, for its label; `nil` when it does not repeat.
     public let repeatRule: RepeatRule?
@@ -64,6 +66,7 @@ public struct TaskRow: Equatable, Sendable, Identifiable {
         timeTo: String? = nil,
         movedFrom: String? = nil,
         projectTitle: String? = nil,
+        projectColor: String? = nil,
         repeats: TaskRepeat = .never,
         repeatRule: RepeatRule? = nil,
         overdue: Bool = false,
@@ -79,6 +82,7 @@ public struct TaskRow: Equatable, Sendable, Identifiable {
         self.timeTo = timeTo
         self.movedFrom = movedFrom
         self.projectTitle = projectTitle
+        self.projectColor = projectColor
         self.repeats = repeats
         self.repeatRule = repeatRule
         self.overdue = overdue

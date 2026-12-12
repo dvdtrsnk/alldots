@@ -32,6 +32,14 @@ final class SharedCollectionActionMappingTests: XCTestCase {
             action(.moveToSection(itemId: "p1", fromSection: "client", toSection: "")) as? NSObject,
             SharedSDK.CollectionActionMoveToSection(itemId: "p1", from: "client", to: "")
         )
+        XCTAssertEqual(
+            action(.editSection(key: "home", label: "Domov", color: "#EB4D3D", icon: "house.fill")) as? NSObject,
+            SharedSDK.CollectionActionEditSection(key: "home", label: "Domov", color: "#EB4D3D", icon: "house.fill")
+        )
+        XCTAssertEqual(
+            action(.editSection(key: "home", label: nil, color: nil, icon: nil)) as? NSObject,
+            SharedSDK.CollectionActionEditSection(key: "home", label: nil, color: nil, icon: nil)
+        )
     }
 
     @MainActor
@@ -109,7 +117,7 @@ final class SharedCollectionActionMappingTests: XCTestCase {
     }
 
     func testFieldContentMapsEveryContent() {
-        let option = SharedSDK.OptionView(key: "a", label: "A", color: nil)
+        let option = SharedSDK.OptionView(key: "a", label: "A", color: nil, icon: nil)
         let target = SharedSDK.TargetView(id: "t", databaseKey: "companies", title: "Novák Web", color: "#5856D6")
         XCTAssertEqual(CoreKit.FieldContent(SharedSDK.FieldContentEmpty.shared), .empty)
         XCTAssertEqual(CoreKit.FieldContent(SharedSDK.FieldContentText(text: "x")), .text("x"))

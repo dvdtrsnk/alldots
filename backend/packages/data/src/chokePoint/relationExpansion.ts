@@ -9,6 +9,7 @@ import type {
 import type { CollectionMetadataResolver } from "../manifest/collectionMetadata.js";
 import type { ItemRow, PropertyRow } from "../types.js";
 import { ValidationError } from "../errors.js";
+import { PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { listPropertiesByDatabases } from "./propertiesStore.js";
 import { projectItemForRead } from "./hooks.js";
 import { listUnreadableDatabaseIds, type DatabaseReader } from "../agentGrants/agentDatabaseAccess.js";
@@ -324,6 +325,9 @@ export async function expandItemRelations(
           const resolved = typeof value === "string" && value.trim() !== "" ? value : fallback[key];
           if (typeof resolved === "string" && resolved !== "") look[key] = resolved;
         }
+        const areaColor =
+          db.owner_module_id === PROJECTS_MODULE_ID ? firstAreaColor(schema, target.properties) : undefined;
+        if (areaColor !== undefined) look.color = areaColor;
         return {
           id: target.id,
           databaseId: target.databaseId,
@@ -338,4 +342,25 @@ export async function expandItemRelations(
     }
     return { ...item, relations, relationsTruncated };
   });
+}
+
+/**
+ * The colour of the first Area (a `tags` option) of a Project that has one. It wins over the Project's own `color`,
+ * so recolouring an Area recolours every place that shows its Projects without rewriting any of them.
+ */
+function firstAreaColor(schema: PropertyRow[], properties: Record<string, unknown>): string | undefined {
+  const options = schema.find((property) => property.key === "tags")?.config.options;
+  const keys = properties.tags;
+  if (!Array.isArray(options) || !Array.isArray(keys)) return undefined;
+  const colors = new Map<string, string>();
+  for (const option of options as unknown[]) {
+    if (typeof option !== "object" || option === null) continue;
+    const { key, color } = option as { key?: unknown; color?: unknown };
+    if (typeof key === "string" && typeof color === "string" && color !== "") colors.set(key, color);
+  }
+  for (const key of keys as unknown[]) {
+    const color = typeof key === "string" ? colors.get(key) : undefined;
+    if (color !== undefined) return color;
+  }
+  return undefined;
 }

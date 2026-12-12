@@ -384,7 +384,7 @@ export function createPropertyOps(deps: Pick<ChokePointDeps, "pool" | "computedK
      */
     async addPropertyOption(
       propertyId: string,
-      input: { label: string; color?: string },
+      input: { label: string; color?: string; icon?: string },
       actingUserId?: string,
     ): Promise<ResolvedOption> {
       const catalogResolver = await getOptionCatalogResolver();
@@ -401,7 +401,7 @@ export function createPropertyOps(deps: Pick<ChokePointDeps, "pool" | "computedK
     async updatePropertyOption(
       propertyId: string,
       optionKey: string,
-      patch: { label?: string; color?: string },
+      patch: { label?: string; color?: string; icon?: string | null },
       locale: string,
       actingUserId?: string,
     ): Promise<ResolvedOption> {

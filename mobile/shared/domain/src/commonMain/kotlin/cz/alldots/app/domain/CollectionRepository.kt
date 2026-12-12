@@ -93,14 +93,15 @@ interface PropertyWrites {
     suspend fun addOption(property: CollectionProperty, label: String): RepositoryResult<PropertyOption>
 
     /**
-     * Writes a new [label], a new [color] (`#RRGGBB`) or both of the choice [key] of [property]; a `null` leaves that
-     * part as it is, and the key itself never changes.
+     * Writes a new [label], a new [color] (`#RRGGBB`), a new [icon] (an SF Symbol name or an emoji) or any of them of
+     * the choice [key] of [property]; a `null` leaves that part as it is, and the key itself never changes.
      */
     suspend fun updateOption(
         property: CollectionProperty,
         key: String,
         label: String?,
         color: String?,
+        icon: String?,
     ): RepositoryResult<PropertyOption>
 
     /** Removes the choice [key] of [property], and with it the key from the value of every item that holds it. */

@@ -149,7 +149,7 @@ describe("database routes (issue #240)", () => {
       .parse(await response.json());
     expect(
       ["pinnedOrder", "color", "tags"].map((key) => body.properties.find((property) => property.key === key)?.label),
-    ).toEqual(["Pořadí připnutí", "Barva", "Štítky"]);
+    ).toEqual(["Pořadí připnutí", "Barva", "Oblasti"]);
   });
 
   it("returns 400 validation_failed naming 'id' for a non-UUID database id", async () => {

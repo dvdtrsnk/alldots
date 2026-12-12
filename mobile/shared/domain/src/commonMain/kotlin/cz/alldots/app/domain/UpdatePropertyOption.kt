@@ -11,8 +11,9 @@ class UpdatePropertyOption(private val reads: CollectionReads, private val write
         key: String,
         label: String?,
         color: String?,
+        icon: String? = null,
     ): RepositoryResult<PropertyOption> {
-        val updated = writes.updateOption(property, key, label, color)
+        val updated = writes.updateOption(property, key, label, color, icon)
         if (updated is RepositoryResult.Content) reads.refreshSchema()
         return updated
     }

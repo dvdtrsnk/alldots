@@ -237,23 +237,36 @@ export const PropertyOptionLabelSchema = z
   .max(PROPERTY_OPTION_LABEL_MAX_LENGTH)
   .refine(isStorableInJsonb, "label must not hold U+0000 or a surrogate without its pair");
 
+/**
+ * Option icon: an SF Symbol name (`house.fill`) or an emoji, 1 to 32 UTF-16 code units and storable in `jsonb`. The
+ * clients decide which they can draw; `null` on an update clears it.
+ */
+export const PropertyOptionIconSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(32)
+  .refine(isStorableInJsonb, "icon must not hold U+0000 or a surrogate without its pair");
+
 /** The operation derives the option key from `label`. */
 export const PropertyOptionAddInputSchema = z
   .object({
     propertyId: canonicalUuid,
     label: PropertyOptionLabelSchema,
     color: DatabaseColorSchema.optional(),
+    icon: PropertyOptionIconSchema.optional(),
   })
   .strict();
 export type PropertyOptionAddInput = z.infer<typeof PropertyOptionAddInputSchema>;
 
-/** The option key itself never changes. An input with neither `label` nor `color` is refused by the operation. */
+/** The option key itself never changes. An input with none of `label`, `color` and `icon` is refused by the operation. */
 export const PropertyOptionUpdateInputSchema = z
   .object({
     propertyId: canonicalUuid,
     key: z.string().min(1),
     label: PropertyOptionLabelSchema.optional(),
     color: DatabaseColorSchema.optional(),
+    icon: PropertyOptionIconSchema.nullable().optional(),
   })
   .strict();
 export type PropertyOptionUpdateInput = z.infer<typeof PropertyOptionUpdateInputSchema>;

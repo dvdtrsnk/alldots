@@ -33,7 +33,7 @@ struct CalendarTimelineColors: View {
                     x: CalendarGeometry.gutter + CGFloat(item.column) * columnWidth + stepIn,
                     y: geometry.y(minutes: start),
                     width: max(columnWidth - stepIn - 2, 0),
-                    height: geometry.blockHeight(start: start, end: item.endMinutes ?? start)
+                    height: geometry.blockHeight(of: item, start: start, end: item.endMinutes ?? start)
                 )
                 context.fill(Path(rect), with: .color(item.tint.opacity(item.isTask ? 0.08 : 0.16)))
                 if !item.isTask {

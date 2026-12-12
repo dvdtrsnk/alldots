@@ -54,6 +54,8 @@ data class CollectionSection(
     val label: String,
     val color: String?,
     val rows: List<CollectionRow>,
+    /** The icon of an area section: an SF Symbol name or an emoji; `null` for a section without one. */
+    val icon: String? = null,
 )
 
 /** One choice of the filter sheet. [count] is `null` where the server counts nothing (a relative date). */

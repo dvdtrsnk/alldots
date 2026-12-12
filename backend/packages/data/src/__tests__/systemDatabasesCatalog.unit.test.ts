@@ -31,8 +31,8 @@ describe("systemDatabases reference i18n catalog (issue #236)", () => {
 
     expect(catalogs?.en["database.areas.name"]).toBeUndefined();
 
-    expect(catalogs?.en["property.projects.tags.name"]).toBe("Tags");
-    expect(catalogs?.cs["property.projects.tags.name"]).toBe("Štítky");
+    expect(catalogs?.en["property.projects.tags.name"]).toBe("Areas");
+    expect(catalogs?.cs["property.projects.tags.name"]).toBe("Oblasti");
 
     expect(catalogs?.en["database.notARealDatabase.name"]).toBeUndefined();
   });

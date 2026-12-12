@@ -83,6 +83,21 @@ class CalendarViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `a task is coloured by its project and grey without one`() = runTest(dispatcher) {
+        val inProject = entry(
+            "project-task",
+            CalendarEntryKind.TASK,
+            schedule("15:00", null),
+            calendarId = "tasks",
+            projectColor = "#34C759",
+        )
+        serve(INVOICE, inProject)
+        val vm = loaded()
+        assertEquals("#8E8E93", vm.item("invoice").color)
+        assertEquals("#34C759", vm.item("project-task").color)
+        vm.close()
+    }
+
     @Test fun `items are laid out beside the ones they overlap and coloured by their calendar`() = runTest(dispatcher) {
         serve(MEETING, LUNCH, INVOICE)
         val vm = loaded()
@@ -92,7 +107,7 @@ class CalendarViewModelTest : MainDispatcherTest() {
         assertEquals(0 to 2, meeting.column to meeting.columns)
         assertEquals(1 to 2, lunch.column to lunch.columns)
         assertEquals("#007AFF", meeting.color)
-        assertEquals("#FF9500", vm.item("invoice").color)
+        assertEquals("#8E8E93", vm.item("invoice").color)
         assertEquals(600, meeting.startMinutes)
         assertEquals(690, meeting.endMinutes)
         assertTrue(meeting.hasEnd)

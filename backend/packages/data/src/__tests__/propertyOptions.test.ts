@@ -522,6 +522,23 @@ describe("select options on schema-locked databases (issue #1699)", () => {
       expect(invalidation).toHaveBeenCalledExactlyOnceWith({ scope: "schema", databaseId: tags.databaseId, userId });
     });
 
+    it("stores an icon on an added option, replaces it, and clears it with null while the rest stays", async () => {
+      const tags = await healthProperty(first, "tags");
+      const added = await inFirst(() =>
+        chokePoint.addPropertyOption(tags.id, { label: "Domov", color: "#eb4d3d", icon: "house.fill" }),
+      );
+      expect(added).toEqual({ key: "domov", label: "Domov", color: "#EB4D3D", icon: "house.fill" });
+
+      const emoji = await inFirst(() => chokePoint.updatePropertyOption(tags.id, "domov", { icon: "🏠" }, "en"));
+      expect(emoji).toEqual({ key: "domov", label: "Domov", color: "#EB4D3D", icon: "🏠" });
+      expect((await stored(first, tags.id)).config).toEqual({
+        options: [...SEEDED_TAGS, { key: "domov", label: "Domov", color: "#EB4D3D", icon: "🏠" }],
+      });
+
+      const cleared = await inFirst(() => chokePoint.updatePropertyOption(tags.id, "domov", { icon: null }, "en"));
+      expect(cleared).toEqual({ key: "domov", label: "Domov", color: "#EB4D3D" });
+    });
+
     it.each([
       ["cs", "Léky"],
       ["en", "Medication"],
