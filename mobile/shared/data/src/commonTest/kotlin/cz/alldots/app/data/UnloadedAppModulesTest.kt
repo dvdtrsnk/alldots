@@ -8,7 +8,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -154,10 +154,10 @@ class UnloadedAppModulesTest {
 
     @Test fun `a copy of an item is dropped when its database is closed and loses what names one otherwise`() =
         runTest {
-            val book = Json.parseToJsonElement(BOOK) as JsonObject
+            val book = Json.parseToJsonElement(BOOK).jsonObject
             val task = Json.parseToJsonElement(
                 """{"id":"t1","databaseId":"tasks-db","relations":{"reading":[{"id":"b1","databaseKey":"books"}]}}""",
-            ) as JsonObject
+            ).jsonObject
 
             assertNull(gate().filter(book))
             assertEquals<JsonElement?>(

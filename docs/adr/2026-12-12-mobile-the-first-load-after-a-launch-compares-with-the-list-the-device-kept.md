@@ -48,7 +48,7 @@ is restated here.
   the list becomes the loaded one. An app module that was off and is on drops nothing, and neither does an account that
   has no list kept, such as a first launch. A read that fails changes nothing: the list kept, the answers and the next
   comparison stay as they were, and the first list that is read successfully later is the one compared.
-- **A switch no list told leaves the list untrusted.** Applying a switch clears the answers
+- **A switch no list told leaves the list untrusted until one is read.** Applying a switch clears the answers
   (`OfflineStore.clearAnswers`). A frame brings no list, so the answers read after it are under a list nobody read. In the
   same step every list kept is rewritten to say that every app module is on, so the next launch drops the answers of
   every app module the server then holds off, and the list kept is the truth again once a list is read or the window's
@@ -56,6 +56,14 @@ is restated here.
   own `PATCH` and a connect, which write the list a moment later, never leave the old list beside answers read in
   between. A list is kept as it is only while its stamp is the count of the switches applied; a list that a switch
   overtook is kept as every app module being on.
+- **A frame is followed by a read of the list.** The server sends the frame of a switch to every socket of the tenant,
+  the socket of the window that made the switch included, and nothing tells the window which frame is its own echo.
+  The socket applies the switch of a frame and then reads the list (`LoadedAppModules.switchedByFrame`, the read of a
+  connect, with the same bound), before it tells the windows. The read applies the switch once more, because the
+  answers read between the frame and the read are under a list nobody read, and keeps the list it read. Without it every
+  switch would leave the list kept as every app module being on, as the echo of the window's own `PATCH` comes after the
+  list that `PATCH` answered with, and the next launch, with nothing changed while the app was closed, would drop every
+  kept answer of the account. A read that fails leaves the list untrusted, as above.
 - **Until the list is loaded, the databases of the app modules are closed.** While no list of the account is loaded in
   the process the offline layer treats every app module as off, the way the server answers for one that is. Before it
   reads a kept answer it takes a gate that stays closed for that read even when the list is loaded meanwhile
@@ -77,6 +85,11 @@ is restated here.
     (`<account>/app-module-databases.json`), only ever adding to it, because the server's own catalog stops naming them
     when the app module is switched off, and that answer, read before the first list, would otherwise make the gate
     forget them. A clear of the answers leaves it.
+  - The note pages the device keeps (`OfflinePages`, one file per item id) take the same gate. The server's copy of the
+    page of an item whose newest kept whole copy is in a database an app module owns is not answered, and the read goes
+    to the server alone. A page that holds a local text is what the person wrote and the server does not have, so it
+    is answered, as the first list's drop leaves it. An item that no kept answer places, such as one the device made and
+    the server has not answered for, is not held back here: its page may be the person's only copy.
   The gate opens when the first list is loaded, after the comparison above.
 
 ## Alternatives considered
@@ -104,16 +117,21 @@ is restated here.
 
 ## Consequences
 
-- Every connect makes one more request, and the offline layer is told of the connect after it, so a slow or failing read
-  delays that by its own time, 5 seconds at most. Offline the device cannot know of a switch, and serves what it kept.
+- Every connect and every frame of a switch makes one more request, and the offline layer is told of it after the
+  request, so a slow or failing read delays that by its own time, 5 seconds at most. Offline the device cannot know of a
+  switch, and serves what it kept.
 - A device that starts offline answers nothing of the databases of an app module from what it kept, until a list is
-  read, and its catalog, schema and overview show none of them. Everything else it kept is answered as before.
+  read, and its catalog, schema and overview show none of them. Everything else it kept is answered as before, with
+  one exception: the related collections and the note text (`/related`, `/page`) of an item that no kept answer places
+  in a database are held back too while the device knows a database an app module owns, because the item may be in
+  one. An item of Tasks or Events whose whole copy fell out of the kept answers, or that the device saw only in a
+  calendar entry, is therefore not answered for these two reads until a list is read.
 - What the gate cannot see stays: an answer that carries the content of an app module's item without naming its database
-  (a count, a title copied into another database's answer), the note pages the device keeps (`OfflinePages`, keyed by
-  item id alone, of which the drop removes the ones that hold no local text), and a database that no catalog the device
-  read ever named as an app module's. Such an answer is returned until the first list drops it.
-- A launch after a session in which a frame was received and no list was read afterwards drops the answers once when any
-  app module is off, though nothing changed while the app was closed.
+  (a count, a title copied into another database's answer), the note page of an item that no kept answer places, a page
+  that holds a local text, and a database that no catalog the device read ever named as an app module's. Such an answer
+  is returned until the first list drops it, and the drop removes the pages that hold no local text.
+- A launch after a session in which a frame was received and the list could not be read after it drops the answers once
+  when any app module is off, though nothing changed while the app was closed.
 - A failed write of the file that keeps the list leaves the file as it was, like every other write of the offline
   store, so a launch after it compares with an older list.
 - The list kept belongs to one account: a launch signed in as another account compares with nothing.

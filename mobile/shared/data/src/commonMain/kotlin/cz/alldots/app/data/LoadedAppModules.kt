@@ -43,7 +43,8 @@ private fun AppModulesDto.enabledByKey(): Map<AppModuleKey, Boolean> =
  * list is stamped with the count it holds under. A list whose stamp is older, because a frame or another window applied
  * a switch since, is not trusted to be what the kept data reflects, and the next refresh applies a switch again, even
  * when the lists are equal. A window's own successful `PATCH` hands the list it was answered with to [learn], so a
- * switch made here is not applied twice.
+ * switch made here is not applied twice by the next refresh. The frame the server sends to every socket of the tenant
+ * for it, the window's own included, applies it once more and reads the list after it ([switchedByFrame]).
  *
  * Every store of a list keeps the one stamped highest ([keep]). A list read is stamped with the count its request went
  * out under, or with the count after its own apply when that apply is the only switch since the request went out. A
@@ -82,6 +83,21 @@ internal class LoadedAppModules(private val api: AuthenticatedApi) {
             known.enabled != enabled || known.switches != api.appModuleSwitches() ->
                 keep(LoadedList(account, enabled, stamp(asked, api.appModulesSwitched())))
         }
+    }
+
+    /**
+     * Applies the switch a frame told of and then reads the list the server holds after it ([refresh]). A frame brings
+     * no list, so the switch is applied first, whatever the read does, and every list kept on the device is rewritten
+     * as every app module being on ([OfflineStore.clearAnswers]). When the read succeeds, the list is applied once more
+     * and kept: the answers read between the frame and the read are under a list nobody read, so they go, and the
+     * device is left with a list read after the frame instead of the untrue one that would make the next launch drop
+     * every answer of an app module the server holds off, as it does after the echo of the window's own `PATCH`, which
+     * the server sends to every socket of the tenant. A read that fails leaves the list untrusted, and the next
+     * launch compares with it, so it may drop once.
+     */
+    suspend fun switchedByFrame(readTimeoutMillis: Long = APP_MODULES_READ_TIMEOUT_MILLIS) {
+        api.appModulesSwitched()
+        refresh(readTimeoutMillis)
     }
 
     /**

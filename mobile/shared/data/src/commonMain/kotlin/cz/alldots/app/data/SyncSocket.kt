@@ -54,8 +54,10 @@ internal fun nextReconnectDelayMillis(attempt: Int, random: () -> Double): Long 
  * raises anything. A frame that a page changed raises its item on [pages], so an open note reads it again
  * (docs/adr/2026-11-23-note-edits-merge-three-ways-and-wait-on-the-device.md). A frame that an app module was
  * switched drops what the window kept of the databases it closes or reopens ([AuthenticatedApi.appModulesSwitched]:
- * every answer the offline layer kept, and the schema the collection reads hold) before it tells the offline layer
- * and before it raises every topic, so the screens that read again go to the server. The server does not replay
+ * every answer the offline layer kept, and the schema the collection reads hold) and reads the list after it
+ * ([LoadedAppModules.switchedByFrame], for at most [appModulesReadTimeoutMillis], so that the list the device keeps
+ * is one read after the frame), before it tells the offline layer and before it raises every topic, so the screens
+ * that read again go to the server. The server does not replay
  * frames, so each connect, which is also how a window coming to the foreground ([start] after [stop]) reconnects,
  * reads the app modules from the server before it tells the offline layer ([LoadedAppModules.refresh], for at most
  * [appModulesReadTimeoutMillis]): a list that differs from the one the windows of the process loaded is applied as a
@@ -137,8 +139,11 @@ class SyncSocket internal constructor(
                 if (frame !is Frame.Text) continue
                 val parsed = parseSyncFrame(frame.readText())
                 // First of all: frameArrived tells the windows when it ends an offline state, and what they then read
-                // must not be an answer that this frame closed.
-                if (parsed is SyncFrame.AppModulesChanged) api.appModulesSwitched()
+                // must not be an answer that this frame closed. The list is read after the switch, so that the device
+                // keeps a list that was read after the frame (the echo of this window's own switch comes this way too).
+                if (parsed is SyncFrame.AppModulesChanged) {
+                    api.loadedAppModules.switchedByFrame(appModulesReadTimeoutMillis)
+                }
                 offline?.frameArrived()
                 if (parsed is SyncFrame.PageChanged) pages.changed(parsed.itemId)
                 val topics = parsed?.topics(databases).orEmpty()

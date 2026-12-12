@@ -3,21 +3,24 @@ package cz.alldots.app.data
 import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.core.InMemorySessionStorage
 import cz.alldots.app.core.StoredSession
+import cz.alldots.app.domain.RepositoryResult
 import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.MockEngineConfig
 import io.ktor.client.engine.mock.MockRequestHandleScope
 import io.ktor.client.engine.mock.respond
+import io.ktor.client.request.HttpResponseData
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.headersOf
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Runnable
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
@@ -28,11 +31,8 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import kotlin.test.fail
 
 private const val APP_MODULES = "/api/app-modules"
-private const val AWAIT_ROUNDS = 500
-private const val AWAIT_ROUND_MILLIS = 10L
 private val SESSION = StoredSession("https://s.example", "tok")
 private val ACCOUNT = accountKey(SESSION)
 
@@ -134,15 +134,22 @@ private class LaunchServer {
     var reachable = true
     var listAnswer: Pair<HttpStatusCode, String>? = null
 
-    fun engine() = MockEngine { request ->
-        if (!reachable) error("no network")
-        val route = "${request.method.value} ${request.url.encodedPath}"
-        when {
-            route.endsWith(APP_MODULES) -> appModules(route)
-            route.contains("books-db") || route.contains("/api/items/b") -> booksRoute(route)
-            else -> otherRoute(route)
-        }
-    }
+    /** The engine answers on [dispatcher], so that a test's scheduler runs the reads that go out in the background. */
+    fun engine(dispatcher: CoroutineDispatcher) = MockEngine(
+        MockEngineConfig().apply {
+            this.dispatcher = dispatcher
+            addHandler { request ->
+                if (!reachable) error("no network")
+                val route = "${request.method.value} ${request.url.encodedPath}"
+                when {
+                    route.endsWith(APP_MODULES) -> appModules(route)
+                    route.endsWith("/page.md") -> pageRoute(route)
+                    route.contains("books-db") || route.contains("/api/items/b") -> booksRoute(route)
+                    else -> otherRoute(route)
+                }
+            }
+        },
+    )
 
     private fun MockRequestHandleScope.appModules(route: String) =
         if (route.startsWith("GET")) {
@@ -150,6 +157,16 @@ private class LaunchServer {
         } else {
             respond(list(books, movies))
         }
+
+    /** The note page of an item: its id as the text, and `404` for an item of Books while Books is off. */
+    private fun MockRequestHandleScope.pageRoute(route: String): HttpResponseData {
+        val id = route.substringAfter("/api/items/").substringBefore('/')
+        return if (id.startsWith("b") && !books) {
+            respond("""{"error":"not_found"}""", HttpStatusCode.NotFound)
+        } else {
+            respond("Page of $id", HttpStatusCode.OK, headersOf(HttpHeaders.ETag, "\"v1\""))
+        }
+    }
 
     private fun MockRequestHandleScope.booksRoute(route: String) = when {
         !books -> respond("""{"error":"not_found"}""", HttpStatusCode.NotFound)
@@ -170,7 +187,12 @@ private class LaunchServer {
 }
 
 /** One launch of the app: a store, an offline layer and a window over the directory every launch shares. */
-private class Launch(val api: AuthenticatedApi, val store: OfflineStore, private val server: LaunchServer) {
+private class Launch(
+    val api: AuthenticatedApi,
+    val store: OfflineStore,
+    val layer: OfflineLayer,
+    private val server: LaunchServer,
+) {
     /** Whether the device answers [request] without the server, which is cut off while it asks. */
     suspend fun isKept(request: ApiRequest): Boolean {
         val before = server.reachable
@@ -187,6 +209,15 @@ private class Launch(val api: AuthenticatedApi, val store: OfflineStore, private
         val answer = api.send(request.method, request.path, request.query, request.body)
         server.reachable = before
         return (answer as? ApiResponse.Success)?.let { Json.parseToJsonElement(it.body) }
+    }
+
+    /** What the device answers a read of the note page of [itemId] with while the server is cut off, or `null`. */
+    suspend fun keptPage(itemId: String): String? {
+        val before = server.reachable
+        server.reachable = false
+        val read = layer.pages.read(itemId)
+        server.reachable = before
+        return (read as? RepositoryResult.Content)?.value?.markdown
     }
 
     suspend fun keptList() = store.appModules.list(ACCOUNT)
@@ -212,7 +243,8 @@ class AppModulesLaunchTest {
         val store = OfflineStore(directory, dispatcher)
         val storage = InMemorySessionStorage().apply { save(StoredSession(SESSION.serverUrl, token)) }
         val layer = OfflineLayer(store, backgroundScope)
-        return Launch(AuthenticatedApi(ApiClient(server.engine()), storage, offline = layer) {}, store, server)
+        val engine = server.engine(StandardTestDispatcher(testScheduler))
+        return Launch(AuthenticatedApi(ApiClient(engine), storage, offline = layer) {}, store, layer, server)
     }
 
     private fun TestScope.launch(token: String = SESSION.token) = launchOver(directory, server, token)
@@ -221,17 +253,8 @@ class AppModulesLaunchTest {
     private suspend fun TestScope.firstLaunch(load: Boolean = true) {
         val first = launch()
         (BOOKS_READS + OTHER_READS).forEach { first.api.send(it.method, it.path, it.query, it.body) }
+        listOf("b1", "t1").forEach { first.layer.pages.read(it) }
         if (load) first.api.loadedAppModules.refresh()
-    }
-
-    /** Lets the reads that go out behind the answers given at once finish: the mock server answers on its own thread. */
-    private suspend fun TestScope.awaiting(done: suspend () -> Boolean) {
-        repeat(AWAIT_ROUNDS) {
-            testScheduler.advanceUntilIdle()
-            if (done()) return
-            withContext(Dispatchers.Default) { delay(AWAIT_ROUND_MILLIS) }
-        }
-        fail("the reads behind the kept answers did not finish")
     }
 
     @Test fun `an app module switched off while the app was closed is closed after the first list of the launch`() =
@@ -245,6 +268,9 @@ class AppModulesLaunchTest {
             server.reachable = false
             BOOKS_READS.forEach { assertFalse(launch.isKept(it), "${it.path} before the list") }
             OTHER_READS.forEach { assertTrue(launch.isKept(it), "${it.path} before the list") }
+            // The note pages are the same: the page of a book is not answered, the page of a task is.
+            assertNull(launch.keptPage("b1"))
+            assertEquals("Page of t1", launch.keptPage("t1"))
             // The answers that list databases and hold relations are the server's answers for Books being off.
             WITHOUT_BOOKS.forEach { (request, shown) ->
                 assertEquals(Json.parseToJsonElement(shown), launch.keptBody(request), "${request.path} before")
@@ -256,6 +282,7 @@ class AppModulesLaunchTest {
             BOOKS_READS.forEach { assertFalse(launch.keepsAnswerOf(it), "${it.path} kept") }
             server.reachable = false
             (BOOKS_READS + OTHER_READS).forEach { assertFalse(launch.isKept(it), "${it.path} after the list") }
+            listOf("b1", "t1").forEach { assertNull(launch.keptPage(it), "the page of $it after the list") }
             assertEquals(BOOKS_ON_LIST + (AppModuleKey.BOOKS to false), launch.keptList())
         }
 
@@ -278,6 +305,7 @@ class AppModulesLaunchTest {
             val launch = launch()
             server.reachable = false
             BOOKS_READS.forEach { assertFalse(launch.isKept(it), "${it.path} before the list") }
+            assertNull(launch.keptPage("b1"))
             server.reachable = true
 
             launch.api.loadedAppModules.refresh()
@@ -285,6 +313,7 @@ class AppModulesLaunchTest {
             assertEquals(0, launch.api.appModuleSwitches())
             server.reachable = false
             (BOOKS_READS + OTHER_READS).forEach { assertTrue(launch.isKept(it), "${it.path} after the list") }
+            assertEquals("Page of b1", launch.keptPage("b1"))
             WITH_BOOKS.forEach { (request, shown) ->
                 assertEquals(Json.parseToJsonElement(shown), launch.keptBody(request), "${request.path} after")
             }
@@ -323,9 +352,11 @@ class AppModulesLaunchTest {
 
             // The screens read the catalog first, and the server's answer, which no longer names Books, replaces the
             // kept one before any Books read is made and before the list is loaded.
-            launch.api.send(CATALOG_READ.method, CATALOG_READ.path, CATALOG_READ.query)
-            val withoutBooks = Json.parseToJsonElement(CATALOG_WITHOUT_BOOKS)
-            awaiting { launch.keptTree(CATALOG_READ) == withoutBooks }
+            // The device answers with the kept catalog at once, and the read behind it, which the scheduler of the test
+            // runs, comes back with the catalog the server holds.
+            launch.layer.read(SESSION, CATALOG_READ) { ApiResponse.Success(200, CATALOG_WITHOUT_BOOKS, "\"v2\"") }
+            runCurrent()
+            assertEquals(Json.parseToJsonElement(CATALOG_WITHOUT_BOOKS), launch.keptTree(CATALOG_READ))
 
             BOOKS_READS.forEach { request ->
                 val answer = launch.api.send(request.method, request.path, request.query, request.body)
@@ -351,6 +382,21 @@ class AppModulesLaunchTest {
             launch.api.loadedAppModules.refresh()
             server.reachable = false
             unplaced.forEach { assertTrue(launch.isKept(it), "${it.path} after the list") }
+        }
+
+    @Test fun `a page that holds a local text and a page that no kept answer places are answered before the list`() =
+        runTest {
+            firstLaunch()
+            val first = launch()
+            first.layer.pages.read("zz")
+            // The person wrote on the page of a book while the server could not be reached.
+            server.reachable = false
+            first.layer.pages.write("b1", "my text", "\"v1\"", "Page of b1")
+            server.reachable = true
+            val launch = launch()
+
+            assertEquals("my text", launch.keptPage("b1"))
+            assertEquals("Page of zz", launch.keptPage("zz"))
         }
 
     @Test fun `a list that is loaded is kept on the device even when the window that read it ends meanwhile`() =
@@ -460,28 +506,49 @@ class AppModulesLaunchTest {
         assertTrue(launch.keepsAnswerOf(read(HttpMethod.Get, "/api/overview")))
     }
 
-    @Test fun `a switch a frame told leaves the next launch to drop what the server then holds off`() = runTest {
-        server.books = false
-        val first = launch()
-        first.api.loadedAppModules.refresh()
-        // Books is switched on elsewhere, and this window reads its databases before the app ends.
-        server.books = true
-        first.api.appModulesSwitched()
-        BOOKS_READS.forEach { first.api.send(it.method, it.path, it.query, it.body) }
-        assertEquals(AppModuleKey.entries.associateWith { true }, first.keptList())
-        // Books is switched off again while the app is closed.
-        server.books = false
+    @Test fun `a frame whose list could not be read leaves the next launch to drop what the server then holds off`() =
+        runTest {
+            server.books = false
+            val first = launch()
+            first.api.loadedAppModules.refresh()
+            // Books is switched on elsewhere, and the read of the list that follows the frame finds no answer. This
+            // window then reads the databases of Books before the app ends.
+            server.books = true
+            server.listAnswer = HttpStatusCode.InternalServerError to """{"error":"internal"}"""
+            first.api.loadedAppModules.switchedByFrame()
+            server.listAnswer = null
+            BOOKS_READS.forEach { first.api.send(it.method, it.path, it.query, it.body) }
+            assertEquals(AppModuleKey.entries.associateWith { true }, first.keptList())
+            // Books is switched off again while the app is closed.
+            server.books = false
 
-        val launch = launch()
-        launch.api.loadedAppModules.refresh()
+            val launch = launch()
+            launch.api.loadedAppModules.refresh()
 
-        assertEquals(1, launch.api.appModuleSwitches())
-        BOOKS_READS.forEach { assertFalse(launch.keepsAnswerOf(it), it.path) }
-        assertEquals(
-            mapOf(AppModuleKey.BOOKS to false, AppModuleKey.MOVIES to true, AppModuleKey.RECIPES to false),
-            launch.keptList(),
-        )
-    }
+            assertEquals(1, launch.api.appModuleSwitches())
+            BOOKS_READS.forEach { assertFalse(launch.keepsAnswerOf(it), it.path) }
+            assertEquals(
+                mapOf(AppModuleKey.BOOKS to false, AppModuleKey.MOVIES to true, AppModuleKey.RECIPES to false),
+                launch.keptList(),
+            )
+        }
+
+    @Test fun `a frame whose list was read leaves the device with that list and the next launch drops nothing`() =
+        runTest {
+            server.books = false
+            val first = launch()
+            first.api.loadedAppModules.refresh()
+            server.books = true
+            first.api.loadedAppModules.switchedByFrame()
+            BOOKS_READS.forEach { first.api.send(it.method, it.path, it.query, it.body) }
+            assertEquals(BOOKS_ON_LIST, first.keptList())
+
+            val launch = launch()
+            launch.api.loadedAppModules.refresh()
+
+            assertEquals(0, launch.api.appModuleSwitches())
+            BOOKS_READS.forEach { assertTrue(launch.keepsAnswerOf(it), it.path) }
+        }
 
     @Test fun `the list of another account is no baseline for a launch of this one`() = runTest {
         firstLaunch()

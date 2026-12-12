@@ -22,7 +22,9 @@ private val ITEM_READ = Regex("^/api/items/([^/]+)(/related|/page)?$")
  * answer. It holds it back when it belongs to a database an app module owns ([ClosedDatabases.filter]), and the read
  * goes to the server alone, whose answer (`404` for a closed app module) replaces the kept one. And it leaves out of
  * every other answer what names such a database, as the server's answer for an app module that is off leaves it out:
- * the catalog, the schema, the overview, the relation targets of an item, the related collections.
+ * the catalog, the schema, the overview, the relation targets of an item, the related collections. The note pages the
+ * device keeps ([OfflinePages]) take the gate too, for the server's copy of a page of an item in such a database
+ * ([ClosedDatabases.holdsBackPage]); a page that holds a local text is the person's own and is not held back.
  */
 @OptIn(ExperimentalAtomicApi::class)
 internal class UnloadedAppModules(private val store: OfflineStore) {
@@ -65,7 +67,18 @@ internal class ClosedDatabases(
 
     /** [item], a kept copy of an item, unless it is of a database an app module owns, without what names one. */
     fun filter(item: JsonObject): JsonObject? =
-        if (item.text("databaseId").isIn(owned.ids)) null else item.withoutClosed() as JsonObject
+        if (item.text("databaseId").isIn(owned.ids)) null else item.withoutClosedValues()
+
+    /**
+     * Whether the page the device kept for an item, under any of [itemIds] (the id it was written under and the
+     * server's), is the server's copy of an item in a database an app module owns. The database is the one of the
+     * newest kept whole copy of the item. An item no kept answer places is not held back, unlike its `/page` and
+     * `/related` reads: the page of an item the device made and the server has not answered for yet has no copy
+     * to place it by, and it holds the text the person wrote.
+     */
+    suspend fun holdsBackPage(vararg itemIds: String): Boolean = itemIds.any { id ->
+        store.answers.newestObject(account, id, whole = true)?.text("databaseId").isIn(owned.ids)
+    }
 
     private suspend fun belongsToClosed(request: ApiRequest, answer: KeptAnswer): Boolean {
         val route = request.path.substringBefore('?')
@@ -99,9 +112,12 @@ internal class ClosedDatabases(
      */
     private fun JsonElement.withoutClosed(): JsonElement = when (this) {
         is JsonArray -> JsonArray(filterNot { it is JsonObject && it.namesClosed() }.map { it.withoutClosed() })
-        is JsonObject -> JsonObject(mapValues { (_, value) -> value.withoutClosed() })
+        is JsonObject -> withoutClosedValues()
         else -> this
     }
+
+    private fun JsonObject.withoutClosedValues(): JsonObject =
+        JsonObject(mapValues { (_, value) -> value.withoutClosed() })
 
     private fun JsonObject.namesClosed(): Boolean =
         text("databaseId").isIn(owned.ids) ||

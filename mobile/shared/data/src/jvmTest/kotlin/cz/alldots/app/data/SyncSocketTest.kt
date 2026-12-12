@@ -25,6 +25,7 @@ import io.ktor.server.request.path
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
+import io.ktor.server.routing.patch
 import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
 import io.ktor.server.websocket.DefaultWebSocketServerSession
@@ -50,6 +51,7 @@ import java.net.ServerSocket
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -146,6 +148,9 @@ private class FakeSyncServer(val port: Int) {
                     if (appModulesStallMillis > 0) delay(appModulesStallMillis)
                     val (status, body) = appModulesReply ?: (HttpStatusCode.OK to appModulesBody(books))
                     call.respondText(body, ContentType.Application.Json, status)
+                }
+                patch("/api/app-modules") {
+                    call.respondText(appModulesBody(books), ContentType.Application.Json)
                 }
                 post(BOOKS_QUERY) {
                     if (books) {
@@ -388,7 +393,8 @@ class SyncSocketTest {
             withTimeout(WAIT_MILLIS) { told.receive() }
             everyTopicRaised()
             assertNull(store.answers.answer(accountKey(stored), schemaKey))
-            assertEquals(1, api.appModuleSwitches())
+            // The switch the frame told of, and the one that applies the list read after it.
+            assertEquals(2, api.appModuleSwitches())
             offlineSocket.stop()
         }
 
@@ -412,8 +418,11 @@ class SyncSocketTest {
         offlineSocket.stop()
     }
 
-    private fun offlineWindow(readTimeoutMillis: Long = APP_MODULES_READ_TIMEOUT_MILLIS): OfflineWindow {
-        val store = OfflineStore(newTestDirectory())
+    private fun offlineWindow(
+        readTimeoutMillis: Long = APP_MODULES_READ_TIMEOUT_MILLIS,
+        directory: String = newTestDirectory(),
+    ): OfflineWindow {
+        val store = OfflineStore(directory)
         val layer = OfflineLayer(store, scope)
         val api = AuthenticatedApi(ApiClient(), storage, offline = layer) { rejected += 1 }
         val socket = SyncSocket(
@@ -465,6 +474,40 @@ class SyncSocketTest {
             assertEquals(404, assertIs<ApiResponse.Failure>(window.readBooks()).status)
             assertEquals(1, window.api.appModuleSwitches())
             window.socket.stop()
+        }
+
+    @OptIn(ExperimentalAtomicApi::class)
+    @Test fun `the frame that echoes a switch this window made leaves the next launch to drop nothing`() =
+        runBlocking<Unit> {
+            val directory = newTestDirectory()
+            val window = offlineWindow(directory = directory)
+            server.start()
+            signIn()
+            window.socket.start()
+            val session = connection()
+            everyTopicRaised()
+            val account = accountKey(checkNotNull(storage.load()))
+
+            // The window's own switch is answered with the list, and the server sends the frame of it to every socket
+            // of the tenant, this one included, so the window applies a switch again with no list in it.
+            assertIs<ApiResponse.Success>(window.api.send(HttpMethod.Patch, "/api/app-modules", body = "{}"))
+            session.send(Frame.Text(APP_MODULES_FRAME))
+            everyTopicRaised()
+            assertIs<ApiResponse.Success>(window.readBooks())
+            assertNotNull(window.keptBooksPage())
+            // The device keeps the list read after the frame, and not one that says every app module is on.
+            val sameList = mapOf(AppModuleKey.BOOKS to true, AppModuleKey.MOVIES to true, AppModuleKey.RECIPES to false)
+            assertEquals(sameList, window.store.appModules.list(account))
+            window.socket.stop()
+
+            // The app ends right after the frame, and starts again with the list the server holds unchanged.
+            val relaunched = offlineWindow(directory = directory)
+            relaunched.socket.start()
+            withTimeout(WAIT_MILLIS) { while (relaunched.store.loadedAppModules.load() == null) delay(10L) }
+
+            assertEquals(0, relaunched.api.appModuleSwitches())
+            assertNotNull(relaunched.keptBooksPage())
+            relaunched.socket.stop()
         }
 
     @Test fun `a connect that finds the app modules as they were leaves what is kept`() = runBlocking<Unit> {

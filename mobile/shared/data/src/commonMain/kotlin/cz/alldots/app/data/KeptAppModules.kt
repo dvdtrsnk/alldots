@@ -25,7 +25,9 @@ internal data class OwnedDatabases(val ids: Set<String> = emptySet(), val keys: 
  *
  * What is kept is the list the windows of the process loaded ([OfflineStore.loadedAppModules]), and only while that
  * list still says what the kept answers reflect. A switch applied by a frame, which brings no list, leaves the answers
- * read after it under a list nobody read, so [distrust] makes every file say that every app module may be on.
+ * read after it under a list nobody read, so [distrust] makes every file say that every app module may be on, until a
+ * list is read after the switch ([LoadedAppModules.switchedByFrame], which the sync socket runs for every frame) and
+ * kept.
  *
  * Next to it `<account>/app-module-databases.json` keeps the databases the app modules own, so that the offline layer
  * knows them after the answers that named them are gone or the server's catalog stopped naming them

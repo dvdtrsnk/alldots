@@ -428,8 +428,11 @@ with it: an app module the kept list has on and the list read has off applies th
 app was not running is noticed for the app modules it
 switched off (`docs/adr/2026-12-12-mobile-the-first-load-after-a-launch-compares-with-the-list-the-device-kept.md`).
 A frame leaves the list kept saying that every app module may be on, as the answers read after it are under a list
-nobody read. Until the first list is loaded the offline layer does not answer from what the device kept of a database an
-app module owns (`UnloadedAppModules`: a read of such a database, or of an item in it, goes to the server alone) and
+nobody read, until the socket has read the list after the frame (`switchedByFrame`, which also applies the switch once
+more) and the device keeps that one; the echo of the window's own switch is such a frame. Until the first list is loaded
+the offline layer does not answer from what the device kept of a database an
+app module owns (`UnloadedAppModules`: a read of such a database, or of an item in it, or the server's copy of its note
+page, goes to the server alone) and
 answers every other kept answer without what names one, as the server does for an app module that is off (the entries
 of the catalog, the schema and the overview, the relation targets of an item, the related collections). The databases
 are the ones a `GET /api/databases` answer ever gave an app module as their owner; the device keeps their ids and keys
