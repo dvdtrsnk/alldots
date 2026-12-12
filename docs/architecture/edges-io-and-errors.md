@@ -195,7 +195,8 @@ same generic catalog.
   a read that can fail. A document invalidation is dropped when the lookup that resolves it finds its item
   in a closed database or hidden by a disabled app module (`isPageOpenToPerson`).
 - A `notification` frame, created or read-state, is not sent for an `automation_error` or a `semp_problem` of a
-  closed database: `forwardNotification` fetches the row with `getNotificationById`, which answers `null`
+  closed database, nor for an `approval_pending` whose approval request names what a disabled app module hides:
+  `forwardNotification` fetches the row with `getNotificationById`, which answers `null`
   for it, so the frame is dropped like one for a deleted notification. That check reads the switches without a
   lock, so a frame decided just before a `PATCH` closes the database can still arrive after it.
 - The gate decides the messages of a tenant in arrival order, in one read per batch that arrived while the
