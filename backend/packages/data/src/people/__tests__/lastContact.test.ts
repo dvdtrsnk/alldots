@@ -33,7 +33,13 @@ import type { BlobStorageWriter } from "../../mail/blobStorage.js";
 import { createLinkEmailToPeopleAction } from "../../mail/personLinkingActions.js";
 import { reindexPersonEmails } from "../../mail/personEmailIndexStore.js";
 import { setInvalidationHook, type InvalidationEvent } from "../../realtimeHook.js";
-import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../../testSupport/testDb.js";
+import {
+  createRuntimeRolePool,
+  createTestTenant,
+  getTestPool,
+  resetDatabase,
+  setAppModulesForTest,
+} from "../../testSupport/testDb.js";
 import {
   enqueuePersonLastContactRecompute,
   handlePeopleLastContactSweep,
@@ -408,6 +414,8 @@ beforeEach(async () => {
   tenantB = await createTestTenant(admin);
   for (const tenant of [tenantA, tenantB]) {
     await runInTenant(tenant, () => seedSystem(pool, createViewTypeRegistry()));
+    // A transcript counts for `lastContact` only while the app module is on.
+    await setAppModulesForTest(pool, tenant, { transcripts: true });
   }
   await discardQueuedJobs();
 });

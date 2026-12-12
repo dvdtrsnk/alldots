@@ -34,6 +34,7 @@ import {
   createTestTenant,
   getTestPool,
   resetDatabase,
+  setAppModulesForTest,
   setTenantAiBudget,
 } from "@alldots/data/testSupport";
 import { CORE_TASK_NAMES, enqueueJob, registerTask, runOnce } from "@alldots/queue";
@@ -70,6 +71,8 @@ describe("transcription gateway and realtime composition", () => {
     const foreignTenant = await createTestTenant(admin);
     await provisionTenant(runtime, tenant);
     await provisionTenant(runtime, foreignTenant);
+    // A new tenant starts with Transcripts off, and the update frames of a closed database are not sent to a device.
+    await setAppModulesForTest(runtime, tenant, { transcripts: true });
     await setTenantAiBudget(admin, tenant);
     const role = await runAsSystem("test:verify-runtime-role", () =>
       runtime.query<{ role_name: string; rolsuper: boolean; rolbypassrls: boolean }>(

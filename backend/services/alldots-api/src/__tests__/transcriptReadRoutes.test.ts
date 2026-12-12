@@ -6,7 +6,13 @@ import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Pool } from "pg";
 import { runAsSystem, runInTenant } from "@alldots/shared";
-import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "@alldots/data/testSupport";
+import {
+  createRuntimeRolePool,
+  createTestTenant,
+  getTestPool,
+  resetDatabase,
+  setAppModulesForTest,
+} from "@alldots/data/testSupport";
 import {
   createChokePoint,
   createItemWithClient,
@@ -65,7 +71,10 @@ describe("transcript detail through the dispatcher", () => {
     await resetDatabase(admin);
     tenantA = await createTestTenant(admin);
     tenantB = await createTestTenant(admin);
-    for (const tenant of [tenantA, tenantB]) await runInTenant(tenant, () => seedSystem(runtime));
+    for (const tenant of [tenantA, tenantB]) {
+      await runInTenant(tenant, () => seedSystem(runtime));
+      await setAppModulesForTest(runtime, tenant, { transcripts: true });
+    }
     authA = await session(tenantA);
     authB = await session(tenantB);
     const dispatch = await createDispatcher(runtime, {

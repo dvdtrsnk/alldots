@@ -262,14 +262,16 @@ function inlineTargetOf(f: AppModuleLeakData) {
 }
 
 /**
- * The items of open databases that a disabled app module hides: the system project that owns its database, the Files
- * item that only the item links to, the item's subpage, the page below the Files item and the pages two steps below the
+ * The items of open databases that a disabled app module hides: the system project that owns its database (an app
+ * module has one unless its database is declared without), the Files item that only the item links to, the item's subpage, the page below the Files item and the pages two steps below the
  * item.
  */
 function hangingItemsOf(f: AppModuleLeakData): Array<{ name: string; databaseId: string; itemId: string }> {
   const pagesDatabaseId = f.subpage.databaseId;
   return [
-    { name: "system project", databaseId: f.systemProject.databaseId, itemId: f.systemProject.id },
+    ...(f.system
+      ? [{ name: "system project", databaseId: f.system.project.databaseId, itemId: f.system.project.id }]
+      : []),
     { name: "Files item", databaseId: f.filesItem.databaseId, itemId: f.filesItem.id },
     { name: "subpage", databaseId: pagesDatabaseId, itemId: f.subpage.id },
     { name: "page below the Files item", databaseId: pagesDatabaseId, itemId: f.satelliteSubpageId },
@@ -397,7 +399,7 @@ async function batchOf(f: AppModuleLeakData, { notified }: { notified: boolean }
     [inlineTargetOf(f).item.id, "<inline item>"],
     [f.inlineRelation.property.id, "<inline relation>"],
     [world.files.id, "<files>"],
-    [f.systemProject.databaseId, "<projects>"],
+    [world.projects.id, "<projects>"],
     [f.subpage.databaseId, "<pages>"],
     ...hangingItemsOf(f).map(({ name, itemId }): [string, string] => [itemId, `<${name}>`]),
   ]);

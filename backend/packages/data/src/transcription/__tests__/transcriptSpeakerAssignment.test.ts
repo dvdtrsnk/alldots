@@ -23,7 +23,13 @@ import {
 } from "../../realtimeHook.js";
 import { seedSystem } from "../../seed/seedSystem.js";
 import { setSelfPersonId } from "../../selfPerson.js";
-import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../../testSupport/testDb.js";
+import {
+  createRuntimeRolePool,
+  createTestTenant,
+  getTestPool,
+  resetDatabase,
+  setAppModulesForTest,
+} from "../../testSupport/testDb.js";
 import { TRANSCRIPT_SEGMENTS_COMPUTED_KEY } from "../transcriptionComputedKeys.js";
 import {
   createTranscriptDetailRouteHandler,
@@ -399,7 +405,10 @@ describe("transcript speaker assignment (issue #1770)", () => {
     await resetDatabase(admin);
     tenant = await createTestTenant(admin);
     foreign = await createTestTenant(admin);
-    for (const id of [tenant, foreign]) await runInTenant(id, () => seedSystem(runtime));
+    for (const id of [tenant, foreign]) {
+      await runInTenant(id, () => seedSystem(runtime));
+      await setAppModulesForTest(runtime, id, { transcripts: true });
+    }
   });
 
   afterAll(async () => {

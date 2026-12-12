@@ -1,4 +1,5 @@
 import type { PoolClient } from "pg";
+import { appModuleClosedSql } from "../appModules/closedAppModuleDatabases.js";
 import { eventEnd, getCalendarClock, type WallClock } from "../calendarTime.js";
 import { INVITATIONS_MODULE_ID } from "../seed/invitationsKeys.js";
 import { EVENTS_MODULE_ID, TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
@@ -216,7 +217,9 @@ export function reminderInputs(
 
 /**
  * The first live transcript per Event, in `readEdges` order. `Events.transcript` is property A of its definition
- * (the Events seed declares it), so the Event is `item_a` and the transcript `item_b`.
+ * (the Events seed declares it), so the Event is `item_a` and the transcript `item_b`. While a disabled app module owns
+ * the Transcripts database the statement finds no row, so no Event shows a transcript, its id or its status. The switch
+ * is read without a lock, like the other listings.
  */
 const EVENT_TRANSCRIPTS_SQL = `
   SELECT DISTINCT ON (e.item_a) e.item_a AS event_id, t.id AS transcript_id, t.properties->'status' AS status
@@ -225,7 +228,9 @@ const EVENT_TRANSCRIPTS_SQL = `
     JOIN item_relations e ON e.relation_definition_id = d.id AND e.item_a = ANY($2::uuid[])
     JOIN items t ON t.database_id = (p.config->>'targetDatabaseId')::uuid
      AND t.id = e.item_b AND t.deleted_at IS NULL
+    JOIN databases transcripts_db ON transcripts_db.id = t.database_id
    WHERE p.database_id = $1 AND p.type = 'relation' AND p.key = 'transcript'
+     AND NOT ${appModuleClosedSql("transcripts_db", "")}
    ORDER BY e.item_a, coalesce(e.metadata->>'addedAt', e.id::text), e.id`;
 
 /** One statement whatever the number of Events. */

@@ -396,7 +396,8 @@ empties the write registries.
 - Trash is a soft delete (`deleted_at`) of the item and its cascade (inline databases owned by it,
   plus module cascade expansions); restore brings back the rows of the same deletion epoch.
   `deletedAtExact` lets a trash join an earlier epoch.
-- The choke point never updates a trashed row.
+- The choke point's item update never updates a trashed row. Two owners write one key of a trashed row directly
+  (`setTrashedItemProperty`, no hook, in their own transaction): the select option removal and People's `lastContact`.
 - The permanent purge (`purgeExpiredTrashSubtree`, nightly `handleItemTrashPurgeSweepTask`) removes
   rows trashed longer than `RETENTION_DAYS` (`data/trashRetention.ts`). It locks each row with
   `lockTrashedItemBefore` (still trashed and older than the cutoff, decided by the locking statement),
@@ -446,8 +447,9 @@ empties the write registries.
 
 ## App modules
 
-An app module is an optional part of Alldots (Books, Movies/TV, Recipes) that the signed-in person switches on or
-off. It is not a module-registry manifest: the `library` manifest declares both Books and Movies. The decision
+An app module is an optional part of Alldots (Books, Movies/TV, Recipes, Transcripts) that the signed-in person switches
+on or off. It is not a module-registry manifest: the `library` manifest declares both Books and Movies, and the
+`systemDatabases` manifest declares Transcripts next to the core databases. The decision
 and its gates are in
 [a disabled app module closes its databases to every reader](../adr/2026-12-10-a-disabled-app-module-closes-its-databases-to-every-reader.md).
 
@@ -652,16 +654,21 @@ and its gates are in
     recurring series shows the Project of its latest-edited stored occurrence, and that pick leaves a satellite out in
     its own query (`appModuleSatelliteHiddenSql`), so the series shows what it would show if the edge to the hidden
     project did not exist. The switches are read without a lock, like the listings. The Events, Tasks and Calendars
-    databases belong to no app module, so no database of the timeline is closed yet.
+    databases belong to no app module, but the transcript of an Event and its status do come from one: the
+    Transcripts database. `readEventTranscripts` reads them in one statement that joins that database, and while
+    `transcripts` is off the statement finds no row, so an Event and a real occurrence of a recurring series carry
+    `transcript: null`, as an Event without a transcript does. The Journal day (`GET /api/journal/periods/:type/:period`
+    with `day`) lists the Events of that same read, so it lists no transcript either.
 - **Realtime**. A call of `setAppModules` that changes at least one value publishes after commit the tenant-wide
   scope `appModules` and `overview`, and one `schema` invalidation per database of each changed app module. It also
   refreshes the badge of the tenant's person, because the pending approvals the badge counts leave out those of a
   disabled app module: after commit a `badgeCounts` invalidation scoped to that person, and, in the call's own
   transaction, the debounced device badge refresh job (`badge-refresh:<userId>`). A tenant without a person gets
-  neither. A call that changes nothing, or whose transaction rolls back, publishes and queues nothing. Those `schema`
-  invalidations carry `appModuleSwitch`, which makes the realtime server send them without checking the closed
-  databases, so one about a database that has just closed arrives; every other invalidation about a closed database is
-  withheld ([Realtime](edges-io-and-errors.md#realtime)).
+  neither. A changed `transcripts` value also queues, in that same transaction, the recompute of people's last contact
+  (the *Last contact* bullet below). A call that changes nothing, or whose transaction rolls back, publishes and queues
+  nothing. Those `schema` invalidations carry `appModuleSwitch`, which makes the realtime server send them without
+  checking the closed databases, so one about a database that has just closed arrives; every other invalidation about a
+  closed database is withheld ([Realtime](edges-io-and-errors.md#realtime)).
 - **Problems and notifications** (`appModules/closedProblemSources.ts`). A `semp_problems` row whose `source_table` is
   `item_automation` names an item as its source (the Library metadata and the transcription failures). While that
   item's database is closed, the problem is left out of the active problems, the active count and the services' state
@@ -740,16 +747,65 @@ and its gates are in
   the request answers 404 `not_found` instead. The reads of the summary, the heartbeats list and the guidance run in
   read committed, which waits for the `PATCH` and then reads the new state. The other routes keyed by a project id (the
   database and MCP grants, the mail signals) do not apply the rule.
+- **Transcripts** (`transcription/transcriptsAppModule.ts`). The Transcripts database is the only database of the
+  `transcripts` app module and has no system project, so no system project is hidden with it; a Files or Inbox item
+  that only items of its database link to is still a satellite. The custom routes of the signed-in person decide
+  before they read or write a row: while the app module is off they answer 404 `not_found`, with the message and
+  details the route gives for an id that does not exist, for every id (`GET /api/transcripts`, `GET` and
+  `DELETE /api/transcripts/:id`, the speaker, speaker-candidate and action-item routes under `/api/transcripts/:id/`,
+  `POST /api/transcriptions/:id/rerun`, and `GET /api/events/:id/transcript-action-items`, which says the Event is not
+  found), and `POST /api/transcriptions` and `POST /api/recordings` (the upload of a recording, refused before its body
+  is read) are refused with 403 `app_module_disabled`, as every requested write to a closed database is.
+  `GET /api/transcript-summaries` counts no transcript, so every id it is asked for has zero.
+  These routes take the switch row `FOR SHARE` in their own transaction, so a `PATCH /api/app-modules` that disables
+  the app module waits for one that passed; the summaries read it without a lock, like the listings. The upload of a
+  recording streams its body between two transactions, so it checks the switch twice: in the preflight transaction that
+  refuses before the body is read, and again as the first statement of the transaction that stores the item and queues
+  the jobs, which is the one a `PATCH` waits for and which a `PATCH` that committed during the body fails, rolling the
+  item and the bytes back. The agent tools
+  `transcript.get` and `transcript.segment.get` answer as for a transcript that does not exist, before they read the
+  transcript or the run's grants. While Transcripts is on, the routes still leave out what another disabled app module
+  hides: the system project of a closed Books, Movies or Recipes is no project of a transcript (`context.project`, the
+  sources of its links, the `projectId` filter of the list), a source file only that app module links to has no
+  playback, and `POST /api/transcriptions` answers 404 for it as for an id that names nothing. The calendar
+  timeline and the Journal day leave the transcript of an Event out (*Calendar timeline* above). The related
+  collections (`GET /api/items/:id/related`) list no Transcripts collection: the database is one the person may not
+  read, and for such a reader `listRelatedWithClient` neither counts its route in `relatedRoutes.ts` nor ranks its key
+  in the declared related order. The work the app module would start on its own does not start while it is off, and
+  work that already started finishes: the Files transcription trigger and the requeue sweep enqueue nothing
+  (`isTranscriptsAppModuleClosed`, read without a lock, as the heartbeat paths read the switch), the Inbox tick writes
+  no recording card, and a job queued or running is neither cancelled nor refused, so the transcript it stores is
+  hidden until the app module is on
+  ([Transcription and recordings](domain-calendar-tasks-and-media.md#transcription-and-recordings)).
+- **Last contact** (`people/lastContact.ts`). A person's stored `lastContact` counts the transcripts the person speaks
+  in only while the `transcripts` app module is on: the statement that reads a person's sources leaves out a source
+  whose database a disabled app module owns, reading the switch without a lock. The value is stored, so it changes when
+  a job has recomputed it, not in the transaction of the `PATCH`. A changed `transcripts` value makes `setAppModules`
+  queue, in its own transaction, one `peopleLastContactTranscriptsRecompute` job for the tenant (job key
+  `people-last-contact-transcripts:<tenantId>`, on the tenant's `people-last-contact` lane, which the per-person
+  recomputes share). The job lists every person with a relation edge to a transcript (a trashed transcript counts) and
+  every trashed person that holds a stored value (the edge may be gone while the person was in the trash), and
+  recomputes each in its own transaction through `recomputePersonLastContact`, the one writer of `lastContact`, which
+  writes only when the value changes. The recompute a write queues leaves a trashed person as it is, because the
+  choke point's item update refuses a trashed row; the job's recompute (`includeTrashedPerson`) writes it with
+  `setTrashedItemProperty`, so the Trash list (`GET /api/trash/items` lists a trashed person's properties) never shows
+  the date of a recording the switch hides. Each recompute reads the switch when it runs, so changes made in a row
+  collapse onto the one pending job and the last one decides; a switch change that happens while the job runs queues
+  another. A rolled-back change queues nothing. The write hooks of a transcript queue the recompute of its speakers
+  whether or not the app module is on; while it is off, that recompute ignores the transcript.
 - **Inbox** (`inbox/proposalClosedTargets.ts`). The Inbox types and the pending proposal cards that target a closed
   database are left out of what the person sees and of what an agent reads or is told, and an action on such a card is
-  refused with 403 `app_module_disabled`
+  refused with 403 `app_module_disabled`. While Transcripts is off that includes the recording cards and the Event and
+  speaker cards of a transcript
   ([Inbox](domain-mail-and-inbox.md#proposals-and-types-of-a-disabled-app-module)). The stored cards are not changed.
 - **Semp references** (`appModules/appModuleHiddenItems.ts`). A message the person sent to Semp stores refs. An `item`,
   `block` or `transcriptSegment` ref whose item a disabled app module hides is omitted: the item lies in a closed
   database, hangs under an item of one or under a satellite (a Pages subpage, or an item of an inline database that such
   an item owns, at any depth, trashed or live; the page operations refuse "the pages below" a satellite the same way),
-  is a satellite, or is a proposal card whose stored envelope writes to a closed database, which lies in the open
-  Processing proposals database and is told to nobody while its app module is off (`listAppModuleHiddenItemIds`).
+  is a satellite, or is a proposal card that targets a closed database (`listClosedProposalIds`: the databases its
+  stored envelope writes to, and the Transcripts database for a recording card and a card of a transcript), which lies
+  in the open Processing proposals database and is told to nobody while its app module is off
+  (`listAppModuleHiddenItemIds`).
   `readSempRefContext` answers `null` for it, as for an item that does not exist, before it reads anything of the
   item, so neither a wake's refs nor the replay of an earlier turn's history gives the agent a title, a property or a
   block of it. What a visible item names is left out the same way, whoever the reader is: the relation targets that

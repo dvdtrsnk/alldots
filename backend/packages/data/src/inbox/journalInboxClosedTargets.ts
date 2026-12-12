@@ -45,7 +45,11 @@ async function listEntryIdsOfClosedCards(client: PoolClient, entries: readonly E
   );
   const closedCardIds = await listClosedProposalIds(
     client,
-    [...cards.values()].map((card) => ({ id: card.id, proposal: card.properties.proposal })),
+    [...cards.values()].map((card) => ({
+      id: card.id,
+      kind: card.properties.kind,
+      proposal: card.properties.proposal,
+    })),
     closedDatabaseIds,
   );
   return new Set(entries.flatMap(({ id }) => (closedCardIds.has(cards.get(id)?.id ?? "") ? [id] : [])));

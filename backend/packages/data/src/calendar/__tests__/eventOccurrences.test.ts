@@ -17,6 +17,7 @@ import {
   getTestPool,
   resetDatabase,
   withTenantTransaction,
+  enableAppModulesForTest,
 } from "../../testSupport/testDb.js";
 import { TRANSCRIPTION_OWNER_PROCESS } from "../../transcription/transcriptionJob.js";
 import { createEventInCalendar } from "../defaultCalendarCreateHook.js";
@@ -309,6 +310,7 @@ describe("Event occurrences in the calendar timeline (issue gh-1877)", () => {
 
   it("gives the real entry of an occurrence the transcript linked to it, and the virtual entries none", () =>
     runInTenant(tenant, async () => {
+      await enableAppModulesForTest(runtime, "transcripts");
       const f = await setup();
       const series = await f.eventIn("Work", STANDUP);
       const { item } = await f.materialize(series, "2026-10-14");

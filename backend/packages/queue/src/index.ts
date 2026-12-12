@@ -118,6 +118,9 @@ export const CORE_TASK_NAMES = {
   // the last 24 hours.
   PEOPLE_LAST_CONTACT_RECOMPUTE: "peopleLastContactRecompute",
   PEOPLE_LAST_CONTACT_SWEEP: "peopleLastContactSweep",
+  // Recomputes `lastContact` of every person a transcript names, after the `transcripts` app module was switched;
+  // job key `people-last-contact-transcripts:<tenantId>`.
+  PEOPLE_LAST_CONTACT_TRANSCRIPTS_RECOMPUTE: "peopleLastContactTranscriptsRecompute",
   // Announces a project's items after its company edge changed (they show it as a derived value).
   DERIVED_VALUES_INVALIDATE: "derivedValuesInvalidate",
   // Sends Pages items no document references any more to the Trash.
@@ -210,6 +213,7 @@ export const CORE_TASK_AFFINITY: Record<CoreTaskName, TaskAffinity> = {
   [CORE_TASK_NAMES.BLOBS_UNREFERENCED_SWEEP]: "api",
   [CORE_TASK_NAMES.PEOPLE_LAST_CONTACT_RECOMPUTE]: "api",
   [CORE_TASK_NAMES.PEOPLE_LAST_CONTACT_SWEEP]: "api",
+  [CORE_TASK_NAMES.PEOPLE_LAST_CONTACT_TRANSCRIPTS_RECOMPUTE]: "api",
   [CORE_TASK_NAMES.DERIVED_VALUES_INVALIDATE]: "api",
   [CORE_TASK_NAMES.PAGE_ORPHAN_SWEEP]: "api",
   [CORE_TASK_NAMES.TASK_HOST_EVENT_ENDED]: "api",
@@ -292,6 +296,7 @@ export const TASK_TENANCY: Record<CoreTaskName | AgentTaskName, TaskTenancy> = {
   [CORE_TASK_NAMES.BLOBS_UNREFERENCED_SWEEP]: "system",
   [CORE_TASK_NAMES.PEOPLE_LAST_CONTACT_RECOMPUTE]: "tenant",
   [CORE_TASK_NAMES.PEOPLE_LAST_CONTACT_SWEEP]: "system",
+  [CORE_TASK_NAMES.PEOPLE_LAST_CONTACT_TRANSCRIPTS_RECOMPUTE]: "tenant",
   [CORE_TASK_NAMES.DERIVED_VALUES_INVALIDATE]: "tenant",
   [CORE_TASK_NAMES.PAGE_ORPHAN_SWEEP]: "system",
   [CORE_TASK_NAMES.TASK_HOST_EVENT_ENDED]: "tenant",

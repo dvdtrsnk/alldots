@@ -228,7 +228,7 @@ describe("an external client's access to databases (issue #1998)", () => {
 
     it("lists the sensitive databases as unreadable and no other", async () => {
       // A new tenant starts with every app module off, and a database of an app module that is off is unreadable too.
-      const every = { books: true, movies: true, recipes: true };
+      const every = { books: true, movies: true, recipes: true, transcripts: true };
       await setModules(every);
       try {
         const open = await newUserDatabase("Open for the list");
@@ -240,7 +240,7 @@ describe("an external client's access to databases (issue #1998)", () => {
         expect(unreadable.has(open.id)).toBe(false);
         expect(unreadable.has(tasks.id)).toBe(false);
       } finally {
-        await setModules({ books: false, movies: false, recipes: false });
+        await setModules({ books: false, movies: false, recipes: false, transcripts: false });
       }
     });
   });

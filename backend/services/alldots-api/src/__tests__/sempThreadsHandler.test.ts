@@ -716,6 +716,7 @@ describe("durable Semp thread history", () => {
     const tenant = await createTestTenant(admin);
     const { token } = await signIn(tenant);
     const { tasks, transcripts } = await databaseIds(tenant, "tasks", "transcripts");
+    await setAppModulesForTest(pool, tenant, { transcripts: true });
     const fixture = await runInTenant(tenant, async () => {
       const items = await withTransaction(pool, async (client) => ({
         itemId: (await createItemWithClient(client, { databaseId: tasks, properties: { name: "Page" } })).id,
@@ -749,6 +750,7 @@ describe("durable Semp thread history", () => {
     const { token } = await signIn(tenant);
     const createTranscript = async (tenantId: string) => {
       const { transcripts } = await databaseIds(tenantId, "transcripts");
+      await setAppModulesForTest(pool, tenantId, { transcripts: true });
       const item = await runInTenant(tenantId, () =>
         createChokePoint(pool).createItem({ databaseId: transcripts, properties: { name: "Recording" } }),
       );

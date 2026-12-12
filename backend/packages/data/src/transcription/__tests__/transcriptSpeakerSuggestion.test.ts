@@ -14,6 +14,7 @@ import {
   getTenantZeroId,
   getTestPool,
   resetDatabase,
+  enableAppModulesForTest,
 } from "../../testSupport/testDb.js";
 import { createViewTypeRegistry } from "../../chokePoint/viewTypeRegistry.js";
 import { seedSystem } from "../../seed/seedSystem.js";
@@ -103,6 +104,7 @@ describe("Speaker mapping suggestions (issue #185)", () => {
     pool ??= getTestPool();
     await resetDatabase(pool);
     await seedSystem(pool, createViewTypeRegistry());
+    await enableAppModulesForTest(pool, "transcripts");
     transcriptsId = await databaseIdFor("transcripts");
     peopleId = await databaseIdFor("people");
     eventsId = await databaseIdFor("events");

@@ -23,6 +23,7 @@ import { generatePermissionManifest } from "../manifest/permissionManifest.js";
 import { generateSchemaProjection, type GenerateSchemaProjectionOptions } from "../manifest/schemaProjection.js";
 import { INBOX_ITEM_TYPES_MODULE_ID, INBOX_TYPE_TARGET_DATABASE_KEY } from "../seed/inboxPipelineKeys.js";
 import { RECIPES_MODULE_ID } from "../seed/recipesModuleKeys.js";
+import { TRANSCRIPTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { seedSystem } from "../seed/seedSystem.js";
 import { setAppModulesForTest } from "../testSupport/appModuleFixtures.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
@@ -38,10 +39,15 @@ import type { DatabaseRow, PropertyRow } from "../types.js";
 
 const SEEDING_TEST_TIMEOUT_MS = 180_000;
 const NOW = new Date("2026-12-11T10:00:00Z");
-const ALL_ON: Record<AppModuleKey, boolean> = { books: true, movies: true, recipes: true };
-const ALL_OFF: Record<AppModuleKey, boolean> = { books: false, movies: false, recipes: false };
+const ALL_ON: Record<AppModuleKey, boolean> = { books: true, movies: true, recipes: true, transcripts: true };
+const ALL_OFF: Record<AppModuleKey, boolean> = { books: false, movies: false, recipes: false, transcripts: false };
 const MODULE_KEYS: readonly AppModuleKey[] = APP_MODULES.map(({ key }) => key);
-const OPTION_LABELS: Record<AppModuleKey, string> = { books: "Books", movies: "Movies", recipes: "Recipes" };
+const OPTION_LABELS: Record<AppModuleKey, string> = {
+  books: "Books",
+  movies: "Movies",
+  recipes: "Recipes",
+  transcripts: "Transcripts",
+};
 const EXTERNAL: DatabaseReader = { externalClient: true };
 
 const storedOptionsSchema = z.array(z.looseObject({ key: z.string() }));
@@ -264,13 +270,17 @@ beforeAll(async () => {
   alldotsProjectItemId = inboxTypes.ownerProjectItemId;
   targetProperty = await propertyOf(inboxTypes.id, INBOX_TYPE_TARGET_DATABASE_KEY);
   statusProperty = await propertyOf(inboxTypes.id, "status");
-  // Recipes is the only wave 1 app module an Inbox type may target. The options of the other two are added through
-  // the production option write, so the rule is shown not to be one of Recipes alone: a database becomes a target the
-  // same way. Every option of an app module then has a stored label, so a label can be taken by one.
+  // The seeded options already name Recipes and Transcripts (an Inbox type may target Recipes, and Transcripts is a
+  // select option no Inbox type may target), and neither stores a label. The options of Books and Movies are added through
+  // the production option write, so the rule is shown not to be one of the seeded options alone: a database becomes a
+  // target the same way. Every option of an app module then has a stored label, so a label can be taken by one.
   for (const label of ["Books", "Movies"]) await inTenant(() => cp.addPropertyOption(targetProperty.id, { label }));
-  await inTenant(() =>
-    cp.updatePropertyOption(targetProperty.id, RECIPES_MODULE_ID, { label: OPTION_LABELS.recipes }, "en"),
-  );
+  for (const [optionKey, label] of [
+    [RECIPES_MODULE_ID, OPTION_LABELS.recipes],
+    [TRANSCRIPTS_MODULE_ID, OPTION_LABELS.transcripts],
+  ] as const) {
+    await inTenant(() => cp.updatePropertyOption(targetProperty.id, optionKey, { label }, "en"));
+  }
   // Options keyed like the app modules where they name no database: another select of the Inbox item types, and two
   // selects of a database of the person's own, one of them keyed like the Inbox item types' select.
   for (const key of MODULE_KEYS) {

@@ -22,6 +22,7 @@ import {
   createTestTenant,
   getTestPool,
   resetDatabase,
+  setAppModulesForTest,
 } from "../../testSupport/testDb.js";
 import { TRANSCRIPTION_OWNER_PROCESS } from "../transcriptionJob.js";
 import {
@@ -110,6 +111,7 @@ describe("transcript read tools for Semp (issue #1832)", () => {
         locale: "en",
       });
       await runInTenant(id, () => seedSystem(runtime));
+      await setAppModulesForTest(runtime, id, { transcripts: true });
     }
   });
 

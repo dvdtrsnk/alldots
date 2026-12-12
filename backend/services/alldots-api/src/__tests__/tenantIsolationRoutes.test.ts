@@ -1020,6 +1020,8 @@ function freshSearchWord(): string {
 async function seedTenant(): Promise<TenantFixture> {
   const tenantId = await createTestTenant(adminPool);
   await provisionTenant(pool, tenantId);
+  // The routes below read and write the tenant's transcripts, and a new tenant starts with them off.
+  await setAppModulesForTest(pool, tenantId, { transcripts: true });
   const member = await signUp(tenantId, "member");
   const secondSession = await signIn(member.email, member.password, "ios");
   const webSession = await signIn(member.email, member.password, "web");
@@ -2743,6 +2745,7 @@ const ROUTE_CASES: Record<string, RouteCase> = {
           { key: "books", enabled: true },
           { key: "movies", enabled: false },
           { key: "recipes", enabled: false },
+          { key: "transcripts", enabled: true },
         ],
       });
       const foreign = await expectExcludesA(b.member, GET("/api/app-modules"));
@@ -2751,6 +2754,7 @@ const ROUTE_CASES: Record<string, RouteCase> = {
           { key: "books", enabled: false },
           { key: "movies", enabled: false },
           { key: "recipes", enabled: false },
+          { key: "transcripts", enabled: true },
         ],
       });
     } finally {
@@ -2765,6 +2769,7 @@ const ROUTE_CASES: Record<string, RouteCase> = {
           { key: "books", enabled: false },
           { key: "movies", enabled: true },
           { key: "recipes", enabled: false },
+          { key: "transcripts", enabled: true },
         ],
       });
       expect(await sendOk(a.member, GET("/api/app-modules"))).toEqual(aBefore);
@@ -8388,6 +8393,7 @@ describe("two-tenant isolation over every REST route and MCP operation (issue #1
         { key: "books", enabled: false },
         { key: "movies", enabled: false },
         { key: "recipes", enabled: false },
+        { key: "transcripts", enabled: true },
       ],
     });
 

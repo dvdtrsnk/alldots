@@ -4,6 +4,7 @@ import { getDatabasesByModuleIds } from "../chokePoint/databasesStore.js";
 import { requireAffectedRows, runAfterCommit, type Queryable } from "../db/pool.js";
 import { publishBadgeCountsInvalidation } from "../notifications/notificationInvalidation.js";
 import { enqueueBadgeRefresh } from "../push/badgeRefreshEnqueue.js";
+import { enqueueTranscriptPeopleLastContactRecompute } from "../people/lastContact.js";
 import { notifyInvalidation } from "../realtimeHook.js";
 import { APP_MODULES, type AppModuleKey } from "./appModuleCatalog.js";
 
@@ -43,7 +44,9 @@ export async function seedAppModules(client: PoolClient): Promise<void> {
  * commit, a call that changed a value announces it once (`appModules`, `overview`) and sends one `schema`
  * invalidation per database of each changed app module, and it refreshes the badge of the tenant's user (the pending
  * approvals it counts leave out those of a disabled app module): a `badgeCounts` invalidation and the device badge
- * job, queued in the same transaction. A call that changes nothing, or whose transaction rolls back, announces nothing.
+ * job, queued in the same transaction. A changed `transcripts` value also queues, in the same transaction, the recompute
+ * of the last contact of the people a transcript names (it counts transcripts only while that app module is on). A call
+ * that changes nothing, or whose transaction rolls back, announces and queues nothing.
  */
 export async function setAppModules(client: PoolClient, patch: AppModulesPatch): Promise<AppModuleState[]> {
   const named: { key: AppModuleKey; databaseModuleIds: readonly string[]; enabled: boolean }[] = [];
@@ -90,6 +93,7 @@ export async function setAppModules(client: PoolClient, patch: AppModulesPatch):
       await enqueueBadgeRefresh(client, userId);
       publishBadgeCountsInvalidation(client, userId);
     }
+    if (changed.some(({ key }) => key === "transcripts")) await enqueueTranscriptPeopleLastContactRecompute(client);
     runAfterCommit(client, () => {
       notifyInvalidation({ scope: "appModules" });
       notifyInvalidation({ scope: "overview" });

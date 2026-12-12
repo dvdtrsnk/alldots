@@ -17,6 +17,7 @@ import { seedSystem } from "../../seed/seedSystem.js";
 import {
   createRuntimeRolePool,
   createTestTenant,
+  enableAppModulesForTest,
   getTenantZeroId,
   getTestPool,
   resetDatabase,
@@ -262,6 +263,7 @@ beforeEach(async () => {
   pool ??= getTestPool();
   await resetDatabase(pool);
   await seedSystem(pool, createViewTypeRegistry());
+  await enableAppModulesForTest(pool, "transcripts");
   databaseIds = {
     inboxDatabaseId: await databaseIdFor("inbox"),
     inboxItemTypesDatabaseId: await databaseIdFor("inboxItemTypes"),
@@ -1241,6 +1243,7 @@ describe("tenant isolation of the recording card (runtime role pool)", () => {
       const tenantB = await createTestTenant(pool);
       const setUp = async (tenant: string) => {
         await runInTenant(tenant, () => seedSystem(runtime));
+        await runInTenant(tenant, () => enableAppModulesForTest(runtime, "transcripts"));
         return withTenantTransaction(runtime, tenant, async (client) => {
           const inbox = await getDatabaseByModuleId(client, "inbox");
           const events = await getDatabaseByModuleId(client, "events");

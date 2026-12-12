@@ -18,6 +18,7 @@ import {
   createRuntimeRolePool,
   createTenantZeroUser,
   createTestTenant,
+  enableAppModulesForTest,
   getTestPool,
   inTenantZero,
   resetDatabase,
@@ -316,6 +317,7 @@ describe("listInboxCards (issue #1807)", () => {
     await resetDatabase(adminPool);
     const viewTypeRegistry = createViewTypeRegistry();
     await seedSystem(adminPool, viewTypeRegistry);
+    await enableAppModulesForTest(adminPool, "transcripts");
     ownerId = (await createTenantZeroUser(adminPool)).id;
     inboxId = await databaseIdFor("inbox");
     typesId = await databaseIdFor("inboxItemTypes");

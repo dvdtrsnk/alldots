@@ -21,7 +21,13 @@ import {
   setTenantAiBudget,
   withTransaction,
 } from "@alldots/data";
-import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "@alldots/data/testSupport";
+import {
+  createRuntimeRolePool,
+  createTestTenant,
+  getTestPool,
+  resetDatabase,
+  setAppModulesForTest,
+} from "@alldots/data/testSupport";
 import { CORE_TASK_NAMES, enqueueJob } from "@alldots/queue";
 import { runAsSystem, runInTenant } from "@alldots/shared";
 import type { AiGatewayClientPort, AiGatewayCompletionInput, AiGatewayCompletionResult } from "@alldots/shared";
@@ -148,6 +154,7 @@ describe("Semp status problems of transcriptions (issue gh-1945)", () => {
         )
       : null;
     await runInTenant(id, () => seedSystem(runtime, createViewTypeRegistry()));
+    await setAppModulesForTest(runtime, id, { transcripts: true });
     if (user)
       await runAsSystem("transcription problems test budget", () =>
         withTransaction(runtime, (client) =>

@@ -274,6 +274,7 @@ const EXPECTED_RUNTIME_EXPORTS = [
   "assertRuntimeRole",
   "assertSourceRetypeAllowed",
   "assertTaskListMatchesAffinity",
+  "assertTranscriptsAppModuleOpen",
   "assertValidBlockInput",
   "assertValidMcpConnectionConfig",
   "assertValidProposalEnvelope",

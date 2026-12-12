@@ -4,7 +4,13 @@ import type { Pool } from "pg";
 import { z } from "zod";
 import { runInTenant } from "@alldots/shared";
 import "../../domainWriteHooks.js";
-import { getTenantZeroId, getTestPool, inTenantZero, resetDatabase } from "../../testSupport/testDb.js";
+import {
+  enableAppModulesForTest,
+  getTenantZeroId,
+  getTestPool,
+  inTenantZero,
+  resetDatabase,
+} from "../../testSupport/testDb.js";
 import { createViewTypeRegistry } from "../../chokePoint/viewTypeRegistry.js";
 import { seedSystem } from "../../seed/seedSystem.js";
 import { withTransaction } from "../../db/pool.js";
@@ -48,6 +54,7 @@ describe("enqueueing the recompute of a transcript card (issue gh-1940)", () => 
     pool ??= getTestPool();
     await resetDatabase(pool);
     await seedSystem(pool, createViewTypeRegistry());
+    await enableAppModulesForTest(pool, "transcripts");
     proposalsId = await databaseIdFor("processingProposals");
     transcriptsId = await databaseIdFor("transcripts");
     eventsId = await databaseIdFor("events");

@@ -44,6 +44,7 @@ import {
   resetDatabase,
   reviseProposalWithClient,
   startTaskSeries,
+  setAppModulesForTest,
 } from "@alldots/data/testSupport";
 import { expandSempRefs } from "../refExpansion.js";
 
@@ -90,7 +91,9 @@ describe("tenant-scoped reference blob expansion", () => {
     foreign = await createTestTenant(admin);
     await createUser(admin, { tenantId: tenant, email: `${randomUUID()}@example.test`, passwordHash: "unused" });
     await runInTenant(tenant, () => seedSystem(runtime));
+    await setAppModulesForTest(runtime, tenant, { transcripts: true });
     await runInTenant(foreign, () => seedSystem(runtime));
+    await setAppModulesForTest(runtime, foreign, { transcripts: true });
     root = await mkdtemp(join(tmpdir(), "semp-ref-expansion-"));
     files = new LocalFsBlobStorageWriter(join(root, "files"));
     mailAttachments = new LocalFsBlobStorageWriter(join(root, "mail"));

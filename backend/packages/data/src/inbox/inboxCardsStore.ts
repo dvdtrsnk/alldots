@@ -26,7 +26,7 @@ import {
 } from "./proposalEnvelope.js";
 import { describeUpdateSteps, type ProposalChange } from "./proposalChanges.js";
 import { listInboxAttachmentSummaries, type JournalInboxAttachmentSummary } from "./journalInboxCompute.js";
-import { listClosedProposalIds } from "./proposalClosedTargets.js";
+import { listClosedProposalIds, type StoredProposal } from "./proposalClosedTargets.js";
 import { selectActiveSteps } from "./proposalStepGraph.js";
 
 /** `total` still counts every open card. */
@@ -237,16 +237,17 @@ function visibleProposalCardsPredicate(database: string, kinds: string, statuses
 }
 
 /**
- * The open cards whose stored envelope writes to a database of a disabled app module. Such a card is neither listed
- * nor counted, and nothing of it is changed: it is listed and counted again once the app module is switched on.
- * Reads the switches without a lock, and no envelope while no database is closed.
+ * The open cards whose stored envelope writes to a database of a disabled app module, and the recording and transcript
+ * cards while `transcripts` is off. Such a card is neither listed nor counted, and nothing of it is changed: it is
+ * listed and counted again once the app module is switched on. Reads the switches without a lock, and no envelope while
+ * no database is closed.
  */
 async function listHiddenProposalCardIds(client: PoolClient, proposalsDatabaseId: string): Promise<string[]> {
   const closed = await listClosedAppModuleDatabaseIds(client, { lock: "" });
   if (closed.size === 0) return [];
-  const { rows } = await client.query<{ id: string; proposal: unknown }>(
-    `SELECT p.id, p.properties -> 'proposal' AS proposal FROM items p
-      WHERE ${openProposalCardsPredicate("$1", "$2", "$3")} AND jsonb_typeof(p.properties -> 'proposal') = 'object'`,
+  const { rows } = await client.query<StoredProposal>(
+    `SELECT p.id, p.properties -> 'kind' AS kind, p.properties -> 'proposal' AS proposal FROM items p
+      WHERE ${openProposalCardsPredicate("$1", "$2", "$3")}`,
     [proposalsDatabaseId, [...CARD_KINDS], [...OPEN_CARD_STATUSES]],
   );
   return [...(await listClosedProposalIds(client, rows, closed))];

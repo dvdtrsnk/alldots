@@ -31,7 +31,7 @@ import {
 const USER_WRITER: WriterIdentity = { writerKind: "user" };
 
 /** One error for unknown, other-tenant and trashed transcripts and unknown or foreign people, so none is distinguishable. */
-function speakerNotFound(): NotFoundError {
+export function speakerNotFound(): NotFoundError {
   return new NotFoundError("Transcript or person not found", { resource: "transcriptSpeaker" });
 }
 

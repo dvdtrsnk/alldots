@@ -18,7 +18,13 @@ import { setInvalidationHook, type InvalidationEvent } from "../../realtimeHook.
 import { createActionQueueAffinity, createActionRegistry } from "../../scheduler/actions.js";
 import { seedSystem } from "../../seed/seedSystem.js";
 import { setSelfPersonId } from "../../selfPerson.js";
-import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../../testSupport/testDb.js";
+import {
+  createRuntimeRolePool,
+  createTestTenant,
+  getTestPool,
+  resetDatabase,
+  enableAppModulesForTest,
+} from "../../testSupport/testDb.js";
 import { createCoreTaskList } from "../../worker.js";
 import { readTranscriptEventEdges, releaseTrashedEventEdges } from "../transcriptEventEdges.js";
 import { matchTranscriptToEvent } from "../transcriptEventMatch.js";
@@ -98,6 +104,7 @@ async function seedTenant(): Promise<Scope> {
   const tenant = await createTestTenant(admin);
   return runInTenant(tenant, async () => {
     await seedSystem(pool, createViewTypeRegistry());
+    await enableAppModulesForTest(pool, "transcripts");
     const databases = await cp.listDatabases();
     const db = (moduleId: DatabaseKey): string => {
       const found = databases.find((database) => database.ownerModuleId === moduleId);
