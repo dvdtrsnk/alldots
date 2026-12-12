@@ -15,6 +15,7 @@ import {
   assertDatabaseAppModuleOpen,
   assertPropertyAppModuleOpen,
   assertViewAppModuleOpen,
+  assertViewMemberAppModuleOpen,
   isDatabaseAppModuleClosed,
 } from "./databaseGuards.js";
 import * as databasesStore from "./databasesStore.js";
@@ -150,6 +151,23 @@ export async function assertReaderPropertyWrite(
 export async function assertReaderViewWrite(client: PoolClient, reader: DatabaseReader, viewId: string): Promise<void> {
   await assertViewAppModuleOpen(client, viewId);
   await assertReaderViewAccess(client, reader, viewId, "write");
+}
+
+/**
+ * A membership write of a curated view that names `itemId` and the reader requested: refused with 403
+ * `app_module_disabled` while an app module that is off hides the item (it lies in a closed database or is a satellite),
+ * otherwise an external client needs `write` on the item's database and every database above it. The app-module
+ * refusal comes first, so every reader kind is told the same about a hidden item; the person's reader refuses a hidden
+ * item and nothing else. An id that is no item passes, so the operation answers its own not found.
+ */
+export async function assertReaderViewMemberWrite(
+  client: PoolClient,
+  reader: DatabaseReader,
+  itemId: string,
+): Promise<void> {
+  await assertViewMemberAppModuleOpen(client, itemId);
+  if (isPersonReader(reader)) return;
+  await assertReaderItemPathAccess(client, reader, itemId, "write");
 }
 
 /**
