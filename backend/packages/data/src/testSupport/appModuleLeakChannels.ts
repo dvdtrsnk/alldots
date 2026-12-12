@@ -35,6 +35,7 @@ const JOURNAL_DAY_OF: Record<AppModuleKey, string> = {
   books: "2026-12-01",
   movies: "2026-12-02",
   recipes: "2026-12-03",
+  transcripts: "2026-12-04",
 };
 
 const RESTORABLE_DAYS = 30;
@@ -93,6 +94,8 @@ export interface AppModuleLeakChannels {
    * The pending approval requests of the agent's runs: those that name what the app module hides, one of them asked in
    * a chat thread of its own (`thread`), one by an MCP client's run (`mcp`, which the Inbox lists as a card), three by
    * the heartbeat write tools (a project, a rule and a heartbeat of the app module), and one that does not (`open`).
+   * The request to create a heartbeat in the system project is, for an app module that has none, the one to create a
+   * heartbeat in the agent's project whose rule watches the live inline database below the item.
    */
   approvals: Record<ApprovalRequestKey, LeakApprovalRequest>;
   /**
@@ -365,12 +368,24 @@ export async function seedAppModuleLeakChannels(
     return { id: created.id, notificationId: await notificationOf(created.id) };
   };
   const heartbeatTask = "Look at what changed";
-  const heartbeatProject = await askHeartbeatTool("heartbeat.create", {
-    projectItemId: data.systemProject.id,
-    name: heartbeatName,
-    rule: { kind: "dailyTime", at: "11:00" },
-    task: heartbeatTask,
-  });
+  const inlineDatabase = data.liveInlineDatabases.find(({ host }) => host === "item");
+  if (!inlineDatabase) throw new Error("The live inline database below the item was not seeded");
+  const heartbeatProject = await askHeartbeatTool(
+    "heartbeat.create",
+    data.system
+      ? {
+          projectItemId: data.system.project.id,
+          name: heartbeatName,
+          rule: { kind: "dailyTime", at: "11:00" },
+          task: heartbeatTask,
+        }
+      : {
+          projectItemId: world.agent.projectItemId,
+          name: heartbeatName,
+          rule: { kind: "onItemEvent", databaseId: inlineDatabase.database.id, event: "update" },
+          task: heartbeatTask,
+        },
+  );
   // A rule that fires on the items of the app module's database, asked for in a project that stays visible.
   const heartbeatRule = await askHeartbeatTool("heartbeat.create", {
     projectItemId: world.agent.projectItemId,
@@ -378,8 +393,9 @@ export async function seedAppModuleLeakChannels(
     rule: { kind: "onItemEvent", databaseId: data.database.id, event: "update" },
     task: heartbeatTask,
   });
+  // A heartbeat of the app module: the one of its system project, else the one that watches its database.
   const heartbeatOf = await askHeartbeatTool("heartbeat.setEnabled", {
-    heartbeatId: data.systemHeartbeatId,
+    heartbeatId: data.system?.heartbeatId ?? data.watchingHeartbeatId,
     enabled: false,
   });
 
