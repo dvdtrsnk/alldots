@@ -6,6 +6,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 
 private val DATABASE_READ = Regex("^/api/databases/([^/]+)/(query|facets)$")
@@ -113,7 +114,7 @@ internal class ClosedDatabases(
     private fun JsonElement.withoutClosed(): JsonElement = when (this) {
         is JsonArray -> JsonArray(filterNot { it is JsonObject && it.namesClosed() }.map { it.withoutClosed() })
         is JsonObject -> withoutClosedValues()
-        else -> this
+        is JsonPrimitive -> this
     }
 
     private fun JsonObject.withoutClosedValues(): JsonObject =

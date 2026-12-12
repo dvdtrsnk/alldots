@@ -6,11 +6,14 @@ import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.InMemoryServerEnvironmentStorage
+import cz.alldots.app.core.ServerEnvironmentStorage
 import cz.alldots.app.domain.LoadPlaceholderItem
 import cz.alldots.app.domain.LoadPlaceholderItems
 import cz.alldots.app.domain.PlaceholderItem
 import cz.alldots.app.domain.PlaceholderRepository
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.ServerEnvironments
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -80,8 +83,16 @@ class FakeRepository(vararg behaviors: Behavior) : PlaceholderRepository {
 /** Deliberately out of order: the use case sorts by ordinal. */
 val catalog = FakeRepository.Behavior.Content(listOf(PlaceholderItem("item-2", 2), PlaceholderItem("item-1", 1)))
 
-fun factory(repository: FakeRepository, auth: FakeAuthRepository = FakeAuthRepository()) =
-    HomeViewModelFactory(LoadPlaceholderItems(repository), LoadPlaceholderItem(repository), auth)
+fun factory(
+    repository: FakeRepository,
+    auth: FakeAuthRepository = FakeAuthRepository(),
+    environments: ServerEnvironmentStorage = InMemoryServerEnvironmentStorage(),
+) = HomeViewModelFactory(
+    LoadPlaceholderItems(repository),
+    LoadPlaceholderItem(repository),
+    auth,
+    ServerEnvironments(environments, auth),
+)
 
 /**
  * Creates a ViewModel through [ViewModelProvider] into this store, the way an Android owner holds it, so that

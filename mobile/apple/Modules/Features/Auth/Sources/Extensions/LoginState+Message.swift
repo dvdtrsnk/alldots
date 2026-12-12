@@ -42,7 +42,6 @@ extension LoginState {
 
     private static func template(_ failure: ProviderSignInFailure) -> String {
         switch failure {
-        case .noServer: String(localized: "login.provider.error.noServer", bundle: .module)
         case .notLinked: String(localized: "login.provider.error.notLinked", bundle: .module)
         case .unavailable: String(localized: "login.provider.error.unavailable", bundle: .module)
         case .failed: String(localized: "login.provider.error.failed", bundle: .module)

@@ -12,6 +12,7 @@ import {
   getTestPool,
   resetDatabase,
 } from "../testSupport/testDb.js";
+import { countBackendsWaitingForLock } from "../testSupport/lockWaits.js";
 import { createUser } from "../auth/usersStore.js";
 import { createAgentRun } from "../agentRuns/agentRunsStore.js";
 import { resolveModuleAgentToolsForRun, type ResolvedModuleAgentTool } from "../agentTools/moduleAgentTools.js";
@@ -153,10 +154,7 @@ async function holdThreadLock(fixture: Fixture): Promise<{ release: () => Promis
 
 async function waitForBlockedWriter(): Promise<void> {
   await vi.waitFor(async () => {
-    const { rows } = await admin.query<{ waiting: number }>(
-      "SELECT count(*)::int AS waiting FROM pg_locks WHERE NOT granted",
-    );
-    expect(rows[0]?.waiting).toBeGreaterThan(0);
+    expect(await countBackendsWaitingForLock(admin)).toBeGreaterThan(0);
   });
 }
 

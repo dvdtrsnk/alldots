@@ -22,6 +22,8 @@ final class SignedInModels: ScreenModelFactory {
     private(set) var journalDays: [String] = []
     /// The tokens the "Set a new password" models were made for, in order.
     private(set) var passwordResetTokens: [String] = []
+    /// How many debug menu models were made.
+    private(set) var serverEnvironmentModels = 0
     /// When set, the scene's wake guard is this scripted model, so that a test decides when a mission rings.
     var scriptedWakeGuard: ScriptedWakeGuardScreenModel?
     /// The collections a test scripts by their target, so that it decides when one asks to leave; the others are real.
@@ -44,6 +46,11 @@ final class SignedInModels: ScreenModelFactory {
     func makeSyncStatus() -> any SyncStatusScreenModel { real.makeSyncStatus() }
 
     func makeLogin() -> any LoginScreenModel { real.makeLogin() }
+
+    func makeServerEnvironment() -> any ServerEnvironmentScreenModel {
+        serverEnvironmentModels += 1
+        return real.makeServerEnvironment()
+    }
 
     func makePasswordReset(serverUrl: String, token: String) -> any PasswordResetScreenModel {
         passwordResetTokens.append(token)

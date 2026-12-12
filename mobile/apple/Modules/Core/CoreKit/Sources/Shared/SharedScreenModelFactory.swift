@@ -7,14 +7,15 @@ public final class SharedScreenModelFactory {
 
     // MARK: - Types
     /// Where the session of the signed-in person, the id of this device's push subscription, the kept mail thread
-    /// lists and the kept offline data are kept.
+    /// lists, the kept offline data and the chosen deployment are kept.
     public enum SessionStore: Sendable {
-        /// The Keychain of the device, so the person stays signed in across launches; the subscription id lives in the
-        /// user defaults, the mail thread lists in the app's caches directory and the offline data in
-        /// `Application Support/Offline`.
+        /// The Keychain of the device, so the person stays signed in across launches; the subscription id and the
+        /// chosen deployment live in the user defaults, the mail thread lists in the app's caches directory and the
+        /// offline data in `Application Support/Offline`.
         case keychain
-        /// The memory of this process only, with no mail thread lists and no offline data kept. Tests use it, so that
-        /// a session or a list another build stored on the same device never reaches them.
+        /// The memory of this process only, with no mail thread lists and no offline data kept, and production as the
+        /// deployment. Tests use it, so that a session, a list or a deployment another build stored on the same device
+        /// never reaches them.
         case memory
     }
 
@@ -37,6 +38,10 @@ public final class SharedScreenModelFactory {
         case .keychain: FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?.path
         case .memory: nil
         }
+        let environments: any SharedSDK.ServerEnvironmentStorage = switch sessionStore {
+        case .keychain: DefaultsServerEnvironmentStorage()
+        case .memory: SharedSDK.InMemoryServerEnvironmentStorage()
+        }
         let dataDirectory: String? = switch sessionStore {
         case .keychain: OfflineDirectory.path()
         case .memory: nil
@@ -51,7 +56,8 @@ public final class SharedScreenModelFactory {
             dataDirectory: dataDirectory,
             wake: deviceServices.wake,
             sleepAlarms: deviceServices.sleepAlarms,
-            debugAlarms: deviceServices.debugAlarms
+            debugAlarms: deviceServices.debugAlarms,
+            serverEnvironments: environments
         )
     }
 }
@@ -77,6 +83,10 @@ extension SharedScreenModelFactory: ScreenModelFactory {
 
     public func makeLogin() -> any LoginScreenModel {
         SharedLoginScreenModel(sdk.loginViewModel())
+    }
+
+    public func makeServerEnvironment() -> any ServerEnvironmentScreenModel {
+        SharedServerEnvironmentScreenModel(sdk.serverEnvironment.viewModel())
     }
 
     public func makePasswordReset(serverUrl: String, token: String) -> any PasswordResetScreenModel {

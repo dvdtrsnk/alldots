@@ -86,6 +86,10 @@ except tenant zero, which keeps its id for the whole run.
   passwords every worker sees. `workerDatabaseConfig.unit.test.ts` keeps that list equal to the
   integration files that contain such a statement;
 - `ALLDOTS_TEST_WORKERS` pins the worker count; the default is half the cores, at most 6.
+- A worker waiting for the clone lock or the cluster lock shows up in `pg_locks` next to the waiters of every other
+  database on the server. A test that has to see a backend block observes only its own database through
+  `testSupport/lockWaits.ts` (`waitForBackendBlockedBy` names the blocking backend); a bare
+  `count(*) FROM pg_locks WHERE NOT granted` is answered by other workers' waits too.
 
 A file that changes other cluster-wide state (a role, `ALTER SYSTEM`) belongs on the exclusive
 list; scratch databases with unique names and terminating one's own backends do not.

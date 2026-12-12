@@ -36,8 +36,8 @@ modifier calls it by `scenePhase`; Android starts no socket).
     it is the one switch applied since `asked` (`applied == asked + 1`); otherwise it stays `asked`, which no later
     refresh trusts, so a list read before a switch that was applied while the request was under way (the window's own
     `PATCH`, a frame, another window) is never trusted after it. Every store goes through `keep`, a compare-and-set loop
-    that never replaces a list of the same account stamped higher, so a read that was overtaken by a `PATCH` answer
-    cannot overwrite it.
+    that never replaces a list stamped higher (the count is the process's, so the stamps of two accounts compare too),
+    so a read that was overtaken by a `PATCH` answer cannot overwrite it.
   - `learn(account, answer, switches)` takes the list a successful own `PATCH /api/app-modules` was answered with as the
     loaded list, stamped with the count after that switch, so a switch made in this window is not applied a second time
     by the next connect. An answer that cannot be decoded leaves the loaded list, which the count then marks as older.
@@ -163,6 +163,16 @@ Two minor findings came in; both were real. What changed:
   the implementation round and for every step of the head of this round except that one; nothing in this round changed
   Swift, an exported API or the module graph, and the review round before it changed none either.
 
+### Third review round
+
+- **A read of one account could replace the list another account had loaded (medium).** `keep` refused a list stamped
+  lower only when the loaded list was of the same account, so a read that was overtaken (stamped with the count its
+  request went out under) replaced a list that the other account had stored under a higher count meanwhile, and the
+  other account then had no baseline and only loaded at its next connect. The count is the process's, so the stamps of
+  two accounts compare; the account test is removed and `keep` keeps the list stamped highest, as the ADR says. Proved
+  by `LoadedAppModulesTest` `a read that another account overtook does not replace the list that account loaded` (the
+  next refresh of that account finds the switch only when its list is still the loaded one; it did not before).
+
 ## Fixtures and helpers
 
 - `SyncSocketTest.kt` (`jvmTest`): `FakeSyncServer` now serves `GET /api/app-modules` and `POST /api/databases/{id}/query`;
@@ -172,7 +182,7 @@ Two minor findings came in; both were real. What changed:
   Private `OfflineWindow` (store, layer, api, socket), `offlineWindow(readTimeoutMillis)`, `readBooks()`,
   `keptBooksPage()` and `whileTheSocketIsDown { change }` (the server goes away, the change is made, the socket connects
   again) are test-only.
-- `LoadedAppModulesTest.kt` (`commonTest`, new, 18 tests): a `MockEngine` api over an `OfflineLayer`, with a `FAILING_READS`
+- `LoadedAppModulesTest.kt` (`commonTest`, new, 19 tests): a `MockEngine` api over an `OfflineLayer`, with a `FAILING_READS`
   table; `api(offline, token)` makes a window of an account, and `refreshWhile(api) { during }` runs a refresh whose read
   the server answers and then holds (`HeldRead`) until `during` has run. Test names carry no comma (or apostrophe)
   because Kotlin/Native rejects them.

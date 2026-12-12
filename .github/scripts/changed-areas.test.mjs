@@ -33,7 +33,7 @@ const CASES = [
   [".prettierignore", ["backend", "web"]],
   [".prettierrc.json", ["backend", "web"]],
   [".github/workflows/ci.yml", ["backend", "web"]],
-  [".github/workflows/release.yml", ["backend"]],
+  [".github/workflows/release.yml", []],
   [".github/workflows/code-review.yml", []],
   [".github/review-policy.json", []],
   [".github/scripts/changed-areas.mjs", ["backend", "web"]],
