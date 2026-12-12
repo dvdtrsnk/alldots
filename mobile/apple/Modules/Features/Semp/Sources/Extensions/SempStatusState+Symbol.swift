@@ -1,12 +1,12 @@
 import CoreKit
 
 // MARK: - Symbol
-extension SempIssue {
+extension SempStatusState {
 
-    /// The SF Symbol of the problem's category. A transcription problem has the waveform of Transcripts only while that
-    /// app module is switched on, and the symbol of a category the app does not know otherwise.
-    func symbol(transcriptsEnabled: Bool) -> String {
-        switch category {
+    /// The SF Symbol of the category of `issue`. A transcription problem has the waveform of Transcripts only while
+    /// that app module is switched on, and the symbol of a category the app does not know otherwise.
+    func symbol(of issue: SempIssue) -> String {
+        switch issue.category {
         case "mail": "envelope"
         case "agents": "bubble.left"
         case "guidance": "doc.text"

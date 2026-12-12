@@ -2,13 +2,13 @@ import CoreKit
 import DesignSystem
 import SwiftUI
 
-/// An event of the selected day: a dot in its project's color, its title, its place and its start time. The mark that
-/// its transcript is ready shows only while the Transcripts app module is switched on.
+/// An event of the selected day: a dot in its project's color, its title, the line under it (`JournalState.meta(of:)`)
+/// and its start time.
 struct JournalEventRow: View {
 
     // MARK: - Dependencies
     let event: JournalEvent
-    let transcriptsEnabled: Bool
+    let meta: String
     let onOpen: () -> Void
 
     // MARK: - Body
@@ -32,17 +32,6 @@ struct JournalEventRow: View {
 
     private var color: Color {
         event.projectColor.flatMap(Color.init(hex:)) ?? Theme.Colors.accent
-    }
-
-    private var meta: String {
-        Self.meta(of: event, transcriptsEnabled: transcriptsEnabled)
-    }
-
-    /// The place, or what the row is when it has none, then whether the transcript is ready.
-    static func meta(of event: JournalEvent, transcriptsEnabled: Bool) -> String {
-        let first = event.place ?? String(localized: "journal.event.default", bundle: .module)
-        guard transcriptsEnabled, event.hasTranscript else { return first }
-        return "\(first) · \(String(localized: "journal.event.transcriptReady", bundle: .module))"
     }
 
     private var time: String {
@@ -80,7 +69,7 @@ struct JournalBirthdayRow: View {
                 id: "e1", title: "Schůzka s klientem", startMinutes: 600, endMinutes: 690, place: "Kancelář, Karlín",
                 projectColor: "#AF52DE", hasTranscript: true
             ),
-            transcriptsEnabled: true,
+            meta: "Kancelář, Karlín",
             onOpen: {}
         )
         JournalBirthdayRow(birthday: JournalBirthday(id: "b", personName: "Jana Kovářová"))

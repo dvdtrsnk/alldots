@@ -92,7 +92,7 @@ private extension JournalPageView {
                     if birthday.id != birthdays.last?.id || !events.isEmpty { rowDivider }
                 }
                 ForEach(events) { event in
-                    JournalEventRow(event: event, transcriptsEnabled: state.transcriptsEnabled) { onOpenEvent(event) }
+                    JournalEventRow(event: event, meta: state.meta(of: event)) { onOpenEvent(event) }
                     if event.id != events.last?.id { rowDivider }
                 }
             }

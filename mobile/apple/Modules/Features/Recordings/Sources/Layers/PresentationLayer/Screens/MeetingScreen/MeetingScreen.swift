@@ -7,7 +7,8 @@ import UniformTypeIdentifiers
 /// notes, its recordings with the way to record or import one, its people, and its project and company. What the
 /// person records here belongs to the event. The app shows it beside the event's Podrobnosti, and the switch between
 /// the two edits the event. The suggestions, the recordings and the recorder belong to the Transcripts app module and
-/// are left out while it is switched off.
+/// are left out while it is switched off (`MeetingState.showsRecordings`, `MeetingState.showsRecorder(_:)`), except a
+/// recorder that holds a take, which stays until the take ends.
 struct MeetingScreen: View {
 
     // MARK: - Dependencies
@@ -34,9 +35,9 @@ struct MeetingScreen: View {
             .background(Theme.Colors.groupedBackground)
             .navigationTitle(Text(viewModel.state.title))
             .inlineNavigationTitle()
-            .navigationBarBackButtonHidden(state.transcriptsEnabled && recorder.state.busy)
+            .navigationBarBackButtonHidden(recorder.state.busy)
             .safeAreaInset(edge: .bottom) {
-                if state.transcriptsEnabled {
+                if state.showsRecorder(recorder.state) {
                     RecorderPanel(
                         recorder: recorder,
                         context: .event(title: viewModel.state.title),
@@ -83,7 +84,7 @@ extension MeetingScreen {
                 headerSection
                 tasksSection
                 notesSection
-                if state.transcriptsEnabled { recordingsSection }
+                if state.showsRecordings { recordingsSection }
                 peopleSection
                 contextSection
             }

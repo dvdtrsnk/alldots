@@ -112,7 +112,7 @@ private extension SempStatusScreen {
     func issueCard(_ issue: SempIssue) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top, spacing: 12) {
-                Image(systemName: issue.symbol(transcriptsEnabled: state.transcriptsEnabled))
+                Image(systemName: state.symbol(of: issue))
                     .foregroundStyle(issue.critical ? Theme.Colors.destructive : Theme.Colors.sempWaiting)
                     .frame(width: 32, height: 32)
                 VStack(alignment: .leading, spacing: 4) {
