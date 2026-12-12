@@ -26,6 +26,11 @@ import {
   type ActionQueueAffinity,
 } from "./actions.js";
 import { ITEM_EVENT_BATCH_ACTION_IDS } from "./itemEventBatchActions.js";
+import {
+  closedAppModuleHeartbeatSql,
+  hiddenFromReaderSql,
+  type ClosedHeartbeatReader,
+} from "./closedAppModuleHeartbeats.js";
 
 export const HEARTBEAT_ORIGINS = ["user", "system"] as const;
 export type HeartbeatOrigin = (typeof HEARTBEAT_ORIGINS)[number];
@@ -279,24 +284,6 @@ const SENSITIVE_PROJECT_HEARTBEAT_EXCLUSION = `NOT EXISTS (
         AND caller_grant.access IN ('read', 'write')))`;
 
 /**
- * True for a heartbeat of a disabled app module: its project owns a closed database
- * (`databases.owner_project_item_id`), or it is an `onItemEvent` heartbeat whose rule names one. `heartbeat` is the
- * alias (or table name) of `project_heartbeats` in the surrounding statement, written by this code, never a request
- * value. The switches are read without a lock. The rule's id is compared in lower case: the rule schema accepts a
- * `uuid` in either case and stores it as written, while `uuid::text` is lower case. Casting the text to `uuid` instead
- * would raise on a malformed value wherever the planner evaluates it first.
- */
-function closedAppModuleHeartbeatSql(heartbeat: string): string {
-  return `(EXISTS (
-      SELECT 1 FROM databases closed_db
-      WHERE closed_db.owner_project_item_id = ${heartbeat}.project_item_id AND ${appModuleClosedSql("closed_db", "")})
-    OR EXISTS (
-      SELECT 1 FROM databases closed_db
-      WHERE ${heartbeat}.rule ->> 'kind' = 'onItemEvent' AND closed_db.id::text = lower(${heartbeat}.rule ->> 'databaseId')
-        AND ${appModuleClosedSql("closed_db", "")}))`;
-}
-
-/**
  * Oldest first, minus the sensitive exclusion and the heartbeats of a disabled app module; tenant isolation is the
  * table's RLS.
  */
@@ -376,17 +363,19 @@ export async function isProjectReachableByChatRun(
 
 /**
  * `FOR UPDATE`, scoped to `projectItemId` or (when `null`) the tenant, so the enabled check and enqueue hold
- * against `setHeartbeatEnabled`. With `hideClosedAppModules` a heartbeat of a disabled app module is not found. Must
- * run inside `withTransaction`.
+ * against `setHeartbeatEnabled`. With `hideClosedAppModules` a heartbeat of a disabled app module is not found, as
+ * that reader sees it (`ClosedHeartbeatReader`). Must run inside `withTransaction`.
  */
 export async function lockHeartbeatForManualFire(
   client: PoolClient,
   heartbeatId: string,
   projectItemId: string | null,
   moduleRuleKinds: HeartbeatRuleKindRegistry = new Map(),
-  options: { hideClosedAppModules?: boolean } = {},
+  options: { hideClosedAppModules?: ClosedHeartbeatReader } = {},
 ): Promise<HeartbeatRow | null> {
-  const hideClosed = options.hideClosedAppModules ? `AND NOT ${closedAppModuleHeartbeatSql("project_heartbeats")}` : "";
+  const hideClosed = options.hideClosedAppModules
+    ? `AND NOT ${hiddenFromReaderSql(options.hideClosedAppModules, "project_heartbeats")}`
+    : "";
   const { rows } = await client.query<HeartbeatDbRow>(
     `SELECT ${COLUMNS} FROM project_heartbeats
      WHERE id = $1 AND ($2::uuid IS NULL OR project_item_id = $2::uuid) ${hideClosed}

@@ -1,6 +1,7 @@
 // Coordinator of `property.option.remove`, which spans two write owners: the property's options
 // (`propertiesStore`) and the item values holding the option (`itemWrites`), on one client.
 import { runAfterCommit, withTransaction } from "../db/pool.js";
+import type { DatabaseReader } from "../agentGrants/agentDatabaseAccess.js";
 import { notifyInvalidation } from "../realtimeHook.js";
 import type { PropertyType } from "../types.js";
 import type { ChokePointDeps } from "./chokePointDeps.js";
@@ -8,6 +9,7 @@ import * as itemsStore from "./itemsStore.js";
 import { updateItemWithClient } from "./itemWrites.js";
 import * as propertiesStore from "./propertiesStore.js";
 import { enqueuePropertySearchReindex } from "./propertyOps.js";
+import { assertReaderPropertyWrite } from "./readerObjectAccess.js";
 import { SYSTEM_WRITER } from "./writerKind.js";
 
 /** `value` holds `optionKey` (as itself or in an array); a select is left empty, a multi_select without the key. */
@@ -31,8 +33,14 @@ export function createPropertyOptionRemovalOps(deps: Pick<ChokePointDeps, "pool"
      * the system writer: the new value is the stored one without the key, which may still hold a retired key the user
      * check would refuse. A trashed item, which `updateItemWithClient` does not write, gets its value set directly.
      */
-    async removePropertyOption(propertyId: string, optionKey: string, actingUserId?: string): Promise<void> {
+    async removePropertyOption(
+      propertyId: string,
+      optionKey: string,
+      actingUserId?: string,
+      reader?: DatabaseReader,
+    ): Promise<void> {
       await withTransaction(pool, async (client) => {
+        if (reader !== undefined) await assertReaderPropertyWrite(client, reader, propertyId);
         const { property } = await propertiesStore.removePropertyOption(client, propertyId, optionKey);
         const holders = await itemsStore.lockItemsHoldingOption(client, property.databaseId, property.key, optionKey);
         for (const item of holders) {

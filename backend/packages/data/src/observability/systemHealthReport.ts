@@ -1,3 +1,4 @@
+import { appModuleClosedSql } from "../appModules/closedAppModuleDatabases.js";
 import { assertKnownValue } from "../dbRowValidation.js";
 import { visibleDatabaseIds } from "../chokePoint/itemsStore.js";
 import type { Queryable } from "../db/pool.js";
@@ -140,13 +141,18 @@ async function getQueueHealthCounts(client: Queryable, tenantOnly: boolean): Pro
   };
 }
 
-/** Grouped by the item's database; only automation rows of live items count. */
+/**
+ * Grouped by the item's database; only automation rows of live items count. A database of a disabled app module is
+ * closed and has no entry, so neither its id nor the number of its failed items is reported. The switches are read
+ * without a lock, as the other listings do.
+ */
 async function getItemAutomationErrorCounts(client: Queryable): Promise<ItemAutomationErrorCount[]> {
   const { rows } = await client.query<{ database_id: string; error_count: string }>(
     `SELECT i.database_id, count(*) AS error_count
      FROM item_automation ia
      JOIN items i ON i.id = ia.item_id AND i.database_id = ANY($1::uuid[]) AND i.deleted_at IS NULL
-     WHERE ia.status = 'error' AND ia.tenant_id = app_current_tenant()
+     JOIN databases d ON d.id = i.database_id
+     WHERE ia.status = 'error' AND ia.tenant_id = app_current_tenant() AND NOT ${appModuleClosedSql("d", "")}
      GROUP BY i.database_id
      ORDER BY i.database_id`,
     [await visibleDatabaseIds(client)],
