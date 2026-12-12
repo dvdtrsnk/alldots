@@ -14,12 +14,12 @@ import { findDependenciesBySourceDatabase } from "../rollup/dependencies.js";
 import { enqueueRollupBackfill } from "../rollup/recompute.js";
 import * as databasesStore from "./databasesStore.js";
 import { requireRollupCoordinationTransaction } from "./databaseRowLocks.js";
+import { listUnreadableDatabaseIds, type DatabaseReader } from "../agentGrants/agentDatabaseAccess.js";
 import {
-  assertReaderDatabaseAccess,
-  listUnreadableDatabaseIds,
-  type DatabaseReader,
-} from "../agentGrants/agentDatabaseAccess.js";
-import { assertReaderItemPathAccess } from "./readerObjectAccess.js";
+  assertReaderDatabaseRead,
+  assertReaderDatabaseWrite,
+  assertReaderItemPathAccess,
+} from "./readerObjectAccess.js";
 
 /** Archive and restore change what rollups over this database count; recount each in the same transaction. */
 async function enqueueDependentRollupRecomputes(client: PoolClient, sourceDatabaseId: string): Promise<void> {
@@ -78,14 +78,25 @@ const TITLE_PROPERTY_KEY = "name";
 export function createDatabaseOps(deps: Pick<ChokePointDeps, "pool" | "computedKeyRegistry">) {
   const { pool, computedKeyRegistry } = deps;
   return {
-    /** One transaction: any failure rolls back the database and every property. */
+    /**
+     * One transaction: any failure rolls back the database and every property. A `reader` is refused 403
+     * `app_module_disabled` when a relation property points into a closed app-module database, checked first and as
+     * `createRelationProperty` checks its target.
+     */
     async createDatabaseWithProperties(
       input: databasesStore.CreateDatabaseInput,
       titlePropertyName: string,
       properties: DatabaseCreatePropertyInput[],
       actingUserId?: string,
+      reader?: DatabaseReader,
     ): Promise<DatabaseRow> {
       return withTransaction(pool, async (client) => {
+        if (reader !== undefined) {
+          for (const property of properties) {
+            if (property.type !== "relation") continue;
+            await assertReaderDatabaseWrite(client, reader, property.targetDatabaseId);
+          }
+        }
         const database = await databasesStore.createDatabase(client, input);
         for (const key of [TITLE_PROPERTY_KEY, ...properties.map((property) => property.key)]) {
           assertNoComputedKeyCollision(computedKeyRegistry, key);
@@ -153,22 +164,23 @@ export function createDatabaseOps(deps: Pick<ChokePointDeps, "pool" | "computedK
         return database;
       });
     },
-    /** A `reader` needs `write` on the database, checked first in this transaction. */
+    /** A `reader` needs `write` on the database and is refused 403 `app_module_disabled` on a closed one, checked first in this transaction. */
     async archiveDatabase(id: string, actingUserId?: string, reader?: DatabaseReader): Promise<DatabaseRow> {
       return withTransaction(pool, async (client) => {
-        if (reader !== undefined) await assertReaderDatabaseAccess(client, reader, id, "write");
+        if (reader !== undefined) await assertReaderDatabaseWrite(client, reader, id);
         return databaseArchiveWithClient(client, id, actingUserId);
       });
     },
     async restoreDatabase(id: string, actingUserId?: string, reader?: DatabaseReader): Promise<DatabaseRow> {
       return withTransaction(pool, async (client) => {
-        if (reader !== undefined) await assertReaderDatabaseAccess(client, reader, id, "write");
+        if (reader !== undefined) await assertReaderDatabaseWrite(client, reader, id);
         return databaseRestoreWithClient(client, id, actingUserId);
       });
     },
     /**
      * `resolver` decides whether `patch.overviewHidden` is accepted. A `reader` needs `write` on the
-     * database, checked first. One schema invalidation follows the commit.
+     * database and is refused 403 `app_module_disabled` on a closed one, checked first. One schema invalidation
+     * follows the commit.
      */
     async patchDatabase(
       id: string,
@@ -178,7 +190,7 @@ export function createDatabaseOps(deps: Pick<ChokePointDeps, "pool" | "computedK
       reader?: DatabaseReader,
     ): Promise<DatabaseRow> {
       return withTransaction(pool, async (client) => {
-        if (reader !== undefined) await assertReaderDatabaseAccess(client, reader, id, "write");
+        if (reader !== undefined) await assertReaderDatabaseWrite(client, reader, id);
         const database = await databasesStore.patchDatabase(client, id, patch, resolver);
         runAfterCommit(client, () =>
           notifyInvalidation({ scope: "schema", databaseId: database.id, userId: actingUserId }),
@@ -196,13 +208,12 @@ export function createDatabaseOps(deps: Pick<ChokePointDeps, "pool" | "computedK
       });
     },
     /**
-     * `forbidden` for a database the agent's project may not read, or a sensitive one for an external client; a
-     * closed app-module database is refused to both, and to the person as `NotFoundError`, a database that does not
-     * exist.
+     * `forbidden` for a database the agent's project may not read, or a sensitive one for an external client. A
+     * closed app-module database is `NotFoundError` to every reader, a database that does not exist.
      */
     async getDatabase(id: string, reader?: DatabaseReader): Promise<DatabaseRow | null> {
       return withTransaction(pool, async (client) => {
-        if (reader !== undefined) await assertReaderDatabaseAccess(client, reader, id, "read");
+        if (reader !== undefined) await assertReaderDatabaseRead(client, reader, id);
         return databasesStore.getDatabase(client, id);
       });
     },

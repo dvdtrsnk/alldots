@@ -141,6 +141,9 @@
   service (the item path, the delete impact, a blob download, a Library custom route) must pass the person's
   reader or run the same checks (`isBlobHeldOnlyByHiddenItems`, `locateLibraryItem`), because none of the generic
   service's reader checks run on it and a closed database, a satellite or a blob only they hold would be served: high.
+  So must a route keyed by a project id, which resolves the system project of a closed database unless it asks
+  `isAppModuleSatellite` (`findProjectVisibleToPerson`, `requireProjectOpenToPerson`), and a report that groups by
+  database (`appModuleClosedSql`): high.
   A new reader of the refs stored on Semp messages (an agent's context, a read allowance, a payload a client
   receives) must also leave out the `item`, `block` and `transcriptSegment` refs whose item a disabled app module
   hides (`listAppModuleHiddenItemIds`), or the ref shows an item of a closed database through it: high. So must

@@ -686,10 +686,9 @@ describe("a curated view", () => {
 });
 
 describe("a property write on a closed database", () => {
-  // Refusing a write is not the job of the reads a write route makes to name the database in its answer, so those
-  // reads do not turn a write into a missing database, nor a committed one into a refusal. No write check covers a
-  // property of a closed database, so both writes go through and are answered as committed.
-  it("is not answered as a missing database, and a committed delete is answered as committed", async () => {
+  // The reads a write route makes to name the database in its answer are not what refuses the write: it is refused by
+  // the write path with 403 `app_module_disabled`, not answered as a missing database, and it changes nothing.
+  it("is refused with 403 app_module_disabled, not answered as a missing database, and is served once the app module is on", async () => {
     await admin.query("UPDATE databases SET schema_locked = false WHERE id = $1", [dunes.databaseId]);
     await setModules({ books: true });
     const created = await call("POST", `/api/databases/${dunes.databaseId}/properties`, {
@@ -700,6 +699,8 @@ describe("a property write on a closed database", () => {
     expect(created.status).toBe(201);
     const propertyId = z.object({ id: z.string() }).parse(created.body).id;
     await setModules({ books: false });
+    const errorCodeOf = (answer: Answer) =>
+      z.object({ error: z.object({ code: z.string() }) }).parse(answer.body).error.code;
 
     const deleted = await call("DELETE", `/api/properties/${propertyId}`);
     const another = await call("POST", `/api/databases/${dunes.databaseId}/properties`, {
@@ -708,17 +709,25 @@ describe("a property write on a closed database", () => {
       type: "text",
     });
 
-    expect(deleted.status).toBe(200);
-    expect(another.status).toBe(201);
+    expect(deleted.status).toBe(403);
+    expect(errorCodeOf(deleted)).toBe("app_module_disabled");
+    expect(another.status).toBe(403);
+    expect(errorCodeOf(another)).toBe("app_module_disabled");
     await setModules({ books: true });
     const listed = (await ok(propertiesBody, "GET", `/api/properties?databaseId=${dunes.databaseId}`)).properties;
-    expect(listed.some((property) => property.id === propertyId)).toBe(false);
-    expect(listed.some((property) => property.key === "shelfMood")).toBe(true);
-    for (const property of listed) {
-      if (property.key === "shelfNote" || property.key === "shelfMood") {
-        await call("DELETE", `/api/properties/${property.id}`);
-      }
-    }
+    expect(listed.some((property) => property.id === propertyId)).toBe(true);
+    expect(listed.some((property) => property.key === "shelfMood")).toBe(false);
+    // Served once the app module is on; the properties are removed again so the next test starts from the same schema.
+    expect((await call("DELETE", `/api/properties/${propertyId}`)).status).toBe(200);
+    const mood = await call("POST", `/api/databases/${dunes.databaseId}/properties`, {
+      key: "shelfMood",
+      name: "Shelf mood",
+      type: "text",
+    });
+    expect(mood.status).toBe(201);
+    expect((await call("DELETE", `/api/properties/${z.object({ id: z.string() }).parse(mood.body).id}`)).status).toBe(
+      200,
+    );
   });
 });
 

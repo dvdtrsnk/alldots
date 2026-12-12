@@ -19,13 +19,14 @@ import { enqueuePropertyTypeMigration, isConversionSupported } from "../migratio
 import { currentTenantScope } from "@alldots/shared";
 import { enqueueItemSearchBackfill } from "../search/itemSearchBackfill.js";
 import { EMAILS_MODULE_ID } from "../seed/emailModuleKeys.js";
-import {
-  assertReaderDatabaseAccess,
-  type DatabaseReader,
-  type RequiredAgentDatabaseAccess,
-} from "../agentGrants/agentDatabaseAccess.js";
+import type { DatabaseReader } from "../agentGrants/agentDatabaseAccess.js";
 import { leaveOutClosedRelationProperties } from "../appModules/closedAppModuleDatabases.js";
-import { assertReaderPropertyAccess } from "./readerObjectAccess.js";
+import {
+  assertReaderDatabaseRead,
+  assertReaderDatabaseWrite,
+  assertReaderPropertyAccess,
+  assertReaderPropertyWrite,
+} from "./readerObjectAccess.js";
 import {
   createCatalogResolver,
   resolveProperty,
@@ -209,35 +210,21 @@ async function updatePropertyWithClient(
   return { property, typeChanged };
 }
 
-/**
- * An external client's check: the property's database and, for a relation property, the paired
- * side's database, which a change or delete of this side also reaches.
- */
-async function assertReaderPropertyPairAccess(
-  client: PoolClient,
-  reader: DatabaseReader,
-  propertyId: string,
-  access: RequiredAgentDatabaseAccess,
-): Promise<void> {
-  await assertReaderPropertyAccess(client, reader, propertyId, access);
-  const definition = await relationsStore.getRelationDefinitionByPropertyId(client, propertyId);
-  const pairedPropertyId = definition?.propertyIdA === propertyId ? definition.propertyIdB : definition?.propertyIdA;
-  if (pairedPropertyId) await assertReaderPropertyAccess(client, reader, pairedPropertyId, access);
-}
-
 export function createPropertyOps(deps: Pick<ChokePointDeps, "pool" | "computedKeyRegistry">) {
   const { pool, computedKeyRegistry } = deps;
   return {
     /**
      * Operations below that take a `reader` need `read` (reads) or `write` (writes) on the property's
-     * database, checked first in the operation's transaction. `listProperties`, `getProperty` and
+     * database, checked first in the operation's transaction. A read of a closed app-module database answers as
+     * for a database that does not exist, to every reader; a write requested against one is refused 403
+     * `app_module_disabled`, also when the other side of a relation lies in it. `listProperties`, `getProperty` and
      * `findPropertiesByKey` also leave out a relation property into a closed app-module database for a reader: it
      * does not exist for it, as in the schema.
      */
     async listProperties(databaseId: string, reader?: DatabaseReader): Promise<PropertyRow[]> {
       return withTransaction(pool, async (client) => {
         if (reader === undefined) return propertiesStore.listPropertiesByDatabase(client, databaseId);
-        await assertReaderDatabaseAccess(client, reader, databaseId, "read");
+        await assertReaderDatabaseRead(client, reader, databaseId);
         return leaveOutClosedRelationProperties(
           client,
           await propertiesStore.listPropertiesByDatabase(client, databaseId),
@@ -267,7 +254,7 @@ export function createPropertyOps(deps: Pick<ChokePointDeps, "pool" | "computedK
     ): Promise<PropertyRow[]> {
       return withTransaction(pool, async (client) => {
         if (reader === undefined) return propertiesStore.findPropertiesByKey(client, databaseId, key, type);
-        await assertReaderDatabaseAccess(client, reader, databaseId, "read");
+        await assertReaderDatabaseRead(client, reader, databaseId);
         return leaveOutClosedRelationProperties(
           client,
           await propertiesStore.findPropertiesByKey(client, databaseId, key, type),
@@ -283,7 +270,7 @@ export function createPropertyOps(deps: Pick<ChokePointDeps, "pool" | "computedK
       assertNoComputedKeyCollision(computedKeyRegistry, input.key);
       if (input.type === "rollup") {
         return withTransaction(pool, async (client) => {
-          if (reader !== undefined) await assertReaderDatabaseAccess(client, reader, input.databaseId, "write");
+          if (reader !== undefined) await assertReaderDatabaseWrite(client, reader, input.databaseId);
           const property = await propertiesStore.createProperty(client, input);
           await applyRollupConfig(client, property);
           await enqueueRollupBackfill(client, property.id);
@@ -300,7 +287,7 @@ export function createPropertyOps(deps: Pick<ChokePointDeps, "pool" | "computedK
         });
       }
       return withTransaction(pool, async (client) => {
-        if (reader !== undefined) await assertReaderDatabaseAccess(client, reader, input.databaseId, "write");
+        if (reader !== undefined) await assertReaderDatabaseWrite(client, reader, input.databaseId);
         const property = await propertiesStore.createProperty(client, input);
         await enqueuePropertySearchReindex(client, [property.databaseId]);
         runAfterCommit(client, () =>
@@ -358,7 +345,7 @@ export function createPropertyOps(deps: Pick<ChokePointDeps, "pool" | "computedK
       reader?: DatabaseReader,
     ): Promise<{ property: PropertyRow; typeChanged: boolean }> {
       return withTransaction(pool, async (client) => {
-        if (reader !== undefined) await assertReaderPropertyPairAccess(client, reader, id, "write");
+        if (reader !== undefined) await assertReaderPropertyWrite(client, reader, id);
         const result = await updatePropertyWithClient(client, id, input);
         await enqueuePropertySearchReindex(client, [result.property.databaseId]);
         runAfterCommit(client, () =>
@@ -377,8 +364,10 @@ export function createPropertyOps(deps: Pick<ChokePointDeps, "pool" | "computedK
       id: string,
       input: { name?: string; config?: Record<string, unknown>; type?: PropertyType },
       actingUserId?: string,
+      reader?: DatabaseReader,
     ): Promise<{ property: PropertyRow; typeChanged: boolean; database: DatabaseRow }> {
       return withTransaction(pool, async (client) => {
+        if (reader !== undefined) await assertReaderPropertyWrite(client, reader, id);
         const result = await updatePropertyWithClient(client, id, input);
         await enqueuePropertySearchReindex(client, [result.property.databaseId]);
         const database = await databasesStore.getDatabase(client, result.property.databaseId);
@@ -399,9 +388,11 @@ export function createPropertyOps(deps: Pick<ChokePointDeps, "pool" | "computedK
       propertyId: string,
       input: { label: string; color?: string; icon?: string },
       actingUserId?: string,
+      reader?: DatabaseReader,
     ): Promise<ResolvedOption> {
       const catalogResolver = await getOptionCatalogResolver();
       return withTransaction(pool, async (client) => {
+        if (reader !== undefined) await assertReaderPropertyWrite(client, reader, propertyId);
         const written = await propertiesStore.addPropertyOption(client, propertyId, input, catalogResolver);
         return finishOptionWrite(client, written, catalogResolver, "en", actingUserId);
       });
@@ -417,9 +408,11 @@ export function createPropertyOps(deps: Pick<ChokePointDeps, "pool" | "computedK
       patch: { label?: string; color?: string; icon?: string | null },
       locale: string,
       actingUserId?: string,
+      reader?: DatabaseReader,
     ): Promise<ResolvedOption> {
       const catalogResolver = await getOptionCatalogResolver();
       return withTransaction(pool, async (client) => {
+        if (reader !== undefined) await assertReaderPropertyWrite(client, reader, propertyId);
         const written = await propertiesStore.updatePropertyOption(
           client,
           propertyId,
@@ -437,7 +430,7 @@ export function createPropertyOps(deps: Pick<ChokePointDeps, "pool" | "computedK
      */
     async deleteProperty(id: string, actingUserId?: string, reader?: DatabaseReader): Promise<PropertyRow> {
       return withTransaction(pool, async (client) => {
-        if (reader !== undefined) await assertReaderPropertyPairAccess(client, reader, id, "write");
+        if (reader !== undefined) await assertReaderPropertyWrite(client, reader, id);
         return propertyDeleteWithClient(client, id, actingUserId);
       });
     },
