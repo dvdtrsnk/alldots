@@ -24,6 +24,7 @@ import {
   manualHeartbeatFireJobKey,
   type HeartbeatRow,
 } from "./schedulerStore.js";
+import type { ClosedHeartbeatReader } from "./closedAppModuleHeartbeats.js";
 import { resolveAgentRunLane, resolveHeartbeatFireTaskName } from "./actions.js";
 import { isOnItemEventRule, type HeartbeatRuleKindRegistry } from "./rule.js";
 import { findHeartbeatInScope, resolveHeartbeatReadScope } from "./heartbeatRunScope.js";
@@ -216,7 +217,7 @@ export function createHeartbeatTriggerTool(
             projectItemId,
             trigger: { triggeredByRunId: currentRunId },
             refuseWhileActive: options.refuseWhileActive ?? false,
-            hideClosedAppModules: true,
+            hideClosedAppModules: "agent",
           },
           moduleRuleKinds,
         ),
@@ -250,8 +251,11 @@ export interface ManualHeartbeatFireRequest {
   trigger: ManualHeartbeatFireTrigger;
   /** `true` on the HTTP route (an active run or waiting job refuses); `false` on the agent tool (repeats merge). */
   refuseWhileActive: boolean;
-  /** `true` on the agent tool, which may not reach a heartbeat of a disabled app module; the HTTP routes may. */
-  hideClosedAppModules?: boolean;
+  /**
+   * The reader that may not reach a heartbeat of a disabled app module (`ClosedHeartbeatReader`): `agent` on the agent
+   * tool, `person` on the person's trigger route. The retry of a run may reach it.
+   */
+  hideClosedAppModules?: ClosedHeartbeatReader;
   /** Defaults to `manualHeartbeatFireJobKey` of the heartbeat. */
   jobKey?: string;
   /** Defaults to 3, like every other heartbeat fire. */

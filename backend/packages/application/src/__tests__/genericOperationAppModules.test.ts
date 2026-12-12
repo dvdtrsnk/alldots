@@ -42,6 +42,7 @@ const metadataResolver: CollectionMetadataResolver = {
 
 const ALL_CAPABILITIES = new Set(CAPABILITY_IDS);
 const FORBIDDEN = { status: 403, code: "forbidden" };
+const NOT_FOUND = { status: 404, code: "not_found" };
 const SEEDING_TEST_TIMEOUT_MS = 120_000;
 const ALL_OFF: Record<AppModuleKey, boolean> = { books: false, movies: false, recipes: false };
 
@@ -139,7 +140,7 @@ describe.each([
     });
   });
 
-  it("is refused item.get, database.get, item.count and database.facets of a closed database, and served once its app module is on", async () => {
+  it("is refused item.get, item.count and database.facets of a closed database, is told database.get finds no such database, and is served them once its app module is on", async () => {
     await inTenantZero(async () => {
       const calls = {
         "item.get": () => gateway().invoke("item.get", actor(), ALL_CAPABILITIES, { itemId: dune.id }),
@@ -160,7 +161,7 @@ describe.each([
           () => undefined,
           (error: unknown) => error,
         );
-        expect(refusal, name).toMatchObject(FORBIDDEN);
+        expect(refusal, name).toMatchObject(name === "database.get" ? NOT_FOUND : FORBIDDEN);
         expect(
           JSON.stringify({ message: String(refusal), details: Reflect.get(Object(refusal), "details") }),
           name,
@@ -210,8 +211,6 @@ describe.each([
 });
 
 describe("the signed-in person", () => {
-  const NOT_FOUND = { status: 404, code: "not_found" };
-
   /** What a call that must be refused as a missing item answers, with the id it named masked so two refusals compare. */
   async function refusalShapeOf(call: () => Promise<unknown>, id: string): Promise<string> {
     const error = await call().then(
@@ -451,7 +450,7 @@ describe("the signed-in person", () => {
 });
 
 describe("an external client", () => {
-  it("is refused property.list, property.get, property.getByKey and view.get of a closed database, and served them once its app module is on", async () => {
+  it("is told property.list, property.get, property.getByKey and view.get find no such database, property or view of a closed database, and is served them once its app module is on", async () => {
     await inTenantZero(async () => {
       const [property] = await chokePoint.listProperties(books.id);
       if (!property) throw new Error("Books has no property");
@@ -468,7 +467,7 @@ describe("an external client", () => {
         "view.get": () => gateway().invoke("view.get", external(), ALL_CAPABILITIES, { viewId: booksView.id }),
       };
 
-      for (const [name, call] of Object.entries(calls)) await expect(call(), name).rejects.toMatchObject(FORBIDDEN);
+      for (const [name, call] of Object.entries(calls)) await expect(call(), name).rejects.toMatchObject(NOT_FOUND);
 
       await setModules({ books: true });
       for (const [name, call] of Object.entries(calls)) await expect(call(), name).resolves.toBeDefined();
