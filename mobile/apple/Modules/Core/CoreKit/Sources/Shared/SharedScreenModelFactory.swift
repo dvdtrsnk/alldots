@@ -86,7 +86,7 @@ extension SharedScreenModelFactory: ScreenModelFactory {
     }
 
     public func makeServerEnvironment() -> any ServerEnvironmentScreenModel {
-        SharedServerEnvironmentScreenModel(sdk.serverEnvironmentViewModel())
+        SharedServerEnvironmentScreenModel(sdk.serverEnvironment.viewModel())
     }
 
     public func makePasswordReset(serverUrl: String, token: String) -> any PasswordResetScreenModel {

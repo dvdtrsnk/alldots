@@ -64,7 +64,6 @@ import cz.alldots.app.presentation.LoginViewModel
 import cz.alldots.app.presentation.OverviewViewModel
 import cz.alldots.app.presentation.OverviewViewModelFactory
 import cz.alldots.app.presentation.SearchViewModel
-import cz.alldots.app.presentation.ServerEnvironmentViewModel
 import cz.alldots.app.presentation.SessionViewModel
 import cz.alldots.app.presentation.SettingsViewModel
 import cz.alldots.app.presentation.SleepAlarmSync
@@ -238,11 +237,11 @@ class HomeSDK(
 
     fun loginViewModel(): LoginViewModel = viewModels.loginViewModel()
 
-    /** The debug menu's choice of the deployment the app signs in to. */
-    fun serverEnvironmentViewModel(): ServerEnvironmentViewModel = viewModels.serverEnvironmentViewModel()
-
     /** The form that sets a new password with a reset link. */
     val passwordReset: PasswordResetSDK = PasswordResetSDK(viewModels)
+
+    /** The debug menu's choice of the deployment the app signs in to. */
+    val serverEnvironment: ServerEnvironmentSDK = ServerEnvironmentSDK(viewModels)
 
     /** The diary. */
     val journal: JournalSDK = JournalSDK(auth.api, attachmentFiles)

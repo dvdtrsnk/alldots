@@ -28,9 +28,9 @@ import kotlinx.coroutines.launch
  * ([LoginEffect]); the screen's report then finishes it. Only the report of the sign-in waiting for one counts; a late
  * or repeated report is ignored.
  *
- * Every request goes to the deployment [environments] holds at that moment. The debug menu is hidden: a sign-in with
- * the e-mail exactly [DEBUG_MENU_CODE] changes nothing the screen shows, and the [DEBUG_MENU_PRESSES]-th one in a row
- * opens the menu; a sign-in with another e-mail, or an e-mail edited to another value, starts the count over.
+ * Every request goes to the deployment [environments] holds at that moment. The debug menu is hidden
+ * ([DebugMenuGesture]): a sign-in with the debug code as the e-mail sends nothing and changes nothing the screen shows,
+ * and the tenth one in a row opens the menu.
  */
 class LoginViewModel internal constructor(
     private val signIn: SignIn,
@@ -40,7 +40,7 @@ class LoginViewModel internal constructor(
 ) : ScreenViewModel<LoginState, LoginAction, LoginEffect>(LoginState()) {
     private var job: Job? = null
     private var waiting: Waiting? = null
-    private var debugPresses = 0
+    private val debugMenu = DebugMenuGesture()
 
     /** A provider sign-in the server started, waiting for the screen's report. */
     private sealed interface Waiting {
@@ -53,17 +53,10 @@ class LoginViewModel internal constructor(
         when (action) {
             LoginAction.Edited -> edited()
             is LoginAction.EmailEdited -> {
-                if (action.email != DEBUG_MENU_CODE) debugPresses = 0
+                debugMenu.emailEdited(action.email)
                 edited()
             }
-            is LoginAction.SignIn -> if (action.email == DEBUG_MENU_CODE) {
-                pressedDebugCode()
-            } else {
-                debugPresses = 0
-                run(keepReset = false) {
-                    (signIn(server(), action.email, action.password) as? RepositoryResult.Failure)?.kind
-                }
-            }
+            is LoginAction.SignIn -> signIn(action)
             is LoginAction.ForgotPassword -> run(keepReset = true) {
                 val outcome = requestPasswordReset(server(), action.email)
                 (outcome as? RepositoryResult.Failure)?.kind
@@ -80,11 +73,14 @@ class LoginViewModel internal constructor(
         if (state.value.phase != LoginPhase.SIGNING_IN) update { LoginState() }
     }
 
-    private fun pressedDebugCode() {
-        debugPresses += 1
-        if (debugPresses < DEBUG_MENU_PRESSES) return
-        debugPresses = 0
-        emit(LoginEffect.OpenDebugMenu)
+    private fun signIn(action: LoginAction.SignIn) {
+        when (debugMenu.signIn(action.email)) {
+            DebugMenuPress.COUNTED -> Unit
+            DebugMenuPress.OPEN -> emit(LoginEffect.OpenDebugMenu)
+            DebugMenuPress.NOT_THE_CODE -> run(keepReset = false) {
+                (signIn(server(), action.email, action.password) as? RepositoryResult.Failure)?.kind
+            }
+        }
     }
 
     private fun server(): String = environments.current().serverUrl
@@ -211,9 +207,6 @@ class LoginViewModel internal constructor(
         is Waiting.Apple -> LoginEffect.AskApple(start.nonce)
     }
 }
-
-private const val DEBUG_MENU_CODE = "0000"
-private const val DEBUG_MENU_PRESSES = 10
 
 private fun providerFailed(provider: LoginProvider, failure: ProviderSignInFailure) =
     LoginState(LoginPhase.FAILED, provider = provider, providerFailure = failure)

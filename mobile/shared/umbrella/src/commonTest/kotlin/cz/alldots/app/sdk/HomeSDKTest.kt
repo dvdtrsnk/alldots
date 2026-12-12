@@ -37,7 +37,7 @@ class HomeSDKTest {
             sdk.homeViewModel() to sdk.homeViewModel(),
             sdk.detailViewModel("item-1") to sdk.detailViewModel("item-1"),
             sdk.settingsViewModel() to sdk.settingsViewModel(),
-            sdk.serverEnvironmentViewModel() to sdk.serverEnvironmentViewModel(),
+            sdk.serverEnvironment.viewModel() to sdk.serverEnvironment.viewModel(),
             sdk.passwordReset.viewModel("https://alldots.app", "t") to
                 sdk.passwordReset.viewModel("https://alldots.app", "t"),
         )
@@ -52,10 +52,10 @@ class HomeSDKTest {
 
     @Test fun `the debug menu shows the deployment the given storage keeps`() = runTest(dispatcher) {
         val storage = InMemoryServerEnvironmentStorage().apply { save("development") }
-        val menu = HomeSDK(serverEnvironments = storage).serverEnvironmentViewModel()
+        val menu = HomeSDK(serverEnvironments = storage).serverEnvironment.viewModel()
         assertEquals(ServerEnvironment.DEVELOPMENT, menu.state.value.selected)
         menu.close()
-        val fresh = HomeSDK().serverEnvironmentViewModel()
+        val fresh = HomeSDK().serverEnvironment.viewModel()
         assertEquals(ServerEnvironment.PRODUCTION, fresh.state.value.selected)
         fresh.close()
     }
