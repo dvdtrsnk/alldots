@@ -1,11 +1,13 @@
 // People's derived `lastContact`: the tenant-zone date of the latest past Event, Email or Transcript a person
-// took part in. Only `recomputePersonLastContact` writes it (as the `people` owner process); the hooks and the
-// daily sweep only queue that recompute.
+// took part in. A source in a database a disabled app module owns (Transcripts while it is off) counts for nothing.
+// Only `recomputePersonLastContact` writes it (as the `people` owner process); the hooks, the daily sweep and the
+// switch of an app module only queue that recompute.
 import type { Pool, PoolClient } from "pg";
 import { DateTime } from "luxon";
 import { z } from "zod";
 import { CORE_TASK_NAMES, enqueueJob } from "@alldots/queue";
-import { withTransaction, type Queryable } from "../db/pool.js";
+import { requireSingleRow, withTransaction, type Queryable } from "../db/pool.js";
+import { appModuleClosedSql } from "../appModules/closedAppModuleDatabases.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { lockItemById } from "../chokePoint/itemsStore.js";
 import { getPropertyByKey } from "../chokePoint/propertiesStore.js";
@@ -115,6 +117,31 @@ export async function enqueuePersonLastContactRecompute(client: Queryable, perso
   );
 }
 
+export function peopleLastContactTranscriptsJobKey(tenantId: string): string {
+  return `people-last-contact-transcripts:${tenantId}`;
+}
+
+/**
+ * Called in the same transaction as the change of the `transcripts` switch. One pending job per tenant: a second change
+ * before it runs collapses onto it, and every recompute it makes reads the switch when it runs, so the last change
+ * decides.
+ */
+export async function enqueueTranscriptPeopleLastContactRecompute(client: Queryable): Promise<void> {
+  const { rows } = await client.query<{ tenant_id: string | null }>("SELECT app_tenant_default()::text AS tenant_id");
+  const { tenant_id: tenantId } = requireSingleRow(rows, "last contact recompute tenant");
+  if (tenantId === null) throw new Error("A last contact recompute was queued without a tenant");
+  await enqueueJob(
+    client,
+    CORE_TASK_NAMES.PEOPLE_LAST_CONTACT_TRANSCRIPTS_RECOMPUTE,
+    {},
+    {
+      jobKey: peopleLastContactTranscriptsJobKey(tenantId),
+      maxAttempts: 3,
+      queueName: tenantLane(LAST_CONTACT_LANE),
+    },
+  );
+}
+
 async function listLinkedPersonIds(client: Queryable, sources: LastContactSources, itemId: string): Promise<string[]> {
   const { personB, personA } = definitionsBySide(sources);
   if (personB.length === 0 && personA.length === 0) return [];
@@ -186,6 +213,12 @@ interface SourceDateRow {
   time_from: string | null;
 }
 
+/**
+ * A source in a database a disabled app module owns (the Transcripts database while it is off) is left out. The switch
+ * is read in this statement without a lock: a change of the `transcripts` switch queues the recompute of the people a
+ * transcript names, which runs after the change committed and reads the switch again, so a value computed from the old
+ * switch is replaced.
+ */
 async function latestContact(
   client: PoolClient,
   sources: LastContactSources,
@@ -200,10 +233,12 @@ async function latestContact(
      FROM item_relations ir
      JOIN items s ON s.tenant_id = ir.tenant_id AND s.database_id = ANY($4::uuid[]) AND s.deleted_at IS NULL
        AND s.id = CASE WHEN ir.relation_definition_id = ANY($2::uuid[]) THEN ir.item_a ELSE ir.item_b END
+     JOIN databases sd ON sd.tenant_id = s.tenant_id AND sd.id = s.database_id
      WHERE ir.tenant_id = app_tenant_default()
        AND ((ir.relation_definition_id = ANY($2::uuid[]) AND ir.item_b = $1)
          OR (ir.relation_definition_id = ANY($3::uuid[]) AND ir.item_a = $1))
-       AND s.properties ->> 'date' IS NOT NULL`,
+       AND s.properties ->> 'date' IS NOT NULL
+       AND NOT ${appModuleClosedSql("sd", "")}`,
     [personId, personB, personA, [...new Set(sources.relations.map((r) => r.sourceDatabaseId))]],
   );
   let latest: ContactMoment | null = null;
@@ -271,6 +306,39 @@ const recomputePayloadSchema = z.object({ personId: z.uuid() }).strict();
 export async function handlePeopleLastContactRecomputeTask(pool: Pool, payload: unknown): Promise<void> {
   const { personId } = recomputePayloadSchema.parse(payload);
   await recomputePersonLastContact(pool, personId);
+}
+
+/** The people a transcript has a relation edge to, through any relation property of the Transcripts database. */
+async function listTranscriptPeopleIds(client: Queryable): Promise<string[]> {
+  const { rows } = await client.query<{ person_id: string }>(
+    `SELECT DISTINCT p.id AS person_id
+     FROM properties tp
+     JOIN databases td ON td.tenant_id = tp.tenant_id AND td.id = tp.database_id AND td.system
+       AND td.owner_module_id = $1
+     JOIN relation_definitions rd ON rd.tenant_id = tp.tenant_id AND tp.id IN (rd.property_id_a, rd.property_id_b)
+     JOIN item_relations ir ON ir.tenant_id = rd.tenant_id AND ir.relation_definition_id = rd.id
+     JOIN items p ON p.tenant_id = ir.tenant_id
+       AND p.id = CASE WHEN rd.property_id_a = tp.id THEN ir.item_b ELSE ir.item_a END
+     JOIN databases pd ON pd.tenant_id = p.tenant_id AND pd.id = p.database_id AND pd.system
+       AND pd.owner_module_id = $2
+     WHERE tp.tenant_id = app_tenant_default()
+     ORDER BY person_id`,
+    [TRANSCRIPTS_MODULE_ID, PEOPLE_MODULE_ID],
+  );
+  return rows.map((row) => row.person_id);
+}
+
+const transcriptsRecomputePayloadSchema = z.object({}).strict();
+
+/**
+ * Recomputes, one transaction per person, every person a transcript names, through the one writer of `lastContact`.
+ * Run after the `transcripts` switch changed: the recompute of each person reads the switch then, so the people end
+ * up with the value of the last change however many jobs ran. A person whose value does not change is not written.
+ */
+export async function handlePeopleLastContactTranscriptsRecomputeTask(pool: Pool, payload: unknown): Promise<void> {
+  transcriptsRecomputePayloadSchema.parse(payload);
+  const personIds = await withTransaction(pool, listTranscriptPeopleIds);
+  for (const personId of personIds) await recomputePersonLastContact(pool, personId);
 }
 
 const SWEEP_BATCH_SIZE = 500;
