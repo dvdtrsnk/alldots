@@ -81,7 +81,8 @@ internal class OfflineStore(
 
     /**
      * The app modules the windows of the process last learned, stamped with the count they hold under
-     * ([answersCleared]); one for every window, as the count is ([LoadedAppModules]).
+     * ([answersCleared]); a single list that every window of the process shares, as it shares the count
+     * ([LoadedAppModules]).
      */
     @OptIn(ExperimentalAtomicApi::class)
     val loadedAppModules = AtomicReference<LoadedList?>(null)
