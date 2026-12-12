@@ -1,6 +1,7 @@
 package cz.alldots.app.presentation
 
 import androidx.lifecycle.viewModelScope
+import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.AuthRepository
 import cz.alldots.app.domain.LoadOverview
@@ -23,11 +24,15 @@ class OverviewViewModel internal constructor(
     private val loadOverview: LoadOverview,
     private val auth: AuthRepository,
     changes: Flow<Unit> = emptyFlow(),
+    enabledAppModules: Flow<Set<AppModuleKey>> = emptyFlow(),
 ) : ScreenViewModel<OverviewState, OverviewAction, OverviewTarget>(OverviewState()) {
     private var loadJob: Job? = null
 
     init {
         reloadOnChanges(changes) { onAction(OverviewAction.Refresh) }
+        followAppModule(enabledAppModules, AppModuleKey.TRANSCRIPTS) { enabled ->
+            update { it.copy(transcriptsEnabled = enabled) }
+        }
         load(showWait = true)
     }
 
@@ -46,7 +51,11 @@ class OverviewViewModel internal constructor(
         val account = account()
         update {
             if (showWait) {
-                OverviewState(accountEmail = account?.email, accountName = account?.displayName)
+                OverviewState(
+                    accountEmail = account?.email,
+                    accountName = account?.displayName,
+                    transcriptsEnabled = it.transcriptsEnabled,
+                )
             } else {
                 it.copy(refreshing = true)
             }
@@ -69,16 +78,20 @@ class OverviewViewModel internal constructor(
 
 private fun OverviewState.after(result: RepositoryResult<Overview>?, account: SessionUser?): OverviewState =
     when (result) {
-        is RepositoryResult.Content -> result.value.toState(account)
+        is RepositoryResult.Content -> result.value.toState(account, transcriptsEnabled)
         is RepositoryResult.Failure -> failed(result.kind)
         null -> failed(null)
     }
 
 /** A failed first load is an error; a failed refresh leaves the content that is shown as it was. */
 private fun OverviewState.failed(kind: FailureKind?): OverviewState =
-    if (phase == OverviewPhase.CONTENT) copy(refreshing = false) else OverviewState(OverviewPhase.ERROR, kind)
+    if (phase == OverviewPhase.CONTENT) {
+        copy(refreshing = false)
+    } else {
+        OverviewState(OverviewPhase.ERROR, kind, transcriptsEnabled = transcriptsEnabled)
+    }
 
-private fun Overview.toState(account: SessionUser?) = OverviewState(
+private fun Overview.toState(account: SessionUser?, transcriptsEnabled: Boolean) = OverviewState(
     phase = OverviewPhase.CONTENT,
     accountEmail = account?.email,
     accountName = account?.displayName,
@@ -89,4 +102,5 @@ private fun Overview.toState(account: SessionUser?) = OverviewState(
     collections = collections.map {
         OverviewCollectionItem(it.databaseId, it.ownerModuleId, it.name, it.icon, it.color)
     },
+    transcriptsEnabled = transcriptsEnabled,
 )

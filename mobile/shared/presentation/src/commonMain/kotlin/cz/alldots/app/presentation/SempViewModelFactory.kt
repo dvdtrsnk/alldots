@@ -1,5 +1,6 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.domain.CountSempApprovals
 import cz.alldots.app.domain.DecideSempApproval
 import cz.alldots.app.domain.EditSempProjectAgent
@@ -23,6 +24,8 @@ import cz.alldots.app.domain.SempRepository
 import cz.alldots.app.domain.SempRunRepository
 import cz.alldots.app.domain.SempStatusRepository
 import cz.alldots.app.domain.SendSempMessage
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
 
@@ -40,6 +43,7 @@ class SempViewModelFactory(
     private val approvals: SempApprovalRepository,
     private val agent: SempProjectAgentRepository,
     private val session: SempSession,
+    private val enabledAppModules: Flow<Set<AppModuleKey>> = emptyFlow(),
 ) {
     private fun approvalFlow() = SempApprovalFlow(DecideSempApproval(approvals), GetSempApproval(approvals))
 
@@ -87,6 +91,7 @@ class SempViewModelFactory(
     fun statusViewModel(): SempStatusViewModel = SempStatusViewModel(
         LoadSempStatus(status),
         SempStatusFixes(RetrySempRun(runs), RetrySempReply(chats), EditSempProjectAgent(agent)),
+        enabledAppModules,
     )
 
     fun runViewModel(runId: String, messageId: String?): SempRunViewModel =

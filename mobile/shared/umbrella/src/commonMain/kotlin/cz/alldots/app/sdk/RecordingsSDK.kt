@@ -46,6 +46,7 @@ class RecordingsSDK internal constructor(private val factory: RecordingsViewMode
                     recorder,
                     player,
                     api.changes.events,
+                    api.enabledAppModules,
                 ),
             )
         }

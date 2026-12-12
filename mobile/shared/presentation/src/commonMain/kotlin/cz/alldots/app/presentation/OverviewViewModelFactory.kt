@@ -1,5 +1,6 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.domain.AuthRepository
 import cz.alldots.app.domain.LoadOverview
 import cz.alldots.app.domain.RecentSearches
@@ -22,9 +23,10 @@ class OverviewViewModelFactory(
     private val recents: RecentSearches,
     private val auth: AuthRepository,
     private val changes: Flow<Unit> = emptyFlow(),
+    private val enabledAppModules: Flow<Set<AppModuleKey>> = emptyFlow(),
 ) {
     /** One new ViewModel per call; the caller owns it (see [ScreenViewModel]). */
-    fun overviewViewModel(): OverviewViewModel = OverviewViewModel(loadOverview, auth, changes)
+    fun overviewViewModel(): OverviewViewModel = OverviewViewModel(loadOverview, auth, changes, enabledAppModules)
 
     /** One new ViewModel per call; the caller owns it (see [ScreenViewModel]). */
     fun searchViewModel(): SearchViewModel = SearchViewModel(search, RememberRecentSearch(recents), recents)
