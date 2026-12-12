@@ -28,7 +28,13 @@ import { createPendingApprovalRequest } from "../../mcp/approvalRequestsStore.js
 import { seedSystem } from "../../seed/seedSystem.js";
 import { raiseProblem } from "../../semp/sempProblemsStore.js";
 import { createSempStatusSummaryRouteHandler } from "../../semp/sempStatusRouteHandler.js";
-import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../../testSupport/testDb.js";
+import {
+  createRuntimeRolePool,
+  createTestTenant,
+  enableAppModulesForTest,
+  getTestPool,
+  resetDatabase,
+} from "../../testSupport/testDb.js";
 import { createOverviewRouteHandler, overviewSummarySchema } from "../overviewRouteHandler.js";
 import { getOverviewSummary, type OverviewSummary } from "../overviewSummary.js";
 
@@ -55,7 +61,11 @@ function inTenant<T>(owner: Tenant, fn: (client: PoolClient) => Promise<T>): Pro
 
 async function newTenant(): Promise<Tenant> {
   const id = await createTestTenant(admin);
-  await runInTenant(id, () => seedSystem(runtime, createViewTypeRegistry()));
+  await runInTenant(id, async () => {
+    await seedSystem(runtime, createViewTypeRegistry());
+    // A new tenant starts with every app module off, and the Overview leaves their databases out.
+    await enableAppModulesForTest(runtime);
+  });
   // `users` is a global identity table, written outside the tenant scope as account creation does.
   const user = await createUser(admin, { email: `${randomUUID()}@example.com`, passwordHash: "unused", tenantId: id });
   return { id, userId: user.id };

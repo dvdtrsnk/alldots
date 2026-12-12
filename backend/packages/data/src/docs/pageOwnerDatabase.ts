@@ -1,6 +1,7 @@
 import type { PoolClient } from "pg";
 import {
   assertReaderDatabaseAccess,
+  isPersonReader,
   type DatabaseReader,
   type RequiredAgentDatabaseAccess,
 } from "../agentGrants/agentDatabaseAccess.js";
@@ -18,16 +19,43 @@ export const MAX_SUBPAGE_CHAIN = 1000;
 /** Validates the free-text `parentItemId` property of a Pages item. */
 export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-async function requireItemIncludingDeleted(client: PoolClient, itemId: string): Promise<ItemRow> {
-  const [item] = await getItemsByIdsIncludingDeleted(client, [itemId]);
-  if (!item) throw new NotFoundError("Item not found", { resource: "item", itemId });
-  return item;
-}
-
 export interface PageOwner {
   databaseId: string;
   /** `itemId` itself, or for a subpage the first ancestor that is not a Pages item. */
   hostItemId: string;
+}
+
+/** The root host of a page, or the error that says it has none. */
+type PageOwnerWalk = { owner: PageOwner } | { unreachable: NotFoundError | ValidationError };
+
+async function walkPageOwner(client: PoolClient, itemId: string): Promise<PageOwnerWalk> {
+  const missing = (resourceItemId: string): PageOwnerWalk => ({ unreachable: pageItemNotFound(resourceItemId) });
+  const visited = new Set<string>();
+  let current: ItemRow | undefined = (await getItemsByIdsIncludingDeleted(client, [itemId]))[0];
+  for (;;) {
+    if (!current) return missing(itemId);
+    const database = await databasesStore.getDatabase(client, current.databaseId);
+    if (!database) return missing(itemId);
+    if (!database.system || database.ownerModuleId !== PAGES_MODULE_ID) {
+      return { owner: { databaseId: database.id, hostItemId: current.id } };
+    }
+    if (visited.has(current.id)) {
+      return { unreachable: new ValidationError("The parent chain of this page forms a cycle", { field: "itemId" }) };
+    }
+    visited.add(current.id);
+    if (visited.size > MAX_SUBPAGE_CHAIN) {
+      return {
+        unreachable: new ValidationError(`The parent chain of this page is longer than ${MAX_SUBPAGE_CHAIN}`, {
+          field: "itemId",
+        }),
+      };
+    }
+    const parent: unknown = current.properties.parentItemId;
+    if (typeof parent !== "string" || !UUID_RE.test(parent)) return missing(itemId);
+    const parentItem = (await getItemsByIdsIncludingDeleted(client, [parent]))[0];
+    if (!parentItem) return missing(parent);
+    current = parentItem;
+  }
 }
 
 /**
@@ -36,47 +64,52 @@ export interface PageOwner {
  * page without a reachable host is closed to an agent.
  */
 export async function resolvePageOwner(client: PoolClient, itemId: string): Promise<PageOwner> {
-  const visited = new Set<string>();
-  let current = await requireItemIncludingDeleted(client, itemId);
-  for (;;) {
-    const database = await databasesStore.getDatabase(client, current.databaseId);
-    if (!database) throw new NotFoundError("Item not found", { resource: "item", itemId });
-    if (!database.system || database.ownerModuleId !== PAGES_MODULE_ID) {
-      return { databaseId: database.id, hostItemId: current.id };
-    }
-    if (visited.has(current.id)) {
-      throw new ValidationError("The parent chain of this page forms a cycle", { field: "itemId" });
-    }
-    visited.add(current.id);
-    if (visited.size > MAX_SUBPAGE_CHAIN) {
-      throw new ValidationError(`The parent chain of this page is longer than ${MAX_SUBPAGE_CHAIN}`, {
-        field: "itemId",
-      });
-    }
-    const parent: unknown = current.properties.parentItemId;
-    if (typeof parent !== "string" || !UUID_RE.test(parent)) {
-      throw new NotFoundError("Item not found", { resource: "item", itemId });
-    }
-    current = await requireItemIncludingDeleted(client, parent);
-  }
+  const walked = await walkPageOwner(client, itemId);
+  if ("unreachable" in walked) throw walked.unreachable;
+  return walked.owner;
 }
 
 export async function resolvePageOwnerDatabase(client: PoolClient, itemId: string): Promise<string> {
   return (await resolvePageOwner(client, itemId)).databaseId;
 }
 
+/** What a page operation answers for an item it cannot find, and what the person is told for a closed one. */
+export function pageItemNotFound(itemId: string): NotFoundError {
+  return new NotFoundError("Item not found", { resource: "item", itemId });
+}
+
 /**
- * The single page access check for agents' projects and external `/mcp` clients; must run in the transaction of the
- * guarded read or write. An agent also needs access to sensitive databases its host item is linked to. No reader (a
- * person or the system) means no check.
+ * The single page access check for agents' projects, external `/mcp` clients and the signed-in person; must run in the
+ * transaction of the guarded read or write. An agent also needs access to sensitive databases its host item is linked
+ * to. No reader (the system) means no check. The person is refused a page of a closed app-module database as a missing
+ * item, naming the item it asked for, not its host, and is not refused a page whose host cannot be reached. The
+ * refusal is the one `asMissing` builds, the answer of the operation for an item it cannot find, or else `Item <id> not
+ * found`, which is the answer of the service for one.
  */
 export async function assertAgentPageAccess(
   client: PoolClient,
   reader: DatabaseReader | undefined,
   itemId: string,
   access: RequiredAgentDatabaseAccess,
+  asMissing?: () => NotFoundError,
 ): Promise<void> {
   if (reader === undefined) return;
-  const { databaseId, hostItemId } = await resolvePageOwner(client, itemId);
-  await assertReaderDatabaseAccess(client, reader, databaseId, access, undefined, hostItemId);
+  const walked = await walkPageOwner(client, itemId);
+  if ("unreachable" in walked) {
+    // A page whose host cannot be reached (cycle, chain over the limit, purged or invalid parent) belongs to no closed
+    // database, so the person is not refused it; an agent and an external client keep the error `resolvePageOwner`
+    // throws.
+    if (isPersonReader(reader)) return;
+    throw walked.unreachable;
+  }
+  const { databaseId, hostItemId } = walked.owner;
+  await assertReaderDatabaseAccess(
+    client,
+    reader,
+    databaseId,
+    access,
+    undefined,
+    isPersonReader(reader) ? itemId : hostItemId,
+    asMissing,
+  );
 }

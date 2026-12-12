@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import type { Pool } from "pg";
 import { createTenantZeroUser, getTestPool, inTenantZero, resetDatabase } from "@alldots/data/testSupport";
@@ -9,6 +10,7 @@ import {
   createPatchAppModulesRouteHandler,
   createViewTypeRegistry,
   getDatabaseByModuleId,
+  NotFoundError,
   seedSystem,
   withTransaction,
   type AppModuleKey,
@@ -21,8 +23,8 @@ import {
 import { CAPABILITY_IDS, type AuthenticatedActor } from "@alldots/shared";
 import { createGenericOperationGateway } from "../genericOperationGateway.js";
 
-// What an agent run and an external `/mcp` client are told about a database of a disabled app module, through the
-// generic operation gateway the AgentTool and MCP composition roots call. The switches are written by the production
+// What an agent run, an external `/mcp` client and the signed-in person are told about a database of a disabled app
+// module, through the generic operation gateway the AgentTool, MCP and REST composition roots call. The switches are written by the production
 // route, `PATCH /api/app-modules`; a new tenant starts with every app module off.
 
 const metadataResolver: CollectionMetadataResolver = {
@@ -60,6 +62,9 @@ const gateway = () => createGenericOperationGateway(pool, metadataResolver);
 
 /** `/mcp` on the user's own token: no run credential, so no project, and the external-client marker. */
 const external = (): AuthenticatedActor => ({ userId, externalClient: true });
+
+/** A REST session of the signed-in person, as `restActor` makes it. */
+const person = (): AuthenticatedActor => ({ userId, restSession: true });
 
 /** The production write of the switches: `PATCH /api/app-modules`. */
 async function setModules(modules: Partial<Record<AppModuleKey, boolean>>): Promise<void> {
@@ -186,6 +191,247 @@ describe.each([
     await inTenantZero(async () => {
       const breadcrumbsOf = async () => {
         const page = await gateway().invoke("page.get", actor(), ALL_CAPABILITIES, { itemId: leaf.id });
+        if (!("breadcrumbs" in page)) throw new Error("Expected the summary format");
+        return page.breadcrumbs;
+      };
+      const noteEntry = { itemId: note.id, title: "Open note", databaseKey: null };
+      const leafEntry = { itemId: leaf.id, title: "Open leaf", databaseKey: null };
+
+      expect(await breadcrumbsOf()).toEqual([noteEntry, leafEntry]);
+
+      await setModules({ books: true });
+      expect(await breadcrumbsOf()).toEqual([
+        { itemId: dune.id, title: "Dune", databaseKey: "books" },
+        noteEntry,
+        leafEntry,
+      ]);
+    });
+  });
+});
+
+describe("the signed-in person", () => {
+  const NOT_FOUND = { status: 404, code: "not_found" };
+
+  /** What a call that must be refused as a missing item answers, with the id it named masked so two refusals compare. */
+  async function refusalShapeOf(call: () => Promise<unknown>, id: string): Promise<string> {
+    const error = await call().then(
+      () => undefined,
+      (rejection: unknown) => rejection,
+    );
+    if (!(error instanceof NotFoundError)) throw new Error("Expected a NotFoundError");
+    return JSON.stringify({
+      status: error.status,
+      code: error.code,
+      message: error.message,
+      details: error.details,
+    }).replaceAll(id, "<id>");
+  }
+
+  it("is told of no closed database by database.list, and of each once its app module is on", async () => {
+    await inTenantZero(async () => {
+      const listed = async () =>
+        (await gateway().invoke("database.list", person(), ALL_CAPABILITIES, { limit: 200 })).items.map(
+          (database) => database.id,
+        );
+
+      const closed = await listed();
+      expect(closed).not.toContain(books.id);
+      expect(closed).not.toContain(movies.id);
+      expect(closed).toContain(projectsDatabase.id);
+
+      await setModules({ books: true });
+      const open = await listed();
+      expect(open).toContain(books.id);
+      expect(open).not.toContain(movies.id);
+    });
+  });
+
+  it("is refused item.get, database.get, item.count and database.facets of a closed database as a missing object, and served once its app module is on", async () => {
+    await inTenantZero(async () => {
+      const calls = {
+        "item.get": {
+          call: () => gateway().invoke("item.get", person(), ALL_CAPABILITIES, { itemId: dune.id }),
+          details: { resource: "item", itemId: dune.id },
+        },
+        "database.get": {
+          call: () => gateway().invoke("database.get", person(), ALL_CAPABILITIES, { databaseId: books.id }),
+          details: { resource: "database", databaseId: books.id },
+        },
+        "item.count": {
+          call: () =>
+            gateway().invoke("item.count", person(), ALL_CAPABILITIES, {
+              items: [{ databaseId: projectsDatabase.id }, { databaseId: books.id }],
+            }),
+          details: { resource: "database", databaseId: books.id },
+        },
+        "database.facets": {
+          call: () =>
+            gateway().invoke("database.facets", person(), ALL_CAPABILITIES, {
+              databaseId: books.id,
+              facets: ["status"],
+            }),
+          details: { resource: "database", databaseId: books.id },
+        },
+      };
+
+      for (const [name, { call, details }] of Object.entries(calls)) {
+        const refusal = await call().then(
+          () => undefined,
+          (error: unknown) => error,
+        );
+        expect(refusal, name).toMatchObject({ ...NOT_FOUND, details });
+        expect(
+          JSON.stringify({ message: String(refusal), details: Reflect.get(Object(refusal), "details") }),
+          name,
+        ).not.toContain("Dune");
+      }
+
+      await setModules({ books: true });
+      for (const [name, { call }] of Object.entries(calls)) await expect(call(), name).resolves.toBeDefined();
+    });
+  });
+
+  it("is refused property.list, property.get, property.getByKey, view.get and view.query of a closed database as a missing object, and served once its app module is on", async () => {
+    await inTenantZero(async () => {
+      const [property] = await chokePoint.listProperties(books.id);
+      if (!property) throw new Error("Books has no property");
+      const outcomeOf = (call: () => Promise<unknown>) =>
+        call().then(
+          () => ({ answered: true }),
+          (error: unknown) => ({
+            status: Reflect.get(Object(error), "status"),
+            message: Reflect.get(Object(error), "message"),
+            details: Reflect.get(Object(error), "details"),
+          }),
+        );
+      /** The answer about a closed object with its id masked, so it compares with the answer about a missing one. */
+      const maskedAnswer = async (call: () => Promise<unknown>, id: string): Promise<string> =>
+        JSON.stringify(await outcomeOf(call)).replaceAll(id, "<id>");
+      const calls = {
+        "property.list": (databaseId: string) =>
+          gateway().invoke("property.list", person(), ALL_CAPABILITIES, { databaseId }),
+        "property.get": (propertyId: string) =>
+          gateway().invoke("property.get", person(), ALL_CAPABILITIES, { propertyId }),
+        "property.getByKey": (databaseId: string) =>
+          gateway().invoke("property.getByKey", person(), ALL_CAPABILITIES, { databaseId, key: property.key }),
+        "view.get": (viewId: string) => gateway().invoke("view.get", person(), ALL_CAPABILITIES, { viewId }),
+        "view.query": (viewId: string) => gateway().invoke("view.query", person(), ALL_CAPABILITIES, { viewId }),
+      };
+      const closedId = {
+        "property.list": books.id,
+        "property.get": property.id,
+        "property.getByKey": books.id,
+        "view.get": booksView.id,
+        "view.query": booksView.id,
+      };
+
+      for (const [name, call] of Object.entries(calls) as [keyof typeof calls, (id: string) => Promise<unknown>][]) {
+        const missingId = randomUUID();
+        const closed = await maskedAnswer(() => call(closedId[name]), closedId[name]);
+        const absent = await maskedAnswer(() => call(missingId), missingId);
+
+        expect(JSON.parse(closed), name).toMatchObject({ status: NOT_FOUND.status });
+        expect(closed, name).toBe(absent);
+      }
+
+      await setModules({ books: true });
+      for (const [name, call] of Object.entries(calls) as [keyof typeof calls, (id: string) => Promise<unknown>][]) {
+        await expect(call(closedId[name]), name).resolves.toBeDefined();
+      }
+    });
+  });
+
+  it("is refused page.get of the page of a closed database, in both formats, as a missing item, and served it once its app module is on", async () => {
+    await inTenantZero(async () => {
+      const calls = {
+        summary: () => gateway().invoke("page.get", person(), ALL_CAPABILITIES, { itemId: dune.id }),
+        markdown: () =>
+          gateway().invoke("page.get", person(), ALL_CAPABILITIES, { itemId: dune.id, format: "markdown" }),
+      };
+
+      for (const [format, call] of Object.entries(calls)) {
+        await expect(call(), format).rejects.toMatchObject({
+          ...NOT_FOUND,
+          details: { resource: "item", itemId: dune.id },
+        });
+      }
+
+      await setModules({ books: true });
+      for (const [format, call] of Object.entries(calls)) await expect(call(), format).resolves.toBeDefined();
+    });
+  });
+
+  it("is refused page.replace, page.convertToBlock and page.restoreVersion of the page of a closed database exactly as for a missing item", async () => {
+    await inTenantZero(async () => {
+      // A restore answers for a page that has a document, so the Book gets one while its app module is on.
+      await setModules({ books: true });
+      await gateway().invoke("page.ensure", person(), ALL_CAPABILITIES, { itemId: dune.id });
+      await setModules({ books: false });
+
+      const calls = {
+        // The etag is not the page's: a page that is not refused first answers a conflict that carries its etag.
+        "page.replace": (itemId: string) =>
+          gateway().invoke("page.replace", person(), ALL_CAPABILITIES, {
+            itemId,
+            markdown: "Text",
+            expectedEtag: "stale",
+          }),
+        "page.convertToBlock": (itemId: string) =>
+          gateway().invoke("page.convertToBlock", person(), ALL_CAPABILITIES, {
+            parentItemId: itemId,
+            blockId: randomUUID(),
+            type: "text",
+            confirmedPageCount: 1,
+          }),
+        "page.restoreVersion": (itemId: string) =>
+          gateway().invoke("page.restoreVersion", person(), ALL_CAPABILITIES, {
+            itemId,
+            at: new Date().toISOString(),
+          }),
+      };
+
+      for (const [operation, call] of Object.entries(calls)) {
+        const absent = randomUUID();
+        expect(await refusalShapeOf(() => call(dune.id), dune.id), operation).toBe(
+          await refusalShapeOf(() => call(absent), absent),
+        );
+      }
+
+      await setModules({ books: true });
+      await expect(calls["page.restoreVersion"](dune.id)).resolves.toMatchObject({ itemId: dune.id });
+    });
+  });
+
+  it("is refused page.insert into the page of a closed database exactly as for a missing item, writes nothing, and inserts once its app module is on", async () => {
+    await inTenantZero(async () => {
+      const inserted = "Inserted while asking";
+      const insert = (itemId: string) =>
+        gateway().invoke("page.insert", person(), ALL_CAPABILITIES, { itemId, placement: "end", markdown: inserted });
+      const textOf = async (): Promise<string> => {
+        const page = await gateway().invoke("page.get", person(), ALL_CAPABILITIES, {
+          itemId: dune.id,
+          format: "markdown",
+        });
+        if (!("markdown" in page)) throw new Error("Expected the markdown format");
+        return page.markdown;
+      };
+      const absent = randomUUID();
+
+      expect(await refusalShapeOf(() => insert(dune.id), dune.id)).toBe(
+        await refusalShapeOf(() => insert(absent), absent),
+      );
+
+      await setModules({ books: true });
+      expect(await textOf()).not.toContain(inserted);
+      await expect(insert(dune.id)).resolves.toBeDefined();
+      expect(await textOf()).toContain(inserted);
+    });
+  });
+
+  it("is given a page trail without an ancestor in a closed database, and with it once its app module is on", async () => {
+    await inTenantZero(async () => {
+      const breadcrumbsOf = async () => {
+        const page = await gateway().invoke("page.get", person(), ALL_CAPABILITIES, { itemId: leaf.id });
         if (!("breadcrumbs" in page)) throw new Error("Expected the summary format");
         return page.breadcrumbs;
       };

@@ -82,3 +82,18 @@ export function pointsIntoClosedDatabase(
   const target = property.config.targetDatabaseId;
   return property.type === "relation" && typeof target === "string" && closedDatabaseIds.has(target);
 }
+
+/**
+ * What a reader the closed databases are hidden from may list: `properties` without the relation properties that
+ * `pointsIntoClosedDatabase`. Not locked, as the other listings: the point check guards the data.
+ */
+export async function leaveOutClosedRelationProperties<T extends Pick<PropertyRow, "type" | "config">>(
+  client: PoolClient,
+  properties: T[],
+): Promise<T[]> {
+  if (!properties.some((property) => property.type === "relation")) return properties;
+  const closedDatabaseIds = await listClosedAppModuleDatabaseIds(client, { lock: "" });
+  return closedDatabaseIds.size === 0
+    ? properties
+    : properties.filter((property) => !pointsIntoClosedDatabase(property, closedDatabaseIds));
+}

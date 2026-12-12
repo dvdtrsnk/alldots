@@ -11,6 +11,7 @@ import { isComputingTimedOut } from "./inboxCardsStore.js";
 import { appendHistoryEntry, isFinalInvalid } from "./inboxTickAction.js";
 import { LOCKED_PROPOSAL_STATUSES } from "./inboxTypesStore.js";
 import { lockLiveProposal, type ProposalActionConfig } from "./proposalActions.js";
+import { assertProposalTargetsOpen } from "./proposalClosedTargets.js";
 import { assertProposalVersion } from "./proposalPreconditions.js";
 
 // The user's request to recompute an Inbox card; re-exported from `proposalActions.ts`. `lockLiveProposal` is used
@@ -52,6 +53,9 @@ async function readLiveSource(
  * Values and overrides stay. An already `computing` card is returned unchanged before the `ifVersion` check, unless
  * past `COMPUTING_TIMEOUT_MS` (then this is its retry).
  *
+ * A card whose envelope writes to a database of a disabled app module is refused with 403 `app_module_disabled` once
+ * it is locked, whatever its status: it keeps its status and the tick is not queued.
+ *
  * The card is locked first and the source is not locked (read only to name it), like the other card actions. The
  * tick and the type change take the source first but reserve the card without waiting, so neither waits for this
  * transaction while holding the source.
@@ -63,6 +67,7 @@ export async function recomputeProposalWithClient(
   input: RecomputeProposalInput,
 ): Promise<ItemRow> {
   const proposal = await lockLiveProposal(client, config.processingProposalsDatabaseId, proposalId);
+  await assertProposalTargetsOpen(client, proposal);
   if (proposal.properties.kind !== "inbox") {
     throw new ValidationError("Only a card of an Inbox item can be recomputed", { field: "kind" });
   }

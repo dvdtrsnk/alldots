@@ -6,8 +6,8 @@ import { PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import type { ItemRow } from "../types.js";
 import { NotFoundError } from "../errors.js";
 import {
-  getHeartbeatForProject,
   getHeartbeatVisibleToChatRun,
+  getHeartbeatVisibleToProjectRun,
   isProjectReachableByChatRun,
   type HeartbeatRow,
 } from "./schedulerStore.js";
@@ -40,7 +40,7 @@ export async function resolveHeartbeatReadScope(
   return { scope: rows[0]?.is_chat === true ? "tenant" : "project", projectItemId: run.projectItemId };
 }
 
-/** One statement; unknown, out-of-scope and excluded ids all give the same `null`. */
+/** One statement; unknown, out-of-scope, excluded and disabled-app-module ids all give the same `null`. */
 export function findHeartbeatInScope(
   client: Pool | PoolClient,
   readScope: HeartbeatReadScope,
@@ -49,7 +49,7 @@ export function findHeartbeatInScope(
 ): Promise<HeartbeatRow | null> {
   return readScope.scope === "tenant"
     ? getHeartbeatVisibleToChatRun(client, readScope.projectItemId, heartbeatId, moduleRuleKinds)
-    : getHeartbeatForProject(client, readScope.projectItemId, heartbeatId, moduleRuleKinds);
+    : getHeartbeatVisibleToProjectRun(client, readScope.projectItemId, heartbeatId, moduleRuleKinds);
 }
 
 /** Unknown ids, other databases' items, trashed projects and other tenants' projects all give `null`. */

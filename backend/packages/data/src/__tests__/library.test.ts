@@ -31,6 +31,7 @@ import { createViewTypeRegistry } from "../chokePoint/viewTypeRegistry.js";
 import { setInvalidationHook, type InvalidationEvent } from "../realtimeHook.js";
 import { LocalFsBlobStorageWriter, type BlobStorageWriter } from "../mail/blobStorage.js";
 import { seedSystem } from "../seed/seedSystem.js";
+import { setAppModulesForTest } from "../testSupport/appModuleFixtures.js";
 import { withTransaction } from "../db/pool.js";
 import { ForbiddenError, ValidationError } from "../errors.js";
 import { createActionRegistry } from "../scheduler/actions.js";
@@ -266,6 +267,8 @@ async function resetSeeded(): Promise<void> {
   chokePoint ??= createChokePoint(pool);
   await resetDatabase(pool);
   await seedSystem(pool);
+  // A new tenant has every app module off, and the heartbeats of Books and Movies/TV fire only while theirs is on.
+  await setAppModulesForTest(pool, getTenantZeroId(), { books: true, movies: true });
 }
 
 describe("library rating validation", () => {

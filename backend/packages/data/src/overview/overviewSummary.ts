@@ -1,6 +1,7 @@
 // Assembles the Overview summary from each owner's counting function; counts nothing itself.
 import type { Pool } from "pg";
 import { currentTenantScope } from "@alldots/shared";
+import { listClosedAppModuleDatabaseIds } from "../appModules/closedAppModuleDatabases.js";
 import { listAllDatabases } from "../chokePoint/databasesStore.js";
 import { withTransaction } from "../db/pool.js";
 import { countOpenInboxCards } from "../inbox/inboxCardsStore.js";
@@ -18,7 +19,7 @@ interface OverviewCollection {
 export interface OverviewSummary {
   inboxPending: number;
   mailUnread: number;
-  /** The client-visible system databases, in `listAllDatabases` order. */
+  /** The client-visible system databases that are not closed, in `listAllDatabases` order. */
   collections: OverviewCollection[];
   problemCount: number;
 }
@@ -54,8 +55,9 @@ export async function getOverviewSummary(pool: Pool, input: OverviewSummaryInput
   const resolver = await getCollectionMetadataResolver();
 
   return withTransaction(pool, async (client) => {
+    const closedDatabaseIds = await listClosedAppModuleDatabaseIds(client, { lock: "" });
     const collections = (await listAllDatabases(client)).flatMap((database) =>
-      database.ownerModuleId !== null && resolver.resolve(database).clientVisible
+      database.ownerModuleId !== null && resolver.resolve(database).clientVisible && !closedDatabaseIds.has(database.id)
         ? [{ databaseId: database.id, ownerModuleId: database.ownerModuleId }]
         : [],
     );
