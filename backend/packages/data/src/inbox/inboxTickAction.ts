@@ -23,8 +23,11 @@ export type {
   ComputeAlldotsProposalFn,
 } from "./inboxTickSnapshot.js";
 import { listActiveInboxTypes } from "./inboxTypesStore.js";
+import { listClosedAppModuleDatabaseIds } from "../appModules/closedAppModuleDatabases.js";
+import { listClosedInboxTargetKeys } from "./proposalOperations.js";
 import {
   validRecognitionTypes,
+  withoutClosedTargetTypes,
   recognitionClarificationPatch,
   recognitionChangedReason,
   RECOGNITION_CONFIDENCE_THRESHOLD,
@@ -709,10 +712,21 @@ async function readTickSnapshot(
       locale: (await getTenantUserLocale(client)) ?? "cs",
       sourceTypeId,
       recognition: true,
-      activeTypes: validRecognitionTypes(await listActiveInboxTypes(client, config.inboxItemTypesDatabaseId)),
+      activeTypes: withoutClosedTargetTypes(
+        validRecognitionTypes(await listActiveInboxTypes(client, config.inboxItemTypesDatabaseId)),
+        await listClosedInboxTargetKeys(client),
+      ),
     };
   }
   const target = await resolveTickTarget(client, type, processingMethod);
+  // No card is written and the item keeps its type, so a tick after the app module is switched on computes it.
+  if (
+    target.targetDatabaseId !== undefined &&
+    (await listClosedAppModuleDatabaseIds(client, { lock: "" })).has(target.targetDatabaseId)
+  ) {
+    logger.info({ sourceItemId: item.id, reason: "targetClosed" }, "Skipping a tick whose target database is closed");
+    return null;
+  }
 
   const locale = (await getTenantUserLocale(client)) ?? "cs";
 

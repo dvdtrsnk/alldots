@@ -676,6 +676,7 @@ describe("createSyncServer connections and realtime fan-out", () => {
           type: "invalidation",
           scope: "relation",
           databaseId,
+          counterpartDatabaseId: randomUUID(),
           itemId,
           propertyKey: 'ě\\"'.repeat(4000),
           op: "put",

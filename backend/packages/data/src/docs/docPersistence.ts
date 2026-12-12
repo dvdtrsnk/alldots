@@ -1,7 +1,7 @@
 import * as Y from "yjs";
 import type { Pool, PoolClient } from "pg";
 import { CORE_TASK_NAMES, enqueueJob } from "@alldots/queue";
-import { requireAffectedRows, runAfterCommit, withTransaction } from "../db/pool.js";
+import { requireAffectedRows, runAfterCommit, withTransaction, type Queryable } from "../db/pool.js";
 import type { CreatedBy, DocKind } from "../types.js";
 import { notifyDocUpdate } from "../realtimeHook.js";
 import { resolveDocHistoryRetentionDays, retentionHours } from "./docHistoryConfig.js";
@@ -118,11 +118,11 @@ export async function loadDoc(
  * The bytes a realtime `doc_update` NOTIFY points to. `null` when compaction already merged the row (NOTIFY delivery
  * races the DELETE); the WS fan-out then falls back to `doc_snapshots`, never to "nothing to send".
  */
-export async function getDocUpdateById(pool: Pool, docId: string, updateId: string): Promise<Buffer | null> {
-  const { rows } = await pool.query<{ update: Buffer }>(
-    `SELECT update FROM doc_updates WHERE id = $1 AND doc_id = $2`,
-    [updateId, docId],
-  );
+export async function getDocUpdateById(db: Queryable, docId: string, updateId: string): Promise<Buffer | null> {
+  const { rows } = await db.query<{ update: Buffer }>(`SELECT update FROM doc_updates WHERE id = $1 AND doc_id = $2`, [
+    updateId,
+    docId,
+  ]);
   return rows[0]?.update ?? null;
 }
 

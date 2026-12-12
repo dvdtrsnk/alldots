@@ -118,6 +118,7 @@ describe("relation invalidations", () => {
         {
           scope: "relation",
           databaseId: source.id,
+          counterpartDatabaseId: target.id,
           itemId: from.id,
           propertyKey: "links",
           op: "delete",
@@ -128,6 +129,7 @@ describe("relation invalidations", () => {
       expect(events).toContainEqual({
         scope: "relation",
         databaseId: target.id,
+        counterpartDatabaseId: source.id,
         itemId: firstTarget.id,
         propertyKey: null,
         op: "delete",
@@ -136,11 +138,58 @@ describe("relation invalidations", () => {
       expect(events).toContainEqual({
         scope: "relation",
         databaseId: target.id,
+        counterpartDatabaseId: source.id,
         itemId: targets[1]?.id,
         propertyKey: null,
         op: "put",
         userId: actor,
       });
+    }));
+
+  it("keeps one target-end event per counterpart database when one-way edges from two databases write the same item", async () =>
+    runInTenant(tenant, async () => {
+      const wishList = await cp.createDatabase({ name: "Wish list" });
+      const movies = await cp.createDatabase({ name: "Watched movies" });
+      const people = await cp.createDatabase({ name: "People" });
+      const wanted = await cp.createRelationProperty({
+        sourceDatabaseId: wishList.id,
+        targetDatabaseId: people.id,
+        key: "wanted",
+        name: "Wanted",
+      });
+      const watchedWith = await cp.createRelationProperty({
+        sourceDatabaseId: movies.id,
+        targetDatabaseId: people.id,
+        key: "watchedWith",
+        name: "Watched with",
+      });
+      const wish = await cp.createItem({ databaseId: wishList.id, properties: {} });
+      const movie = await cp.createItem({ databaseId: movies.id, properties: {} });
+      const person = await cp.createItem({ databaseId: people.id, properties: {} });
+      const events: InvalidationEvent[] = [];
+      setInvalidationHook((event) => events.push(event));
+
+      await withTransaction(pool, async (client) => {
+        await createRelationWithClient(client, {
+          relationPropertyId: wanted.property.id,
+          callerItemId: wish.id,
+          targetItemId: person.id,
+        });
+        await createRelationWithClient(client, {
+          relationPropertyId: watchedWith.property.id,
+          callerItemId: movie.id,
+          targetItemId: person.id,
+        });
+      });
+
+      const personEvents = events.filter((event) => event.scope === "relation" && event.itemId === person.id);
+      expect(personEvents).toHaveLength(2);
+      expect(personEvents).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ databaseId: people.id, counterpartDatabaseId: wishList.id, propertyKey: null }),
+          expect.objectContaining({ databaseId: people.id, counterpartDatabaseId: movies.id, propertyKey: null }),
+        ]),
+      );
     }));
 
   it("announces committed metadata replacement at both ends and ignores a missing delete", async () =>
@@ -169,6 +218,7 @@ describe("relation invalidations", () => {
         {
           scope: "relation",
           databaseId: source.id,
+          counterpartDatabaseId: target.id,
           itemId: from.id,
           propertyKey: "links",
           op: "metadata",
@@ -177,6 +227,7 @@ describe("relation invalidations", () => {
         {
           scope: "relation",
           databaseId: target.id,
+          counterpartDatabaseId: source.id,
           itemId: to.id,
           propertyKey: "backlinks",
           op: "metadata",

@@ -15,6 +15,11 @@ import type { CreatedBy } from "./types.js";
  * otherwise reach the whole tenant (a background write has no acting user); never another tenant, because the
  * NOTIFY envelope carries the tenant Postgres computed from the publisher's scope. `appModules` can name no user, so
  * it always reaches the whole tenant.
+ *
+ * `item`, `relation` and `schema` invalidations are withheld while a database they name is closed because its app
+ * module is off; a `relation` one names both ends of its edge (`databaseId` and `counterpartDatabaseId`). A `schema`
+ * invalidation with `appModuleSwitch` is the announcement of that switch itself, so it is delivered either way: it
+ * tells a client to drop or load the database.
  */
 export type InvalidationEvent =
   | {
@@ -28,12 +33,14 @@ export type InvalidationEvent =
   | {
       scope: "relation";
       databaseId: string;
+      /** The database at the other end of the edge, so the realtime server can tell whether either end is closed. */
+      counterpartDatabaseId: string;
       itemId: string;
       propertyKey: string | null;
       op: "put" | "delete" | "metadata";
       userId?: string;
     }
-  | { scope: "schema"; databaseId: string; userId?: string }
+  | { scope: "schema"; databaseId: string; userId?: string; appModuleSwitch?: true }
   | { scope: "approvalRequest"; approvalRequestId: string; userId?: string }
   | { scope: "mailThread"; threadId: string; userId?: string }
   | { scope: "agentRuns"; projectItemId: string | null; agentRunId: string; userId?: string }

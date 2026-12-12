@@ -54,7 +54,7 @@ export async function assertNoSortOverClosedRollup(
  * Every rollup whose source database is closed reads as `{ value: null, hidden: true }`, whether or not a value
  * exists, so absence says nothing either. Everything else is unchanged.
  */
-export async function hideClosedRollupValues<T extends ItemRow>(
+export async function hideClosedRollupValues<T extends Pick<ItemRow, "databaseId" | "computed">>(
   client: PoolClient,
   items: T[],
   closed: ReadonlySet<string> | undefined,

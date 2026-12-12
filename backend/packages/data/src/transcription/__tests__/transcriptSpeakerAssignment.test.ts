@@ -881,9 +881,16 @@ describe("transcript speaker assignment (issue #1770)", () => {
 
         // The transcript is announced once (its two writes coalesce) and each person once, all addressed to
         // the signed-in user so every device of theirs refreshes.
-        const relation = (databaseId: string, itemId: string, propertyKey: string | null, op: "put" | "delete") => ({
+        const relation = (
+          databaseId: string,
+          counterpartDatabaseId: string,
+          itemId: string,
+          propertyKey: string | null,
+          op: "put" | "delete",
+        ) => ({
           scope: "relation",
           databaseId,
+          counterpartDatabaseId,
           itemId,
           propertyKey,
           op,
@@ -892,9 +899,9 @@ describe("transcript speaker assignment (issue #1770)", () => {
         expect(events).toHaveLength(3);
         expect(events).toEqual(
           expect.arrayContaining([
-            relation(transcripts, world.transcript, "speakers", "put"),
-            relation(people, world.alice, null, "delete"),
-            relation(people, world.bob, null, "put"),
+            relation(transcripts, people, world.transcript, "speakers", "put"),
+            relation(people, transcripts, world.alice, null, "delete"),
+            relation(people, transcripts, world.bob, null, "put"),
           ]),
         );
       });

@@ -8,8 +8,8 @@ import { APP_MODULES } from "./appModuleCatalog.js";
  */
 export type AppModuleSwitchLock = "" | " FOR SHARE";
 
-/** Only catalog constants reach this, never a request value, so doubling the quote is all the quoting needed. */
-function sqlLiteral(value: string): string {
+/** Only catalog and module constants reach this, never a request value, so doubling the quote is all the quoting needed. */
+export function sqlLiteral(value: string): string {
   return `'${value.replaceAll("'", "''")}'`;
 }
 

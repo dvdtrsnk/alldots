@@ -187,7 +187,9 @@ export interface NotificationFanoutDependencies extends PushSenders {
 /**
  * Preferences are read when the job runs, so later changes are honored; a filtered notification
  * stays in the in-app list. Non-approval pushes inside the sleep window are re-enqueued for the
- * wake time, which re-checks (a wake time moved earlier does not send earlier).
+ * wake time, which re-checks (a wake time moved earlier does not send earlier). A notification of a
+ * disabled app module (`getNotificationById` answers `null`) sends nothing when the job handles it,
+ * whether first or re-checked after a hold; enabling the app module later queues no new job for it.
  *
  * `push_deliveries` is the durable per-(notification, registration) dedup key, so a retried job
  * never sends a pair twice. Transient failures are collected and rethrown after every pending
@@ -201,6 +203,7 @@ export async function handleNotificationFanoutTask(
   dependencies: NotificationFanoutDependencies = defaultPushSenders,
 ): Promise<void> {
   const notification = await withTransaction(pool, (client) => getNotificationById(client, input.notificationId));
+  // Unknown, or hidden because its app module is disabled: nothing is sent and no delivery row is claimed.
   if (!notification) return;
 
   const preferences = await withTransaction(pool, (client) => getNotificationPreferences(client, notification.userId));

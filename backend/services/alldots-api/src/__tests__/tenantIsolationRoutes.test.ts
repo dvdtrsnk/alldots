@@ -34,6 +34,8 @@ import {
   recordReconcile,
   resetDatabase,
   UNGUARDED_MAIL_SYNC_PASS,
+  enableAppModulesForTest,
+  setAppModulesForTest,
   setTenantAiBudget,
   storeCredential,
   stubDnsLookup,
@@ -964,6 +966,22 @@ async function createItemAs(
 ): Promise<string> {
   const databaseId = await databaseIdFor(tenant.tenantId, moduleId);
   return readString(await sendOk(tenant.member, POST(`/api/databases/${databaseId}/items`, { properties })), "id");
+}
+
+/**
+ * Wraps a case so it runs with the Books app module on for both tenants, which the library routes write through,
+ * and switches it off again afterwards so the cases that read the switches see the state every new tenant starts in.
+ */
+function withBooksOn(work: () => Promise<void>): () => Promise<void> {
+  return async () => {
+    const tenantIds = [a.tenantId, b.tenantId];
+    for (const id of tenantIds) await runInTenant(id, () => enableAppModulesForTest(pool, "books"));
+    try {
+      await work();
+    } finally {
+      for (const id of tenantIds) await runInTenant(id, () => setAppModulesForTest(pool, { books: false }));
+    }
+  };
 }
 
 /** A pending invitation; iMIP ingest is its only production writer, so this writes the row it would. */
@@ -4326,7 +4344,7 @@ const ROUTE_CASES: Record<string, RouteCase> = {
     expect(invalid.status).toBe(400);
     expect(readString(invalid.text, "error", "code")).toBe("validation_failed");
   },
-  "library automation retry": async () => {
+  "library automation retry": withBooksOn(async () => {
     const seed = async (tenant: TenantFixture): Promise<{ itemId: string; blobId: string }> => {
       const created = await sendOk(
         tenant.member,
@@ -4376,9 +4394,9 @@ const ROUTE_CASES: Record<string, RouteCase> = {
     expect(before.cover).toEqual({ blobId: foreign.blobId });
     await expectForeign404(b.member, [foreign.itemId], ([id]) => retry(id!));
     expect(await stateOf(a, foreign.itemId)).toEqual(before);
-  },
+  }),
   // The metadata job is the only writer of the stored candidate set.
-  "library cover candidates list": async () => {
+  "library cover candidates list": withBooksOn(async () => {
     const [own, foreign] = [await seedCoverCandidateItem(b), await seedCoverCandidateItem(a)];
     await runCoverCandidateJobs();
     const listOf = (id: string): Request => GET(`/api/items/${id}/cover-candidates`);
@@ -4389,8 +4407,8 @@ const ROUTE_CASES: Record<string, RouteCase> = {
     const invalid = await send(b.member, listOf("not-a-uuid"));
     expect(invalid.status).toBe(400);
     expect(readString(invalid.text, "error", "code")).toBe("validation_failed");
-  },
-  "library cover candidates refresh": async () => {
+  }),
+  "library cover candidates refresh": withBooksOn(async () => {
     const [own, foreign] = [await seedCoverCandidateItem(b), await seedCoverCandidateItem(a)];
     await runCoverCandidateJobs();
     const refresh = (id: string): Request => POST(`/api/items/${id}/cover-candidates/refresh`, {});
@@ -4403,8 +4421,8 @@ const ROUTE_CASES: Record<string, RouteCase> = {
     const invalid = await send(b.member, refresh("not-a-uuid"));
     expect(invalid.status).toBe(400);
     expect(readString(invalid.text, "error", "code")).toBe("validation_failed");
-  },
-  "library cover candidate select": async () => {
+  }),
+  "library cover candidate select": withBooksOn(async () => {
     const [own, foreign] = [await seedCoverCandidateItem(b), await seedCoverCandidateItem(a)];
     await runCoverCandidateJobs();
     const selectOf = (id: string, index = 0): Request => POST(`/api/items/${id}/cover-candidates/${index}/select`, {});
@@ -4434,7 +4452,7 @@ const ROUTE_CASES: Record<string, RouteCase> = {
     }
     expect(await coverOf(a, foreign.itemId)).toBeUndefined();
     expect(await coverOf(b, own.itemId)).toBeUndefined();
-  },
+  }),
   "inbox types": async () => {
     await expectExcludesA(b.member, GET("/api/inbox-types"));
   },
