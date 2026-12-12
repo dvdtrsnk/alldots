@@ -756,10 +756,16 @@ and its gates are in
   transcript or the run's grants. While Transcripts is on, the routes still leave out what another disabled app module
   hides: the system project of a closed Books, Movies or Recipes is no project of a transcript (`context.project`, the
   sources of its links, the `projectId` filter of the list), a source file only that app module links to has no
-  playback, and `POST /api/transcriptions` answers 404 for it as for an id that names nothing.
+  playback, and `POST /api/transcriptions` answers 404 for it as for an id that names nothing. The work the app module
+  would start on its own does not start while it is off, and work that already started finishes: the Files transcription
+  trigger and the requeue sweep enqueue nothing (`isTranscriptsAppModuleClosed`, read without a lock, as the heartbeat
+  paths read the switch), the Inbox tick writes no recording card, and a job queued or running is neither cancelled
+  nor refused, so the transcript it stores is hidden until the app module is on
+  ([Transcription and recordings](domain-calendar-tasks-and-media.md#transcription-and-recordings)).
 - **Inbox** (`inbox/proposalClosedTargets.ts`). The Inbox types and the pending proposal cards that target a closed
   database are left out of what the person sees and of what an agent reads or is told, and an action on such a card is
-  refused with 403 `app_module_disabled`
+  refused with 403 `app_module_disabled`. While Transcripts is off that includes the recording cards and the Event and
+  speaker cards of a transcript
   ([Inbox](domain-mail-and-inbox.md#proposals-and-types-of-a-disabled-app-module)). The stored cards are not changed.
 - **Semp references** (`appModules/appModuleHiddenItems.ts`). A message the person sent to Semp stores refs. An `item`,
   `block` or `transcriptSegment` ref whose item a disabled app module hides is omitted: the item lies in a closed

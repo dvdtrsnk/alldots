@@ -742,6 +742,18 @@ never locked by an Event trash (it must not wait for an open transcription match
   an edge to a trashed Event); `transcript` cards and their `sourceTranscript` edge; card rewrites of its own cards;
   link-rule values that follow its own edges.
 
+### The Transcripts app module
+
+- While the `transcripts` app module is off (data-model-and-writes.md, *App modules*) the two heartbeat actions that
+  start transcription enqueue nothing for the tenant: the Files transcription trigger
+  (`createFilesTranscriptionTriggerAction`) and the requeue sweep (`createTranscriptionRequeueSweepAction`), each
+  deciding at the start of its transaction with `isTranscriptsAppModuleClosed`. A file created while it is off gets no
+  job when the app module is switched on, since the trigger fires on creation; the sweep queues a failed transcript
+  again at its first run after the switch. The heartbeats themselves stay enabled and keep firing.
+- A `transcriptionCreate` or `transcriptionJob` that is queued or running is not cancelled and not refused: the
+  pipeline does not read the switch, and the transcript it stores is hidden until the app module is on. Inbox voice
+  notes and attachment metadata run on `alldots-transcribe` as before.
+
 ### Failures and diagnostics
 
 - The outer handler converts every escaping failure into a typed error with a fixed message and stable code, no cause

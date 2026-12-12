@@ -609,7 +609,13 @@ describe("pending proposals in the cards, their count and the Overview", () => {
       { id: "none", proposal: null },
     ];
 
-    const ids = await inTenant(tenant, (client) => listClosedProposalIds(client, proposals, closed));
+    const ids = await inTenant(tenant, (client) =>
+      listClosedProposalIds(
+        client,
+        proposals.map((proposal) => ({ ...proposal, kind: "inbox" })),
+        closed,
+      ),
+    );
 
     expect([...ids]).toEqual(["readable"]);
   });
