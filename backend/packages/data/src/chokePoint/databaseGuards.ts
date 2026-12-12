@@ -116,25 +116,43 @@ interface ItemDatabaseRow {
 }
 
 /**
- * Blocks a write the actor requested *below* an item (a new inline database that hangs under it) when a disabled app
- * module hides that item with 403 `app_module_disabled`: the item lies in a closed database (`databaseClosedSql`: one
- * an app module owns, or an inline database under an item it hides) or is a satellite of one
- * (`isAppModuleSatellite`, which covers a Pages subpage under what an app module hides), live or trashed. An id that
- * is no item passes: the check that follows answers for it. The switch rows are taken `FOR SHARE` as
- * `assertDatabaseAppModuleOpen` and `assertItemAppModuleOpen` take them. The message names the item the request named
- * and nothing else. Runs for a requested write, never for the system writer or for what a hook or cascade writes.
+ * Blocks a request that names the item `itemId` when a disabled app module hides it with 403 `app_module_disabled`:
+ * the item lies in a closed database (`databaseClosedSql`: one an app module owns, or an inline database under an item
+ * it hides) or is a satellite of one (`isAppModuleSatellite`, which covers a Pages subpage under what an app module
+ * hides), live or trashed. An id that is no item passes: the check that follows answers for it. The switch rows are
+ * taken `FOR SHARE` as `assertDatabaseAppModuleOpen` and `assertItemAppModuleOpen` take them. The message names the item
+ * the request named, as `field`, and nothing else.
  */
-export async function assertItemHostAppModuleOpen(client: PoolClient, hostItemId: string): Promise<void> {
-  if (!UUID_RE.test(hostItemId)) return;
-  const { rows } = await client.query<ItemDatabaseRow>("SELECT database_id FROM items WHERE id = $1", [hostItemId]);
+async function assertNamedItemAppModuleOpen(client: PoolClient, itemId: string, field: string): Promise<void> {
+  if (!UUID_RE.test(itemId)) return;
+  const { rows } = await client.query<ItemDatabaseRow>("SELECT database_id FROM items WHERE id = $1", [itemId]);
   const databaseId = rows[0]?.database_id;
   if (databaseId === undefined) return;
-  if (!(await isDatabaseAppModuleClosed(client, databaseId)) && !(await isAppModuleSatellite(client, hostItemId))) {
+  if (!(await isDatabaseAppModuleClosed(client, databaseId)) && !(await isAppModuleSatellite(client, itemId))) {
     return;
   }
   throw new ForbiddenError(
-    `Item ${hostItemId} belongs to an app module that is switched off and cannot be written to`,
-    { field: "parentItemId" },
+    `Item ${itemId} belongs to an app module that is switched off and cannot be written to`,
+    { field },
     "app_module_disabled",
   );
+}
+
+/**
+ * Blocks a write the actor requested *below* an item (a new inline database that hangs under it) when a disabled app
+ * module hides that item: `assertNamedItemAppModuleOpen` for the `parentItemId` the request named. Runs for a requested
+ * write, never for the system writer or for what a hook or cascade writes.
+ */
+export async function assertItemHostAppModuleOpen(client: PoolClient, hostItemId: string): Promise<void> {
+  await assertNamedItemAppModuleOpen(client, hostItemId, "parentItemId");
+}
+
+/**
+ * Blocks a membership write of a curated view that names `itemId` (add, remove or reorder) when a disabled app module
+ * hides that item: `assertNamedItemAppModuleOpen` for the `itemId` the request named. A curated view has no database,
+ * so the item's own database is what decides, and the message does not name it. Runs for a requested write, never for
+ * the system writer.
+ */
+export async function assertViewMemberAppModuleOpen(client: PoolClient, itemId: string): Promise<void> {
+  await assertNamedItemAppModuleOpen(client, itemId, "itemId");
 }
