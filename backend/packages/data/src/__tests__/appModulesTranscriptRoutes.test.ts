@@ -1,10 +1,12 @@
 import "../domainWriteHooks.js";
 import { randomUUID } from "node:crypto";
 import { runInTenant } from "@alldots/shared";
-import type { Pool } from "pg";
+import type { Pool, PoolClient } from "pg";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { z } from "zod";
+import { APP_MODULES, type AppModuleKey } from "../appModules/appModuleCatalog.js";
 import { createGetAppModulesRouteHandler } from "../appModules/appModulesRoutes.js";
+import { setAppModules } from "../appModules/appModulesStore.js";
 import { createAgentRun } from "../agentRuns/agentRunsStore.js";
 import { createUser } from "../auth/usersStore.js";
 import { createBlob, tenantBlobStorageKey } from "../blobs/blobsStore.js";
@@ -18,6 +20,7 @@ import { ForbiddenError, NotFoundError } from "../errors.js";
 import { ensureItemAutomation } from "../library/itemAutomationStore.js";
 import { seedSystem } from "../seed/seedSystem.js";
 import { setSelfPersonId } from "../selfPerson.js";
+import { actWhileHeld } from "../testSupport/lockWaitFixtures.js";
 import { pinServerDay } from "../testSupport/pinServerDay.js";
 import {
   createRuntimeRolePool,
@@ -47,8 +50,11 @@ import {
 
 // The `transcripts` app module closes the Transcripts database. Every custom route of the transcripts answers 404 while
 // it is off, before it reads or writes anything, and the two agent tools answer as for a transcript that does not
-// exist. Each case builds the transcript while the app module is on (the write guard needs that), switches it off through
-// the production write, and compares what the route answers and what is stored before and after.
+// exist. Each case builds the transcript while the app module is on (the route that adds the world's task needs it),
+// switches it off through the production write, and compares what the route answers, what it answers for an id that
+// names nothing, and what is stored before and after. The gates hold the switch rows until the route commits, which the
+// last cases show against a `PATCH` that has not committed. The routes also leave out what another app module hides: the
+// satellites of a disabled Books, Movies or Recipes are no project, no source and no file of a transcript.
 
 pinServerDay("2026-09-01");
 
@@ -119,7 +125,11 @@ function inTenant<T>(fn: () => Promise<T>): Promise<T> {
   return runInTenant(tenant, fn);
 }
 
-function modules(patch: { transcripts: boolean }): Promise<void> {
+function inTransaction<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
+  return inTenant(() => withTransaction(runtime, fn));
+}
+
+function modules(patch: Partial<Record<AppModuleKey, boolean>>): Promise<void> {
   return setAppModulesForTest(runtime, tenant, patch);
 }
 
@@ -258,19 +268,30 @@ function textOf(error: NotFoundError | ForbiddenError): string {
   return JSON.stringify({ status: error.status, code: error.code, message: error.message, details: error.details });
 }
 
+/** The refusal with the id the request named replaced, so the refusals about two ids compare. */
+function shapeOf(error: NotFoundError | ForbiddenError, id: string): string {
+  return textOf(error).replaceAll(id, "<id>");
+}
+
 interface RouteCase {
   route: string;
-  call: (world: World) => Promise<CustomRouteResult>;
+  /** The route asked about `id`: a transcript, or the Event for the Event route. */
+  call: (world: World, id: string) => Promise<CustomRouteResult>;
+  /** The id the request names, which the route may repeat in its answer; `null` when it names none (the list). */
+  subject: (world: World) => string | null;
   /** The answer while the app module is on, and what it changed. */
   opened: (world: World, answer: CustomRouteResult) => Promise<void>;
 }
+
+const ofTranscript = (world: World): string => world.transcript;
 
 const url = (path: string) => ({ req: { url: path }, identity });
 
 const NOT_FOUND_ROUTES: RouteCase[] = [
   {
     route: "POST /api/transcriptions/:id/rerun",
-    call: (w) => createRerunTranscriptionRouteHandler(runtime)({ params: { id: w.transcript }, body: undefined }),
+    call: (_w, id) => createRerunTranscriptionRouteHandler(runtime)({ params: { id }, body: undefined }),
+    subject: ofTranscript,
     opened: async (w, answer) => {
       expect(answer).toEqual({ status: 202, body: { id: w.transcript, fileItemId: w.sourceFile } });
       expect(await queuedTranscriptionJobKeys()).toEqual([transcriptionJobKey(w.sourceFile)]);
@@ -279,6 +300,7 @@ const NOT_FOUND_ROUTES: RouteCase[] = [
   {
     route: "GET /api/transcripts",
     call: () => createTranscriptListRouteHandler(runtime)(url("/api/transcripts")),
+    subject: () => null,
     opened: async (w, answer) => {
       expect(answer.status).toBe(200);
       expect(transcriptListSchema.parse(answer.body).transcripts.map(({ id }) => id)).toEqual([w.transcript]);
@@ -286,7 +308,8 @@ const NOT_FOUND_ROUTES: RouteCase[] = [
   },
   {
     route: "GET /api/transcripts/:id",
-    call: (w) => createTranscriptDetailRouteHandler(runtime)({ params: { id: w.transcript }, identity }),
+    call: (_w, id) => createTranscriptDetailRouteHandler(runtime)({ params: { id }, identity }),
+    subject: ofTranscript,
     opened: async (_w, answer) => {
       expect(answer.status).toBe(200);
       const body = detailSchema.parse(answer.body);
@@ -296,7 +319,8 @@ const NOT_FOUND_ROUTES: RouteCase[] = [
   },
   {
     route: "DELETE /api/transcripts/:id",
-    call: (w) => createTranscriptDeleteRouteHandler(runtime)({ params: { id: w.transcript }, identity }),
+    call: (_w, id) => createTranscriptDeleteRouteHandler(runtime)({ params: { id }, identity }),
+    subject: ofTranscript,
     opened: async (w, answer) => {
       expect(answer).toEqual({ status: 200, body: { id: w.transcript, fileItemId: w.sourceFile } });
       expect(await isTrashed(w.transcript)).toBe(true);
@@ -305,7 +329,8 @@ const NOT_FOUND_ROUTES: RouteCase[] = [
   },
   {
     route: "GET /api/transcripts/:id/speakers",
-    call: (w) => createTranscriptSpeakersRouteHandler(runtime)({ params: { id: w.transcript }, identity }),
+    call: (_w, id) => createTranscriptSpeakersRouteHandler(runtime)({ params: { id }, identity }),
+    subject: ofTranscript,
     opened: async (_w, answer) => {
       expect(answer.status).toBe(200);
       expect(speakersSchema.parse(answer.body).speakers.map(({ speaker }) => speaker)).toEqual([
@@ -317,12 +342,13 @@ const NOT_FOUND_ROUTES: RouteCase[] = [
   },
   {
     route: "PUT /api/transcripts/:id/speakers/:speaker",
-    call: (w) =>
+    call: (w, id) =>
       createTranscriptSpeakerAssignRouteHandler(runtime)({
-        params: { id: w.transcript, speaker: "SPEAKER_00" },
+        params: { id, speaker: "SPEAKER_00" },
         body: { personId: w.other },
         identity,
       }),
+    subject: ofTranscript,
     opened: async (w, answer) => {
       expect(answer.status).toBe(200);
       expect(speakerSchema.parse(answer.body)).toEqual({ speaker: "SPEAKER_00", personId: w.other });
@@ -330,18 +356,20 @@ const NOT_FOUND_ROUTES: RouteCase[] = [
   },
   {
     route: "GET /api/transcripts/:id/speaker-candidates",
-    call: (w) => createTranscriptSpeakerCandidatesRouteHandler(runtime)({ params: { id: w.transcript }, identity }),
+    call: (_w, id) => createTranscriptSpeakerCandidatesRouteHandler(runtime)({ params: { id }, identity }),
+    subject: ofTranscript,
     opened: async (_w, answer) => {
       expect(answer.status).toBe(200);
     },
   },
   {
     route: "PUT /api/transcripts/:id/action-items/:actionItemId/state",
-    call: (w) =>
+    call: (_w, id) =>
       createTranscriptActionItemStateRouteHandler(runtime)({
-        params: { id: w.transcript, actionItemId: "2" },
+        params: { id, actionItemId: "2" },
         body: { state: "noted" },
       }),
+    subject: ofTranscript,
     opened: async (_w, answer) => {
       expect(answer.status).toBe(200);
       expect(stateSchema.parse(answer.body)).toEqual({ actionItemId: 2, state: "noted" });
@@ -349,12 +377,13 @@ const NOT_FOUND_ROUTES: RouteCase[] = [
   },
   {
     route: "POST /api/transcripts/:id/action-items/:actionItemId/task",
-    call: (w) =>
+    call: (_w, id) =>
       createTranscriptActionItemTaskRouteHandler(runtime)({
-        params: { id: w.transcript, actionItemId: "0" },
+        params: { id, actionItemId: "0" },
         body: {},
         identity,
       }),
+    subject: ofTranscript,
     opened: async (w, answer) => {
       expect(answer.status).toBe(201);
       expect(taskSchema.parse(answer.body).taskId).not.toBe(w.taskId);
@@ -362,12 +391,13 @@ const NOT_FOUND_ROUTES: RouteCase[] = [
   },
   {
     route: "DELETE /api/transcripts/:id/action-items/:actionItemId/task",
-    call: (w) =>
+    call: (_w, id) =>
       createTranscriptActionItemTaskRemoveRouteHandler(runtime)({
-        params: { id: w.transcript, actionItemId: "1" },
+        params: { id, actionItemId: "1" },
         body: undefined,
         identity,
       }),
+    subject: ofTranscript,
     opened: async (w, answer) => {
       expect(answer.status).toBe(200);
       expect(await isTrashed(w.taskId)).toBe(true);
@@ -375,7 +405,8 @@ const NOT_FOUND_ROUTES: RouteCase[] = [
   },
   {
     route: "GET /api/events/:id/transcript-action-items",
-    call: (w) => createEventTranscriptActionItemsRouteHandler(runtime)({ params: { id: w.event }, identity }),
+    call: (_w, id) => createEventTranscriptActionItemsRouteHandler(runtime)({ params: { id }, identity }),
+    subject: (w) => w.event,
     opened: async (w, answer) => {
       expect(answer.status).toBe(200);
       const proposals = proposalsSchema.parse(answer.body);
@@ -431,24 +462,33 @@ describe("the transcript routes while the transcripts app module is off", () => 
   });
 
   it.each(NOT_FOUND_ROUTES)(
-    "answers $route with 404, changes nothing and tells nothing, and answers as before once it is on",
-    async ({ call, opened }) => {
+    "answers $route with 404 as it answers an id that names nothing, changes nothing and tells nothing, and answers as before once it is on",
+    async ({ call, subject, opened }) => {
       await inTenant(async () => {
         const world = await buildWorld();
+        const named = subject(world);
+        const missingId = randomUUID();
+        // What the route says while the app module is on about an id that names nothing, in message and details too.
+        const missing = named === null ? null : await refusalOf(() => call(world, missingId));
         await modules({ transcripts: false });
         const before = await storedState();
 
-        const refusal = await refusalOf(() => call(world));
+        const refusal = await refusalOf(() => call(world, named ?? world.transcript));
 
         expect(refusal).toBeInstanceOf(NotFoundError);
         if (!(refusal instanceof NotFoundError)) throw new Error("unreachable");
         expect(refusal).toMatchObject({ status: 404, code: "not_found" });
+        if (named !== null) {
+          expect(missing).toBeInstanceOf(NotFoundError);
+          if (!(missing instanceof NotFoundError)) throw new Error("unreachable");
+          expect(shapeOf(refusal, named)).toBe(shapeOf(missing, missingId));
+        }
         const told = textOf(refusal);
         for (const secret of SECRET_TEXTS) expect(told).not.toContain(secret);
         expect(await storedState()).toBe(before);
 
         await modules({ transcripts: true });
-        await opened(world, await call(world));
+        await opened(world, await call(world, named ?? world.transcript));
       });
     },
     SEEDING_TEST_TIMEOUT_MS,
@@ -479,6 +519,49 @@ describe("the transcript routes while the transcripts app module is off", () => 
     SEEDING_TEST_TIMEOUT_MS,
   );
 
+  // The route that passed the check holds the switch rows until it commits, and one that starts while a `PATCH` has
+  // written them and not committed waits for it and reads the new switch. A gate that read the rows without a lock
+  // would answer at once, from the switch the `PATCH` replaces. The summaries are left out: like the listings they read
+  // the switch without a lock.
+  const WAITING_ROUTES = [
+    ...NOT_FOUND_ROUTES.map(({ route, call, subject }) => ({
+      route,
+      call: (world: World) => call(world, subject(world) ?? world.transcript),
+      refusal: NotFoundError,
+    })),
+    {
+      route: "POST /api/transcriptions",
+      call: (world: World) =>
+        createCreateTranscriptionRouteHandler(runtime)({ params: {}, body: { fileItemId: world.recording } }),
+      refusal: ForbiddenError,
+    },
+  ];
+
+  it.each(WAITING_ROUTES)(
+    "makes $route wait for a PATCH that disables the app module, and answers as closed afterwards",
+    async ({ call, refusal }) => {
+      await inTenant(async () => {
+        const world = await buildWorld();
+        const before = await storedState();
+
+        const { waited, outcome } = await actWhileHeld(
+          admin,
+          inTransaction,
+          (client) => setAppModules(client, { transcripts: false }),
+          () => call(world),
+        );
+
+        expect(waited).toBe(true);
+        expect(outcome.status).toBe("rejected");
+        if (outcome.status !== "rejected") throw new Error("unreachable");
+        expect(outcome.reason).toBeInstanceOf(refusal);
+        expect(await storedState()).toBe(before);
+        expect(await queuedTranscriptionJobKeys()).toEqual([]);
+      });
+    },
+    SEEDING_TEST_TIMEOUT_MS,
+  );
+
   it(
     "answers GET /api/transcript-summaries with no summaries, changes nothing, and counts again once it is on",
     async () => {
@@ -504,6 +587,198 @@ describe("the transcript routes while the transcripts app module is off", () => 
     },
     SEEDING_TEST_TIMEOUT_MS,
   );
+});
+
+/** The app modules that own a system project and a database of their own, which a switched-off one hides from the routes. */
+const OTHER_APP_MODULES = APP_MODULES.flatMap(({ key, databaseModuleIds }) =>
+  key === "transcripts" ? [] : databaseModuleIds.map((databaseModuleId) => ({ key, databaseModuleId })),
+);
+const OTHER_KEYS = OTHER_APP_MODULES.map(({ key }) => key);
+type OtherKey = (typeof OTHER_KEYS)[number];
+
+const ALL_APP_MODULES_ON: Record<AppModuleKey, boolean> = Object.fromEntries(
+  APP_MODULES.map(({ key }) => [key, true]),
+) as Record<AppModuleKey, boolean>;
+
+const sourceSchema = z.object({ itemId: z.string() }).passthrough();
+const contextValueSchema = z.object({
+  id: z.string(),
+  valueKind: z.string(),
+  sources: z.array(sourceSchema),
+});
+const contextDetailSchema = z
+  .object({
+    context: z.object({ project: contextValueSchema.nullable(), company: contextValueSchema.nullable() }).passthrough(),
+    playback: z.object({ blobId: z.string(), mimeType: z.string() }).nullable(),
+  })
+  .passthrough();
+
+/** A transcript recorded from a file, made for a project, which inherits the project's company. */
+interface ProjectTranscript {
+  project: string;
+  file: string;
+  transcript: string;
+}
+
+interface SatelliteWorld {
+  company: string;
+  /** An ordinary project, which no app module hides. */
+  control: ProjectTranscript;
+  /** Per app module other than Transcripts: its system project, and the file that only an item of its database links to. */
+  hidden: Record<OtherKey, ProjectTranscript>;
+}
+
+/**
+ * Transcripts on, and a transcript for the system project of every other app module and one for an ordinary project,
+ * each recorded from an audio file. The files of the app modules link to an item of the app module's database and to
+ * nothing else, so they are satellites of it. A transcript linked to a project inherits the project's company, which
+ * names the project as the source of the link.
+ */
+async function buildSatelliteWorld(): Promise<SatelliteWorld> {
+  await modules(ALL_APP_MODULES_ON);
+  const transcriptsDatabaseId = await databaseId("transcripts");
+  const filesDatabaseId = await databaseId("files");
+  const owners = await withTransaction(runtime, async (client) =>
+    Promise.all(
+      OTHER_APP_MODULES.map(async ({ key, databaseModuleId }) => {
+        const database = await getDatabaseByModuleId(client, databaseModuleId);
+        if (!database?.ownerProjectItemId) throw new Error(`The ${key} database has no system project`);
+        return { key, database, project: database.ownerProjectItemId };
+      }),
+    ),
+  );
+  // The schemas of Files and of the app modules' databases are locked; the admin pool unlocks them so the relation
+  // from Files to an app module's database is created through the choke point.
+  await admin.query("UPDATE databases SET schema_locked = false WHERE id = ANY($1::uuid[])", [
+    [filesDatabaseId, ...owners.map(({ database }) => database.id)],
+  ]);
+  const company = (await cp.createItem({ databaseId: await databaseId("companies"), properties: { name: "Acme" } })).id;
+  const transcriptFor = async (name: string, project: string, file: string): Promise<ProjectTranscript> => {
+    // The company link comes first, so the transcript that is linked to the project inherits it.
+    await link("projects", "company", project, company);
+    const transcript = (
+      await createTranscriptRecord(runtime, transcriptsDatabaseId, {
+        name,
+        status: "done",
+        date: RECORDED_AT,
+        link: transcriptionSourceLink(file),
+        segments: SEGMENTS,
+      })
+    ).id;
+    await link("transcripts", "project", transcript, project);
+    return { project, file, transcript };
+  };
+
+  const hidden: Partial<Record<OtherKey, ProjectTranscript>> = {};
+  for (const { key, database, project } of owners) {
+    const relationKey = `${key}Scans`;
+    await cp.createRelationProperty({
+      sourceDatabaseId: filesDatabaseId,
+      key: relationKey,
+      name: relationKey,
+      targetDatabaseId: database.id,
+      cardinality: "many_to_many",
+    });
+    const item = (await cp.createItem({ databaseId: database.id, properties: { name: `An item of ${key}` } })).id;
+    const file = await newAudioFile(`${key} scan.mp3`);
+    await link("files", relationKey, file, item);
+    hidden[key] = await transcriptFor(`Recorded for ${key}`, project, file);
+  }
+  const controlProject = (
+    await cp.createItem({ databaseId: await databaseId("projects"), properties: { name: "Kitchen renovation" } })
+  ).id;
+  const control = await transcriptFor("Recorded for the kitchen", controlProject, await newAudioFile("kitchen.mp3"));
+  return {
+    company,
+    control,
+    hidden: Object.fromEntries(OTHER_KEYS.map((key) => [key, hidden[key]])) as Record<OtherKey, ProjectTranscript>,
+  };
+}
+
+describe("the transcript routes while another app module is off", () => {
+  let satellites: SatelliteWorld;
+
+  beforeAll(async () => {
+    await resetDatabase(admin);
+    tenant = await createTestTenant(admin);
+    await createUser(admin, {
+      tenantId: tenant,
+      email: `${randomUUID()}@example.test`,
+      passwordHash: "unused",
+      locale: "en",
+    });
+    await inTenant(() => seedSystem(runtime));
+    await inTenant(async () => {
+      satellites = await buildSatelliteWorld();
+    });
+  }, SEEDING_TEST_TIMEOUT_MS);
+
+  afterEach(async () => {
+    await modules(ALL_APP_MODULES_ON);
+  });
+
+  const detailOf = async (id: string) =>
+    (await createTranscriptDetailRouteHandler(runtime)({ params: { id }, identity })).body;
+  const listedFor = async (projectId: string) =>
+    transcriptListSchema
+      .parse((await createTranscriptListRouteHandler(runtime)(url(`/api/transcripts?projectId=${projectId}`))).body)
+      .transcripts.map(({ id }) => id);
+  const create = (fileItemId: string) =>
+    createCreateTranscriptionRouteHandler(runtime)({ params: {}, body: { fileItemId } });
+
+  describe.each(OTHER_KEYS)("%s", (key) => {
+    it("leaves its system project and its scan out of a transcript, as for every reader, and tells them again once it is on", async () => {
+      await inTenant(async () => {
+        const { project, transcript } = satellites.hidden[key];
+        const { control } = satellites;
+        const controlBody = await detailOf(control.transcript);
+        const opened = contextDetailSchema.parse(await detailOf(transcript));
+        expect(opened.context.project?.id).toBe(project);
+        expect(opened.context.company?.sources.map(({ itemId }) => itemId)).toEqual([project]);
+        expect(opened.playback).toMatchObject({ mimeType: "audio/mpeg" });
+        expect(await listedFor(project)).toEqual([transcript]);
+
+        await modules({ [key]: false });
+
+        const closed = contextDetailSchema.parse(await detailOf(transcript));
+        // The project is no project of the transcript, and its company is told without naming the project as the source.
+        expect(closed.context.project).toBeNull();
+        expect(closed.context.company).toMatchObject({ valueKind: "inherited", sources: [] });
+        expect(closed.playback).toBeNull();
+        expect(JSON.stringify(closed)).not.toContain(project);
+        expect(await listedFor(project)).toEqual([]);
+        // An ordinary project is told and matches as before.
+        expect(await detailOf(control.transcript)).toEqual(controlBody);
+        expect(await listedFor(control.project)).toEqual([control.transcript]);
+
+        await modules({ [key]: true });
+        expect(contextDetailSchema.parse(await detailOf(transcript))).toEqual(opened);
+        expect(await listedFor(project)).toEqual([transcript]);
+      });
+    });
+
+    it("answers POST /api/transcriptions for its scan as for an id that names nothing, queues nothing, and queues it once it is on", async () => {
+      await inTenant(async () => {
+        const { file } = satellites.hidden[key];
+        const missingId = randomUUID();
+        const missing = await refusalOf(() => create(missingId));
+        const queued = await queuedTranscriptionJobKeys();
+        await modules({ [key]: false });
+
+        const refusal = await refusalOf(() => create(file));
+
+        expect(refusal).toBeInstanceOf(NotFoundError);
+        if (!(refusal instanceof NotFoundError) || !(missing instanceof NotFoundError)) throw new Error("unreachable");
+        expect(refusal).toMatchObject({ status: 404, code: "not_found" });
+        expect(shapeOf(refusal, file)).toBe(shapeOf(missing, missingId));
+        expect(await queuedTranscriptionJobKeys()).toEqual(queued);
+
+        await modules({ [key]: true });
+        expect(await create(file)).toEqual({ status: 202, body: { fileItemId: file } });
+        expect(await queuedTranscriptionJobKeys()).toEqual([...queued, transcriptionJobKey(file)].sort());
+      });
+    });
+  });
 });
 
 interface ToolCase {
@@ -590,5 +865,23 @@ describe("the transcript agent tools while the transcripts app module is off", (
         });
       },
     );
+
+    it("waits for a PATCH that disables the app module, and answers as for a transcript that is missing afterwards", async () => {
+      await inTenant(async () => {
+        const missing = await call(projectRunId, randomUUID());
+        const before = await storedState();
+
+        const { waited, outcome } = await actWhileHeld(
+          admin,
+          inTransaction,
+          (client) => setAppModules(client, { transcripts: false }),
+          () => call(projectRunId, world.transcript),
+        );
+
+        expect(waited).toBe(true);
+        expect(outcome).toEqual({ status: "fulfilled", value: missing });
+        expect(await storedState()).toBe(before);
+      });
+    });
   });
 });

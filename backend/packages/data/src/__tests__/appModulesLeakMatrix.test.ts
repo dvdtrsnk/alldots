@@ -153,6 +153,7 @@ import {
   setAppModulesForTest,
 } from "../testSupport/testDb.js";
 import { writeTranscriptContent } from "../testSupport/transcriptFixtures.js";
+import { TRANSCRIPTION_OWNER_PROCESS, transcriptionSourceLink } from "../transcription/transcriptionJob.js";
 import {
   createCreateTranscriptionRouteHandler,
   createEventTranscriptActionItemsRouteHandler,
@@ -2055,12 +2056,25 @@ function transcriptRoutesOf(): TranscriptRoutesWorld {
 }
 
 /**
- * Gives the fixture's transcript the segments and meeting notes the pipeline writes, and an Event it belongs to, once and
- * while the app module is on, through the production writes.
+ * Gives the fixture's transcript what the pipeline writes (the link to the file it was made from, the segments and the
+ * meeting notes) and an Event it belongs to, once and while the app module is on, through the production writes. The
+ * link and the automation row the fixture already holds are what a rerun needs, so a rerun that is not refused would
+ * queue the transcription and answer 202.
  */
 async function giveTranscriptRoutesContent(f: AppModuleLeakData): Promise<TranscriptRoutesWorld> {
   if (transcriptRoutesWorld) return transcriptRoutesWorld;
   const eventName = `Leak transcript event ${randomUUID().slice(0, 8)}`;
+  await inTransaction((client) =>
+    updateItemWithClient(
+      client,
+      {
+        databaseId: f.database.id,
+        itemId: f.item.id,
+        propertiesPatch: { link: transcriptionSourceLink(f.filesItem.id) },
+      },
+      { allowedSystemKeys: ["link"], systemOwnerProcess: TRANSCRIPTION_OWNER_PROCESS },
+    ),
+  );
   await inTransaction((client) =>
     writeTranscriptContent(client, f.database.id, f.item.id, {
       segments: [{ speaker: "SPEAKER_00", text: TRANSCRIPT_SPOKEN, startsAt: 0, endsAt: 3 }],
@@ -3981,7 +3995,9 @@ const SURFACES: Surface[] = [
       TRANSCRIPT_SPOKEN,
       transcriptRoutesOf().eventName,
     ],
-    // A refusal names nothing but the route's own word for what is missing, so no id of the request needs excusing.
+    // A refusal names nothing but the route's own word for what is missing and, as it does for an id that names nothing,
+    // the transcript the request named (the speakers route).
+    echoes: (f) => [f.item.id],
     expectClosed: (closed, open, f) => {
       const { eventId } = transcriptRoutesOf();
       const listed = (answer: typeof open.list) =>

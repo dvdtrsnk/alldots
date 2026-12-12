@@ -12,10 +12,11 @@ function transcriptNotFound(): NotFoundError {
 /**
  * The Transcripts database for a route of the signed-in person that reads or changes a transcript. While the
  * `transcripts` app module is off the database is closed and does not exist for the person: the route answers the 404
- * `asMissing` builds, which names the thing the request asked for as the route's own not-found answer does, before it
- * reads or writes anything. The switch rows are taken `FOR SHARE` in the route's transaction, so a
- * `PATCH /api/app-modules` that disables the app module waits for the route and one that committed first is seen. A
- * tenant without the database answers the same 404.
+ * `asMissing` builds, before it reads or writes anything. Every route passes the builder of its own answer for a
+ * transcript (or Event) that does not exist, so the answer of a closed route has the message and details of that one,
+ * not only its status and code; the default is the detail route's. The switch rows are taken `FOR SHARE` in the
+ * route's transaction, so a `PATCH /api/app-modules` that disables the app module waits for the route and one that
+ * committed first is seen. A tenant without the database answers the same 404.
  */
 export async function openTranscriptsDatabase(
   client: PoolClient,

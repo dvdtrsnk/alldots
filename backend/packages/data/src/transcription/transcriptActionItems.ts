@@ -74,7 +74,7 @@ export async function listTranscriptActionItems(
 }
 
 /** One error for unknown, other-tenant and trashed transcripts and a missing action item, so none is distinguishable. */
-function actionItemNotFound(transcriptId: string, actionItemId: number): NotFoundError {
+export function actionItemNotFound(transcriptId: string, actionItemId: number): NotFoundError {
   return new NotFoundError("Transcript action item not found", {
     resource: "transcriptActionItem",
     transcriptId,

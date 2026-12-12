@@ -62,7 +62,8 @@ export async function writeTranscriptContent(
 /**
  * A Transcripts item the way the pipeline leaves it: the system-owned fields are written as the transcription process
  * writes them, and the segments and meeting notes are the computed values of the item. Runs in the ambient tenant scope
- * and goes through the choke point, so the Transcripts database has to be open.
+ * and goes through the choke point as the system writer, which a closed database does not refuse, so it works while the
+ * `transcripts` app module is off.
  */
 export function createTranscriptRecord(
   pool: Pool,

@@ -19,16 +19,21 @@ import {
   findTranscriptionJobId,
   readTranscriptionSourceFileItemId,
 } from "./transcriptionJob.js";
-import { listTranscriptSpeakers } from "./transcriptionSpeakerEdges.js";
+import { listTranscriptSpeakers, transcriptItemNotFound } from "./transcriptionSpeakerEdges.js";
 import { labelTranscriptSpeakers, readTranscriptDetail } from "./transcriptDetail.js";
 import { listTranscriptsPage, TRANSCRIPT_PAIRINGS, type TranscriptListCursor } from "./transcriptListQuery.js";
 import { parseStoredMeetingNotes } from "./meetingNotesRendering.js";
 import { TRANSCRIPT_MEETING_NOTES_COMPUTED_KEY } from "./transcriptionComputedKeys.js";
 import { clearActionItemState, listActionItemStates, setActionItemState } from "./transcriptActionItemStates.js";
-import { createActionItemTask, listEventActionItemProposals, removeActionItemTask } from "./transcriptActionItems.js";
-import { assignTranscriptSpeaker, listSpeakerCandidates } from "./transcriptSpeakerAssignment.js";
+import {
+  actionItemNotFound,
+  createActionItemTask,
+  listEventActionItemProposals,
+  removeActionItemTask,
+} from "./transcriptActionItems.js";
+import { assignTranscriptSpeaker, listSpeakerCandidates, speakerNotFound } from "./transcriptSpeakerAssignment.js";
 import { assertTranscriptsAppModuleOpen, openTranscriptsDatabase } from "./transcriptsAppModule.js";
-import { appModuleClosedSql } from "../appModules/closedAppModuleDatabases.js";
+import { appModuleClosedSql, isAppModuleSatellite } from "../appModules/closedAppModuleDatabases.js";
 import type { CustomRouteResult, RouteParams, RouteBody, RouteUser, RouteLocale, RouteUrl } from "../customRoute.js";
 import { requestUrl, requireUuidParam } from "../customRoute.js";
 
@@ -61,7 +66,9 @@ export function createCreateTranscriptionRouteHandler(pool: Pool) {
       await assertTranscriptsAppModuleOpen(client);
       const filesDatabaseId = await resolveFilesDatabaseId(client);
       const fileItem = await itemsStore.getItemById(client, filesDatabaseId, fileItemId);
-      if (!fileItem) {
+      // A Files item that only the items of a disabled app module link to is hidden with it: it answers as an id that
+      // names nothing, and no transcription of it is queued.
+      if (!fileItem || (await isAppModuleSatellite(client, fileItemId))) {
         throw new NotFoundError(`Files item '${fileItemId}' not found`, { resource: "item", itemId: fileItemId });
       }
 
@@ -132,7 +139,7 @@ export function createTranscriptSpeakersRouteHandler(pool: Pool) {
   return async (ctx: RouteParams & RouteLocale): Promise<CustomRouteResult> => {
     const id = requireUuidParam(ctx.params, "id");
     const speakers = await withTransaction(pool, async (client) => {
-      await openTranscriptsDatabase(client);
+      await openTranscriptsDatabase(client, () => transcriptItemNotFound(id));
       return listTranscriptSpeakers(client, id);
     });
 
@@ -247,7 +254,7 @@ export function createTranscriptActionItemTaskRouteHandler(pool: Pool) {
     }
     const { id: userId, locale } = ctx.identity.user;
     const { taskId, created } = await withTransaction(pool, async (client) => {
-      await openTranscriptsDatabase(client);
+      await openTranscriptsDatabase(client, () => actionItemNotFound(path.transcriptId, path.actionItemId));
       return createActionItemTask(client, { ...path, ...parsedBody.data, locale, userId, queueAffinity });
     });
     return { status: created ? 201 : 200, body: { taskId } };
@@ -260,7 +267,7 @@ export function createTranscriptActionItemTaskRemoveRouteHandler(pool: Pool) {
   return async (ctx: RouteParams & RouteBody & RouteUser & RouteLocale): Promise<CustomRouteResult> => {
     const path = readActionItemTaskPath(ctx.params);
     const body = await withTransaction(pool, async (client) => {
-      await openTranscriptsDatabase(client);
+      await openTranscriptsDatabase(client, () => actionItemNotFound(path.transcriptId, path.actionItemId));
       return removeActionItemTask(client, { ...path, userId: ctx.identity.user.id, queueAffinity });
     });
     return { status: 200, body };
@@ -310,7 +317,7 @@ export function createTranscriptSpeakerAssignRouteHandler(pool: Pool) {
       });
     }
     const speakers = await withTransaction(pool, async (client) => {
-      await openTranscriptsDatabase(client);
+      await openTranscriptsDatabase(client, speakerNotFound);
       return assignTranscriptSpeaker(client, {
         transcriptId,
         speaker: parsedSpeaker.data,
@@ -332,7 +339,7 @@ export function createTranscriptSpeakerCandidatesRouteHandler(pool: Pool) {
   return async (ctx: RouteParams & RouteLocale): Promise<CustomRouteResult> => {
     const id = requireUuidParam(ctx.params, "id");
     const candidates = await withTransaction(pool, async (client) => {
-      await openTranscriptsDatabase(client);
+      await openTranscriptsDatabase(client, speakerNotFound);
       return listSpeakerCandidates(client, id);
     });
     return { status: 200, body: candidates };
