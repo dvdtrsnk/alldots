@@ -74,6 +74,12 @@ internal class LoadedListRef {
 internal class LoadedAppModules(private val api: AuthenticatedApi) {
     private val loaded: LoadedListRef = api.offline?.store?.loadedAppModules ?: LoadedListRef()
 
+    /** The switches of the list of the account signed in, or `null` while no list of that account is loaded. */
+    private val switches: Flow<Map<AppModuleKey, Boolean>?> = loaded.flow.map { list ->
+        val account = api.session()?.let(::accountKey)
+        list?.takeIf { it.account == account }?.enabled
+    }
+
     /**
      * The app modules the list of the account signed in has off, each time that changes: empty while no list of the
      * account is loaded, so nothing counts as switched off before the window has learned it. It follows every list
@@ -81,11 +87,18 @@ internal class LoadedAppModules(private val api: AuthenticatedApi) {
      * and the list read after a frame become the loaded one before the windows are told to read again
      * ([SyncSocket]), so a screen knows its app module is off before it reads what the server then answers for it.
      */
-    val switchedOff: Flow<Set<AppModuleKey>> = loaded.flow
-        .map { list ->
-            val account = api.session()?.let(::accountKey)
-            list?.takeIf { it.account == account }?.enabled?.filterValues { !it }?.keys.orEmpty()
-        }
+    val switchedOff: Flow<Set<AppModuleKey>> = switches
+        .map { it?.filterValues { on -> !on }?.keys.orEmpty() }
+        .distinctUntilChanged()
+
+    /**
+     * The app modules the list of the account signed in has on, each time that changes: empty while no list of the
+     * account is loaded, so every app module counts as off until the window has learned the list, as it does for an
+     * account that switched none on. It follows the same lists as [switchedOff]. An app module the list does not name,
+     * which a server that does not know it leaves out, is not in it.
+     */
+    val enabled: Flow<Set<AppModuleKey>> = switches
+        .map { it?.filterValues { on -> on }?.keys.orEmpty() }
         .distinctUntilChanged()
 
     /**
