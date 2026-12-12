@@ -1,6 +1,8 @@
 package cz.alldots.app.presentation
 
 import androidx.lifecycle.viewModelScope
+import cz.alldots.app.core.AppModuleKey
+import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.CollectionItem
 import cz.alldots.app.domain.CollectionPage
 import cz.alldots.app.domain.CollectionReads
@@ -22,6 +24,16 @@ import kotlinx.coroutines.launch
  * sectioned by that property's values, and moving a row between those sections writes the item's new value at once
  * on screen, puts the item back as it was when the write fails, and takes the saved item when it succeeds. A newer
  * query supersedes an older one, and an answer that arrives after the ViewModel was closed or superseded is dropped.
+ *
+ * A collection of an app module's database leaves when the app module is switched off ([switchedOff]), or when the
+ * server stops answering a read because it was ([FailureKind.NOT_FOUND]): the state goes back to its start, so nothing
+ * of the collection and no error is shown, [CollectionEffect.Close] is sent once, and the ViewModel closes. A
+ * collection that is still reading when its app module goes off leaves when the read answers, with the rows it was
+ * read before the switch or with not found, and never shows either; one that was opened while its app module was off
+ * already shows the failure of its read. Which app module a collection belongs to is known from its target before the
+ * schema is read, by the database key or by [CollectionTarget.ownerModuleId], which a collection opened by its id (as
+ * the overview opens one) carries; the database the first open finds is remembered for a retry. A collection whose
+ * target names neither is attributed to its app module only once its schema read has answered with the database.
  */
 class CollectionViewModel internal constructor(
     private val config: CollectionConfig,
@@ -29,9 +41,22 @@ class CollectionViewModel internal constructor(
     private val reads: CollectionReads,
     writes: CollectionWrites,
     changes: Flow<Unit> = emptyFlow(),
+    switchedOff: Flow<Set<AppModuleKey>> = emptyFlow(),
 ) : ScreenViewModel<CollectionState, CollectionAction, CollectionEffect>(CollectionState()) {
     private var inputs = Inputs()
     private var loaded: CollectionLoaded? = null
+
+    /**
+     * The app module the collection belongs to, `null` for a database of none: what the target says before the schema
+     * is read, replaced by what the database an open finds says, and kept across a retry, so the open step can tell
+     * that a database the schema no longer lists was the one of the module that was switched off.
+     */
+    private var owner: AppModuleKey? =
+        if (config.databaseKey != null) {
+            AppModuleKey.owningDatabase(config.databaseKey)
+        } else {
+            AppModuleKey.ofModule(config.ownerModuleId)
+        }
     private var facets: List<FacetResult> = emptyList()
     private var loadJob: Job? = null
     private var moreJob: Job? = null
@@ -53,6 +78,12 @@ class CollectionViewModel internal constructor(
 
     init {
         reloadOnChanges(changes) { onAction(CollectionAction.Refresh) }
+        finishWhenSwitchedOff(
+            switchedOff,
+            module = { loaded?.let { AppModuleKey.owningDatabase(it.opened.database.key) } },
+            last = CollectionState(),
+            farewell = CollectionEffect.Close,
+        )
         load()
     }
 
@@ -88,9 +119,13 @@ class CollectionViewModel internal constructor(
             val opening = answer { openCollection(config.databaseKey, config.databaseId) }
             ensureActive()
             when (opening) {
-                is Answer.Rejected -> update { collectionFailure(opening.kind) }
+                is Answer.Rejected -> {
+                    val gone = opening.kind == FailureKind.NOT_FOUND && finishIfSwitchedOff(owner, sinceOpening = true)
+                    if (!gone) update { collectionFailure(opening.kind) }
+                }
                 is Answer.Done -> {
                     val database = opening.value.database
+                    owner = AppModuleKey.owningDatabase(database.key)
                     val chip = database.quickFilters.firstOrNull { it.isDefault } ?: database.quickFilters.firstOrNull()
                     inputs = Inputs(quickKey = chip?.key)
                     val page = answer { reads.query(database, inputs.queryOf(config, database, null)) }
@@ -194,9 +229,18 @@ class CollectionViewModel internal constructor(
     }
 
     private fun publish(opened: OpenedCollection, page: Answer<CollectionPage>, previous: List<CollectionItem>) {
+        val module = AppModuleKey.owningDatabase(opened.database.key)
         when (page) {
-            is Answer.Rejected -> update { collectionFailure(page.kind, opened.database) }
-            is Answer.Done -> {
+            // Not found for rows already shown, or for a first read the app module went off under, is the database
+            // closing: the switch is the answer, not a failure.
+            is Answer.Rejected -> when {
+                page.kind == FailureKind.NOT_FOUND && module != null && loaded != null ->
+                    finish(CollectionState(), CollectionEffect.Close)
+                page.kind == FailureKind.NOT_FOUND && finishIfSwitchedOff(module, sinceOpening = true) -> Unit
+                else -> update { collectionFailure(page.kind, opened.database) }
+            }
+            // Rows read before the switch, arriving after it, are not shown.
+            is Answer.Done -> if (!finishIfSwitchedOff(module)) {
                 val now = CollectionLoaded(opened, previous + page.value.items, page.value.nextCursor)
                 loaded = now
                 update { collectionState(now, inputs, facets, it) }
