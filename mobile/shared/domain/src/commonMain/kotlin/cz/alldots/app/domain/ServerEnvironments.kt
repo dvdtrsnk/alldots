@@ -22,8 +22,8 @@ class ServerEnvironments(private val storage: ServerEnvironmentStorage, private 
 
     /**
      * Makes [environment] the deployment of the next sign-in. Choosing another one than [current] first signs the
-     * session out, so that nothing of one deployment's account is kept while the app talks to the other; the choice
-     * is stored only after that, so a switch the process does not finish keeps both the old deployment and no session.
+     * session out, so that nothing of one deployment's account is kept while the app talks to the other. The choice
+     * is stored only after that: a switch that does not finish leaves the old deployment chosen.
      */
     suspend fun switchTo(environment: ServerEnvironment) {
         if (environment == current()) return
