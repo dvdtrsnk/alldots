@@ -19,6 +19,7 @@ import { mergeModuleTaskListForAffinity } from "../../moduleTasks.js";
 import { setInvalidationHook, type InvalidationEvent } from "../../realtimeHook.js";
 import { seedSystem } from "../../seed/seedSystem.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../../testSupport/testDb.js";
+import { countBackendsWaitingForLock } from "../../testSupport/lockWaits.js";
 import type { BlobStorageWriter } from "../blobStorage.js";
 import { ingestEmailMessage } from "../ingest.js";
 import { writeMailboxAddresses } from "../mailboxAddresses.js";
@@ -746,10 +747,7 @@ describe("the people of a thread's tasks follow the conversation (issue gh-1923)
       const deadline = Date.now() + 15_000;
       let waiting = 0;
       while (waiting === 0 && Date.now() < deadline) {
-        const { rows } = await admin.query<{ waiting: number }>(
-          "SELECT count(*)::int AS waiting FROM pg_locks WHERE NOT granted",
-        );
-        waiting = rows[0]?.waiting ?? 0;
+        waiting = await countBackendsWaitingForLock(admin);
         if (waiting === 0) await new Promise((resolve) => setTimeout(resolve, 25));
       }
       release();

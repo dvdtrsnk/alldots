@@ -12,6 +12,7 @@
       "default": "./dist/index.js"
     },
     "./testSupport": "./src/testSupport/testDb.ts",
+    "./testSupport/lockWaits": "./src/testSupport/lockWaits.ts",
     "./testSupport/mcpContractServers": "./src/testSupport/mcpContractServers.ts",
     "./testSupport/testOidcProvider": "./src/testSupport/testOidcProvider.ts"
   },

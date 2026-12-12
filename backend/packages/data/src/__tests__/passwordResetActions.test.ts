@@ -20,6 +20,7 @@ import { listPushSubscriptionsForUser } from "../push/pushSubscriptionsStore.js"
 import type { PasswordResetMailer, SendPasswordResetEmailInput } from "../auth/passwordResetMail.js";
 import { transitionTenantStatus } from "../tenancy/tenantsStore.js";
 import { createTestTenant } from "../testSupport/tenantFixtures.js";
+import { countBackendsWaitingForLock } from "../testSupport/lockWaits.js";
 import { suspendAccount } from "../tenancy/accountsAdminStore.js";
 import { PasswordResetTokenError, ValidationError } from "../errors.js";
 import { logger } from "../auth/logger.js";
@@ -650,10 +651,7 @@ describe("password reset actions (issue #142)", () => {
       );
       try {
         await vi.waitFor(async () => {
-          const { rows } = await pool.query<{ waiting: number }>(
-            "SELECT count(*)::int AS waiting FROM pg_locks WHERE NOT granted",
-          );
-          expect(rows[0]?.waiting).toBeGreaterThan(0);
+          expect(await countBackendsWaitingForLock(pool)).toBeGreaterThan(0);
         });
       } finally {
         releaseSuspension();
