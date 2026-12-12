@@ -142,7 +142,8 @@ extends the multiplatform AndroidX `ViewModel`:
   scope is cancelled and `onCleared()` closes the channel, so clearing ends the
   same. Afterwards `isClosed` is `true`, the state keeps its last value, an effect
   emitted is dropped, and the effect flow still hands out the effects emitted
-  before and then completes.
+  before and then completes. A ViewModel whose screen is to leave its stack on its
+  own sends that one last effect and closes itself (`finish`).
 
 | ViewModel | State | Actions | Effects |
 | --- | --- | --- | --- |
@@ -445,6 +446,13 @@ read again, quietly, on that frame, after a connect and when the offline layer t
 again behind a kept one differs; they keep the value of a switch whose own write is under way. On Apple they are the
 Modules page of the profile sheet (`AppModulesSettingsScreen` of the Account feature): a switch that goes on is sent at
 once, one that goes off asks first, which is the feature ViewModel's own state and sends nothing until it is confirmed.
+The profile reads its summary again, quietly, on the same events, so its trash count follows a switch.
+`AuthenticatedApi.switchedOffAppModules` emits the app modules the loaded list has off, and the loaded list is stored
+before the open screens are told to read again; a collection or an item that is showing a database an app module owns
+(`AppModuleKey.owningDatabase`) finishes when its app module appears there, or when a quiet read of it finds the database
+gone: its state goes back to its start, one `Close` effect is sent and the ViewModel closes. On Apple the collection
+screen dismisses itself on that effect and the item screen on `deleted`; a screen that another covers leaves when it is
+revealed (`docs/adr/2026-12-12-mobile-screens-of-an-app-module-leave-when-it-is-switched-off.md`).
 Frames within 300 ms of each other raise once. The topics are revisions of
 `SyncChanges` (`shared/domain`), which `HomeSDK` shares with `CalendarSDK` and
 `MailSDK`: the calendar reloads on `CALENDAR` and `INVITATIONS`, the calendars sheet on

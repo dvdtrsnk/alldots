@@ -77,6 +77,7 @@ final class SharedCollectionActionMappingTests: XCTestCase {
             SharedCollectionScreenModel.effect(SharedSDK.CollectionEffectOpenItem(itemId: "p1", databaseKey: nil)),
             .openItem(itemId: "p1", databaseKey: nil)
         )
+        XCTAssertEqual(SharedCollectionScreenModel.effect(SharedSDK.CollectionEffectClose.shared), .close)
     }
 
     @MainActor

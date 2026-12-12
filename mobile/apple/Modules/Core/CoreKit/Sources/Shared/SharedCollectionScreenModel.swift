@@ -113,6 +113,7 @@ extension SharedCollectionScreenModel {
     static func effect(_ effect: any SharedSDK.CollectionEffect) -> CollectionEffect {
         switch onEnum(of: effect) {
         case .openItem(let open): .openItem(itemId: open.itemId, databaseKey: open.databaseKey)
+        case .close: .close
         }
     }
 

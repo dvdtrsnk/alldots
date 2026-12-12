@@ -311,6 +311,8 @@ public enum CollectionAction: Equatable, Sendable {
 public enum CollectionEffect: Equatable, Sendable {
 
     case openItem(itemId: String, databaseKey: String?)
+    /// The collection's app module was switched off: the screen leaves the stack on its own.
+    case close
 }
 
 public typealias CollectionScreenModel = ScreenModel<CollectionState, CollectionAction, CollectionEffect>

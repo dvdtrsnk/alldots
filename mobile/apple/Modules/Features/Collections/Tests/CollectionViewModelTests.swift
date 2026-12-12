@@ -104,6 +104,30 @@ final class CollectionViewModelTests: XCTestCase {
     }
 
     @MainActor
+    func testTheCloseEffectMarksTheScreenAsClosingAndRoutesNothing() async throws {
+        let model = ScriptedCollectionScreenModel(state: CollectionState(), effects: [.close])
+        let router = RouterSpy()
+        let viewModel = CollectionViewModel(model: model, router: router)
+        XCTAssertFalse(viewModel.isClosing, "An effect nobody observed yet closes nothing")
+        let observer = Task { await viewModel.observe() }
+        try await eventually { viewModel.isClosing }
+        XCTAssertTrue(viewModel.isClosing)
+        XCTAssertTrue(router.items.isEmpty && router.events.isEmpty)
+        observer.cancel()
+    }
+
+    @MainActor
+    func testAnEffectOtherThanCloseLeavesTheScreenOpen() async throws {
+        let model = ScriptedCollectionScreenModel(state: loaded, effects: [.openItem(itemId: "p1", databaseKey: nil)])
+        let router = RouterSpy()
+        let viewModel = CollectionViewModel(model: model, router: router)
+        let observer = Task { await viewModel.observe() }
+        try await eventually { router.items.count == 1 }
+        XCTAssertFalse(viewModel.isClosing)
+        observer.cancel()
+    }
+
+    @MainActor
     func testAnEventOpensTheSharedEventSheetInsteadOfTheGenericItem() async throws {
         let model = ScriptedCollectionScreenModel(
             state: loaded,

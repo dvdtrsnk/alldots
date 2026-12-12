@@ -13,6 +13,8 @@ final class CollectionViewModel: ObservableObject {
 
     // MARK: - Published Properties
     @Published private(set) var state: CollectionState
+    /// Whether the shared ViewModel asked for the screen to leave the stack, as its app module was switched off.
+    @Published private(set) var isClosing = false
 
     // MARK: - Init
     init(model: any CollectionScreenModel, router: any CollectionsRouting) {
@@ -46,6 +48,8 @@ private extension CollectionViewModel {
             } else {
                 router.showItem(itemId: itemId, databaseKey: databaseKey)
             }
+        case .close:
+            isClosing = true
         }
     }
 }

@@ -24,6 +24,8 @@ final class SignedInModels: ScreenModelFactory {
     private(set) var passwordResetTokens: [String] = []
     /// When set, the scene's wake guard is this scripted model, so that a test decides when a mission rings.
     var scriptedWakeGuard: ScriptedWakeGuardScreenModel?
+    /// The collections a test scripts by their target, so that it decides when one asks to leave; the others are real.
+    var scriptedCollections: [CollectionTarget: ScriptedCollectionScreenModel] = [:]
 
     // MARK: - Protocol conformance
     func startLiveUpdates() {
@@ -59,7 +61,9 @@ final class SignedInModels: ScreenModelFactory {
         real.makeInviteePicker(invitesByMail: invitesByMail)
     }
 
-    func makeCollection(target: CollectionTarget) -> any CollectionScreenModel { real.makeCollection(target: target) }
+    func makeCollection(target: CollectionTarget) -> any CollectionScreenModel {
+        scriptedCollections[target] ?? real.makeCollection(target: target)
+    }
 
     func makeItem(itemId: String, databaseKey: String?) -> any ItemScreenModel {
         real.makeItem(itemId: itemId, databaseKey: databaseKey)
