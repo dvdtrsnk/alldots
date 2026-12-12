@@ -1,9 +1,10 @@
 name: Deploy development
 
-# Placeholder. Where and how `develop` is deployed to a development environment is not
-# decided yet, so this workflow deploys nothing: it only records, in the `development`
-# GitHub environment, which commit a deployment would have taken. Replace the step below
-# once the target is chosen.
+# Every push to `develop` is deployed to the development environment (https://api-dev.alldots.app)
+# on the Docker host: deploy/docker/ship.sh sends the commit's source to the `alldots-dev` deploy
+# user, whose forced command builds the backend image on the host, migrates and restarts the dev
+# compose project, and the script then checks the reported version and /healthz. The deploy key is
+# the `development` environment's DEPLOY_SSH_PRIVATE_KEY, which only `develop` may use.
 on:
   push:
     branches: [develop]
@@ -12,8 +13,7 @@ on:
 permissions:
   contents: read
 
-# Deployments of one environment never overlap, and a queued one is not cancelled, so
-# every commit that reached `develop` keeps its record.
+# Deployments of one environment never overlap, and a queued one is not cancelled.
 concurrency:
   group: deploy-development
   cancel-in-progress: false
@@ -21,11 +21,24 @@ concurrency:
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
-    environment: development
+    timeout-minutes: 30
+    environment:
+      name: development
+      url: https://api-dev.alldots.app
     steps:
-      - name: Deploy (not configured yet)
+      - uses: actions/checkout@v4
+      - name: Install the deploy key
+        env:
+          DEPLOY_SSH_PRIVATE_KEY: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          install -d -m 0700 ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_PRIVATE_KEY" > ~/.ssh/deploy
+          chmod 0600 ~/.ssh/deploy
+          echo "159.195.254.7 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGq9nEDWu69sMzW1g/yYuVA7lsFlp4cd4Ig3zYC9ofr4" > ~/.ssh/known_hosts
+      - name: Deploy and check health
         env:
           SHA: ${{ github.sha }}
         run: |
-          echo "No development deployment is configured; ${SHA} was not deployed." | tee -a "$GITHUB_STEP_SUMMARY"
+          deploy/docker/ship.sh dev "$SHA" -i ~/.ssh/deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes
+          echo "Deployed ${SHA} to https://api-dev.alldots.app" >> "$GITHUB_STEP_SUMMARY"

@@ -57,7 +57,7 @@ Related documents:
 
 ### Deploy-time verification
 
-`backend/packages/data/src/db/tenancyInvariants.ts` (`verifyTenancyCli.ts`, run by `deploy/deploy.sh`)
+`backend/packages/data/src/db/tenancyInvariants.ts` (`verifyTenancyCli.ts`, run by every deploy)
 refuses a catalog that breaks any of these: table classification, `tenant_id` column shape, RLS and
 both policies, the strict `app_tenant_default()`, runtime role attributes, foreign keys to `items` over
 `(tenant_id, id)`, `SECURITY DEFINER` function shape, and validated tenant foreign keys. The verifier checks the

@@ -1,5 +1,6 @@
 import { createPrivateKey } from "node:crypto";
 import { createServer } from "node:http";
+import { isIP } from "node:net";
 import {
   assertRuntimeRole,
   bindMailboxServiceLiveSyncStop,
@@ -72,6 +73,12 @@ const rawPort = process.env.PORT ?? "3001";
 const port = Number(rawPort);
 if (!Number.isInteger(port) || port <= 0 || port > 65535)
   throw new Error(`PORT is not a valid port number: ${rawPort}`);
+
+// Loopback unless set: on a host the Caddy reverse proxy on the same machine is the only public
+// entry point. In a container the address is the container's own, and only the host's loopback
+// publishes the port (deploy/docker/compose.yml).
+const listenHost = process.env.LISTEN_HOST || "127.0.0.1";
+if (isIP(listenHost) === 0) throw new Error(`LISTEN_HOST is not an IP address: ${listenHost}`);
 
 // Optional at startup: without SMTP the service boots and only the password-reset request route
 // fails.
@@ -317,7 +324,6 @@ server.on("upgrade", (req, socket, head) => {
   });
 });
 
-// Loopback only: the Caddy reverse proxy on the same host is the only public entry point.
-server.listen(port, "127.0.0.1", () => {
-  logger.info({ port }, "alldots-api listening");
+server.listen(port, listenHost, () => {
+  logger.info({ host: listenHost, port }, "alldots-api listening");
 });
