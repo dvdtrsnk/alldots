@@ -1,7 +1,9 @@
 package cz.alldots.app.presentation
 
 import androidx.lifecycle.viewModelScope
+import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.core.AudioPlayer
+import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.RecordingStatus
 import cz.alldots.app.core.TranscriptActionState
 import cz.alldots.app.domain.RepositoryResult
@@ -11,18 +13,22 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 
 /**
  * The transcript [transcriptId]: the notes Semp wrote (summary, decisions, action items), the words by speaker with a
  * search, the player that follows them, and the choice of who a voice is. Every change is a request and the transcript
  * is read again after it, so what is shown is what the server holds. A newer read supersedes the one before it.
- * Leaving the screen releases the player.
+ * Leaving the screen releases the player. The screen finishes when the window reports Transcripts as switched off
+ * ([switchedOff]), so it shows nothing of the app module and asks it for nothing more.
  */
 class TranscriptViewModel internal constructor(
     private val transcriptId: String,
     private val transcripts: TranscriptRepository,
     player: AudioPlayer,
+    switchedOff: Flow<Set<AppModuleKey>> = emptyFlow(),
 ) : ScreenViewModel<TranscriptState, TranscriptAction, TranscriptEffect>(TranscriptState()) {
     private var loadJob: Job? = null
     private var detail: TranscriptDetail? = null
@@ -37,6 +43,12 @@ class TranscriptViewModel internal constructor(
                 playback.dispose()
             }
         }
+        finishWhenSwitchedOff(
+            switchedOff,
+            module = { AppModuleKey.TRANSCRIPTS.takeIf { state.value.phase == TranscriptPhase.CONTENT } },
+            last = TranscriptState(),
+            farewell = TranscriptEffect.Close,
+        )
         read(showWait = true)
     }
 
@@ -93,9 +105,17 @@ class TranscriptViewModel internal constructor(
             val result = answer { transcripts.detail(transcriptId) }
             ensureActive()
             when (result) {
-                is Answer.Done -> show(result.value)
-                is Answer.Rejected -> update {
-                    if (it.phase == TranscriptPhase.CONTENT) it else TranscriptState(TranscriptPhase.ERROR, result.kind)
+                is Answer.Done -> if (!finishIfSwitchedOff(AppModuleKey.TRANSCRIPTS)) show(result.value)
+                is Answer.Rejected -> when {
+                    result.kind == FailureKind.NOT_FOUND &&
+                        finishIfSwitchedOff(AppModuleKey.TRANSCRIPTS, sinceOpening = true) -> Unit
+                    else -> update {
+                        if (it.phase == TranscriptPhase.CONTENT) {
+                            it
+                        } else {
+                            TranscriptState(TranscriptPhase.ERROR, result.kind)
+                        }
+                    }
                 }
             }
         }

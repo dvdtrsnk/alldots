@@ -31,6 +31,10 @@ final class SignedInModels: ScreenModelFactory {
     /// The items a test scripts by their id, and the notes by their source, for the same reason.
     var scriptedItems: [String: ScriptedItemScreenModel] = [:]
     var scriptedNotes: [NoteEditorSource: ScriptedNoteEditorScreenModel] = [:]
+    /// The recordings, their recorder and the transcripts by their id, for the same reason.
+    var scriptedRecordings: ScriptedRecordingsScreenModel?
+    var scriptedRecorder: ScriptedRecorderScreenModel?
+    var scriptedTranscripts: [String: ScriptedTranscriptScreenModel] = [:]
 
     // MARK: - Protocol conformance
     func startLiveUpdates() {
@@ -177,10 +181,12 @@ final class SignedInModels: ScreenModelFactory {
 
     func makeSempBubble() -> any SempBubbleScreenModel { real.makeSempBubble() }
 
-    func makeRecordings() -> any RecordingsScreenModel { real.makeRecordings() }
-    func makeRecorder(eventId: String?) -> any RecorderScreenModel { real.makeRecorder(eventId: eventId) }
+    func makeRecordings() -> any RecordingsScreenModel { scriptedRecordings ?? real.makeRecordings() }
+    func makeRecorder(eventId: String?) -> any RecorderScreenModel {
+        scriptedRecorder ?? real.makeRecorder(eventId: eventId)
+    }
     func makeTranscript(transcriptId: String) -> any TranscriptScreenModel {
-        real.makeTranscript(transcriptId: transcriptId)
+        scriptedTranscripts[transcriptId] ?? real.makeTranscript(transcriptId: transcriptId)
     }
     func makeMeeting(eventId: String) -> any MeetingScreenModel { real.makeMeeting(eventId: eventId) }
 

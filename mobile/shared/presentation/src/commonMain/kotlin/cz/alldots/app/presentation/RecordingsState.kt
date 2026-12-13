@@ -40,4 +40,7 @@ sealed interface RecordingsAction {
 
 sealed interface RecordingsEffect {
     data class OpenTranscript(val recordingId: String) : RecordingsEffect
+
+    /** The screen is done: Transcripts is switched off, so the host takes it off its stack. */
+    data object Close : RecordingsEffect
 }

@@ -127,4 +127,7 @@ sealed interface TranscriptAction {
 
 sealed interface TranscriptEffect {
     data class OpenEvent(val eventId: String) : TranscriptEffect
+
+    /** The screen is done: Transcripts is switched off, so the host takes it off its stack. */
+    data object Close : TranscriptEffect
 }
