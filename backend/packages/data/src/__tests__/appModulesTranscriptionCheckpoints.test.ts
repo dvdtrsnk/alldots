@@ -36,7 +36,7 @@ import type { ItemRow } from "../types.js";
 // The pipeline keeps its checkpoints in `computed` of the Files item of a recording: the raw result of speech
 // recognition, the speaker turns, the candidates of the speakers and the reason of an Event recommendation. Files is
 // an open database and a recording that was transcribed has no relation edge to its transcript, so the Files item stays
-// visible while the `transcripts` app module is off, and its checkpoints are left out of what every reader is served.
+// visible while the `transcripts` app module is off, and its checkpoints are left out of what a reader is served.
 // The stored value is not changed and the pipeline reads it without a reader.
 
 const SEEDING_TIMEOUT_MS = 180_000;

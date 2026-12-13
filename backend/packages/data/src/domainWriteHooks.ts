@@ -610,7 +610,7 @@ registerItemReadProjection({
 });
 
 // The Inbox entries of a Journal day quote the proposals of a disabled app module, and the Files item of a recording
-// holds the pipeline's checkpoints, which every reader is told nothing of.
+// holds the checkpoints of its transcription; a reader is told nothing of either while the app module is off.
 registerClosedComputedValueHider(journalInboxClosedTargetsHider);
 registerClosedComputedValueHider(transcriptionCheckpointsHider);
 

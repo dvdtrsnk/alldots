@@ -823,7 +823,7 @@ describe("switching an app module on again", () => {
 describe("the transcription checkpoints of a Files item", () => {
   // The Files item of a recording keeps what the pipeline stored in `computed`, among it the text of the transcript. It
   // is an item of an open database that no relation edge ties to the transcript, so it stays listed while Transcripts is
-  // off, and every answer that carries it leaves the checkpoints out.
+  // off, and the answers below that carry it leave the checkpoints out.
   const fileBody = z.object({ id: z.string(), computed: z.record(z.string(), z.unknown()) });
   const filesPageBody = z.object({ items: z.array(fileBody) });
   const trashPageBody = z.object({ items: z.array(z.object({ item: fileBody })) });
