@@ -213,8 +213,8 @@ tenant by earliest, first or `LIMIT 1`.
 
 - Every third-party secret is stored in `external_credentials` and sealed with XChaCha20-Poly1305
   (`backend/packages/credentials/src/index.ts`) under a per-tenant 32-byte data key. The associated
-  data is `"${tenantId}:${itemId}"`, so a ciphertext copied to another row or tenant does not open.
-  Only the `tenant` scheme exists.
+  data is `alldots:external-credential:v1:<tenantId>:<itemId>` (both lowercase), so a ciphertext copied to another
+  row or tenant does not open.
 - The one exception is an Apple identity's refresh token, sealed under the same key on its
   `user_external_identities` row (see [External identities](#external-identities)).
 - The tenant data key lives in `tenant_keys`, wrapped under `CREDENTIALS_MASTER_KEY` with the
@@ -373,11 +373,14 @@ tenant by earliest, first or `LIMIT 1`.
     binding hash and no challenge for `web`, and the reverse for an app.
 - `GET /api/auth/external/callback` consumes the state in one guarded `UPDATE` and commits it, so a
   state is used at most once whatever follows. A `web` state is consumed only together with its
-  binding cookie; an app's state by `state` alone, because what the callback hands back is useless
-  without the app's verifier. It redeems the code outside any transaction, then runs the purpose's
-  write in its own transaction. A link re-reads the binding with `lockUserTenantBinding` and requires
-  the state's session to be unrevoked and unexpired (`FOR SHARE`); a re-authentication marks that
-  session (see [Re-authentication](#re-authentication)); a web sign-in also sets the session cookie.
+  binding cookie; an app's state by `state` alone, so whoever completes an app's authorization URL
+  in any browser reaches the callback. What the callback hands an app is therefore useless without
+  the app's verifier for a sign-in and an invitation acceptance (a handoff code), and an app's link
+  and re-authentication write nothing in the callback (see the completion below). It redeems the
+  code outside any transaction, then runs the purpose's write in its own transaction. A browser's
+  link re-reads the binding with `lockUserTenantBinding` and requires the state's session to be
+  unrevoked and unexpired (`FOR SHARE`); a browser's re-authentication marks that session (see
+  [Re-authentication](#re-authentication)); a web sign-in also sets the session cookie.
   An invitation acceptance runs `acceptInvitation`'s own steps (`tenancy/acceptInvitation.ts`,
   shared rather than copied): the invitation locked usable `FOR UPDATE` (a refused one is
   `external_sign_in_failed`), the tenant and the `member` account with no password and the state's
@@ -388,8 +391,9 @@ tenant by earliest, first or `LIMIT 1`.
   `result=invitationAccepted` on the web, a handoff for an app.
   - A `web` state's callback always clears the cookie and answers `303` to
     `/?page=external-sign-in&result=<result>`.
-  - An app's callback sets no cookie and answers `302` to `alldots://sign-in` with `result=linked`,
-    `result=reauthenticated`, `handoff=<code>` for a sign-in, or `error=<code>` with the web codes.
+  - An app's callback sets no cookie and answers `302` to `alldots://sign-in` with `handoff=<code>`
+    for a sign-in, `completion=<code>` for a link or a re-authentication, or `error=<code>` with the
+    web codes.
   - A state that cannot be used is answered on the platform that started it; an unknown state on the
     web. Every answer carries `Referrer-Policy: no-referrer`. Log lines carry a failure reason or
     error name, never a code, state, nonce, verifier, handoff, token or the binding.
@@ -410,6 +414,25 @@ tenant by earliest, first or `LIMIT 1`.
 
   It answers `{ token, user }` like the native password login. Every refusal (unknown, used, expired,
   wrong verifier or platform, inactive tenant) is the same 401 `unauthorized`.
+
+- An app's link and re-authentication cannot finish in the callback: the app's start returns the
+  authorization URL to the app, so a link started by one person can be completed by another in any
+  browser, and a verifier held by the person who started the flow binds nothing about who completed
+  it. The callback verifies the identity as for a browser (including the state's session, active)
+  and writes an `external_sign_in_completions` row (global) instead of the link or the mark: the
+  SHA-256 of a one-time 32-byte code, the state's purpose, provider, platform, challenge, user and
+  session, the identity's issuer, subject and email, and for an Apple link its refresh token sealed
+  under the tenant data key with the associated data
+  `alldots:external-sign-in-completion-refresh-token:v1:<tenantId>:<codeHash>`; valid for 2
+  minutes. The code goes to the app only through the callback's redirect, so only the client that
+  completed the provider's page holds it. `POST /api/auth/external/finish` (authenticated, a
+  Bearer session of the body's `platform`) redeems `{ completion, handoffVerifier, platform }`: one
+  guarded `DELETE` matches the code hash, the platform, the S256 of the verifier, and the calling
+  user and session, then commits; the write runs as the browser callback's does (a link adds the
+  identity and tells the account's address, a re-authentication marks the session, with the same
+  checks). It answers `{ ok: true }`, or 400 `{ error: { code } }` with the callback's codes; every
+  unusable completion (unknown, used, expired, wrong verifier, another user or session) answers
+  `external_sign_in_failed`.
 
 - Sign in with Apple (`provider: "apple"`) runs the same states and callback, with three differences:
   - The client secret is not stored. For each token request the registry signs a JWT with the team's
@@ -470,6 +493,10 @@ tenant by earliest, first or `LIMIT 1`.
     callback's codes. Neither the token nor the code is ever logged.
 - `externalSignInStatesSweep` deletes states and handoffs expired for over an hour; the tenant purge
   deletes a user's handoffs, identities and states with the user.
+- `authRecordsSweep` (daily 04:10, `api` runtime, system task) deletes `password_reset_tokens` and
+  `email_change_tokens` expired for over a day, and the `login_attempts` of every email+IP pair whose newest
+  attempt is older than 90 days, so a pair with a recent attempt keeps its whole failure streak. Sessions are not
+  swept.
 
 ### Sign-in methods
 
@@ -506,7 +533,9 @@ tenant by earliest, first or `LIMIT 1`.
   the start answer `external_sign_in_failed` and mark nothing. In one transaction it re-reads the
   binding with `lockUserTenantBinding`, sets `sessions.reauthenticated_at = now()` on the state's
   active session only, and writes the identity's `last_used_at` by an `UPDATE` matching its row, so an
-  identity unlinked in between rolls the mark back. It answers `result=reauthenticated`.
+  identity unlinked in between rolls the mark back. It answers `result=reauthenticated` to a
+  browser; an app's callback stores a completion instead and the mark is written when the app
+  finishes it (see [External identities](#external-identities)).
 - The mark confirms a write for 300 seconds (`REAUTHENTICATION_WINDOW_SECONDS`). Only
   `isRecentlyReauthenticated` (`auth/sessionsStore.ts`) decides it, in the transaction of the write
   that requires it, reading the session row under a lock. `POST /api/account/delete` without
@@ -625,7 +654,8 @@ tenant by earliest, first or `LIMIT 1`.
   in one transaction. At most one export per tenant is pending or running.
 - `tenancy/tenantExportJob.ts` exports every public table commented
   `alldots:tenancy=tenant`, except `EXPORT_EXCLUDED_TABLES`. A new tenant table holding a server-only
-  secret must be added to that list in the same change. Rows are read with
+  secret must be added to that list in the same change; a server-only secret column of an exported
+  table is listed in `EXPORT_EXCLUDED_COLUMNS` and left out of every row. Rows are read with
   `to_jsonb(t) WHERE t.tenant_id = app_current_tenant()` through a cursor, inside one
   `repeatable_read` transaction, so every file describes one instant.
 - The archive (`formatVersion` 1, written with `yazl`) holds `account.json`, `tables/<t>.jsonl`,
@@ -633,7 +663,9 @@ tenant by earliest, first or `LIMIT 1`.
   stored at `<tenantId>/exports/<exportId>.zip`.
 - On shutdown between entries, the job deletes the partial file, sets the row back to `pending` and
   requeues it. A failure marks the row `failed`. A `ready` export expires after seven days. Then it
-  answers the same 404 as an unknown id, and `tenantExportExpirySweep` deletes it.
+  answers the same 404 as an unknown id, and `tenantExportExpirySweep` deletes it. The same sweep
+  marks an export still `pending` or `running` after 24 hours `failed` and deletes its partial
+  archive, so a worker that died mid-build does not block new exports.
 
 ### Account deletion and purge
 

@@ -25,7 +25,7 @@ import {
 import type { WriterIdentity } from "../chokePoint/writerKind.js";
 import { withTransaction } from "../db/pool.js";
 import { createDocStore } from "../docs/docStore.js";
-import { createSubpageWithClient } from "../docs/pageOperations.js";
+import { convertPageToBlockWithClient, createSubpageWithClient } from "../docs/pageOperations.js";
 import { assertAgentPageAccess } from "../docs/pageOwnerDatabase.js";
 import { generateSchemaProjection } from "../manifest/schemaProjection.js";
 import { seedSystem } from "../seed/seedSystem.js";
@@ -351,6 +351,40 @@ describe("an external client's access to databases (issue #1998)", () => {
       const openBefore = await inTenant(() => docStore.readPageMarkdown(openItem.id));
       await replace(openItem.id, openBefore.etag);
       expect((await inTenant(() => docStore.readPageMarkdown(openItem.id))).markdown).toContain("Replaced text");
+    });
+
+    it("refuses convertPageToBlock of a writer with the marker under a sensitive record and trashes nothing, and converts under an open item", async () => {
+      const convert = (parentItemId: string, blockId: string) =>
+        inTransaction((client) =>
+          convertPageToBlockWithClient(
+            client,
+            { type: "text", parentItemId, blockId, confirmedPageCount: 1 },
+            { origin: "ai_agent", writer: externalWriter(), actingUserId: randomUUID() },
+          ),
+        );
+      const subpageWithBlock = async (parentItemId: string) => {
+        const output = await inTransaction((client) =>
+          createSubpageWithClient(client, { parent: { itemId: parentItemId }, title: "Sub" }, "user"),
+        );
+        const page = output.pages[0];
+        if (!page) throw new Error("Missing subpage");
+        return page;
+      };
+      const isTrashed = async (itemId: string) =>
+        (await inTenant(() => cp.findItemIncludingDeleted(itemId)))?.deletedAt !== null;
+
+      const record = await newHealthRecord("Convert record");
+      const recordSubpage = await subpageWithBlock(record.id);
+      await expect(convert(record.id, recordSubpage.blockId)).rejects.toMatchObject(FORBIDDEN);
+      expect(await isTrashed(recordSubpage.pageItemId)).toBe(false);
+
+      const openDatabase = await newUserDatabase("Convert open");
+      const openItem = await inTenant(() =>
+        cp.createItem({ databaseId: openDatabase.id, properties: { name: "Open" } }),
+      );
+      const openSubpage = await subpageWithBlock(openItem.id);
+      await convert(openItem.id, openSubpage.blockId);
+      expect(await isTrashed(openSubpage.pageItemId)).toBe(true);
     });
 
     it("refuses restoreVersion of a sensitive record's page for the reader, before it looks at the page's history", async () => {

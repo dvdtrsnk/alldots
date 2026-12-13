@@ -144,7 +144,6 @@ class EditCalendarEntry(internal val repository: CalendarRepository) {
     }
 }
 
-/** A move to a place the entry already is changes nothing and is not an error. */
 /**
  * Gives [entry], an occurrence of a repeating event, and every later occurrence of its series [schedule]. Answers the id
  * of the series that holds them afterwards.
@@ -158,6 +157,10 @@ suspend fun EditCalendarEntry.rescheduleFollowing(
     else -> repository.rescheduleFollowing(entry, schedule)
 }
 
+/**
+ * What a write that changes nothing answers: no error for an editable entry (a move to where it already is, a change
+ * that only applies elsewhere), a refusal for one that cannot be edited.
+ */
 private fun refused(editable: Boolean): RepositoryResult<Unit> =
     if (editable) RepositoryResult.Content(Unit) else RepositoryResult.Failure(FailureKind.REJECTED)
 
@@ -229,7 +232,12 @@ fun CalendarEntry.onCalendarOf(calendars: List<CalendarInfo>): CalendarEntry {
     if (calendarId != null) return this
     val calendar = when (kind) {
         CalendarEntryKind.TASK -> calendars.firstOrNull { it.systemKey == SYSTEM_TASKS }
-        else -> calendars.firstOrNull { it.isDefault }
+        CalendarEntryKind.EVENT,
+        CalendarEntryKind.BIRTHDAY,
+        CalendarEntryKind.HOLIDAY,
+        CalendarEntryKind.SLEEP,
+        CalendarEntryKind.TRACE,
+        -> calendars.firstOrNull { it.isDefault }
     }
     return copy(calendarId = calendar?.id)
 }

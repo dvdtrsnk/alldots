@@ -228,9 +228,12 @@ async function* promptMessages(
       agent.abort();
       try {
         await prompt;
-      } catch {
+      } catch (err) {
         // The consumer's own failure is what propagates; this one is only evidence.
-        logger.error("pi agent prompt failed after its consumer stopped reading");
+        logger.error(
+          { errorName: err instanceof Error ? err.name : typeof err },
+          "pi agent prompt failed after its consumer stopped reading",
+        );
       }
     }
   }

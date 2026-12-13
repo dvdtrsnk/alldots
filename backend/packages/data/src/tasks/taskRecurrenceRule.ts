@@ -15,6 +15,8 @@ const calendarDate = z
 
 /** The longest gap each kind of rule may repeat at, in its own period (days, weeks, months or years). */
 const MAX_INTERVAL = { days: 365, weeks: 52, months: 24, years: 10 } as const;
+/** The longest gap a floating rule may wait, in its unit; a floating year is twelve months. */
+const MAX_FLOATING_N = { days: 365, weeks: 52, months: 120 } as const;
 /** The most occurrences a series may be limited to, and the most specific dates it may list. */
 const MAX_COUNT = 999;
 const MAX_SPECIFIC_DATES = 366;
@@ -154,6 +156,9 @@ export const floatingRecurrenceRuleSchema = z
   .superRefine((rule, context) => {
     if (rule.skipWeekends !== undefined && rule.unit !== "days") {
       context.addIssue({ code: "custom", message: "Only a rule in days skips weekends", path: ["skipWeekends"] });
+    }
+    if (rule.n > MAX_FLOATING_N[rule.unit]) {
+      context.addIssue({ code: "custom", message: "n exceeds the longest interval for its unit", path: ["n"] });
     }
     if (rule.until !== undefined && rule.count !== undefined) {
       context.addIssue({ code: "custom", message: "A series ends either by a date or by a count", path: ["count"] });

@@ -15,8 +15,11 @@ struct SleepShortcutGuide: View {
     // MARK: - State
     @State private var progress = 0.0
     @State private var tappedOnly = false
+    @State private var pressedAt: Date?
     @Environment(\.dismiss)
     private var dismiss
+    @Environment(\.openURL)
+    private var openURL
 
     // MARK: - Body
     var body: some View {
@@ -114,9 +117,11 @@ struct SleepShortcutGuide: View {
             openShortcuts()
         } onPressingChanged: { pressing in
             if pressing {
+                pressedAt = Date()
                 withAnimation(.linear(duration: Self.holdSeconds)) { progress = 1 }
             } else {
-                tappedOnly = progress < 1 && progress > 0
+                tappedOnly = pressedAt.map { Date().timeIntervalSince($0) < Self.holdSeconds } ?? false
+                pressedAt = nil
                 withAnimation(.easeOut(duration: 0.2)) { progress = 0 }
             }
         }
@@ -126,6 +131,6 @@ struct SleepShortcutGuide: View {
     }
 
     private func openShortcuts() {
-        if let file = SleepShortcutFile.staged(for: trigger) { ShortcutImporter.open(file) }
+        if let file = SleepShortcutFile.staged(for: trigger) { ShortcutImporter.open(file, using: openURL) }
     }
 }

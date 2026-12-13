@@ -11,6 +11,7 @@ import { forEachActiveTenant } from "./forEachActiveTenant.js";
 import { logger } from "./logger.js";
 import {
   deleteExpiredTenantExports,
+  failStaleTenantExports,
   getTenantExportForUpdate,
   markTenantExportFailed,
   markTenantExportPending,
@@ -18,6 +19,7 @@ import {
   markTenantExportRunning,
   tenantExportJobKey,
 } from "./tenantExportsStore.js";
+import { errorName } from "@alldots/shared";
 
 /** Builds one tenant's export archive from the catalog-driven table set. */
 
@@ -35,6 +37,11 @@ export const EXPORT_EXCLUDED_TABLES = [
   "calendar_push_channels",
   "mail_sent_copies",
 ] as const;
+
+/** Columns left out of the rows of an exported table because they hold a secret a webhook is checked against. */
+export const EXPORT_EXCLUDED_COLUMNS: Readonly<Record<string, readonly string[]>> = {
+  mail_account_sync_state: ["graph_client_state"],
+};
 
 /** Written to `manifest.json`. */
 const EXPORT_FORMAT_VERSION = 1;
@@ -63,10 +70,6 @@ class TenantExportInterruptedError extends Error {
     super("Tenant export interrupted by worker shutdown");
     this.name = "TenantExportInterruptedError";
   }
-}
-
-function errorName(err: unknown): string {
-  return err instanceof Error ? err.name : typeof err;
 }
 
 /** Entries are added one at a time so no two read from the client at once; any failure surfaces once. */
@@ -152,7 +155,9 @@ async function* tableEntry(client: PoolClient, table: ManifestTable): AsyncGener
   // `table.name` comes from `pg_class`, not from a caller, and is quoted by `escapeIdentifier`.
   await client.query(
     `DECLARE tenant_export_rows NO SCROLL CURSOR FOR
-       SELECT to_jsonb(t)::text AS line FROM ${escapeIdentifier(table.name)} t WHERE t.tenant_id = app_current_tenant()`,
+       SELECT (to_jsonb(t) - $1::text[])::text AS line FROM ${escapeIdentifier(table.name)} t
+        WHERE t.tenant_id = app_current_tenant()`,
+    [EXPORT_EXCLUDED_COLUMNS[table.name] ?? []],
   );
   for (;;) {
     const { rows } = await client.query<{ line: string }>(`FETCH ${CURSOR_BATCH_ROWS} FROM tenant_export_rows`);
@@ -347,10 +352,22 @@ async function markFailedPreservingCause(pool: Pool, exportId: string): Promise<
   }
 }
 
-/** Per active tenant, deletes expired rows, then their archives after commit; storage failures are logged. */
+/**
+ * Per active tenant, fails exports left pending or running past the stale bound and deletes expired rows,
+ * then the partial and expired archives after commit; storage failures are logged.
+ */
 export async function handleTenantExportExpirySweepTask(pool: Pool, filesStorage: BlobStorageWriter): Promise<void> {
   await forEachActiveTenant(pool, async (tenantId) => {
-    const storageKeys = await withTransaction(pool, (client) => deleteExpiredTenantExports(client));
+    const { staleArchives, storageKeys } = await withTransaction(pool, async (client) => {
+      const staleArchives: { exportId: string; storageKey: string }[] = [];
+      for (const exportId of await failStaleTenantExports(client)) {
+        staleArchives.push({ exportId, storageKey: await tenantBlobStorageKey(client, `exports/${exportId}.zip`) });
+      }
+      return { staleArchives, storageKeys: await deleteExpiredTenantExports(client) };
+    });
+    for (const { exportId, storageKey } of staleArchives) {
+      await deletePartialArchive(filesStorage, exportId, storageKey);
+    }
     for (const storageKey of storageKeys) {
       try {
         await filesStorage.delete(storageKey);

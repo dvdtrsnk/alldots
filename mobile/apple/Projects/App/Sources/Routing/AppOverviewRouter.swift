@@ -28,11 +28,15 @@ extension AppOverviewRouter: OverviewRouting {
         case .tasks: context.showTasks(TasksStart(), in: .overview)
         case .finance: pending(String(localized: "pending.finance"))
         case .allProjects:
-            context.push(.collection(.whole(databaseKey: "projects", databaseId: nil)), in: .overview)
-        case .project(let id): context.push(.collectionItem(itemId: id, databaseKey: "projects"), in: .overview)
+            context.push(.collection(.whole(databaseKey: "projects", databaseId: nil), tab: .overview), in: .overview)
+        case .project(let id):
+            context.push(.collectionItem(itemId: id, databaseKey: "projects", tab: .overview), in: .overview)
         case .collection(let ownerModuleId, let databaseId):
             context.push(
-                .collection(.whole(databaseKey: nil, databaseId: databaseId, ownerModuleId: ownerModuleId)),
+                .collection(
+                    .whole(databaseKey: nil, databaseId: databaseId, ownerModuleId: ownerModuleId),
+                    tab: .overview
+                ),
                 in: .overview
             )
         }
@@ -42,7 +46,8 @@ extension AppOverviewRouter: OverviewRouting {
         switch (link.type, link.itemId) {
         case (.task, let id?): context.showDetails(kind: .task, id: id, from: .overview)
         case (.event, let id?): context.showDetails(kind: .event, id: id, from: .overview)
-        case (.project, let id?): context.push(.collectionItem(itemId: id, databaseKey: "projects"), in: .overview)
+        case (.project, let id?):
+            context.push(.collectionItem(itemId: id, databaseKey: "projects", tab: .overview), in: .overview)
         case (.contact, let id?), (.file, let id?):
             context.showItem(itemId: id, databaseKey: link.databaseKey, from: .overview)
         case (.journal, _): context.select(.journal)

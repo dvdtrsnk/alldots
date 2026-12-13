@@ -86,6 +86,7 @@ extension SharedMailThreadScreenModel {
         case .move(let move): SharedSDK.MailThreadActionMove(to: sharedMove(move))
         case .sendDraft(let body): SharedSDK.MailThreadActionSendDraft(body: body)
         case .addTask: SharedSDK.MailThreadActionAddTask.shared
+        case .editDraft(let body): SharedSDK.MailThreadActionEditDraft(body: body)
         case .open(let target): SharedSDK.MailThreadActionOpen(target: sharedTarget(target))
         case .dismissFailure: SharedSDK.MailThreadActionDismissFailure.shared
         }
@@ -102,7 +103,6 @@ extension SharedMailThreadScreenModel {
 
     static func sharedTarget(_ target: MailThreadTarget) -> any SharedSDK.MailThreadTarget {
         switch target {
-        case .draft: SharedSDK.MailThreadTargetDraft.shared
         case .reply(let mode): SharedSDK.MailThreadTargetReply(mode: mode.shared)
         case .task(let id): SharedSDK.MailThreadTargetTask(taskId: id)
         case .file(let id): SharedSDK.MailThreadTargetFile(fileItemId: id)

@@ -45,11 +45,10 @@ final class TranscriptViewModel: ObservableObject {
         if current != state { state = current }
     }
 
-    /// Reloads in place and returns once the transcript is no longer loading.
+    /// Reloads in place and returns once the transcript is no longer refreshing.
     func refresh() async {
         model.send(.refresh)
-        for await state in model.states() {
-            if state.phase == .loading { continue }
+        for await state in model.states() where !state.refreshing && state.phase != .loading {
             break
         }
     }

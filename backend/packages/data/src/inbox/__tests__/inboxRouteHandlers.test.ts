@@ -1068,6 +1068,7 @@ describe("inbox custom route handlers", () => {
       ["the supplied message", { message: "Already done by hand" }, "Already done by hand"],
       ["a null body, without a message", null, "Rejected by user."],
       ["a message of exactly the length cap", { message: "x".repeat(1000) }, "x".repeat(1000)],
+      ["a message with a surrogate pair", { message: "Done 💊" }, "Done 💊"],
     ])("rejects for %s and stores the text of the history entry", async (_label, body, message) => {
       const item = await reject(await createDatabaseProposal("Buy milk"), body);
 
@@ -1113,6 +1114,21 @@ describe("inbox custom route handlers", () => {
         status: 400,
         code: "validation_failed",
       });
+
+      const card = await itemsStore.getItemById(pool, proposalsId, proposalId);
+      expect(card?.properties.status).toBe("proposed");
+    });
+
+    it.each([
+      ["a NUL character", "a\u0000b"],
+      ["a lone high surrogate", "a\ud83d"],
+      ["a lone low surrogate", "\udc8ab"],
+    ])("refuses a message with %s on the field message and leaves the card open", async (_label, message) => {
+      const proposalId = await createDatabaseProposal("Buy milk");
+
+      await expect(
+        createRejectProposalRouteHandler(pool)({ params: { id: proposalId }, body: { message } }),
+      ).rejects.toMatchObject({ status: 400, code: "validation_failed", details: { field: "message" } });
 
       const card = await itemsStore.getItemById(pool, proposalsId, proposalId);
       expect(card?.properties.status).toBe("proposed");
@@ -2697,6 +2713,19 @@ describe("inbox custom route handlers", () => {
       ["an empty ifVersion", { message: "x", ifVersion: "" }, "ifVersion"],
       ["a message with a NUL character", { message: "a\u0000b" }, "message"],
       ["an ifVersion with a NUL character", { message: "x", ifVersion: "2026\u0000" }, "ifVersion"],
+      ["a message with a lone surrogate", { message: "a\ud83d" }, "message"],
+      ["an ifVersion with a lone surrogate", { message: "x", ifVersion: "2026\ud800" }, "ifVersion"],
+      ["a target with a lone surrogate", { entityKind: "database", target: "t\udc00", properties: {} }, "target"],
+      [
+        "properties with a lone surrogate in a value",
+        { entityKind: "database", target: "t", properties: { name: "a\ud83db" } },
+        "properties",
+      ],
+      [
+        "properties with a lone surrogate in a key",
+        { entityKind: "database", target: "t", properties: { "na\ud800me": "x" } },
+        "properties",
+      ],
       ["a target with a NUL character", { entityKind: "database", target: "t\u0000", properties: {} }, "target"],
       [
         "properties with a NUL character in a value",
@@ -2869,6 +2898,16 @@ describe("inbox custom route handlers", () => {
       });
     });
 
+    it("stores a value with a surrogate pair", async () => {
+      const proposalId = await createDatabaseProposal("Buy milk");
+
+      await updateValues(proposalId, { set: { primary: { name: "Buy 💊" } } });
+
+      expect((await storedCard(proposalId)).properties.proposal).toMatchObject({
+        properties: { name: "Buy 💊" },
+      });
+    });
+
     it("answers a required warning for a field the edit left empty, and saves the card", async () => {
       const proposalId = await createDatabaseProposal("Buy milk");
 
@@ -2890,6 +2929,12 @@ describe("inbox custom route handlers", () => {
       ["a string ref value", { set: { primary: "Buy oat milk" } }, "set"],
       ["a numeric ifVersion", { set: { primary: { name: "x" } }, ifVersion: 5 }, "ifVersion"],
       ["a null ifVersion", { set: { primary: { name: "x" } }, ifVersion: null }, "ifVersion"],
+      ["a NUL character in a set value", { set: { primary: { name: "a\u0000b" } } }, "set"],
+      ["a NUL character in a set key", { set: { primary: { "na\u0000me": "x" } } }, "set"],
+      ["a NUL character in a nested set value", { set: { primary: { name: ["ok", { deep: "a\u0000" }] } } }, "set"],
+      ["a lone surrogate in a set value", { set: { primary: { name: "a\ud83d" } } }, "set"],
+      ["a lone surrogate in a set key", { set: { primary: { "na\udc8ame": "x" } } }, "set"],
+      ["a lone surrogate in a nested set value", { set: { primary: { name: ["ok", { deep: "\ud800" }] } } }, "set"],
       ["a null relations", { relations: null }, "relations"],
       ["an array relations", { relations: [] }, "relations"],
       ["a string relations ref value", { relations: { primary: "p" } }, "relations"],
@@ -3216,6 +3261,16 @@ describe("inbox custom route handlers", () => {
         for (const id of [randomUUID(), trashedId]) {
           await expect(inTenant(() => handler({ params: { id }, body }))).rejects.toBeInstanceOf(NotFoundError);
         }
+      },
+    );
+
+    it.each(CARD_ROUTES)(
+      "%s: refuses an id that is no UUID with a ValidationError on id",
+      async (_name, factory, body) => {
+        const error = await failureOf(inTenant(() => factory(pool)({ params: { id: "not-a-uuid" }, body })));
+
+        expect(error).toBeInstanceOf(ValidationError);
+        expect(error).toMatchObject({ status: 400, code: "validation_failed", details: { field: "id" } });
       },
     );
 
@@ -3579,6 +3634,7 @@ describe("inbox custom route handlers", () => {
       ["a blank text", { ...validBody, text: "  \n\t " }, "text"],
       ["a text that is not a string", { ...validBody, text: 7 }, "text"],
       ["a text with a NUL character", { ...validBody, text: "a\u0000b" }, "text"],
+      ["a text with a lone surrogate", { ...validBody, text: "a\ud83d" }, "text"],
       ["no date", { text: "Call", time: "09:30", captureChannel: "typed" }, "date"],
       ["a date that is not a string", { ...validBody, date: 20260828 }, "date"],
       ["a date that is not a calendar date", { ...validBody, date: "2026-02-30" }, "date"],
@@ -3597,6 +3653,7 @@ describe("inbox custom route handlers", () => {
       ["a sourceApp that is not a string", { ...validBody, sourceApp: 7 }, "sourceApp"],
       ["a sourceApp of null", { ...validBody, sourceApp: null }, "sourceApp"],
       ["a sourceApp with a NUL character", { ...validBody, sourceApp: "Ma\u0000il" }, "sourceApp"],
+      ["a sourceApp with a lone surrogate", { ...validBody, sourceApp: "Ma\ud800il" }, "sourceApp"],
       ["a sourceApp of 81 characters", { ...validBody, sourceApp: "a".repeat(81) }, "sourceApp"],
       ["a sourceApp of 81 characters after trimming", { ...validBody, sourceApp: ` ${"a".repeat(81)} ` }, "sourceApp"],
     ])("is a ValidationError on the field for %s, and writes nothing", async (_name, body, field) => {

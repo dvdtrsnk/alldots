@@ -19,7 +19,13 @@ final class CollectionsNavigationTests: XCTestCase {
         let router = AppCollectionsRouter(context: context, tab: .overview)
         router.showItem(itemId: "p1", databaseKey: "projects")
         router.showCollection(projects)
-        XCTAssertEqual(overview.pushed, [.collectionItem(itemId: "p1", databaseKey: "projects"), .collection(projects)])
+        XCTAssertEqual(
+            overview.pushed,
+            [
+                .collectionItem(itemId: "p1", databaseKey: "projects", tab: .overview),
+                .collection(projects, tab: .overview)
+            ]
+        )
         XCTAssertTrue(calendarStack.pushed.isEmpty)
         XCTAssertTrue(overview.sheets.isEmpty)
     }
@@ -32,7 +38,32 @@ final class CollectionsNavigationTests: XCTestCase {
         context.register(overview, for: .overview)
         context.register(calendarStack, for: .calendar)
         AppCollectionsRouter(context: context, tab: .calendar).showItem(itemId: "p1", databaseKey: nil)
-        XCTAssertEqual(calendarStack.pushed, [.collectionItem(itemId: "p1", databaseKey: nil)])
+        XCTAssertEqual(calendarStack.pushed, [.collectionItem(itemId: "p1", databaseKey: nil, tab: .calendar)])
+        XCTAssertTrue(overview.pushed.isEmpty)
+    }
+
+    @MainActor
+    func testTheCompositionMakesTheRouterOfAScreenForTheTabItIsOn() {
+        let composition = AppComposition(models: SignedInModels())
+        let overview = StackSpy()
+        let journal = StackSpy()
+        let calendarStack = StackSpy()
+        composition.navigation.register(overview, for: .overview)
+        composition.navigation.register(journal, for: .journal)
+        composition.navigation.register(calendarStack, for: .calendar)
+
+        composition.collectionsRouter(in: .journal).showItem(itemId: "p1", databaseKey: "projects")
+        composition.collectionsRouter(in: .journal).showCollection(projects)
+        composition.collectionsRouter(in: .calendar).showProjectNotes(projectId: "p2")
+
+        XCTAssertEqual(
+            journal.pushed,
+            [
+                .collectionItem(itemId: "p1", databaseKey: "projects", tab: .journal),
+                .collection(projects, tab: .journal)
+            ]
+        )
+        XCTAssertEqual(calendarStack.pushed, [.notes(itemId: "p2", tab: .calendar)])
         XCTAssertTrue(overview.pushed.isEmpty)
     }
 
@@ -67,8 +98,8 @@ final class CollectionsNavigationTests: XCTestCase {
         XCTAssertEqual(
             overview.pushed,
             [
-                .collectionItem(itemId: "pe1", databaseKey: "people"),
-                .collectionItem(itemId: "j1", databaseKey: "journal")
+                .collectionItem(itemId: "pe1", databaseKey: "people", tab: .overview),
+                .collectionItem(itemId: "j1", databaseKey: "journal", tab: .overview)
             ]
         )
         XCTAssertEqual(
@@ -166,7 +197,7 @@ final class CollectionsNavigationTests: XCTestCase {
         XCTAssertTrue(overview.pushed.isEmpty)
         router.showItem(itemId: "p1", databaseKey: "projects")
         router.showItem(itemId: "p1", databaseKey: "projects")
-        XCTAssertEqual(overview.pushed, [.collectionItem(itemId: "p1", databaseKey: "projects")])
+        XCTAssertEqual(overview.pushed, [.collectionItem(itemId: "p1", databaseKey: "projects", tab: .overview)])
     }
 }
 

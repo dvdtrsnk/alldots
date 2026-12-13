@@ -261,6 +261,8 @@ export function createPiMessagesRequestListener(pool: Pool, options: PiMessagesH
       if (!res.writableFinished) abort.abort();
     };
     res.on("close", onClose);
+    // The connection may already have dropped while the reservation waited.
+    if (res.destroyed) abort.abort();
     try {
       res.writeHead(200, {
         "Content-Type": "text/event-stream; charset=utf-8",
@@ -286,6 +288,9 @@ export function createPiMessagesRequestListener(pool: Pool, options: PiMessagesH
       }
       throw new ProviderCallError("Provider stream ended without a terminal event");
     } finally {
+      // Every exit that is not a finished stream (a serialization or write failure, a stream that
+      // ends without a terminal event) must stop the provider call; after `done` it is already complete.
+      abort.abort();
       res.off("close", onClose);
     }
   }

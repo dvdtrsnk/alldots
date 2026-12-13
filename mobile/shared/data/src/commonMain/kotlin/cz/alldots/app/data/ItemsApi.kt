@@ -6,7 +6,6 @@ import cz.alldots.app.domain.RepositoryResult
 import io.ktor.http.HttpMethod
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -222,6 +221,3 @@ private fun scalar(type: String, property: String, value: JsonElement): JsonObje
     put("property", property)
     put("value", value)
 }
-
-/** `null` as the JSON value of a cleared property. */
-internal val ClearedValue: JsonElement = JsonNull

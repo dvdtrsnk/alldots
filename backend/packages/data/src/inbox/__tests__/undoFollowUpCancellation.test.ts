@@ -128,6 +128,14 @@ async function waitForLockWaiter(): Promise<void> {
   throw new Error("The undo never waited for the lock of the Files item");
 }
 
+async function itemName(itemId: string): Promise<string> {
+  const { rows } = await pool.query<{ name: string }>("SELECT properties->>'name' AS name FROM items WHERE id = $1", [
+    itemId,
+  ]);
+  if (!rows[0]) throw new Error(`Item ${itemId} does not exist`);
+  return rows[0].name;
+}
+
 const transcriptCount = () => count("SELECT 1 FROM items WHERE database_id = $1", [transcriptsId]);
 
 async function recordingCard(sharedBlobId?: string): Promise<string> {
@@ -304,11 +312,19 @@ describe("undoing a confirmed recording card (transcription follow-up)", () => {
     const { cardId, fileItemId } = await confirmedRecording();
     expect(await queuedKeys()).toEqual([transcriptionCreateJobKey(fileItemId), transcriptionJobKey(fileItemId)].sort());
 
-    const { item } = await reopen(cardId);
+    const { item, keptItems } = await reopen(cardId);
 
     expect(item.properties.status).toBe("proposed");
     expect(await queuedKeys()).toEqual([]);
     expect(await transcriptCount()).toBe(0);
+    expect(keptItems).toEqual([
+      {
+        itemId: fileItemId,
+        databaseKey: "files",
+        label: await itemName(fileItemId),
+        reason: "attachmentMovedToFiles",
+      },
+    ]);
   });
 
   it("leaves the jobs of a Files item that the user's own upload queued before the card was confirmed", async () => {
@@ -323,11 +339,12 @@ describe("undoing a confirmed recording card (transcription follow-up)", () => {
     expect(result).toMatchObject({ itemId: upload.fileItemId, databaseKey: "files", followUp: null });
     expect(await queuedKeys()).toEqual(uploadJobs);
 
-    const { item } = await reopen(cardId);
+    const { item, keptItems } = await reopen(cardId);
 
     expect(item.properties.status).toBe("proposed");
     expect(await queuedKeys()).toEqual(uploadJobs);
     expect((await itemState(upload.fileItemId)).deleted).toBe(false);
+    expect(keptItems.map((kept) => kept.itemId)).toEqual([upload.fileItemId]);
   });
 
   it("takes the Files row before the job rows, so a producer that holds the file and upserts a job does not deadlock with it", async () => {
@@ -473,10 +490,11 @@ describe("undoing a confirmed recording card (transcription follow-up)", () => {
       itemDeleteWithClient(client, filesId, fileItemId, { queueAffinity: createActionQueueAffinity() }),
     );
 
-    const { item } = await reopen(cardId);
+    const { item, keptItems } = await reopen(cardId);
 
     expect(item.properties.status).toBe("proposed");
     expect((await itemState(transcriptId)).deleted).toBe(true);
+    expect(keptItems).toEqual([]);
   });
 });
 

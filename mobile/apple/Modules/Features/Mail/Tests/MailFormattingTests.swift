@@ -43,6 +43,20 @@ final class MailFormattingTests: XCTestCase {
         XCTAssertFalse(MailFormatting.messageTime("2026-10-12T10:00:00Z", calendar: calendar, locale: locale).isEmpty)
     }
 
+    func testADueDayKeepsItsDateInEveryTimeZone() {
+        for zone in ["America/New_York", "UTC", "Pacific/Auckland"] {
+            var zoned = Calendar(identifier: .gregorian)
+            zoned.timeZone = TimeZone(identifier: zone) ?? .gmt
+            XCTAssertEqual(MailFormatting.dueDay("2026-12-10", calendar: zoned, locale: locale), "Thu, Dec 10", zone)
+        }
+    }
+
+    func testDueDaysNeedARealDay() {
+        XCTAssertNil(MailFormatting.dueDay(nil, calendar: calendar, locale: locale))
+        XCTAssertNil(MailFormatting.dueDay("tomorrow", calendar: calendar, locale: locale))
+        XCTAssertNil(MailFormatting.dueDay("2026-12", calendar: calendar, locale: locale))
+    }
+
     // MARK: - People
     func testInitialsAreTheFirstLettersOfTheFirstAndLastWord() {
         XCTAssertEqual(MailFormatting.initials(name: "Petr Novák", address: "p@x.cz"), "PN")

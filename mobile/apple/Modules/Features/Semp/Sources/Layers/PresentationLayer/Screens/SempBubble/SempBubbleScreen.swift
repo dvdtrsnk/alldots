@@ -14,6 +14,7 @@ struct SempBubbleScreen: View {
     private let registry: DropTargetRegistry
     private let dock: CGRect?
     private let zoom: Namespace.ID?
+    private let isInFront: Bool
     private let open: () -> Void
     private let reportFrame: (CGRect) -> Void
 
@@ -31,13 +32,15 @@ struct SempBubbleScreen: View {
     // MARK: - Init
     /// `registry` holds the objects the bubble can be dragged onto; `dock` is the place it is docked in, in global
     /// coordinates, or nil while it floats; `open` shows the chat; `zoom` is the namespace in which the bubble is the
-    /// source the chat zooms out of (`SempScreenFactory.bubbleTransitionID`); `reportFrame` is told the bubble's frame
-    /// in global coordinates whenever it changes.
+    /// source the chat zooms out of (`SempScreenFactory.bubbleTransitionID`); `isInFront` is whether the scene is in
+    /// the foreground with the chat closed, and the number of requests that wait is read again whenever it becomes
+    /// true; `reportFrame` is told the bubble's frame in global coordinates whenever it changes.
     init(
         viewModel: @autoclosure @escaping () -> SempBubbleViewModel,
         registry: DropTargetRegistry,
         dock: CGRect?,
         zoom: Namespace.ID?,
+        isInFront: Bool,
         open: @escaping () -> Void,
         reportFrame: @escaping (CGRect) -> Void = { _ in }
     ) {
@@ -45,6 +48,7 @@ struct SempBubbleScreen: View {
         self.registry = registry
         self.dock = dock
         self.zoom = zoom
+        self.isInFront = isInFront
         self.open = open
         self.reportFrame = reportFrame
     }
@@ -66,8 +70,13 @@ struct SempBubbleScreen: View {
             }
         }
         .task { await viewModel.observe() }
+        .onChange(of: isInFront) { _, inFront in
+            if inFront { viewModel.refresh() }
+        }
         .haptic(.standard, trigger: drag.armed)
-        .sensoryFeedback(.success, trigger: viewModel.state.toast)
+        .sensoryFeedback(trigger: viewModel.state.toast) { _, toast in
+            toast.map { $0 == .cannotAdd ? SensoryFeedback.error : .success }
+        }
     }
 }
 

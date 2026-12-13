@@ -182,6 +182,28 @@ export async function markTenantExportPending(client: Queryable, id: string): Pr
   requireAffectedRows(result, "marking a running tenant export pending");
 }
 
+/** An export still pending or running this long after its request is abandoned, far beyond any real build. */
+const TENANT_EXPORT_STALE_ACTIVE_HOURS = 24;
+
+/**
+ * `pending`/`running` → `failed` for exports abandoned without their row being marked (a worker that died
+ * mid-build never does), which frees `tenant_exports_active_uq` for a new request. Returns the ids so the
+ * caller can delete their partial archives after commit.
+ */
+export async function failStaleTenantExports(client: Queryable): Promise<string[]> {
+  const { rows } = await client.query<{ id: string }>(
+    `SELECT id FROM tenant_exports
+      WHERE status IN ('pending', 'running') AND created_at <= now() - make_interval(hours => $1)
+      FOR UPDATE`,
+    [TENANT_EXPORT_STALE_ACTIVE_HOURS],
+  );
+  if (rows.length === 0) return [];
+  const ids = rows.map((row) => row.id);
+  const result = await client.query("UPDATE tenant_exports SET status = 'failed' WHERE id = ANY($1::uuid[])", [ids]);
+  requireAffectedRows(result, "failing stale tenant exports");
+  return ids;
+}
+
 /**
  * Deletes expired exports and failed ones older than the retention, returning storage keys of deleted
  * archives for the caller to delete after commit.

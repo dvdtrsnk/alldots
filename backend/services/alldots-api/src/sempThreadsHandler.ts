@@ -57,6 +57,7 @@ function parseMessageInput(value: unknown) {
   const body = requireJsonObjectBody(value);
   const text = requireStringField(body, "text");
   if (!text.trim()) throw new ValidationError("'text' must not be whitespace", { field: "text" });
+  if (text.includes("\u0000")) throw new ValidationError("'text' must not contain NUL characters", { field: "text" });
   const submitted = body.context === undefined ? [] : body.context;
   if (!Array.isArray(submitted) || submitted.length > 20) {
     throw new ValidationError("Invalid 'context'", { field: "context" });

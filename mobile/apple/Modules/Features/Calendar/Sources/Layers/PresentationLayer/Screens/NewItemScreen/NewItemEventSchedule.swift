@@ -244,7 +244,7 @@ enum NewItemDates {
     }
 
     /// `Today`, `Tomorrow` or the long form of any other day.
-    static func relative(_ day: String, calendar: Calendar = .current) -> String {
+    static func relative(_ day: String, calendar: Calendar = IsoDay.calendar) -> String {
         let date = NewItemForm.date(ofDay: day, calendar: calendar)
         if calendar.isDateInToday(date) { return String(localized: "newItem.today", table: "Sheets", bundle: .module) }
         if calendar.isDateInTomorrow(date) {

@@ -27,7 +27,7 @@ import { linkInboxItemToJournalDay } from "./inboxCreateHook.js";
 import { lockInboxSource } from "./inboxSourceGuard.js";
 import type { AlldotsTickActionConfig } from "./proposalEnvelope.js";
 import { appendHistoryEntry, type InvalidReason } from "./inboxTickAction.js";
-import { resolveInboxTypeCardConfiguration, reserveInboxTypeCards } from "./inboxTypeCardReservation.js";
+import { primaryCardOf, resolveInboxTypeCardConfiguration, reserveInboxTypeCards } from "./inboxTypeCardReservation.js";
 import {
   destinationOfType,
   lockActiveInboxType,
@@ -60,11 +60,6 @@ export interface EditInboxItemInput {
   addAttachments: NewInboxAttachment[];
   removeAttachmentIds: string[];
   actingUserId?: string;
-}
-
-/** The source's own card; split siblings carry `splitFromProposalId` and are not the tick's. */
-function primaryCardOf(cards: ItemRow[]): ItemRow | null {
-  return cards.find((card) => typeof card.properties.splitFromProposalId !== "string") ?? null;
 }
 
 async function relationOf(client: PoolClient, inboxDatabaseId: string, key: string) {

@@ -13,6 +13,7 @@ import { getDocByItemId } from "./docsStore.js";
 import { logger } from "./logger.js";
 import { PAGES_MODULE_ID } from "./pagesDatabase.js";
 import { assertSweepNotFailedEntirely, type SweepOutcome } from "./sweepOutcome.js";
+import { errorName } from "@alldots/shared";
 
 const PAGE_ORPHAN_SWEEP_CHUNK_SIZE = 200;
 
@@ -29,10 +30,6 @@ export interface PageOrphanSweepResult {
 interface Cursor {
   parentItemId: string;
   pageId: string;
-}
-
-function errorName(err: unknown): string {
-  return err instanceof Error ? err.name : typeof err;
 }
 
 /** Ordered by parent so one parent's pages arrive together. Unlocked; `trashOrphans` decides again under locks. */

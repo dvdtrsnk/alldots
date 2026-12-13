@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { ValidationError } from "../errors.js";
-import type { InboxAttachmentSource } from "./inboxAttachmentsStore.js";
+import type { InboxAttachmentSource } from "./inboxAttachmentSource.js";
 
 // The envelope and context of the `inbox` card that proposes transcribing an audio attachment: kind `transcription`,
 // `target` the attachment row id.

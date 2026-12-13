@@ -1,3 +1,4 @@
+import { logger } from "./logger.js";
 import { createPool } from "./pool.js";
 import { formatSeedLine, runSeed } from "./runSeed.js";
 
@@ -10,5 +11,10 @@ const pool = createPool(connectionString, { role: "alldots_data" });
 try {
   for (const result of await runSeed(pool)) console.log(formatSeedLine(result));
 } finally {
-  await pool.end();
+  try {
+    await pool.end();
+  } catch (err) {
+    const name = err instanceof Error ? err.name : typeof err;
+    logger.error({ errName: name }, "Failed to end the seed pool");
+  }
 }

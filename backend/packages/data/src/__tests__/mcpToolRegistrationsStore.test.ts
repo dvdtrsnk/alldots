@@ -64,7 +64,7 @@ describe("mcpToolRegistrationsStore", () => {
       toolName: "search_web",
       toolSchema: { v: 1 },
     });
-    await setMcpToolRiskClass(pool, created.id, "high");
+    await setMcpToolRiskClass(pool, created.id, "outbound");
     await setMcpToolRequiresApproval(pool, created.id, false);
 
     const resynced = await upsertMcpToolRegistration(pool, {
@@ -77,7 +77,7 @@ describe("mcpToolRegistrationsStore", () => {
     expect(resynced.id).toBe(created.id);
     expect(resynced.toolSchema).toEqual({ v: 2 });
     expect(resynced.description).toBe("updated description");
-    expect(resynced.riskClass).toBe("high");
+    expect(resynced.riskClass).toBe("outbound");
     expect(resynced.requiresApproval).toBe(false);
   });
 
@@ -95,7 +95,7 @@ describe("mcpToolRegistrationsStore", () => {
   });
 
   it("throws NotFoundError setting risk_class/requires_approval on a nonexistent registration", async () => {
-    await expect(setMcpToolRiskClass(pool, randomUUID(), "high")).rejects.toThrow(NotFoundError);
+    await expect(setMcpToolRiskClass(pool, randomUUID(), "outbound")).rejects.toThrow(NotFoundError);
     await expect(setMcpToolRequiresApproval(pool, randomUUID(), false)).rejects.toThrow(NotFoundError);
   });
 });

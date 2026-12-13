@@ -91,7 +91,8 @@ async function readJsonBodyWithSizeCap(res: Response, maxBytes: number): Promise
     if (done) break;
     size += value.byteLength;
     if (size > maxBytes) {
-      await reader.cancel();
+      // A failed cancel() must not replace the size-cap error below with an unrelated rejection.
+      await reader.cancel().catch(() => {});
       throw new ProviderCallError("Anthropic response body exceeded the maximum allowed size");
     }
     chunks.push(value);
@@ -202,7 +203,10 @@ export function createAnthropicStructuredProvider(
         rawBody = await readJsonBodyWithSizeCap(res, MAX_RESPONSE_BODY_BYTES);
       } catch (err) {
         if (err instanceof ProviderCallError) throw err;
-        throw new ProviderCallError("Anthropic response body was not valid JSON");
+        if (err instanceof SyntaxError) throw new ProviderCallError("Anthropic response body was not valid JSON");
+        throw new ProviderCallError(
+          `Anthropic response body read failed: ${err instanceof Error ? err.name : "unknown error"}`,
+        );
       }
 
       const parsed = anthropicMessagesResponseSchema.safeParse(rawBody);

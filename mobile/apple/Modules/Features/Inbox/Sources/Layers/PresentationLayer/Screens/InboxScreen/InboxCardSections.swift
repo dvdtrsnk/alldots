@@ -65,7 +65,9 @@ private extension InboxSourceView {
         switch origin.kind {
         case .capture:
             let when = InboxFormatting.captured(date: origin.date, time: origin.time)
-            let captured = when.map { String(format: String(localized: "inbox.captured", bundle: .module), $0) }
+            let captured = when.map {
+                String(format: String(localized: "inbox.captured", bundle: .module), locale: .current, $0)
+            }
             return [captured, origin.typeLabel].compactMap { $0 }.joined(separator: " · ")
         case .transcript:
             return InboxFormatting.day(origin.date)

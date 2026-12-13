@@ -211,11 +211,12 @@ export function parseNightPutBody(body: unknown): SleepNightFields {
   return fields;
 }
 
+/** With two live items for one night, the later by id: the one `resolveSleepNights` reads. */
 async function lockNightException(client: PoolClient, databaseId: string, night: string): Promise<SleepItemRow | null> {
   const { rows } = await client.query<SleepItemRow>(
     `SELECT id, properties FROM items
       WHERE database_id = $1 AND deleted_at IS NULL AND properties ->> 'night' = $2
-      ORDER BY id
+      ORDER BY id DESC
         FOR NO KEY UPDATE`,
     [databaseId, night],
   );

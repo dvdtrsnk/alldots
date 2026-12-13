@@ -332,7 +332,7 @@ class RecorderViewModelTest : MainDispatcherTest() {
         assertEquals(listOf("permission", "start", "pause", "cancel"), recorder.log)
     }
 
-    @Test fun `closing after a take was stopped does not cancel it`() = runTest(dispatcher) {
+    @Test fun `closing during the upload deletes the file without cancelling the microphone`() = runTest(dispatcher) {
         val recorder = LoggedRecorder()
         val (vm, _) = viewModel(recorder, neverAnswers<Unit>())
         vm.onAction(RecorderAction.Start)
@@ -340,7 +340,42 @@ class RecorderViewModelTest : MainDispatcherTest() {
         runCurrent()
         vm.close()
         runCurrent()
-        assertEquals(listOf("permission", "start", "stop"), recorder.log)
+        assertEquals(listOf("permission", "start", "stop", "delete:take.m4a"), recorder.log)
+    }
+
+    @Test fun `closing after a failed upload deletes the kept file once`() = runTest(dispatcher) {
+        val recorder = LoggedRecorder()
+        val (vm, _) = viewModel(recorder, { RepositoryResult.Failure(FailureKind.UNAVAILABLE) })
+        vm.onAction(RecorderAction.Start)
+        vm.onAction(RecorderAction.Stop)
+        runCurrent()
+        assertEquals(RecorderPhase.FAILED, vm.state.value.phase)
+        vm.close()
+        runCurrent()
+        vm.close()
+        runCurrent()
+        assertEquals(listOf("permission", "start", "stop", "delete:take.m4a"), recorder.log)
+    }
+
+    @Test fun `closing after the file was uploaded or discarded deletes nothing more`() = runTest(dispatcher) {
+        val uploaded = LoggedRecorder()
+        val (first, _) = viewModel(uploaded)
+        first.onAction(RecorderAction.Start)
+        first.onAction(RecorderAction.Stop)
+        runCurrent()
+        first.close()
+        runCurrent()
+        assertEquals(listOf("permission", "start", "stop", "delete:take.m4a"), uploaded.log)
+
+        val discarded = LoggedRecorder()
+        val (second, _) = viewModel(discarded, { RepositoryResult.Failure(FailureKind.REJECTED) })
+        second.onAction(RecorderAction.Start)
+        second.onAction(RecorderAction.Stop)
+        runCurrent()
+        second.onAction(RecorderAction.Discard)
+        second.close()
+        runCurrent()
+        assertEquals(listOf("permission", "start", "stop", "delete:take.m4a"), discarded.log)
     }
 
     @Test fun `a recording of a calendar event goes to the page the server names and asks for it once`() =

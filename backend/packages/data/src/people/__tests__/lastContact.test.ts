@@ -525,6 +525,30 @@ describe("People lastContact (issue #1660)", () => {
     expect(await lastContactOf(tenantA, c, person)).toBe(newer);
   });
 
+  it("restoring a trashed person requeues it and picks up the source changes made while it was trashed", async () => {
+    const c = await catalog(tenantA);
+    const person = await createPerson(tenantA, c);
+    const older = dayFromToday(-20);
+    const newer = dayFromToday(-5);
+    const olderEvent = await createEvent(tenantA, c, older);
+    const newerEvent = await createEvent(tenantA, c, newer);
+    await linkEvent(tenantA, c, olderEvent, person);
+    await linkEvent(tenantA, c, newerEvent, person);
+    await runRecomputes();
+    expect(await lastContactOf(tenantA, c, person)).toBe(newer);
+
+    await runInTenant(tenantA, () => chokePoint.softDeleteItem(c.peopleId, person));
+    await runInTenant(tenantA, () => chokePoint.softDeleteItem(c.eventsId, newerEvent));
+    await runRecomputes();
+    expect(await lastContactOf(tenantA, c, person)).toBe(newer);
+    await discardQueuedJobs();
+
+    await runInTenant(tenantA, () => chokePoint.restoreItem(c.peopleId, person));
+    expect((await queuedRecomputes()).map((job) => job.key)).toEqual([peopleLastContactJobKey(person)]);
+    await runRecomputes();
+    expect(await lastContactOf(tenantA, c, person)).toBe(older);
+  });
+
   it("an event's start time later today counts only once it passed, and a timeFrom change requeues the person", async () => {
     const c = await catalog(tenantA);
     const person = await createPerson(tenantA, c);

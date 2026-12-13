@@ -251,11 +251,10 @@ public enum MailThreadMove: Equatable, Sendable {
     case restore
 }
 
-/// What the thread screen asks the app to show: Semp's draft or a reply in the editor, a task of the thread, or the
-/// Files item of a saved attachment.
+/// What the thread screen asks the app to show: a reply in the editor, a task of the thread, or the Files item of a
+/// saved attachment.
 public enum MailThreadTarget: Equatable, Sendable {
 
-    case draft
     case reply(MailReplyMode)
     case task(taskId: String)
     case file(fileItemId: String)
@@ -276,6 +275,8 @@ public enum MailThreadAction: Equatable, Sendable {
     /// Sends Semp's draft with `body` as its text; a text other than the stored one is saved first.
     case sendDraft(body: String)
     case addTask
+    /// Opens Semp's draft in the editor; a `body` other than the stored text is saved first.
+    case editDraft(body: String)
     case open(MailThreadTarget)
     case dismissFailure
 }

@@ -43,9 +43,11 @@ struct AddInternetAccountSheet: View {
             .toolbar {
                 PlainToolbarItem(placement: .cancellationAction) {
                     Button { dismiss() } label: { Text("internetAccounts.add.cancel", bundle: .module) }
+                        .disabled(state.connecting)
                 }
             }
         }
+        .interactiveDismissDisabled(state.connecting)
         .accessibilityIdentifier(AccountIdentifiers.addSheet)
         .onDisappear { send(.dismissConnectFailure) }
     }

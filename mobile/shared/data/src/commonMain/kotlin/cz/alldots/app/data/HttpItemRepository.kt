@@ -181,23 +181,12 @@ internal class HttpItemRepository(
         is ItemChange.SeriesEnd -> RepositoryResult.Failure(FailureKind.REJECTED)
         ItemChange.SkipOccurrence ->
             items.send(HttpMethod.Post, "/api/tasks/${item.id}/recurrence/skip").ignoreBody()
-        is ItemChange.Project,
-        is ItemChange.AddPerson,
-        is ItemChange.RemovePerson,
-        is ItemChange.RemoveFile,
-        is ItemChange.Unlink,
-        is ItemChange.Relink,
-        -> writeRelation(item, change)
-    }
-
-    private suspend fun writeRelation(item: WorkItem, change: ItemChange): RepositoryResult<Unit> = when (change) {
         is ItemChange.Project -> writes.setRelation(item.id, WorkKeys.PROJECT, change.projectId)
         is ItemChange.AddPerson -> writes.addRelation(item.id, WorkKeys.PEOPLE, change.personId)
         is ItemChange.RemovePerson -> writes.removeRelation(item.id, WorkKeys.PEOPLE, change.personId)
         is ItemChange.RemoveFile -> writes.removeRelation(item.id, WorkKeys.FILES, change.fileId)
         is ItemChange.Unlink -> writes.changeValueLink(item.id, change.value.key(), relink = false)
         is ItemChange.Relink -> writes.changeValueLink(item.id, change.value.key(), relink = true)
-        else -> RepositoryResult.Failure(FailureKind.REJECTED)
     }
 
     private suspend fun setRepeat(item: WorkItem, change: ItemChange.Repeat): RepositoryResult<Unit> {
@@ -230,7 +219,16 @@ private fun ItemChange.properties(kind: ItemKind): JsonObject = JsonObject(
             WorkKeys.ALARM to JsonPrimitive(reminder == TaskReminder.ALARM),
         )
         is ItemChange.Reschedule -> schedule.properties(kind)
-        else -> emptyMap()
+        is ItemChange.Repeat,
+        is ItemChange.SeriesEnd,
+        ItemChange.SkipOccurrence,
+        is ItemChange.Project,
+        is ItemChange.AddPerson,
+        is ItemChange.RemovePerson,
+        is ItemChange.RemoveFile,
+        is ItemChange.Unlink,
+        is ItemChange.Relink,
+        -> emptyMap()
     },
 )
 

@@ -58,20 +58,13 @@ async function weeklyCleanupTaskText(client: PoolClient): Promise<string> {
   return catalogText((await getTenantUserLocale(client)) ?? "cs", "journalWeeklyCleanup.task");
 }
 
-/** Read then insert, so the caller must serialize runs per tenant (`seedSystem` holds its seed lock). */
-export async function ensureJournalWeeklyCleanupHeartbeat(client: PoolClient, projectItemId: string): Promise<boolean> {
-  const existing = await client.query(`SELECT 1 FROM project_heartbeats WHERE action_id = $1 AND name = $2 LIMIT 1`, [
-    JOURNAL_WEEKLY_CLEANUP_ACTION_ID,
-    JOURNAL_WEEKLY_CLEANUP_HEARTBEAT.name,
-  ]);
-  if ((existing.rowCount ?? 0) > 0) return false;
+export async function createJournalWeeklyCleanupHeartbeat(client: PoolClient, projectItemId: string): Promise<void> {
   await createHeartbeat(client, {
     projectItemId,
     ...JOURNAL_WEEKLY_CLEANUP_HEARTBEAT,
     actionId: JOURNAL_WEEKLY_CLEANUP_ACTION_ID,
     actionConfig: { task: await weeklyCleanupTaskText(client) },
   });
-  return true;
 }
 
 /** Throws without a Journal, so a missing Journal fails the run instead of reading as "nothing duplicated". */

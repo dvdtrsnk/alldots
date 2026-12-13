@@ -43,6 +43,12 @@ enum AccountFormat {
         return date.formatted(style)
     }
 
+    // MARK: - Counts
+    /// How many projects a mailbox may send for on its own, "in 1 project" or "in 3 projects".
+    static func autoSend(projects count: Int) -> String {
+        String(localized: "internetAccount.autoSend.count \(count)", bundle: .module)
+    }
+
     // MARK: - Identity
     /// The initials of the display name as the person's locale abbreviates a name; without a name, the first letters
     /// of the first two words of the part of the address before the `@`, capitalized.

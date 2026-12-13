@@ -3,7 +3,8 @@ import DesignSystem
 import SwiftUI
 
 /// One shortcut trigger: around which moment of the night the notification comes, how long before or after it, the
-/// text it will carry and the code the shortcut filters on. The sheet saves only on Save.
+/// text it will carry and the code the shortcut filters on. The sheet puts the trigger into the sleep sheet's draft
+/// only on Save or when the shortcut is added; the stores are written when the sleep sheet commits.
 struct SleepTriggerEditor: View {
 
     private enum Direction: Hashable {
@@ -144,16 +145,11 @@ struct SleepTriggerEditor: View {
         return SleepShortcutTrigger(id: id, anchor: anchor, offsetMinutes: offset, code: code, kind: kind)
     }
 
-    /// Saves the trigger so the app posts its notifications, puts its code on the pasteboard and shows the guide whose
-    /// button opens the bundled shortcut for that code in Shortcuts.
+    /// Puts the trigger into the draft (the stores are written when the sleep sheet commits), copies its code to the
+    /// pasteboard and shows the guide whose button opens the bundled shortcut for that code in Shortcuts.
     private func addShortcut() {
         draft.save(trigger)
-        #if os(iOS)
-        UIPasteboard.general.string = code
-        #else
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(code, forType: .string)
-        #endif
+        TriggerCodePasteboard.copy(code)
         showsGuide = true
     }
 }

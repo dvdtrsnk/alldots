@@ -33,7 +33,7 @@ export function parseSempReplyErrorParams(value: unknown): SempReplyErrorParams 
   return parsed.data;
 }
 
-/** A failed legacy row with no stored code reads `internal`. */
+/** A failed reply stored without an error code reads `internal`. */
 export function parseSempReplyErrorCode(value: unknown): AgentRunErrorCode {
   if (value === null || value === undefined) return "internal";
   const code = AGENT_RUN_ERROR_CODES.find((known) => known === value);

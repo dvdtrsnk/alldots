@@ -109,16 +109,6 @@ function withPrefix(prefix: "Re:" | "Fwd:", subject: string): string {
   return headerText(has ? cleaned : `${prefix} ${cleaned}`, MAX_SUBJECT_LENGTH);
 }
 
-/** Decoded in one pass so `&amp;lt;` becomes `&lt;`. */
-const PLAIN_TEXT_ENTITIES: Readonly<Record<string, string>> = {
-  "&amp;": "&",
-  "&lt;": "<",
-  "&gt;": ">",
-  "&quot;": '"',
-  "&#39;": "'",
-  "&nbsp;": " ",
-};
-
 /**
  * Markup that marks a stored body as HTML. `<petr@example.test>`, `<https://example.test/a>` and `1 < 2 > 0` in a text
  * part do not match: after a name they have `@` or `:`.
@@ -134,13 +124,7 @@ const HTML_MARKUP =
 function plainTextOf(body: string): string {
   let text: string;
   if (HTML_MARKUP.test(body)) {
-    const withBreaks = body
-      .replace(/<\s*br\s*\/?>/gi, "\n")
-      .replace(/<\/\s*(?:p|div|li|tr|h[1-6]|blockquote)\s*>/gi, "\n");
-    text = htmlToPlainText(withBreaks).replace(
-      /&(?:amp|lt|gt|quot|#39|nbsp);/g,
-      (entity) => PLAIN_TEXT_ENTITIES[entity] ?? entity,
-    );
+    text = htmlToPlainText(body);
   } else {
     text = body;
   }
@@ -179,8 +163,7 @@ function quoteLines(text: string): string[] {
 /**
  * Computes what a reply, reply-all or forward of a received message starts with. 404 for an unknown mailbox or
  * source or an Emails item with no `mail_message_meta` row (a draft); 400 for a mailbox without an address or a time
- * zone Luxon cannot read. Luxon formats the date because the settings writer validates zones with it, and
- * `Intl.DateTimeFormat` throws for a stored fixed offset such as `UTC+2`.
+ * zone Luxon cannot read.
  *
  * - `reply` goes to Reply-To, else the sender; `replyAll` adds To and Cc minus the mailbox's own addresses and
  *   duplicates; `forward` has no recipients. Cc and Bcc are always empty.

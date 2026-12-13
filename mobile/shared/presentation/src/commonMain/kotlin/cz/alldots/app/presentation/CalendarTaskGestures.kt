@@ -37,7 +37,7 @@ internal fun CalendarGestureViewModel.moveToEvent(itemId: String, eventId: Strin
         if (event == null) {
             RepositoryResult.Content(Unit)
         } else {
-            edit.moveToEvent(current, event, hostsOf(current.id).filter { it.id != event.id })
+            edit.moveToEvent(current, event, hostsOf(current.id))
         }
     }
 }

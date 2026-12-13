@@ -1277,14 +1277,14 @@ describe("MCP connection factory (issue #231)", () => {
       await withTransaction(pool, (client) =>
         storeCredential(client, { itemId: item.id, credentialType: "api_key", plaintext: "sk-unreachable" }),
       );
-      const { rows: stored } = await pool.query<{ scheme: string }>(
+      const { rows: stored } = await pool.query<{ item_id: string }>(
         `UPDATE external_credentials
             SET ciphertext = set_byte(ciphertext, 0, get_byte(ciphertext, 0) # 255)
           WHERE item_id = $1
-          RETURNING scheme`,
+          RETURNING item_id`,
         [item.id],
       );
-      expect(stored).toEqual([{ scheme: "tenant" }]);
+      expect(stored).toEqual([{ item_id: item.id }]);
 
       const err = await connectMcpServer(pool, item).catch((e: unknown) => e);
       expect(err).toBeInstanceOf(McpConnectionError);

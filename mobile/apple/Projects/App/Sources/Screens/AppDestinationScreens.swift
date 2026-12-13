@@ -115,7 +115,9 @@ struct SleepDestination: View {
                 makeWakeSettings: { composition.models.makeWakeSettings() }
             )
             .itemZoomDestination(ItemZoomID.sleep(night: night))
-        default:
+        case .pending, .profile, .tasks, .details, .collection, .collectionItem, .itemSheet, .calendars, .invitations,
+             .newItem, .notes, .inbox, .mailList, .mailThread, .mailFolders, .mailCompose, .projectMailSignals,
+             .sempProjectAgent, .sempStatus, .recordings, .transcript, .calendarAgenda:
             EmptyView()
         }
     }
@@ -143,11 +145,15 @@ struct ShellDestination: View {
                 makeModel: { composition.models.makeSempProjectAgent(projectId: projectId) },
                 router: composition.sempRouter
             )
-        default:
+        case .sempStatus:
             SempScreenFactory.status(
                 makeModel: { composition.models.makeSempStatus() },
                 router: composition.sempRouter
             )
+        case .tasks, .details, .collection, .collectionItem, .itemSheet, .sleepPlan, .sleepNight, .calendars,
+             .invitations, .newItem, .notes, .inbox, .mailList, .mailThread, .mailFolders, .mailCompose,
+             .projectMailSignals, .recordings, .transcript, .calendarAgenda:
+            EmptyView()
         }
     }
 }

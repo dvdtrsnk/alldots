@@ -133,7 +133,7 @@ describe("alldots-api graceful shutdown stops the mail live-sync root (issue #65
     expect(calls).toContain("pool.end");
     expect(lines).toContainEqual({
       level: "error",
-      obj: { err: failure, signal: "SIGTERM" },
+      obj: { errorName: "Error", signal: "SIGTERM" },
       msg: "voiceServer.close() failed",
     });
   });
@@ -155,7 +155,7 @@ describe("alldots-api graceful shutdown stops the mail live-sync root (issue #65
       "pool.end",
     ]);
     expect(lines.filter((line) => line.level === "error")).toEqual([
-      { level: "error", obj: { err: stopError, signal: "SIGTERM" }, msg: "mailLiveSync.stop() failed" },
+      { level: "error", obj: { errorName: "Error", signal: "SIGTERM" }, msg: "mailLiveSync.stop() failed" },
     ]);
     expect(lines.at(-1)).toMatchObject({ level: "info", obj: { signal: "SIGTERM", timedOut: false } });
   });
@@ -217,7 +217,7 @@ describe("alldots-api graceful shutdown ends the speech guard pool", () => {
 
     expect(calls.slice(calls.indexOf("speechGuardPool.end"))).toEqual(["speechGuardPool.end", "pool.end"]);
     expect(lines.filter((line) => line.level === "error")).toEqual([
-      { level: "error", obj: { err: failure, signal: "SIGTERM" }, msg: "pool.end() failed" },
+      { level: "error", obj: { errorName: "Error", signal: "SIGTERM" }, msg: "pool.end() failed" },
     ]);
   });
 });
@@ -289,7 +289,7 @@ describe("alldots-api graceful shutdown closes the tenant deactivation listener 
     expect(lines.filter((line) => line.level === "error")).toEqual([
       {
         level: "error",
-        obj: { err: closeError, signal: "SIGTERM" },
+        obj: { errorName: "Error", signal: "SIGTERM" },
         msg: "tenantDeactivationListener.close() failed",
       },
     ]);

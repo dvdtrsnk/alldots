@@ -50,6 +50,7 @@ extension SharedTranscriptScreenModel {
         TranscriptState(
             phase: phase(state.phase),
             failure: state.failure.map(FailureKind.init),
+            refreshing: state.refreshing,
             title: state.title,
             date: state.date,
             durationSeconds: state.durationSeconds.map { Int($0.int32Value) },

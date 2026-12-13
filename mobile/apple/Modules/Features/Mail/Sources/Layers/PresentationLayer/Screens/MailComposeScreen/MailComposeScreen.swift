@@ -39,6 +39,9 @@ struct MailComposeScreen: View {
                     ToolbarItem(placement: .confirmationAction) { sendButton }
                 }
         }
+        // A swipe down skips Cancel, which is what discards the draft made for this screen, so it holds while there is
+        // something unsent.
+        .interactiveDismissDisabled(holdsUnsent)
         .onChange(of: viewModel.closeRequests) { dismiss() }
         .onChange(of: viewModel.state.phase, initial: true) { _, phase in
             guard phase == .editing, !seeded else { return }
@@ -225,6 +228,11 @@ private extension MailComposeScreen {
         let state = viewModel.state
         let idle = state.sendPhase != .sending && state.sendPhase != .sent
         return state.phase == .editing && !state.toRecipients.isEmpty && idle
+    }
+
+    var holdsUnsent: Bool {
+        let state = viewModel.state
+        return state.sendPhase != .sent && (!state.toRecipients.isEmpty || !subject.isEmpty || !text.isEmpty)
     }
 
     var selectedSenderAddress: String {

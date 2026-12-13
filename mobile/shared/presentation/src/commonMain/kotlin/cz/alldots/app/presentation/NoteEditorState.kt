@@ -1,6 +1,7 @@
 package cz.alldots.app.presentation
 
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.domain.note.NOTE_MAX_INDENT
 
 enum class NoteEditorBlockType { TEXT, H1, H2, H3, BULLET, NUMBER, TODO, QUOTE, PAGE, TOGGLE }
 
@@ -55,7 +56,8 @@ enum class NoteEditorProblem { RELOADED, FAILED }
  * The note editor. [title] is the page's own title (a subpage's is the text of its block in the parent).
  * [lastEditedAt] is an ISO instant, `null` for a page never written. [caret] with its [caretRequest] (counted up
  * on every move) tells the screen where to put the cursor after an edit; `null` ends editing. [working] is set
- * while a subpage operation runs. [saving] is set while a change waits to be written.
+ * while a subpage operation runs. [saving] is set while a change waits to be written. [maxIndent] is the deepest
+ * indent a block may have.
  */
 data class NoteEditorState(
     val phase: NoteEditorPhase = NoteEditorPhase.LOADING,
@@ -71,6 +73,7 @@ data class NoteEditorState(
     val problemFailure: FailureKind? = null,
     val caret: NoteEditorCaret? = null,
     val caretRequest: Int = 0,
+    val maxIndent: Int = NOTE_MAX_INDENT,
 )
 
 sealed interface NoteEditorAction {

@@ -48,7 +48,25 @@ function blobProjection(blob: BlobRow | null): SempRefContext["blob"] {
 async function itemTitle(client: PoolClient, item: ItemRow): Promise<string> {
   const title = (await listPropertiesByDatabase(client, item.databaseId)).find((property) => property.type === "title");
   const value = title ? item.properties[title.key] : null;
-  return typeof value === "string" ? value.slice(0, 500) : "";
+  return typeof value === "string" ? Array.from(value).slice(0, 500).join("") : "";
+}
+
+async function splitHiddenTargets(
+  client: PoolClient,
+  targets: ItemRow[],
+  unreadableDatabaseIds: ReadonlySet<string>,
+): Promise<{ readable: ItemRow[]; hidden: HiddenRelationTarget[] }> {
+  const linkedToUnreadable = await itemIdsLinkedToDatabases(
+    client,
+    targets.map((target) => target.id),
+    unreadableDatabaseIds,
+  );
+  const isHidden = (target: ItemRow) =>
+    unreadableDatabaseIds.has(target.databaseId) || linkedToUnreadable.has(target.id);
+  return {
+    readable: targets.filter((target) => !isHidden(target)),
+    hidden: targets.filter(isHidden).map((target): HiddenRelationTarget => ({ id: target.id, hidden: true })),
+  };
 }
 
 /**
@@ -84,15 +102,7 @@ async function relatedNames(
       client,
       edgeTargetIds.filter((id) => !hiddenTargetIds.has(id)),
     );
-    const linkedToUnreadable = await itemIdsLinkedToDatabases(
-      client,
-      targets.map((target) => target.id),
-      unreadableDatabaseIds,
-    );
-    const isHidden = (target: ItemRow) =>
-      unreadableDatabaseIds.has(target.databaseId) || linkedToUnreadable.has(target.id);
-    const readable = targets.filter((target) => !isHidden(target));
-    const hidden = targets.filter(isHidden).map((target): HiddenRelationTarget => ({ id: target.id, hidden: true }));
+    const { readable, hidden } = await splitHiddenTargets(client, targets, unreadableDatabaseIds);
     result[property.key] = {
       names: await Promise.all(readable.map((target) => itemTitle(client, target))),
       truncated: rows.length > MAX_RELATION_TARGETS,
@@ -102,8 +112,16 @@ async function relatedNames(
   return result;
 }
 
-/** The Inbox items and cards linked to `item` through `sourceInbox`, without the ones a disabled app module hides. */
-async function inboxRelatedItems(client: PoolClient, item: ItemRow, owner: string | null) {
+/**
+ * The Inbox items and cards linked to `item` through `sourceInbox`, without the ones a disabled app module hides.
+ * Unreadable targets come back as `{ id, hidden: true }` without properties, as in `relatedNames`.
+ */
+async function inboxRelatedItems(
+  client: PoolClient,
+  item: ItemRow,
+  owner: string | null,
+  unreadableDatabaseIds: ReadonlySet<string>,
+) {
   if (owner !== "inbox" && owner !== "processingProposals") return [];
   const proposals = await getDatabaseByModuleId(client, "processingProposals");
   if (!proposals) return [];
@@ -121,9 +139,14 @@ async function inboxRelatedItems(client: PoolClient, item: ItemRow, owner: strin
   // A related Inbox item or card that a disabled app module hides is left out, as in `relatedNames`.
   const hiddenIds = await listAppModuleHiddenItemIds(client, edgeIds, { lock: "" });
   const ids = edgeIds.filter((id) => !hiddenIds.has(id));
-  const related = await projectItemsForRead(client, await getItemsByIds(client, ids));
+  const { readable, hidden } = await splitHiddenTargets(
+    client,
+    await getItemsByIds(client, ids),
+    unreadableDatabaseIds,
+  );
+  const related = await projectItemsForRead(client, readable);
   return {
-    items: related.map((entry) => ({ id: entry.id, properties: entry.properties })),
+    items: [...related.map((entry) => ({ id: entry.id, properties: entry.properties })), ...hidden],
     truncated: rows.length > MAX_RELATION_TARGETS,
   };
 }
@@ -392,7 +415,7 @@ export async function readSempRefContext(
         database.ownerModuleId === "tasks" ? TASK_RELATED_KEYS : RELATED_KEYS,
         unreadableDatabaseIds,
       ),
-      inboxRelated: await inboxRelatedItems(client, item, database.ownerModuleId),
+      inboxRelated: await inboxRelatedItems(client, item, database.ownerModuleId, unreadableDatabaseIds),
       ...(database.ownerModuleId === "emails" ? { thread: await mailThreadMessages(client, item.id) } : {}),
     },
     blob: database.ownerModuleId === "files" ? await itemBlob(client, item) : null,

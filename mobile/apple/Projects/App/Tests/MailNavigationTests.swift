@@ -127,7 +127,7 @@ final class MailNavigationTests: XCTestCase {
         try await window.show(AppScene(composition: scene))
         try await eventually { scene.navigation.stack(for: .overview) != nil }
 
-        scene.collectionsRouter.showProjectMailSignals(projectId: "p1")
+        scene.collectionsRouter(in: .overview).showProjectMailSignals(projectId: "p1")
         try await eventually { window.stackTitle == "Mail signals" }
         XCTAssertEqual(window.stackTitle, "Mail signals")
         XCTAssertFalse(window.presentsSheet)

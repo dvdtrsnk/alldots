@@ -593,18 +593,54 @@
         }
       }
     },
-    "internetAccount.autoSend.count" : {
+    "internetAccount.autoSend.count %lld" : {
       "localizations" : {
         "cs" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "v %lld projektech"
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "v %lld projektu"
+                }
+              },
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "v %lld projektech"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "v %lld projektech"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "v %lld projektech"
+                }
+              }
+            }
           }
         },
         "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "in %lld projects"
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "in %lld project"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "in %lld projects"
+                }
+              }
+            }
           }
         }
       }
@@ -3409,7 +3445,7 @@
         }
       }
     },
-    "usage.calls" : {
+    "usage.calls %lld" : {
       "localizations" : {
         "cs" : {
           "stringUnit" : {
@@ -3418,9 +3454,21 @@
           }
         },
         "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%lld calls"
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld call"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld calls"
+                }
+              }
+            }
           }
         }
       }
@@ -3581,6 +3629,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "tokens"
+          }
+        }
+      }
+    },
+    "usage.tokens.million" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ mil."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ M"
+          }
+        }
+      }
+    },
+    "usage.tokens.thousand" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ tis."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ k"
           }
         }
       }

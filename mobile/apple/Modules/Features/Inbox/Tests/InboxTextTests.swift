@@ -79,7 +79,9 @@ final class InboxTextTests: XCTestCase {
     }
 
     func testTodayIsAnIsoDay() {
-        let today = InboxFormatting.today(now: Date(timeIntervalSince1970: 1_800_000_000))
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let today = InboxFormatting.today(now: now)
+        XCTAssertEqual(today, IsoDay.string(from: now))
         XCTAssertNotNil(today.range(of: #"^\d{4}-\d{2}-\d{2}$"#, options: .regularExpression))
     }
 }

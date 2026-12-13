@@ -96,6 +96,27 @@ final class NavigationTests: XCTestCase {
     }
 
     @MainActor
+    func testAResetContextHoldsARouteForATabUntilItsNewStackRegisters() {
+        let context = NavigationContext()
+        let ended = StackSpy()
+        context.register(ended, for: .calendar)
+        var requested: [AppTab] = []
+        let subscription = context.tabRequests.sink { requested.append($0) }
+
+        context.reset()
+        context.whenShown(.calendar) { $0.push(.pending(title: "Event"), in: .calendar) }
+        XCTAssertNil(context.stack(for: .calendar))
+        XCTAssertEqual(requested, [.calendar])
+        XCTAssertTrue(ended.pushed.isEmpty)
+
+        let current = StackSpy()
+        context.register(current, for: .calendar)
+        XCTAssertEqual(current.pushed, [.pending(title: "Event")])
+        XCTAssertTrue(ended.pushed.isEmpty)
+        subscription.cancel()
+    }
+
+    @MainActor
     func testScenesDoNotShareNavigation() {
         let first = NavigationContext()
         let second = NavigationContext()

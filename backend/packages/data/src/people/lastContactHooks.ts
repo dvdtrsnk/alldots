@@ -3,7 +3,7 @@
 import type { ItemDeleteHook, ItemRestoreHook, ItemUpdateHook, RelationEdgeChangedHook } from "../chokePoint/hooks.js";
 import type { DatabaseRow } from "../types.js";
 import { EMAILS_MODULE_ID } from "../seed/emailModuleKeys.js";
-import { EVENTS_MODULE_ID, TRANSCRIPTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
+import { EVENTS_MODULE_ID, PEOPLE_MODULE_ID, TRANSCRIPTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import {
   enqueueLinkedPeopleLastContactRecompute,
   enqueuePersonLastContactRecompute,
@@ -38,7 +38,12 @@ export const peopleLastContactItemDeleteHook: ItemDeleteHook = async ({ client, 
   await enqueueLinkedPeopleLastContactRecompute(client, item.id);
 };
 
+/** A restored person is recomputed too: recomputes of a trashed person are dropped, so its date may be stale. */
 export const peopleLastContactItemRestoreHook: ItemRestoreHook = async ({ client, database, item }) => {
+  if (database.system && database.ownerModuleId === PEOPLE_MODULE_ID) {
+    await enqueuePersonLastContactRecompute(client, item.id);
+    return;
+  }
   if (!isSourceDatabase(database)) return;
   await enqueueLinkedPeopleLastContactRecompute(client, item.id);
 };

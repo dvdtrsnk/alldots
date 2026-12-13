@@ -7,7 +7,7 @@ import { enqueueJob, runOnce, type TaskList } from "@alldots/queue";
 import {
   createChokePoint,
   createModuleRegistryDriftCheckAction,
-  mergeModuleTaskList,
+  mergeModuleTaskListForAffinity,
   ORPHANED_OWNER_PROCESS_FINDING_KIND,
   runMigrations,
   type ChokePoint,
@@ -81,7 +81,7 @@ describe("e2e: cross-module scenario (module-contract issue #114)", () => {
     await chokePoint.createProperty({ databaseId: alphaDb.id, key: "value", name: "Value", type: "text" });
     await chokePoint.createProperty({ databaseId: betaDb.id, key: "sourceItemId", name: "Source item", type: "text" });
 
-    const taskList: TaskList = await mergeModuleTaskList({}, registry);
+    const taskList: TaskList = await mergeModuleTaskListForAffinity({}, registry, "api");
     await inTenantZero(() =>
       enqueueJob(pool, "e2eAlpha.ingest", { alphaDatabaseId: alphaDb.id, betaDatabaseId: betaDb.id, value: "hello" }),
     );

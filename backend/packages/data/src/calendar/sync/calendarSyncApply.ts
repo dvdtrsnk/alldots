@@ -22,7 +22,11 @@ import { CALENDAR_MODULE_ID } from "../calendarModuleId.js";
 import { createEventInCalendar } from "../defaultCalendarCreateHook.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY } from "../eventOccurrenceId.js";
 import { logger } from "../logger.js";
-import { SYNCED_EVENT_PROPERTY_KEYS } from "../syncedEventFields.js";
+import {
+  clearsRecurrenceReplacedByProviderRule,
+  EVENT_RECURRENCE_RULE_PROPERTY_KEY,
+  SYNCED_EVENT_PROPERTY_KEYS,
+} from "../syncedEventFields.js";
 import type { ItemRow } from "../../types.js";
 import { accountOwnAddresses, reconcileSyncedInvitations, type RestatedEvent } from "./syncedInvitations.js";
 import {
@@ -160,6 +164,8 @@ export function parseCalendarChanges(value: unknown): CalendarChanges {
 export interface FetchedCalendar {
   calendar: RemoteCalendar;
   changes: CalendarChanges;
+  /** The remote ids of the calendar's stored Events the fetch was made against; a full fetch cannot have listed others. */
+  knownRemoteIds: ReadonlySet<string>;
 }
 
 /** What the pass read before fetching; the apply goes ahead only while the tracked calendars still match it. */
@@ -237,8 +243,8 @@ export const REMOTE_EVENT_FIELD_KEYS = [
 
 /**
  * What `base_snapshot` stores: the provider's fields and participants as last applied, with the invitation identity
- * (`icalUid`, `sequence`, `selfStatus`) the provider reported, so a change of the account's own answer alone is a
- * change too.
+ * (`icalUid`, `sequence`, `selfStatus`) and whether guests may invite others (`guestsCanInviteOthers`) the provider
+ * reported, so a change of the account's own answer alone is a change too.
  */
 export function snapshotOf(
   event: Pick<
@@ -374,7 +380,8 @@ interface BatchOutcome {
  * Calendars: a new remote calendar becomes an account calendar with its `account` edge and a remote state without
  * cursor, so a pass that ends early leaves it tracked; a known one gets changed remote fields; one no longer listed
  * loses its remote state and the cleanup is queued. A full fetch deletes the stored Events of the window it did not
- * list, decided from the remote state read in the prepare step; Events outside the window stay.
+ * list that it was made against (`knownRemoteIds`), so an Event stored since, by a push, stays; Events outside the
+ * window stay.
  *
  * A batch takes the share locks of its calendars before any Event row, the order Event writes take them in, and
  * re-reads the remote state of its Events. An Event whose snapshot equals the fetched one writes nothing; one whose
@@ -456,7 +463,7 @@ async function preparePass(
   const targets: PassTarget[] = [];
   const notifiedCalendars: NotifiedCalendar[] = [];
   const accountName = textProperty(account.properties, "name") ?? "";
-  for (const { calendar, changes } of input.fetched) {
+  for (const { calendar, changes, knownRemoteIds } of input.fetched) {
     const existing = storedByRemoteId.get(calendar.remoteId);
     const remote = { remoteName: calendar.name, remoteColor: calendar.color, readOnly: calendar.readOnly };
     if (existing) {
@@ -484,7 +491,7 @@ async function preparePass(
           name: textProperty(existing.properties, "name") ?? calendar.name ?? accountName,
         });
       }
-      targets.push({ calendar, changes, calendarItemId: existing.calendarItemId, notify });
+      targets.push({ calendar, changes, knownRemoteIds, calendarItemId: existing.calendarItemId, notify });
       continue;
     }
     const created = await createItemWithClient(
@@ -523,7 +530,7 @@ async function preparePass(
       ctag: null,
     });
     // A calendar new to this pass is in its own first sync: its Events are not news.
-    targets.push({ calendar, changes, calendarItemId: created.id, notify: false });
+    targets.push({ calendar, changes, knownRemoteIds, calendarItemId: created.id, notify: false });
   }
   const listed = new Set(input.fetched.map(({ calendar }) => calendar.remoteId));
   const vanished = stored
@@ -542,7 +549,12 @@ async function preparePass(
     const upserted = new Set(changes.upserts.map((event) => event.remoteId));
     const deletions = changes.full
       ? storedEvents
-          .filter((event) => !upserted.has(event.remoteId) && withinWindow(event, input.window))
+          .filter(
+            (event) =>
+              target.knownRemoteIds.has(event.remoteId) &&
+              !upserted.has(event.remoteId) &&
+              withinWindow(event, input.window),
+          )
           .map((event) => event.remoteId)
       : changes.deletions.filter((remoteId) => !upserted.has(remoteId));
     const deleted = new Set(deletions);
@@ -793,11 +805,13 @@ async function applyEvent(
       if (existing) {
         const patch = providerChanges(event.fields, snapshotFields(existing.baseSnapshot), seriesItemId !== null);
         const notified = notify ? NOTIFIED_EVENT_FIELD_KEYS.filter((key) => Object.hasOwn(patch, key)) : [];
-        let news = false;
-        if (notified.length > 0) {
-          const before = await getItemById(client, ids.eventsDatabaseId, existing.eventItemId);
-          news = notified.some((key) => !isDeepStrictEqual(before?.properties[key] ?? null, patch[key]));
-        }
+        const replacesRule = Object.hasOwn(patch, EVENT_RECURRENCE_RULE_PROPERTY_KEY);
+        const before =
+          notified.length > 0 || replacesRule
+            ? await getItemById(client, ids.eventsDatabaseId, existing.eventItemId)
+            : null;
+        const news = notified.some((key) => !isDeepStrictEqual(before?.properties[key] ?? null, patch[key]));
+        if (replacesRule) Object.assign(patch, clearsRecurrenceReplacedByProviderRule(before?.properties));
         if (Object.keys(patch).length > 0) {
           await updateItemWithClient(
             client,

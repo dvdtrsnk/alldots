@@ -18,6 +18,8 @@ const journalEntryPropertiesSchema = z.strictObject({
   projectId: z.uuid().optional(),
 });
 
+export const JOURNAL_ENTRY_PROPERTY_KEYS: string[] = Object.keys(journalEntryPropertiesSchema.shape);
+
 export type JournalEntryProperties = z.infer<typeof journalEntryPropertiesSchema>;
 
 export function parseJournalEntryProperties(properties: Record<string, unknown>): JournalEntryProperties {

@@ -21,7 +21,10 @@ import { assertProposalVersion } from "./proposalPreconditions.js";
 const RECOMPUTE_MESSAGE = "The user asked for a new proposal; the proposal is being recomputed.";
 
 export interface RecomputeProposalInput {
-  /** A value other than the card's current `updatedAt` refuses the recompute with a `ConflictError`. */
+  /**
+   * A value other than the card's current `version` (the decimal counter string of the card row) refuses the recompute
+   * with a `ConflictError`.
+   */
   ifVersion?: string;
   actingUserId?: string;
 }

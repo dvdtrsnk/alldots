@@ -45,6 +45,8 @@ struct MediaItemContent: View {
             }
             Section {
                 Button(role: .destructive) { send(.deletion(.request)) } label: { Text("item.delete", bundle: .module) }
+                    .listRowButton()
+                    .foregroundStyle(Theme.Colors.destructive)
                     .accessibilityIdentifier(CollectionsIdentifiers.deleteButton)
             }
         }
@@ -138,7 +140,7 @@ private extension MediaItemContent {
     }
 
     func stars(of field: FieldView) -> Int {
-        if case .number(let value) = field.content { return Int(value.rounded()) }
+        if case .number(let value) = field.content { return Self.whole(value) ?? 0 }
         return 0
     }
 
@@ -155,18 +157,35 @@ private extension MediaItemContent {
 
     /// The rating of the source Semp took a film's details from, with its site.
     var sourceRating: String? {
-        guard let rating = field(MediaKeys.sourceRating), case .number(let value) = rating.content else { return nil }
-        var text = String(format: String(localized: "item.media.sourceRating", bundle: .module), Int(value.rounded()))
+        guard
+            let rating = field(MediaKeys.sourceRating),
+            case .number(let value) = rating.content,
+            let whole = Self.whole(value)
+        else { return nil }
+        var text = String(
+            format: String(localized: "item.media.sourceRating", bundle: .module),
+            locale: .current,
+            whole
+        )
         if case .link(let url)? = field(MediaKeys.sourceUrl)?.content, let host = URL(string: url)?.host() {
             text += " · " + host.replacingOccurrences(of: "www.", with: "")
         }
         return text
     }
+}
+
+// MARK: - Formatting
+extension MediaItemContent {
+
+    /// A stored number as a whole number, nil when it is not finite or does not fit an `Int`.
+    static func whole(_ value: Double) -> Int? {
+        Int(exactly: value.rounded())
+    }
 
     static func text(of field: FieldView) -> String? {
         switch field.content {
         case .text(let text): text.isEmpty ? nil : text
-        case .number(let value): String(Int(value.rounded()))
+        case .number(let value): whole(value).map { String($0) }
         case .choices(let options): options.first?.label
         default: nil
         }

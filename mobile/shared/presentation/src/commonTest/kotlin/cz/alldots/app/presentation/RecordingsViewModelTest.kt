@@ -91,10 +91,32 @@ class RecordingsViewModelTest : MainDispatcherTest() {
         runCurrent()
         val loaded = vm.state.value
         vm.onAction(RecordingsAction.Refresh)
-        assertEquals(loaded, vm.state.value)
+        assertEquals(loaded.copy(refreshing = true), vm.state.value)
         gate.complete(Unit)
         runCurrent()
         assertEquals(loaded, vm.state.value)
+        vm.close()
+    }
+
+    @Test fun `a refresh is refreshing until the read answers`() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val (vm, _) = viewModel(
+            { RepositoryResult.Content(listOf(entry("a"))) },
+            {
+                gate.await()
+                RepositoryResult.Content(listOf(entry("a"), entry("b")))
+            },
+        )
+        runCurrent()
+        assertEquals(false, vm.state.value.refreshing)
+        vm.onAction(RecordingsAction.Refresh)
+        runCurrent()
+        assertEquals(true, vm.state.value.refreshing)
+        assertEquals(listOf("a"), vm.state.value.recordings.map { it.id })
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(false, vm.state.value.refreshing)
+        assertEquals(listOf("a", "b"), vm.state.value.recordings.map { it.id })
         vm.close()
     }
 

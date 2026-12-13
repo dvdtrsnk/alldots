@@ -157,6 +157,97 @@ describe("refreshAndPersistAccessToken", () => {
     expect(await stored(itemId)).toBe("rt-1");
   });
 
+  describe("credential access log", () => {
+    interface AccessRow {
+      actor_type: string;
+      actor_id: string | null;
+      purpose: string;
+    }
+
+    async function accessRows(runtimePool: Pool, itemId: string): Promise<AccessRow[]> {
+      return runInTenant(getTenantZeroId(), () =>
+        withTransaction(runtimePool, async (client) => {
+          const { rows } = await client.query<AccessRow>(
+            "SELECT actor_type, actor_id, purpose FROM credential_access_log WHERE item_id = $1",
+            [itemId],
+          );
+          return rows;
+        }),
+      );
+    }
+
+    const failingRefreshes: { name: string; arrange: () => void; outcome: (err: unknown) => void }[] = [
+      {
+        name: "the provider rejects the grant",
+        arrange: () => fakeProvider({ valid: new Set(), rejectStatus: 400 }),
+        outcome: (err) => expect(err).toBeInstanceOf(MailReauthorizationRequiredError),
+      },
+      {
+        name: "the token request fails on the network",
+        arrange: () => vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("connect ECONNRESET"))),
+        outcome: (err) => expect(err).toBeInstanceOf(Error),
+      },
+      {
+        name: "persisting the rotated token fails",
+        arrange: () => {
+          fakeProvider({ rotate: () => "rt-rotated" });
+          failure.storeCredential = true;
+        },
+        outcome: (err) => expect(err).toMatchObject({ message: expect.stringContaining("Persisting") }),
+      },
+    ];
+
+    it.each(failingRefreshes)(
+      "keeps exactly one row of the refresh token read when $name",
+      async ({ arrange, outcome }) => {
+        const runtimePool = await createRuntimeRolePool(pool, "alldots_data");
+        try {
+          const itemId = await seed("rt-1");
+          arrange();
+          const err: unknown = await refreshInTenant(runtimePool, {
+            ...INPUT,
+            mailboxItemId: itemId,
+            actor: { actorType: "user", actorId: "user-1" },
+          }).catch((e: unknown) => e);
+          outcome(err);
+          expect(await accessRows(runtimePool, itemId)).toEqual([
+            { actor_type: "user", actor_id: "user-1", purpose: "test_sync" },
+          ]);
+        } finally {
+          await runtimePool.end();
+        }
+      },
+    );
+
+    it("records exactly one row for a successful refresh", async () => {
+      const runtimePool = await createRuntimeRolePool(pool, "alldots_data");
+      try {
+        const itemId = await seed("rt-1");
+        fakeProvider({ rotate: () => "rt-2" });
+        await refreshInTenant(runtimePool, { ...INPUT, mailboxItemId: itemId });
+        expect(await accessRows(runtimePool, itemId)).toEqual([
+          { actor_type: "sync_worker", actor_id: null, purpose: "test_sync" },
+        ]);
+      } finally {
+        await runtimePool.end();
+      }
+    });
+
+    it("records nothing when no credential is stored", async () => {
+      const runtimePool = await createRuntimeRolePool(pool, "alldots_data");
+      try {
+        const itemId = randomUUID();
+        fakeProvider({});
+        await expect(refreshInTenant(runtimePool, { ...INPUT, mailboxItemId: itemId })).rejects.toThrow(
+          /No OAuth credential/,
+        );
+        expect(await accessRows(runtimePool, itemId)).toEqual([]);
+      } finally {
+        await runtimePool.end();
+      }
+    });
+  });
+
   it("throws when no credential is stored, without calling the provider", async () => {
     const provider = fakeProvider({});
     await expect(refreshInTenant(pool, { ...INPUT, mailboxItemId: randomUUID() })).rejects.toThrow(

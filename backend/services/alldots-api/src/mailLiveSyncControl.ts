@@ -16,8 +16,7 @@ export interface MailLiveSyncControlBinding {
  * `restartAccount` and `stopMailbox` forward to the bound root, and then close the account's kept
  * IMAP sync session (`imapSessions`), hosted or not: both follow a replaced sign-in, Mail switched
  * off or a removal. Before binding, both refuse with a configuration error (a generic 500 through
- * the adapter; the removed-mailbox cleanup reports it as a failed step). `startMailbox` always
- * refuses: the root has no single-mailbox start.
+ * the adapter; the removed-mailbox cleanup reports it as a failed step).
  */
 export function createMailLiveSyncControl(
   imapSessions: Pick<ImapSessionPool, "closeAccount">,
@@ -25,11 +24,6 @@ export function createMailLiveSyncControl(
   let boundRoot: ControlledMailLiveSyncRoot | undefined;
   return {
     control: {
-      async startMailbox() {
-        throw new CustomRouteConfigurationError(
-          'custom route dependency "mailLiveSync.startMailbox" is not wired in this composition root yet',
-        );
-      },
       async stopMailbox(tenantId, mailboxItemId) {
         if (boundRoot === undefined) {
           throw new CustomRouteConfigurationError(

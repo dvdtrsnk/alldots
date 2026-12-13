@@ -50,9 +50,9 @@ import {
   markItemAutomationError,
   markItemAutomationNotFound,
   recordItemAutomationFailure,
-  setItemAutomationLocked,
   startItemAutomationAttempt,
 } from "../library/itemAutomationStore.js";
+import { lockItemAutomation } from "../testSupport/libraryAutomationFixtures.js";
 import {
   enqueueLibraryMetadataProcessing,
   handleProcessLibraryMetadataTask,
@@ -432,7 +432,7 @@ describe("library module", () => {
     const entered = await newItem("books", { name: "Entered", author: "User" });
     const locked = await newItem("books", { name: "Locked" });
     const lockedBefore = await propertiesOf(locked.databaseId, locked.itemId);
-    await withTransaction(pool, (client) => setItemAutomationLocked(client, locked.itemId, true));
+    await withTransaction(pool, (client) => lockItemAutomation(client, locked.itemId));
     for (const { databaseId, itemId } of [empty, entered, locked]) {
       await processMetadata(itemId, databaseId, config, async () => ({ author: "Fetched", year: 2020 }));
     }
@@ -454,7 +454,7 @@ describe("library module", () => {
     const { databaseId, itemId } = await newItem("books");
     const before = await propertiesOf(databaseId, itemId);
     await processMetadata(itemId, databaseId, { authorKey: "author" }, async () => {
-      await withTransaction(pool, (client) => setItemAutomationLocked(client, itemId, true));
+      await withTransaction(pool, (client) => lockItemAutomation(client, itemId));
       return { author: "Fetched" };
     });
     expect(await propertiesOf(databaseId, itemId)).toEqual(before);
@@ -848,15 +848,22 @@ describe("library module", () => {
       expect(removed).toEqual([written[1]]);
       expect(await readFile(join(root!, written[0]!))).toEqual(JPEG);
 
-      await expect(
-        processMetadata(
-          rollback.itemId,
-          rollback.databaseId,
-          { coverKey: "missingProperty" },
-          async () => ({ status: "found", cover: { mimeType: "image/jpeg", bytes: Buffer.from([1, 2, 3]) } }),
-          storage,
-        ),
-      ).rejects.toThrow("Library metadata processing failed");
+      queueLogChunks.length = 0;
+      const failure = await processMetadata(
+        rollback.itemId,
+        rollback.databaseId,
+        { coverKey: "missingProperty" },
+        async () => ({ status: "found", cover: { mimeType: "image/jpeg", bytes: Buffer.from([1, 2, 3]) } }),
+        storage,
+      ).then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+      expect(failure).toMatchObject({ message: "Library metadata processing failed", cause: expect.any(Error) });
+      expect((await automationOf(rollback.itemId))?.errorCode).toBe("unknown");
+      expect(libraryJobLogRecords()).toMatchObject([
+        { msg: "Library metadata processing failed", itemId: rollback.itemId, failureCode: "unknown" },
+      ]);
       expect(written).toHaveLength(3);
       expect(removed).toEqual([written[1], written[2]]);
       expect(await propertiesOf(rollback.databaseId, rollback.itemId)).not.toHaveProperty("missingProperty");
@@ -866,7 +873,7 @@ describe("library module", () => {
         locked.databaseId,
         {},
         async () => {
-          await withTransaction(pool, (client) => setItemAutomationLocked(client, locked.itemId, true));
+          await withTransaction(pool, (client) => lockItemAutomation(client, locked.itemId));
           return { status: "found", cover: { mimeType: "image/jpeg", bytes: JPEG } };
         },
         storage,
@@ -1051,6 +1058,14 @@ describe("library module", () => {
     });
   });
 
+  /** The records the library metadata job logged since `queueLogChunks` was last cleared. */
+  function libraryJobLogRecords(): Array<Record<string, unknown>> {
+    return queueLogChunks
+      .flatMap((chunk) => chunk.split("\n").filter(Boolean))
+      .map((line) => z.object({ name: z.string() }).passthrough().parse(JSON.parse(line)))
+      .filter((record) => record.name === "library-metadata");
+  }
+
   /** Drains the queue and returns the queue logger's "Queue job failed" records (where the worker's failure log goes) as JSON lines. */
   async function drainCapturingErrors(fetcher: LibraryMetadataFetcher): Promise<string> {
     queueLogChunks.length = 0;
@@ -1091,8 +1106,19 @@ describe("library module", () => {
     expect(captured).not.toContain("private-provider-secret");
     expect(captured).not.toContain("https://secret.invalid");
     const automation = await automationOf(itemId);
-    expect(automation).toMatchObject({ status: "error", error: "Library metadata processing failed", attempts: 1 });
+    expect(automation).toMatchObject({
+      status: "error",
+      errorCode: "unknown",
+      error: "Library metadata processing failed",
+      attempts: 1,
+    });
     expect(JSON.stringify(automation)).not.toContain("private-provider-secret");
+    const logged = libraryJobLogRecords();
+    expect(logged).toMatchObject([
+      { msg: "Library metadata fetcher threw", itemId, errorName: "Error" },
+      { msg: "Library metadata processing failed", itemId, errorName: "Error", failureCode: "unknown" },
+    ]);
+    expect(JSON.stringify(logged)).not.toContain("private-provider-secret");
   });
 
   it("writes an automation_error notification on failure, deduped by job id but not across distinct failing jobs", async () => {
@@ -1150,7 +1176,7 @@ describe("library module", () => {
     // (`ensureItemAutomation` is a no-op once the row exists).
     await withTransaction(pool, async (client) => {
       await ensureItemAutomation(client, itemId);
-      await setItemAutomationLocked(client, itemId, true);
+      await lockItemAutomation(client, itemId);
     });
     let called = false;
     await drainQueue(libraryRegistry(), async () => {
@@ -1201,7 +1227,7 @@ describe("library module", () => {
         await markItemAutomationError(client, errored, "sourceUnavailable", "sourceUnavailable", "openLibrary");
         await markItemAutomationNotFound(client, missing, "openLibrary");
         await markItemAutomationDone(client, found, "openLibrary");
-        await setItemAutomationLocked(client, locked, true);
+        await lockItemAutomation(client, locked);
       }),
     );
     await inTenantZero(() =>
@@ -1315,7 +1341,7 @@ describe("library module", () => {
 
   it("startItemAutomationAttempt returns null and changes nothing on a locked or absent row", async () => {
     const { itemId } = await newItem("books");
-    await tx((client) => setItemAutomationLocked(client, itemId, true));
+    await tx((client) => lockItemAutomation(client, itemId));
     expect(await tx((client) => startItemAutomationAttempt(client, itemId))).toBeNull();
     expect(await automationOf(itemId)).toMatchObject({ status: "locked", attempts: 0, lastAttemptAt: null });
     const absentId = "00000000-0000-4000-8000-000000000000";
@@ -1331,20 +1357,9 @@ describe("library module", () => {
       expect(await tx((client) => recordItemAutomationFailure(client, itemId, error, status))).toBe(true);
       expect(await automationOf(itemId)).toMatchObject({ status, error, attempts: 0 });
     }
-    await tx((client) => setItemAutomationLocked(client, itemId, true));
+    await tx((client) => lockItemAutomation(client, itemId));
     expect(await tx((client) => recordItemAutomationFailure(client, itemId, "ignored", "error"))).toBe(false);
     expect(await automationOf(itemId)).toMatchObject({ status: "locked", error: "permanent" });
-  });
-
-  it("unlocking a row only transitions it if it was actually locked, never clobbering 'done'/'error'", async () => {
-    const { itemId } = await newItem("books");
-    await tx((client) => markItemAutomationDone(client, itemId));
-    // Unlocking a row that was never locked (already 'done') is a no-op, not a reset to 'pending'.
-    expect((await tx((client) => setItemAutomationLocked(client, itemId, false))).status).toBe("done");
-    // Locking then unlocking does reach 'pending' — the one real lock/unlock transition.
-    await tx((client) => setItemAutomationLocked(client, itemId, true));
-    expect((await automationOf(itemId))?.status).toBe("locked");
-    expect((await tx((client) => setItemAutomationLocked(client, itemId, false))).status).toBe("pending");
   });
 });
 

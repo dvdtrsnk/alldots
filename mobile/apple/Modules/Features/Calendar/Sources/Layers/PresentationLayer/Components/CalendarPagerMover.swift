@@ -17,6 +17,8 @@ final class CalendarPagerMover {
     private var catcher: TouchCatcher?
     private var link: CADisplayLink?
     private var playing: Playing?
+    /// Counts the moves played, so the completion of one that was replaced never ends the one that replaced it.
+    private var generation = 0
     var onFrame: ((CGFloat) -> Void)?
     /// A touch caught the move under way, the pages resting where they were drawn.
     var onCatch: (() -> Void)?
@@ -64,7 +66,8 @@ final class CalendarPagerMover {
         animation.duration = duration
         animation.calculationMode = .linear
         animation.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
-        let id = (playing?.id ?? 0) + 1
+        generation += 1
+        let id = generation
         playing = Playing(id: id, completion: completion)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -230,9 +233,15 @@ struct CalendarPagerScrollFinder: UIViewRepresentable {
 
     func updateUIView(_ view: FinderView, context: Context) {}
 
+    /// The callbacks hold the pager, which holds the mover, so they are dropped with the finder.
+    static func dismantleUIView(_ view: FinderView, coordinator: ()) {
+        view.mover.onFrame = nil
+        view.mover.onCatch = nil
+    }
+
     final class FinderView: UIView {
 
-        private let mover: CalendarPagerMover
+        let mover: CalendarPagerMover
         private let tracker: CalendarPagerTracker
 
         init(mover: CalendarPagerMover, tracker: CalendarPagerTracker) {

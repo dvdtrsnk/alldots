@@ -36,7 +36,7 @@ data class CalendarRow(
 
 /**
  * An internet account whose calendars the list shows, in the order of the sections. [name], [provider] (`gmail`,
- * `outlook`, `icloud`, `imap`) and the primary [address] are `null` when the accounts could not be read or the account
+ * `outlook`, `icloud`, `generic`) and the primary [address] are `null` when the accounts could not be read or the account
  * is not among them; [status] is then `null` too. An account without an address has a `null` [address] as well.
  */
 data class CalendarAccountSection(

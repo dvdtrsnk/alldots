@@ -53,7 +53,7 @@ final class OverviewRoutingTests: XCTestCase {
         let overview = OverviewStackSpy()
         context.register(overview, for: .overview)
         AppOverviewRouter(context: context).show(.project(id: "p"))
-        XCTAssertEqual(overview.pushed, [.collectionItem(itemId: "p", databaseKey: "projects")])
+        XCTAssertEqual(overview.pushed, [.collectionItem(itemId: "p", databaseKey: "projects", tab: .overview)])
     }
 
     @MainActor
@@ -62,7 +62,7 @@ final class OverviewRoutingTests: XCTestCase {
         let overview = OverviewStackSpy()
         context.register(overview, for: .overview)
         AppOverviewRouter(context: context).show(.allProjects)
-        XCTAssertEqual(overview.pushed, [.collection(.whole(databaseKey: "projects", databaseId: nil))])
+        XCTAssertEqual(overview.pushed, [.collection(.whole(databaseKey: "projects", databaseId: nil), tab: .overview)])
     }
 
     @MainActor
@@ -74,7 +74,7 @@ final class OverviewRoutingTests: XCTestCase {
         router.show(.collection(ownerModuleId: "books", databaseId: "d1"))
         XCTAssertEqual(
             overview.pushed,
-            [.collection(.whole(databaseKey: nil, databaseId: "d1", ownerModuleId: "books"))],
+            [.collection(.whole(databaseKey: nil, databaseId: "d1", ownerModuleId: "books"), tab: .overview)],
             "The row names its module, so the screen knows whose switch it leaves for before it has read the schema"
         )
     }
@@ -129,9 +129,9 @@ final class OverviewRoutingTests: XCTestCase {
         XCTAssertEqual(
             overview.pushed,
             [
-                .collectionItem(itemId: "p1", databaseKey: "projects"),
-                .collectionItem(itemId: "c1", databaseKey: nil),
-                .collectionItem(itemId: "f1", databaseKey: nil),
+                .collectionItem(itemId: "p1", databaseKey: "projects", tab: .overview),
+                .collectionItem(itemId: "c1", databaseKey: nil, tab: .overview),
+                .collectionItem(itemId: "f1", databaseKey: nil, tab: .overview),
                 .mailThread(threadId: "t1", tab: .overview)
             ]
         )

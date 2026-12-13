@@ -46,12 +46,12 @@ import { createInboxCardsCountRouteHandler, createInboxCardsRouteHandler } from 
 import {
   COMPUTING_TIMEOUT_MS,
   INBOX_CARDS_LIMIT,
-  countOpenInboxCards,
   isComputingTimedOut,
   listInboxCards,
   type InboxCard,
   type InboxCardList,
 } from "../inboxCardsStore.js";
+import { countOpenInboxCards } from "../openInboxCount.js";
 import type { ProposalStep } from "../proposalEnvelope.js";
 import type { ItemRow } from "../../types.js";
 

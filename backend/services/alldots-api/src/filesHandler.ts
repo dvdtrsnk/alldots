@@ -22,11 +22,7 @@ import { statusForError, toErrorResponseBody } from "./adapter/errorContract.js"
 import { sendJson } from "./adapter/http.js";
 import { logger } from "./logger.js";
 
-/**
- * The storage key's last path component is `<uuid>-<safeFilename>` (37 bytes of uuid and separator)
- * and sanitizing does not bound length, so this leaves headroom under Linux's 255-byte `NAME_MAX`
- * and refuses here instead of an `ENAMETOOLONG` 500.
- */
+/** An over-long `X-Filename` is refused at the edge with a 400; the storage key's name is bounded separately by `safeStorageFilename`. */
 const MAX_FILENAME_BYTES = 200;
 
 /**

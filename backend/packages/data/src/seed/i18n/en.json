@@ -33,6 +33,7 @@
   "inbox.recordingCard.defaultName.undated": "Recording",
   "semp.thread.itemTitle": "Edit: {itemName}",
   "collection.custom.searchPlaceholder": "Search collection",
+  "collection.custom.titlePropertyName": "Name",
 
   "database.projects.name": "Projects",
   "database.projects.searchPlaceholder": "Search projects",

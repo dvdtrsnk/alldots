@@ -9,6 +9,6 @@ export const SERVER_INFO_ROUTES: RouteMatrixEntry[] = [
     public: true,
     tenancy: "anonymous",
     publicReason:
-      "Issue #1355: clients must confirm a server address before they have a session; the body contains only the product name.",
+      "Clients must confirm a server address before they have a session; the body contains only the product name.",
   },
 ];

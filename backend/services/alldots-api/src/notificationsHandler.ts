@@ -9,6 +9,7 @@ import {
   listUnreadNotificationsForUser,
   visitNotification,
   markAllNotificationsRead,
+  describeModuleToolFailure,
 } from "@alldots/data";
 import { runInTenant } from "@alldots/shared";
 import { authenticateRequest } from "./authHandler.js";
@@ -112,7 +113,10 @@ export function createNotificationsRequestListener(pool: Pool) {
         sendJson(res, err.status, toPublicErrorBody(err));
         return;
       }
-      logger.error({ err, method: req.method, path: url.pathname }, "Unexpected error handling request");
+      logger.error(
+        { ...describeModuleToolFailure(err), method: req.method, path: url.pathname },
+        "Unexpected error handling request",
+      );
       sendJson(res, 500, { error: "Internal server error" });
     }
   }
@@ -124,7 +128,7 @@ export function createNotificationsRequestListener(pool: Pool) {
    */
   return function handleRequestSafely(req: IncomingMessage, res: ServerResponse): void {
     handleRequest(req, res).catch((err: unknown) => {
-      logger.error({ err }, "Unhandled error in the request listener");
+      logger.error(describeModuleToolFailure(err), "Unhandled error in the request listener");
       if (res.headersSent) {
         res.end();
         return;

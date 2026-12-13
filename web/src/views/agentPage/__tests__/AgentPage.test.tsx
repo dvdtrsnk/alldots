@@ -31,7 +31,7 @@ function stubMcpOperations(): McpAgentPageOperations {
     listMcpToolGrants: vi.fn(async () => []),
     setMcpToolGrant: vi.fn(async (input) => ({ granted: input.granted })),
     reclassifyMcpTool: vi.fn(async (input) => ({
-      riskClass: input.riskClass ?? "low",
+      riskClass: input.riskClass ?? "read",
       requiresApproval: input.requiresApproval ?? false,
     })),
   };

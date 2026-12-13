@@ -15,7 +15,7 @@ import {
 export const SYNC_MODES = ["imap", "gmail_api", "graph_api"] as const;
 export type SyncMode = (typeof SYNC_MODES)[number];
 
-/** Gmail and Outlook default to their native APIs, everything else to IMAP. Only `setSyncMode` changes an existing account's mode. */
+/** Gmail and Outlook default to their native APIs, everything else to IMAP. */
 export function defaultSyncModeForProvider(provider: string): SyncMode {
   switch (provider) {
     case "gmail":
@@ -332,10 +332,6 @@ export async function lockMailAccountSyncPause(client: Queryable, itemId: string
     [itemId],
   );
   return rows[0]?.paused_at_exact ?? null;
-}
-
-export async function setSyncMode(client: Queryable, itemId: string, syncMode: SyncMode): Promise<void> {
-  await client.query(`UPDATE mail_account_sync_state SET sync_mode = $2 WHERE item_id = $1`, [itemId, syncMode]);
 }
 
 /**
@@ -799,19 +795,6 @@ export async function recordConnectionLimitBackoff(
   random: RandomSource = Math.random,
 ): Promise<void> {
   await recordFailureWithBackoff(client, itemId, error, failureKind, baseDelaySeconds * 1000, random);
-}
-
-/** Repairs one bounded page of unclassified stored errors after the normal sweep enqueues. */
-export async function classifyUnclassifiedMailSyncErrors(client: Queryable): Promise<void> {
-  await client.query(`WITH page AS (
-    SELECT tenant_id, item_id FROM mail_account_sync_state
-    WHERE tenant_id = app_tenant_default() AND last_error IS NOT NULL
-      AND last_activity_at IS NULL AND last_failure_kind IS NULL
-    ORDER BY item_id LIMIT 200 FOR UPDATE SKIP LOCKED
-  )
-  UPDATE mail_account_sync_state AS state SET last_failure_kind = 'other'
-  FROM page WHERE state.tenant_id = page.tenant_id AND state.item_id = page.item_id
-    AND state.last_error IS NOT NULL AND state.last_activity_at IS NULL AND state.last_failure_kind IS NULL`);
 }
 
 /**

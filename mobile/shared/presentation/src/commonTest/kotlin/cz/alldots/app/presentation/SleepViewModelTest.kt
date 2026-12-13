@@ -288,7 +288,8 @@ class SleepViewModelTest : MainDispatcherTest() {
 
     @Test fun `changes made while one is written are ignored`() = runTest(dispatcher) {
         val gate = CompletableDeferred<Unit>()
-        val repository = FakeSleepRepository(sleepContent())
+        val written = sleepOverview(settings = sleepSettings().copy(alarmSnooze = false))
+        val repository = FakeSleepRepository(sleepContent(), sleepContent(written))
         val vm = sleep(repository)
         runCurrent()
         repository.gate = gate
@@ -301,6 +302,30 @@ class SleepViewModelTest : MainDispatcherTest() {
         assertEquals(SleepScreen.MAIN, vm.state.value.screen)
         gate.complete(Unit)
         runCurrent()
+        assertEquals(1, repository.writes.size)
+        vm.close()
+    }
+
+    @Test fun `a failed read after a written change is a load failure and not a failed save`() = runTest(dispatcher) {
+        val written = sleepOverview(settings = sleepSettings().copy(muteSemp = false))
+        val repository = FakeSleepRepository(sleepContent(), sleepUnavailable(), sleepContent(written))
+        val vm = sleep(repository)
+        runCurrent()
+        vm.onAction(SleepAction.SetSwitch(SleepSwitch.MUTE_SEMP, on = false))
+        vm.onAction(SleepAction.CommitSettings)
+        runCurrent()
+        val state = vm.state.value
+        assertFalse(state.saveFailed)
+        assertNull(state.saveFailure)
+        assertEquals(SleepPhase.ERROR, state.phase)
+        assertEquals(FailureKind.UNAVAILABLE, state.failure)
+        assertFalse(state.saving)
+        assertEquals(1, repository.writes.size)
+        vm.onAction(SleepAction.Retry)
+        runCurrent()
+        assertEquals(SleepPhase.READY, vm.state.value.phase)
+        assertNull(vm.state.value.failure)
+        assertFalse(vm.state.value.muteSemp)
         assertEquals(1, repository.writes.size)
         vm.close()
     }

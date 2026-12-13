@@ -13,9 +13,6 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 
-private const val MIN_CONNECTIONS = 1
-private const val MAX_CONNECTIONS = 15
-
 /**
  * One internet account: its Mail and Calendars switches with what each service is doing, its name and connection
  * limit, a calendar sync on request, and its removal.
@@ -187,7 +184,7 @@ class InternetAccountViewModel internal constructor(
     private fun stepLimit(delta: Int) {
         val account = state.value.account
         if (account == null || !account.connectionLimitApplies) return
-        val limit = (account.connectionLimit + delta).coerceIn(MIN_CONNECTIONS, MAX_CONNECTIONS)
+        val limit = (account.connectionLimit + delta).coerceIn(account.minConnectionLimit, account.maxConnectionLimit)
         if (limit != account.connectionLimit) {
             change(account.copy(connectionLimit = limit), account) { mailboxes.setConnectionLimit(accountId, limit) }
         }

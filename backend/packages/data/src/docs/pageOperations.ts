@@ -270,9 +270,15 @@ function isOnPath(page: PlannedPage, sourceId: string): boolean {
   return false;
 }
 
+function isChildOf(item: ItemRow, parentItemId: string): boolean {
+  const parent: unknown = item.properties.parentItemId;
+  return typeof parent === "string" && parent.toLowerCase() === parentItemId;
+}
+
 /**
  * Breadth first, without writing. A `page` block naming an ancestor on the current path is dropped (it would never
- * end), as is one naming no live Pages item. A page named by two blocks is planned once per block.
+ * end), as is one naming no live Pages item or a page that is not a child of the page being planned. A page named by
+ * two blocks is planned once per block.
  */
 async function planPageCopy(client: PoolClient, original: ItemRow, rootTitle: string): Promise<PlannedPage> {
   const root: PlannedPage = { sourceId: original.id, title: rootTitle, parent: null, blocks: [] };
@@ -282,7 +288,7 @@ async function planPageCopy(client: PoolClient, original: ItemRow, rootTitle: st
     const namedIds = blocks.flatMap((block) => namedPageId(block) ?? []);
     const livePages = new Map(
       (await getItemsByIds(client, [...new Set(namedIds)]))
-        .filter((item) => item.databaseId === original.databaseId)
+        .filter((item) => item.databaseId === original.databaseId && isChildOf(item, page.sourceId))
         .map((item) => [item.id, item]),
     );
     for (const block of blocks) {
@@ -407,13 +413,13 @@ export async function renamePageWithClient(
   if (!page || page.deletedAt !== null) {
     throw new NotFoundError("Item not found", { resource: "item", itemId: input.pageItemId });
   }
-  if (storedTitle(page) === title) return { pageItemId: page.id, title };
-
-  await updateItemWithClient(
-    client,
-    { databaseId: page.databaseId, itemId: page.id, propertiesPatch: { title } },
-    { allowedSystemKeys: ["title"], systemOwnerProcess: PAGES_MODULE_ID },
-  );
+  if (storedTitle(page) !== title) {
+    await updateItemWithClient(
+      client,
+      { databaseId: page.databaseId, itemId: page.id, propertiesPatch: { title } },
+      { allowedSystemKeys: ["title"], systemOwnerProcess: PAGES_MODULE_ID },
+    );
+  }
   const parentDoc = parent ? await getDocByItemId(client, parent.id) : null;
   if (parentDoc) {
     await mutateDocWithClient(client, parentDoc.id, origin, (doc) => retitlePageBlock(doc, page.id, title));

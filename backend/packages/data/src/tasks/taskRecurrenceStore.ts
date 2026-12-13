@@ -17,8 +17,7 @@ const templateSchema = z
     timeFrom: z.string().nullable(),
     timeTo: z.string().nullable(),
     notifications: z.boolean(),
-    // Templates stored before the property existed have no `alarm`; they ring no alarm.
-    alarm: z.boolean().default(false),
+    alarm: z.boolean(),
     flagged: z.boolean(),
     description: z.string().nullable(),
   })
@@ -206,23 +205,6 @@ export async function moveTaskRecurrenceToItem(client: PoolClient, seriesId: str
   requireAffectedRows(result, "task_recurrence series row");
 }
 
-/** Run holding the series row lock, so a concurrent advance cannot create the occurrence before the caller's write. */
-export async function hasSeriesOccurrence(
-  client: PoolClient,
-  databaseId: string,
-  seriesId: string,
-  occurrenceDate: string,
-): Promise<boolean> {
-  const { rows } = await client.query<{ id: string }>(
-    `SELECT id FROM items
-     WHERE database_id = $1 AND deleted_at IS NULL
-       AND properties->>'seriesId' = $2 AND properties->>'occurrenceDate' = $3
-     LIMIT 1`,
-    [databaseId, seriesId, occurrenceDate],
-  );
-  return rows.length > 0;
-}
-
 /**
  * Turns the rule off because the series was trashed and records the instance it pointed at in
  * `trashed_active_item_id`. A rule already off is left alone. Returns whether this call turned it off. Call
@@ -253,10 +235,6 @@ export async function reactivateTaskRecurrenceAfterTrash(
     [seriesId, itemId],
   );
   return (result.rowCount ?? 0) > 0;
-}
-
-export async function setTaskRecurrenceActive(client: Queryable, itemId: string, active: boolean): Promise<void> {
-  await client.query(`UPDATE task_recurrence SET active = $2 WHERE item_id = $1`, [itemId, active]);
 }
 
 /** Records that the series skipped `dates`, so the projection shows no occurrence there. Call holding the series row lock. */

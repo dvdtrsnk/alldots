@@ -1,17 +1,39 @@
 import type { PoolClient } from "pg";
 import { z } from "zod";
+import type { ModuleRegistry } from "@alldots/module-registry";
 import type { ItemCreateHook, ItemUpdateHook } from "../chokePoint/hooks.js";
 import { visibleDatabaseIds } from "../chokePoint/itemsStore.js";
 import { listPropertiesByDatabase } from "../chokePoint/propertiesStore.js";
+import { getTenantUserLocale } from "../auth/usersStore.js";
 import { requireAffectedRows } from "../db/pool.js";
-import { createCatalogResolver, toManifestLocale } from "../manifest/catalogResolution.js";
+import { createCatalogResolver, toManifestLocale, type CatalogResolver } from "../manifest/catalogResolution.js";
 import { loadFullModuleRegistry } from "../manifest/fullModuleRegistry.js";
 import { EMAILS_MODULE_ID } from "../seed/emailModuleKeys.js";
 import { COMPANIES_MODULE_ID, PEOPLE_MODULE_ID, PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { buildItemSearchBody, buildItemSearchDocument } from "./itemSearchDocument.js";
 
-const SEARCH_VECTOR_SQL = "to_tsvector('czech', $3) || to_tsvector('czech_simple', $3)";
+/**
+ * Code points of the search document the vector covers. Postgres refuses a tsvector over 1 MiB and a text
+ * property is unbounded, so without this a long pasted text would make the storing statement fail. The page
+ * text (at most 100,000 characters) and the properties around it fit. The stored properties and `body` stay whole.
+ */
+const ITEM_SEARCH_MAX_CODE_POINTS = 150_000;
+const INDEXED_DOCUMENT_SQL = `left($3::text, ${ITEM_SEARCH_MAX_CODE_POINTS})`;
+const SEARCH_VECTOR_SQL = `to_tsvector('czech', ${INDEXED_DOCUMENT_SQL}) || to_tsvector('czech_simple', ${INDEXED_DOCUMENT_SQL})`;
 const jsonObject = z.record(z.string(), z.unknown());
+
+let searchRegistryPromise: Promise<{ registry: ModuleRegistry; catalogResolver: CatalogResolver }> | undefined;
+
+/** Built once per process; a failed load is not cached, so the next call retries. */
+function getSearchRegistry(): Promise<{ registry: ModuleRegistry; catalogResolver: CatalogResolver }> {
+  searchRegistryPromise ??= loadFullModuleRegistry()
+    .then(async (registry) => ({ registry, catalogResolver: await createCatalogResolver(registry) }))
+    .catch((error: unknown) => {
+      searchRegistryPromise = undefined;
+      throw error;
+    });
+  return searchRegistryPromise;
+}
 
 interface SearchItemDbRow {
   id: string;
@@ -89,14 +111,11 @@ export async function indexItem(
   const item = rows[0];
   if (!item) return;
 
-  const registry = await loadFullModuleRegistry();
+  const { registry, catalogResolver } = await getSearchRegistry();
   const descriptor = (await registry.getDatabases()).find((db) => db.key === item.owner_module_id);
   const properties = await listPropertiesByDatabase(client, item.database_id);
-  const { rows: users } = await client.query<{ locale: string }>(
-    `SELECT locale FROM users WHERE tenant_id = (SELECT app_tenant_default()) ORDER BY created_at, id LIMIT 1`,
-  );
-  const locale = toManifestLocale(users[0]?.locale ?? "cs");
-  const catalogs = await (await createCatalogResolver(registry)).getCatalogsForDbKey(item.owner_module_id);
+  const locale = toManifestLocale((await getTenantUserLocale(client)) ?? "cs");
+  const catalogs = await catalogResolver.getCatalogsForDbKey(item.owner_module_id);
   const linked = await relatedTitles(client, [itemId], databaseIds, descriptor?.searchFields ?? [], [
     PROJECTS_MODULE_ID,
     PEOPLE_MODULE_ID,

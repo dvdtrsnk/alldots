@@ -32,6 +32,12 @@ export const queueJobEnvelopeSchema = z.object({
 });
 export type QueueJobEnvelope = z.infer<typeof queueJobEnvelopeSchema>;
 
+export function requireStringPayloadField(payload: unknown, field: string): string {
+  const value = (payload as Record<string, unknown> | null)?.[field];
+  if (typeof value !== "string") throw new Error(`Job payload missing string field '${field}'`);
+  return value;
+}
+
 /** Task identifiers owned by core; module task names are merged in at runtime by the module registry. */
 export const CORE_TASK_NAMES = {
   ITEM_SEARCH_BACKFILL: "itemSearchBackfill",
@@ -51,8 +57,6 @@ export const CORE_TASK_NAMES = {
   ROLLUP_RECOMPUTE_FULL: "rollupRecomputeFull",
   PROPERTY_TYPE_MIGRATION: "propertyTypeMigration",
   DOC_COMPACTION_SWEEP: "docCompactionSweep",
-  // Declared so the affinity catalog is complete; no handler or enqueue routing exists yet.
-  DOC_HISTORY_SQUASH: "docHistorySquash",
   DOC_HISTORY_CLEANUP: "docHistoryCleanup",
   LIBRARY_METADATA_PROCESS: "processLibraryMetadata",
   MAIL_ACCOUNT_SYNC: "mailAccountSync",
@@ -75,8 +79,6 @@ export const CORE_TASK_NAMES = {
   ITEM_TRASH_PURGE_SWEEP: "itemTrashPurgeSweep",
   // Every-minute internal-degradation check (process staleness, backlog, failed jobs, mailbox sync staleness).
   OBSERVABILITY_CHECK_SYSTEM: "observabilityCheckSystem",
-  // The daily trash purge crontab entry, scheduled alongside `itemTrashPurgeSweep`.
-  TRASH_PURGE: "trashPurge",
   // Enqueued for a standalone audio Files item or `POST /api/transcriptions`.
   TRANSCRIPTION_JOB: "transcriptionJob",
   TRANSCRIPTION_CREATE: "transcriptionCreate",
@@ -99,6 +101,9 @@ export const CORE_TASK_NAMES = {
   MAIL_OAUTH_STATES_SWEEP: "mailOauthStatesSweep",
   // Deletes external sign-in states and app handoff codes expired for over an hour.
   EXTERNAL_SIGN_IN_STATES_SWEEP: "externalSignInStatesSweep",
+  // Deletes password reset and email change tokens expired for over a day, and the login attempts of email+IP pairs idle
+  // for 90 days.
+  AUTH_RECORDS_SWEEP: "authRecordsSweep",
   // Deletes the bodies of older messages fetched on demand once their seven days are over.
   MAIL_CONTENT_CACHE_SWEEP: "mailContentCacheSweep",
   // Deletes pre-checkpoint agent_run_events rows past retention.
@@ -176,7 +181,6 @@ export const CORE_TASK_AFFINITY: Record<CoreTaskName, TaskAffinity> = {
   [CORE_TASK_NAMES.ROLLUP_RECOMPUTE_FULL]: "api",
   [CORE_TASK_NAMES.PROPERTY_TYPE_MIGRATION]: "api",
   [CORE_TASK_NAMES.DOC_COMPACTION_SWEEP]: "api",
-  [CORE_TASK_NAMES.DOC_HISTORY_SQUASH]: "api",
   [CORE_TASK_NAMES.DOC_HISTORY_CLEANUP]: "api",
   [CORE_TASK_NAMES.LIBRARY_METADATA_PROCESS]: "api",
   [CORE_TASK_NAMES.MAIL_ACCOUNT_SYNC]: "api",
@@ -190,7 +194,6 @@ export const CORE_TASK_AFFINITY: Record<CoreTaskName, TaskAffinity> = {
   [CORE_TASK_NAMES.PUSH_BADGE_REFRESH]: "api",
   [CORE_TASK_NAMES.ITEM_TRASH_PURGE_SWEEP]: "api",
   [CORE_TASK_NAMES.OBSERVABILITY_CHECK_SYSTEM]: "api",
-  [CORE_TASK_NAMES.TRASH_PURGE]: "api",
   [CORE_TASK_NAMES.TRANSCRIPTION_JOB]: "transcribe",
   [CORE_TASK_NAMES.TRANSCRIPTION_CREATE]: "transcribe",
   [CORE_TASK_NAMES.TRANSCRIPT_CARD_RECOMPUTE]: "transcribe",
@@ -202,6 +205,7 @@ export const CORE_TASK_AFFINITY: Record<CoreTaskName, TaskAffinity> = {
   [CORE_TASK_NAMES.MCP_SERVER_SYNC]: "api",
   [CORE_TASK_NAMES.MAIL_OAUTH_STATES_SWEEP]: "api",
   [CORE_TASK_NAMES.EXTERNAL_SIGN_IN_STATES_SWEEP]: "api",
+  [CORE_TASK_NAMES.AUTH_RECORDS_SWEEP]: "api",
   [CORE_TASK_NAMES.MAIL_CONTENT_CACHE_SWEEP]: "api",
   [CORE_TASK_NAMES.AGENT_RUN_EVENTS_RETENTION]: "api",
   [CORE_TASK_NAMES.SEMP_PROBLEMS_PRUNE]: "api",
@@ -259,7 +263,6 @@ export const TASK_TENANCY: Record<CoreTaskName | AgentTaskName, TaskTenancy> = {
   [CORE_TASK_NAMES.ROLLUP_RECOMPUTE_FULL]: "tenant",
   [CORE_TASK_NAMES.PROPERTY_TYPE_MIGRATION]: "tenant",
   [CORE_TASK_NAMES.DOC_COMPACTION_SWEEP]: "system",
-  [CORE_TASK_NAMES.DOC_HISTORY_SQUASH]: "tenant",
   [CORE_TASK_NAMES.DOC_HISTORY_CLEANUP]: "system",
   [CORE_TASK_NAMES.LIBRARY_METADATA_PROCESS]: "tenant",
   [CORE_TASK_NAMES.MAIL_ACCOUNT_SYNC]: "tenant",
@@ -273,7 +276,6 @@ export const TASK_TENANCY: Record<CoreTaskName | AgentTaskName, TaskTenancy> = {
   [CORE_TASK_NAMES.PUSH_BADGE_REFRESH]: "tenant",
   [CORE_TASK_NAMES.ITEM_TRASH_PURGE_SWEEP]: "system",
   [CORE_TASK_NAMES.OBSERVABILITY_CHECK_SYSTEM]: "system",
-  [CORE_TASK_NAMES.TRASH_PURGE]: "system",
   [CORE_TASK_NAMES.TRANSCRIPTION_JOB]: "tenant",
   [CORE_TASK_NAMES.TRANSCRIPTION_CREATE]: "tenant",
   [CORE_TASK_NAMES.TRANSCRIPT_CARD_RECOMPUTE]: "tenant",
@@ -285,6 +287,7 @@ export const TASK_TENANCY: Record<CoreTaskName | AgentTaskName, TaskTenancy> = {
   [CORE_TASK_NAMES.MCP_SERVER_SYNC]: "tenant",
   [CORE_TASK_NAMES.MAIL_OAUTH_STATES_SWEEP]: "system",
   [CORE_TASK_NAMES.EXTERNAL_SIGN_IN_STATES_SWEEP]: "system",
+  [CORE_TASK_NAMES.AUTH_RECORDS_SWEEP]: "system",
   [CORE_TASK_NAMES.MAIL_CONTENT_CACHE_SWEEP]: "system",
   [CORE_TASK_NAMES.AGENT_RUN_EVENTS_RETENTION]: "system",
   [CORE_TASK_NAMES.SEMP_PROBLEMS_PRUNE]: "system",

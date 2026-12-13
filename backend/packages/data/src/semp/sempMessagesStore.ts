@@ -181,9 +181,7 @@ export async function insertApprovalOutcomeSystemMessage(
       createdAt,
     ],
   );
-  requireAffectedRows(inserted, "inserting approval outcome message");
-  const sourceId = inserted.rows[0]?.id;
-  if (!sourceId) throw new Error("Approval outcome message has no id");
+  const { id: sourceId } = requireSingleRow(inserted.rows, "inserting approval outcome message");
   if (heartbeat.rows.length > 0) {
     const assistantTimestamp = await allocateSempMessageTimestamp(client, threadId);
     const assistant = await client.query<{ id: string }>(
@@ -191,8 +189,7 @@ export async function insertApprovalOutcomeSystemMessage(
        VALUES ($1, 'assistant', $2, 'queued', $3::timestamptz) RETURNING id`,
       [threadId, sourceId, assistantTimestamp],
     );
-    const assistantMessageId = assistant.rows[0]?.id;
-    if (!assistantMessageId) throw new Error("Approval continuation has no id");
+    const { id: assistantMessageId } = requireSingleRow(assistant.rows, "inserting approval continuation message");
     await enqueueSempMessage(client, { threadId, assistantMessageId });
   }
   const result = await client.query(

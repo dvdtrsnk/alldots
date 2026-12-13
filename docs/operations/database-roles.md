@@ -68,7 +68,7 @@ tenancy rules list them as the accepted remainder
 ## Identity tables
 
 `users`, `sessions`, `password_reset_tokens`, `email_change_tokens`, `login_attempts`, `user_external_identities`,
-`external_sign_in_states`, `external_sign_in_handoffs` and `tenants` make up the identity plane: they decide who a request is and
+`external_sign_in_states`, `external_sign_in_handoffs`, `external_sign_in_completions` and `tenants` make up the identity plane: they decide who a request is and
 which tenant it belongs to. Only `alldots-api` writes them (login, logout, session touch, first-account
 setup, password reset, email change, external sign-in). Four more tables turn a database
 row into an actor the API accepts or into a delivery endpoint: `agent_runs`,
@@ -80,8 +80,9 @@ row into an actor the API accepts or into a delivery endpoint: `agent_runs`,
   inherited `USAGE, SELECT` on all sequences.
 - `alldots_side` cannot write any of them. It cannot read `agent_run_mcp_credentials`,
   `push_subscriptions`, `sessions`, `password_reset_tokens`, `email_change_tokens`, `login_attempts`, `invites`,
-  `user_external_identities`, `external_sign_in_states`, `external_sign_in_handoffs`, `admin_audit_log` or `tenant_deletions` at all (no privilege of any kind). It reads `users`,
-  `tenants`, `tenant_ai_budgets`, `agent_runs` and `approval_requests` (`SELECT` only), plus its own
+  `user_external_identities`, `external_sign_in_states`, `external_sign_in_handoffs`, `external_sign_in_completions`, `admin_audit_log` or `tenant_deletions` at all (no privilege of any kind). It reads `users` (every
+  column except `password_hash`), `tenants`, `tenant_ai_budgets`, `agent_runs` and `approval_requests`
+  (`SELECT` only), plus its own
   side tables: `app_sole_tenant()`, the operator alert and the restore-test recorder read `users` and
   `tenants`, and the AI gateway reads `agent_runs` to check that the run it attributes a call to
   exists.
@@ -131,3 +132,4 @@ and the function returns only ids or numbers, never content. The caller then ent
 | `route_graph_calendar_subscription(text)` | `alldots_data` | `tenant_id` rows, one per tenant with a Graph calendar subscription of that id                       | `calendar_push_channels(tenant_id, provider, channel_id)`                                          |
 | `ops_health_counts()`                     | `alldots_data` | one row of three counts: agent-run errors (7 days), `item_automation` errors, alerting tenant checks | `agent_runs(status, started_at)`, `item_automation(status)`, `tenant_observability_checks(status)` |
 | `ai_tenant_spend()`                       | `alldots_data` | one row per tenant with calls: its id, spend today and spend this month (UTC windows)                | `ai_gateway_calls(tenant_id, at, cost_usd)`                                                        |
+| `ai_global_spend()`                       | `alldots_side` | one row: spend today and spend this month across all tenants (UTC windows)                           | `ai_gateway_calls(at, cost_usd)`                                                                   |

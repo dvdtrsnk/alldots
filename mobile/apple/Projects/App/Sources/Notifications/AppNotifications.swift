@@ -62,7 +62,7 @@ final class AppNotifications {
     private var running: Task<Bool, Never>?
     /// Whether `reconcile()` was asked for while `running` ran, so it runs once more.
     private var runsAgain = false
-    /// Whether this process asked APNs for the device's token since someone signed in.
+    /// Whether this process asked APNs for the device's token since someone signed in and the upload was not refused.
     private var askedForToken = false
     /// What listens for changes of the kept data and of the device's clock, once `watchForChanges()` started it.
     private var watchers: [Task<Void, Never>] = []
@@ -207,19 +207,22 @@ final class AppNotifications {
         deadline.cancel()
     }
 
-    /// Nobody is signed in: the reminders, the number and the sleep and task alarms of the person who was are removed.
+    /// Nobody is signed in: the reminders, the delivered notifications, the number and the sleep and task alarms of the
+    /// person who was are removed.
     func signedOut() async {
         askedForToken = false
         let held = await scheduledReminders() + scheduledTriggers()
         center.removePending(held.map(\.identifier))
+        center.removeAllDelivered()
         await center.setBadge(0)
         await alarms.removeSleepAlarms()
         await taskAlarms.removeTaskAlarms()
     }
 
-    /// APNs issued `deviceToken` for this device.
+    /// APNs issued `deviceToken` for this device. When the upload fails, the next reconcile asks for the token again.
     func didRegister(deviceToken: Data) async {
-        _ = await service.register(deviceToken: deviceToken, environment: environment)
+        let registered = await service.register(deviceToken: deviceToken, environment: environment)
+        if !registered { askedForToken = false }
     }
 
     /// A silent push arrived; answers whether it brought new data.

@@ -12,6 +12,7 @@ import { createActionRegistry } from "../scheduler/actions.js";
 import { withTransaction } from "../db/pool.js";
 import { createInboxItemWithClient } from "../inbox/inboxStore.js";
 import { createInboxTypeWithClient } from "../inbox/inboxTypesStore.js";
+import { splitInboxSourceWithClient } from "../inbox/proposalSplit.js";
 import { createAlldotsTickAction, type ComputeAlldotsProposalFn } from "../inbox/inboxTickAction.js";
 import {
   confirmProposalWithClient,
@@ -490,7 +491,6 @@ describe("Journal Inbox-list computed cache (issue #106)", () => {
       expect(entry).toMatchObject({ status: "proposed", processing: "proposed" });
       expect(entry.proposalSummary).toEqual({
         entityKind: "database",
-        documentKind: null,
         targetDatabaseKey: "files",
         targetItemId: null,
         targetItemName: null,
@@ -510,7 +510,6 @@ describe("Journal Inbox-list computed cache (issue #106)", () => {
       const entry = (await computedInboxItems(dayId))![0]!;
       expect(entry.proposalSummary).toEqual({
         entityKind: "database",
-        documentKind: null,
         targetDatabaseKey: "tasks",
         targetItemId: null,
         targetItemName: null,
@@ -535,7 +534,6 @@ describe("Journal Inbox-list computed cache (issue #106)", () => {
       const entry = (await computedInboxItems(dayId))![0]!;
       expect(entry.proposalSummary).toEqual({
         entityKind: null,
-        documentKind: null,
         targetDatabaseKey: null,
         targetItemId: null,
         targetItemName: null,
@@ -637,5 +635,101 @@ describe("Journal Inbox-list computed cache (issue #106)", () => {
         { databaseKey: "tasks", name: "Pay invoice", amount: 250, currency: "CZK" },
       ]);
     });
+  });
+
+  describe("a source split into cards", () => {
+    let tasksId: string;
+
+    beforeEach(async () => {
+      tasksId = await databaseIdFor("tasks");
+    });
+
+    /** Stores the card's `sourceInbox` edge again, behind the other edges of the source in a table scan. */
+    async function moveEdgeLast(cardId: string): Promise<void> {
+      const { rowCount } = await pool.query(
+        `WITH moved AS (DELETE FROM item_relations WHERE item_a = $1 OR item_b = $1 RETURNING *)
+         INSERT INTO item_relations SELECT * FROM moved`,
+        [cardId],
+      );
+      expect(rowCount).toBe(1);
+    }
+
+    async function splitCapturedItem(): Promise<{ dayId: string; primaryId: string; siblingId: string }> {
+      const type = await inTenantZero(() =>
+        withTransaction(pool, (client) =>
+          createInboxTypeWithClient(client, {
+            inboxItemTypesDatabaseId: typesId,
+            name: "Task",
+            emoji: "☑️",
+            processingMethod: "database",
+            targetDatabase: "tasks",
+          }),
+        ),
+      );
+      const item = await captureItem("Buy milk and renew the passport", type.id);
+      const dayId = await journalDayIdFor(item.id);
+      await runTick(item.id, async () => ({ properties: { name: "Buy milk and renew the passport" } }));
+      const card = (await findProposalForItem(item.id))!;
+      const result = await inTenantZero(() =>
+        withTransaction(pool, (client) =>
+          splitInboxSourceWithClient(
+            client,
+            { processingProposalsDatabaseId: proposalsId },
+            {
+              proposalId: card.id,
+              subjectItemId: item.id,
+              threadId: randomUUID(),
+              messageId: randomUUID(),
+              cards: [
+                { entityKind: "database", target: tasksId, properties: { name: "Buy milk" } },
+                { entityKind: "database", target: tasksId, properties: { name: "Renew the passport" } },
+              ],
+            },
+          ),
+        ),
+      );
+      return { dayId, primaryId: result.primary.id, siblingId: result.siblings[0]!.id };
+    }
+
+    async function settle(
+      cardId: string,
+      action: typeof confirmProposalWithClient | typeof rejectProposalWithClient,
+    ): Promise<void> {
+      await inTenantZero(() =>
+        withTransaction(pool, async (client) => {
+          await action(client, { processingProposalsDatabaseId: proposalsId }, cardId);
+        }),
+      );
+    }
+
+    it.each(["primary", "sibling"] as const)(
+      "follows the primary card while its sibling is rejected and the %s edge is stored last",
+      async (last) => {
+        const { dayId, primaryId, siblingId } = await splitCapturedItem();
+        await settle(siblingId, rejectProposalWithClient);
+        await moveEdgeLast(last === "primary" ? primaryId : siblingId);
+
+        await recomputeJournalInboxDay(pool, dayId);
+
+        const entry = (await computedInboxItems(dayId))![0]!;
+        expect(entry).toMatchObject({ status: "proposed", processing: "proposed", openTarget: null });
+        expect(entry.proposalSummary).not.toBeNull();
+      },
+    );
+
+    it.each(["primary", "sibling"] as const)(
+      "follows the primary card while its sibling is proposed and the %s edge is stored last",
+      async (last) => {
+        const { dayId, primaryId, siblingId } = await splitCapturedItem();
+        await settle(primaryId, confirmProposalWithClient);
+        await moveEdgeLast(last === "primary" ? primaryId : siblingId);
+
+        await recomputeJournalInboxDay(pool, dayId);
+
+        const entry = (await computedInboxItems(dayId))![0]!;
+        expect(entry).toMatchObject({ status: "confirmed", processing: "confirmed", proposalSummary: null });
+        expect(entry.openTarget).not.toBeNull();
+      },
+    );
   });
 });

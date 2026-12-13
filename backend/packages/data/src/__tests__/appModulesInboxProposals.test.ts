@@ -23,7 +23,8 @@ import {
   createInboxProposalReviseTool,
   createInboxProposalSplitTool,
 } from "../inbox/inboxAgentTools.js";
-import { countOpenInboxCards, listInboxCards } from "../inbox/inboxCardsStore.js";
+import { listInboxCards } from "../inbox/inboxCardsStore.js";
+import { countOpenInboxCards } from "../inbox/openInboxCount.js";
 import {
   createConfirmProposalRouteHandler,
   createInboxCardsCountRouteHandler,

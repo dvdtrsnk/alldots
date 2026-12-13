@@ -264,7 +264,7 @@ function fileBlobId(row: ItemRow): string | null {
   return typeof blobId === "string" && UUID_RE.test(blobId) ? blobId : null;
 }
 
-/** A missing or older checkpoint yields none. */
+/** A missing checkpoint yields none. */
 function derivedBlobIds(row: ItemRow): string[] {
   const prepare: unknown = row.computed[TRANSCRIPTION_PREPARE_COMPUTED_KEY];
   if (typeof prepare !== "object" || prepare === null) return [];

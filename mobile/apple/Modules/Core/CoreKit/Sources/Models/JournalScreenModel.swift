@@ -8,7 +8,7 @@ public enum JournalPhase: Equatable, Sendable {
     case failure(FailureKind?)
 }
 
-/// The selected period: its kind (never `.week`) and its first day, `YYYY-MM-DD`.
+/// The selected period: its kind (never `.quarter` or `.week`) and its first day, `YYYY-MM-DD`.
 public struct JournalSelection: Equatable, Sendable {
 
     public let kind: JournalPeriodKind

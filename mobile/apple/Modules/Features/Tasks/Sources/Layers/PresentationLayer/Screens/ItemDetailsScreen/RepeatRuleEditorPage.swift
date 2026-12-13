@@ -31,7 +31,7 @@ struct RepeatRuleEditorPage: View {
     var body: some View {
         Form {
             Section {
-                Picker(selection: $draft.afterCompletion) {
+                Picker(selection: afterCompletion) {
                     Text("repeat.editor.byDueDate", bundle: .module).tag(false)
                     Text("repeat.editor.afterCompletion", bundle: .module).tag(true)
                 } label: {
@@ -307,6 +307,12 @@ private extension RepeatRuleEditorPage {
     var preview: [String] { isValid ? RepeatRulePreview.days(normalized, from: start) : [] }
 
     // MARK: - Bindings
+    var afterCompletion: Binding<Bool> {
+        Binding(get: { draft.afterCompletion }, set: { value in
+            draft = RepeatRuleDraft.settingBasis(draft, afterCompletion: value, date: state.date)
+        })
+    }
+
     var frequency: Binding<RepeatRule.Frequency> {
         Binding(get: { draft.frequency }, set: { value in
             draft = RepeatRuleDraft.switched(draft, to: value, date: state.date)

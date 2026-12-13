@@ -53,6 +53,13 @@ export function clarificationTypes(candidates: RecognitionCandidate[], catalog: 
   }
   return selected.map((type) => ({ typeId: type.id, label: type.label, targetDatabaseKey: type.targetDatabaseKey }));
 }
+const MAX_REASON_CHARS = 500;
+
+/** Trimmed and cut to 500 code points, so the cut never leaves half of a surrogate pair (which `jsonb` refuses). */
+export function capReason(reason: string): string {
+  return Array.from(reason.trim()).slice(0, MAX_REASON_CHARS).join("");
+}
+
 export async function recognitionClarificationReason(
   locale: "cs" | "en",
   count: number,
@@ -61,7 +68,7 @@ export async function recognitionClarificationReason(
   const catalogs = await loadModuleCatalogs(import.meta.url);
   const fallback = resolveCatalogLabel(undefined, catalogs[locale], catalogs.en, "inbox.recognition.chooseType");
   const shortage = resolveCatalogLabel(undefined, catalogs[locale], catalogs.en, "inbox.recognition.typeShortage");
-  return (count < 2 ? `${shortage} ${reason?.trim() || fallback}` : reason?.trim() || fallback).slice(0, 500);
+  return capReason(count < 2 ? `${shortage} ${reason?.trim() || fallback}` : reason?.trim() || fallback);
 }
 
 export async function recognitionChangedReason(locale: "cs" | "en"): Promise<string> {

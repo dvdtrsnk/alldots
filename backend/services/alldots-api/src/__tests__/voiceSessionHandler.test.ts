@@ -40,6 +40,7 @@ import {
   type SempTurnCancelRequest,
 } from "@alldots/data";
 import { createDispatcher } from "../app.js";
+import { logger } from "../logger.js";
 import { createSyncUpgradeHandler } from "../syncHandler.js";
 import { createVoiceChannel, type VoiceChannel } from "../voiceChannel.js";
 import { createVoiceSessionHandler, VoiceTextState } from "../voiceSessionHandler.js";
@@ -1018,6 +1019,7 @@ describe("voice session through the real gateway and registered worker", () => {
     async (mode) => {
       const owned = ownedGateway();
       const handler = handlerFor();
+      const warn = vi.spyOn(logger, "warn");
       const closeDescriptor = Object.getOwnPropertyDescriptor(handler, "onClose");
       /* eslint-disable-next-line @typescript-eslint/unbound-method */
       const originalClose = handler.onClose;
@@ -1243,6 +1245,7 @@ describe("voice session through the real gateway and registered worker", () => {
           expect(observed.identity.tenantId).toBe(tenant);
           expect(observed.outcome.value.operationFailures).toHaveLength(1);
           expect(observed.outcome.value.operationFailures[0]).toBe(fault);
+          expect(warn.mock.calls).toEqual([[{ errorName: "Error" }, "Voice session operation failed"]]);
           // The failed admission ended its session; a new session of the same user starts normally.
           const next = openPeer(port);
           replacement = next;
@@ -1269,6 +1272,7 @@ describe("voice session through the real gateway and registered worker", () => {
       } catch (error) {
         primary = { error };
       }
+      warn.mockRestore();
       releaseGate();
       await attempt(cleanup, () => {
         if (held) send(owned, "releaseModel");

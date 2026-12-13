@@ -7,7 +7,7 @@ import { z } from "zod";
 import { runInTenant } from "@alldots/shared";
 import { assertAgentDatabaseAccess } from "../agentGrants/agentDatabaseAccess.js";
 import { removeAgentDatabaseGrant, setAgentDatabaseGrant } from "../agentGrants/agentDatabaseGrantsAdminStore.js";
-import { getAccess, type AgentDatabaseAccess } from "../agentGrants/agentDatabaseGrantsStore.js";
+import { parseAgentDatabaseAccess, type AgentDatabaseAccess } from "../agentGrants/agentDatabaseGrantsStore.js";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { updateItemWithClient } from "../chokePoint/itemWrites.js";
@@ -54,6 +54,19 @@ function inTransaction<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
 /** An agent run's writer: the identity `writerIdentityOf` derives for a run credential. */
 function agent(projectItemId: string): WriterIdentity {
   return { writerKind: "agent", agentRunId: randomUUID(), agentProjectItemId: projectItemId };
+}
+
+/** `null` when no decision is stored. */
+async function getAccess(
+  client: PoolClient,
+  projectItemId: string,
+  databaseId: string,
+): Promise<AgentDatabaseAccess | null> {
+  const { rows } = await client.query<{ access: string }>(
+    "SELECT access FROM agent_database_grants WHERE project_item_id = $1 AND database_id = $2",
+    [projectItemId, databaseId],
+  );
+  return rows[0] ? parseAgentDatabaseAccess(rows[0].access) : null;
 }
 
 function setGrant(projectItemId: string, databaseId: string, access: AgentDatabaseAccess) {

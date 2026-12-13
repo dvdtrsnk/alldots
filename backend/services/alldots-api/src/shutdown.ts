@@ -61,7 +61,8 @@ function drainServer(server: Server, drainTimeoutMs: number, logger: Logger, sig
       settled = true;
       clearInterval(pollTimer);
       clearTimeout(drainTimer);
-      if (err) logger.error({ err, signal }, "server.close() failed");
+      if (err)
+        logger.error({ errorName: err instanceof Error ? err.name : typeof err, signal }, "server.close() failed");
       resolve(false);
     });
   });
@@ -88,12 +89,15 @@ function endPool(pool: Pool, logger: Logger, signal: string): Promise<void> {
       },
       (err: unknown) => {
         if (settled) {
-          logger.error({ err, signal }, "pool.end() rejected after POOL_END_TIMEOUT_MS had already elapsed");
+          logger.error(
+            { errorName: err instanceof Error ? err.name : typeof err, signal },
+            "pool.end() rejected after POOL_END_TIMEOUT_MS had already elapsed",
+          );
           return;
         }
         settled = true;
         clearTimeout(boundTimer);
-        logger.error({ err, signal }, "pool.end() failed");
+        logger.error({ errorName: err instanceof Error ? err.name : typeof err, signal }, "pool.end() failed");
         resolve();
       },
     );
@@ -126,14 +130,17 @@ function closeListener(listener: { close(): Promise<void> }, logger: Logger, sig
       (err: unknown) => {
         if (settled) {
           logger.error(
-            { err, signal },
+            { errorName: err instanceof Error ? err.name : typeof err, signal },
             "tenantDeactivationListener.close() rejected after LISTENER_CLOSE_TIMEOUT_MS had already elapsed",
           );
           return;
         }
         settled = true;
         clearTimeout(boundTimer);
-        logger.error({ err, signal }, "tenantDeactivationListener.close() failed");
+        logger.error(
+          { errorName: err instanceof Error ? err.name : typeof err, signal },
+          "tenantDeactivationListener.close() failed",
+        );
         resolve();
       },
     );
@@ -146,17 +153,17 @@ function closeListener(listener: { close(): Promise<void> }, logger: Logger, sig
  * stops before either).
  * 2. Sync server: clients get close code 1012 and its `LISTEN` client is released; otherwise
  * upgraded sockets keep `server.close()` from settling.
- * 3. HTTP intake and drain.
- * 4. Gmail Pub/Sub dispatcher, if any: an in-flight pull returns within the transport timeout, and
+ * 3. Voice server: clients get close code 1012, for the same reason as the sync server.
+ * 4. HTTP intake and drain.
+ * 5. Gmail Pub/Sub dispatcher, if any: an in-flight pull returns within the transport timeout, and
  * anything pulled but not handed off stays unacknowledged for redelivery.
- * 5. Mail live-sync root, before the queue runtime, because a lifecycle's `start()` enqueues a
+ * 6. Mail live-sync root, before the queue runtime, because a lifecycle's `start()` enqueues a
  * `mailAccountSync` job that must not race the runner's stop.
- * 6. Queue runtime.
- * 7. Kept IMAP sync sessions: no pass runs any more to check one out, and each closes with a bounded
+ * 7. Queue runtime.
+ * 8. Kept IMAP sync sessions: no pass runs any more to check one out, and each closes with a bounded
  * LOGOUT.
- * 8. Speech guard pool, then the pool.
- * This ordering is specific to this service and has no heartbeat step
- * (docs/architecture/agents-approvals-and-ai.md#process-lifecycle).
+ * 9. Speech guard pool, then the pool.
+ * This ordering is specific to this service and has no heartbeat step.
  */
 export function createGracefulShutdown(options: CreateGracefulShutdownOptions): (signal: string) => Promise<void> {
   const {
@@ -184,13 +191,13 @@ export function createGracefulShutdown(options: CreateGracefulShutdownOptions): 
     try {
       await syncServer.close();
     } catch (err) {
-      logger.error({ err, signal }, "syncServer.close() failed");
+      logger.error({ errorName: err instanceof Error ? err.name : typeof err, signal }, "syncServer.close() failed");
     }
 
     try {
       await voiceServer.close();
     } catch (err) {
-      logger.error({ err, signal }, "voiceServer.close() failed");
+      logger.error({ errorName: err instanceof Error ? err.name : typeof err, signal }, "voiceServer.close() failed");
     }
 
     const timedOut = await drainServer(server, drainTimeoutMs, logger, signal);
@@ -210,13 +217,13 @@ export function createGracefulShutdown(options: CreateGracefulShutdownOptions): 
     try {
       await mailLiveSync.stop();
     } catch (err) {
-      logger.error({ err, signal }, "mailLiveSync.stop() failed");
+      logger.error({ errorName: err instanceof Error ? err.name : typeof err, signal }, "mailLiveSync.stop() failed");
     }
 
     try {
       await queueRuntime.stop();
     } catch (err) {
-      logger.error({ err, signal }, "queueRuntime.stop() failed");
+      logger.error({ errorName: err instanceof Error ? err.name : typeof err, signal }, "queueRuntime.stop() failed");
     }
 
     try {
@@ -249,7 +256,10 @@ export function registerShutdownSignals(shutdown: (signal: string) => Promise<vo
           process.exit(0);
         })
         .catch((err: unknown) => {
-          logger.fatal({ err, signal }, "shutdown() rejected unexpectedly");
+          logger.fatal(
+            { errorName: err instanceof Error ? err.name : typeof err, signal },
+            "shutdown() rejected unexpectedly",
+          );
           process.exit(1);
         });
     });

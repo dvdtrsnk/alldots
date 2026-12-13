@@ -20,6 +20,7 @@ import {
   CAPABILITY_IDS,
   GENERIC_OPERATION_NAMES,
   REST_ONLY_OPERATION_NAMES,
+  RISK_CLASSES,
   runInTenant,
   type AiGatewayClientPort,
   type AiGatewayCompletionInput,
@@ -365,9 +366,49 @@ describe("createMcpAgentPageRequestListener", () => {
     const res = await fetch(`${baseUrl}/api/mcp-tool-registrations/${randomUUID()}`, {
       method: "PATCH",
       headers: { ...(await authHeader()), "Content-Type": "application/json" },
-      body: JSON.stringify({ riskClass: "high" }),
+      body: JSON.stringify({ riskClass: "destructive" }),
     });
     expect(res.status).toBe(404);
+  });
+
+  describe("riskClass", () => {
+    async function registerTool(): Promise<{ id: string; mcpServerItemId: string }> {
+      const server1 = await createMcpServerItem("Server", true);
+      return upsertMcpToolRegistration(pool, { mcpServerItemId: server1.id, toolName: "tool", toolSchema: {} });
+    }
+
+    async function patchRiskClass(id: string, riskClass: unknown): Promise<Response> {
+      return fetch(`${baseUrl}/api/mcp-tool-registrations/${id}`, {
+        method: "PATCH",
+        headers: { ...(await authHeader()), "Content-Type": "application/json" },
+        body: JSON.stringify({ riskClass }),
+      });
+    }
+
+    it.each(["high", "", 42, null])(
+      "answers 400 validation_failed naming 'riskClass' for %j and leaves the registration untouched",
+      async (riskClass) => {
+        const registration = await registerTool();
+        const res = await patchRiskClass(registration.id, riskClass);
+        expect(res.status).toBe(400);
+        const body: unknown = await res.json();
+        expect(body).toMatchObject({ code: "validation_failed", details: { field: "riskClass" } });
+
+        const { rows } = await pool.query<{ risk_class: string; classification_source: string }>(
+          "SELECT risk_class, classification_source FROM mcp_tool_registrations WHERE id = $1",
+          [registration.id],
+        );
+        expect(rows[0]).toEqual({ risk_class: "unclassified", classification_source: "annotation" });
+      },
+    );
+
+    it.each(RISK_CLASSES)("persists the closed-set class %s", async (riskClass) => {
+      const registration = await registerTool();
+      const res = await patchRiskClass(registration.id, riskClass);
+      expect(res.status).toBe(200);
+      const [after] = await listMcpToolRegistrationsForServer(pool, registration.mcpServerItemId);
+      expect(after).toMatchObject({ riskClass });
+    });
   });
 
   describe("displayLabel", () => {
@@ -898,7 +939,7 @@ describe("createMcpAgentPageRequestListener", () => {
       const res = await fetch(`${baseUrl}/api/mcp-tool-registrations/foo`, {
         method: "PATCH",
         headers: { ...(await authHeader()), "Content-Type": "application/json" },
-        body: JSON.stringify({ riskClass: "high" }),
+        body: JSON.stringify({ riskClass: "destructive" }),
       });
       await expectFieldError(res, "mcpToolRegistrationId");
     });

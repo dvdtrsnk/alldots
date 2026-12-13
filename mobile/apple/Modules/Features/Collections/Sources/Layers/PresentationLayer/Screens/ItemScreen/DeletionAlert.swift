@@ -25,6 +25,7 @@ struct DeletionSummary {
         reached += counted("delete.hostEvents", impact.hostEvents)
         let intro = String(
             format: String(localized: reached.isEmpty ? "delete.introAlone" : "delete.intro", bundle: .module),
+            locale: .current,
             title
         )
         return ([intro] + reached).joined(separator: "\n")
@@ -33,7 +34,7 @@ struct DeletionSummary {
     private func counted(_ key: String, _ count: Int) -> [String] {
         guard count > 0 else { return [] }
         let format = Bundle.module.localizedString(forKey: key, value: nil, table: nil)
-        return [String(format: format, count)]
+        return [String(format: format, locale: .current, count)]
     }
 }
 

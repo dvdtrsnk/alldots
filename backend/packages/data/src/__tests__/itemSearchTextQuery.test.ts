@@ -455,4 +455,57 @@ describe("q on database.query, view.query and item.count (issue #1857)", () => {
       });
     });
   });
+
+  describe("a text property longer than one search vector can hold", () => {
+    // About 900,000 characters of distinct words, more than a tsvector can hold. "pocatecni" is first, "zaverecne"
+    // last, far beyond the indexed prefix.
+    const HUGE_TEXT = [
+      "pocatecni",
+      ...Array.from({ length: 150_000 }, (_, n) => `w${n.toString(36).padStart(4, "0")}`),
+      "zaverecne",
+    ].join(" ");
+
+    async function foundIds(word: string): Promise<string[]> {
+      return idsOf((await cp.queryDatabaseItems(await databaseId("tasks"), { q: word })).items);
+    }
+
+    it("uses a text that Postgres cannot make one vector of, so the cases below test the bound", async () => {
+      await expect(
+        admin.query("SELECT to_tsvector('czech', $1::text) || to_tsvector('czech_simple', $1::text)", [HUGE_TEXT]),
+      ).rejects.toThrow(/too long for tsvector/);
+    });
+
+    it("creates and patches an item with it, keeps the text whole and indexes only its first code points", () =>
+      runInTenant(tenantA, async () => {
+        const task = await make("tasks", { name: "Dlouhy popis", description: HUGE_TEXT });
+        expect(task.properties.description).toBe(HUGE_TEXT);
+        expect(await foundIds("pocatecni")).toEqual([task.id]);
+        expect(await foundIds("zaverecne")).toEqual([]);
+
+        const other = await make("tasks", { name: "Kratky popis", description: "jedno slovo" });
+        const patched = await cp.updateItem({
+          databaseId: other.databaseId,
+          itemId: other.id,
+          propertiesPatch: { description: HUGE_TEXT },
+        });
+        expect(patched.properties.description).toBe(HUGE_TEXT);
+        expect(sorted(await foundIds("pocatecni"))).toEqual(sorted([task.id, other.id]));
+        expect(await foundIds("zaverecne")).toEqual([]);
+      }));
+
+    it("indexes a text of the most distinct short words that fit the bound", () =>
+      runInTenant(tenantA, async () => {
+        const alphabet = Array.from(
+          "abcdefghijklmnopqrstuvwxyz\u0430\u0431\u0432\u0433\u0434\u0435\u0436\u0437\u0438\u043a\u043b\u043c\u043d\u043e\u043f\u0440\u0441\u0442\u0443\u0444\u03b1\u03b2\u03b3\u03b4\u03b5\u03b6\u03b7\u03b8",
+        );
+        const words = ["pocatecni"];
+        for (const first of alphabet) for (const second of alphabet) words.push(first + second);
+        for (const first of alphabet)
+          for (const second of alphabet) for (const third of alphabet) words.push(first + second + third);
+        const text = Array.from(words.join(" ")).slice(0, 150_000).join("");
+        const task = await make("tasks", { name: "Nejhorsi popis", description: text });
+        expect(task.properties.description).toBe(text);
+        expect(await foundIds("pocatecni")).toEqual([task.id]);
+      }));
+  });
 });

@@ -57,7 +57,11 @@ private extension NewItemSheet {
         switch databaseKey {
         case DatabaseKey.books: Text("collection.add.book", bundle: .module)
         case DatabaseKey.movies: Text("collection.add.movie", bundle: .module)
-        default: Text(String(format: String(localized: "collection.add.item", bundle: .module), databaseName))
+        default: Text(String(
+            format: String(localized: "collection.add.item", bundle: .module),
+            locale: .current,
+            databaseName
+        ))
         }
     }
 

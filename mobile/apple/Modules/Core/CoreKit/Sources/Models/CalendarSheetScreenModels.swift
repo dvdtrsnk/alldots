@@ -132,7 +132,8 @@ public enum NewItemPhase: Equatable, Sendable {
     case loading
     case editing
     case saving
-    /// `.rejected` is a form the rules or the server refused; `nil` is an unexpected failure.
+    /// `.rejected` is a form the rules refused before the server was asked; `nil` is an unexpected failure, a server
+    /// refusal of a form the rules let through included; any other kind is the typed failure of the save.
     case failed(FailureKind?)
 }
 

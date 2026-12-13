@@ -32,7 +32,7 @@ export async function retainValuesForRevise(
   proposal: ItemRow,
   envelope: ProposalEnvelope,
 ): Promise<RetainedRevisionValues> {
-  const previous = previousDestinationSchema.safeParse(proposal.properties.aiProposal ?? proposal.properties.proposal);
+  const previous = previousDestinationSchema.safeParse(proposal.properties.aiProposal);
   const retained = retainOverridesForEnvelope(
     previous.success ? previous.data : null,
     envelope,

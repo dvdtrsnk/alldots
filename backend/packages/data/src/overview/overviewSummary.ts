@@ -4,7 +4,7 @@ import { currentTenantScope } from "@alldots/shared";
 import { listClosedAppModuleDatabaseIds } from "../appModules/closedAppModuleDatabases.js";
 import { listAllDatabases } from "../chokePoint/databasesStore.js";
 import { withTransaction } from "../db/pool.js";
-import { countOpenInboxCards } from "../inbox/inboxCardsStore.js";
+import { countOpenInboxCards } from "../inbox/openInboxCount.js";
 import { createCollectionMetadataResolver, type CollectionMetadataResolver } from "../manifest/collectionMetadata.js";
 import { loadFullModuleRegistry } from "../manifest/fullModuleRegistry.js";
 import { countUnreadInboxThreads } from "../mail/mailSummary.js";

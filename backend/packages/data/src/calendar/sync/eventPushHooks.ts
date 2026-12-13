@@ -73,7 +73,7 @@ async function isUnchangedOccurrence(client: PoolClient, eventsDatabaseId: strin
  * The operation the Event's provider needs now: none for an Event the sync never had and that is not (or no longer)
  * in a writable tracked account calendar, unless an earlier change is still recorded for it. A companion Event (the
  * page of a subscribed event) never reaches a provider. An occurrence the provider never had is created there only
- * once it differs from its series, and its cancellation is sent even before that.
+ * once it differs from its series, and its cancellation in an account calendar is sent even before that.
  */
 async function recordEventPush(client: PoolClient, database: DatabaseRow, event: ItemRow): Promise<void> {
   if (event.properties[SUBSCRIBED_EVENT_KEY_PROPERTY_KEY] !== undefined) return;
@@ -85,7 +85,7 @@ async function recordEventPush(client: PoolClient, database: DatabaseRow, event:
   if (!trashed && target !== null && !writable && context.remoteCalendarItemId === target.calendarItemId) return;
   let operation: CalendarEventPushOperation;
   if (trashed || !writable) {
-    const occurrence = trashed && event.properties[EVENT_SERIES_ID_PROPERTY_KEY] !== undefined;
+    const occurrence = trashed && target !== null && event.properties[EVENT_SERIES_ID_PROPERTY_KEY] !== undefined;
     if (context.remoteCalendarItemId === null && !context.hasPushState && !occurrence) return;
     operation = "delete";
   } else if (context.remoteCalendarItemId === null) {

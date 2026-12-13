@@ -46,7 +46,7 @@ export function computeNextFireAt(
   switch (coreRule.kind) {
     case "dailyTime": {
       let candidate = atLocalTime(reference, coreRule.at);
-      if (candidate <= reference) candidate = candidate.plus({ days: 1 });
+      if (candidate <= reference) candidate = atLocalTime(reference.plus({ days: 1 }), coreRule.at);
       return candidate.toUTC().toJSDate();
     }
     case "weekly": {

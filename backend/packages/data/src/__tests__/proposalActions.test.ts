@@ -2801,7 +2801,7 @@ describe("Processing proposal confirm/reject/revise (issue #105)", () => {
       expect(revised.properties.proposal).toMatchObject({ properties: { name: "Buy bread" } });
     });
 
-    it("applies a message alone whose ifVersion equals the card's updatedAt", async () => {
+    it("applies a message alone whose ifVersion equals the card's version", async () => {
       const cardId = await createTranscriptCard();
       const card = await readCard(cardId);
 
@@ -3108,21 +3108,6 @@ describe("Processing proposal confirm/reject/revise (issue #105)", () => {
 
       expect(error).toBeInstanceOf(ValidationError);
       expect(error).toHaveProperty("details", { field: "proposal" });
-    });
-
-    it("materializes aiProposal from proposal on a legacy card and leaves aiVersion absent", async () => {
-      const card = await createDatabaseProposal("Send the invoice");
-      // No current writer can produce a card without aiProposal and aiVersion.
-      await pool.query("UPDATE items SET properties = properties - 'aiProposal' - 'aiVersion' WHERE id = $1", [
-        card.id,
-      ]);
-
-      const edited = await edit(card.id, { primary: { name: "Typed" } });
-
-      expect(edited.properties.aiProposal).toEqual(taskEnvelope("Send the invoice"));
-      expect(edited.properties.proposal).toEqual(taskEnvelope("Typed"));
-      expect(edited.properties.userEditedKeys).toEqual(["primary.name"]);
-      expect(edited.properties).not.toHaveProperty("aiVersion");
     });
 
     it.each([

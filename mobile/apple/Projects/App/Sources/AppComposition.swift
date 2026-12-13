@@ -15,7 +15,6 @@ final class AppComposition: ObservableObject {
     let models: any ScreenModelFactory
     let navigation: NavigationContext
     let overviewRouter: AppOverviewRouter
-    let collectionsRouter: AppCollectionsRouter
     let calendarRouter: AppCalendarRouter
     let journalRouter: AppJournalRouter
     /// The notifications of the process, which every scene shares; nil in tests that leave the system alone.
@@ -45,7 +44,6 @@ final class AppComposition: ObservableObject {
         self.navigation = navigation
         preparedTabs = PreparedTabModels(models: models)
         overviewRouter = AppOverviewRouter(context: navigation)
-        collectionsRouter = AppCollectionsRouter(context: navigation, tab: .overview)
         calendarRouter = AppCalendarRouter(context: navigation)
         journalRouter = AppJournalRouter(context: navigation)
     }
@@ -83,6 +81,11 @@ final class AppComposition: ObservableObject {
     /// The router of an Inbox that sits on the stack of `tab`; what a decision created opens over that stack.
     func inboxRouter(in tab: AppTab) -> AppInboxRouter {
         AppInboxRouter(context: navigation, tab: tab)
+    }
+
+    /// The router of a Collections screen that sits on the stack of `tab`.
+    func collectionsRouter(in tab: AppTab) -> AppCollectionsRouter {
+        AppCollectionsRouter(context: navigation, tab: tab)
     }
 
     /// The router of a Tasks screen that sits on the stack of `tab`; it opens Podrobnosti over that stack.

@@ -387,7 +387,8 @@ The project set on a mail thread never takes part in a send decision.
   ids kept, `details.changes` values dropped, `details.createdItemId` kept. The live turn sees the real result.
 - After a marked result in one `runAgentTurn` call, later `tool_use` arguments and assistant text are stored as the
   marker (`sensitiveTurnRedaction.ts`); `item.create`/`item.patch` arguments targeting a sensitive database are
-  redacted from the start, including the preceding assistant `toolCall` blocks. Replay redacts remaining blocks
+  redacted from the start, as are the arguments of every call of a sensitive module write (`SENSITIVE_MODULE_WRITES`,
+  matched by tool name, no database lookup: `sleepNightSet`), including the preceding assistant `toolCall` blocks. Replay redacts remaining blocks
   (`conversationReconstruction.ts`); compaction runs only on reconstructed history; `agent_runs.result` stores the
   stored form (`runAgentTurnWithStoredForm`). A new content-bearing write must be added to that list.
 - `item.patch` change details classify keys from the typed property definitions used by the write itself (a
@@ -399,7 +400,10 @@ The project set on a mail thread never takes part in a send decision.
 - `POST /mcp` is a hand-rolled JSON-RPC 2.0 transport (`backend/services/alldots-api/src/mcp/mcpHandler.ts`) over the
   same `GenericOperationGateway` as REST and AgentTools; it owns framing and error mapping only. Tools are
   `alldots.<name>`. RPC failures are HTTP 200 with `-32601` unknown/hidden tool, `-32602` bad input, `-32001` approval
-  required, `-32000` other `ChokePointError` (with `data.code`); only transport failures use non-200.
+  required, `-32000` other `ChokePointError` (a missing resource is `data.code` `not_found`, never `-32601`) or a
+  Postgres error with a classified SQLSTATE (`data.code` `unique_violation`, `foreign_key_violation`,
+  `check_violation`, `transaction_conflict`); only transport failures use non-200. A tool call runs inside
+  `retryingTransientConflicts`.
 - Restricted run credentials (`agent_run_mcp_credentials`, `backend/packages/data/src/mcp/mcpRunCredentialAction.ts`):
   minted behind an authenticated session by `POST /api/agent-runs/mcp-credentials`, one per run, hash-only storage,
   1-hour TTL, valid only while the run is `running`, capabilities intersected with the process set (never widened).
@@ -535,9 +539,11 @@ The project set on a mail thread never takes part in a send decision.
 
 ### Process lifecycle
 
-- Gateway shutdown (`backend/services/alldots-ai-gateway/src/shutdown.ts`): stop accepting, poll
-  `closeIdleConnections` until drained or 60 s, `closeAllConnections` on timeout, close streams, stop the process
-  heartbeat, `pool.end()` bounded to 5 s. Idempotent, never rejects, signals registered with `on`.
+- Gateway shutdown (`backend/services/alldots-ai-gateway/src/shutdown.ts`): close the speech-to-text streams, then
+  stop accepting and poll `closeIdleConnections` until drained or `SHUTDOWN_DRAIN_TIMEOUT_MS` (600 s, the longer of
+  the complete and audio route timeouts; `TimeoutStopSec=660` in `deploy/systemd/alldots-ai-gateway.service`),
+  `closeAllConnections` on timeout, stop the process heartbeat, `pool.end()` bounded to 5 s. Idempotent, never
+  rejects, signals registered with `on`.
 - API shutdown: close the sync server and voice channel first (close 1012), then HTTP drain, then queue runtime stop,
   then `pool.end()`. Any new long-lived upgraded protocol is closed before the HTTP drain.
 - `alldots-agents` assumes one owning instance per database with its predecessor quiesced before startup repair

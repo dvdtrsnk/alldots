@@ -45,7 +45,9 @@ finding of this task.
    the calendar's `CalendarDragSource.swift` (a drag whose preview changes while
    it is under way, which `draggable` cannot), `CalendarPinchSource.swift`
    (a gesture that begins only with two touches, which no SwiftUI gesture
-   waits for), `CalendarLayerHost.swift`, `CalendarZoomAnimator.swift`,
+   waits for), `CalendarNewEventSource.swift` (a long press that tells where it
+   began and where the finger goes afterwards, which SwiftUI's long press does
+   not), `CalendarLayerHost.swift`, `CalendarZoomAnimator.swift`,
    `CalendarNativeChoreography.swift`, `CalendarZoomParts.swift` and
    `CalendarZoomMotion.swift` (a change between the calendar's zooms moved by
    Core Animation, which SwiftUI gives a view no layer for), `CalendarPagerMover.swift` (a move of the day
@@ -54,12 +56,15 @@ finding of this task.
    `CalendarMonthGridView.swift`, `CalendarMonthGridView+Zoom.swift`,
    `CalendarMonthDayCell.swift` and `CalendarLayerMorph.swift` (the month's
    weeks laid out by hand and zoomed with Core Animation, where SwiftUI lays
-   every week out again in every frame of a pinch), DesignSystem's `PresentationLayer.swift` (which presentation
+   every week out again in every frame of a pinch), DesignSystem's `View+RowGestures.swift` (a sideways drag that holds the scroll view around the row, and a long press that reports where the finger goes, which SwiftUI has no gesture for), DesignSystem's `Theme.swift` (a colour that follows the appearance and the system grouped backgrounds, which SwiftUI has no code-defined API for), DesignSystem's `PresentationLayer.swift` (which presentation
    a drop target is on and which one is on top at a point, which SwiftUI does
    not say), DesignSystem's `DocumentScanner.swift` (the system document
-   scanner, a view controller SwiftUI has no view for) and DesignSystem's
+   scanner, a view controller SwiftUI has no view for), DesignSystem's
    `MessageComposer.swift` (the system message composer, a view controller
-   SwiftUI has no view for). Any other UIKit use, or one of these files grown beyond what its
+   SwiftUI has no view for), the Sleep feature's `ShortcutImporter.swift` (the
+   share sheet offered when a failed open of a `.shortcut` file answers, which
+   `ShareLink` cannot present without a tap) and `TriggerCodePasteboard.swift`
+   (the pasteboard, which SwiftUI cannot write). Any other UIKit use, or one of these files grown beyond what its
    comment names, is this finding.
 7. A `Button` that is a whole `List` row without `.listRowButton()` — low: on
    macOS it stays a small bordered push button that reacts only on its

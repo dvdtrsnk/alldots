@@ -11,8 +11,8 @@ import { occurrenceDatesInRange } from "./nextDueDate.js";
 import { projectTaskOccurrences } from "./projectTaskOccurrences.js";
 import { isCalendarDate } from "./taskRecurrenceOwner.js";
 import {
+  findSeriesOccurrence,
   getTaskRecurrenceBySeriesId,
-  hasSeriesOccurrence,
   updateTaskRecurrenceTemplate,
   type TaskRecurrenceTemplate,
 } from "./taskRecurrenceStore.js";
@@ -127,7 +127,7 @@ export function createTaskOccurrenceMaterializeRouteHandler(pool: Pool) {
           throw new ValidationError("The series has no occurrence on that date", { field: "occurrenceDate" });
         }
       } else {
-        if (await hasSeriesOccurrence(client, tasks.id, seriesId, occurrenceDate)) {
+        if (await findSeriesOccurrence(client, tasks.id, seriesId, occurrenceDate)) {
           throw new ConflictError("The occurrence was stored while this request waited", { seriesId, occurrenceDate });
         }
         const projected = await projectTaskOccurrences(client, {

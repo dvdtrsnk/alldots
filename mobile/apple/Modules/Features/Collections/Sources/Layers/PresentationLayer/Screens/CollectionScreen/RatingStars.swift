@@ -30,7 +30,7 @@ extension RatingStars {
 
     /// "4 of 5 stars", read out by the accessibility label.
     static func label(_ rating: Int) -> String {
-        String(format: String(localized: "collection.rating", bundle: .module), rating, maximum)
+        String(format: String(localized: "collection.rating", bundle: .module), locale: .current, rating, maximum)
     }
 }
 

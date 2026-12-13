@@ -44,7 +44,7 @@ private extension SempChatsViewModel {
 
     func route(_ effect: SempChatsEffect) {
         switch effect {
-        case .openThread(let row): router.showThread(threadId: row.id, type: row.type, title: row.title)
+        case .openThread(let row): router.showThread(threadId: row.id, title: row.title)
         case .openApprovals: router.showApprovals()
         case .openNewChat: router.showNewChat()
         }

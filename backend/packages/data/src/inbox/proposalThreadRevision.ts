@@ -39,8 +39,8 @@ export interface ReviseProposalFromThreadInput {
   properties: Record<string, unknown>;
   message?: string;
   /**
-   * The `updatedAt` the assistant composed from. A card changed since (user edit or tick) is refused with a
-   * `ConflictError`, so a stale envelope never overwrites a newer manual value.
+   * The `version` (the decimal counter string of the card row) the assistant composed from. A card changed since (user
+   * edit or tick) is refused with a `ConflictError`, so a stale envelope never overwrites a newer manual value.
    */
   ifVersion?: string;
   /** Addresses the realtime invalidation of the write. */

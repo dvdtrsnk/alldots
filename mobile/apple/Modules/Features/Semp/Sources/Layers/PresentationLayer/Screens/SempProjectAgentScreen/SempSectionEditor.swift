@@ -8,7 +8,7 @@ struct SempSectionEditor: View {
 
     // MARK: - Dependencies
     let section: SempSection
-    /// The text the server holds.
+    /// The text last read from the server; it only seeds and refreshes the draft, Kotlin decides whether a save is due.
     let text: String
     let save: (String) -> Void
 
@@ -45,14 +45,12 @@ struct SempSectionEditor: View {
                 .accessibilityIdentifier(SempIdentifiers.sectionPrefix + name)
         }
         .onChange(of: focused) { _, isFocused in
-            if !isFocused, draft != text { save(draft) }
+            if !isFocused { save(draft) }
         }
         .onChange(of: text) { _, newText in
             if !focused { draft = newText }
         }
-        .onDisappear {
-            if draft != text { save(draft) }
-        }
+        .onDisappear { save(draft) }
     }
 }
 

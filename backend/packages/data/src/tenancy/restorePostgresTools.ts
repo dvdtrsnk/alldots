@@ -6,6 +6,8 @@ import { z } from "zod";
 
 const MAX_OUTPUT = 1024 * 1024;
 const MAX_ARCHIVE = 64 * 1024 * 1024;
+/** How long an exec whose start was never acknowledged may stay unobserved as running before the run gives up. */
+const EXEC_START_DEADLINE_MS = 10_000;
 const execFileAsync = promisify(execFile);
 const idSchema = z.string().regex(/^[0-9a-f]{64}$/);
 const inspectSchema = z
@@ -191,7 +193,12 @@ export class RestorePostgresTools {
     }
     let observedRunning = false;
     let inspectionFailure: { value: unknown } | undefined;
+    const startDeadline = Date.now() + EXEC_START_DEADLINE_MS;
     while (true) {
+      // The exec stays in `owned`: it may still start late, and `pendingExecIds` must report it.
+      if (!acknowledged && !observedRunning && Date.now() > startDeadline) {
+        throw new Error("Restore exec did not start", { cause: streamFailure?.value ?? inspectionFailure?.value });
+      }
       let state: z.infer<typeof inspectSchema>;
       try {
         state = await this.inspect(id);

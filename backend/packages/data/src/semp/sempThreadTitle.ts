@@ -1,6 +1,6 @@
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
-import { createLogger, currentTenantScope, type AiGatewayClientPort } from "@alldots/shared";
+import { AiGatewayFailedError, createLogger, currentTenantScope, type AiGatewayClientPort } from "@alldots/shared";
 import { getTenantUserLocale } from "../auth/usersStore.js";
 import { requireManagedTransaction, withTransaction } from "../db/pool.js";
 import { publishSempThreadInvalidation } from "../realtimeHook.js";
@@ -85,8 +85,15 @@ export async function handleSempThreadTitle(pool: Pool, threadId: string, gatewa
       },
     });
     content = response.content;
-  } catch {
-    logger.warn({ threadId }, "Semp thread title generation failed");
+  } catch (err) {
+    logger.warn(
+      {
+        threadId,
+        errorName: err instanceof Error ? err.name : typeof err,
+        reason: err instanceof AiGatewayFailedError ? err.reason : undefined,
+      },
+      "Semp thread title generation failed",
+    );
     return;
   }
   const parsed = titleSchema.safeParse(content);

@@ -147,17 +147,6 @@ describe("PATCH /api/tasks/series/:seriesId (issue #1667)", () => {
     expect((await stored(currentId)).properties).toMatchObject({ notifications: true, alarm: true });
   });
 
-  it("reads a template stored before the alarm existed as one that rings no alarm", async () => {
-    const { seriesId } = await series();
-    // A template written by a release before `alarm` existed; no write path can produce it any more.
-    await runInTenant(tenant, () =>
-      pool.query("UPDATE task_recurrence SET template = template - 'alarm' WHERE series_id = $1::uuid", [seriesId]),
-    );
-    expect(await template(seriesId)).not.toHaveProperty("alarm");
-    const response = await patchSeries(seriesId, { timeFrom: "08:00" });
-    expect(seriesBody.parse(response.body).template).toMatchObject({ timeFrom: "08:00", alarm: false });
-  });
-
   it("reaches the open materialized occurrences for a series id sent in upper case, and answers with the stored id", async () => {
     let started = await series();
     // Nearly every random UUID has a letter; a series whose id has none is left in the tenant and another is started.

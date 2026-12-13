@@ -79,7 +79,7 @@ export interface SempThreadListCursor {
 const CURSOR_SHAPE =
   /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z)\|([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
 
-function encodeCursor(cursor: SempThreadListCursor): string {
+export function encodeCursor(cursor: SempThreadListCursor): string {
   return Buffer.from(`${cursor.lastActivityAt}|${cursor.id}`).toString("base64url");
 }
 

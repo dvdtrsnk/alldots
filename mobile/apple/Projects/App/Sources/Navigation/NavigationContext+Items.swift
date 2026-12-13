@@ -14,7 +14,7 @@ extension NavigationContext {
         case "events":
             showDetails(kind: .event, id: itemId, from: tab, opening: .page)
         case nil, "projects", "people", "journal":
-            push(.collectionItem(itemId: itemId, databaseKey: databaseKey), in: tab)
+            push(.collectionItem(itemId: itemId, databaseKey: databaseKey, tab: tab), in: tab)
         default:
             presentSheet(.itemSheet(itemId: itemId, databaseKey: databaseKey, tab: tab), from: tab)
         }

@@ -81,6 +81,61 @@ describe("push subscription custom route handlers (issue #239)", () => {
     expect(serialized).not.toContain(owner.user.id);
   });
 
+  describe("registration fields", () => {
+    const webBody = { channel: "web_push", platform: "web", endpoint: "https://push.example/abc" };
+    const apnsBody = { channel: "apns", platform: "ios", apnsEnvironment: "sandbox" };
+    const longPath = (bytes: number) => `https://push.example/${"a".repeat(bytes - "https://push.example/".length)}`;
+
+    const rejected: Array<[string, Record<string, unknown>, string]> = [
+      [
+        "an endpoint with NUL",
+        { ...webBody, endpoint: "https://push.example/a\u0000b", p256dh: "key", authSecret: "s" },
+        "endpoint",
+      ],
+      [
+        "an endpoint over 2048 bytes",
+        { ...webBody, endpoint: longPath(2049), p256dh: "key", authSecret: "s" },
+        "endpoint",
+      ],
+      ["a p256dh with NUL", { ...webBody, p256dh: "k\u0000y", authSecret: "s" }, "p256dh"],
+      ["a p256dh over 512 bytes", { ...webBody, p256dh: "k".repeat(513), authSecret: "s" }, "p256dh"],
+      ["an authSecret with NUL", { ...webBody, p256dh: "key", authSecret: "s\u0000" }, "authSecret"],
+      ["an authSecret over 512 bytes", { ...webBody, p256dh: "key", authSecret: "s".repeat(513) }, "authSecret"],
+      ["a deviceToken with NUL", { ...apnsBody, deviceToken: "ab\u0000cd" }, "deviceToken"],
+      ["a deviceToken over 512 bytes", { ...apnsBody, deviceToken: "a".repeat(513) }, "deviceToken"],
+      ["a deviceToken with a path separator", { ...apnsBody, deviceToken: "ab/../cd" }, "deviceToken"],
+      ["a deviceToken with a query", { ...apnsBody, deviceToken: "abcd?x=1" }, "deviceToken"],
+      ["a deviceToken with a space", { ...apnsBody, deviceToken: "ab cd" }, "deviceToken"],
+    ];
+
+    it.each(rejected)("answers %s with a 400 naming the field and stores nothing", async (_name, body, field) => {
+      const identity = await makeIdentity();
+      const handler = createRegisterPushSubscriptionRouteHandler(pool);
+
+      await expect(handler({ params: {}, identity, body })).rejects.toMatchObject({
+        code: "validation_failed",
+        details: { field },
+      });
+      const { rows } = await pool.query<{ count: string }>("SELECT count(*) AS count FROM push_subscriptions");
+      expect(rows[0]?.count).toBe("0");
+    });
+
+    it("registers an APNs hex device token and a web endpoint at the size limits", async () => {
+      const identity = await makeIdentity();
+      const handler = createRegisterPushSubscriptionRouteHandler(pool);
+
+      const apns = await handler({ params: {}, identity, body: { ...apnsBody, deviceToken: "0a".repeat(32) } });
+      const web = await handler({
+        params: {},
+        identity,
+        body: { ...webBody, endpoint: longPath(2048), p256dh: "k".repeat(512), authSecret: "s".repeat(512) },
+      });
+
+      expect(apns.status).toBe(200);
+      expect(web.status).toBe(200);
+    });
+  });
+
   it("revokes the caller's own subscription", async () => {
     const identity = await makeIdentity();
     const registerHandler = createRegisterPushSubscriptionRouteHandler(pool);

@@ -139,7 +139,7 @@ const KEYS: ItemKey[] = [
     behaviour: "cascade",
     insert: (c, id) =>
       c.query(
-        "INSERT INTO external_credentials (item_id, credential_type, ciphertext, nonce, scheme) VALUES ($1, 'api_key', '\\x00', '\\x00', 'tenant')",
+        "INSERT INTO external_credentials (item_id, credential_type, ciphertext, nonce) VALUES ($1, 'api_key', '\\x00', '\\x00')",
         [id],
       ),
   },

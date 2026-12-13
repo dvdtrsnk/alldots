@@ -140,13 +140,14 @@ let project = Project(
             for: app,
             dependencies: [
                 .project(target: "CoreKit", path: "../../Modules/Core/CoreKit"),
+                .project(target: "DesignSystem", path: "../../Modules/Core/DesignSystem"),
                 .project(target: "OverviewFeature", path: "../../Modules/Features/Overview"),
                 .external(name: "NavigatorUI"),
             ]
         ),
         // XCUITest drives the app from outside, by the accessibility identifiers the app and the features declare; it
-        // compiles their identifier files (the app's and those of the Sleep and Overview features), since it links none
-        // of their modules. iPhone and iPad only: on macOS
+        // compiles the identifier files of the app and of the features the UI tests drive, since it links none of their
+        // modules. iPhone and iPad only: on macOS
         // XCUITest needs the Accessibility permission to control the app, which a build machine does not grant.
         .target(
             name: "\(app)UITests",

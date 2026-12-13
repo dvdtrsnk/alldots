@@ -76,7 +76,15 @@ extension SharedInboxScreenModel {
     }
 
     static func action(_ action: InboxAction) -> any SharedSDK.InboxAction {
-        switch action {
+        action.shared
+    }
+}
+
+// MARK: - Actions
+extension InboxAction {
+
+    var shared: any SharedSDK.InboxAction {
+        switch self {
         case .retry: SharedSDK.InboxActionRetry.shared
         case .refresh: SharedSDK.InboxActionRefresh.shared
         case .approve: SharedSDK.InboxActionApprove.shared
@@ -90,21 +98,9 @@ extension SharedInboxScreenModel {
         case .openAttachment(let cardId, let attachmentId):
             SharedSDK.InboxActionOpenAttachment(cardId: cardId, attachmentId: attachmentId)
         case .closeAttachment: SharedSDK.InboxActionCloseAttachment.shared
-        case .closePicker, .openPicker, .setSecret: pickerAction(action)
-        case .setText, .setFlag, .setDate, .setTime, .pick, .toggle: fieldAction(action)
-        }
-    }
-
-    private static func pickerAction(_ action: InboxAction) -> any SharedSDK.InboxAction {
-        switch action {
+        case .closePicker: SharedSDK.InboxActionClosePicker.shared
         case .openPicker(let cardId, let key): SharedSDK.InboxActionOpenPicker(cardId: cardId, key: key)
         case .setSecret(let cardId, let text): SharedSDK.InboxActionSetSecret(cardId: cardId, text: text)
-        default: SharedSDK.InboxActionClosePicker.shared
-        }
-    }
-
-    private static func fieldAction(_ action: InboxAction) -> any SharedSDK.InboxAction {
-        switch action {
         case .setText(let cardId, let key, let text):
             SharedSDK.InboxActionSetText(cardId: cardId, key: key, text: text)
         case .setFlag(let cardId, let key, let value):
@@ -117,7 +113,6 @@ extension SharedInboxScreenModel {
             SharedSDK.InboxActionToggle(cardId: cardId, key: key, choiceId: choiceId)
         case .pick(let cardId, let key, let choiceId):
             SharedSDK.InboxActionPick(cardId: cardId, key: key, choiceId: choiceId)
-        default: SharedSDK.InboxActionClosePicker.shared
         }
     }
 }
@@ -230,16 +225,8 @@ extension SharedInboxScreenModel {
 // MARK: - Enums
 extension SharedInboxScreenModel {
 
-    /// The kinds have the same names on both sides; an unknown one can only be discarded.
-    private static let types: [SharedSDK.InboxCardType: InboxCardType] = [
-        .task: .task, .event: .event, .page: .page, .journal: .journal, .project: .project,
-        .company: .company, .person: .person, .health: .health, .file: .file, .recording: .recording, .mcp: .mcp,
-        .invalid: .invalid, .clarify: .clarify, .transcriptEvent: .transcriptEvent, .speaker: .speaker,
-        .approval: .approval, .unsupported: .unsupported
-    ]
-
     static func type(_ type: SharedSDK.InboxCardType) -> InboxCardType {
-        types[type] ?? .unsupported
+        type.cardType
     }
 
     static func phase(_ phase: SharedSDK.InboxCardPhase) -> InboxCardPhase {
@@ -306,6 +293,33 @@ extension SharedInboxScreenModel {
         case .decision: .decision
         case .undo: .undo
         case .recompute: .recompute
+        }
+    }
+}
+
+// MARK: - Card types
+private extension SharedSDK.InboxCardType {
+
+    /// The Swift value of the kind, case by case, so that a new Kotlin case fails the build here.
+    var cardType: CoreKit.InboxCardType {
+        switch self {
+        case .task: .task
+        case .event: .event
+        case .page: .page
+        case .journal: .journal
+        case .project: .project
+        case .company: .company
+        case .person: .person
+        case .health: .health
+        case .file: .file
+        case .recording: .recording
+        case .mcp: .mcp
+        case .invalid: .invalid
+        case .clarify: .clarify
+        case .transcriptEvent: .transcriptEvent
+        case .speaker: .speaker
+        case .approval: .approval
+        case .unsupported: .unsupported
         }
     }
 }

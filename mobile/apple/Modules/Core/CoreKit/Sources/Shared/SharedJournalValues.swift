@@ -32,53 +32,11 @@ extension JournalPageRef {
     }
 }
 
-// MARK: - JournalBlockKind
-extension JournalBlockKind {
-
-    init(_ kind: SharedSDK.JournalBlockKind) {
-        switch kind {
-        case .text: self = .text
-        case .h1: self = .heading1
-        case .h2: self = .heading2
-        case .h3: self = .heading3
-        case .bullet: self = .bullet
-        case .number: self = .number
-        case .todo: self = .todo
-        case .quote: self = .quote
-        case .page: self = .page
-        }
-    }
-}
-
-// MARK: - JournalRun
-extension JournalRun {
-
-    init(_ run: SharedSDK.JournalRun) {
-        self.init(text: run.text, bold: run.bold, italic: run.italic, code: run.code, link: run.link)
-    }
-}
-
-// MARK: - JournalBlock
-extension JournalBlock {
-
-    init(_ block: SharedSDK.JournalBlock) {
-        self.init(
-            index: Int(block.index),
-            kind: JournalBlockKind(block.kind),
-            indent: Int(block.indent),
-            done: block.done,
-            ordinal: Int(block.ordinal),
-            runs: block.runs.map(JournalRun.init),
-            pageId: block.pageId
-        )
-    }
-}
-
 // MARK: - JournalPage
 extension JournalPage {
 
     init(_ page: SharedSDK.JournalPageState) {
-        self.init(ref: JournalPageRef(page.ref), blocks: page.blocks.map(JournalBlock.init))
+        self.init(ref: JournalPageRef(page.ref))
     }
 }
 

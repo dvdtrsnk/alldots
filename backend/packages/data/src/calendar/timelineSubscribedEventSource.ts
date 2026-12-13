@@ -14,8 +14,23 @@ import type { CalendarTimelineContext, CalendarTimelineItem } from "./timelineSo
 const DAY_PATTERN = "^[0-9]{4}-[0-9]{2}-[0-9]{2}$";
 
 /**
+ * The most recurring series one read expands; a series beyond it is shown once like one with an unsupported rule.
+ * Every recurring series that starts on or before the end of the range counts, a finished one or one with an
+ * unsupported rule included, and one of a trashed calendar does not. They are taken in the order the rows were
+ * created, and the rows of one import share that time and fall in id order. Expanding a daily series over a quarter
+ * takes about ten milliseconds, and a feed may hold thousands of series.
+ */
+export const MAX_EXPANDED_SERIES_PER_READ = 1000;
+
+/** How long the loop over the entries works before it hands the event loop back; it checks after each entry. */
+const EXPANSION_SLICE_MS = 10;
+
+const yieldToEventLoop = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+
+/**
  * Selected like the core Events candidates (text compare, never cast). A series may reach the range from an
- * earlier start, which only the expansion can tell, so any series starting on or before `$3` is a candidate.
+ * earlier start, which only the expansion can tell, so any series starting on or before `$3` is a candidate. The
+ * order decides which series `MAX_EXPANDED_SERIES_PER_READ` leaves unexpanded.
  */
 const SUBSCRIBED_EVENT_CANDIDATES_SQL = `
   SELECT i.id, i.properties, i.updated_at, i.version
@@ -27,7 +42,8 @@ const SUBSCRIBED_EVENT_CANDIDATES_SQL = `
      AND (days.first_day !~ $4
           OR days.last_day !~ $4
           OR (days.first_day COLLATE "C" <= $3
-              AND (days.last_day COLLATE "C" >= $2 OR coalesce(i.properties->>'recurrenceRule', '') <> '')))`;
+              AND (days.last_day COLLATE "C" >= $2 OR coalesce(i.properties->>'recurrenceRule', '') <> '')))
+   ORDER BY i.created_at, i.id`;
 
 /** Read regardless of range: an override moved out of it still replaces its occurrence in it. */
 const SUBSCRIBED_EVENT_OVERRIDES_SQL = `
@@ -154,14 +170,15 @@ interface ScheduledRow extends ReadSchedule {
 }
 
 /**
- * An unsupported rule or unknown zone shows the row once at its own start. The import already counts unsupported
- * rules in its log line, so none is logged here.
+ * An unsupported rule, an unknown zone or `expand: false` shows the row once at its own start. The import already
+ * counts unsupported rules in its log line, so none is logged here.
  */
 function occurrencesOf(
   { row, schedule, starts, ends, recurrence }: ScheduledRow & { recurrence: StoredRecurrence },
   context: CalendarTimelineContext,
+  expand: boolean,
 ): { occurrences: Pick<RecurringOccurrence, "schedule" | "originalStart">[]; expanded: boolean } {
-  const rule = parseRecurrenceRule(recurrence.ruleText);
+  const rule = expand ? parseRecurrenceRule(recurrence.ruleText) : null;
   const expansion =
     rule === null
       ? null
@@ -188,7 +205,9 @@ function occurrencesOf(
  * Read-only Event entries; `databaseId` tells them apart from stored Events. Rows of a trashed calendar are left
  * out. An occurrence excluded by `exceptionDates` or replaced by a live override (of the same calendar and UID) is
  * left out; the override is its own row, shown where it lies. Capped at `MAX_OCCURRENCES_PER_SERIES` per series,
- * as Event series are. The number of statements does not depend on the number of rows.
+ * as Event series are, and at `MAX_EXPANDED_SERIES_PER_READ` expanded series. The expansion is synchronous, so the
+ * loop hands the event loop back once `EXPANSION_SLICE_MS` have passed, checked after each entry. The number of
+ * statements does not depend on the number of rows.
  */
 export async function readSubscribedEventTimelineItems(
   client: PoolClient,
@@ -246,10 +265,9 @@ export async function readSubscribedEventTimelineItems(
     overridden.set(key, (overridden.get(key) ?? new Set()).add(recurrenceId));
   }
 
-  return scheduled.flatMap((entry): CalendarTimelineItem[] => {
+  const itemsOf = (entry: ScheduledRow, expand: boolean): CalendarTimelineItem[] => {
     const { row, schedule, recurrence } = entry;
     const calendar = calendarByEvent.get(row.id);
-    if (calendar?.calendar_trashed === true) return [];
     const toItem = (shown: Schedule, id: string): CalendarTimelineItem => ({
       kind: "event",
       id,
@@ -284,10 +302,30 @@ export async function readSubscribedEventTimelineItems(
     });
     if (recurrence === null) return [toItem(schedule, row.id)];
     const replaced = overridden.get(seriesKey(calendar?.calendar_id, text(row.properties.uid)));
-    const { occurrences, expanded } = occurrencesOf({ ...entry, recurrence }, context);
+    const { occurrences, expanded } = occurrencesOf({ ...entry, recurrence }, context, expand);
     return occurrences
       .filter(({ originalStart }) => !recurrence.exceptions.has(originalStart) && !replaced?.has(originalStart))
       .slice(0, MAX_OCCURRENCES_PER_SERIES)
       .map(({ schedule: shown }) => toItem(shown, expanded ? formatOccurrenceId(row.id, shown.date) : row.id));
-  });
+  };
+
+  const items: CalendarTimelineItem[] = [];
+  let series = 0;
+  let sliceStartedAt = performance.now();
+  for (const entry of scheduled) {
+    if (calendarByEvent.get(entry.row.id)?.calendar_trashed === true) continue;
+    const expand = entry.recurrence !== null && (series += 1) <= MAX_EXPANDED_SERIES_PER_READ;
+    items.push(...itemsOf(entry, expand));
+    if (performance.now() - sliceStartedAt >= EXPANSION_SLICE_MS) {
+      await yieldToEventLoop();
+      sliceStartedAt = performance.now();
+    }
+  }
+  if (series > MAX_EXPANDED_SERIES_PER_READ) {
+    logger.warn(
+      { databaseId: database.id, series, limit: MAX_EXPANDED_SERIES_PER_READ },
+      "Calendar timeline showed the recurring subscribed series beyond the limit once",
+    );
+  }
+  return items;
 }

@@ -19,6 +19,7 @@ private val INVOICE = entry("invoice", CalendarEntryKind.TASK, schedule("14:00",
 private val STANDUP =
     entry("series@2026-10-16", schedule = schedule("09:00", "09:30"), readOnly = true, seriesId = "series")
 private val HOLIDAY = entry("holiday", CalendarEntryKind.HOLIDAY, schedule(null, null), readOnly = true)
+private val LATE = entry("late", schedule = schedule("22:00", "02:00", endDay = DAY_ZERO.plusDays(1)))
 private val TRIP = entry("trip", schedule = schedule(null, null, endDay = DAY_ZERO.plusDays(2)))
 
 /** Taps, drags and drops, the checkboxes of tasks, and cutting, copying, pasting and deleting items. */
@@ -98,6 +99,19 @@ class CalendarGesturesTest : MainDispatcherTest() {
         val drag = vm.state.value.drag
         assertEquals(CalendarDrag("meeting", "2026-10-16", false, 14 * 60 + 15, 15 * 60 + 45, null, false), drag)
         assertEquals("meeting", vm.state.value.selectedItemId)
+        vm.close()
+    }
+
+    @Test fun `dragging or pasting an event over midnight keeps its schedule`() = runTest(dispatcher) {
+        serve(LATE)
+        val vm = loaded()
+        act(vm, CalendarAction.Gesture.DragMove("late", "2026-10-16", 10 * 60, false, null))
+        assertEquals(22 * 60, vm.state.value.drag?.startMinutes)
+        act(vm, CalendarAction.Gesture.DragResize("late", CalendarEdge.END, 3 * 60))
+        assertEquals(22 * 60, vm.state.value.drag?.startMinutes)
+        act(vm, CalendarAction.Edit.Copy("late"))
+        act(vm, CalendarAction.Edit.Paste("2026-10-18", 10 * 60, false))
+        assertEquals(LATE.schedule, repository.lastSchedule)
         vm.close()
     }
 

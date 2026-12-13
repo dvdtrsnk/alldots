@@ -30,6 +30,7 @@ import {
   withoutClosedTargetTypes,
   recognitionClarificationPatch,
   recognitionChangedReason,
+  capReason,
   RECOGNITION_CONFIDENCE_THRESHOLD,
   RECOGNITION_CARD_KEYS,
 } from "./inboxRecognition.js";
@@ -695,7 +696,7 @@ async function readTickSnapshot(
   if (await hasAttachmentAwaitingMetadata(client, item.id)) return null;
 
   if (!type) {
-    if (!v2Input.text.trim()) {
+    if (!v2Input.text.trim() && !v2Input.transcribedText.trim()) {
       await writeNeedsClarification(
         client,
         config,
@@ -1040,7 +1041,7 @@ export function createAlldotsTickAction(pool: Pool, computeProposal: ComputeAlld
           config,
           resolved,
           buildProposalEnvelope(resolved, result),
-          result.reason?.trim().slice(0, 500) || null,
+          capReason(result.reason ?? "") || null,
           { recognizedTypeId: selected?.id ?? null, typeCandidates: [] },
           result.invalidProposal !== undefined,
         );
@@ -1056,7 +1057,7 @@ export function createAlldotsTickAction(pool: Pool, computeProposal: ComputeAlld
         config,
         snapshot,
         envelope,
-        result.reason?.trim().slice(0, 500) || null,
+        capReason(result.reason ?? "") || null,
         {},
         result.invalidProposal !== undefined,
       ),

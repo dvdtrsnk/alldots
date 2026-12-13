@@ -16,7 +16,13 @@ wireRealtimeHooks(pool);
 startProcessHeartbeat(
   pool,
   { process: "transcribe", pid: process.pid, version: process.env.APP_VERSION ?? "0.0.0" },
-  { onError: (err) => logger.error({ err }, "Failed to record this process's heartbeat") },
+  {
+    onError: (err) =>
+      logger.error(
+        { errorName: err instanceof Error ? err.name : typeof err },
+        "Failed to record this process's heartbeat",
+      ),
+  },
 );
 const moduleRegistry = await loadFullModuleRegistry();
 const queueRuntime = await createTranscribeQueueRuntime(pool, moduleRegistry);

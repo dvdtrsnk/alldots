@@ -57,13 +57,20 @@ export interface IngestAttachmentsInput {
   storageKeyPrefix: string;
 }
 
+/** The key's last path component is a UUID, a dash and this name, and a filesystem refuses more than 255 bytes. */
+const MAX_STORAGE_FILENAME_LENGTH = 200;
+
 /**
  * `filename` is attacker-controlled. It is fine as display text, but a storage key becomes a
- * filesystem path component, so separators and traversal sequences are stripped.
+ * filesystem path component, so separators and traversal sequences are stripped and the length is
+ * capped, keeping the tail so the extension survives.
  */
 export function safeStorageFilename(filename: string): string {
   const base = filename.replace(/^.*[/\\]/, "");
-  const safe = base.replace(/[^A-Za-z0-9._-]/g, "_").replace(/^\.+/, "");
+  const safe = base
+    .replace(/[^A-Za-z0-9._-]/g, "_")
+    .slice(-MAX_STORAGE_FILENAME_LENGTH)
+    .replace(/^\.+/, "");
   return safe.length > 0 ? safe : "attachment";
 }
 
@@ -151,7 +158,17 @@ export async function ingestAttachments(
         // Extraction needs the whole file in memory; bounded by the adapters' MAX_ATTACHMENT_BYTES.
         const buffered = await bufferStream(source);
         // Best-effort: a corrupt or encrypted file must not fail the ingest.
-        const extractedText = await extractAttachmentText(attachment.contentType, buffered).catch(() => null);
+        const extractedText = await extractAttachmentText(attachment.contentType, buffered).catch((error: unknown) => {
+          logger.warn(
+            {
+              messageItemId: input.messageItemId,
+              contentType: attachment.contentType,
+              errName: error instanceof Error ? error.name : "unknown",
+            },
+            "Attachment text extraction failed; the attachment is stored without searchable text",
+          );
+          return null;
+        });
         if (extractedText) extractedTexts.push(extractedText);
         source = Readable.from(buffered);
       }

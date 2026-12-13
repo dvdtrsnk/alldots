@@ -104,9 +104,7 @@ describe("invites (issue #1040)", () => {
     const mailer = recordingMailer();
     const created = await invite("New@Example.com", mailer);
 
-    expect(mailer.calls).toEqual([
-      { to: "new@example.com", inviteUrl: created.inviteUrl, expiresAt: created.invite.expiresAt, locale: "cs" },
-    ]);
+    expect(mailer.calls).toEqual([{ to: "new@example.com", inviteUrl: created.inviteUrl, locale: "cs" }]);
   });
 
   it("passes the creating admin's locale, not anything about the invited address", async () => {

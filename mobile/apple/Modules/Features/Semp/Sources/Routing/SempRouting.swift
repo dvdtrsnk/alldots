@@ -1,5 +1,3 @@
-import CoreKit
-
 /// Where the Semp screens lead. The app owns the chat's stack and presents the chat over the tabs, so the screens only
 /// say where they want to go.
 @MainActor
@@ -10,7 +8,7 @@ public protocol SempRouting: AnyObject {
     /// A new, empty chat.
     func showNewChat()
     /// One thread of the history, or of a task; `title` is how the screen that opened it named it.
-    func showThread(threadId: String, type: SempThreadType, title: String?)
+    func showThread(threadId: String, title: String?)
     /// The chat a problem of the status points to.
     func showChat(threadId: String, messageId: String)
     func showRun(runId: String, messageId: String?)
@@ -32,7 +30,7 @@ final class PreviewSempRouter: SempRouting {
 
     func showHistory() {}
     func showNewChat() {}
-    func showThread(threadId: String, type: SempThreadType, title: String?) {}
+    func showThread(threadId: String, title: String?) {}
     func showChat(threadId: String, messageId: String) {}
     func showRun(runId: String, messageId: String?) {}
     func showApprovals() {}

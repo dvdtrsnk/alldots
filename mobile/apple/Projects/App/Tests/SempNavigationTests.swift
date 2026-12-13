@@ -45,7 +45,7 @@ final class SempNavigationTests: XCTestCase {
 
         router.showHistory()
         router.showNewChat()
-        router.showThread(threadId: "t1", type: .tick, title: "Weekly")
+        router.showThread(threadId: "t1", title: "Weekly")
         router.showChat(threadId: "t2", messageId: "m")
         router.showRun(runId: "r", messageId: "a")
         router.showApprovals()
@@ -73,7 +73,7 @@ final class SempNavigationTests: XCTestCase {
         let presenter = SempChatPresenter()
         let router = router(insideChat: false, presenter: presenter, context: NavigationContext())
 
-        router.showThread(threadId: "t1", type: .tick, title: nil)
+        router.showThread(threadId: "t1", title: nil)
 
         XCTAssertTrue(presenter.isPresented)
         XCTAssertEqual(
@@ -118,8 +118,8 @@ final class SempNavigationTests: XCTestCase {
         XCTAssertEqual(
             Set(stack.pushed),
             [
-                .collectionItem(itemId: "p1", databaseKey: "projects"),
-                .collectionItem(itemId: "x1", databaseKey: "people")
+                .collectionItem(itemId: "p1", databaseKey: "projects", tab: .calendar),
+                .collectionItem(itemId: "x1", databaseKey: "people", tab: .calendar)
             ]
         )
         XCTAssertEqual(
@@ -146,7 +146,7 @@ final class SempNavigationTests: XCTestCase {
         XCTAssertTrue(AppDestination.newItem(day: "2026-10-21").presentsAsSheet)
         XCTAssertFalse(AppDestination.sempProjectAgent(projectId: "p").presentsAsSheet)
         XCTAssertFalse(AppDestination.sempStatus.presentsAsSheet)
-        XCTAssertFalse(AppDestination.collectionItem(itemId: "i", databaseKey: nil).presentsAsSheet)
+        XCTAssertFalse(AppDestination.collectionItem(itemId: "i", databaseKey: nil, tab: .overview).presentsAsSheet)
     }
 }
 

@@ -933,6 +933,15 @@ describe("approvalRequestsStore (issue #130)", () => {
 
       expect(ids).toEqual([ownRequestId]);
     });
+
+    it("listPendingApprovalRequests returns the oldest 100 pending requests and no more", async () => {
+      const created: string[] = [];
+      for (let index = 0; index < 101; index += 1) created.push(await createPendingRequest());
+
+      const ids = (await listPendingApprovalRequests(pool, ownerId)).map((request) => request.id);
+
+      expect(ids).toEqual(created.slice(0, 100));
+    });
   });
 
   describe("countPendingApprovalRequests (issue #1786)", () => {

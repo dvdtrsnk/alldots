@@ -41,7 +41,8 @@ private extension JournalNotes {
             makeModel: { _ in
                 ScriptedNoteEditorScreenModel(state: NoteEditorState(
                     phase: .content,
-                    blocks: [NoteEditorBlock(id: "b1", type: .text, runs: [NoteEditorRun("A quiet day")])]
+                    blocks: [NoteEditorBlock(id: "b1", type: .text, runs: [NoteEditorRun("A quiet day")])],
+                    maxIndent: 5
                 ))
             },
             router: NoSubpagesRouter()

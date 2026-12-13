@@ -1,6 +1,12 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Pool } from "pg";
-import { ChokePointError, MaxBytesExceededError, ValidationError, ingestUploadedBlob } from "@alldots/data";
+import {
+  describeModuleToolFailure,
+  ChokePointError,
+  MaxBytesExceededError,
+  ValidationError,
+  ingestUploadedBlob,
+} from "@alldots/data";
 import type { BlobStorageWriter } from "@alldots/data";
 import { runInTenant } from "@alldots/shared";
 import { authenticateRequest } from "./authHandler.js";
@@ -74,14 +80,17 @@ export function createBlobUploadRequestListener(pool: Pool, options: BlobUploadR
         return;
       }
       const pathname = new URL(req.url ?? "/", "http://localhost").pathname;
-      logger.error({ err, method: req.method, path: pathname }, "Unexpected error handling request");
+      logger.error(
+        { ...describeModuleToolFailure(err), method: req.method, path: pathname },
+        "Unexpected error handling request",
+      );
       sendJson(res, 500, { error: { code: "internal_error" } });
     }
   }
 
   return function handleRequestSafely(req: IncomingMessage, res: ServerResponse): void {
     handleRequest(req, res).catch((err: unknown) => {
-      logger.error({ err }, "Unhandled error in the request listener");
+      logger.error(describeModuleToolFailure(err), "Unhandled error in the request listener");
       if (res.headersSent) {
         res.end();
         return;

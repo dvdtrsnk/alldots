@@ -16,11 +16,12 @@ interface SleepItemRow {
   properties: Record<string, unknown>;
 }
 
+/** The write rules require only `name`, `bedTime` and `wakeTime`, hence the defaults. */
 const planProperties = z.object({
-  wakeDays: z.array(z.string()),
+  wakeDays: z.array(z.string()).default([]),
   bedTime: z.string(),
   wakeTime: z.string(),
-  position: z.number(),
+  position: z.number().default(0),
 });
 
 /** An unset field becomes null, which the resolver reads as "follow the plan". */

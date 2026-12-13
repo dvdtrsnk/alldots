@@ -2,24 +2,22 @@ import type { Pool, PoolClient } from "pg";
 import { currentTenantScope, runInTenant } from "@alldots/shared";
 import { normalizeEmail } from "../auth/emailNormalization.js";
 import { getFailureStreak, recordLoginAttempt } from "../auth/loginAttemptsStore.js";
-import { lockoutDurationSeconds } from "../auth/loginLockout.js";
+import { isLockedOut } from "../auth/loginLockout.js";
 import { verifyPassword } from "../auth/passwordHash.js";
 import { isRecentlyReauthenticated, revokeAllSessionsForUser } from "../auth/sessionsStore.js";
 import { getUserById } from "../auth/usersStore.js";
-import type { UserRole } from "../auth/types.js";
-import { assertKnownValue } from "../dbRowValidation.js";
 import { withTransaction } from "../db/pool.js";
 import { ChokePointError, NotFoundError } from "../errors.js";
 import { revokeAllPushSubscriptionsForUser } from "../push/pushSubscriptionsStore.js";
 import {
   assertAnotherActiveAdminRemains,
   getAccountSummary,
-  lockAdminMembership,
+  lockAccountForMutation,
   recordAdminAction,
   type AdminAccountSummary,
 } from "./accountsAdminStore.js";
 import { logger } from "./logger.js";
-import { transitionTenantStatus, TENANT_STATUSES } from "./tenantsStore.js";
+import { transitionTenantStatus } from "./tenantsStore.js";
 import { publishTenantDeactivated } from "./tenantStatusSignal.js";
 
 /**
@@ -51,8 +49,6 @@ export class SelfDeletionRequiresReauthenticationError extends ChokePointError {
     this.name = "SelfDeletionRequiresReauthenticationError";
   }
 }
-
-const USER_ROLES: readonly UserRole[] = ["admin", "member"];
 
 /**
  * Starts a tenant's deletion in the caller's transaction: `deleting`, sessions and push registrations
@@ -95,26 +91,9 @@ async function lockUserAndGuardLastAdmin(
   client: PoolClient,
   userId: string,
 ): Promise<{ tenantId: string; passwordHash: string | null }> {
-  await lockAdminMembership(client);
-  const { rows } = await client.query<{
-    tenant_id: string;
-    role: string;
-    status: string;
-    password_hash: string | null;
-  }>(
-    `SELECT t.id AS tenant_id, u.role, t.status, u.password_hash
-       FROM users u
-       JOIN tenants t ON t.id = u.tenant_id
-      WHERE u.id = $1
-        FOR UPDATE OF u`,
-    [userId],
-  );
-  const row = rows[0];
-  if (!row) throw new NotFoundError("Account not found", { userId });
-  const role = assertKnownValue(USER_ROLES, row.role, "users.role");
-  const status = assertKnownValue(TENANT_STATUSES, row.status, "tenants.status");
+  const { tenantId, role, status, passwordHash } = await lockAccountForMutation(client, userId);
   if (role === "admin" && status === "active") await assertAnotherActiveAdminRemains(client, userId);
-  return { tenantId: row.tenant_id, passwordHash: row.password_hash };
+  return { tenantId, passwordHash };
 }
 
 /** Confirmed by the current password, or without one by the calling session's recent re-authentication. */
@@ -152,11 +131,7 @@ export async function deleteOwnAccount(pool: Pool, input: DeleteOwnAccountInput)
   const email = normalizeEmail(user.email);
 
   const streak = await getFailureStreak(pool, email, input.ip);
-  let locked = false;
-  if (streak.lastFailedAt) {
-    const lockedUntil = new Date(streak.lastFailedAt).getTime() + lockoutDurationSeconds(streak.count) * 1000;
-    locked = Date.now() < lockedUntil;
-  }
+  const locked = isLockedOut(streak);
   // A locked pair skips verification, exactly as `login` does.
   const passwordOk = !locked && (await verifyPassword(currentHash, password));
   if (locked || !passwordOk) {

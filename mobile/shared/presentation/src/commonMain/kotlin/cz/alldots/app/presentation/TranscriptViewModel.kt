@@ -56,7 +56,10 @@ class TranscriptViewModel internal constructor(
         if (isClosed) return
         when (action) {
             TranscriptAction.Retry -> read(showWait = true)
-            TranscriptAction.Refresh -> read(showWait = state.value.phase != TranscriptPhase.CONTENT)
+            TranscriptAction.Refresh -> {
+                val showWait = state.value.phase != TranscriptPhase.CONTENT
+                read(showWait = showWait, refreshing = !showWait)
+            }
             is TranscriptAction.SelectTab -> update { it.copy(tab = action.tab) }
             is TranscriptAction.Search -> search(action.query)
             is TranscriptAction.Player -> player(action)
@@ -98,9 +101,9 @@ class TranscriptViewModel internal constructor(
         }
     }
 
-    private fun read(showWait: Boolean) {
+    private fun read(showWait: Boolean, refreshing: Boolean = false) {
         loadJob?.cancel()
-        update { if (showWait) TranscriptState(tab = it.tab, query = it.query) else it }
+        update { if (showWait) TranscriptState(tab = it.tab, query = it.query) else it.copy(refreshing = refreshing) }
         loadJob = viewModelScope.launch {
             val result = answer { transcripts.detail(transcriptId) }
             ensureActive()
@@ -111,7 +114,7 @@ class TranscriptViewModel internal constructor(
                         finishIfSwitchedOff(AppModuleKey.TRANSCRIPTS, sinceOpening = true) -> Unit
                     else -> update {
                         if (it.phase == TranscriptPhase.CONTENT) {
-                            it
+                            it.copy(refreshing = false)
                         } else {
                             TranscriptState(TranscriptPhase.ERROR, result.kind)
                         }
@@ -200,4 +203,5 @@ class TranscriptViewModel internal constructor(
     }
 }
 
-private fun TranscriptState.idle(): TranscriptState = copy(actionItems = actionItems.map { it.copy(busy = false) })
+private fun TranscriptState.idle(): TranscriptState =
+    copy(refreshing = false, actionItems = actionItems.map { it.copy(busy = false) })

@@ -107,6 +107,14 @@ enum RepeatRuleDraft {
         return rule
     }
 
+    /// `draft` repeating by the task's day or, with `afterCompletion`, after it is completed. Specific dates have no
+    /// completion to wait for, so choosing that basis for them switches to a daily repeat.
+    static func settingBasis(_ draft: RepeatRule, afterCompletion: Bool, date: String?) -> RepeatRule {
+        var rule = afterCompletion && draft.frequency == .dates ? switched(draft, to: .daily, date: date) : draft
+        rule.afterCompletion = afterCompletion
+        return rule
+    }
+
     static func isoWeekdays() -> [Int] {
         // The locale's first weekday leads (Sunday in the US), as the calendar shows the week.
         let first = (Calendar.current.firstWeekday + 5) % 7 + 1
@@ -126,10 +134,12 @@ enum RepeatRuleDraft {
     static func components(_ day: String) -> DateComponents? {
         let numbers = day.split(separator: "-").compactMap { Int($0) }
         guard numbers.count == 3 else { return nil }
-        return DateComponents(calendar: .current, year: numbers[0], month: numbers[1], day: numbers[2])
+        return DateComponents(calendar: IsoDay.calendar, year: numbers[0], month: numbers[1], day: numbers[2])
     }
 
+    /// The Gregorian day a picked day stands for, whatever calendar the picker counted it in.
     static func day(_ components: DateComponents) -> String? {
+        if let date = components.date { return IsoDay.string(from: date) }
         guard let year = components.year, let month = components.month, let day = components.day else { return nil }
         return String(format: "%04d-%02d-%02d", year, month, day)
     }
@@ -144,7 +154,7 @@ private struct TaskDay {
     let month: Int
 
     init(_ date: String?) {
-        let calendar = Calendar.current
+        let calendar = IsoDay.calendar
         let value = date.flatMap { WorkFormatting.date($0, calendar: calendar) } ?? Date()
         let parts = calendar.dateComponents([.month, .day, .weekday], from: value)
         isoWeekday = ((parts.weekday ?? 2) + 5) % 7 + 1

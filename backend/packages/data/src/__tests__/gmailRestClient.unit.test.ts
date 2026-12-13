@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { GmailRestClient } from "../mail/gmailRestClient.js";
+import { MAIL_HEADER_VALUE_MAX_BYTES } from "../mail/imapLightFetch.js";
 import { logger } from "../mail/logger.js";
 
 describe("Gmail sync provider privacy", () => {
@@ -116,6 +117,48 @@ describe("Gmail listing and history pages", () => {
   });
 });
 
+describe("Gmail profile and message resources", () => {
+  const answering = (body: unknown) =>
+    new GmailRestClient(
+      async () => "token",
+      async () => new Response(JSON.stringify(body), { status: 200 }),
+    );
+  const message = { id: "m1", threadId: "t1", payload: { headers: [] } };
+
+  it("reads the history id of the profile", async () => {
+    await expect(answering({ historyId: "4711", emailAddress: "a@example.test" }).getCurrentHistoryId()).resolves.toBe(
+      "4711",
+    );
+  });
+
+  it.each([
+    ["no history id", {}],
+    ["a numeric history id", { historyId: 4711 }],
+    ["an empty history id", { historyId: "" }],
+  ])("refuses a profile with %s", async (_name, body) => {
+    await expect(answering(body).getCurrentHistoryId()).rejects.toThrow(
+      "Gmail sync provider response could not be read",
+    );
+  });
+
+  it("reads a message with its labels and snippet", async () => {
+    const fetched = await answering({ ...message, labelIds: ["INBOX"], snippet: "Hi" }).fetchMessage("m1", "metadata");
+    expect(fetched).toMatchObject({ id: "m1", threadId: "t1", labelIds: ["INBOX"], snippet: "Hi" });
+  });
+
+  it.each([
+    ["no id", { threadId: "t1", payload: {} }],
+    ["no thread id", { id: "m1", payload: {} }],
+    ["labels that are no list", { ...message, labelIds: "INBOX" }],
+    ["labels that are no strings", { ...message, labelIds: [1] }],
+    ["a snippet that is no string", { ...message, snippet: 5 }],
+  ])("refuses a message with %s", async (_name, body) => {
+    await expect(answering(body).fetchMessage("m1", "metadata")).rejects.toThrow(
+      "Gmail sync provider response could not be read",
+    );
+  });
+});
+
 describe("Gmail label inventory validation", () => {
   it("accepts opaque user and system ids", async () => {
     const labels = [
@@ -218,6 +261,7 @@ describe("Gmail bulk-mail headers (issue #1502)", () => {
           new Response(
             JSON.stringify({
               id: "gmail-message-1",
+              threadId: "gmail-thread-1",
               payload: {
                 mimeType: "text/plain",
                 headers: [
@@ -351,6 +395,59 @@ describe("Gmail Drive replacement attachments", () => {
     expect(fetched?.message.attachments[0]).toMatchObject({ filename: "invoice.pdf", disposition: "attachment" });
   });
 
+  it("reads a body with a very long run of punctuation inside a link promptly", async () => {
+    const attachment = "a real PDF payload";
+    const started = performance.now();
+    const fetched = await fetchFixture({
+      mimeType: "multipart/mixed",
+      parts: [
+        { mimeType: "text/plain", body: { data: encodeBase64Url(`https://a${".".repeat(60_000)}x`) } },
+        {
+          mimeType: "application/pdf",
+          filename: "invoice.pdf",
+          body: { size: Buffer.byteLength(attachment), data: encodeBase64Url(attachment) },
+        },
+      ],
+    });
+
+    expect(fetched?.message.attachments).toHaveLength(1);
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+
+  it.each([
+    { name: "trailing prose punctuation", rendered: "See https://drive.google.com/file/d/drive-file-4/view).," },
+    { name: "a trailing slash", rendered: "See https://drive.google.com/file/d/drive-file-4/view/" },
+  ])("matches a rendered Drive link despite $name", async ({ rendered }) => {
+    const fetched = await fetchFixture({
+      mimeType: "multipart/mixed",
+      parts: [
+        { mimeType: "text/plain", body: { data: encodeBase64Url(rendered) } },
+        {
+          mimeType: "application/pdf",
+          filename: "report.pdf",
+          body: { size: 1, data: encodeBase64Url("https://drive.google.com/file/d/drive-file-4/view") },
+        },
+      ],
+    });
+
+    expect(fetched?.message.attachments).toEqual([]);
+  });
+
+  it.each([
+    { name: "punctuation", body: `https://${".".repeat(200_000)}a` },
+    { name: "slashes", body: `https://drive.google.com/${"/".repeat(200_000)}a` },
+  ])("reads a body that is one URL ending in a long run of $name in linear time", async ({ body }) => {
+    const startedAt = Date.now();
+
+    const fetched = await fetchFixture({
+      mimeType: "multipart/mixed",
+      parts: [{ mimeType: "text/plain", body: { data: encodeBase64Url(body) } }],
+    });
+
+    expect(fetched?.message.bodyText).toBe(body);
+    expect(Date.now() - startedAt).toBeLessThan(2_000);
+  });
+
   it("requires a matching Drive shorthand URL, including its file id", async () => {
     const renderedUrl = "https://drive.google.com/open?id=rendered-file";
     const placeholderUrl = "https://drive.google.com/open?id=other-file";
@@ -413,6 +510,52 @@ describe("Gmail flag write-back", () => {
         body: JSON.stringify({ addLabelIds: ["STARRED"], removeLabelIds: ["UNREAD"] }),
       }),
     );
+  });
+});
+
+describe("Gmail error responses release their unread body", () => {
+  function unreadResponse(status: number, cancel: () => void) {
+    return new Response(new ReadableStream<Uint8Array>({ start() {}, cancel }), { status });
+  }
+
+  const calls: [string, number, (client: GmailRestClient) => Promise<unknown>, string | null][] = [
+    ["a failed read", 500, (client) => client.getCurrentHistoryId(), "Gmail API request failed with status 500"],
+    ["a missing message", 404, (client) => client.fetchMessage("missing", "full"), null],
+    [
+      "a failed label modification",
+      500,
+      (client) => client.modifyMessageLabels("message-1", ["STARRED"], []),
+      "Gmail label modification failed with status 500",
+    ],
+  ];
+
+  it.each(calls)("cancels the body of %s", async (_name, status, call, message) => {
+    const cancel = vi.fn();
+    const client = new GmailRestClient(
+      async () => "token",
+      async () => unreadResponse(status, cancel),
+    );
+    if (message === null) await expect(call(client)).resolves.toBeNull();
+    else await expect(call(client)).rejects.toThrow(message);
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
+  it("surfaces the status failure when the cancellation itself fails", async () => {
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+    const client = new GmailRestClient(
+      async () => "token",
+      async () =>
+        unreadResponse(500, () => {
+          throw new Error("PRIVATE-CLEANUP");
+        }),
+    );
+    const error: unknown = await client.getCurrentHistoryId().then(
+      () => null,
+      (value: unknown) => value,
+    );
+    expect(error).toMatchObject({ message: "Gmail API request failed with status 500" });
+    expect(warn).toHaveBeenCalledWith({ stage: "provider-body-cancel" }, "Provider response cleanup failed");
+    expect(JSON.stringify(warn.mock.calls)).not.toContain("PRIVATE");
   });
 });
 
@@ -773,6 +916,63 @@ describe("Gmail listing pages and metadata fetches", () => {
     });
     expect(fetched?.message.bodyText).toBeUndefined();
     expect(fetched?.message.bodyHtml).toBeUndefined();
+  });
+});
+
+describe("Gmail envelope bounds", () => {
+  const tooLong = (prefix: string, suffix = ""): string =>
+    `${prefix}${"x".repeat(MAIL_HEADER_VALUE_MAX_BYTES)}${suffix}`;
+
+  async function fetchedWithHeaders(headers: Array<{ name: string; value: string }>) {
+    const fetchImpl = vi.fn<typeof fetch>(async () =>
+      Response.json({ id: "gmail-message-1", threadId: "gmail-thread-1", payload: { headers } }),
+    );
+    const fetched = await new GmailRestClient(async () => "token", fetchImpl).fetchMessage(
+      "gmail-message-1",
+      "metadata",
+    );
+    if (!fetched) throw new Error("Missing Gmail message");
+    return fetched.message;
+  }
+
+  it("falls back to the generated Message-ID for one over the bound", async () => {
+    const message = await fetchedWithHeaders([{ name: "Message-ID", value: tooLong("<", "@example.test>") }]);
+    expect(message.messageId).toBe("<gmail-message-1@gmail-api>");
+  });
+
+  it("keeps a Message-ID within the bound", async () => {
+    const message = await fetchedWithHeaders([{ name: "Message-ID", value: "<fits@example.test>" }]);
+    expect(message.messageId).toBe("<fits@example.test>");
+  });
+
+  it("reads an In-Reply-To over the bound as none", async () => {
+    const message = await fetchedWithHeaders([
+      { name: "Message-ID", value: "<fits@example.test>" },
+      { name: "In-Reply-To", value: tooLong("<", "@example.test>") },
+    ]);
+    expect(message.inReplyTo).toBeNull();
+  });
+
+  it("drops a reference over the bound and keeps its neighbours", async () => {
+    const message = await fetchedWithHeaders([
+      { name: "References", value: `<a@example.test> ${tooLong("<", "@example.test>")} <b@example.test>` },
+    ]);
+    expect(message.references).toEqual(["<a@example.test>", "<b@example.test>"]);
+  });
+
+  it("leaves out an address over the bound and keeps the others", async () => {
+    const message = await fetchedWithHeaders([
+      { name: "From", value: tooLong("sender+", "@example.test") },
+      { name: "To", value: `${tooLong("to+", "@example.test")}, Kept <to@example.test>` },
+      { name: "Cc", value: tooLong("cc+", "@example.test") },
+      { name: "Reply-To", value: tooLong("reply+", "@example.test") },
+    ]);
+    expect(message.envelope).toEqual({
+      from: undefined,
+      to: [{ name: "Kept", address: "to@example.test" }],
+      cc: [],
+      bcc: [],
+    });
   });
 });
 

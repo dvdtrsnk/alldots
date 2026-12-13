@@ -6,6 +6,7 @@ import { assertKnownValue } from "../dbRowValidation.js";
 import { parseViewConfig, type ViewConfig } from "../views/viewConfig.js";
 import { getDatabase } from "./databasesStore.js";
 import { getItemsByIds } from "./itemsStore.js";
+import { isUniqueViolation } from "./propertiesStore.js";
 import {
   getViewTypeDefinition,
   isBuiltinViewType,
@@ -41,11 +42,6 @@ function mapViewRow(row: ViewDbRow): ViewRow {
     createdBy: assertKnownValue(CREATED_BY_VALUES, row.created_by, "view created_by"),
     creatorProjectItemId: row.creator_project_item_id,
   };
-}
-
-function isUniqueViolation(err: unknown, constraint: string): boolean {
-  const pgErr = err as { code?: string; constraint?: string };
-  return pgErr?.code === "23505" && pgErr?.constraint === constraint;
 }
 
 /** Runs a view type's registered `configSchema` and `service.validateConfig`, on both create and patch. */
@@ -179,8 +175,14 @@ export async function getView(client: PoolClient, id: string): Promise<ViewRow |
   return rows[0] ? mapViewRow(rows[0]) : null;
 }
 
+/** Holds the row lock until the caller's transaction ends, so a guard or merge decided on it cannot go stale. */
+export async function getViewForUpdate(client: PoolClient, id: string): Promise<ViewRow | null> {
+  const { rows } = await client.query<ViewDbRow>(`SELECT ${VIEW_COLUMNS} FROM views WHERE id = $1 FOR UPDATE`, [id]);
+  return rows[0] ? mapViewRow(rows[0]) : null;
+}
+
 async function requireView(client: PoolClient, id: string): Promise<ViewRow> {
-  const view = await getView(client, id);
+  const view = await getViewForUpdate(client, id);
   if (!view) throw new NotFoundError(`View ${id} not found`);
   return view;
 }

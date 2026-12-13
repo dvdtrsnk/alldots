@@ -204,6 +204,43 @@ describe("rollup engine", () => {
     expect(afterUnlink?.computed[sumProp.key]).toBe(4);
   });
 
+  it("recomputes the rollup of both endpoints when an edge of a self relation changes", async () => {
+    const people = await chokePoint.createDatabase({ name: "SelfPeople" });
+    const { property: childrenRelation } = await chokePoint.createRelationProperty({
+      sourceDatabaseId: people.id,
+      key: "children",
+      name: "Children",
+      targetDatabaseId: people.id,
+      inverse: { key: "parents", name: "Parents" },
+    });
+    const countProp = await chokePoint.createProperty({
+      databaseId: people.id,
+      key: "childCount",
+      name: "Child count",
+      type: "rollup",
+      config: { relationPropertyKey: "children", aggregation: "count" },
+    });
+    const parent = await chokePoint.createItem({ databaseId: people.id, properties: {} });
+    const child = await chokePoint.createItem({ databaseId: people.id, properties: {} });
+    const countOf = async (itemId: string) => (await chokePoint.getItem(people.id, itemId))?.computed[countProp.key];
+
+    await chokePoint.createRelation({
+      relationPropertyId: childrenRelation.id,
+      callerItemId: parent.id,
+      targetItemId: child.id,
+    });
+    await drainQueue();
+    expect([await countOf(parent.id), await countOf(child.id)]).toEqual([1, 1]);
+
+    await chokePoint.deleteRelation({
+      relationPropertyId: childrenRelation.id,
+      callerItemId: parent.id,
+      targetItemId: child.id,
+    });
+    await drainQueue();
+    expect([await countOf(parent.id), await countOf(child.id)]).toEqual([0, 0]);
+  });
+
   it("recomputes when the aggregated source property's value changes", async () => {
     const { projects, tasks, tasksRelation, sumProp } = await makeProjectsAndTasks();
     const project = await chokePoint.createItem({ databaseId: projects.id, properties: {} });

@@ -1,13 +1,9 @@
 import type { Pool } from "pg";
-import { runAsSystem, runInTenant } from "@alldots/shared";
+import { errorName, runAsSystem, runInTenant } from "@alldots/shared";
 import { logger } from "./logger.js";
 
 // Process-local; only used to rotate which tenant a call starts with.
 let callCounter = 0;
-
-function errorName(err: unknown): string {
-  return err instanceof Error ? err.name : typeof err;
-}
 
 /**
  * Runs `work` sequentially for every active tenant in its own scope. Call `n` of this process starts at

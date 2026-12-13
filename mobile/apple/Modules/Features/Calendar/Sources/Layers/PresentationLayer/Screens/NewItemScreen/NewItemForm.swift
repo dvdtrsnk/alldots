@@ -19,7 +19,6 @@ struct NewItemForm: Equatable {
     var day: String
     var timed = true
     var startMinutes: Int
-    var hasEnd = true
     var endMinutes: Int
     var endDay: String
     var place = ""
@@ -54,11 +53,12 @@ struct NewItemForm: Equatable {
         !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !endsBeforeStart
     }
 
-    /// Whether a timed event's end comes before or at its start, which the form shows struck through.
+    /// Whether a timed event's end comes before or at its start, which the form shows struck through. The shared
+    /// layer compares the times snapped to quarter hours and keeps the start inside the day, so this does too.
     var endsBeforeStart: Bool {
         guard kind == .event else { return false }
         if endDay != day { return endDay < day }
-        return timed && endMinutes <= startMinutes
+        return timed && Self.snapped(endMinutes) <= min(Self.snapped(startMinutes), CalendarGeometry.minutesPerDay - 1)
     }
 
     /// The values handed to the shared ViewModel. A task has no end, place, calendar, link, alert or travel time; an
@@ -71,7 +71,7 @@ struct NewItemForm: Equatable {
             day: day,
             timed: timed,
             startMinutes: startMinutes,
-            hasEnd: isEvent && timed && hasEnd,
+            hasEnd: isEvent && timed,
             endMinutes: endMinutes,
             place: isEvent ? place.trimmingCharacters(in: .whitespacesAndNewlines) : "",
             calendarId: isEvent ? calendarId : "",
@@ -94,7 +94,7 @@ struct NewItemForm: Equatable {
     }
 
     /// Moves the first day and keeps the length, so the last day follows.
-    mutating func moveDay(to newDay: String, calendar: Calendar = .current) {
+    mutating func moveDay(to newDay: String, calendar: Calendar = IsoDay.calendar) {
         let length = Self.days(from: day, to: endDay, calendar: calendar)
         day = newDay
         let first = Self.date(ofDay: newDay, calendar: calendar)
@@ -113,8 +113,9 @@ struct NewItemForm: Equatable {
 // MARK: - Dates
 extension NewItemForm {
 
-    /// The local midnight of `day` (`YYYY-MM-DD`) for a date picker; today for a key that is no day.
-    static func date(ofDay day: String, calendar: Calendar = .current) -> Date {
+    /// The midnight of `day` (`YYYY-MM-DD`, Gregorian) in the device's time zone for a date picker; today for a key
+    /// that is no day.
+    static func date(ofDay day: String, calendar: Calendar = IsoDay.calendar) -> Date {
         let parts = day.split(separator: "-").compactMap { Int($0) }
         guard parts.count == 3,
             let date = calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2]))
@@ -122,8 +123,8 @@ extension NewItemForm {
         return date
     }
 
-    /// The `YYYY-MM-DD` key of the local day of `date`.
-    static func day(of date: Date, calendar: Calendar = .current) -> String {
+    /// The `YYYY-MM-DD` key of the Gregorian day of `date` in the device's time zone.
+    static func day(of date: Date, calendar: Calendar = IsoDay.calendar) -> String {
         let parts = calendar.dateComponents([.year, .month, .day], from: date)
         return String(format: "%04d-%02d-%02d", parts.year ?? 1970, parts.month ?? 1, parts.day ?? 1)
     }
@@ -136,10 +137,16 @@ extension NewItemForm {
     }
 
     /// How many days `end` is after `start`.
-    static func days(from start: String, to end: String, calendar: Calendar = .current) -> Int {
+    static func days(from start: String, to end: String, calendar: Calendar = IsoDay.calendar) -> Int {
         let first = date(ofDay: start, calendar: calendar)
         let last = date(ofDay: end, calendar: calendar)
         return calendar.dateComponents([.day], from: first, to: last).day ?? 0
+    }
+
+    /// `minutes` rounded to the nearest quarter hour and kept inside the day, as the shared layer snaps a time.
+    static func snapped(_ minutes: Int) -> Int {
+        let step = CalendarRowDragPreview.stepMinutes
+        return min(max((minutes + step / 2) / step * step, 0), CalendarGeometry.minutesPerDay)
     }
 
     /// The minutes after local midnight of `date`.

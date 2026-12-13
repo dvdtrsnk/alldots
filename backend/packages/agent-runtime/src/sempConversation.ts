@@ -7,7 +7,13 @@ import {
   getAgentRun,
   withTransaction,
 } from "@alldots/data";
-import { currentTenantScope, labeledSempMessageRefSchema, runInTenant, withTraceContext } from "@alldots/shared";
+import {
+  currentTenantScope,
+  errorName,
+  labeledSempMessageRefSchema,
+  runInTenant,
+  withTraceContext,
+} from "@alldots/shared";
 import type { CompactionAdapter } from "./compaction.js";
 import {
   persistCompaction,
@@ -155,10 +161,6 @@ interface ThreadConversation {
 
 function conversationKey(tenantId: string, threadId: string): string {
   return `${tenantId}:${threadId}`;
-}
-
-function errorName(err: unknown): string {
-  return err instanceof Error ? err.name : typeof err;
 }
 
 /** Rolls back a TTL pause's `done` close when its tenant was dropped before that close committed. */

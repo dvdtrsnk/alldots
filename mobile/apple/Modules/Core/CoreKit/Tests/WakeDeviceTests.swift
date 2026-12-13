@@ -1,3 +1,4 @@
+import AVFoundation
 import CoreGraphics
 import SharedSDK
 import XCTest
@@ -95,6 +96,50 @@ final class WakeDeviceTests: XCTestCase {
         XCTAssertNil(beep.source)
     }
 
+    @MainActor
+    func testTheBeepStartsAgainOnANewSourceWhenTheSystemStopsItsEngine() async throws {
+        let beep = DeviceAlarmBeep()
+        try XCTSkipUnless(beep.start(), "This host has no audio output to start the engine on")
+        beep.stop()
+        let playing = Task { await beep.play() }
+        while beep.source == nil { await Task.yield() }
+        let first = try XCTUnwrap(beep.source)
+
+        beep.engine.stop()
+        NotificationCenter.default.post(name: .AVAudioEngineConfigurationChange, object: beep.engine)
+        try await waitUntil { beep.engine.isRunning && beep.source !== first }
+
+        XCTAssertTrue(beep.engine.isRunning, "The beep sounds again after the system stopped the engine")
+        XCTAssertNotNil(beep.source)
+        XCTAssertTrue(beep.source !== first, "The new output format needs a new source")
+
+        playing.cancel()
+        _ = await playing.value
+        XCTAssertNil(beep.source)
+        XCTAssertFalse(beep.engine.isRunning)
+    }
+
+    // MARK: - The camera's session
+    @MainActor
+    func testTheCameraIsUnavailableAfterASessionErrorAndWhileTheSystemInterruptsIt() async throws {
+        let scanner = DeviceCodeScanner()
+        let observers = scanner.observeSession()
+        defer { observers.forEach(NotificationCenter.default.removeObserver) }
+        XCTAssertEqual(scanner.state, .starting)
+
+        NotificationCenter.default.post(name: AVCaptureSession.runtimeErrorNotification, object: scanner.session)
+        try await waitUntil { scanner.state == .unavailable }
+        XCTAssertNil(scanner.frame)
+
+        #if os(iOS)
+        NotificationCenter.default.post(name: AVCaptureSession.interruptionEndedNotification, object: scanner.session)
+        try await waitUntil { scanner.state == .running }
+
+        NotificationCenter.default.post(name: AVCaptureSession.wasInterruptedNotification, object: scanner.session)
+        try await waitUntil { scanner.state == .unavailable }
+        #endif
+    }
+
     // MARK: - The camera's codes
     func testTheCameraOutputYieldsACodeOnceWhileItIsSeenAndAgainAfterTheInterval() async {
         let (codes, codeContinuation) = AsyncStream.makeStream(of: String.self)
@@ -132,5 +177,14 @@ private extension WakeDeviceTests {
 
     static func isolatedDefaults() throws -> UserDefaults {
         try XCTUnwrap(UserDefaults(suiteName: "cz.alldots.tests.\(UUID().uuidString)"))
+    }
+
+    /// Notifications to a main-queue observer arrive on a later pass of the run loop.
+    @MainActor
+    func waitUntil(_ condition: @MainActor () -> Bool, line: UInt = #line) async throws {
+        for _ in 0..<300 where !condition() {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertTrue(condition(), "The state did not change in time", line: line)
     }
 }

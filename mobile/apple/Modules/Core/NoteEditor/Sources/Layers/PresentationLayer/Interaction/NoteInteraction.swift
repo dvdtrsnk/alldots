@@ -12,10 +12,12 @@ struct NoteSwipeState: Equatable {
     var frozen = false
     /// The least indent the block may be outdented to (`NoteFolding.indentFloor`).
     var indentFloor = 0
+    /// The deepest indent the block may be indented to (`NoteEditorState.maxIndent`).
+    var indentCeiling = Int.max
 
     /// Whether the step reached can apply to `block`.
     func isValid(for block: NoteEditorBlock) -> Bool {
-        step?.isValid(for: block, indentFloor: indentFloor) ?? false
+        step?.isValid(for: block, indentFloor: indentFloor, indentCeiling: indentCeiling) ?? false
     }
 }
 
@@ -100,7 +102,8 @@ final class NoteInteraction: ObservableObject {
         by translation: CGSize,
         at location: CGPoint,
         editing: Bool = false,
-        indentFloor: Int = 0
+        indentFloor: Int = 0,
+        indentCeiling: Int = .max
     ) {
         guard held == nil else { return }
         if selecting {
@@ -127,7 +130,8 @@ final class NoteInteraction: ObservableObject {
                 blockId: block.id,
                 translation: translation.width,
                 step: step,
-                indentFloor: indentFloor
+                indentFloor: indentFloor,
+                indentCeiling: indentCeiling
             )
         }
     }

@@ -1,15 +1,11 @@
 import type { Pool } from "pg";
-import { runInTenant } from "@alldots/shared";
+import { errorName, runInTenant } from "@alldots/shared";
 import { createComputedKeyRegistry } from "../chokePoint/computedKeyRegistry.js";
 import { createViewTypeRegistry } from "../chokePoint/viewTypeRegistry.js";
 import { requireAffectedRows, withTransaction, type Queryable } from "../db/pool.js";
 import { seedDefaultInboxItemTypes } from "../inbox/defaultInboxTypes.js";
 import { seedSystem } from "../seed/seedSystem.js";
 import { logger } from "./logger.js";
-
-function errorName(err: unknown): string {
-  return err instanceof Error ? err.name : typeof err;
-}
 
 /**
  * Throws unless RLS applies to the connection's role: provisioning reads "already seeded?", which a

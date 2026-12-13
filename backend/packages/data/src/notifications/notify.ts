@@ -1,6 +1,5 @@
 import type { PoolClient } from "pg";
 import { loadModuleCatalogs, resolveCatalogLabel, type ModuleCatalogs } from "@alldots/module-registry";
-import { getUserById } from "../auth/usersStore.js";
 import { toManifestLocale } from "../manifest/catalogResolution.js";
 import { markManagedTransactionRollbackOnly, requireManagedTransaction, runAfterCommit } from "../db/pool.js";
 import { notifyNotificationCreated } from "../realtimeHook.js";
@@ -10,9 +9,12 @@ import { getItemsByIds } from "../chokePoint/itemsStore.js";
 
 let catalogsPromise: Promise<ModuleCatalogs> | undefined;
 
-/** Loaded once per process; the catalogs never change at runtime. */
+/** Loaded once per process; a failed load is not cached. */
 function getNotificationCatalogs(): Promise<ModuleCatalogs> {
-  catalogsPromise ??= loadModuleCatalogs(import.meta.url);
+  catalogsPromise ??= loadModuleCatalogs(import.meta.url).catch((error: unknown) => {
+    catalogsPromise = undefined;
+    throw error;
+  });
   return catalogsPromise;
 }
 
@@ -81,7 +83,10 @@ export interface WriteNotificationInput {
 export async function writeNotification(client: PoolClient, input: WriteNotificationInput): Promise<string> {
   if (input.bodyKey === undefined && input.bodySuffixKey !== undefined)
     throw new Error("Notification suffix requires a body");
-  const user = await getUserById(client, input.userId);
+  const { rows: recipients } = await client.query<{ locale: string }>("SELECT locale FROM users WHERE id = $1", [
+    input.userId,
+  ]);
+  const user = recipients[0];
   if (!user) {
     throw new Error(`writeNotification: no user with id "${input.userId}"`);
   }
@@ -198,11 +203,6 @@ export async function writeNotification(client: PoolClient, input: WriteNotifica
       } catch (markError) {
         cleanupErrors.push(markError);
       }
-    }
-    try {
-      await client.query("ROLLBACK");
-    } catch (rollbackError) {
-      cleanupErrors.push(rollbackError);
     }
     if (cleanupErrors.length) {
       throw new AggregateError([error, ...cleanupErrors], "Notification cleanup failed; connection may be unsafe", {

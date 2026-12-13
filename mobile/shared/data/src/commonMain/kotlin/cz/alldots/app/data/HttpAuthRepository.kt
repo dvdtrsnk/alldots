@@ -38,7 +38,8 @@ import kotlinx.serialization.encodeToString
  *
  * [endingSession] runs on signing out only, after [sessionEnded] and before the server ends the session, with calls
  * that still carry it: what belongs to the session on the server (the push subscription of this device) is ended
- * there first.
+ * there first. It and the logout request run to their end even when the call that signed out is cancelled, because
+ * the token exists only in that call.
  *
  * [changes] and [offline] are those of [api]: the window's change events and the offline layer its reads of the
  * offline set go through, if the device keeps any. With [offline], the person of every session the server confirms
@@ -221,9 +222,11 @@ class HttpAuthRepository(
         val stored = storage.load()
         forget()
         if (stored == null) return
-        val ending = InMemorySessionStorage().apply { save(stored) }
-        endingSession(AuthenticatedApi(client, ending, onSessionRejected = {}))
-        client.send(stored.serverUrl, HttpMethod.Post, LOGOUT_PATH, stored.token)
+        withContext(NonCancellable) {
+            val ending = InMemorySessionStorage().apply { save(stored) }
+            endingSession(AuthenticatedApi(client, ending, onSessionRejected = {}))
+            client.send(stored.serverUrl, HttpMethod.Post, LOGOUT_PATH, stored.token)
+        }
     }
 
     /** Exchanges the one-time [handoff] with [start]'s verifier; the server refuses every unusable code with `401`. */

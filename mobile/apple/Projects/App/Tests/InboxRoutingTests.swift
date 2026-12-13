@@ -24,7 +24,10 @@ final class InboxRoutingTests: XCTestCase {
         router.showItem(databaseKey: nil, itemId: "x1")
         XCTAssertEqual(
             stack.pushed,
-            [.collectionItem(itemId: "p1", databaseKey: "projects"), .collectionItem(itemId: "x1", databaseKey: nil)]
+            [
+                .collectionItem(itemId: "p1", databaseKey: "projects", tab: .overview),
+                .collectionItem(itemId: "x1", databaseKey: nil, tab: .overview)
+            ]
         )
         XCTAssertTrue(stack.sheets.isEmpty)
     }

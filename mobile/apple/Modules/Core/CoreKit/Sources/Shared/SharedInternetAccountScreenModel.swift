@@ -138,6 +138,8 @@ extension SharedInternetAccountScreenModel {
             failingSince: account.failingSince,
             connectionLimit: Int(account.connectionLimit),
             connectionLimitApplies: account.connectionLimitApplies,
+            minConnectionLimit: Int(account.minConnectionLimit),
+            maxConnectionLimit: Int(account.maxConnectionLimit),
             autonomousSendProjectCount: Int(account.autonomousSendProjectCount),
             syncedMessageCount: account.syncedMessageCount?.intValue,
             signsInInBrowser: account.signsInInBrowser,

@@ -1,5 +1,11 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { ChokePointError, ValidationError, bootstrapFirstAccount, normalizeDisplayName } from "@alldots/data";
+import {
+  describeModuleToolFailure,
+  ChokePointError,
+  ValidationError,
+  bootstrapFirstAccount,
+  normalizeDisplayName,
+} from "@alldots/data";
 import type { Pool } from "pg";
 import { runAsSystem } from "@alldots/shared";
 import { toPublicErrorBody } from "./adapter/errorContract.js";
@@ -59,7 +65,10 @@ export function createSetupRequestListener(pool: Pool, options: SetupHandlerOpti
         sendJson(res, err.status, toPublicErrorBody(err));
         return;
       }
-      logger.error({ err, method: req.method, path: url.pathname }, "Unexpected error handling request");
+      logger.error(
+        { ...describeModuleToolFailure(err), method: req.method, path: url.pathname },
+        "Unexpected error handling request",
+      );
       sendJson(res, 500, { error: "Internal server error" });
     }
   }
@@ -70,7 +79,7 @@ export function createSetupRequestListener(pool: Pool, options: SetupHandlerOpti
    */
   return function handleRequestSafely(req: IncomingMessage, res: ServerResponse): void {
     handleRequest(req, res).catch((err: unknown) => {
-      logger.error({ err }, "Unhandled error in the setup request listener");
+      logger.error(describeModuleToolFailure(err), "Unhandled error in the setup request listener");
       if (res.headersSent) {
         res.end();
         return;

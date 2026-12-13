@@ -153,6 +153,16 @@ async function pushState(eventItemId: string) {
   return rows[0] === undefined ? null : pushRow.parse(rows[0]);
 }
 
+async function baseSnapshot(eventItemId: string): Promise<Record<string, unknown>> {
+  const { rows } = await admin.query<{ base_snapshot: Record<string, unknown> }>(
+    "SELECT base_snapshot FROM event_remote_state WHERE event_item_id = $1",
+    [eventItemId],
+  );
+  const snapshot = rows[0]?.base_snapshot;
+  if (snapshot === undefined) throw new Error(`no remote state of ${eventItemId}`);
+  return snapshot;
+}
+
 async function pushJobs(eventItemId: string): Promise<number> {
   const { rows } = await admin.query<{ count: string }>("SELECT count(*) FROM graphile_worker.jobs WHERE key = $1", [
     `calendar-event-push:${eventItemId}`,
@@ -328,6 +338,32 @@ describe("pushing local changes of synced Events", () => {
     expect(await pushState(dinner)).toMatchObject({ status: "sent" });
     expect(await overwrittenNotifications()).toEqual([]);
   });
+
+  it.each([false, true, null])(
+    "keeps the provider's guestsCanInviteOthers (%s) in the stored snapshot after a push",
+    async (guestsCanInviteOthers) => {
+      const fake = provider();
+      fake.putEvent(
+        "family",
+        remoteEvent("dinner", {
+          organizer: { email: "host@example.test", name: "Host", role: null, status: null },
+          attendees: [{ email: "me@example.test", name: null, role: null, status: "accepted" }],
+          icalUid: "dinner@example.test",
+          guestsCanInviteOthers,
+        }),
+      );
+      await syncedAccount(fake);
+      const dinner = await eventOf("dinner");
+      const before = await baseSnapshot(dinner);
+      await patchEvent(dinner, { name: "Family dinner" });
+
+      expect(await runPush(dinner, fake)).toEqual({ kind: "sent", operation: "update" });
+
+      const after = await baseSnapshot(dinner);
+      expect(after).toMatchObject({ guestsCanInviteOthers, icalUid: "dinner@example.test" });
+      expect({ ...after, fields: undefined }).toEqual({ ...before, fields: undefined });
+    },
+  );
 
   it("lets the provider's title win a title changed on both sides, and says so once", async () => {
     const fake = provider();
@@ -575,6 +611,87 @@ describe("pushing local changes of synced Events", () => {
     expect(await pushState(walk)).toMatchObject({ status: "conflict" });
   });
 
+  it("keeps an Event a push stored after a full fetch was listed, and still trashes one the fetch lost", async () => {
+    const fake = provider();
+    const accountId = await syncedAccount(fake);
+    const dinner = await eventOf("dinner");
+    const swim = await createEvent(await calendarOf("family"), "Swim");
+    // Forgetting the cursor makes the next fetch a full one, listed before the push below creates the Event.
+    await admin.query("UPDATE calendar_remote_state SET sync_token = NULL WHERE remote_id = 'family'");
+    fake.deleteEvent("family", "dinner");
+    const base = fake.adapter();
+    const pushingAfterListing: CalendarSyncAdapter = {
+      ...base,
+      fetchChanges: async (calendar, cursor, options) => {
+        const changes = await base.fetchChanges(calendar, cursor, options);
+        if (calendar.remoteId === "family")
+          expect(await runPush(swim, fake)).toEqual({ kind: "sent", operation: "create" });
+        return changes;
+      },
+    };
+    const adapters = {
+      imap: () => pushingAfterListing,
+      gmail_api: () => pushingAfterListing,
+      graph_api: () => pushingAfterListing,
+    };
+
+    const pass = await runInTenant(tenant, () =>
+      handleCalendarAccountSyncTask(runtime, { accountItemId: accountId }, { adapters }),
+    );
+
+    expect(pass).toMatchObject({ kind: "applied", cancelled: [{ eventItemId: dinner }] });
+    expect(await liveEventsNamed("Swim")).toEqual([swim]);
+    expect(await liveEventsNamed("Dinner")).toEqual([]);
+    expect(await pushState(swim)).toMatchObject({ status: "sent" });
+  });
+
+  it("keeps the Event a pass made for a create when a change of it is in flight while the push stores", async () => {
+    const fake = provider();
+    const accountId = await syncedAccount(fake);
+    const swim = await createEvent(await calendarOf("family"), "Swim");
+    let commitEdit = () => {};
+    const mayCommit = new Promise<void>((resolve) => (commitEdit = resolve));
+    let edited = () => {};
+    const hasEdited = new Promise<void>((resolve) => (edited = resolve));
+    let edit: Promise<unknown> = Promise.resolve();
+    let twin = "";
+    fake.beforeNextPutAnswer = async () => {
+      expect((await runPass(accountId, fake))?.kind).toBe("applied");
+      twin = (await liveEventsNamed("Swim")).find((id) => id !== swim) ?? "";
+      // A user edit of the pass's Event, written but not yet committed.
+      edit = inTenant(async (client) => {
+        await updateItemWithClient(
+          client,
+          {
+            databaseId: (await resolveCalendarSyncIds(client))!.eventsDatabaseId,
+            itemId: twin,
+            propertiesPatch: { place: "Lake" },
+          },
+          { writer: USER },
+        );
+        edited();
+        await mayCommit;
+      });
+      await Promise.race([hasEdited, edit]);
+    };
+
+    const push = runPush(swim, fake);
+    for (let attempt = 0; attempt < 200; attempt++) {
+      const { rows } = await admin.query<{ waiting: number }>(
+        "SELECT count(*)::int AS waiting FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
+      );
+      if ((rows[0]?.waiting ?? 0) > 0) break;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    commitEdit();
+    await edit;
+
+    expect(await push).toEqual({ kind: "conflict" });
+    expect((await liveEventsNamed("Swim")).sort()).toEqual([swim, twin].sort());
+    expect(await pushState(twin)).toMatchObject({ status: "pending" });
+    expect(await pushState(swim)).toMatchObject({ status: "conflict" });
+  });
+
   it("runs one push of an Event at a time, and a change made meanwhile is pushed after it", async () => {
     const fake = provider();
     await syncedAccount(fake);
@@ -627,6 +744,85 @@ describe("pushing local changes of synced Events", () => {
     expect(await runPush(dinner, fake, foreign)).toEqual({ kind: "nothing" });
     expect(fake.writes.filter((write) => write.kind === "put")).toEqual([]);
     expect(await pushState(dinner)).toMatchObject({ status: "pending" });
+  });
+});
+
+describe("a provider rule replacing the `recurrence` of an Event made in the app", () => {
+  const PROVIDER_RULE = "FREQ=WEEKLY;INTERVAL=2;BYDAY=SA";
+
+  /** A pushed Saturday series with a `recurrence` rule and an end, and the account that synced it. */
+  async function pushedSeries(fake: FakeCalendarProvider): Promise<{ accountId: string; series: string }> {
+    const accountId = await syncedAccount(fake);
+    const family = await calendarOf("family");
+    const created = await inTenant((client) =>
+      createEventInCalendar(
+        client,
+        {
+          properties: {
+            name: "Swim",
+            date: "2026-11-28",
+            timeFrom: "08:00",
+            timeTo: "09:00",
+            recurrence: { kind: "weekdays", days: ["sat"] },
+            recurrenceEnd: "2027-03-27",
+          },
+        },
+        family,
+        { writer: USER },
+      ),
+    );
+    expect(await runPush(created.id, fake)).toEqual({ kind: "sent", operation: "create" });
+    const remote = fake.events("family").find((event) => event.fields.name === "Swim")!;
+    expect(remote.fields.recurrenceRule).toBe("FREQ=WEEKLY;BYDAY=SA");
+    return { accountId, series: created.id };
+  }
+
+  function changeRuleAtProvider(
+    fake: FakeCalendarProvider,
+    remote: RemoteEvent,
+    fields: Partial<RemoteEvent["fields"]>,
+  ) {
+    fake.putEvent("family", {
+      ...remote,
+      etag: `${remote.etag}-changed`,
+      fields: { ...remote.fields, recurrenceRule: PROVIDER_RULE, ...fields },
+    });
+  }
+
+  it("merges into a push the provider's rule, which clears the local rule and its end", async () => {
+    const fake = provider();
+    const { series } = await pushedSeries(fake);
+    const remote = fake.events("family").find((event) => event.fields.name === "Swim")!;
+    await patchEvent(series, { name: "Swim club" });
+    changeRuleAtProvider(fake, remote, {});
+
+    expect(await runPush(series, fake)).toEqual({ kind: "merged", overwritten: [] });
+
+    const stored = await properties(series);
+    expect(stored).toMatchObject({ name: "Swim club", recurrenceRule: PROVIDER_RULE });
+    expect(stored.recurrence ?? null).toBeNull();
+    expect(stored.recurrenceEnd ?? null).toBeNull();
+    expect(fake.event("family", remote.remoteId).fields).toMatchObject({
+      name: "Swim club",
+      recurrenceRule: PROVIDER_RULE,
+    });
+    expect(await pushState(series)).toMatchObject({ status: "sent" });
+  });
+
+  it("applies in a pass the provider's rule with the rest of its change, instead of skipping the Event", async () => {
+    const fake = provider();
+    const { accountId, series } = await pushedSeries(fake);
+    const remote = fake.events("family").find((event) => event.fields.name === "Swim")!;
+    changeRuleAtProvider(fake, remote, { name: "Swim club" });
+
+    const pass = await runPass(accountId, fake);
+
+    expect(pass).toMatchObject({ kind: "applied", skippedEvents: 0 });
+    const stored = await properties(series);
+    expect(stored).toMatchObject({ name: "Swim club", recurrenceRule: PROVIDER_RULE });
+    expect(stored.recurrence ?? null).toBeNull();
+    expect(stored.recurrenceEnd ?? null).toBeNull();
+    expect(await runPass(accountId, fake)).toMatchObject({ kind: "applied", changed: [], skippedEvents: 0 });
   });
 });
 
@@ -706,6 +902,35 @@ describe("the page of an occurrence of a synced series", () => {
     await runPush(pageId, fake);
 
     expect(fake.event("family", "weekly").fields.exceptionDates).toContain("2026-12-04T08:00");
+  });
+
+  it("cancelled in a series that never reached a provider records no push", async () => {
+    const { eventsDatabaseId } = await ids();
+    const series = await runInTenant(tenant, () =>
+      createChokePoint(runtime).createItem({
+        databaseId: eventsDatabaseId,
+        properties: {
+          name: "Local weekly",
+          date: "2026-11-27",
+          timeFrom: "08:00",
+          timeTo: "08:30",
+          recurrence: { kind: "weekdays", days: ["fri"] },
+        },
+      }),
+    );
+    const { eventId } = await inTenant((client) =>
+      ensureEventPage(client, `${series.id}@2026-12-04`, { writer: USER, actingUserId: randomUUID() }),
+    );
+
+    await inTenant((client) =>
+      itemDeleteWithClient(client, eventsDatabaseId, eventId, {
+        writer: USER,
+        queueAffinity: createActionQueueAffinity(),
+      }),
+    );
+
+    expect(await pushState(eventId)).toBeNull();
+    expect(await pushJobs(eventId)).toBe(0);
   });
 
   it("becomes the provider's override of that day, instead of a second Event of it", async () => {

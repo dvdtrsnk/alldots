@@ -1,5 +1,6 @@
 import Combine
 import CoreGraphics
+import Foundation
 
 /// Where Semp's bubble is in a scene.
 enum SempDockState: Equatable {
@@ -41,12 +42,26 @@ final class SempDock: ObservableObject {
 
     // MARK: - Published Properties
     @Published private(set) var state = SempDockState.floating
-    /// Set while a panel at the bottom of the scene asks the floating controls to step aside.
-    @Published var stepsAside = false
+    /// Set while a panel at the bottom of the scene or of a sheet asks the floating controls to step aside.
+    @Published private(set) var stepsAside = false
     /// Set while the wake guard covers the scene's window, where nothing else may be touched.
     @Published var isGuarded = false
+    /// Whether the scene is in the foreground; the layer's window has no scene phase of its own.
+    @Published var isSceneActive = true
+
+    // MARK: - Properties
+    /// The presentations whose panel asks the floating controls to step aside now.
+    private var panelSources: Set<UUID> = []
 
     // MARK: - Methods
+    /// Records whether the presentation `source` shows a panel that asks the floating controls to step aside; the
+    /// controls step aside while any presentation does.
+    func setStepsAside(_ hidden: Bool, by source: UUID) {
+        if hidden { panelSources.insert(source) } else { panelSources.remove(source) }
+        let next = !panelSources.isEmpty
+        if next != stepsAside { stepsAside = next }
+    }
+
     /// Takes what the window shows now.
     func read(_ reading: SempDockReading) {
         let next = Self.state(for: reading)

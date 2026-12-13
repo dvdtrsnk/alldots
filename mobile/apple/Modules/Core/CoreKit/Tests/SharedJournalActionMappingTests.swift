@@ -80,16 +80,6 @@ final class SharedJournalActionMappingTests: XCTestCase {
         }
     }
 
-    func testBlockKindsMapFromKotlin() {
-        let pairs: [(SharedSDK.JournalBlockKind, CoreKit.JournalBlockKind)] = [
-            (.text, .text), (.h1, .heading1), (.h2, .heading2), (.h3, .heading3), (.bullet, .bullet),
-            (.number, .number), (.todo, .todo), (.quote, .quote), (.page, .page)
-        ]
-        for (shared, native) in pairs {
-            XCTAssertEqual(CoreKit.JournalBlockKind(shared), native)
-        }
-    }
-
     func testInboxStatusesMapEveryCase() {
         let pairs: [(SharedSDK.JournalInboxStatus, CoreKit.JournalInboxStatus)] = [
             (.none, .none), (.waiting, .waiting), (.pending, .pending), (.failed, .failed),
@@ -97,12 +87,5 @@ final class SharedJournalActionMappingTests: XCTestCase {
             (.proposed, .proposed), (.confirmed, .confirmed), (.rejected, .rejected), (.invalid, .invalid)
         ]
         for (shared, native) in pairs { XCTAssertEqual(CoreKit.JournalInboxStatus(shared), native) }
-    }
-
-    func testBlockPlainTextJoinsTheRuns() {
-        let runs = [CoreKit.JournalRun(text: "a "), CoreKit.JournalRun(text: "b", bold: true)]
-        let block = CoreKit.JournalBlock(index: 0, kind: .text, runs: runs)
-        XCTAssertEqual(block.plainText, "a b")
-        XCTAssertEqual(block.id, 0)
     }
 }

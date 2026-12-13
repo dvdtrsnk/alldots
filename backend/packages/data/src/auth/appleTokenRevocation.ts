@@ -43,8 +43,7 @@ export function createAppleTokenRevoker(providers: ExternalIdentityProviderRegis
 }
 
 /**
- * The purge's revocation step, in the tenant's scope and before its data key is deleted
- * (docs/architecture/tenancy-and-security.md, "Account deletion and purge"): every Apple refresh token of
+ * The purge's revocation step, in the tenant's scope and before its data key is deleted: every Apple refresh token of
  * the tenant's users is opened, revoked outside any transaction, then cleared from its identity, one at a time, so a
  * failure leaves only the tokens not yet revoked for the next run. The first failure rejects; a token is never logged.
  * Answers how many were revoked.

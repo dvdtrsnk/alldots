@@ -8,7 +8,9 @@ struct CollectionGalleryView: View {
     // MARK: - Dependencies
     let sections: [CollectionSection]
     let appearance: CollectionAppearance
+    let hasMore: Bool
     let open: (CollectionRow) -> Void
+    let send: (CollectionAction) -> Void
 
     // MARK: - Body
     var body: some View {
@@ -25,6 +27,13 @@ struct CollectionGalleryView: View {
                         }
                     }
                     .padding(.horizontal, Theme.Spacing.medium)
+                }
+                if hasMore {
+                    ProgressView()
+                        .frame(maxWidth: .infinity)
+                        .id(sections.reduce(0) { $0 + $1.rows.count })
+                        .onAppear { send(.loadMore) }
+                        .accessibilityIdentifier(CollectionsIdentifiers.loadMore)
                 }
             }
             .padding(.vertical, Theme.Spacing.medium)

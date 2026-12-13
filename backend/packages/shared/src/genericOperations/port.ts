@@ -253,6 +253,15 @@ export interface GenericApplicationPort {
     actor: AuthenticatedActor,
     input: InputByOperation["property.delete"],
   ): Promise<OutputByOperation["property.delete"]>;
+  /**
+   * REST-only extension of `deleteProperty`: also returns the owning `Database`, read in the delete's transaction, so
+   * `DELETE /api/properties/:id` needs no second, separately committed read. Not a catalog operation; MCP and AgentTool
+   * never call it (docs/architecture/edges-io-and-errors.md#application-port).
+   */
+  deletePropertyWithDatabase(
+    actor: AuthenticatedActor,
+    input: InputByOperation["property.delete"],
+  ): Promise<{ property: Property; database: Database }>;
   addPropertyOption(
     actor: AuthenticatedActor,
     input: InputByOperation["property.option.add"],

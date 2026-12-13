@@ -2,6 +2,9 @@ package cz.alldots.app.presentation
 
 import cz.alldots.app.core.FailureKind
 
+private const val MIN_CONNECTIONS = 1
+private const val MAX_CONNECTIONS = 15
+
 enum class InternetAccountPhase { LOADING, CONTENT, ERROR }
 
 /** Where the removal of the account is: not asked, reading what it would hide, waiting for the answer, running. */
@@ -37,6 +40,14 @@ data class InternetAccountDetail(
     val signsInInBrowser: Boolean = false,
     val signsInWithPassword: Boolean = false,
 ) {
+    /** The fewest connections the limit can be stepped down to. */
+    val minConnectionLimit: Int
+        get() = MIN_CONNECTIONS
+
+    /** The most connections the limit can be stepped up to. */
+    val maxConnectionLimit: Int
+        get() = MAX_CONNECTIONS
+
     /**
      * Whether the screen offers to sign in again: an account whose sign-in a service no longer accepts, signed in
      * again in a browser ([signsInInBrowser]) or with a password ([signsInWithPassword]).

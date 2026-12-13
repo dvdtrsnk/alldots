@@ -1,5 +1,5 @@
 import type { Pool, PoolClient } from "pg";
-import { currentTenantScope } from "@alldots/shared";
+import { currentTenantScope, errorName } from "@alldots/shared";
 import * as databasesStore from "../chokePoint/databasesStore.js";
 import { runItemPurgeHooks } from "../chokePoint/hooks.js";
 import { deleteItemDependents } from "../chokePoint/itemTrash.js";
@@ -20,10 +20,6 @@ interface PurgeRun {
   storage: BlobStorageWriter;
   alternateStorage: BlobStorageWriter | undefined;
   rootId: string;
-}
-
-function errorName(err: unknown): string {
-  return err instanceof Error ? err.name : typeof err;
 }
 
 function errorCode(err: unknown): string | undefined {

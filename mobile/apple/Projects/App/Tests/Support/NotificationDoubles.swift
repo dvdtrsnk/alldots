@@ -26,12 +26,14 @@ final class ServiceSpy: DeviceNotificationService, SleepAlarmService, TaskAlarmS
     private(set) var taskAlarmRuns: [AlarmRun] = []
     var alarmRunCount: Int { alarmRuns.filter { $0 == .sync }.count }
     private(set) var registrations: [Registration] = []
+    /// What `register(deviceToken:environment:)` answers: whether the server took the token.
+    var registers = true
     private(set) var reminderReads = 0
 
     // MARK: - Protocol conformance
     func register(deviceToken: Data, environment: PushEnvironment) async -> Bool {
         registrations.append(Registration(token: deviceToken, environment: environment))
-        return true
+        return registers
     }
 
     func reminders(from date: Date) async -> [DeviceReminder]? {
@@ -120,6 +122,7 @@ final class CenterSpy: LocalNotificationCenter, @unchecked Sendable {
     var pending: [LocalNotification] = []
     private(set) var authorizationRequests = 0
     private(set) var removed: [[String]] = []
+    private(set) var deliveredRemovals = 0
     private(set) var scheduled: [LocalNotification] = []
     private(set) var badges: [Int] = []
 
@@ -147,6 +150,10 @@ final class CenterSpy: LocalNotificationCenter, @unchecked Sendable {
     func removePending(_ identifiers: [String]) {
         removed.append(identifiers)
         pending.removeAll { identifiers.contains($0.identifier) }
+    }
+
+    func removeAllDelivered() {
+        deliveredRemovals += 1
     }
 
     func schedule(_ notification: LocalNotification) async {

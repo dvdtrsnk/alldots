@@ -85,7 +85,7 @@ enum NoteFolding {
             return .move(blockIds: withChildren(ids, in: blocks), targetIndex: target, indentDelta: delta)
         case .duplicate(let ids): return .duplicate(blockIds: withChildren(ids, in: blocks))
         case .delete(let ids): return .delete(blockIds: withChildren(ids, in: blocks))
-        default: return edit
+        case .setType, .toggleType, .toggleDone, .makeSubpage, .openPage: return edit
         }
     }
 

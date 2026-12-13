@@ -5,7 +5,6 @@ import {
   runAsSystem,
   runInTenant,
   type GuidanceDriftContradiction,
-  type GuidanceDriftSubject,
 } from "@alldots/shared";
 import { createUser } from "../../auth/usersStore.js";
 import { createChokePoint } from "../../chokePoint/chokePoint.js";
@@ -58,13 +57,11 @@ function permissionPayload(operation: string): GuidanceDriftContradiction {
 }
 
 async function seedFinding(tenant: string, projectItemId: string, payload: GuidanceDriftContradiction, seenAt: Date) {
-  const subject: GuidanceDriftSubject | null = payload.subject;
-  if (subject === null) throw new Error("fixture payloads always carry a subject");
   return runInTenant(tenant, () =>
     withTransaction(pool, async (tx) => {
       const result = await agentGuidanceDriftFindingsStore.upsertActive(tx, {
         projectItemId,
-        fingerprint: fingerprintGuidanceDriftSubject(projectItemId, payload.kind, subject),
+        fingerprint: fingerprintGuidanceDriftSubject(projectItemId, payload.kind, payload.subject),
         payload,
         seenAt,
       });

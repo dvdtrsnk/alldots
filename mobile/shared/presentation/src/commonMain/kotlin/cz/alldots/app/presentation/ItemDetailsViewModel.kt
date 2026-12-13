@@ -47,9 +47,10 @@ internal class ItemDetailsDependencies(
 /**
  * The Podrobnosti sheet of one task or event. Every edit shows at once and is written in turn, each naming the version
  * the one before it produced; a write that fails shows a notice and loads the item again, so that the sheet shows what
- * the server holds. Text typed into a field arrives only when it is committed. A change of the title, the place or the
- * time of an occurrence of a repeating event first asks whether it is for this occurrence alone or for the later ones
- * too, and is written once it is answered; for the later ones, the series is split at the occurrence. A change of the
+ * the server holds, unless another write is under way, which brings the item itself. Text typed into a field arrives
+ * only when it is committed. A change of the title, the place or the time of an occurrence of a repeating event first
+ * asks whether it is for this occurrence alone or for the later ones too, and is written once it is answered; for the
+ * later ones, the series is split at the occurrence. A change of the
  * title, the place or the time is told to the calendar ([CalendarChanges.edits]) as it is made and again when its write
  * ended or failed, so the calendar shows it as the sheet does.
  *
@@ -170,6 +171,7 @@ class ItemDetailsViewModel internal constructor(
                 RepositoryResult.Failure(FailureKind.UNAVAILABLE)
             }
             ensureActive()
+            if (silent && pendingWrites > 0) return@launch
             when (result) {
                 is RepositoryResult.Failure -> update {
                     if (silent) {
@@ -316,21 +318,18 @@ class ItemDetailsViewModel internal constructor(
                 val projects = dependencies.catalog.projects()
                 val people = dependencies.catalog.people()
                 if (projects is RepositoryResult.Content && people is RepositoryResult.Content) {
-                    RepositoryResult.Content(Choices(projects.value, people.value))
+                    Choices(projects.value, people.value)
                 } else {
-                    RepositoryResult.Failure((projects as? RepositoryResult.Failure)?.kind ?: FailureKind.UNAVAILABLE)
+                    null
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+                null
             }
             ensureActive()
-            when (found) {
-                is RepositoryResult.Content -> choices = found.value
-                is RepositoryResult.Failure -> Unit
-            }
-            publish(choicesFailed = found is RepositoryResult.Failure)
+            if (found != null) choices = found
+            publish(choicesFailed = found == null)
         }
     }
 
@@ -380,7 +379,14 @@ private fun WorkItem.applied(change: ItemChange): WorkItem = when (change) {
     is ItemChange.Reschedule -> copy(schedule = change.schedule)
     is ItemChange.Repeat -> withRepeat(change)
     is ItemChange.SeriesEnd -> copy(seriesEnd = change.date, repeatRule = repeatRule?.copy(until = change.date))
-    else -> this
+    ItemChange.SkipOccurrence,
+    is ItemChange.Project,
+    is ItemChange.AddPerson,
+    is ItemChange.RemovePerson,
+    is ItemChange.RemoveFile,
+    is ItemChange.Unlink,
+    is ItemChange.Relink,
+    -> this
 }
 
 private fun WorkItem.withRepeat(change: ItemChange.Repeat): WorkItem = copy(

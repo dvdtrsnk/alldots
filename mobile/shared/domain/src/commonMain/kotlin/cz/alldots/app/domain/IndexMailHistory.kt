@@ -270,7 +270,11 @@ private class HistoryRun(
             is RepositoryResult.Failure -> when (examined.kind) {
                 // The server's folder is not on the IMAP server under its path any more: the next one.
                 FailureKind.REJECTED -> null
-                else -> MailHistoryIndexEnd.IMAP_FAILED
+                FailureKind.UNAVAILABLE,
+                FailureKind.INVALID_DATA,
+                FailureKind.UNAUTHORIZED,
+                FailureKind.NOT_FOUND,
+                -> MailHistoryIndexEnd.IMAP_FAILED
             }
             is RepositoryResult.Content -> if (examined.value == folder.uidvalidity) walk(session, folder) else null
         }

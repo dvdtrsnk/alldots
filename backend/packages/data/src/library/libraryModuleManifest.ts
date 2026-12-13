@@ -9,10 +9,6 @@ export {
   createLibraryCoverCandidatesRefreshRouteHandler,
 } from "./libraryCoverCandidateRouteHandlers.js";
 
-/**
- * Books and Movies/TV share `item_automation` and the `library-grid` view type. Their metadata heartbeat actions
- * and job are registered as core actions/tasks, so this manifest declares no `heartbeatActions`/`taskNames`.
- */
 function statusChips(database: string, statuses: string[]): NonNullable<ModuleDatabaseDescriptor["quickFilters"]> {
   return [
     { key: "all", labelKey: `quickFilter.${database}.all` },
@@ -24,6 +20,10 @@ function statusChips(database: string, statuses: string[]): NonNullable<ModuleDa
   ];
 }
 
+/**
+ * Books and Movies/TV share `item_automation` and the `library-grid` view type. Their metadata heartbeat actions
+ * and job are registered as core actions/tasks, so this manifest declares no `heartbeatActions`/`taskNames`.
+ */
 export const manifest: ModuleManifest = {
   id: "library",
   version: "1.3.0",

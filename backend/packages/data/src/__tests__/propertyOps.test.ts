@@ -130,6 +130,43 @@ describe("choke-point propertyOps", () => {
     expect(reloaded?.name).toBe("Score");
   });
 
+  it("deletePropertyWithDatabase deletes the property and returns it with the owning database from the same transaction", async () => {
+    const db = await chokePoint.createDatabase({ name: "Db" });
+    const property = await chokePoint.createProperty({ databaseId: db.id, key: "score", name: "Score", type: "text" });
+
+    const { property: deleted, database } = await chokePoint.deletePropertyWithDatabase(property.id);
+
+    expect(deleted.id).toBe(property.id);
+    expect(database.id).toBe(db.id);
+    expect(database.key).toBe(db.key);
+    expect(await chokePoint.getProperty(property.id)).toBeNull();
+  });
+
+  it("deletePropertyWithDatabase throws NotFoundError for an unknown property id, same as deleteProperty", async () => {
+    await expect(chokePoint.deletePropertyWithDatabase("00000000-0000-0000-0000-000000000000")).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
+  });
+
+  it("deletePropertyWithDatabase rolls back the delete and throws NotFoundError when the owning database is missing", async () => {
+    const db = await chokePoint.createDatabase({ name: "Db" });
+    const property = await chokePoint.createProperty({ databaseId: db.id, key: "score", name: "Score", type: "text" });
+
+    // The ON DELETE CASCADE fkey would delete the property with its database, so the constraint is
+    // trigger-disabled to reach the orphaned-row state `deletePropertyWithDatabase` guards against.
+    const missingDatabaseId = "00000000-0000-0000-0000-000000000000";
+    await pool.query("ALTER TABLE properties DISABLE TRIGGER ALL");
+    try {
+      await pool.query("UPDATE properties SET database_id = $1 WHERE id = $2", [missingDatabaseId, property.id]);
+    } finally {
+      await pool.query("ALTER TABLE properties ENABLE TRIGGER ALL");
+    }
+
+    await expect(chokePoint.deletePropertyWithDatabase(property.id)).rejects.toBeInstanceOf(NotFoundError);
+
+    expect(await chokePoint.getProperty(property.id)).not.toBeNull();
+  });
+
   it("updateProperty applies a config-only change for a non-rollup property", async () => {
     const db = await chokePoint.createDatabase({ name: "Db" });
     const property = await chokePoint.createProperty({

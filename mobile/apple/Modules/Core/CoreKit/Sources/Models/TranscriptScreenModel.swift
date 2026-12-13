@@ -144,6 +144,7 @@ public struct TranscriptState: Equatable, Sendable {
 
     public var phase: TranscriptPhase
     public var failure: FailureKind?
+    public var refreshing: Bool
     public var title: String
     public var date: String?
     public var durationSeconds: Int?
@@ -170,6 +171,7 @@ public struct TranscriptState: Equatable, Sendable {
     public init(
         phase: TranscriptPhase = .loading,
         failure: FailureKind? = nil,
+        refreshing: Bool = false,
         title: String = "",
         date: String? = nil,
         durationSeconds: Int? = nil,
@@ -195,6 +197,7 @@ public struct TranscriptState: Equatable, Sendable {
     ) {
         self.phase = phase
         self.failure = failure
+        self.refreshing = refreshing
         self.title = title
         self.date = date
         self.durationSeconds = durationSeconds

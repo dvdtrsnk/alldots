@@ -14,10 +14,12 @@ enum AppDestination: Hashable {
     /// The Podrobnosti sheet of a task, or the sheet of an event with its Podrobnosti and its page; it is presented
     /// over the stack that asked for it.
     case details(ItemDetailsTarget)
-    /// A collection of any database (Projects, People, Companies, Events, Files), narrowed by its target.
-    case collection(CollectionTarget)
-    /// The detail of an item of any database; `databaseKey` is its database's canonical key, if the caller knows it.
-    case collectionItem(itemId: String, databaseKey: String?)
+    /// A collection of any database (Projects, People, Companies, Events, Files), narrowed by its target, on the
+    /// stack of `tab`.
+    case collection(CollectionTarget, tab: AppTab)
+    /// The detail of an item of any database on the stack of `tab`; `databaseKey` is its database's canonical key, if
+    /// the caller knows it.
+    case collectionItem(itemId: String, databaseKey: String?, tab: AppTab)
     /// The detail of an item presented as a sheet over the stack of `tab`, for the databases whose items the design
     /// opens in place (companies, files, books, films, recipes, health records); what it opens goes onto that stack.
     case itemSheet(itemId: String, databaseKey: String?, tab: AppTab)

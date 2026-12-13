@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// The letter and color of a provider, as the avatar of its accounts; `provider` is the stored key (`gmail`,
-/// `outlook`, `icloud`, `imap`). The account screens and the calendars of the accounts show the same one.
+/// `outlook`, `icloud`, `generic`; any other key reads as the gray "@"). The account screens and the calendars of the
+/// accounts show the same one.
 public struct InternetAccountProviderBadge: View {
 
     // MARK: - Dependencies

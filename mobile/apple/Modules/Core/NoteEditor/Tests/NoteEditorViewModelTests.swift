@@ -43,7 +43,7 @@ final class NoteEditorViewModelTests: XCTestCase {
     }
 
     func testAChangeThatArrivesLateDoesNotUndoWhatWasTypedSince() async throws {
-        let start = NoteEditorState(phase: .content, blocks: [NoteEditorBlock(id: "a", type: .text)])
+        let start = NoteEditorState(phase: .content, blocks: [NoteEditorBlock(id: "a", type: .text)], maxIndent: 5)
         let model = LaggingModel(state: start)
         let viewModel = NoteEditorViewModel(
             variant: .full,
@@ -66,7 +66,7 @@ final class NoteEditorViewModelTests: XCTestCase {
 
     func testFinishingWritesWhatWaitsAlsoWhenNoBlockIsEdited() {
         let model = ScriptedNoteEditorScreenModel(
-            state: NoteEditorState(phase: .content, blocks: [NoteEditorBlock(id: "a", type: .text)])
+            state: NoteEditorState(phase: .content, blocks: [NoteEditorBlock(id: "a", type: .text)], maxIndent: 5)
         )
         let viewModel = NoteEditorViewModel(
             variant: .full,
@@ -86,7 +86,7 @@ final class NoteEditorViewModelTests: XCTestCase {
 
     func testTheCloseEffectEndsEditingAndMarksTheScreenAsClosing() async throws {
         let model = ScriptedNoteEditorScreenModel(
-            state: NoteEditorState(phase: .content, blocks: [NoteEditorBlock(id: "a", type: .text)]),
+            state: NoteEditorState(phase: .content, blocks: [NoteEditorBlock(id: "a", type: .text)], maxIndent: 5),
             effects: [.close]
         )
         let viewModel = NoteEditorViewModel(
@@ -108,7 +108,7 @@ final class NoteEditorViewModelTests: XCTestCase {
 
     func testARevealedPageTakesTheModelsStateWithoutBeingObservedAndAsksItForNothing() {
         let model = ScriptedNoteEditorScreenModel(
-            state: NoteEditorState(phase: .content, blocks: [NoteEditorBlock(id: "a", type: .text)])
+            state: NoteEditorState(phase: .content, blocks: [NoteEditorBlock(id: "a", type: .text)], maxIndent: 5)
         )
         let viewModel = NoteEditorViewModel(
             variant: .full,
@@ -118,12 +118,12 @@ final class NoteEditorViewModelTests: XCTestCase {
         )
         XCTAssertEqual(viewModel.state.blocks.count, 1)
         // The shared ViewModel finished while the page was covered and nobody observed it.
-        model.publish(NoteEditorState(phase: .loading))
+        model.publish(NoteEditorState(phase: .loading, maxIndent: 5))
         XCTAssertEqual(viewModel.state.blocks.count, 1, "Nothing observes, so the copy is still the old one")
 
         viewModel.takeCurrentState()
 
-        XCTAssertEqual(viewModel.state, NoteEditorState(phase: .loading))
+        XCTAssertEqual(viewModel.state, NoteEditorState(phase: .loading, maxIndent: 5))
         XCTAssertTrue(viewModel.state.blocks.isEmpty, "Nothing of the finished page is left to render")
         XCTAssertEqual(model.observations, 0)
         XCTAssertTrue(model.actions.isEmpty, "Taking the state is not an action of the shared ViewModel")

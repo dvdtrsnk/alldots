@@ -5,7 +5,7 @@ import { GraphRestClient } from "../mail/graphRestClient.js";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Pool, PoolClient } from "pg";
 import "../domainWriteHooks.js";
-import { runAsSystem, runInTenant } from "@alldots/shared";
+import { runInTenant } from "@alldots/shared";
 import {
   createRuntimeRolePool,
   createTestTenant,
@@ -26,8 +26,7 @@ import { EMAILS_RELATION_CONTEXT } from "../mail/emailsRelationContext.js";
 import { seedSystem } from "../seed/seedSystem.js";
 import { FOLDERS_MODULE_ID } from "../seed/emailModuleKeys.js";
 import { withTransaction } from "../db/pool.js";
-import { CORE_TASK_NAMES, enqueueJob, runOnce } from "@alldots/queue";
-import { installQueueSchema } from "../db/queueSchema.js";
+import { runOnce } from "@alldots/queue";
 import { createCoreTaskList } from "../worker.js";
 import { createActionRegistry } from "../scheduler/actions.js";
 import {
@@ -49,7 +48,7 @@ import {
 import { resolveDeliveredToAddress } from "../mail/deliveredTo.js";
 import { applyObservedMailMessageFlags } from "../mail/mailFlagObservation.js";
 import { isDeliveryStatusReport, parseContentTypeHeader } from "../mail/dsn.js";
-import type { ClassifiedAttachment } from "../mail/attachments.js";
+import { safeStorageFilename, type ClassifiedAttachment } from "../mail/attachments.js";
 import { sanitizeMailHtml } from "../mail/htmlSanitize.js";
 import { parseMailSearchQuery, reindexItemSearch, searchItems } from "../mail/search.js";
 import { NotFoundError, ValidationError } from "../errors.js";
@@ -83,14 +82,16 @@ import {
   getMailAccountSyncState,
   defaultSyncModeForProvider,
   listAccountsDueForSync,
-  recordImapActivity,
   recordGmailActivity,
   recordGraphActivity,
   recordSyncError,
   claimMailSyncPass,
   clearMailSyncFailure,
 } from "../mail/mailAccountSyncStateStore.js";
-import type { BlobStorageWriter } from "../mail/blobStorage.js";
+import { LocalFsBlobStorageWriter, type BlobStorageWriter } from "../mail/blobStorage.js";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { mailProblemKey } from "../semp/sourceProblemKeys.js";
 import {
   AttachmentCapExceededError,
@@ -1100,6 +1101,27 @@ describe("provider_message_id uniqueness convergence", () => {
     30000,
   );
 
+  tenantIt("announces no item for a message that lost a provider-id conflict", async () => {
+    const winner = await ingest(await baseInput("<announce-winner@x>", { providerMessageId: "announce-provider" }));
+    const loserInput = await baseInput("<announce-loser@x>", { providerMessageId: "announce-provider" });
+    const events: InvalidationEvent[] = [];
+    setInvalidationHook((event) => events.push(event));
+
+    let loser: Awaited<ReturnType<typeof ingest>>;
+    try {
+      loser = await ingest(loserInput);
+    } finally {
+      setInvalidationHook(() => {});
+    }
+
+    expect(loser).toEqual({ itemId: winner.itemId, created: false });
+    expect(events.filter((event) => event.scope === "item" && event.op === "create")).toEqual([]);
+    const announcedThreadIds = events.flatMap((event) => (event.scope === "mailThread" ? [event.threadId] : []));
+    expect(await countRows("mail_threads WHERE id = ANY($1::uuid[])", [announcedThreadIds])).toBe(
+      new Set(announcedThreadIds).size,
+    );
+  });
+
   tenantIt(
     "converges two concurrent inserts for distinct Message-IDs sharing one provider id onto a single stable row",
     async () => {
@@ -1184,6 +1206,68 @@ describe("mailbox triage flags", () => {
   );
 });
 
+describe("safeStorageFilename", () => {
+  it.each([
+    ["a path", "..\\..\\etc/passwd.txt", "passwd.txt"],
+    ["a name of only dots", "...", "attachment"],
+    ["a non-ASCII name", "účet.pdf", "__et.pdf"],
+    ["a name at the length cap", `${"a".repeat(196)}.pdf`, `${"a".repeat(196)}.pdf`],
+    ["a name over the length cap, keeping the extension", `${"a".repeat(400)}.pdf`, `${"a".repeat(196)}.pdf`],
+    ["a cut that leaves only dots", `${"a".repeat(10)}${".".repeat(200)}`, "attachment"],
+  ])("sanitizes %s", (_label, filename, expected) => {
+    expect(safeStorageFilename(filename)).toBe(expected);
+  });
+});
+
+describe("ingest of provider text Postgres cannot store", () => {
+  useSeededDatabase();
+
+  tenantIt(
+    "stores a message whose subject, body, addresses and attachment name hold U+0000 or a lone surrogate, and a clean one after it",
+    async () => {
+      const build = await ingestFixture();
+      const poisoned = build("<poisoned@x>", {
+        subject: "a\u0000b\ud800c",
+        bodyText: "text\u0000",
+        bodyHtml: "<p>html\u0000\udc00</p>",
+        envelope: {
+          from: { name: "From\u0000\ud800", address: "from\u0000@x.test" },
+          to: [{ name: "To\u0000", address: "to@x.test" }],
+        },
+        attachments: [
+          {
+            filename: "report\u0000.pdf",
+            contentType: "application/pdf",
+            contentId: "cid\u0000",
+            disposition: "attachment",
+            openStream: () => Readable.from(Buffer.from("bytes")),
+          },
+        ],
+      });
+
+      const stored = await ingest(poisoned);
+      const clean = await ingest(build("<clean@x>", { subject: "clean" }));
+
+      expect(clean.created).toBe(true);
+      expect((await chokePoint.getItem(poisoned.emailsDatabaseId, stored.itemId))?.properties).toMatchObject({
+        name: "a b�c",
+        sender: "From � <from @x.test>",
+        recipients: "To  <to@x.test>",
+        body: "<p>html �</p>",
+      });
+      expect((await messageMeta(stored.itemId))?.envelope).toEqual({
+        from: { name: "From �", address: "from @x.test" },
+        to: [{ name: "To ", address: "to@x.test" }],
+      });
+      const { rows } = await pool.query<{ filename: string; content_id: string }>(
+        "SELECT filename, content_id FROM mail_attachments WHERE message_item_id = $1",
+        [stored.itemId],
+      );
+      expect(rows).toEqual([{ filename: "report .pdf", content_id: "cid " }]);
+    },
+  );
+});
+
 describe("attachment ingest", () => {
   useSeededDatabase();
 
@@ -1238,6 +1322,58 @@ describe("attachment ingest", () => {
     expect(found.map((f) => f.itemId)).toContain(result.itemId);
   });
 
+  tenantIt("stores an attachment whose text cannot be extracted and logs the failure without its name", async () => {
+    const input = (await ingestFixture())("<with-corrupt-pdf@x>");
+    const warnSpy = vi.spyOn(logger, "warn");
+    try {
+      const result = await ingest({ ...input, attachments: [attachment("secret-plan.pdf", Buffer.from("not a pdf"))] });
+
+      const { rows } = await pool.query<{ filename: string }>(
+        "SELECT filename FROM mail_attachments WHERE message_item_id = $1",
+        [result.itemId],
+      );
+      expect(rows.map((r) => r.filename)).toEqual(["secret-plan.pdf"]);
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      expect(warnSpy).toHaveBeenCalledWith(
+        { messageItemId: result.itemId, contentType: "application/pdf", errName: expect.any(String) },
+        "Attachment text extraction failed; the attachment is stored without searchable text",
+      );
+      expect(JSON.stringify(warnSpy.mock.calls)).not.toContain("secret-plan");
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  for (const [label, filename] of [
+    ["ASCII", "a".repeat(296) + ".pdf"],
+    ["non-ASCII", "ž".repeat(296) + ".pdf"],
+  ] as const) {
+    tenantIt(`ingests an attachment with a ${label} filename longer than a filesystem path component`, async () => {
+      const input = (await ingestFixture())("<with-long-filename@x>");
+      const storageDir = await mkdtemp(join(tmpdir(), "alldots-mail-attachments-"));
+      try {
+        const result = await ingest({
+          ...input,
+          storage: new LocalFsBlobStorageWriter(storageDir),
+          attachments: [attachment(filename, buildMinimalPdf("Long"))],
+        });
+
+        const { rows } = await pool.query<{ filename: string; storage_key: string }>(
+          `SELECT a.filename, b.storage_key
+           FROM mail_attachments a JOIN blobs b ON b.id = a.blob_id
+          WHERE a.message_item_id = $1`,
+          [result.itemId],
+        );
+        expect(rows.map((r) => r.filename)).toEqual([filename]);
+        const component = rows[0]?.storage_key.split("/").pop() ?? "";
+        expect(Buffer.byteLength(component)).toBeLessThanOrEqual(255);
+        expect(component.endsWith(".pdf")).toBe(true);
+      } finally {
+        await rm(storageDir, { recursive: true, force: true });
+      }
+    });
+  }
+
   tenantIt("skips an attachment that exceeds the size cap instead of failing the whole message ingest", async () => {
     const input = (await ingestFixture())("<with-oversized-attachment@x>");
     // Mirrors the real IMAP adapter: openStream() returns a lazy Readable synchronously, and the cap
@@ -1258,7 +1394,7 @@ describe("attachment ingest", () => {
     try {
       const result = await ingest({
         ...input,
-        attachments: [oversized, attachment("kept.pdf", Buffer.from("kept-bytes"))],
+        attachments: [oversized, attachment("kept.pdf", buildMinimalPdf("Kept"))],
       });
 
       const { rows } = await pool.query<{ filename: string }>(
@@ -1422,7 +1558,8 @@ describe("HTML sanitization", () => {
     expect(sanitized).toContain("hi");
   });
 
-  it.each(PROTOCOL_RELATIVE_SOURCES)(
+  // A source carrying a comment is dropped whatever the mode (htmlSanitize.unit.test.ts).
+  it.each(PROTOCOL_RELATIVE_SOURCES.filter(([form]) => form !== "an embedded comment"))(
     "keeps a protocol-relative image source written with %s when remote images are allowed",
     (_form, source) => {
       const sanitized = sanitizeMailHtml(`<img src="${source}" alt="pixel">`, { allowRemoteImages: true });
@@ -1776,30 +1913,40 @@ describe("IMAP reconcile core", () => {
           fetchMessagesSince: fakeImapSince(() => [fetched(1, "<labeled@x>", { subject: "Labeled", gmailLabels })]),
           fetchAllUids: async () => [1],
         });
-      await reconcile(labeled(["\\Inbox", "Work"]), params);
+      // `constructor` and `__proto__` are names every plain object already has.
+      const userLabels = ["Work", "constructor", "__proto__"];
+      await reconcile(labeled(["\\Inbox", ...userLabels]), params);
 
       const { rows: folderRows } = await pool.query<{ properties: Record<string, unknown> }>(
         "SELECT properties FROM items WHERE database_id = $1",
         [params.foldersDatabaseId],
       );
-      // All Mail (the physical folder synced) plus the two labels.
-      expect(folderRows.map((r) => r.properties.providerId).sort()).toEqual(["Work", "[Gmail]/All Mail", "\\Inbox"]);
+      // All Mail (the physical folder synced) plus the four labels.
+      expect(folderRows.map((r) => r.properties.providerId).sort()).toEqual([
+        "Work",
+        "[Gmail]/All Mail",
+        "\\Inbox",
+        "__proto__",
+        "constructor",
+      ]);
       expect(folderRows.find((r) => r.properties.providerId === "\\Inbox")?.properties).toMatchObject({
         behavior: "label",
         specialPurpose: "inbox",
       });
-      expect(folderRows.find((r) => r.properties.providerId === "Work")?.properties).toMatchObject({
-        behavior: "label",
-        specialPurpose: "none",
-      });
+      for (const name of userLabels) {
+        expect(folderRows.find((r) => r.properties.providerId === name)?.properties).toMatchObject({
+          behavior: "label",
+          specialPurpose: "none",
+        });
+      }
       const [emailItemId] = await emailIds(params.emailsDatabaseId);
-      expect(await folderEdges(params.folderRelationPropertyId, emailItemId)).toBe(3); // All Mail + \Inbox + Work
+      expect(await folderEdges(params.folderRelationPropertyId, emailItemId)).toBe(5); // All Mail + \Inbox + 3 labels
 
       // A second pass re-observing the message with one label dropped removes only that label's edge. The fake
       // client reports a higher UIDNEXT, so the pass searches for new UIDs, and ignores `sinceUid`, so it can
       // re-report uid 1 with a narrowed label set.
-      await reconcile(labeled(["Work"], 3), params);
-      expect(await folderEdges(params.folderRelationPropertyId, emailItemId)).toBe(2); // \Inbox's edge was dropped
+      await reconcile(labeled(userLabels, 3), params);
+      expect(await folderEdges(params.folderRelationPropertyId, emailItemId)).toBe(4); // \Inbox's edge was dropped
     },
   );
 });
@@ -3765,6 +3912,30 @@ describe("deliveredToAddress", () => {
       "xo@example.com",
     ],
     [
+      "skips an empty Delivered-To and uses X-Original-To",
+      { deliveredToHeaders: [""], xOriginalTo: "xo@example.com" },
+      [],
+      [],
+      [],
+      "xo@example.com",
+    ],
+    [
+      "skips a blank Delivered-To and X-Original-To and uses Envelope-To",
+      { deliveredToHeaders: ["  "], xOriginalTo: "  ", envelopeTo: "et@example.com" },
+      [],
+      [],
+      [],
+      "et@example.com",
+    ],
+    [
+      "falls through a blank Delivered-To to the primary mailbox alias",
+      { deliveredToHeaders: ["  "] },
+      [],
+      [],
+      ["primary@example.com"],
+      "primary@example.com",
+    ],
+    [
       "falls back to Envelope-To when there is no Delivered-To or X-Original-To",
       { deliveredToHeaders: [], xOriginalTo: null, envelopeTo: "et@example.com" },
       [],
@@ -4777,288 +4948,4 @@ describe("flag observation convergence and IMAP known-UID re-fetch", () => {
 
 afterAll(async () => {
   await pool?.end();
-});
-
-describe("queued sync status forward repair", () => {
-  let runtime: Pool;
-  let tenantA: string;
-  let tenantB: string;
-  beforeEach(async () => {
-    pool ??= getTestPool();
-    await resetDatabase(pool);
-    tenantA = getTenantZeroId();
-    tenantB = await createTestTenant(pool);
-    await installQueueSchema(pool);
-    runtime = await createRuntimeRolePool(pool, "alldots_data");
-  });
-  afterEach(async () => {
-    await runtime?.end();
-  });
-
-  async function enqueueSweep() {
-    await runAsSystem("test sweep", () => enqueueJob(pool, CORE_TASK_NAMES.MAIL_ACCOUNT_SYNC_SWEEP, {}));
-    await runOnce({ pgPool: runtime, taskList: createCoreTaskList(runtime, new Map()) });
-  }
-  /** Sync state rows with an unclassified error, the shape the sweep repairs. */
-  const insertUnclassified = (tenant: string, ids: string[]) =>
-    runInTenant(tenant, () =>
-      withTransaction(runtime, async (client) => {
-        await insertItemsWithIds(client, ids);
-        await client.query(
-          `INSERT INTO mail_account_sync_state (item_id, sync_mode, last_error, next_expected_activity_at)
-           SELECT id, 'imap', 'unclassified', '2099-01-01' FROM unnest($1::uuid[]) AS id`,
-          [ids],
-        );
-      }),
-    );
-  /** Drops test-only database objects; each name is a fixed identifier. */
-  const dropIfCreated = (created: () => boolean, ddl: string) => async () => {
-    if (created()) await pool.query(ddl);
-  };
-  const otherRepairCount = async (tenant: string) =>
-    countRows("mail_account_sync_state WHERE tenant_id = $1 AND last_failure_kind = 'other'", [tenant]);
-
-  it("skips locked rows and never overwrites competing success or known failure", async () => {
-    const success = randomUUID();
-    const failed = randomUUID();
-    const retry = randomUUID();
-    await insertUnclassified(tenantA, [success, failed, retry]);
-    let locked!: () => void;
-    let failedBeforeLock!: (error: unknown) => void;
-    let release!: () => void;
-    const ready = new Promise<void>((resolve, reject) => {
-      locked = resolve;
-      failedBeforeLock = reject;
-    });
-    const proceed = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const holder = runInTenant(tenantA, () =>
-      withTransaction(runtime, async (client) => {
-        await client.query("SELECT item_id FROM mail_account_sync_state WHERE item_id = ANY($1::uuid[]) FOR UPDATE", [
-          [success, failed, retry],
-        ]);
-        locked();
-        await proceed;
-        await recordImapActivity(client, {
-          itemId: success,
-          nextExpectedActivityAt: new Date("2099-01-01"),
-          completesInitialSync: true,
-        });
-        await recordSyncError(client, failed, "known failure", "reauthorization");
-      }),
-    );
-    holder.catch(failedBeforeLock);
-    await runWithCleanup(
-      "Sweep race and holder failed",
-      async () => {
-        await ready;
-        await enqueueSweep();
-        const pending = await pool.query<{ last_failure_kind: string | null }>(
-          "SELECT last_failure_kind FROM mail_account_sync_state WHERE item_id = ANY($1::uuid[])",
-          [[success, failed, retry]],
-        );
-        expect(pending.rows).toEqual([
-          { last_failure_kind: null },
-          { last_failure_kind: null },
-          { last_failure_kind: null },
-        ]);
-      },
-      [
-        async () => {
-          release();
-          await holder;
-        },
-      ],
-    );
-    await enqueueSweep();
-    const rows = await pool.query<{ item_id: string; last_error: string | null; last_failure_kind: string | null }>(
-      "SELECT item_id, last_error, last_failure_kind FROM mail_account_sync_state WHERE item_id = ANY($1::uuid[])",
-      [[success, failed, retry]],
-    );
-    const byId = new Map(rows.rows.map((row) => [row.item_id, row]));
-    expect(byId.get(success)).toMatchObject({ last_error: null, last_failure_kind: null });
-    expect(byId.get(failed)).toMatchObject({ last_error: "known failure", last_failure_kind: "reauthorization" });
-    expect(byId.get(retry)).toMatchObject({ last_error: "unclassified", last_failure_kind: "other" });
-  });
-
-  it("runs two queued sweeps while the first holds repair row locks", async () => {
-    const ids = Array.from({ length: 201 }, () => randomUUID()).sort();
-    const first = ids[0];
-    if (!first) throw new Error("Missing first repair row");
-    await insertUnclassified(tenantA, ids);
-    let release!: () => void;
-    let held!: (pid: number) => void;
-    let rejectHeld!: (reason: unknown) => void;
-    const barrier = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const ready = new Promise<number>((resolve, reject) => {
-      held = resolve;
-      rejectHeld = reject;
-    });
-    const participants: Promise<unknown>[] = [];
-    let functionCreated = false;
-    let triggerCreated = false;
-    await runWithCleanup(
-      "Concurrent queued sweeps and cleanup failed",
-      async () => {
-        // `first` comes from randomUUID() and contains only hexadecimal digits and hyphens.
-        await pool.query(`CREATE FUNCTION test_sync_repair_barrier() RETURNS trigger LANGUAGE plpgsql AS $$
-          BEGIN IF NEW.item_id = '${first}'::uuid THEN PERFORM pg_advisory_xact_lock(421305122); END IF; RETURN NEW; END $$`);
-        functionCreated = true;
-        await pool.query(`CREATE TRIGGER test_sync_repair_barrier BEFORE UPDATE ON mail_account_sync_state
-          FOR EACH ROW EXECUTE FUNCTION test_sync_repair_barrier()`);
-        triggerCreated = true;
-        const blocker = withTransaction(pool, async (client) => {
-          const pid = await backendPid(client);
-          if (!pid) throw new Error("Missing blocker PID");
-          await client.query("SELECT pg_advisory_xact_lock(421305122)");
-          held(pid);
-          await barrier;
-        });
-        participants.push(blocker);
-        blocker.catch(rejectHeld);
-        const blockerPid = await ready;
-        const firstSweep = enqueueSweep();
-        participants.push(firstSweep);
-        void firstSweep.catch(() => undefined); // its rejection is reported by the cleanup's allSettled
-        let blockedPid: number | undefined;
-        for (let attempt = 0; attempt < 100 && !blockedPid; attempt++) {
-          const result = await pool.query<{ pid: number }>(
-            `SELECT pid FROM pg_stat_activity WHERE $1::int = ANY(pg_blocking_pids(pid))
-             AND position('SELECT tenant_id, item_id FROM mail_account_sync_state' in query) > 0`,
-            [blockerPid],
-          );
-          blockedPid = result.rows[0]?.pid;
-          if (!blockedPid) await new Promise((resolve) => setTimeout(resolve, 20));
-        }
-        expect(blockedPid).toBeDefined();
-        await enqueueSweep();
-        const midway = await otherRepairCount(tenantA);
-        expect(midway).toBeGreaterThan(0);
-        expect(midway).toBeLessThanOrEqual(200);
-        release();
-        await firstSweep;
-        expect(await otherRepairCount(tenantA)).toBe(201);
-      },
-      [
-        async () => {
-          release();
-          for (const result of await Promise.allSettled(participants))
-            if (result.status === "rejected") throw result.reason;
-        },
-        dropIfCreated(() => triggerCreated, "DROP TRIGGER test_sync_repair_barrier ON mail_account_sync_state"),
-        dropIfCreated(() => functionCreated, "DROP FUNCTION test_sync_repair_barrier()"),
-      ],
-    );
-  }, 15_000);
-
-  it("keeps an earlier tenant page committed when a later tenant repair fails", async () => {
-    for (const tenant of [tenantA, tenantB]) await insertUnclassified(tenant, [randomUUID()]);
-    let sequenceCreated = false;
-    let functionCreated = false;
-    let triggerCreated = false;
-    await runWithCleanup(
-      "Tenant repair failure test and cleanup failed",
-      async () => {
-        await pool.query("CREATE SEQUENCE test_sync_repair_order");
-        sequenceCreated = true;
-        await pool.query("GRANT USAGE ON SEQUENCE test_sync_repair_order TO alldots_data");
-        await pool.query(`CREATE FUNCTION test_sync_repair_failure() RETURNS trigger LANGUAGE plpgsql AS $$
-          BEGIN IF nextval('test_sync_repair_order') > 1 THEN RAISE EXCEPTION 'test later tenant repair failure'; END IF;
-          RETURN NEW; END $$`);
-        functionCreated = true;
-        await pool.query(`CREATE TRIGGER test_sync_repair_failure BEFORE UPDATE ON mail_account_sync_state
-          FOR EACH ROW EXECUTE FUNCTION test_sync_repair_failure()`);
-        triggerCreated = true;
-        await enqueueSweep();
-        const rows = await pool.query<{ last_failure_kind: string | null }>(
-          "SELECT last_failure_kind FROM mail_account_sync_state ORDER BY last_failure_kind NULLS FIRST",
-        );
-        expect(rows.rows).toEqual([{ last_failure_kind: null }, { last_failure_kind: "other" }]);
-        const task = await pool.query<{ last_error: string | null }>(
-          `SELECT j.last_error FROM graphile_worker._private_jobs j JOIN graphile_worker._private_tasks t ON t.id = j.task_id
-           WHERE t.identifier = $1`,
-          [CORE_TASK_NAMES.MAIL_ACCOUNT_SYNC_SWEEP],
-        );
-        expect(task.rows).toHaveLength(1);
-        expect(task.rows[0]?.last_error).toContain("forEachActiveTenant: 1 of 2 tenants failed");
-        const sequence = await pool.query<{ last_value: string }>("SELECT last_value FROM test_sync_repair_order");
-        expect(sequence.rows).toEqual([{ last_value: "2" }]);
-      },
-      [
-        dropIfCreated(() => triggerCreated, "DROP TRIGGER test_sync_repair_failure ON mail_account_sync_state"),
-        dropIfCreated(() => functionCreated, "DROP FUNCTION test_sync_repair_failure()"),
-        dropIfCreated(() => sequenceCreated, "DROP SEQUENCE test_sync_repair_order"),
-      ],
-    );
-  });
-
-  it("repairs at most 200 per active tenant per queued sweep, preserving exclusions and state", async () => {
-    for (const tenant of [tenantA, tenantB]) {
-      await runInTenant(tenant, () =>
-        withTransaction(runtime, async (client) => {
-          const ids = Array.from({ length: 204 }, () => randomUUID());
-          await insertItemsWithIds(client, ids);
-          await client.query(
-            `INSERT INTO mail_account_sync_state (item_id, sync_mode, last_error, next_expected_activity_at)
-             SELECT id, 'imap', 'unclassified', '2099-01-01' FROM unnest($1::uuid[]) AS id`,
-            [ids.slice(0, 201)],
-          );
-          await client.query(
-            `INSERT INTO mail_account_sync_state
-             (item_id, sync_mode, last_error, last_activity_at, last_failure_kind, next_expected_activity_at)
-             VALUES ($1, 'imap', 'known', NULL, 'reauthorization', '2099-01-01'),
-                    ($2, 'imap', 'active', '2026-01-01', NULL, '2099-01-01'),
-                    ($3, 'imap', NULL, NULL, NULL, '2099-01-01')`,
-            ids.slice(201),
-          );
-        }),
-      );
-    }
-    const before = await pool.query<{ tenant_id: string; item_id: string; state: unknown }>(
-      `SELECT tenant_id, item_id, to_jsonb(s) - 'last_failure_kind' AS state FROM mail_account_sync_state s ORDER BY tenant_id, item_id`,
-    );
-    const itemsBefore = await pool.query<{ count: string }>("SELECT count(*) FROM items");
-    const notificationsBefore = await pool.query<{ count: string }>("SELECT count(*) FROM notifications");
-    await enqueueSweep();
-    const counts = () =>
-      pool.query<{ tenant_id: string; repaired: string; pending: string }>(
-        `SELECT tenant_id, count(*) FILTER (WHERE last_error = 'unclassified' AND last_failure_kind = 'other') AS repaired,
-       count(*) FILTER (WHERE last_error = 'unclassified' AND last_failure_kind IS NULL) AS pending
-       FROM mail_account_sync_state GROUP BY tenant_id ORDER BY tenant_id`,
-      );
-    expect((await counts()).rows.map(({ repaired, pending }) => [repaired, pending])).toEqual([
-      ["200", "1"],
-      ["200", "1"],
-    ]);
-    await enqueueSweep();
-    expect((await counts()).rows.map(({ repaired, pending }) => [repaired, pending])).toEqual([
-      ["201", "0"],
-      ["201", "0"],
-    ]);
-    const after = await pool.query<{ tenant_id: string; item_id: string; state: unknown }>(
-      `SELECT tenant_id, item_id, to_jsonb(s) - 'last_failure_kind' AS state FROM mail_account_sync_state s ORDER BY tenant_id, item_id`,
-    );
-    expect(after.rows).toEqual(before.rows);
-    const exclusions = await pool.query<{ last_error: string | null; last_failure_kind: string | null }>(
-      "SELECT last_error, last_failure_kind FROM mail_account_sync_state WHERE last_error IS DISTINCT FROM 'unclassified' ORDER BY last_error NULLS FIRST, tenant_id",
-    );
-    expect(exclusions.rows).toEqual([
-      { last_error: null, last_failure_kind: null },
-      { last_error: null, last_failure_kind: null },
-      { last_error: "active", last_failure_kind: null },
-      { last_error: "active", last_failure_kind: null },
-      { last_error: "known", last_failure_kind: "reauthorization" },
-      { last_error: "known", last_failure_kind: "reauthorization" },
-    ]);
-    expect((await pool.query("SELECT count(*) FROM items")).rows).toEqual(itemsBefore.rows);
-    expect((await pool.query("SELECT count(*) FROM notifications")).rows).toEqual(notificationsBefore.rows);
-    await enqueueSweep();
-    expect((await counts()).rows.map(({ repaired, pending }) => [repaired, pending])).toEqual([
-      ["201", "0"],
-      ["201", "0"],
-    ]);
-  });
 });

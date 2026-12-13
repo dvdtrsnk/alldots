@@ -5,6 +5,7 @@ import { z } from "zod";
 import {
   TRANSCRIPTS_MODULE_ID,
   FILES_MODULE_ID,
+  PROJECTS_MODULE_ID,
   TRANSCRIPTION_CREATE_COMPUTED_KEY,
   TRANSCRIPTION_PREPARE_COMPUTED_KEY,
   TRANSCRIPTION_DIARIZE_COMPUTED_KEY,
@@ -93,8 +94,8 @@ function isDirectlyPlayable(mimeType: string): boolean {
 
 interface PrepareStepResult {
   normalizedBlobId: string;
-  /** The original for a directly playable type, else the rendition. May be absent from older checkpoints. */
-  playbackBlobId?: string | undefined;
+  /** The original for a directly playable type, else the rendition. */
+  playbackBlobId: string;
   durationSeconds: number;
   /** The recording's own `creation_time`; `null` when it had none usable and `date` fell back to the upload time. */
   creationTime: string | null;
@@ -157,13 +158,6 @@ function throwIfShutdownRequested(context: TranscriptionStepContext, where: stri
 /** A step opens its own transactions (none held across slow work) and is a no-op once checkpointed. */
 type TranscriptionStep = (context: TranscriptionStepContext) => Promise<void>;
 
-async function lockTranscriptionItem(client: PoolClient, databaseId: string, itemId: string): Promise<ItemRow | null> {
-  const item = await lockItemById(client, databaseId, itemId);
-  if (!item) return null;
-  const jsonObject = z.record(z.string(), z.unknown());
-  return { ...item, properties: jsonObject.parse(item.properties), computed: jsonObject.parse(item.computed) };
-}
-
 function requireSource(source: ItemRow | null, fileItemId: string): ItemRow {
   if (!source) throw new TranscriptionStoppedError("Files item", fileItemId);
   return source;
@@ -181,7 +175,7 @@ function requireTranscriptId(source: ItemRow, fileItemId: string): string {
 
 const prepareCheckpointSchema = z.object({
   normalizedBlobId: z.string(),
-  playbackBlobId: z.string().optional(),
+  playbackBlobId: z.string(),
   durationSeconds: z.number(),
   creationTime: z.string().nullable(),
 });
@@ -217,9 +211,8 @@ function readAsrCheckpoint(source: ItemRow): AsrCheckpoint {
 }
 
 /**
- * Bracketed phases run at `repeatable read` (the prepare write phase is the READ COMMITTED
- * exception). Uses `withTransaction` because only it fires the `runAfterCommit` invalidations
- * `updateItemWithClient` registers.
+ * The read-only snapshot of a bracket (steps prepare and summarize). The other reads and every
+ * write phase run at the default READ COMMITTED behind the row locks of `requireTranscriptionUnlocked`.
  */
 function withRepeatableReadTransaction<T>(pool: Pool, fn: (client: PoolClient) => Promise<T>): Promise<T> {
   return withTransaction(pool, fn, { isolation: "repeatable_read" });
@@ -234,8 +227,8 @@ export async function requireTranscriptionUnlocked(
   client: PoolClient,
   { filesDatabaseId, fileItemId, transcriptId }: TranscriptionStepContextIds,
 ): Promise<ItemRow> {
-  const source = await lockTranscriptionItem(client, filesDatabaseId, fileItemId);
-  const transcript = await lockTranscriptionItem(client, await requireTranscriptsDatabaseId(client), transcriptId);
+  const source = await lockItemById(client, filesDatabaseId, fileItemId);
+  const transcript = await lockItemById(client, await requireTranscriptsDatabaseId(client), transcriptId);
   const automation = await lockItemAutomation(client, transcriptId);
   if (!source || source.deletedAt) throw new TranscriptionStoppedError("Files item", fileItemId);
   if (!transcript || transcript.deletedAt) throw new TranscriptionStoppedError("Transcriptions item", transcriptId);
@@ -265,7 +258,7 @@ async function runCreateStep({
   fileItemId,
 }: TranscriptionSourceContext): Promise<string | null> {
   return withTransaction(pool, async (client) => {
-    const source = await lockTranscriptionItem(client, filesDatabaseId, fileItemId);
+    const source = await lockItemById(client, filesDatabaseId, fileItemId);
     if (source && Object.hasOwn(source.computed, TRANSCRIPTION_CREATE_COMPUTED_KEY))
       return requireTranscriptId(source, fileItemId);
     const transcripts = await getDatabaseByModuleId(client, TRANSCRIPTS_MODULE_ID);
@@ -292,10 +285,10 @@ async function runCreateStep({
       },
       { allowedSystemKeys: ["status", "link", "date"], systemOwnerProcess: TRANSCRIPTION_OWNER_PROCESS },
     );
-    const lockedTranscript = await lockTranscriptionItem(client, transcripts.id, transcript.id);
+    const lockedTranscript = await lockItemById(client, transcripts.id, transcript.id);
     if (!lockedTranscript || lockedTranscript.deletedAt) return transcript.id;
     if (recording?.projectItemId) {
-      const projects = await getDatabaseByModuleId(client, "projects");
+      const projects = await getDatabaseByModuleId(client, PROJECTS_MODULE_ID);
       if (!projects) throw new Error("Projects database not found");
       const project = await lockItemById(client, projects.id, recording.projectItemId);
       if (project && !project.deletedAt) {
@@ -804,8 +797,8 @@ async function startTranscriptionAttempt(
   transcriptId: string,
 ): Promise<string | null> {
   return withTransaction(pool, async (client) => {
-    const source = await lockTranscriptionItem(client, filesDatabaseId, fileItemId);
-    const transcript = await lockTranscriptionItem(client, await requireTranscriptsDatabaseId(client), transcriptId);
+    const source = await lockItemById(client, filesDatabaseId, fileItemId);
+    const transcript = await lockItemById(client, await requireTranscriptsDatabaseId(client), transcriptId);
     const automation = await lockItemAutomation(client, transcriptId);
     if (!source || source.deletedAt || !transcript || transcript.deletedAt) {
       if (automation && automation.status !== "locked")
@@ -854,9 +847,9 @@ async function recordTranscriptionFailure(
   errorCode: ItemAutomationErrorCode,
   permanent: boolean,
 ): Promise<"recorded" | "locked" | "deleted"> {
-  const source = await lockTranscriptionItem(client, filesDatabaseId, fileItemId);
+  const source = await lockItemById(client, filesDatabaseId, fileItemId);
   const transcriptsDatabaseId = await requireTranscriptsDatabaseId(client);
-  const transcript = await lockTranscriptionItem(client, transcriptsDatabaseId, transcriptId);
+  const transcript = await lockItemById(client, transcriptsDatabaseId, transcriptId);
   const automation = await lockItemAutomation(client, transcriptId);
   if (!source || source.deletedAt || !transcript || transcript.deletedAt) {
     if (automation && automation.status !== "locked")
@@ -948,7 +941,8 @@ export function createTranscriptionTask(
   gatewayClient?: AudioGatewayClient,
   summaryClient?: AiGatewayClientPort,
 ) {
-  // Lazy, so callers that never reach step 2 do not need AI_GATEWAY_INTERNAL_TOKEN set.
+  // Resolved when a run starts its steps, inside the failure handling, so a missing AI_GATEWAY_INTERNAL_TOKEN is
+  // recorded like any other step failure; creating the task needs no token.
   const resolveGatewayClient = (): AudioGatewayClient =>
     gatewayClient ??
     createHttpAudioGatewayClient({
@@ -978,8 +972,8 @@ export function createTranscriptionTask(
       shutdownRequested: () => helpers.abortSignal?.aborted === true,
     };
 
-    const transcriptionSteps = createTranscriptionSteps(blobStorage, resolveGatewayClient(), resolveSummaryClient());
     try {
+      const transcriptionSteps = createTranscriptionSteps(blobStorage, resolveGatewayClient(), resolveSummaryClient());
       for (const step of transcriptionSteps) {
         throwIfShutdownRequested(context, "between steps");
         await step(context);
@@ -1012,9 +1006,12 @@ export function createTranscriptionTask(
         outcome = await withTransaction(pool, (client) =>
           recordTranscriptionFailure(client, context, message, errorCode, permanent),
         );
-      } catch {
+      } catch (recordError) {
         // The attempt's own failure is what the caller must see; this one is only logged.
-        logger.error({ transcriptId }, "Failed to record a transcription failure");
+        logger.error(
+          { transcriptId, errorName: recordError instanceof Error ? recordError.name : typeof recordError },
+          "Failed to record a transcription failure",
+        );
         throw err;
       }
       if (outcome === "deleted") {

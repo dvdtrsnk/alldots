@@ -459,6 +459,7 @@ describe("PATCH and DELETE /api/inbox/items/:id", () => {
       ["an unknown key", { name: "x" }, "name"],
       ["a non-string text", { text: 1 }, "text"],
       ["a text with NUL", { text: "a\u0000b" }, "text"],
+      ["a text with a lone surrogate", { text: "a\ud83d" }, "text"],
       ["a date that is no calendar date", { date: "2026-02-30" }, "date"],
       ["a date with a time", { date: "2026-10-16T10:00" }, "date"],
       ["a time that is no wall-clock time", { time: "24:00" }, "time"],

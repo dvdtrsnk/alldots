@@ -41,9 +41,9 @@ export type InvalidationEvent =
       userId?: string;
     }
   | { scope: "schema"; databaseId: string; userId?: string; appModuleSwitch?: true }
-  | { scope: "approvalRequest"; approvalRequestId: string; userId?: string }
+  | { scope: "approvalRequest"; approvalRequestId: string; userId: string }
   | { scope: "mailThread"; threadId: string; userId?: string }
-  | { scope: "agentRuns"; projectItemId: string | null; agentRunId: string; userId?: string }
+  | { scope: "agentRuns"; projectItemId: string | null; agentRunId: string; userId: string }
   | { scope: "projectAgent"; projectItemId: string; userId?: string }
   | { scope: "sempStatus"; userId?: string }
   | { scope: "notificationPreferences"; userId: string }

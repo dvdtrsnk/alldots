@@ -56,7 +56,6 @@ enum CalendarSheetIdentifiers {
     static let newItemDate = "newItem.date"
     static let newItemTimed = "newItem.timed"
     static let newItemStart = "newItem.start"
-    static let newItemHasEnd = "newItem.hasEnd"
     static let newItemEnd = "newItem.end"
     static let newItemPlace = "newItem.place"
     static let newItemCalendar = "newItem.calendar"

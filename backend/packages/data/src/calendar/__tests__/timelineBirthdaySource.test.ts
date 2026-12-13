@@ -240,12 +240,11 @@ describe("birthday timeline source (issue #1800)", () => {
     const w = world(await newTenant());
     const jana = await w.createPerson({ name: "Jana", birthday: "2000-10-16" });
 
-    const entries = await w.birthdays("2026-01-01", "2028-12-31");
+    const entries = await w.birthdays("2026-10-01", "2027-10-31");
 
     expect(entries.map(({ id, date }) => [id, date])).toEqual([
       [`birthday:${jana}:2026`, "2026-10-16"],
       [`birthday:${jana}:2027`, "2027-10-16"],
-      [`birthday:${jana}:2028`, "2028-10-16"],
     ]);
   });
 

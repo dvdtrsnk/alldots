@@ -4,7 +4,7 @@ import SwiftUI
 
 /// The reply Semp prepared: its text, which the person may change, and the buttons to open it in the editor or send it.
 /// After the send the card says from which account the message went. The text typed here stays in this view and goes to
-/// the shared ViewModel when it is sent.
+/// the shared ViewModel when it is sent or when the editor is opened.
 struct MailSempDraftCard: View {
 
     // MARK: - Dependencies
@@ -67,7 +67,7 @@ private extension MailSempDraftCard {
                     .foregroundStyle(Theme.Colors.destructive)
             }
             HStack {
-                Button { send(.open(.draft)) } label: { Text("mail.draft.edit", bundle: .module) }
+                Button { send(.editDraft(body: text)) } label: { Text("mail.draft.edit", bundle: .module) }
                     .buttonStyle(.bordered)
                     .accessibilityIdentifier(MailIdentifiers.draftEdit)
                 Spacer(minLength: 0)

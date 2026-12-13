@@ -44,6 +44,32 @@ final class SempDockTests: XCTestCase {
         subscription.cancel()
     }
 
+    // MARK: - Stepping aside
+    @MainActor
+    func testTheBubbleStepsAsideWhileAnyPresentationShowsAPanel() {
+        let dock = SempDock()
+        let scene = UUID()
+        let sheet = UUID()
+
+        dock.setStepsAside(true, by: scene)
+        dock.setStepsAside(true, by: sheet)
+        dock.setStepsAside(false, by: scene)
+        XCTAssertTrue(dock.stepsAside, "The panel of the sheet still takes the bottom")
+
+        dock.setStepsAside(false, by: sheet)
+        XCTAssertFalse(dock.stepsAside)
+    }
+
+    @MainActor
+    func testReleasingAPresentationThatAskedForNothingChangesNothing() {
+        let dock = SempDock()
+        dock.setStepsAside(true, by: UUID())
+
+        dock.setStepsAside(false, by: UUID())
+
+        XCTAssertTrue(dock.stepsAside)
+    }
+
     // MARK: - Selection
     @MainActor
     func testSelectingAnAreaSelectsItsTab() {

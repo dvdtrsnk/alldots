@@ -16,6 +16,13 @@ final class NoteTextTests: XCTestCase {
         )
     }
 
+    func testReturnOverASelectionRemovesItAndSplitsThere() {
+        XCTAssertEqual(
+            NoteTextChange.between("hello world", "hello \n", softBreak: false),
+            .inserted(offset: 6, removed: 5, text: "\n")
+        )
+    }
+
     func testAnAddressPutOverASelectionLinksIt() {
         XCTAssertEqual(
             NoteTextChange.between("See docs here", "See https://alldots.cz here", softBreak: false),

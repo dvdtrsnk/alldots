@@ -33,11 +33,11 @@ final class AppAccountRouter {
 extension AppAccountRouter: AccountRouting {
 
     /// Pushes `page` onto the sheet's stack, unless it already is the page on top (a second tap that arrived with the
-    /// first).
+    /// first). The Semp status row closes the sheet, shows the Overview and opens the status there.
     func show(_ page: AccountPage) {
         if page == .sempStatus {
             dismissSheet()
-            context.push(.sempStatus, in: .overview)
+            context.whenShown(.overview) { $0.push(.sempStatus, in: .overview) }
             return
         }
         push(.page(page))

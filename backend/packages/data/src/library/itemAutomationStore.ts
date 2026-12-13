@@ -1,5 +1,4 @@
 import type { PoolClient } from "pg";
-import { NotFoundError } from "../errors.js";
 import { assertKnownValue } from "../dbRowValidation.js";
 
 export const ITEM_AUTOMATION_STATUSES = ["pending", "done", "error", "locked", "notFound"] as const;
@@ -160,26 +159,6 @@ export async function recordItemAutomationFailure(
     [itemId, error, status, errorCode],
   );
   return result.rowCount === 1;
-}
-
-/**
- * Only the user (or an authorized agent) may lock. Unlocking is guarded to rows actually `locked`, so it never
- * overwrites a settled `done`/`error` with `pending`. A no-op call returns the row unchanged.
- */
-export async function setItemAutomationLocked(
-  client: PoolClient,
-  itemId: string,
-  locked: boolean,
-): Promise<ItemAutomationRow> {
-  const { rows } = await client.query<ItemAutomationDbRow>(
-    `UPDATE item_automation SET status = $2 WHERE item_id = $1 AND status ${locked ? "!=" : "="} 'locked' RETURNING ${COLUMNS}`,
-    [itemId, locked ? "locked" : "pending"],
-  );
-  if (rows[0]) return mapRow(rows[0]);
-
-  const existing = await getItemAutomation(client, itemId);
-  if (!existing) throw new NotFoundError(`item_automation row for item ${itemId} not found`);
-  return existing;
 }
 
 /**

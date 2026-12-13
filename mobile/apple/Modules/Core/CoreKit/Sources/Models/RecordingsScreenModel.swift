@@ -65,15 +65,18 @@ public struct RecordingsState: Equatable, Sendable {
 
     public var phase: RecordingsPhase
     public var failure: FailureKind?
+    public var refreshing: Bool
     public var recordings: [RecordingRow]
 
     public init(
         phase: RecordingsPhase = .loading,
         failure: FailureKind? = nil,
+        refreshing: Bool = false,
         recordings: [RecordingRow] = []
     ) {
         self.phase = phase
         self.failure = failure
+        self.refreshing = refreshing
         self.recordings = recordings
     }
 }

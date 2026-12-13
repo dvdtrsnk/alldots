@@ -1,9 +1,9 @@
 import CoreKit
 import SwiftUI
 
-/// The keys of a hardware keyboard in the edited block: Return splits, Shift-Return breaks the line, Command-Return
-/// checks a to-do; Tab indents; the arrows leave the block at its ends; Delete at the end joins the next block;
-/// Escape ends editing; Command-B, I, E and K format and link.
+/// The keys of a hardware keyboard in the edited block: Return splits, replacing a selection, Shift-Return breaks the
+/// line, Command-Return checks a to-do; Tab indents; the arrows leave the block at its ends; Delete at the end joins
+/// the next block; Escape ends editing; Command-B, I, E and K format and link.
 struct NoteEditorKeys: ViewModifier {
 
     // MARK: - Dependencies
@@ -12,6 +12,7 @@ struct NoteEditorKeys: ViewModifier {
     let cursor: (start: Int, end: Int)
     let onTyping: (NoteEditorTyping) -> Void
     let onKey: (NoteEditorKey) -> Void
+    let onEnter: () -> Void
     let onSoftBreak: () -> Void
 
     // MARK: - Body
@@ -23,7 +24,7 @@ struct NoteEditorKeys: ViewModifier {
                 } else if press.modifiers.contains(.command) {
                     onTyping(.commandEnter(blockId: blockId))
                 } else {
-                    onTyping(.enter(blockId: blockId, offset: cursor.start))
+                    onEnter()
                 }
                 return .handled
             }

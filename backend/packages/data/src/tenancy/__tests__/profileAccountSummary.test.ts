@@ -3,6 +3,8 @@ import type { Pool, PoolClient } from "pg";
 import { runAsSystem, runInTenant } from "@alldots/shared";
 import { createUser } from "../../auth/usersStore.js";
 import { hashPassword } from "../../auth/passwordHash.js";
+import { createSession } from "../../auth/sessionsStore.js";
+import { generateOpaqueToken } from "../../auth/token.js";
 import { provisionTenant } from "../provisionTenant.js";
 import { getProfileAccountSummary } from "../profileAccountSummary.js";
 import {
@@ -110,6 +112,28 @@ describe("getProfileAccountSummary", () => {
       problemCount: 0,
       aiCostMonthUsd: 0,
     });
+  });
+
+  it("counts only the caller's unrevoked, unexpired sessions", async () => {
+    const otherTenantId = await createTestTenant(admin);
+    const other = await runAsSystem("profile account summary test other user", async () =>
+      createUser(admin, { email: `${otherTenantId}@example.test`, passwordHash: null, tenantId: otherTenantId }),
+    );
+    const day = 86_400_000;
+    const open = async (owner: string, expiresAt: Date): Promise<string> => {
+      const { tokenHash } = generateOpaqueToken();
+      return (await createSession(admin, { userId: owner, tokenHash, platform: "web", expiresAt })).id;
+    };
+    await open(userId, new Date(Date.now() + day));
+    await open(userId, new Date(Date.now() + day));
+    await open(userId, new Date(Date.now() - 1000));
+    const revoked = await open(userId, new Date(Date.now() + day));
+    await admin.query("UPDATE sessions SET revoked_at = now() WHERE id = $1", [revoked]);
+    await open(other.id, new Date(Date.now() + day));
+
+    const summary = await runInTenant(tenantId, () => getProfileAccountSummary(runtime, { userId }));
+
+    expect(summary.activeSessions).toBe(2);
   });
 
   it("refuses to run without a tenant scope instead of answering for no tenant", async () => {

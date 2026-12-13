@@ -46,6 +46,7 @@ import {
   startTaskSeries,
   setAppModulesForTest,
 } from "@alldots/data/testSupport";
+import { logger } from "../logger.js";
 import { expandSempRefs } from "../refExpansion.js";
 
 function pdfFixture(): Buffer {
@@ -1131,12 +1132,26 @@ describe("tenant-scoped reference blob expansion", () => {
     const before = await runInTenant(tenant, () =>
       runtime.query<{ count: number }>("SELECT count(*)::int AS count FROM blobs"),
     );
-    const result = await runInTenant(tenant, () =>
-      expandSempRefs(runtime, [corrupt, large, unknown, other, { ...corrupt, itemId: randomUUID() }], {
-        files,
-        mailAttachments,
-      }),
-    );
+    const warnings = vi.spyOn(logger, "warn");
+    let result: Awaited<ReturnType<typeof expandSempRefs>>;
+    let warned: unknown[][];
+    try {
+      result = await runInTenant(tenant, () =>
+        expandSempRefs(runtime, [corrupt, large, unknown, other, { ...corrupt, itemId: randomUUID() }], {
+          files,
+          mailAttachments,
+        }),
+      );
+      warned = [...warnings.mock.calls];
+    } finally {
+      warnings.mockRestore();
+    }
+    expect(warned).toEqual([
+      [
+        { refKind: "item", errorName: expect.any(String) },
+        "Referenced attachment could not be read; its content is left out of the prompt",
+      ],
+    ]);
     expect(result.text).toContain("Attachment text unavailable.");
     expect(result.text).toContain("Attachment exceeds the size limit.");
     expect(result.text).toContain("Attachment type cannot be extracted.");
@@ -1147,6 +1162,108 @@ describe("tenant-scoped reference blob expansion", () => {
       runtime.query<{ count: number }>("SELECT count(*)::int AS count FROM blobs"),
     );
     expect(after.rows).toEqual(before.rows);
+  });
+
+  it("renders a reference as unavailable and logs only the error name when reading it fails for another reason", async () => {
+    const ref = await createFile(tenant, "Outage victim", pdfFixture());
+    const outage = Object.assign(new Error("connection to the database at db.internal was reset"), {
+      name: "SimulatedOutage",
+    });
+    const failingPool = new Proxy(runtime, {
+      get(target, property) {
+        if (property === "connect") return () => Promise.reject(outage);
+        const value: unknown = Reflect.get(target, property, target);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    const failures = vi.spyOn(logger, "error");
+    try {
+      const result = await runInTenant(tenant, () => expandSempRefs(failingPool, [ref], { files, mailAttachments }));
+      expect(result.text).toBe("item: unavailable.");
+      expect(failures.mock.calls).toEqual([
+        [
+          { refKind: "item", errorName: "SimulatedOutage" },
+          "Referenced item could not be read; it is rendered as unavailable",
+        ],
+      ]);
+    } finally {
+      failures.mockRestore();
+    }
+  });
+
+  it("labels a fresh reference with a long title by code points, never cutting a surrogate pair in half", async () => {
+    const title = `${"a".repeat(499)}\u{1F600}${"b".repeat(10)}`;
+    const ref = await createFile(tenant, title, Buffer.from("ID3 unsupported"));
+    const result = await runInTenant(tenant, () => expandSempRefs(runtime, [ref], { files, mailAttachments }));
+    const [entry] = result.context;
+    expect(entry?.label).not.toMatch(/\p{Surrogate}/u);
+    expect(entry?.label).toBe(Array.from(title).slice(0, 500).join(""));
+  });
+
+  it("labels a fresh mail attachment reference with a long filename by code points", async () => {
+    const filename = `${"a".repeat(499)}\u{1F600}${"b".repeat(10)}`;
+    const attachmentId = await runInTenant(tenant, () =>
+      withTransaction(runtime, async (client) => {
+        const ids = await resolveMailModuleIds(client);
+        const emailProperties = await listPropertiesByDatabase(client, ids.emailsDatabaseId);
+        const folderProperties = await listPropertiesByDatabase(client, ids.foldersDatabaseId);
+        const attachment = emailProperties.find((property) => property.key === "attachments");
+        const folder = emailProperties.find((property) => property.key === "folder");
+        const mailbox = folderProperties.find((property) => property.key === "mailbox");
+        if (!attachment || !folder || !mailbox) throw new Error("Missing mail fixture relations");
+        const mailboxItem = await createItemWithClient(client, {
+          databaseId: ids.mailboxesDatabaseId,
+          properties: { name: "Mail" },
+        });
+        const folderId = await ensureFolderItem(client, {
+          foldersDatabaseId: ids.foldersDatabaseId,
+          mailboxItemId: mailboxItem.id,
+          mailboxRelationPropertyId: mailbox.id,
+          providerId: "INBOX",
+          name: "Inbox",
+          behavior: "folder",
+          specialPurpose: "inbox",
+        });
+        const email = await ingestEmailMessage(client, {
+          arrival: "backfill",
+          contentState: "index",
+          emailsDatabaseId: ids.emailsDatabaseId,
+          filesDatabaseId: ids.filesDatabaseId,
+          folderRelationPropertyId: folder.id,
+          attachmentsRelationPropertyId: attachment.id,
+          folderItemId: folderId,
+          mailboxItemId: mailboxItem.id,
+          messageId: `<${randomUUID()}@example.test>`,
+          subject: "Indexed",
+          envelope: {},
+          storage: mailAttachments,
+          storageKeyPrefix: "semp-ref-fixture",
+          attachments: [
+            {
+              filename,
+              contentType: "text/plain",
+              contentId: null,
+              disposition: "attachment",
+              providerPart: "2",
+              byteSize: 10,
+            },
+          ],
+        });
+        const { rows } = await client.query<{ id: string }>(
+          "SELECT id FROM mail_attachments WHERE message_item_id = $1",
+          [email.itemId],
+        );
+        const row = rows[0];
+        if (!row) throw new Error("Missing indexed attachment");
+        return row.id;
+      }),
+    );
+    const result = await runInTenant(tenant, () =>
+      expandSempRefs(runtime, [{ kind: "mailAttachment", attachmentId }], { files, mailAttachments }),
+    );
+    const [entry] = result.context;
+    expect(entry?.label).not.toMatch(/\p{Surrogate}/u);
+    expect(entry?.label).toBe(Array.from(filename).slice(0, 500).join(""));
   });
 
   it("preserves historical labels while fresh unavailable references carry empty labels", async () => {

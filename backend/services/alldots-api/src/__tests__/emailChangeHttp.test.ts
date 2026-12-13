@@ -343,6 +343,7 @@ describe("email change routes", () => {
     ["no newEmail", { currentPassword: PASSWORD }, "newEmail"],
     ["an empty newEmail", { newEmail: "", currentPassword: PASSWORD }, "newEmail"],
     ["a newEmail that is no address", { newEmail: "not-an-address", currentPassword: PASSWORD }, "newEmail"],
+    ["a newEmail that holds U+0000", { newEmail: "new\u0000@example.test", currentPassword: PASSWORD }, "newEmail"],
     ["a currentPassword that is no string", { newEmail: "new@example.test", currentPassword: 42 }, "currentPassword"],
     ["an empty currentPassword", { newEmail: "new@example.test", currentPassword: "" }, "currentPassword"],
     ["a body that is no object", [], undefined],

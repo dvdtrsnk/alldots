@@ -80,6 +80,8 @@ function classifyResults(envelope: ProposalEnvelope, results: ConfirmationResult
     // A journal entry is page content inserted into its day: the undo removes the blocks it inserted.
     if (envelope.entityKind === "pageContent" || envelope.entityKind === "journalEntry")
       return { result, role: "pageContent", step: null };
+    // A recording card's only result is the Files item the attachment moved into.
+    if (envelope.entityKind === "transcription") return { result, role: "keptFile", step: null };
     return { result, role: "edgesOnly", step: null };
   });
   return classified;

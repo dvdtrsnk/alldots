@@ -4,7 +4,6 @@ enum SempIdentifiers {
     // MARK: - Bubble
     static let bubble = "semp.bubble"
     static let bubbleToast = "semp.bubble.toast"
-    static let grabber = "semp.grabber"
 
     // MARK: - Chat
     static let thread = "semp.thread"
@@ -62,7 +61,6 @@ enum SempIdentifiers {
 
     // MARK: - Project agent
     static let projectAgent = "semp.projectAgent"
-    static let saveState = "semp.projectAgent.saveState"
     static let driftAllow = "semp.projectAgent.driftAllow"
     static let driftForbid = "semp.projectAgent.driftForbid"
     static let driftDismiss = "semp.projectAgent.driftDismiss"

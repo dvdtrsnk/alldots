@@ -87,9 +87,9 @@ private extension RecorderPanel {
     }
 
     var title: Text {
-        if state.phase == .paused { return Text("recorder.title.paused", bundle: .module) }
         switch context {
-        case .noEvent: return Text("recorder.title.new", bundle: .module)
+        case .noEvent:
+            return Text(state.phase == .paused ? "recorder.title.paused" : "recorder.title.new", bundle: .module)
         case .event(let title): return Text(verbatim: title)
         }
     }

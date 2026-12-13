@@ -38,7 +38,18 @@ fun InboxCard.editorGroups(): List<InboxGroup> = when (kind) {
     InboxCardKind.TRANSCRIPT_EVENT ->
         matchGroups + if (envelope?.entityKind == InboxEntityKind.DATABASE) schema?.groups.orEmpty() else emptyList()
     InboxCardKind.RECORDING -> recordingGroups
-    else -> schema?.groups.orEmpty()
+    InboxCardKind.TASK,
+    InboxCardKind.EVENT,
+    InboxCardKind.PAGE,
+    InboxCardKind.JOURNAL,
+    InboxCardKind.PROJECT,
+    InboxCardKind.COMPANY,
+    InboxCardKind.PERSON,
+    InboxCardKind.HEALTH,
+    InboxCardKind.FILE,
+    InboxCardKind.MCP,
+    InboxCardKind.INVALID,
+    -> schema?.groups.orEmpty()
 }
 
 /** The groups the card shows now: only the fields whose condition holds, and no group left empty. */

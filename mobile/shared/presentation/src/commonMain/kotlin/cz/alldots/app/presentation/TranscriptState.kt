@@ -49,11 +49,13 @@ data class TranscriptPlayer(
 /**
  * A transcript. [segments] are the ones that match [query] (all without one) and [matchCount] is how many. While
  * [speakerMenu] names a voice, [candidates] are the people it can be given to. [working] is true while a change runs
- * and [writeFailure] is the last one that failed.
+ * and [writeFailure] is the last one that failed. [refreshing] is true while a [TranscriptAction.Refresh] reads again
+ * with the transcript on screen.
  */
 data class TranscriptState(
     val phase: TranscriptPhase = TranscriptPhase.LOADING,
     val failure: FailureKind? = null,
+    val refreshing: Boolean = false,
     val title: String = "",
     val date: String? = null,
     val durationSeconds: Int? = null,

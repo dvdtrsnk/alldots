@@ -6,6 +6,7 @@ import type { ItemRow } from "../types.js";
 import { appendHistoryEntry, isFinalInvalid, readAiProposal } from "./inboxTickAction.js";
 import { LOCKED_PROPOSAL_STATUSES } from "./inboxTypesStore.js";
 import { enqueueJournalInboxRecomputeForProposal } from "./journalInboxCompute.js";
+import { publishInboxCardChange } from "./inboxCardsRealtime.js";
 import {
   assertValidEnvelopeForCard,
   lockLiveProposal,
@@ -20,7 +21,10 @@ import { referencedItemIdsOf } from "./proposalReferences.js";
 // `proposalActions.ts` are used only inside functions, so the import cycle is harmless at module load.
 
 export interface ResetProposalOverridesInput {
-  /** A value other than the card's `updatedAt` refuses the reset with a `ConflictError`. */
+  /**
+   * A value other than the card's current `version` (the decimal counter string of the card row) refuses the reset with a
+   * `ConflictError`.
+   */
   ifVersion?: string;
 }
 
@@ -104,6 +108,7 @@ export async function resetProposalOverridesWithClient(
       ],
     },
   );
+  publishInboxCardChange(client, proposal.id, "updated");
   await enqueueJournalInboxRecomputeForProposal(client, proposal.id);
   return updated;
 }

@@ -69,20 +69,25 @@ public final class InboxShortcutCapture {
     }
 
     /// The active Inbox item types in the server's order, from the server or, when it cannot answer, from what the
-    /// device kept. A call that throws (it was cancelled) answers an unexpected failure.
-    public func types() async -> Types {
-        guard let answer = try? await sdk.types() else { return .failed(Failed(kind: nil)) }
+    /// device kept. Throws when the calling task is cancelled.
+    public func types() async throws -> Types {
+        let answer = try await sdk.types()
         return Self.types(answer)
     }
 
     /// Keeps a capture of `text` on `day` (`yyyy-MM-dd`) at `time` (`HH:mm`) with the type `typeId`, nil for none, and
     /// `file`, nil for none, in the device's outbox; nil once it is kept, or why it is not: `.invalidData` for a blank
     /// text without a file or a file whose Base64 does not decode, `.unauthorized` when nobody is signed in,
-    /// `.unavailable` when the device could not write it.
-    public func capture(text: String, day: String, time: String, typeId: String?, file: File?) async -> Failed? {
+    /// `.unavailable` when the device could not write it. Throws when the calling task is cancelled.
+    public func capture(
+        text: String,
+        day: String,
+        time: String,
+        typeId: String?,
+        file: File?
+    ) async throws -> Failed? {
         let input: SharedSDK.InboxCaptureFileInput? = if let file { Self.file(file) } else { nil }
-        guard let answer = try? await sdk.capture(text: text, day: day, time: time, typeId: typeId, file: input)
-        else { return Failed(kind: nil) }
+        let answer = try await sdk.capture(text: text, day: day, time: time, typeId: typeId, file: input)
         return Self.capture(answer)
     }
 

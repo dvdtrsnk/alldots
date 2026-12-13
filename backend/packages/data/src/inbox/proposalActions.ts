@@ -534,7 +534,7 @@ export async function reviseProposalWithClient(
   }
 
   // The caller supplies properties and relations only, so page sections and still-named new options are carried over.
-  const previousEnvelope = proposal.properties.aiProposal ?? proposal.properties.proposal;
+  const previousEnvelope = proposal.properties.aiProposal;
   const envelope = carryNewOptions(
     previousEnvelope,
     carryPageSections(previousEnvelope, {
@@ -589,6 +589,7 @@ export async function reviseProposalWithClient(
       actingUserId,
     },
   );
+  publishInboxCardChange(client, proposal.id, "updated");
   await enqueueJournalInboxRecomputeForProposal(client, proposal.id);
   return updated;
 }

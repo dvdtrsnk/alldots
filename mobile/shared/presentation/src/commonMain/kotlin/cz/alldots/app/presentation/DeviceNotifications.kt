@@ -2,10 +2,10 @@ package cz.alldots.app.presentation
 
 import cz.alldots.app.core.ApnsEnvironment
 import cz.alldots.app.core.AppPlatform
-import cz.alldots.app.domain.CalendarDay
 import cz.alldots.app.domain.LoadAppBadge
 import cz.alldots.app.domain.LoadDeviceReminders
 import cz.alldots.app.domain.LoadSleepMoments
+import cz.alldots.app.domain.PlanSleepAlarms
 import cz.alldots.app.domain.RegisterPushSubscription
 import cz.alldots.app.domain.ReminderKind
 import cz.alldots.app.domain.RepositoryResult
@@ -13,7 +13,6 @@ import cz.alldots.app.domain.UpcomingReminder
 import kotlinx.coroutines.flow.Flow
 import kotlinx.datetime.Instant
 import kotlinx.datetime.TimeZone
-import kotlinx.datetime.toLocalDateTime
 
 enum class DeviceReminderKind { EVENT, TASK, BEDTIME }
 
@@ -71,7 +70,7 @@ class DeviceNotifications internal constructor(
      */
     suspend fun reminders(from: String): List<DeviceReminder>? {
         val now = parseInstant(from) ?: return null
-        val today = now.toLocalDateTime(zone()).date.let { CalendarDay(it.year, it.monthNumber, it.dayOfMonth) }
+        val today = PlanSleepAlarms.today(now, zone())
         return when (val read = guarded { loadReminders(now, today) }) {
             is RepositoryResult.Content -> read.value.map { it.toDeviceReminder() }
             is RepositoryResult.Failure, null -> null
@@ -88,7 +87,7 @@ class DeviceNotifications internal constructor(
         val now = parseInstant(from)
         if (load == null || now == null) return null
         val zone = zone()
-        val today = now.toLocalDateTime(zone).date.let { CalendarDay(it.year, it.monthNumber, it.dayOfMonth) }
+        val today = PlanSleepAlarms.today(now, zone)
         return when (val read = guarded { load(now, today, zone) }) {
             is RepositoryResult.Content -> read.value.map {
                 DeviceSleepMoment(it.night.toString(), it.bedAt.toString(), it.wakeAt.toString(), it.alarm)

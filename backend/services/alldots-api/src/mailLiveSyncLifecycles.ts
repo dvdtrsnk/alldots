@@ -30,6 +30,7 @@ import {
 import { loadGmailPubSubConfig, type GmailPubSubConfig } from "./gmailPubSubConfig.js";
 import { readOAuthClient, type OAuthClient } from "./mailSyncAdapters.js";
 import { logger } from "./logger.js";
+import { errorName } from "@alldots/shared";
 
 export interface MailLiveSyncLifecycleDispatchOptions {
   pool: Pool;
@@ -110,11 +111,6 @@ export async function imapConnectionTargetOf(
   // next pass.
   const provider = typeof mailbox?.properties.provider === "string" ? mailbox.properties.provider : undefined;
   return { accountLimit: imapConnectionLimitForProvider(provider, mailbox?.properties.connectionLimit), host };
-}
-
-/** The only thing a lifecycle failure log carries about the error. */
-function errorName(error: unknown): string {
-  return error instanceof Error ? error.name : typeof error;
 }
 
 async function requireCredential(pool: Pool, mailboxItemId: string, purpose: string): Promise<string> {

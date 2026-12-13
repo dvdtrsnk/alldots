@@ -88,9 +88,16 @@ export function createTranscriptCardRecomputeTask(pool: Pool, completionClient?:
       try {
         const outcome = await withTransaction(pool, (client) => recordTranscriptCardRecomputeFailure(client, input));
         logger.warn({ ...ids, errorCode, outcome }, "Transcript card recompute failed for good");
-      } catch {
+      } catch (recordError) {
         // The attempt's own failure is what the queue must see; this one is only logged.
-        logger.error({ ...ids, errorCode }, "Failed to record a transcript card recompute failure");
+        logger.error(
+          {
+            ...ids,
+            errorCode,
+            errorName: recordError instanceof Error ? recordError.name : typeof recordError,
+          },
+          "Failed to record a transcript card recompute failure",
+        );
         throw new TranscriptCardRecomputeError(errorCode);
       }
       if (!budgetRejected) throw new TranscriptCardRecomputeError(errorCode);

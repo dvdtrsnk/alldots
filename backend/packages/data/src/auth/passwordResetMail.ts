@@ -1,5 +1,6 @@
 import type { Transporter } from "nodemailer";
 import { renderAuthMail, type RenderedAuthMail } from "./authMailCatalog.js";
+import { escapeHtml, sendMailWithTimeout } from "./authMailSend.js";
 import type {
   EmailChangeMailer,
   SendEmailChangeConfirmationInput,
@@ -40,16 +41,6 @@ export const noopPasswordResetMailer: PasswordResetMailer & ExternalIdentityNoti
 
 const DEFAULT_SEND_TIMEOUT_MS = 30_000;
 
-/** Defense in depth: today's URLs are safe, but a differently built `resetUrl` must not inject HTML. */
-function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-}
-
 /**
  * Sends with the application's own SMTP credentials, deliberately not via `sendDraftEmail`, which
  * needs an owning Mailbox item and Sent folder. `timeoutMs` bounds an unresponsive SMTP server. It
@@ -87,25 +78,11 @@ export class NodemailerPasswordResetMailer
   }
 
   private async send(to: string, mail: RenderedAuthMail, what: string): Promise<void> {
-    let timer: NodeJS.Timeout | undefined;
-    try {
-      await Promise.race([
-        this.transporter.sendMail({
-          from: this.fromAddress,
-          to,
-          subject: mail.subject,
-          text: mail.text,
-          html: mail.html,
-        }),
-        new Promise<never>((_, reject) => {
-          timer = setTimeout(
-            () => reject(new Error(`${what} send timed out after ${this.timeoutMs}ms`)),
-            this.timeoutMs,
-          );
-        }),
-      ]);
-    } finally {
-      clearTimeout(timer);
-    }
+    await sendMailWithTimeout(
+      this.transporter,
+      { from: this.fromAddress, to, subject: mail.subject, text: mail.text, html: mail.html },
+      this.timeoutMs,
+      what,
+    );
   }
 }

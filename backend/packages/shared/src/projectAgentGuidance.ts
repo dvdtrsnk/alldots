@@ -1,5 +1,5 @@
 /**
- * Project-agent guidance and the generic ports its service and stores are built against. Free of `pg` and concrete
+ * Project-agent guidance and the generic ports its stores and the drift action are built against. Free of `pg` and concrete
  * stores, so `agent-runtime` and `application` can use these shapes without depending on `packages/data`.
  */
 
@@ -10,26 +10,11 @@ export interface ProjectAgentGuidance {
   updatedAt: string;
 }
 
-/** Server-derived authenticated user context; never accepted as request input. */
-export interface ProjectAgentGuidanceActor {
-  userId: string;
-}
-
-export interface UpsertProjectAgentGuidanceInput {
-  projectItemId: string;
-  markdown: string;
-}
-
 /**
  * Guidance is appended verbatim to the agent's system prompt on every invocation; the cap bounds context use and token
  * cost.
  */
 export const MAX_PROJECT_AGENT_GUIDANCE_MARKDOWN_BYTES = 32 * 1024;
-
-export interface TransferProjectAgentGuidanceInput {
-  projectItemId: string;
-  newOwnerUserId: string;
-}
 
 export type TransactionIsolationLevel = "repeatable_read" | "serializable";
 
@@ -41,12 +26,11 @@ export interface TransactionRunner<Tx> {
   withTransaction<T>(options: { isolation: TransactionIsolationLevel }, work: (tx: Tx) => Promise<T>): Promise<T>;
 }
 
-/** Implementations use the supplied `tx` and never open their own; the application service owns the boundaries. */
+/** Implementations use the supplied `tx` and never open their own; the caller owns the transaction boundaries. */
 export interface ProjectAgentGuidanceStore<Tx> {
   load(tx: Tx, projectItemId: string): Promise<ProjectAgentGuidance | null>;
   loadForUpdate(tx: Tx, projectItemId: string): Promise<ProjectAgentGuidance | null>;
   upsert(tx: Tx, row: Omit<ProjectAgentGuidance, "updatedAt">): Promise<ProjectAgentGuidance>;
-  transfer(tx: Tx, projectItemId: string, newOwnerUserId: string): Promise<ProjectAgentGuidance>;
   delete(tx: Tx, projectItemId: string): Promise<void>;
 }
 

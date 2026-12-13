@@ -41,6 +41,36 @@ final class AppSceneNavigationTests: XCTestCase {
     }
 
     @MainActor
+    func testTheTasksOfAProjectOpenedOnTheJournalStackOpenOnTheJournalStack() async throws {
+        let models = SignedInModels()
+        let header = ItemHeader(
+            itemId: "p1",
+            databaseId: "db",
+            databaseKey: "projects",
+            databaseName: "Projects",
+            icon: nil,
+            color: nil,
+            title: "Project"
+        )
+        models.scriptedItem = ScriptedItemScreenModel(
+            state: ItemState(phase: .content, header: header),
+            effects: [.openCollection(databaseId: "t", databaseKey: "tasks", filterJson: "{}")]
+        )
+        let window = try SceneWindow()
+        let scene = AppComposition(models: models)
+        try await window.show(AppScene(composition: scene, selectedTab: .journal))
+        let journal = try await registeredStack(.journal, of: scene)
+        let projectTasks = AppDestination.tasks(TasksStart(tab: .all, projectId: "p1"), tab: .journal)
+
+        scene.navigation.showItem(itemId: "p1", databaseKey: "projects", from: .journal)
+        try await eventually { journal.top == projectTasks }
+
+        XCTAssertEqual(journal.top, projectTasks, "The project's tasks must open on the Journal stack, over its item")
+        XCTAssertEqual(journal.navigator.count, 2)
+        window.close()
+    }
+
+    @MainActor
     func testASheetIsPresentedOverTheStackOfItsTab() async throws {
         let window = try SceneWindow()
         let scene = AppComposition(models: SignedInModels())
@@ -129,6 +159,49 @@ final class AppSceneNavigationTests: XCTestCase {
         XCTAssertNil(scene.navigation.passwordReset.link)
         XCTAssertTrue(models.passwordResetTokens.isEmpty, "No Set a new password form may be made")
         XCTAssertEqual(calendar.navigator.presentingSheetOrCover as? AppDestination, .pending(title: "Profile"))
+        window.close()
+    }
+
+    // MARK: - Session
+    @MainActor
+    func testAnOpenSempChatIsClosedWhenTheSessionEnds() async throws {
+        let models = SignedInModels()
+        let session = ScriptedSessionScreenModel(
+            state: .signedIn(SessionUser(email: "a@b.cz", role: "member", serverUrl: "https://s.example"))
+        )
+        models.scriptedSession = session
+        let window = try SceneWindow()
+        let scene = AppComposition(models: models)
+        try await window.show(AppScene(composition: scene))
+        _ = try await registeredStack(.overview, of: scene)
+        scene.sempChat.present(.latest)
+        XCTAssertTrue(scene.sempChat.isPresented)
+
+        session.publish(.signedOut)
+
+        try await eventually { !scene.sempChat.isPresented }
+        XCTAssertFalse(scene.sempChat.isPresented, "The chat of the ended session must not open again on sign-in")
+        window.close()
+    }
+
+    @MainActor
+    func testTheStacksOfTheEndedSessionAreForgottenWhenTheSessionEnds() async throws {
+        let models = SignedInModels()
+        let session = ScriptedSessionScreenModel(
+            state: .signedIn(SessionUser(email: "a@b.cz", role: "member", serverUrl: "https://s.example"))
+        )
+        models.scriptedSession = session
+        let window = try SceneWindow()
+        let scene = AppComposition(models: models)
+        try await window.show(AppScene(composition: scene))
+        let overview = try await registeredStack(.overview, of: scene)
+        scene.navigation.showItem(itemId: "p1", databaseKey: "projects", from: .overview)
+        try await eventually { overview.navigator.count == 1 }
+
+        session.publish(.signedOut)
+
+        try await eventually { scene.navigation.stack(for: .overview) == nil }
+        XCTAssertNil(scene.navigation.stack(for: .overview), "A route of the next session must not reach this stack")
         window.close()
     }
 

@@ -83,10 +83,7 @@ private extension MailTasksSection {
     }
 
     func dueText(_ task: MailTaskItem) -> String {
-        guard let date = task.date, let day = try? Date(date, strategy: .iso8601.year().month().day()) else {
-            return String(localized: "mail.tasks.noDate", bundle: .module)
-        }
-        return day.formatted(.dateTime.weekday(.abbreviated).day().month())
+        MailFormatting.dueDay(task.date) ?? String(localized: "mail.tasks.noDate", bundle: .module)
     }
 
     /// The people of the conversation the task follows: none, the name of one, or how many.

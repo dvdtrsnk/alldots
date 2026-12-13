@@ -13,6 +13,14 @@ func eventually(_ condition: @MainActor () -> Bool, file: StaticString = #filePa
     XCTFail("The condition did not hold in time", file: file, line: line)
 }
 
+/// A flag a test task sets on the main actor.
+@MainActor
+final class RefreshFlag {
+
+    // MARK: - Properties
+    var finished = false
+}
+
 /// A router that remembers what the screens asked it to show.
 @MainActor
 final class RouterSpy: RecordingsRouting {

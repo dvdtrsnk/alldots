@@ -7,6 +7,8 @@ import { readJobPayloadsByIdentifier } from "@alldots/queue/testSupport";
 import { runInTenant } from "@alldots/shared";
 import { createAgentRun } from "../agentRuns/agentRunsStore.js";
 import { createUser } from "../auth/usersStore.js";
+import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
+import { createItemWithClient } from "../chokePoint/itemWrites.js";
 import { withTransaction } from "../db/pool.js";
 import { decideAndEnqueueApprovalRequest } from "../mcp/approvalDecisionAction.js";
 import { createPendingApprovalRequest } from "../mcp/approvalRequestsStore.js";
@@ -19,6 +21,7 @@ import { BADGE_REFRESH_DELAY_MS, enqueueBadgeRefresh } from "../push/badgeRefres
 import { handlePushBadgeRefreshTask } from "../push/pushBadgeRefreshJob.js";
 import type { PushBadgeSenders, PushSendResult, PushSenders } from "../push/pushSenders.js";
 import { upsertApnsSubscription, upsertWebPushSubscription } from "../push/pushSubscriptionsStore.js";
+import { provisionTenant } from "../tenancy/provisionTenant.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 
 // Passthrough spy: the default job-to-adapter wiring is observable without a network.
@@ -106,6 +109,20 @@ function createRequest(tenant: BadgeTenant, toolCallId?: string) {
       resourceSnapshot: { kind: "test", resourceId: "test", sha256: null },
       toolCallId: toolCallId ?? null,
     });
+  });
+}
+
+/** An open Inbox proposal card of a provisioned tenant, written through the choke point. */
+function createOpenCard(tenant: BadgeTenant) {
+  return inTenant(tenant.tenantId, async (client) => {
+    const database = await getDatabaseByModuleId(client, "processingProposals");
+    if (!database) throw new Error("no processingProposals database");
+    const properties = { kind: "inbox", status: "proposed", proposal: null };
+    return createItemWithClient(
+      client,
+      { databaseId: database.id, properties },
+      { allowedSystemKeys: Object.keys(properties) },
+    );
   });
 }
 
@@ -260,6 +277,23 @@ describe("computeBadgeForUser (issue #1891)", () => {
 
     const other = await newTenant();
     expect(await badgeOf(other)).toBe(0);
+  });
+
+  it("adds the open Inbox cards to the approvals while the Inbox switch is on, and leaves them out while it is off", async () => {
+    const tenant = await newTenant();
+    await provisionTenant(dataPool, tenant.tenantId);
+    await createRequest(tenant);
+    await createOpenCard(tenant);
+    await createOpenCard(tenant);
+
+    await patchPreferences(tenant, { badgeInbox: false });
+    expect(await badgeOf(tenant)).toBe(1);
+
+    await patchPreferences(tenant, { badgeInbox: true });
+    expect(await badgeOf(tenant)).toBe(3);
+
+    await patchPreferences(tenant, { badgeApprovals: false });
+    expect(await badgeOf(tenant)).toBe(2);
   });
 
   it("drops a request from the badge once it is decided", async () => {

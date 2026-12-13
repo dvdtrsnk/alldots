@@ -117,7 +117,7 @@ private extension AiUsageScreen {
                         Text(AiUsageFormat.usd(model.costUsd)).monospacedDigit()
                     }
                     ProgressView(value: top > 0 ? model.costUsd / top : 0).tint(.primary)
-                    Text(Self.meta(of: model)).font(.footnote).foregroundStyle(Theme.Colors.secondaryText)
+                    Text(AiUsageFormat.meta(of: model)).font(.footnote).foregroundStyle(Theme.Colors.secondaryText)
                 }
             }
         }
@@ -160,6 +160,7 @@ private extension AiUsageScreen {
         case .all:
             String(
                 format: String(localized: "usage.total.all", bundle: .module),
+                locale: .current,
                 viewModel.state.accountStartedAt.flatMap { AccountFormat.day($0) } ?? ""
             )
         case .month(let month):
@@ -172,7 +173,12 @@ private extension AiUsageScreen {
         guard let cap = viewModel.state.caps?.monthlyUsd, cap > 0 else { return nil }
         let spent = AiUsageFormat.usd(viewModel.state.totalUsd)
         return Text(
-            String(format: String(localized: "usage.budget", bundle: .module), spent, AiUsageFormat.usd(cap))
+            String(
+                format: String(localized: "usage.budget", bundle: .module),
+                locale: .current,
+                spent,
+                AiUsageFormat.usd(cap)
+            )
         )
     }
 
@@ -182,19 +188,6 @@ private extension AiUsageScreen {
         }
         let point = viewModel.state.points[index]
         return AiUsageFormat.pointLabel(point.key) + " · " + AiUsageFormat.usd(point.costUsd)
-    }
-
-    static func meta(of model: UsageModelItem) -> String {
-        var parts = [String(format: String(localized: "usage.calls", bundle: .module), model.callCount)]
-        if let input = model.inputTokens, let output = model.outputTokens {
-            parts.append(
-                AiUsageFormat.tokens(input + output) + " " + String(localized: "usage.tokens", bundle: .module)
-            )
-        }
-        if let seconds = model.audioSeconds {
-            parts.append(AiUsageFormat.minutes(seconds) + " " + String(localized: "usage.minutes", bundle: .module))
-        }
-        return parts.joined(separator: " · ")
     }
 
     static func identifier(_ period: UsagePeriod) -> String {

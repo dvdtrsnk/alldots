@@ -61,10 +61,10 @@ const IMAP_APPEND_TIMEOUT_MS = 60_000;
 // A connection kept open between passes that does not answer a NOOP within this is given up and replaced.
 const IMAP_PING_TIMEOUT_MS = 10_000;
 
-/** How much of one body part an on-demand content fetch reads; the rest of a larger part is cut off. */
+/** How much of one body part a content fetch reads; the rest of a larger part is cut off. */
 export const IMAP_CONTENT_MAX_PART_BYTES = 16 * 1024 * 1024;
 
-// One body part's whole download, and one SEARCH, of an on-demand fetch; a stalled server fails the request instead.
+// One body part's whole download, and one SEARCH; a stalled server fails the request instead.
 const IMAP_CONTENT_DOWNLOAD_TIMEOUT_MS = 60_000;
 const IMAP_SEARCH_TIMEOUT_MS = 30_000;
 
@@ -351,17 +351,6 @@ export class ImapFlowMailClient implements ImapMailClient {
     return mailbox;
   }
 
-  private async downloadText(uid: number, part: string): Promise<string> {
-    // imapflow answers an empty part (a 0-byte body, as iCloud stores some) without a `content` stream.
-    const { content }: { content?: Readable } = await this.providerCall(() =>
-      this.client.download(String(uid), part, { uid: true }),
-    );
-    if (content === undefined) return "";
-    const chunks: Buffer[] = [];
-    for await (const chunk of this.providerStream(() => content)) chunks.push(chunk as Buffer);
-    return Buffer.concat(chunks).toString("utf8");
-  }
-
   /**
    * If the normal decoded stream fails midway, resumes at that offset with bounded BINARY ranges,
    * which the server already transfer-decodes, so storage sees identical bytes.
@@ -378,9 +367,10 @@ export class ImapFlowMailClient implements ImapMailClient {
     let primary: { value: unknown } | undefined;
     const observed: unknown[] = [];
     try {
+      // imapflow cuts a part off at `maxBytes` without an error; the extra byte lets a part over the cap show.
       const result: { content?: Readable } = await this.client.download(String(uid), part, {
         uid: true,
-        maxBytes: MAX_ATTACHMENT_BYTES,
+        maxBytes: MAX_ATTACHMENT_BYTES + 1,
       });
       content = result.content;
       // An empty part comes without a stream; it is a complete, empty attachment.
@@ -617,8 +607,10 @@ export class ImapFlowMailClient implements ImapMailClient {
   private async fetchMessageContent(path: string, uid: number, tree: MimeTree): Promise<ImapMessageContent> {
     await this.ensureSelected(path);
     // A single-part root may have no `.part`; `download()` special-cases "1" for that.
-    const bodyText = tree.textPlainPart ? await this.downloadText(uid, tree.textPlainPart.part ?? "1") : undefined;
-    const bodyHtml = tree.textHtmlPart ? await this.downloadText(uid, tree.textHtmlPart.part ?? "1") : undefined;
+    const bodyText = tree.textPlainPart
+      ? await this.downloadCappedText(uid, tree.textPlainPart.part ?? "1")
+      : undefined;
+    const bodyHtml = tree.textHtmlPart ? await this.downloadCappedText(uid, tree.textHtmlPart.part ?? "1") : undefined;
     return { bodyText, bodyHtml, attachments: this.classifyAttachmentParts(uid, tree.attachmentParts, bodyHtml) };
   }
 
@@ -768,6 +760,7 @@ export class ImapFlowMailClient implements ImapMailClient {
       ),
     )[Symbol.asyncIterator]();
     let primary: { value: unknown } | undefined;
+    let stepTimedOut = false;
     try {
       // Manual `.next()` so each step can be raced against a timer.
       for (;;) {
@@ -777,10 +770,10 @@ export class ImapFlowMailClient implements ImapMailClient {
           step = await Promise.race([
             iterator.next(),
             new Promise<never>((_, reject) => {
-              timer = setTimeout(
-                () => reject(new Error(`IMAP flag fetch timed out after ${IMAP_FLAG_FETCH_STEP_TIMEOUT_MS}ms`)),
-                IMAP_FLAG_FETCH_STEP_TIMEOUT_MS,
-              );
+              timer = setTimeout(() => {
+                stepTimedOut = true;
+                reject(new Error(`IMAP flag fetch timed out after ${IMAP_FLAG_FETCH_STEP_TIMEOUT_MS}ms`));
+              }, IMAP_FLAG_FETCH_STEP_TIMEOUT_MS);
             }),
           ]);
         } finally {
@@ -802,14 +795,19 @@ export class ImapFlowMailClient implements ImapMailClient {
       throw error;
     } finally {
       if (vanished) this.client.off("expunge", onExpunge);
-      // Best effort: with no abort signal this only stops local consumption.
-      try {
-        await iterator.return?.(undefined);
-      } catch (error) {
-        // A cleanup-only failure is already sanitized by providerStream.
-        // eslint-disable-next-line no-unsafe-finally
-        if (!primary) throw error;
-        imapDiagnostic("stream_close");
+      if (stepTimedOut) {
+        // The generator queues return() behind the stalled next(); that settles once the pool closes the failed connection.
+        iterator.return?.(undefined).catch(() => imapDiagnostic("stream_close"));
+      } else {
+        // Best effort: with no abort signal this only stops local consumption.
+        try {
+          await iterator.return?.(undefined);
+        } catch (error) {
+          // A cleanup-only failure is already sanitized by providerStream.
+          // eslint-disable-next-line no-unsafe-finally
+          if (!primary) throw error;
+          imapDiagnostic("stream_close");
+        }
       }
     }
     return results;
@@ -950,10 +948,12 @@ export class ImapFlowMailClient implements ImapMailClient {
   }
 }
 
-/** Whether `part` names a leaf of the structure (a single-part root is part "1"). */
+/** Whether `part` names a leaf of the structure, an attached message counting as one (a single-part root is part "1"). */
 function hasLeafPart(root: MessageStructureObject, part: string): boolean {
   const visit = (node: MessageStructureObject): boolean =>
-    node.childNodes && node.childNodes.length > 0 ? node.childNodes.some(visit) : (node.part ?? "1") === part;
+    node.childNodes && node.childNodes.length > 0 && (node.type || "").toLowerCase() !== "message/rfc822"
+      ? node.childNodes.some(visit)
+      : (node.part ?? "1") === part;
   return visit(root);
 }
 

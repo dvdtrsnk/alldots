@@ -1305,14 +1305,6 @@ const cases: Record<string, TaskCase> = {
       expect(good?.properties.score).toBe(42);
     },
   },
-  // A placeholder handler that reads no payload and writes nothing yet.
-  [CORE_TASK_NAMES.DOC_HISTORY_SQUASH]: {
-    tenancy: "tenant",
-    async seed() {
-      return {};
-    },
-    async expectDone() {},
-  },
   [CORE_TASK_NAMES.LIBRARY_METADATA_PROCESS]: {
     tenancy: "tenant",
     async seed(tenant) {
@@ -1590,16 +1582,18 @@ const cases: Record<string, TaskCase> = {
         [itemId, personId],
         [],
       );
-      return { personId, addresses: [address] };
+      return { personId };
     },
     async expectDone(tenant, payload) {
-      const parsed = z.object({ addresses: z.array(z.string()).length(1) }).parse(payload);
       await expectRows(
         tenant,
         `SELECT p.key FROM item_relations r JOIN relation_definitions d ON d.id = r.relation_definition_id
          JOIN properties p ON p.id = d.property_id_a JOIN mail_message_meta m ON m.item_id = r.item_a
-         WHERE r.item_b = $1 AND m.envelope @> $2::jsonb ORDER BY p.key`,
-        [str(payload, "personId"), JSON.stringify({ from: { address: parsed.addresses[0] } })],
+         WHERE r.item_b = $1
+           AND m.envelope @> jsonb_build_object(
+             'from', jsonb_build_object('address', (SELECT email FROM person_email_index WHERE item_id = $1)))
+         ORDER BY p.key`,
+        [str(payload, "personId")],
         [{ key: "recipientsPeople" }, { key: "senderPeople" }],
       );
     },
@@ -1986,7 +1980,6 @@ const cases: Record<string, TaskCase> = {
     },
   },
   [CORE_TASK_NAMES.ITEM_TRASH_PURGE_SWEEP]: { tenancy: "system", touchesTenantTables: true, seed: createExpiredTrash },
-  [CORE_TASK_NAMES.TRASH_PURGE]: { tenancy: "system", touchesTenantTables: true, seed: createExpiredTrash },
   [CORE_TASK_NAMES.BLOBS_UNREFERENCED_SWEEP]: {
     tenancy: "system",
     touchesTenantTables: true,
@@ -2350,6 +2343,31 @@ const cases: Record<string, TaskCase> = {
       return async () => {
         const { rows } = await adminPool.query<{ id: string }>(
           "SELECT id FROM external_sign_in_states WHERE id = ANY($1::uuid[])",
+          [[expiredId, liveId]],
+        );
+        expect(rows).toEqual([{ id: liveId }]);
+      };
+    },
+  },
+  [CORE_TASK_NAMES.AUTH_RECORDS_SWEEP]: {
+    tenancy: "system",
+    touchesTenantTables: false,
+    async seed() {
+      // Production only writes tokens valid for thirty minutes; the sweep needs one expired for over a day.
+      const insertToken = async (expiresAt: string): Promise<string> => {
+        const { rows } = await adminPool.query<{ id: string }>(
+          `INSERT INTO password_reset_tokens (user_id, token_hash, expires_at)
+           VALUES ($1, $2, ${expiresAt})
+           RETURNING id`,
+          [tenantA.userId, randomUUID()],
+        );
+        return rows[0]!.id;
+      };
+      const expiredId = await insertToken("now() - interval '2 days'");
+      const liveId = await insertToken("now() + interval '5 minutes'");
+      return async () => {
+        const { rows } = await adminPool.query<{ id: string }>(
+          "SELECT id FROM password_reset_tokens WHERE id = ANY($1::uuid[])",
           [[expiredId, liveId]],
         );
         expect(rows).toEqual([{ id: liveId }]);

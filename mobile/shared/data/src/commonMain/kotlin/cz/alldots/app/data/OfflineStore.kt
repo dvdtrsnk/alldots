@@ -180,16 +180,17 @@ internal class KeptAnswers(private val store: OfflineStore, private val maxAnswe
     }
 
     /**
-     * Keeps [answer] for [key]; an answer too long to keep leaves the one kept before. With [clears], the
-     * [OfflineStore.answersCleared] its request went out under, an answer is not kept when the answers were cleared
-     * since: it may hold what the clear removed. A catalog page, kept or not, tells which databases the app modules own
-     * ([KeptAppModules.learnOwned]), which a clear of the answers does not make untrue.
+     * Keeps [answer] for [key] and tells whether it is kept; an answer too long to keep, or one that cannot be written,
+     * leaves the one kept before. With [clears], the [OfflineStore.answersCleared] its request went out under, an
+     * answer is not kept when the answers were cleared since: it may hold what the clear removed. A catalog page, kept
+     * or not, tells which databases the app modules own ([KeptAppModules.learnOwned]), which a clear of the answers
+     * does not make untrue.
      */
-    suspend fun keep(account: String, key: String, answer: KeptAnswer, clears: Long? = null) {
-        if (answer.isTooLong()) return
-        store.using(account, keeping = true) {
+    suspend fun keep(account: String, key: String, answer: KeptAnswer, clears: Long? = null): Boolean {
+        if (answer.isTooLong()) return false
+        return store.using(account, keeping = true) {
             if (isCatalogKey(key)) store.appModules.learnOwned(account, answer.body)
-            if (clears != null && clears != store.answersCleared) return@using
+            if (clears != null && clears != store.answersCleared) return@using false
             // Read before the file is written: reading the index deletes the files it does not name.
             val names = indexOf(account)
             val name = keptAnswerFileName(key)
@@ -197,16 +198,17 @@ internal class KeptAnswers(private val store: OfflineStore, private val maxAnswe
             // disk: only its place in the index moves.
             val unchanged = memory[key] == answer && name in names
             val file = KeptAnswerFile(OFFLINE_FILE_VERSION, account, key, answer.status, answer.body, answer.etag)
-            if (unchanged ||
+            val kept = unchanged ||
                 writeCacheFile(path(account, name), store.json.encodeToString(KeptAnswerFile.serializer(), file))
-            ) {
+            if (kept) {
                 remember(key, answer)
                 names.remove(name)
                 names.add(0, name)
                 while (names.size > maxAnswers) deleteCachePath(path(account, names.removeAt(names.lastIndex)))
                 writeIndex(account, names)
             }
-        }
+            kept
+        } == true
     }
 
     /** Removes the answer kept for [key]. */

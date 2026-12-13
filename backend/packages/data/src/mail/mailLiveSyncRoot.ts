@@ -148,11 +148,11 @@ export function createMailLiveSyncRoot(
               await client.query("SAVEPOINT discover_account");
               try {
                 const provider = typeof item.properties.provider === "string" ? item.properties.provider : "generic";
-                // Seeds state only for a first-seen account and never overwrites `syncMode`, so a user's
-                // `setSyncMode` is read back from the row. The seed takes a non-waiting share lock on the live item:
-                // `null` means trashed, gone or locked by a removal in flight, and leaves the account out of this pass,
-                // as do Mail switched off and a refused sign-in, whose lifecycle would only log in to be refused again
-                // until the user signs in, which clears the failure kind.
+                // Seeds state only for a first-seen account and never overwrites the stored `syncMode`. The seed
+                // takes a non-waiting share lock on the live item: `null` means trashed, gone or locked by a removal in
+                // flight, and leaves the account out of this pass, as do Mail switched off and a refused sign-in,
+                // whose lifecycle would only log in to be refused again until the user signs in, which clears the
+                // failure kind.
                 const state = await ensureMailAccountSyncStateOfLiveMailbox(client, {
                   itemId: item.id,
                   mailboxesDatabaseId,

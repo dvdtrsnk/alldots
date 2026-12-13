@@ -44,16 +44,13 @@ const causes = new Set(["budgetExceeded", "modelError", "cancelled", "interrupte
 type StatusAction = { kind: string; target: string | { threadId: string; messageId: string } };
 
 /**
- * The tenant's AI budget problem, derived on every read from the budget summary with no `semp_problems` row
- * (docs/adr/2026-11-10-semp-status-problems-derived-at-read-time.md): `aiBudgetMissing` without a budget row,
- * `aiBudgetExhausted` while one of its own caps is reached (exactly when `resetsAt` is set). Operator-wide caps
- * are not read, so they produce no problem.
+ * The tenant's AI budget problem, derived on every read from the budget summary with no `semp_problems` row:
+ * `aiBudgetMissing` without a budget row, `aiBudgetExhausted` while one of its own caps is reached (exactly when
+ * `resetsAt` is set). Operator-wide caps are not read, so they produce no problem.
  *
  * `id` carries the reset instant for an exhausted window, so the next window is a different problem.
  *
- * Luxon formats the reset time because the settings writer validates zones with Luxon: a fixed offset like
- * `UTC+2` is storable but `Intl.DateTimeFormat` throws for it. An unreadable zone throws `ValidationError`
- * instead of writing "Invalid DateTime" into the text.
+ * An unreadable zone throws `ValidationError` instead of writing "Invalid DateTime" into the text.
  */
 async function readAiBudgetProblem(
   client: PoolClient,
@@ -71,6 +68,9 @@ async function readAiBudgetProblem(
   return { id: `aiBudgetExhausted:${usage.resetsAt}`, kind: "aiBudgetExhausted", replacements: { resetTime } };
 }
 
+/** A finding's claim is model output; the status text shows its start. */
+const GUIDANCE_CLAIM_MAX_LENGTH = 200;
+
 /**
  * The tenant's status report plus the stored `kind` of each listed problem, by id. The summary derives its
  * banner from this same read, so count, order and text have one source.
@@ -84,9 +84,6 @@ async function readAiBudgetProblem(
  * `resolvedRecent` is left to `getSempStatusReport` (which leaves out the same problems), so summary and overview
  * never run that read.
  */
-
-/** A finding's claim is model output; the status text shows its start. */
-const GUIDANCE_CLAIM_MAX_LENGTH = 200;
 export async function readSempStatusReport(client: PoolClient) {
   const { report, problemKinds } = await readSempStatusInTransaction(
     client,
@@ -303,8 +300,8 @@ async function readSempStatusInTransaction<Extra>(
       return {
         key,
         name: label("status.service.mail")
-          .replace("{name}", mailbox.name ?? "")
-          .replace("{provider}", provider),
+          .replace("{provider}", () => provider)
+          .replace("{name}", () => mailbox.name ?? ""),
         ...serviceState(key),
         lastActivityAt: mailbox.last_activity_at?.toISOString() ?? null,
         detail: null,

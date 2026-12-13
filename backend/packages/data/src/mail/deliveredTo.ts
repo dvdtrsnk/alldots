@@ -13,6 +13,12 @@ function extractAddress(raw: string): string {
   return (match?.[1] ?? raw).trim();
 }
 
+/** The bare normalized address of a header value, or `undefined` when the value names none. */
+function usableAddress(raw: string | null | undefined): string | undefined {
+  const address = normalizeEmailAddress(extractAddress(raw ?? ""));
+  return address === "" ? undefined : address;
+}
+
 export interface ResolveDeliveredToAddressInput {
   candidates: DeliveredToCandidates;
   structuredTo: MailEnvelopeAddress[];
@@ -29,16 +35,11 @@ export interface ResolveDeliveredToAddressInput {
 export function resolveDeliveredToAddress(input: ResolveDeliveredToAddressInput): string | undefined {
   const { candidates, structuredTo, structuredCc, mailboxAliases } = input;
 
-  const [firstDeliveredTo] = candidates.deliveredToHeaders;
-  if (firstDeliveredTo !== undefined) {
-    return normalizeEmailAddress(extractAddress(firstDeliveredTo));
-  }
-  if (candidates.xOriginalTo) {
-    return normalizeEmailAddress(extractAddress(candidates.xOriginalTo));
-  }
-  if (candidates.envelopeTo) {
-    return normalizeEmailAddress(extractAddress(candidates.envelopeTo));
-  }
+  const fromHeader =
+    usableAddress(candidates.deliveredToHeaders[0]) ??
+    usableAddress(candidates.xOriginalTo) ??
+    usableAddress(candidates.envelopeTo);
+  if (fromHeader !== undefined) return fromHeader;
 
   const structuredAddresses = new Set([...structuredTo, ...structuredCc].map((a) => normalizeEmailAddress(a.address)));
   for (const alias of mailboxAliases) {

@@ -57,7 +57,9 @@ final class SceneWindow {
         try await Task.sleep(for: .milliseconds(300))
     }
 
-    /// Closes the window and drops its view, as closing a window or discarding a scene does.
+    /// Closes the window and drops its view, as closing a window or discarding a scene does. SwiftUI tells the views
+    /// they disappeared a little later, so the run loop runs here: what they do on disappearing, such as the sleep
+    /// sheet writing its triggers to the device's store, is over before the next test starts.
     func close() {
         #if os(macOS)
             window?.contentViewController = nil
@@ -67,6 +69,7 @@ final class SceneWindow {
             window?.rootViewController = nil
         #endif
         window = nil
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
     }
 }
 

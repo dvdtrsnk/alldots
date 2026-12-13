@@ -1,6 +1,7 @@
 package cz.alldots.app.presentation
 
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.RepositoryResult
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -115,6 +116,40 @@ class ItemDetailsChangesTest : MainDispatcherTest() {
         assertEquals("Mine", vm.state.value.title)
         vm.close()
     }
+
+    @Test fun `the reload after a failed write does not overwrite an edit whose write is still under way`() =
+        runTest(dispatcher) {
+            serving("Odeslat fakturu")
+            val vm = sheet()
+            runCurrent()
+            val reload = CompletableDeferred<Unit>()
+            val secondWrite = CompletableDeferred<Unit>()
+            fake.onLoad = { _, _ ->
+                reload.await()
+                RepositoryResult.Content(task)
+            }
+            fake.onUpdate = { item, change ->
+                if (change == ItemChange.Title("Second")) {
+                    secondWrite.await()
+                    RepositoryResult.Content(item.copy(title = "Second"))
+                } else {
+                    RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+                }
+            }
+
+            vm.onAction(ItemDetailsAction.SetPlace("Office"))
+            vm.onAction(ItemDetailsAction.SetTitle("Second"))
+            runCurrent()
+            reload.complete(Unit)
+            runCurrent()
+
+            assertEquals("Second", vm.state.value.title)
+            secondWrite.complete(Unit)
+            runCurrent()
+            assertEquals("Second", vm.state.value.title)
+            assertEquals(FailureKind.UNAVAILABLE, vm.state.value.notice)
+            vm.close()
+        }
 
     @Test fun `a change while the sheet writes is not read`() = runTest(dispatcher) {
         serving("Odeslat fakturu")

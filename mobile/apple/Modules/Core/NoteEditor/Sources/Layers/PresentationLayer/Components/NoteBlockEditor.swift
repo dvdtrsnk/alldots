@@ -58,6 +58,7 @@ struct NoteBlockEditor: View {
                     cursor: cursor,
                     onTyping: type,
                     onKey: key,
+                    onEnter: enter,
                     onSoftBreak: breakLine
                 )
             )
@@ -261,6 +262,16 @@ private extension NoteBlockEditor {
             attributes.underlineStyle = attributes.underlineStyle == nil ? .single : nil
         }
         selection = AttributedTextSelection(insertionPoint: index, typingAttributes: attributes)
+    }
+
+    /// Return: with a selection the break replaces it, as it does from a software keyboard.
+    func enter() {
+        let (start, end) = cursor
+        if start == end {
+            type(.enter(blockId: block.id, offset: start))
+        } else {
+            text.replaceSelection(&selection, withCharacters: "\n")
+        }
     }
 
     func breakLine() {

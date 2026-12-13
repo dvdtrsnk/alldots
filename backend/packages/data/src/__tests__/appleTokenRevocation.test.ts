@@ -13,7 +13,8 @@ import {
 import { listTenantAppleRefreshTokens } from "../auth/externalIdentitiesStore.js";
 import type { ExternalIdentityNoticeMailer } from "../auth/externalIdentityNoticeMail.js";
 import { createExternalIdentityProviderRegistry } from "../auth/externalIdentityProviders.js";
-import { completeExternalSignIn, startExternalSignIn } from "../auth/externalSignInActions.js";
+import { completeExternalSignIn, finishExternalSignIn, startExternalSignIn } from "../auth/externalSignInActions.js";
+import { handoffChallengeOf } from "../auth/externalSignInHandoffsStore.js";
 import { logger as authLogger } from "../auth/logger.js";
 import { createSession } from "../auth/sessionsStore.js";
 import { createUser } from "../auth/usersStore.js";
@@ -208,6 +209,70 @@ describe("keeping an Apple refresh token", () => {
     expect(await openTokens(owner.tenantId)).toEqual([
       { identityId: expect.any(String), clientId: SERVICES_ID, token },
     ]);
+  });
+
+  it("carries an app's Apple link through its completion and seals the refresh token only when it is finished", async () => {
+    const owner = await account();
+    const providers = registry();
+    const handoffVerifier = randomUUID();
+    const started = await runAsSystem("test", () =>
+      startExternalSignIn(pool, providers, {
+        provider: "apple",
+        purpose: "link",
+        platform: "android",
+        handoffChallenge: handoffChallengeOf(handoffVerifier),
+        userId: owner.userId,
+        sessionId: owner.sessionId,
+        redirectUri: REDIRECT_URI,
+        formPostRedirectUri: FORM_POST_REDIRECT_URI,
+      }),
+    );
+    const answered = await apple.authorize(started.authorizeUrl);
+    const callbackUrl = new URL(REDIRECT_URI);
+    callbackUrl.search = answered.search;
+    apple.setNextIdToken({ sub: "apple-subject-1" });
+
+    const completion = await runAsSystem("test", () =>
+      completeExternalSignIn(pool, providers, noticeMailer, {
+        callbackUrl,
+        formPostRedirectUri: FORM_POST_REDIRECT_URI,
+        browserBinding: null,
+        userAgent: null,
+        device: { deviceId: null, deviceName: null, deviceKind: "browser", osVersion: null, appVersion: null },
+      }),
+    );
+
+    expect(completion).toEqual({
+      platform: "android",
+      outcome: { result: "completionPending", code: expect.any(String) },
+    });
+    const token = apple.issuedRefreshTokens().at(-1) ?? "";
+    expect(await storedColumns(owner.userId)).toEqual([]);
+    const { rows: held } = await adminPool.query<{ ciphertext: Buffer | null; client_id: string | null }>(
+      "SELECT refresh_token_ciphertext AS ciphertext, refresh_token_client_id AS client_id FROM external_sign_in_completions",
+    );
+    expect(held).toHaveLength(1);
+    expect(held[0]?.client_id).toBe(SERVICES_ID);
+    expect(held[0]?.ciphertext?.includes(Buffer.from(token))).toBe(false);
+    if (completion.outcome.result !== "completionPending") throw new Error("expected a completion code");
+    const code = completion.outcome.code;
+
+    const finished = await runAsSystem("test", () =>
+      finishExternalSignIn(pool, noticeMailer, {
+        completion: code,
+        handoffVerifier,
+        platform: "android",
+        userId: owner.userId,
+        sessionId: owner.sessionId,
+      }),
+    );
+
+    expect(finished).toEqual({ result: "linked" });
+    expect(await openTokens(owner.tenantId)).toEqual([
+      { identityId: expect.any(String), clientId: SERVICES_ID, token },
+    ]);
+    const { rows: left } = await adminPool.query("SELECT 1 FROM external_sign_in_completions");
+    expect(left).toEqual([]);
   });
 
   it("stores nothing for a Google link", async () => {

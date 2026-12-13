@@ -33,6 +33,14 @@ extension NavigationContext {
         waitingRoutes.removeValue(forKey: tab)?(self)
     }
 
+    /// Forgets every registered stack and waiting route, once the tabs that owned the stacks are gone. A tab shown
+    /// again registers its new stack, and a route for a tab not shown yet waits for it.
+    func reset() {
+        stacks = [:]
+        covered = [:]
+        waitingRoutes = [:]
+    }
+
     /// The stack registered for `tab`, or nil before one is.
     func stack(for tab: AppTab) -> (any StackNavigating)? {
         stacks[tab]

@@ -9,6 +9,7 @@ import { decorrelatedJitterDelayMs, type RandomSource } from "./mailBackoff.js";
 import type { MailAccountLifecycle, MailLiveSyncAccount, MailLiveSyncLifecycleFactory } from "./mailLiveSyncRoot.js";
 import { MailReauthorizationRequiredError } from "./providerTypes.js";
 import { logger } from "./logger.js";
+import { errorName } from "@alldots/shared";
 
 export interface ImapIdleFolderTarget {
   path: string;
@@ -51,11 +52,10 @@ type IdleRoundOutcome = { kind: "stop" } | { kind: "recycled" } | { kind: "ended
 
 /** All a session log carries about an error: its name and a short string code, never the message. */
 function errorFields(error: unknown): { errorName: string; errorCode?: string } {
-  const errorName = error instanceof Error ? error.name : typeof error;
   const code = typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
   return typeof code === "string" && /^[A-Za-z0-9_.-]{1,64}$/.test(code)
-    ? { errorName, errorCode: code }
-    : { errorName };
+    ? { errorName: errorName(error), errorCode: code }
+    : { errorName: errorName(error) };
 }
 
 export interface CreateBoundedImapIdleLifecycleFactoryOptions {

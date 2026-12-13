@@ -14,7 +14,7 @@ final class DeviceAudioPlayer: NSObject {
     private var timeObserver: Any?
     private var statusObservation: NSKeyValueObservation?
     private var endObserver: (any NSObjectProtocol)?
-    private var rate: Float = 1
+    private(set) var rate: Float = 1
 }
 
 // MARK: - Protocol conformance
@@ -38,6 +38,9 @@ extension DeviceAudioPlayer: @preconcurrency SharedSDK.AudioPlayer {
 
     func play() {
         guard let player else { return }
+        if let item = player.currentItem, item.duration.isNumeric, player.currentTime() >= item.duration {
+            player.seek(to: .zero)
+        }
         player.defaultRate = rate
         player.play()
     }
@@ -63,9 +66,13 @@ extension DeviceAudioPlayer: @preconcurrency SharedSDK.AudioPlayer {
         statusObservation = nil
         timeObserver = nil
         endObserver = nil
-        player?.pause()
-        player = nil
+        if let player {
+            player.pause()
+            self.player = nil
+            AudioSessionConfiguration.deactivate()
+        }
         listener = nil
+        rate = 1
     }
 }
 

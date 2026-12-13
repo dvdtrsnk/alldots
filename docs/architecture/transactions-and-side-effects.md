@@ -177,8 +177,9 @@ transactional contract is:
   at most `TRANSIENT_CONFLICT_ATTEMPTS` (3) attempts; then the original error propagates. A
   transaction opened inside a body being retried is not retried on its own. Transactions with an
   explicit isolation level are never retried: their callers handle the conflict (the Inbox tick's
-  own retry, the guidance routes' 409). The HTTP adapter runs every handler in this scope; workers,
-  scripts and direct data-layer calls do not, so a lock-order test still sees the deadlock.
+  own retry, the guidance routes' 409). The HTTP adapter runs every handler in this scope, as do the `/mcp` tool
+  calls and the page insert and replace listeners; workers, scripts and direct data-layer calls do not, so a
+  lock-order test still sees the deadlock.
 - A transaction body is therefore safe to re-run: it does no external work and keeps no state
   across attempts other than what it returns.
 
@@ -243,6 +244,7 @@ A change to any of these paths must keep the order:
 | `pages-database:<tenant>` | first creation of the hidden Pages database |
 | search-flush class + tenant hash | pre-commit search-lane flush |
 | `calendars-default:<tenant>` | every writer of the Calendars default mark, before the calendar rows (`data/calendar/calendarRowHooks.ts`; `calendarItemUpdatePreLockHook` when a patch names `isDefault`) |
+| `alldots_password_reset_request:<user uuid>` | `requestPasswordReset`, after the tenant binding lock and before the recent-token count |
 
 - Locks that guard a write are transaction-scoped (`pg_advisory_xact_lock`). Session-scoped
   try-locks are used only as single-runner guards for long jobs (tenant purge, module data

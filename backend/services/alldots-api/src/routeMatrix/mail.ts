@@ -138,7 +138,7 @@ export const MAIL_ROUTES: RouteMatrixEntry[] = [
   {
     name: "mailbox removal impact",
     method: "GET",
-    path: "/api/mail/mailboxes/00000000-0000-0000-0000-000000000000/removal-impact",
+    path: `/api/mail/mailboxes/${EXAMPLE_ID}/removal-impact`,
     surface: "api",
     public: false,
     tenancy: "tenant",
@@ -151,7 +151,7 @@ export const MAIL_ROUTES: RouteMatrixEntry[] = [
     public: true,
     tenancy: "anonymous",
     publicReason:
-      "Issue #198: Microsoft Graph itself calls this with no session to deliver subscription validation and change notifications; each notification's clientState (checked in constant time) is the receiver's own authenticity check, not a session.",
+      "Microsoft Graph itself calls this with no session to deliver subscription validation and change notifications; each notification's clientState (checked in constant time) is the receiver's own authenticity check, not a session.",
   },
   {
     name: "mail oauth start",
@@ -177,7 +177,7 @@ export const MAIL_ROUTES: RouteMatrixEntry[] = [
     public: true,
     tenancy: "anonymous",
     publicReason:
-      "Issue gh-1686: Google or Microsoft redirects the browser here after the sign-in, before the app holds the result, so no session is required. The handler reads no session and writes nothing. It reads only the state's redirect target, routed to its tenant by the state hash through route_mail_oauth_state, and passes the code and state on (as JSON, or as a 302 to alldots://oauth for a state started with redirectTarget app); the authenticated POST /api/mail/mailboxes/oauth/complete checks the state against the signed-in user.",
+      "Google or Microsoft redirects the browser here after the sign-in, before the app holds the result, so no session is required. The handler reads no session and writes nothing. It reads only the state's redirect target, routed to its tenant by the state hash through route_mail_oauth_state, and passes the code and state on (as JSON, or as a 302 to alldots://oauth for a state started with redirectTarget app); the authenticated POST /api/mail/mailboxes/oauth/complete checks the state against the signed-in user.",
   },
   {
     name: "mail summary",

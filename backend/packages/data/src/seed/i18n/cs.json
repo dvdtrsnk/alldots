@@ -33,6 +33,7 @@
   "inbox.recordingCard.defaultName.undated": "Nahrávka",
   "semp.thread.itemTitle": "Úprava: {itemName}",
   "collection.custom.searchPlaceholder": "Hledat ve sbírce",
+  "collection.custom.titlePropertyName": "Název",
 
   "database.projects.name": "Projekty",
   "database.projects.searchPlaceholder": "Hledat v Projektech",

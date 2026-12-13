@@ -283,9 +283,13 @@ describe("setProjectMcpGrantForAgentPage / reclassifyMcpTool (issue #127)", () =
     });
 
     const result = await withTransaction(pool, (client) =>
-      reclassifyMcpTool(client, { mcpToolRegistrationId: registration.id, riskClass: "high", requiresApproval: false }),
+      reclassifyMcpTool(client, {
+        mcpToolRegistrationId: registration.id,
+        riskClass: "outbound",
+        requiresApproval: false,
+      }),
     );
-    expect(result.riskClass).toBe("high");
+    expect(result.riskClass).toBe("outbound");
     expect(result.requiresApproval).toBe(false);
   });
 
@@ -298,7 +302,7 @@ describe("setProjectMcpGrantForAgentPage / reclassifyMcpTool (issue #127)", () =
   it("propagates NotFoundError for an unknown registration id", async () => {
     await expect(
       withTransaction(pool, (client) =>
-        reclassifyMcpTool(client, { mcpToolRegistrationId: randomUUID(), riskClass: "high" }),
+        reclassifyMcpTool(client, { mcpToolRegistrationId: randomUUID(), riskClass: "outbound" }),
       ),
     ).rejects.toThrow(NotFoundError);
   });

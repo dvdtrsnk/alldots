@@ -220,6 +220,19 @@ describe("calendar webhooks", () => {
       expect(await calendarSyncJobKeys()).toEqual([]);
     });
 
+    it("drops a subscription id holding a NUL and still queues the valid notification of the batch", async () => {
+      const res = await post(
+        JSON.stringify({
+          value: [
+            { subscriptionId: "sub\u0000scription-1", clientState },
+            { subscriptionId: "subscription-1", clientState },
+          ],
+        }),
+      );
+      expect(res.status).toBe(202);
+      expect(await calendarSyncJobKeys()).toEqual([`calendar-account-sync:${accountItemId}`]);
+    });
+
     it("looks a repeated subscription up once per batch and at most 20 distinct subscriptions", async () => {
       const queries = vi.spyOn(pool, "query");
       const repeated = Array.from({ length: 60 }, () => ({ subscriptionId: "subscription-1", clientState }));

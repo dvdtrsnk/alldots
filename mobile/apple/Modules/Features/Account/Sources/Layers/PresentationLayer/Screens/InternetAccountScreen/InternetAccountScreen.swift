@@ -234,7 +234,10 @@ private extension InternetAccountScreen {
         }
         Section {
             row("internetAccount.draftsRow", Text("internetAccount.always", bundle: .module))
-            row("internetAccount.autoSend", Text(verbatim: autoSendText(account.autonomousSendProjectCount)))
+            row(
+                "internetAccount.autoSend",
+                Text(verbatim: AccountFormat.autoSend(projects: account.autonomousSendProjectCount))
+            )
         } header: {
             Text("internetAccount.semp", bundle: .module)
         } footer: {
@@ -252,7 +255,10 @@ private extension InternetAccountScreen {
             }
             Spacer(minLength: 0)
             Text(verbatim: String(account.connectionLimit)).monospacedDigit()
-            Stepper(value: connectionLimit(account), in: 1...15) { EmptyView() }
+            Stepper(
+                value: connectionLimit(account),
+                in: account.minConnectionLimit...account.maxConnectionLimit
+            ) { EmptyView() }
                 .labelsHidden()
                 .accessibilityLabel(Text("internetAccount.connections", bundle: .module))
                 .accessibilityValue(Text(verbatim: String(account.connectionLimit)))
@@ -322,7 +328,8 @@ private extension InternetAccountScreen {
         Binding(get: { enabled }, set: { viewModel.send(.setService(service, enabled: $0)) })
     }
 
-    /// A stepper over the limit: the shared ViewModel clamps and writes it, so the binding only reports the step.
+    /// A stepper over the limit: the shared ViewModel clamps and writes it within the bounds of the account, so the
+    /// binding only reports the step.
     func connectionLimit(_ account: InternetAccountDetail) -> Binding<Int> {
         Binding(
             get: { account.connectionLimit },
@@ -359,10 +366,6 @@ private extension InternetAccountScreen {
         let format = String(localized: "internetAccount.reauth.since", bundle: .module)
         return String(format: format, locale: .current, since)
     }
-
-    func autoSendText(_ count: Int) -> String {
-        String(format: String(localized: "internetAccount.autoSend.count", bundle: .module), locale: .current, count)
-    }
 }
 
 // MARK: - Preview
@@ -377,7 +380,8 @@ private extension InternetAccountScreen {
                             id: "a1", name: "iCloud", address: "david@icloud.com", provider: "icloud",
                             syncMode: "imap", mailEnabled: true, calendarsEnabled: true, mail: .ok,
                             calendars: .pending, lastSuccessfulSyncAt: "2026-11-20T08:12:00Z", failingSince: nil,
-                            connectionLimit: 3, connectionLimitApplies: true, autonomousSendProjectCount: 1
+                            connectionLimit: 3, connectionLimitApplies: true, minConnectionLimit: 1,
+                            maxConnectionLimit: 15, autonomousSendProjectCount: 1
                         )
                     )
                 ),

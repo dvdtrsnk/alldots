@@ -100,6 +100,7 @@ struct PeoplePickerPage: View {
                             }
                         }
                         .accessibilityAddTraits(selected ? .isSelected : [])
+                        .listRowButton()
                     }
                 } footer: {
                     Text(state.kind == .event ? "details.people.hintEvent" : "details.people.hint", bundle: .module)
@@ -187,7 +188,7 @@ private extension RepeatPickerPage {
     func presetTitle(_ option: TaskRepeat) -> String {
         let title = WorkFormatting.repeatTitle(option)
         guard let day = state.date, let date = IsoDay.date(from: day) else { return title }
-        let calendar = Calendar.current
+        let calendar = IsoDay.calendar
         let detail: String? = switch option {
         case .weekly:
             RepeatRuleFormatting.weekdayName(
@@ -199,7 +200,7 @@ private extension RepeatPickerPage {
         case .monthly:
             RepeatRuleFormatting.monthDayName(calendar.component(.day, from: date), locale: .current)
         case .yearly:
-            date.formatted(.dateTime.day().month(.wide))
+            date.formatted(Date.FormatStyle(calendar: calendar).day().month(.wide))
         default:
             nil
         }

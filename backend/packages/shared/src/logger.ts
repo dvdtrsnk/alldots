@@ -78,6 +78,11 @@ function resolveLogLevel(): string {
   return VALID_LEVELS.has(raw) ? raw : DEFAULT_LEVEL;
 }
 
+/** The class name of a caught value, the only part of an error a log line may carry. */
+export function errorName(err: unknown): string {
+  return err instanceof Error ? err.name : typeof err;
+}
+
 /**
  * Newline-delimited JSON to stdout only, every record carrying the process name under `name` so multiplexed stdout can
  * be told apart. Defaults to `info`; `LOG_LEVEL` overrides.

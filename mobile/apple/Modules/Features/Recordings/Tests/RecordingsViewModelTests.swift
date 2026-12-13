@@ -51,6 +51,23 @@ final class RecordingsViewModelTests: XCTestCase {
     }
 
     @MainActor
+    func testRecordingsRefreshLastsWhileTheModelIsRefreshing() async throws {
+        let model = ScriptedRecordingsScreenModel(state: RecordingsState(phase: .content, refreshing: true))
+        let viewModel = RecordingsViewModel(model: model, router: RouterSpy())
+        let flag = RefreshFlag()
+        let refresh = Task { @MainActor in
+            await viewModel.refresh()
+            flag.finished = true
+        }
+        defer { refresh.cancel() }
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(model.actions, [.refresh])
+        XCTAssertFalse(flag.finished, "A pull to refresh lasts while the list refreshes")
+        model.publish(RecordingsState(phase: .content, refreshing: false))
+        try await eventually { flag.finished }
+    }
+
+    @MainActor
     func testReleasingTheViewModelReleasesItsModel() {
         weak var weakModel: ScriptedRecordingsScreenModel?
         var viewModel: RecordingsViewModel?

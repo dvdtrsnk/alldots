@@ -53,7 +53,6 @@ async function sentByInvite(locale: string, inviteUrl = PLAIN_URL) {
   await new NodemailerInviteMailer(transporter, "from@example.test").sendInviteEmail({
     to: "to@example.test",
     inviteUrl,
-    expiresAt: "2026-01-01T00:00:00.000Z",
     locale,
   });
   return sentMail(sendMail.mock.calls[0]?.[0]);

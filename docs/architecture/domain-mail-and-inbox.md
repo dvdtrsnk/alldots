@@ -396,11 +396,13 @@ existing iCloud or generic mailbox; its mail, folders and threads stay.
   as an index one. A step takes messages in its order until the budget of the next one's kind is spent. Each fetch
   is two steps: a light `UID FETCH` (UID, flags, ENVELOPE, BODYSTRUCTURE, the threading and delivery headers,
   Gmail labels; a Message-ID, In-Reply-To, reference, address or provider id over `MAIL_HEADER_VALUE_MAX_BYTES` is left
-  out as if the message had none, so no server can make a message fail every pass) of the batch, then, outside any transaction, a read of which Message-IDs the mailbox already holds
-  (`listKnownMailMessageIds`); only after that a full message's body parts are downloaded and its attachments
+  out as if the message had none, so no server can make a message fail every pass; an unparseable Date header reads as no Date) of the batch, then, outside any transaction, a read of which Message-IDs the mailbox already holds
+  (`listKnownMailMessageIds`); only after that a full message's body parts are downloaded (each up to 16 MiB under a 60 s deadline, as on the
+  on-demand read) and its attachments
   spooled, and every index message's snippet part is read in one partial `UID FETCH … BODY.PEEK[<part>]<0.2048>` per
   distinct part (`fetchSnippets`, decoded by `mail/imapSnippet.ts`). A known message downloads nothing; a known one
   whose meta row is gone by the batch's write (removed meanwhile) ends the batch there, unwritten, for a later pass.
+  The Gmail and Graph syncs leave a Message-ID, In-Reply-To, reference or address over that bound out the same way.
   A pass that leaves new messages or any folder's backfill behind requests a rerun of itself in its final
   transaction, leaves the account due at once and keeps `initial_sync_completed_at` unset; it is set by the first
   pass that ends with every folder's backfill done, or by the upload that finishes the last one. A backfill left to a
@@ -503,9 +505,11 @@ existing iCloud or generic mailbox; its mail, folders and threads stay.
   - Graph decides by `mailContentStateOf` with `receivedDateTime` as the Date.
 - `full`: `Emails.body` (the HTML part, else the text part), `preview_text` from it, every attachment's bytes as a
   blob with a `mail_attachments` row, a Files item and the `Emails.attachments`/`Threads.attachments` edges, attachment
-  text folded into the search text. `mail_attachments.provider_part` records where the provider holds the bytes: IMAP
-  the body part id, Graph the attachment id, Gmail the payload's `partId` (Gmail's attachment ids change between
-  `messages.get` calls, so they are not stored).
+  text folded into the search text (a PDF or DOCX is parsed in a worker thread with its own heap and time limit; a
+  failed or limit-hit extraction is logged and the attachment is stored without text). `mail_attachments.provider_part`
+  records where the provider holds the bytes: IMAP the body part id, Graph the attachment id, Gmail the payload's
+  `partId` (Gmail's attachment ids change between `messages.get` calls, so they are not stored). The search vector covers the first 50,000 code points of the search
+  text (Postgres refuses a tsvector over 1 MiB); the body is stored whole.
 - `index`: `Emails.body` stays empty; envelope, flags, threading headers and folder edges as for `full`;
   `preview_text` from the snippet (IMAP: the first 2 KiB of the text part, else HTML part; Gmail: `snippet`, its
   HTML entities decoded; Graph: `bodyPreview`); for IMAP each attachment as a `mail_attachments` row with `blob_id`
@@ -583,8 +587,8 @@ byteSize, stored, blobId, fileItemId }` with `blobId`/`fileItemId` `null` until 
   one stores every attachment's bytes). The bytes are counted by `mailContentFetch`, and written to the mail
   attachment storage before the transaction; a stream that sends nothing for 60 s fails, and a storage write that fails
   before the end destroys the provider's stream, so an IMAP session with the download still running is closed instead
-  of kept. An attachment the IMAP or
-  Gmail client reports over the cap is 409 `attachmentTooLarge` (Graph's stream fails as `providerUnreachable`), other
+  of kept. An attachment the IMAP,
+  Gmail or Graph client reports over the cap is 409 `attachmentTooLarge`, other
   failures are answered as for the content route, and the written bytes are removed.
   - The transaction (`saveMailAttachmentFile`, `mail/attachments.ts`) takes the mail-thread guard, locks the
     `mail_attachments` row `FOR UPDATE`, gives a row without bytes the blob (`findOrCreateBlob`, deduplicated by content
@@ -707,7 +711,8 @@ internals proven against the real library by its unit test; an upgrade must re-p
     sizes). The snippet comes from the part the light fetch reads it from (the text part, else the HTML part): a
     single-part message's TEXT section itself, else that part found in the cut TEXT section by the boundaries
     BODYSTRUCTURE names, its header block skipped (`bodyPartPrefixInText`); a part whose content starts beyond the
-    cut, or one inside an attached message, gives no snippet. Of a multipart message less than 2 KiB of the part is
+    cut gives no snippet; an attached message (`message/rfc822`) is one attachment, never a source of body or snippet,
+    so a message holding only an attached message has none. Of a multipart message less than 2 KiB of the part is
     read, so its search text can be shorter than the server's; the 200-character preview is the same.
   - Written in READ COMMITTED transactions of at most `IMAP_MESSAGES_PER_BATCH` (50) messages, newest first: mailbox
     sync guard → the account's sync state row `FOR UPDATE` and the mailbox re-read → mail-thread guard → the folder's
@@ -772,7 +777,7 @@ internals proven against the real library by its unit test; an upgrade must re-p
 - `stopMailbox(tenantId, mailboxItemId)` waits for in-flight discovery passes and restarts, then stops the
   entry once. Routes reach the root through `createMailLiveSyncControl`
   (`services/alldots-api/src/mailLiveSyncControl.ts`), bound before the server listens; unbound calls refuse
-  with `CustomRouteConfigurationError`; `startMailbox` always refuses.
+  with `CustomRouteConfigurationError`.
 - The hosted IMAP lifecycle owns its discovery/startup task. A start queues the account's pass once, however often
   its discovery is retried, and every established IDLE session queues one catch-up pass (see the IDLE transport
   above). The folder lookup runs under a work slot of the limiter and each folder's IDLE
@@ -985,7 +990,7 @@ changed since (`mail/mailThreadChanges.ts`, hooks in `mail/mailThreadChangeHooks
 ## People linking
 
 - `person_email_index` maps addresses to People. The producer enqueues `mail-link-person-emails:<personId>`
-  only for addresses actually inserted; the payload is a wake-up hint. The handler (`mail/linkPersonEmailsJob.ts`)
+  only for addresses actually inserted; the payload carries only the person id. The handler (`mail/linkPersonEmailsJob.ts`)
   reconciles currently indexed rows page by page, holding the index rows `FOR SHARE` through the page's writes.
 - `linkEmailEnvelopeToPeople` (`mail/personLinkingActions.ts`) locks the Emails item `FOR UPDATE` before
   reading sender edges. Any existing `senderPeople` edge prevents another; historical edges are never

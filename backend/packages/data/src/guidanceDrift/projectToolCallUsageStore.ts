@@ -35,6 +35,8 @@ function newer(a: Evidence, b: Evidence): boolean {
 
 export const projectToolCallUsageStore: ProjectToolCallUsageStore<PoolClient> = {
   async listProjectToolCallGroups(tx, projectItemId, since) {
+    // A fixed prefix and the hex digits of a generated UUID make this a closed SQL identifier, never caller input, so
+    // interpolating it into DECLARE, FETCH and CLOSE cannot inject.
     const cursor = `behavior_usage_${randomUUID().replaceAll("-", "")}`;
     const until = new Date(since.getTime() + BEHAVIOR_DRIFT_WINDOW_DAYS * 24 * 60 * 60 * 1000);
     await tx.query(

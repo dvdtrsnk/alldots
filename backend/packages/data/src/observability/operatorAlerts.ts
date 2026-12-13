@@ -6,6 +6,10 @@ import { writeNotification } from "../notifications/notify.js";
 import { raiseProblem, resolveProblem } from "../semp/sempProblemsStore.js";
 import { logger } from "./logger.js";
 
+function errorName(err: unknown): string {
+  return err instanceof Error ? err.name : typeof err;
+}
+
 export interface OperatorAlertInput {
   kind: "process_stale" | "queue_backlog" | "backup_restore_failed";
   checkId: string;
@@ -68,7 +72,10 @@ export async function writeOperatorAlert(pool: Pool, client: PoolClient, input: 
       );
       ids.push(id);
     } catch (err) {
-      logger.error({ err, tenantId: admin.tenantId }, "Operator alert write failed for one admin");
+      logger.error(
+        { errorName: errorName(err), tenantId: admin.tenantId },
+        "Operator alert write failed for one admin",
+      );
       errors.push(err);
     }
   }
@@ -91,7 +98,10 @@ export async function resolveOperatorAlertProblems(pool: Pool, client: PoolClien
         withTransaction(pool, (c) => resolveProblem(c, { dedupeKey, resolutionKind: "recovered" })),
       );
     } catch (err) {
-      logger.error({ err, tenantId: admin.tenantId }, "Operator alert problem resolution failed for one admin");
+      logger.error(
+        { errorName: errorName(err), tenantId: admin.tenantId },
+        "Operator alert problem resolution failed for one admin",
+      );
       errors.push(err);
     }
   }

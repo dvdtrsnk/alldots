@@ -1,23 +1,18 @@
 import SwiftUI
-#if os(iOS)
-import UIKit
-#else
-import AppKit
-#endif
 
-/// Hands a `.shortcut` file to the Shortcuts app, which asks the person to add it. When the system will not open the
-/// file itself, the share sheet offers Shortcuts instead.
+/// Hands a `.shortcut` file to the Shortcuts app, which asks the person to add it. On iOS, when the system will not
+/// open the file itself, the share sheet offers Shortcuts instead. SwiftUI can open a URL but cannot present a share
+/// sheet from the answer of a failed open (`ShareLink` needs a tap), so that sheet is a UIKit view controller, reached
+/// through `import SwiftUI` and wrapped in `#if os(iOS)`.
 @MainActor
 enum ShortcutImporter {
 
-    static func open(_ url: URL) {
-        #if os(iOS)
-        UIApplication.shared.open(url) { opened in
+    static func open(_ url: URL, using openURL: OpenURLAction) {
+        openURL(url) { opened in
+            #if os(iOS)
             if !opened { share(url) }
+            #endif
         }
-        #else
-        NSWorkspace.shared.open(url)
-        #endif
     }
 
     #if os(iOS)

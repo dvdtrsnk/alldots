@@ -28,7 +28,15 @@ internal object ItemDetailsChanges {
         ItemDetailsAction.SkipOccurrence ->
             ItemChange.SkipOccurrence.takeIf { item.canSkipOccurrence }
         is ItemDetailsAction.SetSeriesEnd -> seriesEnd(item, action.date)
-        else -> null
+        ItemDetailsAction.Retry, ItemDetailsAction.DismissNotice, ItemDetailsAction.LoadChoices,
+        is ItemDetailsAction.SetReminder, is ItemDetailsAction.SetDate, is ItemDetailsAction.SetTimed,
+        is ItemDetailsAction.SetEnded, is ItemDetailsAction.SetTimeFrom, is ItemDetailsAction.SetTimeTo,
+        is ItemDetailsAction.SetAllDay, is ItemDetailsAction.ApplyScope, ItemDetailsAction.CancelScope,
+        is ItemDetailsAction.SelectProject, is ItemDetailsAction.TogglePerson, is ItemDetailsAction.RemoveFile,
+        is ItemDetailsAction.Unlink, is ItemDetailsAction.Relink, ItemDetailsAction.Delete,
+        ItemDetailsAction.DeleteFollowing, is ItemDetailsAction.AnswerAttendance, is ItemDetailsAction.Invite,
+        is ItemDetailsAction.RemoveAttendee, is ItemDetailsAction.OpenPerson,
+        -> null
     }
 
     /** Only a task with a day reminds; an event never does. */
@@ -48,7 +56,17 @@ internal object ItemDetailsChanges {
         is ItemDetailsAction.RemoveFile -> ItemChange.RemoveFile(action.fileId)
         is ItemDetailsAction.Unlink -> ItemChange.Unlink(action.value)
         is ItemDetailsAction.Relink -> ItemChange.Relink(action.value)
-        else -> null
+        ItemDetailsAction.Retry, ItemDetailsAction.DismissNotice, ItemDetailsAction.LoadChoices,
+        is ItemDetailsAction.SetTitle, ItemDetailsAction.ToggleDone, ItemDetailsAction.Skip,
+        is ItemDetailsAction.SetDescription, is ItemDetailsAction.SetPlace, is ItemDetailsAction.SetFlagged,
+        is ItemDetailsAction.SetReminder, is ItemDetailsAction.SetDate, is ItemDetailsAction.SetTimed,
+        is ItemDetailsAction.SetEnded, is ItemDetailsAction.SetTimeFrom, is ItemDetailsAction.SetTimeTo,
+        is ItemDetailsAction.SetAllDay, is ItemDetailsAction.SetRepeat, is ItemDetailsAction.SetRepeatRule,
+        is ItemDetailsAction.SetSeriesEnd, is ItemDetailsAction.ApplyScope, ItemDetailsAction.CancelScope,
+        ItemDetailsAction.SkipOccurrence, ItemDetailsAction.Delete, ItemDetailsAction.DeleteFollowing,
+        is ItemDetailsAction.AnswerAttendance, is ItemDetailsAction.Invite, is ItemDetailsAction.RemoveAttendee,
+        is ItemDetailsAction.OpenPerson,
+        -> null
     }
 
     private fun schedule(action: ItemDetailsAction, item: WorkItem): ItemChange? {
@@ -63,7 +81,16 @@ internal object ItemDetailsChanges {
             is ItemDetailsAction.SetTimeTo -> ScheduleRules.withTimeTo(current, action.time)
             is ItemDetailsAction.SetAllDay ->
                 ScheduleRules.withAllDay(current, action.allDay).takeIf { item.kind == ItemKind.EVENT }
-            else -> null
+            ItemDetailsAction.Retry, ItemDetailsAction.DismissNotice, ItemDetailsAction.LoadChoices,
+            is ItemDetailsAction.SetTitle, ItemDetailsAction.ToggleDone, ItemDetailsAction.Skip,
+            is ItemDetailsAction.SetDescription, is ItemDetailsAction.SetPlace, is ItemDetailsAction.SetFlagged,
+            is ItemDetailsAction.SetReminder, is ItemDetailsAction.SetRepeat, is ItemDetailsAction.SetRepeatRule,
+            is ItemDetailsAction.SetSeriesEnd, is ItemDetailsAction.ApplyScope, ItemDetailsAction.CancelScope,
+            ItemDetailsAction.SkipOccurrence, is ItemDetailsAction.SelectProject, is ItemDetailsAction.TogglePerson,
+            is ItemDetailsAction.RemoveFile, is ItemDetailsAction.Unlink, is ItemDetailsAction.Relink,
+            ItemDetailsAction.Delete, ItemDetailsAction.DeleteFollowing, is ItemDetailsAction.AnswerAttendance,
+            is ItemDetailsAction.Invite, is ItemDetailsAction.RemoveAttendee, is ItemDetailsAction.OpenPerson,
+            -> null
         }
         return next?.takeIf { it != current }?.let { ItemChange.Reschedule(it) }
     }

@@ -36,11 +36,7 @@ struct SempRunChipView: View {
 private extension SempRunChipView {
 
     var summary: String {
-        let steps = String(
-            format: String(localized: "semp.run.steps", bundle: .module),
-            locale: .current,
-            chip.stepCount
-        )
+        let steps = chip.stepsText
         let time = SempTime.duration(milliseconds: chip.durationMs)
         switch chip.state {
         case .ok: return "\(steps) · \(time)"

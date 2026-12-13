@@ -57,6 +57,7 @@ class MailThreadViewModel internal constructor(
             MailThreadAction.ToggleFlag -> toggleFlag()
             is MailThreadAction.Move -> move(action.to)
             is MailThreadAction.SendDraft -> sendDraft(action.body)
+            is MailThreadAction.EditDraft -> editDraft(action.body)
             MailThreadAction.AddTask -> addTask()
             is MailThreadAction.Open -> open(action.target)
             MailThreadAction.DismissFailure -> update { it.copy(actionFailed = false, actionRefusal = null) }
@@ -72,7 +73,7 @@ class MailThreadViewModel internal constructor(
             when (result) {
                 is RepositoryResult.Content -> {
                     val sempDraft = result.value.messages.lastOrNull { it.isDraft() }
-                        ?.let { readSempDraft(it.emailId) }
+                        ?.let { drafts.readSempDraft(it.emailId) }
                     ensureActive()
                     show(result.value, sempDraft)
                 }
@@ -93,13 +94,8 @@ class MailThreadViewModel internal constructor(
         if (loaded.unread) viewModelScope.launch { mailWrite { mail.setRead(threadId, read = true) } }
     }
 
-    /** The draft is Semp's only when an agent made it; the person's own drafts are not offered as a reply. */
-    private suspend fun readSempDraft(emailId: String): MailDraft? =
-        (mailAttempt { drafts.read(emailId) } as? RepositoryResult.Content)?.value?.takeIf { it.createdByAgent }
-
     private fun open(target: MailThreadTarget) {
         val effect = when (target) {
-            MailThreadTarget.Draft -> draft?.let { MailThreadEffect.Compose(MailComposeStart.Draft(it.id)) }
             is MailThreadTarget.Reply -> detail?.replyEffect(target.mode)
             is MailThreadTarget.Task -> MailThreadEffect.OpenTask(target.taskId)
             is MailThreadTarget.File -> MailThreadEffect.OpenFile(target.fileItemId)
@@ -176,11 +172,7 @@ class MailThreadViewModel internal constructor(
         if (current == null || state.value.sendPhase == MailSendPhase.SENDING) return
         update { it.copy(sendPhase = MailSendPhase.SENDING, sendFailure = null, sendRefusal = null) }
         viewModelScope.launch {
-            val saved = if (body == current.body) {
-                MailWrite.Done(current)
-            } else {
-                mailWrite { drafts.update(current.id, current.version, current.fields(body)) }
-            }
+            val saved = drafts.saveBody(current, body)
             val sent: MailWrite<MailSentDraft> = when (saved) {
                 is MailWrite.Done -> {
                     draft = saved.value
@@ -190,6 +182,30 @@ class MailThreadViewModel internal constructor(
             }
             ensureActive()
             afterSend(sent)
+        }
+    }
+
+    private fun editDraft(body: String) {
+        val current = draft
+        if (current == null || state.value.sendPhase == MailSendPhase.SENDING) return
+        if (body == current.body) {
+            emit(MailThreadEffect.Compose(MailComposeStart.Draft(current.id)))
+            return
+        }
+        update { it.copy(sendPhase = MailSendPhase.SENDING, sendFailure = null, sendRefusal = null) }
+        viewModelScope.launch {
+            val saved = drafts.saveBody(current, body)
+            ensureActive()
+            when (saved) {
+                is MailWrite.Done -> {
+                    draft = saved.value
+                    update { it.copy(sendPhase = MailSendPhase.IDLE) }
+                    emit(MailThreadEffect.Compose(MailComposeStart.Draft(saved.value.id)))
+                }
+                is MailWrite.Failed -> update {
+                    it.copy(sendPhase = MailSendPhase.FAILED, sendFailure = saved.failure, sendRefusal = saved.refusal)
+                }
+            }
         }
     }
 
@@ -212,6 +228,18 @@ class MailThreadViewModel internal constructor(
         }
     }
 }
+
+/** The draft is Semp's only when an agent made it; the person's own drafts are not offered as a reply. */
+private suspend fun MailDraftRepository.readSempDraft(emailId: String): MailDraft? =
+    (mailAttempt { read(emailId) } as? RepositoryResult.Content)?.value?.takeIf { it.createdByAgent }
+
+/** The stored draft when [body] is its text, else the draft saved with [body] against its version. */
+private suspend fun MailDraftRepository.saveBody(current: MailDraft, body: String): MailWrite<MailDraft> =
+    if (body == current.body) {
+        MailWrite.Done(current)
+    } else {
+        mailWrite { update(current.id, current.version, current.fields(body)) }
+    }
 
 /** A failed first load is an error; a failed refresh leaves the thread that is shown as it was. */
 private fun MailThreadState.failedLoad(kind: FailureKind?): MailThreadState =

@@ -91,8 +91,8 @@ public struct CalendarRow: Equatable, Sendable, Identifiable {
 }
 
 /// An internet account whose calendars the list shows, in the order of the sections. `name`, `provider` (`gmail`,
-/// `outlook`, `icloud`, `imap`) and the primary `address` are `nil` when the accounts could not be read or the account
-/// is not among them; `status` is then `nil` too. An account without an address has a `nil` `address` as well.
+/// `outlook`, `icloud`, `generic`) and the primary `address` are `nil` when the accounts could not be read or the
+/// account is not among them; `status` is then `nil` too. An account without an address has a `nil` `address` as well.
 public struct CalendarAccountSection: Equatable, Sendable, Identifiable {
 
     public let id: String

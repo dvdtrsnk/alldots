@@ -70,7 +70,7 @@ private extension NoteBlockMarker {
             Image(systemName: "doc.text")
                 .foregroundStyle(Theme.Colors.secondaryText)
                 .accessibilityHidden(true)
-        default:
+        case .text, .heading1, .heading2, .heading3, .bullet, .number, .toggle, .quote:
             marker.accessibilityHidden(true)
         }
     }

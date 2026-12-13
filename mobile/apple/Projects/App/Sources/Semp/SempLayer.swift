@@ -45,6 +45,7 @@ struct SempLayer: View {
             registry: composition.dropTargets,
             dock: dock.state.dock,
             zoom: zoom,
+            isInFront: dock.isSceneActive && !presenter.isPresented,
             open: { presenter.present(.latest) },
             reportFrame: { frame in hitRegion.bubble = frame }
         )

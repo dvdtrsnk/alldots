@@ -105,7 +105,7 @@ private extension TasksScreen {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: Theme.Spacing.small) {
                 ForEach(chips) { chip in
-                    FilterChip(title: chip.title, color: Color(hex: chip.color) ?? Theme.Colors.accent) {
+                    FilterChip(title: chip.title, color: chip.color ?? Theme.Colors.accent) {
                         Button(action: chip.clear) {
                             Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.Colors.secondaryText)
                         }
@@ -183,6 +183,7 @@ private extension TasksScreen {
         Section {
             Text("tasks.nothingMatches", bundle: .module).foregroundStyle(Theme.Colors.secondaryText)
             Button { viewModel.send(.clearFilters) } label: { Text("tasks.clearFilters", bundle: .module) }
+                .listRowButton()
                 .accessibilityIdentifier(TasksIdentifiers.clearFilters)
         }
     }
@@ -245,7 +246,7 @@ private extension TasksScreen {
                     id: "project",
                     title: option.map { chipTitle("tasks.chip.project", $0.title) }
                         ?? String(localized: "tasks.filter.project", bundle: .module),
-                    color: option?.color
+                    color: option.flatMap { Color(hex: $0.color) }
                 ) {
                     viewModel.send(.setProject(nil))
                 }
@@ -253,7 +254,7 @@ private extension TasksScreen {
         }
         if state.flaggedOnly {
             chips.append(
-                Chip(id: "flag", title: String(localized: "tasks.chip.flagged", bundle: .module), color: "#FF9500") {
+                Chip(id: "flag", title: String(localized: "tasks.chip.flagged", bundle: .module), color: .orange) {
                     viewModel.send(.setFlaggedOnly(false))
                 }
             )
@@ -270,6 +271,7 @@ private extension TasksScreen {
     }
 
     func beginEditing(_ row: TaskRow) {
+        viewModel.state.groups.flatMap(\.rows).filter { $0.id == editingId && $0.id != row.id }.forEach(commitEditing)
         editingId = row.id
         editDraft = row.title
         focus = .row(row.id)
@@ -302,15 +304,8 @@ private struct Chip: Identifiable {
 
     let id: String
     let title: String
-    let color: String?
+    let color: Color?
     let clear: () -> Void
-
-    init(id: String, title: String, color: String?, clear: @escaping () -> Void) {
-        self.id = id
-        self.title = title
-        self.color = color
-        self.clear = clear
-    }
 }
 
 // MARK: - Tab titles

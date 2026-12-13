@@ -1,6 +1,7 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import type { Pool, PoolClient } from "pg";
-import { runOnce } from "@alldots/queue";
+import { CORE_TASK_NAMES, runOnce } from "@alldots/queue";
+import { countJobsByIdentifier } from "@alldots/queue/testSupport";
 import { bindToTenantZero, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
 import { createCoreTaskList } from "../worker.js";
@@ -45,6 +46,35 @@ function zeroRowUpdatePool(target: Pool, sqlFragment: string): Pool {
         };
       }
       return Reflect.get(t, prop, receiver);
+    },
+  });
+}
+
+/** Rejects the `graphile_worker.add_job` call that enqueues `identifier`; every other query runs for real. */
+function failEnqueuePool(target: Pool, identifier: string, failure: Error): Pool {
+  return new Proxy(target, {
+    get(t, prop, receiver) {
+      if (prop !== "connect") return Reflect.get(t, prop, receiver);
+      return async () => {
+        const client = await t.connect();
+        return new Proxy(client, {
+          get(clientTarget, clientProp, clientReceiver) {
+            if (clientProp !== "query") return Reflect.get(clientTarget, clientProp, clientReceiver);
+            return (...queryArgs: unknown[]) => {
+              const [text, values] = queryArgs;
+              if (
+                typeof text === "string" &&
+                text.includes("add_job") &&
+                Array.isArray(values) &&
+                values[0] === identifier
+              ) {
+                return Promise.reject(failure);
+              }
+              return Reflect.apply(Reflect.get(clientTarget, "query"), clientTarget, queryArgs);
+            };
+          },
+        });
+      };
     },
   });
 }
@@ -190,6 +220,45 @@ describe("property type migration", () => {
     ).rejects.toThrow("simulated connection failure");
 
     expect((await chokePoint.getProperty(prop.id))!.migrationStatus).toBe("running");
+  });
+
+  it("settles the status and schedules the dependent rollup backfills together, or neither", async () => {
+    const projects = await chokePoint.createDatabase({ name: "Projects" });
+    const tasks = await chokePoint.createDatabase({ name: "Tasks" });
+    const hours = await chokePoint.createProperty({ databaseId: tasks.id, key: "hours", name: "Hours", type: "text" });
+    await chokePoint.createRelationProperty({
+      sourceDatabaseId: projects.id,
+      key: "tasks",
+      name: "Tasks",
+      targetDatabaseId: tasks.id,
+      inverse: { key: "project", name: "Project" },
+    });
+    await chokePoint.createProperty({
+      databaseId: projects.id,
+      key: "loggedTasks",
+      name: "Logged tasks",
+      type: "rollup",
+      config: { relationPropertyKey: "tasks", aggregation: "count_filled", targetPropertyKey: "hours" },
+    });
+    await chokePoint.createItem({ databaseId: tasks.id, properties: { hours: "3" } });
+    await drainQueue();
+    await chokePoint.changePropertyType(hours.id, "number");
+    expect(await countJobsByIdentifier(pool, CORE_TASK_NAMES.ROLLUP_RECOMPUTE_FULL)).toBe(0);
+
+    const failure = new Error("simulated enqueue failure");
+    await expect(
+      runPropertyTypeMigrationJob(
+        failEnqueuePool(pool, CORE_TASK_NAMES.ROLLUP_RECOMPUTE_FULL, failure),
+        hours.id,
+        "text",
+      ),
+    ).rejects.toBe(failure);
+    expect((await chokePoint.getProperty(hours.id))!.migrationStatus).toBe("running");
+    expect(await countJobsByIdentifier(pool, CORE_TASK_NAMES.ROLLUP_RECOMPUTE_FULL)).toBe(0);
+
+    await runPropertyTypeMigrationJob(pool, hours.id, "text");
+    expect((await chokePoint.getProperty(hours.id))!.migrationStatus).toBe("done");
+    expect(await countJobsByIdentifier(pool, CORE_TASK_NAMES.ROLLUP_RECOMPUTE_FULL)).toBe(1);
   });
 
   it("rejects a retype with no defined conversion path", async () => {

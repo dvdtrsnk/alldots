@@ -156,6 +156,45 @@ describe("notificationFanout job (issue #151)", () => {
     expect((await pool.query("SELECT id FROM notifications WHERE source_id = $1", [sourceId])).rows).toEqual([]);
   });
 
+  it("leaves ending the transaction to its owner when going back to the savepoint fails", async () => {
+    const userId = await createTestUser();
+    const sourceId = "missing-project-cleanup";
+    const issued: string[] = [];
+    const cleanupFailure = new Error("simulated savepoint cleanup failure");
+    const written = await runInTenant(getTenantZeroId(), () =>
+      withTransaction(pool, async (client) => {
+        const original: unknown = Reflect.get(client, "query");
+        if (typeof original !== "function") throw new Error("pg client has no query method");
+        Reflect.set(client, "query", (...args: unknown[]): unknown => {
+          const [text] = args;
+          if (typeof text === "string") issued.push(text);
+          if (typeof text === "string" && text.startsWith("ROLLBACK TO SAVEPOINT")) {
+            return Promise.reject(cleanupFailure);
+          }
+          return Reflect.apply(original, client, args);
+        });
+        try {
+          return await writeNotification(client, {
+            userId,
+            kind: "agent_guidance_drift_resolved",
+            linkHref: null,
+            sourceTable: "agent_guidance_drift_findings",
+            sourceId,
+            transitionInstance: "decision",
+            payload: { projectItemId: "00000000-0000-4000-8000-000000000000", kind: "behavior" },
+          });
+        } catch (error) {
+          Reflect.set(client, "query", original);
+          throw error;
+        }
+      }).catch((error: unknown) => error),
+    );
+
+    expect(written).toBeInstanceOf(AggregateError);
+    expect(issued).not.toContain("ROLLBACK");
+    expect((await pool.query("SELECT id FROM notifications WHERE source_id = $1", [sourceId])).rows).toEqual([]);
+  });
+
   it("enqueues one notification-level fanout job when writeNotification actually inserts a row", async () => {
     const userId = await createTestUser();
     const notificationId = await writeTestNotification(userId, "hb-fanout-enqueue");

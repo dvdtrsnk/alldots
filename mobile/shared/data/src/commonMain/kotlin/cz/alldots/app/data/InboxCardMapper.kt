@@ -166,13 +166,31 @@ private fun InboxConditionDto.toCondition(): InboxCondition? {
 private fun propertiesOf(schema: CollectionSchema?, envelope: InboxEnvelope?): Map<String, InboxPropertyInfo> {
     val database = when (envelope?.entityKind) {
         InboxEntityKind.DATABASE -> schema?.databaseById(envelope.target)
-        else -> envelope?.steps?.firstOrNull { it.primary }?.databaseKey?.let { schema?.database(it) }
+        null,
+        InboxEntityKind.PAGE_CONTENT,
+        InboxEntityKind.RELATION,
+        InboxEntityKind.TRANSCRIPTION,
+        InboxEntityKind.JOURNAL_ENTRY,
+        InboxEntityKind.OTHER,
+        -> envelope?.steps?.firstOrNull { it.primary }?.databaseKey?.let { schema?.database(it) }
     }
     return database?.properties.orEmpty().associate { property ->
         val type = when (property.kind) {
             PropertyKind.RELATION -> InboxPropertyType.RELATION
             PropertyKind.SELECT, PropertyKind.COLOR -> InboxPropertyType.SELECT
-            else -> InboxPropertyType.OTHER
+            PropertyKind.TITLE,
+            PropertyKind.TEXT,
+            PropertyKind.LONG_TEXT,
+            PropertyKind.NUMBER,
+            PropertyKind.MULTI_SELECT,
+            PropertyKind.DATE,
+            PropertyKind.TIME,
+            PropertyKind.CHECKBOX,
+            PropertyKind.FILE,
+            PropertyKind.IMAGE,
+            PropertyKind.URL,
+            PropertyKind.OTHER,
+            -> InboxPropertyType.OTHER
         }
         property.key to InboxPropertyInfo(
             key = property.key,

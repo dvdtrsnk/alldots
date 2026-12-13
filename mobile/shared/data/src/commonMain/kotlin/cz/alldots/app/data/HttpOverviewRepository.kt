@@ -6,6 +6,7 @@ import cz.alldots.app.domain.OverviewProject
 import cz.alldots.app.domain.OverviewRepository
 import cz.alldots.app.domain.OverviewSummary
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.then
 import io.ktor.http.HttpMethod
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -23,9 +24,9 @@ class HttpOverviewRepository internal constructor(private val items: ItemsApi) :
         val summary = async { items.send(HttpMethod.Get, "/api/overview").decode<OverviewDto>() }
         val databases = async { items.databases() }
         val projects = async { readItems(PROJECTS_KEY, pinnedProjects) }
-        summary.await().andThen { read ->
-            databases.await().andThen { known ->
-                projects.await().andThen { projectItems ->
+        summary.await().then { read ->
+            databases.await().then { known ->
+                projects.await().then { projectItems ->
                     RepositoryResult.Content(assemble(read, known, projectItems))
                 }
             }
@@ -33,19 +34,13 @@ class HttpOverviewRepository internal constructor(private val items: ItemsApi) :
     }
 
     private suspend fun readItems(databaseKey: String, query: ItemQuery): RepositoryResult<List<ItemDto>> =
-        items.databaseId(databaseKey).andThen { items.queryAll(it, query) }
+        items.databaseId(databaseKey).then { items.queryAll(it, query) }
 
     private companion object {
         const val PROJECTS_KEY = "projects"
         val pinnedProjects = ItemQuery(filter = Filter.equals("pinned", true))
     }
 }
-
-private inline fun <T, R> RepositoryResult<T>.andThen(next: (T) -> RepositoryResult<R>): RepositoryResult<R> =
-    when (this) {
-        is RepositoryResult.Failure -> this
-        is RepositoryResult.Content -> next(value)
-    }
 
 private fun assemble(
     summary: OverviewDto,

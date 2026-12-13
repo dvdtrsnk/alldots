@@ -562,6 +562,63 @@ describe("redaction of tool call arguments, assistant text and compaction checkp
         expect((await stored(runId, "message")).map((event) => event.payload)).toEqual([plain, malformedStored]);
       });
     });
+
+    describe("a module tool that writes sensitive data", () => {
+      const BED_TIME = "23:41";
+      const args = { night: "2026-10-16", bedTime: BED_TIME, wakeTime: "06:41", alarm: true };
+      const moduleToolUse = (toolCallId: string, name: string): AgentMessage => ({
+        kind: "tool_use",
+        toolCallId,
+        name,
+        arguments: args,
+      });
+
+      it("stores the arguments of its first call and its toolCall block as the marker, before any result is marked", async () => {
+        const message = assistant("", [{ id: "call-sleep", name: "sleepNightSet", args }]);
+        const { runId, seen } = await runTurn([
+          { kind: "turn_start" },
+          message,
+          moduleToolUse("call-sleep", "sleepNightSet"),
+          {
+            kind: "tool_result",
+            toolCallId: "call-sleep",
+            name: "sleepNightSet",
+            result: { content: [{ type: "text", text: "{}" }], details: { error: false, sensitive: true } },
+            isError: false,
+          },
+        ]);
+        const [call] = await stored(runId, "tool_use");
+        expect(call?.payload).toEqual({
+          kind: "tool_use",
+          toolCallId: "call-sleep",
+          name: "sleepNightSet",
+          arguments: MARKER,
+        });
+        const [storedMessage] = await stored(runId, "message");
+        expect(JSON.stringify(storedMessage?.payload)).toContain(`"arguments":{"redacted":"${MARKER}"}`);
+        expect(await storedAll(runId)).not.toContain(BED_TIME);
+        expect(seen).toContainEqual(message);
+      });
+
+      it.each(["sleepNightsGet", "someOtherModuleTool"])("stores the first call of %s in full", async (name) => {
+        const message = assistant("", [{ id: "call-other", name, args }]);
+        const { runId } = await runTurn([
+          message,
+          moduleToolUse("call-other", name),
+          {
+            kind: "tool_result",
+            toolCallId: "call-other",
+            name,
+            result: { content: [{ type: "text", text: "{}" }], details: { error: false } },
+            isError: false,
+          },
+        ]);
+        const [call] = await stored(runId, "tool_use");
+        expect(call?.payload).toMatchObject({ arguments: args });
+        const [storedMessage] = await stored(runId, "message");
+        expect(storedMessage?.payload).toEqual(message);
+      });
+    });
   });
 
   describe("assistant text", () => {

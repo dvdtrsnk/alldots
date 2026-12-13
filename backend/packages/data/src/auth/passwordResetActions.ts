@@ -64,6 +64,11 @@ export async function requestPasswordReset(
     const binding = await lockUserTenantBinding(client, user.id);
     if (!binding || binding.status !== "active") return;
 
+    // The count gates the insert, so concurrent requests for one account must not read it side by side.
+    await client.query(
+      "SELECT pg_advisory_xact_lock(hashtextextended('alldots_password_reset_request:' || $1::uuid::text, 0))",
+      [user.id],
+    );
     const recentCount = await countRecentPasswordResetTokens(client, user.id, PASSWORD_RESET_RATE_LIMIT_WINDOW_SECONDS);
     if (recentCount >= PASSWORD_RESET_MAX_REQUESTS_PER_WINDOW) return;
 

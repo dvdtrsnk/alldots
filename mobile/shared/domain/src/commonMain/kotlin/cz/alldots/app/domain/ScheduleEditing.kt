@@ -42,9 +42,11 @@ object ScheduleEditing {
 
     /**
      * Moves a single-day item so that it starts at [rawStart] (snapped). A timed item keeps its duration, so the
-     * start is kept low enough for the end to stay inside the day; an all-day item becomes timed.
+     * start is kept low enough for the end to stay inside the day; an all-day item becomes timed. A timed item over
+     * midnight stays as it is.
      */
     fun moveTo(kind: CalendarEntryKind, schedule: CalendarSchedule, day: CalendarDay, rawStart: Int): CalendarSchedule {
+        if (schedule.timedOverMidnight()) return schedule
         val length = if (schedule.allDay) defaultLength(kind) else duration(schedule)
         val visible = length ?: SHORT_BLOCK_MINUTES
         val start = snap(rawStart).coerceAtMost(DAY_MINUTES - visible)
@@ -63,21 +65,29 @@ object ScheduleEditing {
     }
 
     /**
-     * Drags the start edge to [rawStart]. The start stays at least one step before the end; an item with no end
-     * keeps the end of its short block as its end, so the edge has something to stay in front of.
+     * Drags the start edge to [rawStart]. The start stays at least one step before the end, or at the start of the day
+     * when the end is closer than that; an item with no end keeps the end of its short block as its end, so the edge
+     * has something to stay in front of. A timed item over midnight stays as it is.
      */
     fun resizeStart(schedule: CalendarSchedule, rawStart: Int): CalendarSchedule {
-        val end = visibleEnd(schedule) ?: return schedule
-        val start = snap(rawStart).coerceIn(0, end - STEP_MINUTES)
+        val end = visibleEnd(schedule)
+        if (end == null || schedule.timedOverMidnight()) return schedule
+        val start = snap(rawStart).coerceIn(0, maxOf(end - STEP_MINUTES, 0))
         return schedule.copy(timeFrom = ClockTime(start), timeTo = ClockTime(end))
     }
 
-    /** Drags the end edge to [rawEnd]; the end stays at least one step after the start and inside the day. */
+    /**
+     * Drags the end edge to [rawEnd]; the end stays at least one step after the start and inside the day, so an item
+     * that starts within a step of midnight ends at midnight. A timed item over midnight stays as it is.
+     */
     fun resizeEnd(schedule: CalendarSchedule, rawEnd: Int): CalendarSchedule {
-        val start = schedule.timeFrom ?: return schedule
-        val end = snap(rawEnd).coerceIn(start.minutes + STEP_MINUTES, DAY_MINUTES)
+        val start = schedule.timeFrom
+        if (start == null || schedule.timedOverMidnight()) return schedule
+        val end = snap(rawEnd).coerceIn(minOf(start.minutes + STEP_MINUTES, DAY_MINUTES), DAY_MINUTES)
         return schedule.copy(timeTo = ClockTime(end))
     }
+
+    private fun CalendarSchedule.timedOverMidnight(): Boolean = !allDay && endDate?.let { it > date } == true
 
     private fun defaultLength(kind: CalendarEntryKind): Int? =
         if (kind == CalendarEntryKind.EVENT) DEFAULT_EVENT_MINUTES else null

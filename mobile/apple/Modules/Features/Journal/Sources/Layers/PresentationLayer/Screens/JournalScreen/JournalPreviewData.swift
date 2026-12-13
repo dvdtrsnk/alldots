@@ -57,24 +57,11 @@ extension JournalState {
         selection: .previewDay,
         today: "2026-10-16",
         axis: .previewAxis,
-        page: JournalPage(
-            ref: JournalPageRef(kind: .day, period: "2026-10-16"),
-            blocks: [
-                JournalBlock(
-                    index: 0, kind: .text,
-                    runs: [
-                        JournalRun(text: "Schůzka s Petrem dopadla dobře, "),
-                        JournalRun(text: "rozpočet schválený", bold: true)
-                    ]
-                ),
-                JournalBlock(index: 1, kind: .todo, runs: [JournalRun(text: "Dotáhnout mockup")]),
-                JournalBlock(index: 2, kind: .page, runs: [JournalRun(text: "Krkonoše – co sbalit")], pageId: "jv1")
-            ]
-        ),
+        page: JournalPage(ref: JournalPageRef(kind: .day, period: "2026-10-16")),
         weeks: [
             JournalWeek(
                 number: 42, firstDay: "2026-10-12", lastDay: "2026-10-18",
-                page: JournalPage(ref: JournalPageRef(kind: .week, period: "2026-W42"), blocks: [])
+                page: JournalPage(ref: JournalPageRef(kind: .week, period: "2026-W42"))
             )
         ],
         events: [

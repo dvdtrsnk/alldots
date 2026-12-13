@@ -189,7 +189,7 @@ function boundSource(source: InboxCardThreadSource) {
 
 /**
  * The prompt text for `context`: a fixed sentence saying what follows is data, then the context as JSON between data
- * tags. User content and assistant output are cut at limits and marked, and `<` is written as `<`, so nothing can
+ * tags. User content and assistant output are cut at limits and marked, and `<` is written as the JSON escape `\u003c`, so nothing can
  * close the tag or pass as an instruction.
  */
 export function renderInboxCardThreadContext(context: InboxCardThreadContext): string {

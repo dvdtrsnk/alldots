@@ -681,8 +681,58 @@ describe("guidance drift production composition", () => {
     content = {
       contradictions: [{ claim: "missing subject", guidanceExcerpt: "x", manifestFacts: ["x"], severity: "warning" }],
     };
-    await expect(runInTenant(tenant, () => action({ projectItemId: project }))).rejects.toThrow(/missing its subject/);
+    await expect(runInTenant(tenant, () => action({ projectItemId: project }))).rejects.toThrow(
+      /contradiction 0: contradiction has an invalid subject/,
+    );
     expect(await snapshot()).toEqual(second);
+  });
+
+  it("waits for a concurrent guidance deletion and then persists no finding or notification", async () => {
+    let releaseDeletion: () => void = () => {};
+    const deletionMayCommit = new Promise<void>((resolve) => {
+      releaseDeletion = resolve;
+    });
+    let reportDeleted: () => void = () => {};
+    const deleted = new Promise<void>((resolve) => {
+      reportDeleted = resolve;
+    });
+    const deletion = runInTenant(tenant, () =>
+      withTransaction(pool, async (tx) => {
+        await projectAgentGuidanceStore.delete(tx, project);
+        reportDeleted();
+        await deletionMayCommit;
+      }),
+    );
+    const gateway: AiGatewayClientPort = {
+      async complete() {
+        await deleted;
+        return {
+          content: { contradictions: [finding("files.read", "first")] },
+          usage: { inputTokens: 1, outputTokens: 1 },
+        };
+      },
+    };
+    const before = await snapshot();
+    const action = createAgentGuidanceDriftActionForApi(pool, gateway);
+    const outcome = runInTenant(tenant, () => action({ projectItemId: project })).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    const settled = Symbol("settled");
+    for (let attempt = 0; attempt < 100; attempt++) {
+      const waiting = await admin.query<{ count: string }>(
+        "SELECT count(*)::text AS count FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND pid <> pg_backend_pid()",
+      );
+      if (waiting.rows[0]?.count !== "0") break;
+      if ((await Promise.race([outcome, Promise.resolve(settled)])) !== settled) break;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    releaseDeletion();
+    await deletion;
+    const error = await outcome;
+    if (!(error instanceof Error)) throw new Error("The drift action did not fail");
+    expect(error.name === "GuidanceMissingError" || ("code" in error && error.code === "40001")).toBe(true);
+    expect(await snapshot()).toEqual(before);
   });
 
   it("does not expose a foreign project's guidance or call the gateway", async () => {

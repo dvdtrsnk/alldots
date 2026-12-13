@@ -55,13 +55,59 @@ extension SempPhase {
 // MARK: - Targets
 extension SempTargetKind {
 
-    /// The kinds are matched by name (`TASK` is `task`), so a kind the app does not know reads as `other`.
     init(_ kind: SharedSDK.SempTargetKind) {
-        self = SempTargetKind(rawValue: kind.name.lowercased()) ?? .other
+        self = kind.native
     }
 
     var shared: SharedSDK.SempTargetKind {
-        SharedSDK.SempTargetKind.allCases.first { $0.name.lowercased() == rawValue } ?? .other
+        switch self {
+        case .task: .task
+        case .event: .event
+        case .mail: .mail
+        case .inbox: .inbox
+        case .journal: .journal
+        case .project: .project
+        case .person: .person
+        case .company: .company
+        case .file: .file
+        case .note: .note
+        case .recording: .recording
+        case .finance: .finance
+        case .health: .health
+        case .recipe: .recipe
+        case .book: .book
+        case .movie: .movie
+        case .run: .run
+        case .other: .other
+        }
+    }
+}
+
+// MARK: - Kotlin targets
+extension SharedSDK.SempTargetKind {
+
+    /// The Swift value of the kind, case by case, so that a new Kotlin case fails the build here.
+    var native: CoreKit.SempTargetKind {
+        switch self {
+        case .task: .task
+        case .event: .event
+        case .mail: .mail
+        case .inbox: .inbox
+        case .journal: .journal
+        case .project: .project
+        case .person: .person
+        case .company: .company
+        case .file: .file
+        case .note: .note
+        case .recording: .recording
+        case .finance: .finance
+        case .health: .health
+        case .recipe: .recipe
+        case .book: .book
+        case .movie: .movie
+        case .run: .run
+        case .other: .other
+        }
     }
 }
 
