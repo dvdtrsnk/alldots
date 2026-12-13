@@ -39,6 +39,15 @@ export { stubDnsLookup, type DnsLookupStub } from "./dnsLookupStub.js";
 export { writePageTextBlocks } from "./pageFixtures.js";
 export { createSeriesOccurrence, startTaskSeries } from "./taskSeriesFixtures.js";
 export { createTranscriptRecord } from "./transcriptFixtures.js";
+export {
+  TRANSCRIPTION_ASR_TEXT,
+  TRANSCRIPTION_CHECKPOINT_COMPUTED_KEYS,
+  TRANSCRIPTION_RECOMMENDATION_REASON,
+  UNRELATED_COMPUTED_KEY,
+  UNRELATED_COMPUTED_VALUE,
+  transcriptionCheckpointKeysOf,
+  writeTranscriptionCheckpoints,
+} from "./transcriptionCheckpointFixtures.js";
 export { finishTickRunWithMessage, getOrCreateTickThread } from "../semp/sempTickThreadStore.js";
 export {
   registerItemCreateHook,

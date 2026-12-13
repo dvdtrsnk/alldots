@@ -313,7 +313,7 @@ const editItem = (t: TenantFixture, itemId: string) =>
 
 const deleteItem = (t: TenantFixture, itemId: string) =>
   runInTenant(t.tenantId, () =>
-    createDeleteInboxItemRouteHandler(dataPool)({ params: { id: itemId }, identity: identityOf(t) }),
+    createDeleteInboxItemRouteHandler(dataPool)({ params: { id: itemId }, body: undefined, identity: identityOf(t) }),
   );
 
 const confirmRoute = (t: TenantFixture, id: string) =>

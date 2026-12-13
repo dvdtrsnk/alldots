@@ -214,6 +214,7 @@ import {
 } from "./inbox/proposalReferenceInvalidation.js";
 import { journalDayRelinkItemCreateHook } from "./inbox/journalDayRelinkHook.js";
 import { journalInboxClosedTargetsHider } from "./inbox/journalInboxClosedTargets.js";
+import { transcriptionCheckpointsHider } from "./transcription/transcriptsAppModule.js";
 import { registerClosedComputedValueHider } from "./appModules/closedComputedValues.js";
 import { inboxTypeItemCreateHook, inboxTypeItemUpdateHook } from "./inbox/inboxTypeWriteHook.js";
 import {
@@ -608,8 +609,10 @@ registerItemReadProjection({
       : item,
 });
 
-// The Inbox entries of a Journal day quote the proposals of a disabled app module, which every reader is told nothing of.
+// The Inbox entries of a Journal day quote the proposals of a disabled app module, and the Files item of a recording
+// holds the pipeline's checkpoints, which every reader is told nothing of.
 registerClosedComputedValueHider(journalInboxClosedTargetsHider);
+registerClosedComputedValueHider(transcriptionCheckpointsHider);
 
 registerItemSearchGroup({ type: "task", ownerModuleIds: [TASKS_MODULE_ID] });
 registerItemSearchGroup({ type: "event", ownerModuleIds: [EVENTS_MODULE_ID] });
