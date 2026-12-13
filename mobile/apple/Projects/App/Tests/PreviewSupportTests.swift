@@ -34,7 +34,7 @@ final class PreviewSupportTests: XCTestCase {
         await support.start(models: models)
         await support.signInIfNeeded(models: models)
 
-        XCTAssertEqual(support.backend, .other)
+        XCTAssertNil(support.selected)
         XCTAssertNil(support.bannerText)
         XCTAssertEqual(models.serverEnvironmentModels, 0)
         XCTAssertEqual(environment.actions, [])
@@ -46,7 +46,7 @@ final class PreviewSupportTests: XCTestCase {
 
         await support.start(models: models)
 
-        XCTAssertEqual(support.backend, .preview)
+        XCTAssertEqual(support.selected, .preview)
         XCTAssertEqual(support.bannerText, "PREVIEW T12 · 3")
         XCTAssertEqual(environment.actions, [])
         XCTAssertFalse(support.showsFallbackNotice)
@@ -62,7 +62,7 @@ final class PreviewSupportTests: XCTestCase {
 
         await support.start(models: models)
 
-        XCTAssertEqual(support.backend, .other)
+        XCTAssertEqual(support.selected, .development)
         XCTAssertNil(support.bannerText)
         let count = await asked.count
         XCTAssertEqual(count, 0)
@@ -75,7 +75,7 @@ final class PreviewSupportTests: XCTestCase {
 
         await support.start(models: models)
 
-        XCTAssertEqual(support.backend, .preview)
+        XCTAssertEqual(support.selected, .preview)
         XCTAssertEqual(environment.actions, [])
         let count = await asked.count
         XCTAssertEqual(count, 2)
@@ -88,22 +88,53 @@ final class PreviewSupportTests: XCTestCase {
         let starting = Task { await support.start(models: models) }
         try await eventually { environment.actions == [.select(.production)] }
         XCTAssertEqual(environment.actions, [.select(.production)])
-        XCTAssertEqual(support.backend, .other, "Nothing is decided before the switch ends")
+        XCTAssertEqual(support.selected, .preview, "The preview stays chosen until the switch ends")
         environment.publish(.init(selected: .production, isSwitching: false))
         await starting.value
 
-        XCTAssertEqual(support.backend, .fellBack)
+        XCTAssertEqual(support.selected, .production)
         XCTAssertTrue(support.showsFallbackNotice)
         XCTAssertNil(support.bannerText)
     }
 
     // MARK: - Sign-in
-    func testTheSignInOfThePreviewUserIsSentOnceAndWaitsForItsEnd() async throws {
+    func testThePreviewUserIsSignedInEachTimeTheFormShowsAndTheCallWaitsForTheEnd() async throws {
         let (models, _) = models(selected: .preview)
         let login = ScriptedLoginScreenModel(state: .editing(resetRequested: false))
         models.scriptedLogin = login
         let support = support { _ in true }
+        let expected = LoginAction.signIn(email: configuration.email, password: configuration.password)
 
+        let signingIn = Task { await support.signInIfNeeded(models: models) }
+        try await eventually { login.actions == [expected] }
+        XCTAssertEqual(login.actions, [expected])
+        await support.signInIfNeeded(models: models)
+        XCTAssertEqual(login.actions, [expected], "A call while a sign-in runs signs nobody in")
+        login.publish(.signingIn(provider: nil))
+        login.publish(.editing(resetRequested: false))
+        await signingIn.value
+
+        let again = Task { await support.signInIfNeeded(models: models) }
+        try await eventually { login.actions.count == 2 }
+        XCTAssertEqual(login.actions, [expected, expected], "The next time the form shows it signs in again")
+        login.publish(.signingIn(provider: nil))
+        login.publish(.editing(resetRequested: false))
+        await again.value
+    }
+
+    func testChoosingThePreviewInTheDebugMenuSignsTheUserInAfterwards() async throws {
+        let (models, environment) = models(selected: .production)
+        let login = ScriptedLoginScreenModel(state: .editing(resetRequested: false))
+        models.scriptedLogin = login
+        let support = support { _ in true }
+
+        await support.signInIfNeeded(models: models)
+        XCTAssertEqual(login.actions, [], "Production is chosen: nobody is signed in")
+        XCTAssertNil(support.bannerText)
+
+        environment.publish(.init(selected: .preview, isSwitching: false))
+        support.refresh(models: models)
+        XCTAssertEqual(support.bannerText, "PREVIEW T12 · 3")
         let signingIn = Task { await support.signInIfNeeded(models: models) }
         let expected = [LoginAction.signIn(email: configuration.email, password: configuration.password)]
         try await eventually { login.actions == expected }
@@ -111,9 +142,6 @@ final class PreviewSupportTests: XCTestCase {
         login.publish(.signingIn(provider: nil))
         login.publish(.editing(resetRequested: false))
         await signingIn.value
-
-        await support.signInIfNeeded(models: models)
-        XCTAssertEqual(login.actions.count, 1, "A second call in the same launch signs nobody in")
     }
 
     func testNoSignInHappensOnceTheAppWentBackToProduction() async {

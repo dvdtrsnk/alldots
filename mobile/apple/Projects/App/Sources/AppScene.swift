@@ -60,6 +60,8 @@ struct AppScene: View {
                 router: AppAuthRouter(context: composition.navigation)
             )
                 .task { await composition.preview.signInIfNeeded(models: composition.models) }
+                .onAppear { composition.preview.signedOutVisible = true }
+                .onDisappear { composition.preview.signedOutVisible = false }
                 .task {
                     // The tabs made ahead hold the data of the session that ended; the next sign-in makes its own.
                     composition.preparedTabs.discard()
@@ -74,7 +76,12 @@ struct AppScene: View {
         .modifier(PreviewFallbackNotice(support: composition.preview))
         .task { await composition.preview.start(models: composition.models) }
         .passwordResetLinks(models: composition.models, navigation: composition.navigation)
-        .serverEnvironmentMenu(models: composition.models, navigation: composition.navigation)
+        .serverEnvironmentMenu(models: composition.models, navigation: composition.navigation) {
+            // Choosing the preview signs out and the form is already showing, so nothing else would sign in.
+            composition.preview.refresh(models: composition.models)
+            guard composition.preview.signedOutVisible else { return }
+            Task { await composition.preview.signInIfNeeded(models: composition.models) }
+        }
         .wakeGuard(makeModel: { composition.models.makeWakeGuard() }, navigation: composition.navigation)
         // The document scanner `ScanIntoInboxIntent` asks for, shown by the one active scene that claims it.
         .modifier(ScanPresentation(presenter: .shared))

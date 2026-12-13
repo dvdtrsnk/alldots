@@ -2,31 +2,25 @@ import CoreKit
 import Foundation
 
 /// What a preview build does around its thread's preview backend: it checks that the backend answers, goes back to the
-/// normal deployment when it does not, signs the preview user in, and tells which backend the app uses. A normal build
-/// has no `PreviewConfiguration`, and every method returns at once.
+/// normal deployment when it does not, signs the preview user in whenever the sign-in form shows while the preview is
+/// the chosen deployment, and tells which deployment the app uses. A normal build has no `PreviewConfiguration`, and
+/// every method returns at once.
 @MainActor
 final class PreviewSupport: ObservableObject {
 
-    // MARK: - Types
-    /// Which backend the app talks to, as far as this build's preview is concerned.
-    enum Backend: Equatable {
-        /// The person chose another deployment, or the check has not finished.
-        case other
-        case preview
-        /// The preview did not answer, so the app went back to production.
-        case fellBack
-    }
-
     // MARK: - Published Properties
-    @Published private(set) var backend = Backend.other
+    /// The deployment the app signs in to, as last read; `nil` until the first read.
+    @Published private(set) var selected: ServerEnvironment?
     /// Whether the person was told that the app went back to production; the alert sets it to false when closed.
     @Published var showsFallbackNotice = false
 
     // MARK: - Properties
     let configuration: PreviewConfiguration?
+    /// Whether the sign-in form is on screen, which the form reports; the debug menu's closing signs in only then.
+    var signedOutVisible = false
     private let answers: @Sendable (String) async -> Bool
     private var starting: Task<Void, Never>?
-    private var signedInOnce = false
+    private var isSigningIn = false
 
     // MARK: - Init
     init(
@@ -38,15 +32,14 @@ final class PreviewSupport: ObservableObject {
     }
 
     // MARK: - Derived
-    /// The text of the banner, while the app uses the preview backend.
+    /// The text of the banner, while the preview is the chosen deployment.
     var bannerText: String? {
-        backend == .preview ? configuration?.bannerText : nil
+        selected == .preview ? configuration?.bannerText : nil
     }
 
     // MARK: - Start
-    /// Decides once per scene which backend the app uses: the preview when it is chosen and answers, production when it
-    /// is chosen and does not answer twice in a row. A short outage of the phone's network is no reason to give up, so
-    /// the second try waits a moment.
+    /// Once per scene: when the preview is the chosen deployment and does not answer twice in a row, goes back to
+    /// production. A short outage of the phone's network is no reason to give up, so the second try waits a moment.
     func start(models: any ScreenModelFactory) async {
         guard configuration != nil else { return }
         if starting == nil {
@@ -55,17 +48,21 @@ final class PreviewSupport: ObservableObject {
         await starting?.value
     }
 
+    /// Reads the chosen deployment again, which the debug menu may have changed.
+    func refresh(models: any ScreenModelFactory) {
+        guard configuration != nil else { return }
+        selected = models.makeServerEnvironment().state.selected
+    }
+
     private func resolve(_ models: any ScreenModelFactory) async {
         guard let configuration else { return }
         let environment = models.makeServerEnvironment()
+        selected = environment.state.selected
         guard environment.state.selected == .preview else { return }
-        if await reachable(configuration.serverURL) {
-            backend = .preview
-            return
-        }
+        if await reachable(configuration.serverURL) { return }
         environment.send(.select(.production))
         for await state in environment.states() where state.selected == .production && !state.isSwitching { break }
-        backend = .fellBack
+        selected = .production
         showsFallbackNotice = true
     }
 
@@ -78,14 +75,17 @@ final class PreviewSupport: ObservableObject {
     }
 
     // MARK: - Sign-in
-    /// Signs the preview user in, once per launch and only while the app uses the preview backend. The preview user is
-    /// created with the preview's database and exists nowhere else; the sign-in is the ordinary one, so a refused
-    /// sign-in shows on the form as any other.
+    /// Signs the preview user in while the preview is the chosen deployment: at launch, and again each time the
+    /// sign-in form shows or the debug menu closes on it, so that choosing the preview there opens the app as the
+    /// preview user. The preview user is created with the preview's database and exists nowhere else; the sign-in is
+    /// the ordinary one, so a refused sign-in shows on the form as any other.
     func signInIfNeeded(models: any ScreenModelFactory) async {
-        guard let configuration, !signedInOnce else { return }
+        guard let configuration, !isSigningIn else { return }
         await start(models: models)
-        guard backend == .preview else { return }
-        signedInOnce = true
+        refresh(models: models)
+        guard selected == .preview else { return }
+        isSigningIn = true
+        defer { isSigningIn = false }
         let login = models.makeLogin()
         login.send(.signIn(email: configuration.email, password: configuration.password))
         // The model must stay alive until the sign-in ends: releasing it closes the Kotlin ViewModel and its work.
