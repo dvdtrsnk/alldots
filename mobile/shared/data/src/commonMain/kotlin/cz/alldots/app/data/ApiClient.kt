@@ -50,6 +50,7 @@ private const val CONNECT_TIMEOUT_MILLIS = 15_000L
 // A recording of an hour is tens of megabytes; its upload gets far longer than a JSON call.
 private const val UPLOAD_TIMEOUT_MILLIS = 600_000L
 private const val DEFAULT_MEDIA_TYPE = "application/octet-stream"
+private const val APP_MODULE_DISABLED = "app_module_disabled"
 // How long a socket may take to open, and how long its closing handshake may take when the caller ends it.
 private const val SOCKET_HANDSHAKE_TIMEOUT_MILLIS = 15_000L
 private const val SOCKET_CLOSE_TIMEOUT_MILLIS = 2_000L
@@ -110,7 +111,7 @@ class ApiClient internal constructor(engine: HttpClientEngine?) {
             if (failure == null) {
                 ApiResponse.Success(response.status.value, response.bodyAsText(), response.headers[HttpHeaders.ETag])
             } else {
-                ApiResponse.Failure(failure, response.status.value, errorBody(response))
+                ApiResponse.Failure(failure, response.status.value, errorBody(response)).closedByAppModule()
             }
         }
     } catch (cancelled: CancellationException) {
@@ -137,8 +138,11 @@ class ApiClient internal constructor(engine: HttpClientEngine?) {
             setBody(body.bytes)
         }.execute { response ->
             val failure = failureKind(response.status)
-            if (failure == null) ApiResponse.Success(response.status.value, response.bodyAsText())
-            else ApiResponse.Failure(failure, response.status.value)
+            if (failure == null) {
+                ApiResponse.Success(response.status.value, response.bodyAsText())
+            } else {
+                ApiResponse.Failure(failure, response.status.value, errorBody(response)).closedByAppModule()
+            }
         }
     } catch (cancelled: CancellationException) {
         throw cancelled
@@ -289,6 +293,18 @@ internal fun socketUrl(serverUrl: String, path: String): String = when {
     serverUrl.startsWith("http://") -> "ws://" + serverUrl.removePrefix("http://") + path
     else -> serverUrl + path
 }
+
+/**
+ * A `403` whose error code is `app_module_disabled` refuses a write to something a switched-off app module hides, so it
+ * reads as that thing does, as one the server does not have ([FailureKind.NOT_FOUND]), and not as a lost session. The
+ * status stays `403`, which is what the code that keys on statuses reads; any other answer is returned as it is.
+ */
+internal fun ApiResponse.Failure.closedByAppModule(): ApiResponse.Failure =
+    if (status == HttpStatusCode.Forbidden.value && errorCode() == APP_MODULE_DISABLED) {
+        copy(kind = FailureKind.NOT_FOUND)
+    } else {
+        this
+    }
 
 /** The failure a status maps to, or `null` for a success. */
 internal fun failureKind(status: HttpStatusCode): FailureKind? = when {

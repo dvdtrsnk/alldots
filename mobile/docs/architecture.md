@@ -484,6 +484,15 @@ flag is off, as the server answers not found to both and the page would fail as 
 page, and stops reading the recordings that are still being processed, when the flag goes off. The page keeps the
 recorder while it holds a take or a file (`MeetingState.showsRecorder(_:)`), so a take that is open when the flag goes off
 can still be stopped or thrown away.
+
+A write the server refuses with `403` and the error code `app_module_disabled`, because it names a database of a
+switched-off app module (an upload of a recording while Transcripts is off), reads as `FailureKind.NOT_FOUND` and not
+as `UNAUTHORIZED` (`ApiResponse.Failure.closedByAppModule`, applied by `ApiClient.send` and `ApiClient.upload`), so the
+recorder says that the thing no longer exists and not that the person is signed out. The failure keeps its status `403`
+and its body, which the queue replay and the offline layer key on, and every other `403` and every `401` keep their
+kind; only a `401` ends the session
+(`docs/adr/2026-12-13-mobile-a-403-app-module-disabled-reads-as-not-found.md`).
+
 Frames within 300 ms of each other raise once. The topics are revisions of
 `SyncChanges` (`shared/domain`), which `HomeSDK` shares with `CalendarSDK` and
 `MailSDK`: the calendar reloads on `CALENDAR` and `INVITATIONS`, the calendars sheet on

@@ -24,6 +24,9 @@ private const val LIST = """{"transcripts":[
   {"id":"c","displayName":"C","status":"brand-new","pairing":"somethingNew"}
 ],"nextCursor":null}"""
 
+private const val APP_MODULE_DISABLED =
+    """{"error":{"code":"app_module_disabled","message":"Database f1 is closed."}}"""
+
 private val AUDIO = CapturedAudio("/tmp/take.m4a", "take.m4a", "audio/mp4", "2026-10-16T10:00:00+02:00", 42)
 
 class HttpRecordingsRepositoryTest {
@@ -142,5 +145,44 @@ class HttpRecordingsRepositoryTest {
         assertEquals(RepositoryResult.Failure(FailureKind.REJECTED), refused.upload(AUDIO, "e1"))
         assertEquals(RepositoryResult.Failure(FailureKind.INVALID_DATA), tooBig.upload(AUDIO, "e1"))
         assertEquals(RepositoryResult.Failure(FailureKind.NOT_FOUND), unknownEvent.upload(AUDIO, "e1"))
+    }
+
+    @Test
+    fun `an upload refused while Transcripts is off is not found and sent once and goes through once it is on`() =
+        runTest {
+            val off = recorder(HttpStatusCode.Forbidden, APP_MODULE_DISABLED)
+            var reads = 0
+            val refused = HttpRecordingsRepository(off.api) {
+                reads += 1
+                byteArrayOf(1, 2, 3)
+            }.upload(AUDIO, "e1")
+
+            assertEquals(RepositoryResult.Failure(FailureKind.NOT_FOUND), refused)
+            assertEquals(1, off.requests.size)
+            assertEquals(1, reads)
+            assertEquals(0, off.rejected)
+
+            val on = recorder(HttpStatusCode.Created, """{"fileItemId":"f1","created":true,"transcriptId":null}""")
+            val accepted = HttpRecordingsRepository(on.api) { byteArrayOf(1, 2, 3) }.upload(AUDIO, "e1")
+
+            assertEquals(RepositoryResult.Content(Unit), accepted)
+            assertContentEquals(byteArrayOf(1, 2, 3), on.bodies.single())
+        }
+
+    @Test
+    fun `an upload refused for any other reason is still read as the session it is keyed on`() = runTest {
+        val ownerViolation = recorder(HttpStatusCode.Forbidden, """{"error":{"code":"owner_violation"}}""")
+        val signedOut = recorder(HttpStatusCode.Unauthorized, APP_MODULE_DISABLED)
+
+        assertEquals(
+            RepositoryResult.Failure(FailureKind.UNAUTHORIZED),
+            HttpRecordingsRepository(ownerViolation.api) { byteArrayOf(1) }.upload(AUDIO, null),
+        )
+        assertEquals(
+            RepositoryResult.Failure(FailureKind.UNAUTHORIZED),
+            HttpRecordingsRepository(signedOut.api) { byteArrayOf(1) }.upload(AUDIO, null),
+        )
+        assertEquals(0, ownerViolation.rejected)
+        assertEquals(1, signedOut.rejected)
     }
 }

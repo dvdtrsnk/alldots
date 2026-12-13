@@ -1,12 +1,20 @@
 package cz.alldots.app.data
 
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.InMemorySessionStorage
 import cz.alldots.app.core.StoredSession
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.headersOf
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -14,6 +22,8 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -29,6 +39,8 @@ import kotlin.time.TestTimeSource
 private val QUEUE_SESSION = StoredSession("https://s.example", "tok")
 private val UNANSWERED = ApiResponse.Failure(FailureKind.UNAVAILABLE, null)
 private const val QUEUED_AT = "2026-11-23T10:00:00Z"
+private const val APP_MODULE_DISABLED =
+    """{"error":{"code":"app_module_disabled","message":"Database d1 is closed."}}"""
 
 private fun success(body: String = "{}", status: Int = 200) = ApiResponse.Success(status, body)
 
@@ -322,6 +334,70 @@ class QueueReplayTest {
         runCurrent()
         assertTrue(layer.queued().writes.isEmpty())
         assertTrue(layer.queued().failures.isEmpty())
+    }
+
+    /**
+     * Replays what [layer] holds through the window's own sender and the real client, against a server that answers
+     * the paths in [refused] with [status] and [APP_MODULE_DISABLED], and every other with 200; returns what it sent.
+     * The engine answers on its own threads, so the end of the replay is awaited in real time.
+     */
+    private suspend fun replayedAgainst(
+        layer: OfflineLayer,
+        refused: Set<String>,
+        status: HttpStatusCode,
+    ): List<String> {
+        val sent = mutableListOf<String>()
+        val engine = MockEngine { request ->
+            sent += "${request.method.value} ${request.url.encodedPath}"
+            val json = headersOf(HttpHeaders.ContentType, "application/json")
+            if (request.url.encodedPath in refused) {
+                respond(APP_MODULE_DISABLED, status, json)
+            } else {
+                respond("{}", HttpStatusCode.OK, json)
+            }
+        }
+        AuthenticatedApi(ApiClient(engine), InMemorySessionStorage().apply { save(QUEUE_SESSION) }, offline = layer) {}
+        withContext(Dispatchers.Default) {
+            withTimeout(10.seconds) { while (layer.queued().writes.isNotEmpty()) delay(10.milliseconds) }
+        }
+        return sent
+    }
+
+    @Test fun `a write that a switched-off app module refuses is dropped as not found and the replay goes on`() =
+        runTest {
+            val layer = layer()
+            offline(layer)
+            layer.write(patch)
+            layer.write(ApiRequest(HttpMethod.Patch, "/api/items/i2", body = """{"properties":{"name":"B"}}"""))
+
+            val sent = replayedAgainst(layer, refused = setOf("/api/items/i1"), status = HttpStatusCode.Forbidden)
+
+            assertEquals(listOf("PATCH /api/items/i1", "PATCH /api/items/i2"), sent)
+            assertTrue(layer.queued().writes.isEmpty())
+            assertEquals(FailureKind.NOT_FOUND, layer.queued().failures.single().kind)
+        }
+
+    @Test fun `with the app module on the same writes are done and nothing fails`() = runTest {
+        val layer = layer()
+        offline(layer)
+        layer.write(patch)
+
+        val sent = replayedAgainst(layer, refused = emptySet(), status = HttpStatusCode.Forbidden)
+
+        assertEquals(listOf("PATCH /api/items/i1"), sent)
+        assertTrue(layer.queued().writes.isEmpty())
+        assertTrue(layer.queued().failures.isEmpty())
+    }
+
+    @Test fun `a delete that a switched-off app module refuses is not counted as done`() = runTest {
+        val layer = layer()
+        offline(layer)
+        layer.write(ApiRequest(HttpMethod.Delete, "/api/items/i1"))
+
+        replayedAgainst(layer, refused = setOf("/api/items/i1"), status = HttpStatusCode.Forbidden)
+
+        assertTrue(layer.queued().writes.isEmpty())
+        assertEquals(FailureKind.NOT_FOUND, layer.queued().failures.single().kind)
     }
 
     @Test fun `changing an item that is gone is dropped as not found`() = runTest {
