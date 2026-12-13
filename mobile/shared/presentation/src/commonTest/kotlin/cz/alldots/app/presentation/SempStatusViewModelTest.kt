@@ -422,18 +422,20 @@ class SempStatusViewModelTest : MainDispatcherTest() {
             vm.close()
         }
 
-    @Test fun `a status that failed to open stays failed through a failing change and recovers on an answering one`() =
+    @Test fun `a status that failed to open shows the failure of a failing change and recovers on an answering one`() =
         runTest(dispatcher) {
             val changes = MutableSharedFlow<Unit>()
             val fake = FakeSempStatusRepository(reportAnswer = sempFailure(FailureKind.UNAVAILABLE))
             val vm = status(fake, changes = changes)
             runCurrent()
             assertEquals(SempStatusPhase.ERROR, vm.state.value.phase)
+            assertEquals(FailureKind.UNAVAILABLE, vm.state.value.failure)
 
+            fake.reportAnswer = sempFailure(FailureKind.REJECTED)
             changes.emit(Unit)
             runCurrent()
             assertEquals(SempStatusPhase.ERROR, vm.state.value.phase)
-            assertEquals(FailureKind.UNAVAILABLE, vm.state.value.failure)
+            assertEquals(FailureKind.REJECTED, vm.state.value.failure)
 
             fake.reportAnswer = RepositoryResult.Content(REPORT_WITHOUT_TRANSCRIPTS)
             changes.emit(Unit)
@@ -441,6 +443,126 @@ class SempStatusViewModelTest : MainDispatcherTest() {
             assertEquals(SempStatusPhase.READY, vm.state.value.phase)
             assertEquals(listOf("p1"), vm.state.value.issues.map { it.id })
             assertEquals(3, fake.reportCalls)
+            vm.close()
+        }
+
+    @Test fun `a change that cuts in on the first read that then fails ends in that failure and not in the loading`() =
+        runTest(dispatcher) {
+            val changes = MutableSharedFlow<Unit>()
+            val fake = FakeSempStatusRepository(reportAnswer = sempFailure(FailureKind.UNAVAILABLE))
+            val gate = CompletableDeferred<Unit>()
+            fake.holdNextReport = gate
+            val vm = status(fake, changes = changes)
+            runCurrent()
+            assertEquals(SempStatusPhase.LOADING, vm.state.value.phase)
+            assertEquals(1, fake.reportCalls)
+
+            changes.emit(Unit)
+            runCurrent()
+
+            assertEquals(2, fake.reportCalls)
+            assertEquals(SempStatusPhase.ERROR, vm.state.value.phase)
+            assertEquals(FailureKind.UNAVAILABLE, vm.state.value.failure)
+            gate.complete(Unit)
+            runCurrent()
+            assertEquals(SempStatusPhase.ERROR, vm.state.value.phase)
+            vm.close()
+        }
+
+    @Test fun `a change that cuts in on a retry that then fails ends in that failure and not in the loading`() =
+        runTest(dispatcher) {
+            val changes = MutableSharedFlow<Unit>()
+            val fake = FakeSempStatusRepository(reportAnswer = sempFailure(FailureKind.UNAVAILABLE))
+            val vm = status(fake, changes = changes)
+            runCurrent()
+            assertEquals(SempStatusPhase.ERROR, vm.state.value.phase)
+
+            fake.holdNextReport = CompletableDeferred()
+            vm.onAction(SempStatusAction.Retry)
+            runCurrent()
+            assertEquals(SempStatusPhase.LOADING, vm.state.value.phase)
+
+            fake.reportAnswer = sempFailure(FailureKind.REJECTED)
+            changes.emit(Unit)
+            runCurrent()
+
+            assertEquals(3, fake.reportCalls)
+            assertEquals(SempStatusPhase.ERROR, vm.state.value.phase)
+            assertEquals(FailureKind.REJECTED, vm.state.value.failure)
+            vm.close()
+        }
+
+    @Test fun `a quiet read that throws keeps the report on screen and the next one that answers replaces it`() =
+        runTest(dispatcher) {
+            val changes = MutableSharedFlow<Unit>()
+            val fake = FakeSempStatusRepository(reportAnswer = RepositoryResult.Content(REPORT_WITH_TRANSCRIPTS))
+            val vm = status(fake, changes = changes)
+            runCurrent()
+            val shown = vm.state.value
+            assertEquals(SempStatusPhase.READY, shown.phase)
+
+            fake.reportError = IllegalStateException("The report could not be read.")
+            changes.emit(Unit)
+            runCurrent()
+
+            assertEquals(2, fake.reportCalls)
+            assertEquals(shown, vm.state.value)
+
+            fake.reportError = null
+            fake.reportAnswer = RepositoryResult.Content(REPORT_WITHOUT_TRANSCRIPTS)
+            changes.emit(Unit)
+            runCurrent()
+
+            assertEquals(listOf("p1"), vm.state.value.issues.map { it.id })
+            vm.close()
+        }
+
+    @Test fun `a read that throws before any report was shown ends in the error phase without a reason`() =
+        runTest(dispatcher) {
+            val changes = MutableSharedFlow<Unit>()
+            val fake = FakeSempStatusRepository(reportAnswer = RepositoryResult.Content(REPORT_WITHOUT_TRANSCRIPTS))
+            fake.reportError = IllegalStateException("The report could not be read.")
+            val vm = status(fake, changes = changes)
+            runCurrent()
+            assertEquals(SempStatusPhase.ERROR, vm.state.value.phase)
+            assertNull(vm.state.value.failure)
+
+            vm.onAction(SempStatusAction.Retry)
+            assertEquals(SempStatusPhase.LOADING, vm.state.value.phase)
+            runCurrent()
+            assertEquals(SempStatusPhase.ERROR, vm.state.value.phase)
+            assertNull(vm.state.value.failure)
+
+            fake.holdNextReport = CompletableDeferred()
+            vm.onAction(SempStatusAction.Retry)
+            runCurrent()
+            assertEquals(SempStatusPhase.LOADING, vm.state.value.phase)
+            changes.emit(Unit)
+            runCurrent()
+            assertEquals(SempStatusPhase.ERROR, vm.state.value.phase)
+            assertNull(vm.state.value.failure)
+
+            fake.reportError = null
+            vm.onAction(SempStatusAction.Retry)
+            runCurrent()
+            assertEquals(SempStatusPhase.READY, vm.state.value.phase)
+            vm.close()
+        }
+
+    @Test fun `a fix that is followed by a report that throws ends in the error phase without a reason`() =
+        runTest(dispatcher) {
+            val fake = FakeSempStatusRepository(
+                reportAnswer = RepositoryResult.Content(report(problem("p1", SempProblemAction.RetryRun("r1")))),
+            )
+            val vm = status(fake)
+            runCurrent()
+
+            fake.reportError = IllegalStateException("The report could not be read.")
+            vm.onAction(SempStatusAction.Fix("p1"))
+            runCurrent()
+
+            assertEquals(SempStatusPhase.ERROR, vm.state.value.phase)
+            assertNull(vm.state.value.failure)
             vm.close()
         }
 

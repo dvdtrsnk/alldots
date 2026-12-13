@@ -11,10 +11,9 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -22,8 +21,6 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -339,13 +336,16 @@ class QueueReplayTest {
     /**
      * Replays what [layer] holds through the window's own sender and the real client, against a server that answers
      * the paths in [refused] with [status] and [APP_MODULE_DISABLED], and every other with 200; returns what it sent.
-     * The engine answers on its own threads, so the end of the replay is awaited in real time.
+     * The replay is over when the queue's status shows nothing waiting; the engine answers on its own threads, and the
+     * test scheduler is told when each answer is back, so nothing here waits for a stretch of time.
      */
     private suspend fun replayedAgainst(
         layer: OfflineLayer,
         refused: Set<String>,
         status: HttpStatusCode,
     ): List<String> {
+        // The status starts at nothing waiting, so a replay is told by it falling from what the queue holds.
+        check(layer.writes.status.value.waiting > 0) { "Nothing waits in the queue to be replayed." }
         val sent = mutableListOf<String>()
         val engine = MockEngine { request ->
             sent += "${request.method.value} ${request.url.encodedPath}"
@@ -357,9 +357,7 @@ class QueueReplayTest {
             }
         }
         AuthenticatedApi(ApiClient(engine), InMemorySessionStorage().apply { save(QUEUE_SESSION) }, offline = layer) {}
-        withContext(Dispatchers.Default) {
-            withTimeout(10.seconds) { while (layer.queued().writes.isNotEmpty()) delay(10.milliseconds) }
-        }
+        layer.writes.status.first { it.waiting == 0 }
         return sent
     }
 
