@@ -122,29 +122,31 @@ final class PreviewSupportTests: XCTestCase {
         await again.value
     }
 
-    func testChoosingThePreviewInTheDebugMenuSignsTheUserInAfterwards() async throws {
+    func testChoosingThePreviewWhileTheFormShowsSignsTheUserInOnceAndAgainAfterEachChange() async throws {
         let (models, environment) = models(selected: .production)
         let login = ScriptedLoginScreenModel(state: .editing(resetRequested: false))
         models.scriptedLogin = login
         let support = support { _ in true }
+        let expected = LoginAction.signIn(email: configuration.email, password: configuration.password)
 
-        await support.signInIfNeeded(models: models)
+        let watching = Task { await support.watch(models: models) }
+        defer { watching.cancel() }
+        try await Task.sleep(for: .milliseconds(300))
         XCTAssertEqual(login.actions, [], "Production is chosen: nobody is signed in")
         XCTAssertNil(support.bannerText)
 
-        environment.publish(.init(selected: .preview, isSwitching: true))
-        support.refresh(models: models)
-        XCTAssertEqual(support.bannerText, "PREVIEW T12 · 3")
-        let signingIn = Task { await support.signInIfNeeded(models: models) }
-        let expected = [LoginAction.signIn(email: configuration.email, password: configuration.password)]
-        try await Task.sleep(for: .milliseconds(100))
-        XCTAssertEqual(login.actions, [], "Nobody is signed in while the switch runs: it would go to the old backend")
         environment.publish(.init(selected: .preview, isSwitching: false))
-        try await eventually { login.actions == expected }
-        XCTAssertEqual(login.actions, expected)
+        try await eventually { login.actions == [expected] }
+        XCTAssertEqual(support.bannerText, "PREVIEW T12 · 3")
         login.publish(.signingIn(provider: nil))
         login.publish(.editing(resetRequested: false))
-        await signingIn.value
+        try await Task.sleep(for: .milliseconds(1_500))
+        XCTAssertEqual(login.actions, [expected], "A refused sign-in is not repeated while the choice stays")
+
+        environment.publish(.init(selected: .development, isSwitching: false))
+        try await Task.sleep(for: .milliseconds(1_200))
+        environment.publish(.init(selected: .preview, isSwitching: false))
+        try await eventually { login.actions == [expected, expected] }
     }
 
     func testNoSignInHappensOnceTheAppWentBackToProduction() async {

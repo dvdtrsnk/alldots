@@ -54,4 +54,24 @@ final class PreviewConfigurationTests: XCTestCase {
     func testNormalBuildInfoHasNoPreview() {
         XCTAssertNil(PreviewConfiguration(info: [:]))
     }
+
+    func testTheLocalAddressIsKeptOnlyForLoopbackHTTP() throws {
+        let loopback = ["AlldotsPreviewLocalServerURL": "http://127.0.0.1:4100"]
+        let local = try XCTUnwrap(PreviewConfiguration(info: info(loopback)))
+        XCTAssertEqual(local.localServerURL, "http://127.0.0.1:4100")
+        for other in ["https://127.0.0.1:4100", "http://mini.example:4100", "garbage"] {
+            let configuration = try XCTUnwrap(PreviewConfiguration(info: info(["AlldotsPreviewLocalServerURL": other])))
+            XCTAssertNil(configuration.localServerURL, other)
+        }
+    }
+
+    func testTheFirstAddressThatAnswersIsChosenAndTheOtherOneIsTheFallback() throws {
+        let configuration = try XCTUnwrap(
+            PreviewConfiguration(info: info(["AlldotsPreviewLocalServerURL": "http://127.0.0.1:4100"]))
+        )
+        let publicURL = "https://mini.example.ts.net:44100"
+        XCTAssertEqual(configuration.reaching { _ in true }.serverURL, publicURL)
+        XCTAssertEqual(configuration.reaching { $0.hasPrefix("http://") }.serverURL, "http://127.0.0.1:4100")
+        XCTAssertEqual(configuration.reaching { _ in false }.serverURL, publicURL)
+    }
 }

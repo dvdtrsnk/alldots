@@ -16,8 +16,6 @@ final class PreviewSupport: ObservableObject {
 
     // MARK: - Properties
     let configuration: PreviewConfiguration?
-    /// Whether the sign-in form is on screen, which the form reports; the debug menu's closing signs in only then.
-    var signedOutVisible = false
     private let answers: @Sendable (String) async -> Bool
     private var starting: Task<Void, Never>?
     private var isSigningIn = false
@@ -75,20 +73,33 @@ final class PreviewSupport: ObservableObject {
     }
 
     // MARK: - Sign-in
-    /// Signs the preview user in while the preview is the chosen deployment: at launch, and again each time the
-    /// sign-in form shows or the debug menu closes on it, so that choosing the preview there opens the app as the
-    /// preview user. The preview user is created with the preview's database and exists nowhere else; the sign-in is
-    /// the ordinary one, so a refused sign-in shows on the form as any other.
+    /// Runs while the sign-in form is on screen: signs the preview user in at once when the preview is the chosen
+    /// deployment, and again whenever the choice becomes the preview, which the debug menu does by storing it after
+    /// the sign-out it needs. The choice is read from the stored value each second, so no sheet or screen event has
+    /// to be seen. A refused sign-in is not repeated until the choice changes.
+    func watch(models: any ScreenModelFactory) async {
+        guard configuration != nil else { return }
+        var wasPreview = false
+        while !Task.isCancelled {
+            await start(models: models)
+            refresh(models: models)
+            let isPreview = selected == .preview
+            if isPreview, !wasPreview { await signInIfNeeded(models: models) }
+            wasPreview = isPreview
+            try? await Task.sleep(for: .seconds(1))
+        }
+    }
+
+    /// Signs the preview user in while the preview is the chosen deployment. The preview user is created with the
+    /// preview's database and exists nowhere else; the sign-in is the ordinary one, so a refused sign-in shows on
+    /// the form as any other.
     func signInIfNeeded(models: any ScreenModelFactory) async {
         guard let configuration, !isSigningIn else { return }
         await start(models: models)
-        isSigningIn = true
-        defer { isSigningIn = false }
-        // A switch signs out first and stores the choice last, so a sign-in sent before it ends goes to the old one.
-        let environment = models.makeServerEnvironment()
-        for await state in environment.states() where !state.isSwitching { break }
         refresh(models: models)
         guard selected == .preview else { return }
+        isSigningIn = true
+        defer { isSigningIn = false }
         let login = models.makeLogin()
         login.send(.signIn(email: configuration.email, password: configuration.password))
         // The model must stay alive until the sign-in ends: releasing it closes the Kotlin ViewModel and its work.

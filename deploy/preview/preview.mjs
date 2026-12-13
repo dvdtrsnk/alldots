@@ -531,6 +531,7 @@ function describe(entry) {
     slug: entry.slug,
     version: entry.version,
     url: entry.url,
+    localUrl: `http://127.0.0.1:${entry.port}`,
     port: entry.port,
     email: entry.email,
     password: entry.password,
