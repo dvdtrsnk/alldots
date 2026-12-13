@@ -20,6 +20,7 @@ struct RenderedRows: Equatable, CustomStringConvertible {
         let width = image.width
         let first = Int(Double(image.height) * top)
         let rows = Int(Double(image.height) * bottom) - first
+        guard rows > 0 else { return nil }
         var pixels = [UInt8](repeating: 0, count: width * rows * 4)
         let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
             guard

@@ -342,7 +342,6 @@ class QueueReplayTest {
     private suspend fun replayedAgainst(
         layer: OfflineLayer,
         refused: Set<String>,
-        status: HttpStatusCode,
     ): List<String> {
         // The status starts at nothing waiting, so a replay is told by it falling from what the queue holds.
         check(layer.writes.status.value.waiting > 0) { "Nothing waits in the queue to be replayed." }
@@ -351,7 +350,7 @@ class QueueReplayTest {
             sent += "${request.method.value} ${request.url.encodedPath}"
             val json = headersOf(HttpHeaders.ContentType, "application/json")
             if (request.url.encodedPath in refused) {
-                respond(APP_MODULE_DISABLED, status, json)
+                respond(APP_MODULE_DISABLED, HttpStatusCode.Forbidden, json)
             } else {
                 respond("{}", HttpStatusCode.OK, json)
             }
@@ -368,7 +367,7 @@ class QueueReplayTest {
             layer.write(patch)
             layer.write(ApiRequest(HttpMethod.Patch, "/api/items/i2", body = """{"properties":{"name":"B"}}"""))
 
-            val sent = replayedAgainst(layer, refused = setOf("/api/items/i1"), status = HttpStatusCode.Forbidden)
+            val sent = replayedAgainst(layer, refused = setOf("/api/items/i1"))
 
             assertEquals(listOf("PATCH /api/items/i1", "PATCH /api/items/i2"), sent)
             assertTrue(layer.queued().writes.isEmpty())
@@ -380,7 +379,7 @@ class QueueReplayTest {
         offline(layer)
         layer.write(patch)
 
-        val sent = replayedAgainst(layer, refused = emptySet(), status = HttpStatusCode.Forbidden)
+        val sent = replayedAgainst(layer, refused = emptySet())
 
         assertEquals(listOf("PATCH /api/items/i1"), sent)
         assertTrue(layer.queued().writes.isEmpty())
@@ -392,7 +391,7 @@ class QueueReplayTest {
         offline(layer)
         layer.write(ApiRequest(HttpMethod.Delete, "/api/items/i1"))
 
-        replayedAgainst(layer, refused = setOf("/api/items/i1"), status = HttpStatusCode.Forbidden)
+        replayedAgainst(layer, refused = setOf("/api/items/i1"))
 
         assertTrue(layer.queued().writes.isEmpty())
         assertEquals(FailureKind.NOT_FOUND, layer.queued().failures.single().kind)
