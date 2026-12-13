@@ -110,6 +110,26 @@ final class SharedSempValueMappingTests: XCTestCase {
         XCTAssertEqual(SempPhase(SharedSDK.SempAgentPhase.error, failure: .unavailable), .failure(.unavailable))
     }
 
+    func testTheStatusMapsWhetherTranscriptsAreSwitchedOn() {
+        for enabled in [true, false] {
+            let state = SharedSempStatusScreenModel.state(
+                SharedSDK.SempStatusState(
+                    phase: .ready,
+                    failure: nil,
+                    issues: [],
+                    services: [],
+                    resolved: [],
+                    historyOpen: true,
+                    transcriptsEnabled: enabled
+                )
+            )
+            XCTAssertEqual(
+                state,
+                CoreKit.SempStatusState(phase: .ready, historyOpen: true, transcriptsEnabled: enabled)
+            )
+        }
+    }
+
     func testAnApprovalMapsItsDescriptionRiskOriginAndDecision() {
         let item = SharedSDK.SempApprovalItem(
             id: "a1",

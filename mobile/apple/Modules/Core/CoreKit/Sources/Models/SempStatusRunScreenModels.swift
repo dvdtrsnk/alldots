@@ -99,19 +99,23 @@ public struct SempStatusState: Equatable, Sendable {
     public var services: [SempServiceRow]
     public var resolved: [SempResolvedRow]
     public var historyOpen: Bool
+    /// Whether the Transcripts app module is switched on, which the icon of a transcription problem depends on.
+    public var transcriptsEnabled: Bool
 
     public init(
         phase: SempPhase,
         issues: [SempIssue] = [],
         services: [SempServiceRow] = [],
         resolved: [SempResolvedRow] = [],
-        historyOpen: Bool = false
+        historyOpen: Bool = false,
+        transcriptsEnabled: Bool = false
     ) {
         self.phase = phase
         self.issues = issues
         self.services = services
         self.resolved = resolved
         self.historyOpen = historyOpen
+        self.transcriptsEnabled = transcriptsEnabled
     }
 }
 

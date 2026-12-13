@@ -63,7 +63,8 @@ extension SharedMeetingScreenModel {
             suggestions: state.suggestions.map(suggestionRow),
             recordings: state.recordings.map(RecordingRow.init),
             working: state.working,
-            writeFailure: state.writeFailure.map(Failed.init)
+            writeFailure: state.writeFailure.map(Failed.init),
+            transcriptsEnabled: state.transcriptsEnabled
         )
     }
 

@@ -1,6 +1,7 @@
 package cz.alldots.app.presentation
 
 import androidx.lifecycle.viewModelScope
+import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.EditSempProjectAgent
 import cz.alldots.app.domain.LoadSempStatus
@@ -14,6 +15,8 @@ import cz.alldots.app.domain.SempStatusReport
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 
 enum class SempStatusPhase { LOADING, READY, ERROR }
@@ -45,6 +48,10 @@ data class SempServiceRow(val key: String, val name: String, val failingSince: S
 
 data class SempResolvedRow(val id: String, val title: String, val resolvedAt: String)
 
+/**
+ * The status of Semp. [transcriptsEnabled] is whether the Transcripts app module is switched on, which is what the icon
+ * of a transcription problem depends on; it is `false` until the window has learned the app modules.
+ */
 data class SempStatusState(
     val phase: SempStatusPhase = SempStatusPhase.LOADING,
     val failure: FailureKind? = null,
@@ -52,6 +59,7 @@ data class SempStatusState(
     val services: List<SempServiceRow> = emptyList(),
     val resolved: List<SempResolvedRow> = emptyList(),
     val historyOpen: Boolean = false,
+    val transcriptsEnabled: Boolean = false,
 )
 
 sealed interface SempStatusAction {
@@ -88,6 +96,7 @@ internal class SempStatusFixes(
 class SempStatusViewModel internal constructor(
     private val load: LoadSempStatus,
     private val fixes: SempStatusFixes,
+    enabledAppModules: Flow<Set<AppModuleKey>> = emptyFlow(),
 ) : ScreenViewModel<SempStatusState, SempStatusAction, SempStatusEffect>(SempStatusState()) {
     private var loadJob: Job? = null
     private var report: SempStatusReport? = null
@@ -95,6 +104,9 @@ class SempStatusViewModel internal constructor(
     private val failed = mutableSetOf<String>()
 
     init {
+        followAppModule(enabledAppModules, AppModuleKey.TRANSCRIPTS) { enabled ->
+            update { it.copy(transcriptsEnabled = enabled) }
+        }
         read(silent = false)
     }
 

@@ -1,13 +1,17 @@
 package cz.alldots.app.presentation
 
 import androidx.lifecycle.ViewModelStore
+import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.LoadOverview
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SessionStatus
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
@@ -25,6 +29,9 @@ class OverviewViewModelTest : MainDispatcherTest() {
         repository: ScriptedOverviewRepository,
         auth: FakeAuthRepository = SIGNED_IN,
     ) = overviewFactory(overview = repository, auth = auth).overviewViewModel()
+
+    private fun withApps(repository: ScriptedOverviewRepository, enabled: Flow<Set<AppModuleKey>>) =
+        OverviewViewModel(LoadOverview(repository), SIGNED_IN, emptyFlow(), enabled)
 
     private val loaded = OverviewState(
         phase = OverviewPhase.CONTENT,
@@ -236,6 +243,46 @@ class OverviewViewModelTest : MainDispatcherTest() {
         runCurrent()
         assertEquals(2, repository.calls)
         assertEquals(7, vm.state.value.mailUnread)
+        vm.close()
+    }
+
+    @Test fun `transcripts count as off until the window reports them on and follow every switch after that`() =
+        runTest(dispatcher) {
+            val enabled = MutableStateFlow(emptySet<AppModuleKey>())
+            val vm = withApps(ScriptedOverviewRepository({ CONTENT }), enabled)
+            runCurrent()
+            assertEquals(loaded, vm.state.value)
+
+            enabled.value = setOf(AppModuleKey.BOOKS, AppModuleKey.TRANSCRIPTS)
+            runCurrent()
+            assertEquals(loaded.copy(transcriptsEnabled = true), vm.state.value)
+
+            enabled.value = setOf(AppModuleKey.BOOKS)
+            runCurrent()
+            assertEquals(loaded, vm.state.value)
+            vm.close()
+        }
+
+    @Test fun `the switch of transcripts survives a failed load a retry and a refresh`() = runTest(dispatcher) {
+        val enabled = MutableStateFlow(setOf(AppModuleKey.TRANSCRIPTS))
+        val repository = ScriptedOverviewRepository(
+            { RepositoryResult.Failure(FailureKind.UNAVAILABLE) },
+            { CONTENT },
+            { CONTENT },
+        )
+        val vm = withApps(repository, enabled)
+        runCurrent()
+        val failed = OverviewState(OverviewPhase.ERROR, FailureKind.UNAVAILABLE, transcriptsEnabled = true)
+        assertEquals(failed, vm.state.value)
+
+        vm.onAction(OverviewAction.Retry)
+        assertEquals(OverviewState(accountEmail = "a@b.cz", transcriptsEnabled = true), vm.state.value)
+        runCurrent()
+        assertEquals(loaded.copy(transcriptsEnabled = true), vm.state.value)
+
+        vm.onAction(OverviewAction.Refresh)
+        runCurrent()
+        assertEquals(loaded.copy(transcriptsEnabled = true), vm.state.value)
         vm.close()
     }
 }

@@ -27,6 +27,14 @@ final class SharedJournalMappingTests: XCTestCase {
         XCTAssertEqual(state.quarters, [])
     }
 
+    func testStateMapsWhetherTranscriptsAreSwitchedOn() {
+        for enabled in [true, false] {
+            let state = SharedJournalScreenModel.state(JournalKotlin.state(.content, transcriptsEnabled: enabled))
+            XCTAssertEqual(state.transcriptsEnabled, enabled)
+        }
+        XCTAssertFalse(SharedJournalScreenModel.state(JournalKotlin.state(.loading)).transcriptsEnabled)
+    }
+
     func testStateMapsTheShownPeriodOrItsAbsence() {
         XCTAssertNil(SharedJournalScreenModel.state(JournalKotlin.state(.loading)).shown)
         let shown = SharedSDK.JournalSelection(kind: .day, start: "2026-10-15")

@@ -10,6 +10,7 @@ extension AppModuleKey {
         case .books: String(localized: "modules.books.name", bundle: .module)
         case .movies: String(localized: "modules.movies.name", bundle: .module)
         case .recipes: String(localized: "modules.recipes.name", bundle: .module)
+        case .transcripts: String(localized: "modules.transcripts.name", bundle: .module)
         }
     }
 
@@ -19,6 +20,7 @@ extension AppModuleKey {
         case .books: String(localized: "modules.books.description", bundle: .module)
         case .movies: String(localized: "modules.movies.description", bundle: .module)
         case .recipes: String(localized: "modules.recipes.description", bundle: .module)
+        case .transcripts: String(localized: "modules.transcripts.description", bundle: .module)
         }
     }
 
@@ -28,6 +30,7 @@ extension AppModuleKey {
         case .books: "books.vertical"
         case .movies: "film"
         case .recipes: "fork.knife"
+        case .transcripts: "waveform"
         }
     }
 
@@ -36,6 +39,7 @@ extension AppModuleKey {
         case .books: .brown
         case .movies: .indigo
         case .recipes: .orange
+        case .transcripts: .teal
         }
     }
 
@@ -45,6 +49,7 @@ extension AppModuleKey {
         case .books: "books"
         case .movies: "movies"
         case .recipes: "recipes"
+        case .transcripts: "transcripts"
         }
     }
 }

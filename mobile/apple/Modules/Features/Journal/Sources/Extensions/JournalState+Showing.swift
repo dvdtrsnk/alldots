@@ -15,7 +15,8 @@ extension JournalState {
             events: content.events,
             birthdays: content.birthdays,
             inbox: content.inbox,
-            shown: content.shown
+            shown: content.shown,
+            transcriptsEnabled: transcriptsEnabled
         )
     }
 }

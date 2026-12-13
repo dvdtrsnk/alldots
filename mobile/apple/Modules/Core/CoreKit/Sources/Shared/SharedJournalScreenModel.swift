@@ -60,7 +60,8 @@ extension SharedJournalScreenModel {
             shown: state.shown.map(JournalSelection.init),
             before: state.before.map(JournalPeriodContent.init),
             after: state.after.map(JournalPeriodContent.init),
-            attachment: state.attachment.map(AttachmentPreview.init)
+            attachment: state.attachment.map(AttachmentPreview.init),
+            transcriptsEnabled: state.transcriptsEnabled
         )
     }
 

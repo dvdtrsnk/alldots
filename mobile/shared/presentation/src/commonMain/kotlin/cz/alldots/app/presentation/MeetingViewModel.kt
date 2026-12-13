@@ -1,6 +1,7 @@
 package cz.alldots.app.presentation
 
 import androidx.lifecycle.viewModelScope
+import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.core.ItemKind
 import cz.alldots.app.core.MeetingTaskStatus
 import cz.alldots.app.domain.ItemRepository
@@ -22,6 +23,9 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
+
+/** What a list of the page that is not read answers. */
+private val NOTHING_READ = RepositoryResult.Content(emptyList<Nothing>())
 
 /** What the page of an event reads in one go. */
 private class MeetingData(
@@ -45,6 +49,7 @@ class MeetingViewModel internal constructor(
     private val recordings: RecordingsRepository,
     private val transcripts: TranscriptRepository,
     changes: Flow<Unit> = emptyFlow(),
+    enabledAppModules: Flow<Set<AppModuleKey>> = emptyFlow(),
 ) : ScreenViewModel<MeetingState, MeetingAction, MeetingEffect>(MeetingState()) {
     private var loadJob: Job? = null
     private var pollJob: Job? = null
@@ -54,6 +59,7 @@ class MeetingViewModel internal constructor(
 
     init {
         reloadOnChanges(changes) { onAction(MeetingAction.Refresh) }
+        followAppModule(enabledAppModules, AppModuleKey.TRANSCRIPTS, ::transcriptsSwitched)
         read(showWait = true)
     }
 
@@ -99,10 +105,26 @@ class MeetingViewModel internal constructor(
         }
     }
 
+    /**
+     * The suggestions and the recordings belong to Transcripts: switched on, they are read again, and switched off,
+     * they leave the page and stay unread. Before the first read there is nothing to read again.
+     */
+    private fun transcriptsSwitched(enabled: Boolean) {
+        update {
+            if (enabled) {
+                it.copy(transcriptsEnabled = true)
+            } else {
+                it.copy(transcriptsEnabled = false, suggestions = emptyList(), recordings = emptyList())
+            }
+        }
+        if (enabled && loadJob != null) onAction(MeetingAction.Refresh)
+        if (!enabled) pollJob?.cancel()
+    }
+
     private fun read(showWait: Boolean) {
         loadJob?.cancel()
         pollJob?.cancel()
-        update { if (showWait) MeetingState() else it }
+        update { if (showWait) MeetingState(transcriptsEnabled = it.transcriptsEnabled) else it }
         loadJob = viewModelScope.launch {
             val result = answer { load() }
             ensureActive()
@@ -110,7 +132,11 @@ class MeetingViewModel internal constructor(
                 when (result) {
                     is Answer.Done -> result.value.toState(it)
                     is Answer.Rejected ->
-                        if (it.phase == MeetingPhase.CONTENT) it else MeetingState(MeetingPhase.ERROR, result.kind)
+                        if (it.phase == MeetingPhase.CONTENT) {
+                            it
+                        } else {
+                            MeetingState(MeetingPhase.ERROR, result.kind, transcriptsEnabled = it.transcriptsEnabled)
+                        }
                 }
             }
             if (state.value.recordings.any { it.processing }) schedulePoll()
@@ -139,8 +165,10 @@ class MeetingViewModel internal constructor(
         return coroutineScope {
             val event = async { details.load(ItemKind.EVENT, page) }
             val tasks = async { meetings.tasks(page) }
-            val suggestions = async { meetings.suggestions(page) }
-            val recorded = async { recordings.list(page) }
+            // Transcripts routes answer not found while the app module is off, which would fail the whole page.
+            val transcribed = state.value.transcriptsEnabled
+            val suggestions = async { if (transcribed) meetings.suggestions(page) else NOTHING_READ }
+            val recorded = async { if (transcribed) recordings.list(page) else NOTHING_READ }
             combine(event.await(), tasks.await(), suggestions.await(), recorded.await())
         }
     }
@@ -214,8 +242,13 @@ private fun MeetingData.toState(current: MeetingState): MeetingState = current.c
     companyName = event.company?.title,
     people = event.people.map { MeetingPersonRow(it.id, it.title) },
     tasks = tasks.map { MeetingTaskRow(it.id, it.title, it.status, it.detail, busy = false) },
-    suggestions = suggestions.map {
-        MeetingSuggestionRow(it.transcriptId, it.actionItemId, it.text, it.ownerLabel, it.due, busy = false)
+    // A read that began while Transcripts was on may end after it was switched off.
+    suggestions = if (current.transcriptsEnabled) {
+        suggestions.map {
+            MeetingSuggestionRow(it.transcriptId, it.actionItemId, it.text, it.ownerLabel, it.due, busy = false)
+        }
+    } else {
+        emptyList()
     },
-    recordings = recordings.map { it.toRow() },
+    recordings = if (current.transcriptsEnabled) recordings.map { it.toRow() } else emptyList(),
 )

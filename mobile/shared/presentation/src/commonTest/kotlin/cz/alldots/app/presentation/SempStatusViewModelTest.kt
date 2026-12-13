@@ -1,5 +1,6 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SempProblem
@@ -11,6 +12,9 @@ import cz.alldots.app.domain.SempStatusReport
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -51,7 +55,14 @@ class SempStatusViewModelTest : MainDispatcherTest() {
         runs: FakeSempRunRepository = FakeSempRunRepository(),
         chats: FakeSempRepository = FakeSempRepository(),
         agent: FakeSempProjectAgentRepository = FakeSempProjectAgentRepository(),
-    ) = sempFactory(chats = chats, status = fake, runs = runs, agent = agent).statusViewModel()
+        enabledAppModules: Flow<Set<AppModuleKey>> = emptyFlow(),
+    ) = sempFactory(
+        chats = chats,
+        status = fake,
+        runs = runs,
+        agent = agent,
+        enabledAppModules = enabledAppModules,
+    ).statusViewModel()
 
     private fun TestScope.effectsOf(vm: SempStatusViewModel): List<SempStatusEffect> {
         val list = mutableListOf<SempStatusEffect>()
@@ -265,4 +276,40 @@ class SempStatusViewModelTest : MainDispatcherTest() {
         assertEquals(SempStatusPhase.LOADING, vm.state.value.phase)
         assertTrue(vm.state.value.issues.isEmpty())
     }
+
+    @Test fun `transcripts count as off until the window reports them on and follow every switch after that`() =
+        runTest(dispatcher) {
+            val enabled = MutableStateFlow(emptySet<AppModuleKey>())
+            val fake = FakeSempStatusRepository(reportAnswer = RepositoryResult.Content(report()))
+            val vm = status(fake, enabledAppModules = enabled)
+            runCurrent()
+            assertFalse(vm.state.value.transcriptsEnabled)
+
+            enabled.value = setOf(AppModuleKey.BOOKS, AppModuleKey.TRANSCRIPTS)
+            runCurrent()
+            assertTrue(vm.state.value.transcriptsEnabled)
+
+            enabled.value = setOf(AppModuleKey.BOOKS)
+            runCurrent()
+            assertFalse(vm.state.value.transcriptsEnabled)
+            vm.close()
+        }
+
+    @Test fun `the switch of transcripts stays through a failed read and its retry`() =
+        runTest(dispatcher) {
+            val enabled = MutableStateFlow(setOf(AppModuleKey.TRANSCRIPTS))
+            val fake = FakeSempStatusRepository(reportAnswer = RepositoryResult.Failure(FailureKind.UNAVAILABLE))
+            val vm = status(fake, enabledAppModules = enabled)
+            runCurrent()
+            assertEquals(SempStatusPhase.ERROR, vm.state.value.phase)
+            assertTrue(vm.state.value.transcriptsEnabled)
+
+            fake.reportAnswer = RepositoryResult.Content(report())
+            vm.onAction(SempStatusAction.Retry)
+            runCurrent()
+
+            assertEquals(SempStatusPhase.READY, vm.state.value.phase)
+            assertTrue(vm.state.value.transcriptsEnabled)
+            vm.close()
+        }
 }

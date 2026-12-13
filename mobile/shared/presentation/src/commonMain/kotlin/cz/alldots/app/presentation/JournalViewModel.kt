@@ -1,6 +1,7 @@
 package cz.alldots.app.presentation
 
 import androidx.lifecycle.viewModelScope
+import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.CalendarDay
 import cz.alldots.app.domain.InboxAttachment
@@ -45,6 +46,7 @@ class JournalViewModel internal constructor(
     private val loadPeriod: LoadJournalPeriod,
     openAttachment: OpenInboxAttachment,
     changes: Flow<Unit> = emptyFlow(),
+    enabledAppModules: Flow<Set<AppModuleKey>> = emptyFlow(),
 ) : ScreenViewModel<JournalState, JournalAction, JournalEffect>(initialState(initialDay)) {
     private var loadJob: Job? = null
     private var prefetchJob: Job? = null
@@ -65,6 +67,9 @@ class JournalViewModel internal constructor(
     private var around: CalendarDay = CalendarDay.parse(state.value.selection.start) ?: FALLBACK_DAY
 
     init {
+        followAppModule(enabledAppModules, AppModuleKey.TRANSCRIPTS) { enabled ->
+            update { it.copy(transcriptsEnabled = enabled) }
+        }
         // After a write elsewhere in the window, what the shown period lists around its page (its weeks, quarters,
         // events, birthdays and Inbox) is read again. The page and the axis stay as they are, and a load already running is
         // not interrupted.

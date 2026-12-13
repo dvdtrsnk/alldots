@@ -2209,6 +2209,38 @@
         }
       }
     },
+    "modules.transcripts.description" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your recordings and what was said in them"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tvé nahrávky a co v nich zaznělo"
+          }
+        }
+      }
+    },
+    "modules.transcripts.name" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Transcripts"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Přepisy"
+          }
+        }
+      }
+    },
     "notifications.approvals" : {
       "localizations" : {
         "cs" : {

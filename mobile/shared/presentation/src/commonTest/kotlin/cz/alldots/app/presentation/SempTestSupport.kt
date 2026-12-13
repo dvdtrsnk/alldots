@@ -1,5 +1,6 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SempApproval
@@ -54,6 +55,8 @@ import cz.alldots.app.domain.SempTickHeader
 import cz.alldots.app.domain.SempToolGrant
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.withContext
 
 fun sempContent(): RepositoryResult.Content<Unit> = RepositoryResult.Content(Unit)
@@ -401,4 +404,5 @@ fun sempFactory(
     approvals: FakeSempApprovalRepository = FakeSempApprovalRepository(),
     agent: FakeSempProjectAgentRepository = FakeSempProjectAgentRepository(),
     session: SempSession = SempSession(),
-) = SempViewModelFactory(chats, status, runs, approvals, agent, session)
+    enabledAppModules: Flow<Set<AppModuleKey>> = emptyFlow(),
+) = SempViewModelFactory(chats, status, runs, approvals, agent, session, enabledAppModules)

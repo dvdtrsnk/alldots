@@ -71,6 +71,7 @@ extension SharedAppModulesSettingsScreenModel {
         case .books: .books
         case .movies: .movies
         case .recipes: .recipes
+        case .transcripts: .transcripts
         }
     }
 
@@ -79,6 +80,7 @@ extension SharedAppModulesSettingsScreenModel {
         case .books: .books
         case .movies: .movies
         case .recipes: .recipes
+        case .transcripts: .transcripts
         }
     }
 
