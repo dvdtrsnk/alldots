@@ -109,7 +109,7 @@ extension TranscriptScreen {
                 viewModel.send(.follow(itemId: item.id))
             }
         } label: {
-            Text(actionLabel(item, done: done))
+            Text(actionLabel(item, done: done), bundle: .module)
         }
         .buttonStyle(.bordered)
         .tint(done ? .green : Theme.Colors.accent)

@@ -74,7 +74,7 @@ private extension TrashScreen {
             )
         case .content:
             if isEmpty {
-                StatusView(.empty(message: Text(emptyText), systemImage: "trash"))
+                StatusView(.empty(message: Text(emptyText, bundle: .module), systemImage: "trash"))
             } else {
                 list
             }
