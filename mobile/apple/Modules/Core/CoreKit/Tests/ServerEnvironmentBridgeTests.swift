@@ -14,6 +14,7 @@ final class ServerEnvironmentBridgeTests: XCTestCase {
         let cases: [(SharedSDK.ServerEnvironmentState, CoreKit.ServerEnvironmentState)] = [
             (kotlinState(.ready, .production), .init(selected: .production, isSwitching: false)),
             (kotlinState(.ready, .development), .init(selected: .development, isSwitching: false)),
+            (kotlinState(.ready, .preview), .init(selected: .preview, isSwitching: false)),
             (kotlinState(.switching, .development), .init(selected: .development, isSwitching: true))
         ]
         for (kotlin, swift) in cases {
@@ -24,7 +25,7 @@ final class ServerEnvironmentBridgeTests: XCTestCase {
     @MainActor
     func testEverySelectionMaps() throws {
         let cases: [(CoreKit.ServerEnvironment, SharedSDK.ServerEnvironment)] =
-            [(.production, .production), (.development, .development)]
+            [(.production, .production), (.development, .development), (.preview, .preview)]
         for (swift, kotlin) in cases {
             let select = try XCTUnwrap(
                 SharedServerEnvironmentScreenModel.action(.select(swift)) as? SharedSDK.ServerEnvironmentActionSelect
@@ -88,6 +89,34 @@ final class ServerEnvironmentBridgeTests: XCTestCase {
         XCTAssertNil(DefaultsServerEnvironmentStorage(defaults: defaults).load())
         DefaultsServerEnvironmentStorage(defaults: defaults).save(key: "development")
         XCTAssertEqual(DefaultsServerEnvironmentStorage(defaults: defaults).load(), "development")
+    }
+
+    func testAPreviewBuildForgetsTheChoiceOfAnEarlierBuildOnce() throws {
+        let suite = "ServerEnvironmentBridgeTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let first = PreviewConfiguration(
+            serverURL: "https://mini.example.ts.net:44100", label: "T1", iteration: 1, email: "a@b.test", password: "x"
+        )
+        let next = PreviewConfiguration(
+            serverURL: "https://mini.example.ts.net:44100", label: "T1", iteration: 2, email: "a@b.test", password: "x"
+        )
+        DefaultsServerEnvironmentStorage(defaults: defaults, preview: nil).save(key: "production")
+
+        XCTAssertNil(DefaultsServerEnvironmentStorage(defaults: defaults, preview: first).load())
+        DefaultsServerEnvironmentStorage(defaults: defaults, preview: first).save(key: "development")
+        XCTAssertEqual(DefaultsServerEnvironmentStorage(defaults: defaults, preview: first).load(), "development")
+        XCTAssertNil(DefaultsServerEnvironmentStorage(defaults: defaults, preview: next).load())
+    }
+
+    func testANormalBuildKeepsTheChoiceWhateverEarlierBuildsStamped() throws {
+        let suite = "ServerEnvironmentBridgeTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set("T1-1", forKey: "cz.alldots.serverEnvironment.previewStamp")
+        DefaultsServerEnvironmentStorage(defaults: defaults, preview: nil).save(key: "development")
+
+        XCTAssertEqual(DefaultsServerEnvironmentStorage(defaults: defaults, preview: nil).load(), "development")
     }
 }
 

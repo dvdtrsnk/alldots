@@ -40,6 +40,10 @@ final class SignedInModels: ScreenModelFactory {
     var scriptedItem: ScriptedItemScreenModel?
     /// When set, the scene's session is this scripted model, so that a test decides when the session ends.
     var scriptedSession: ScriptedSessionScreenModel?
+    /// When set, the debug menu's model and the sign-in form's model are these scripted ones, so that a test decides
+    /// which deployment is chosen and when a sign-in ends.
+    var scriptedServerEnvironment: ScriptedServerEnvironmentScreenModel?
+    var scriptedLogin: ScriptedLoginScreenModel?
 
     // MARK: - Protocol conformance
     func startLiveUpdates() {
@@ -54,11 +58,11 @@ final class SignedInModels: ScreenModelFactory {
 
     func makeSyncStatus() -> any SyncStatusScreenModel { real.makeSyncStatus() }
 
-    func makeLogin() -> any LoginScreenModel { real.makeLogin() }
+    func makeLogin() -> any LoginScreenModel { scriptedLogin ?? real.makeLogin() }
 
     func makeServerEnvironment() -> any ServerEnvironmentScreenModel {
         serverEnvironmentModels += 1
-        return real.makeServerEnvironment()
+        return scriptedServerEnvironment ?? real.makeServerEnvironment()
     }
 
     func makePasswordReset(serverUrl: String, token: String) -> any PasswordResetScreenModel {

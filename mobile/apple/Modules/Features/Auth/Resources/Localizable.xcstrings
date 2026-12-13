@@ -529,6 +529,22 @@
         }
       }
     },
+    "serverEnvironment.preview" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Náhled vlákna"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Thread preview"
+          }
+        }
+      }
+    },
     "serverEnvironment.production" : {
       "localizations" : {
         "cs" : {

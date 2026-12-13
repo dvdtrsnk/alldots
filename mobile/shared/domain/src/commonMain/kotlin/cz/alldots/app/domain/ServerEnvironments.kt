@@ -3,30 +3,51 @@ package cz.alldots.app.domain
 import cz.alldots.app.core.ServerEnvironment
 import cz.alldots.app.core.ServerEnvironmentStorage
 
-/** The base URL of the deployment; its API is under `/api`. */
-val ServerEnvironment.serverUrl: String
-    get() = when (this) {
-        ServerEnvironment.PRODUCTION -> "https://api.alldots.app"
-        ServerEnvironment.DEVELOPMENT -> "https://api-dev.alldots.app"
-    }
+private const val PRODUCTION_URL = "https://api.alldots.app"
+private const val DEVELOPMENT_URL = "https://api-dev.alldots.app"
 
 /**
- * The deployment the app signs in to: production until another one is chosen, and production again when the stored
- * choice names none of them.
+ * The deployment the app signs in to and its base URL (its API is under `/api`).
+ *
+ * A build without [previewServerUrl] offers production and development and uses production until another one is
+ * chosen. A preview build, which knows the address of its thread's backend, also offers [ServerEnvironment.PREVIEW]
+ * and uses it until another one is chosen. A stored choice that names no offered deployment counts as none.
  */
-class ServerEnvironments(private val storage: ServerEnvironmentStorage, private val auth: AuthRepository) {
+class ServerEnvironments(
+    private val storage: ServerEnvironmentStorage,
+    private val auth: AuthRepository,
+    private val previewServerUrl: String? = null,
+) {
+    /** The deployments the debug menu offers. */
+    fun available(): List<ServerEnvironment> =
+        ServerEnvironment.entries.filter { it != ServerEnvironment.PREVIEW || previewServerUrl != null }
+
     fun current(): ServerEnvironment {
         val key = storage.load()
-        return ServerEnvironment.entries.firstOrNull { it.key == key } ?: ServerEnvironment.PRODUCTION
+        val chosen = ServerEnvironment.entries.firstOrNull { it.key == key }?.takeIf { it in available() }
+        return when {
+            chosen != null -> chosen
+            key == null && previewServerUrl != null -> ServerEnvironment.PREVIEW
+            else -> ServerEnvironment.PRODUCTION
+        }
     }
+
+    /** The base URL of [current]. */
+    fun serverUrl(): String =
+        when (current()) {
+            ServerEnvironment.PRODUCTION -> PRODUCTION_URL
+            ServerEnvironment.DEVELOPMENT -> DEVELOPMENT_URL
+            ServerEnvironment.PREVIEW -> checkNotNull(previewServerUrl) { "PREVIEW is current without a server" }
+        }
 
     /**
      * Makes [environment] the deployment of the next sign-in. Choosing another one than [current] first signs the
      * session out, so that nothing of one deployment's account is kept while the app talks to the other. The choice
-     * is stored only after that: a switch that does not finish leaves the old deployment chosen.
+     * is stored only after that: a switch that does not finish leaves the old deployment chosen. A deployment the
+     * build does not offer is ignored.
      */
     suspend fun switchTo(environment: ServerEnvironment) {
-        if (environment == current()) return
+        if (environment !in available() || environment == current()) return
         auth.signOut()
         storage.save(environment.key)
     }

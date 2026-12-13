@@ -1497,6 +1497,54 @@
         }
       }
     },
+    "preview.fallback.done" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rozumím"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OK"
+          }
+        }
+      }
+    },
+    "preview.fallback.message" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Backend náhledu tohoto vlákna neodpovídá, proto aplikace přešla na normální prostředí. Data na obrazovce nejsou data náhledu."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The preview backend of this thread does not answer, so the app went back to the normal deployment. What is on screen is not the preview's data."
+          }
+        }
+      }
+    },
+    "preview.fallback.title" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Náhled neodpovídá"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Preview unavailable"
+          }
+        }
+      }
+    },
     "reminder.bedtime.body" : {
       "localizations" : {
         "cs" : {

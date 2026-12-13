@@ -63,6 +63,7 @@ extension SharedServerEnvironmentScreenModel {
         switch environment {
         case .production: .production
         case .development: .development
+        case .preview: .preview
         }
     }
 
@@ -70,6 +71,7 @@ extension SharedServerEnvironmentScreenModel {
         switch environment {
         case .production: .production
         case .development: .development
+        case .preview: .preview
         }
     }
 }

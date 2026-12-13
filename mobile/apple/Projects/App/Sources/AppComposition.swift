@@ -28,6 +28,8 @@ final class AppComposition: ObservableObject {
     var currentTab = AppTab.overview
     /// The models of the tabs not opened yet, made ahead so that they open on their content.
     let preparedTabs: PreparedTabModels
+    /// The preview backend of a preview build: its check, the fallback to production and the sign-in of its test user.
+    let preview = PreviewSupport()
 
     // MARK: - Init
     /// A scene's composition over the device services of the process, which `notifications` owns and every scene is
