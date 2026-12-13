@@ -749,7 +749,14 @@ and its gates are in
   database and MCP grants, the mail signals) do not apply the rule.
 - **Transcripts** (`transcription/transcriptsAppModule.ts`). The Transcripts database is the only database of the
   `transcripts` app module and has no system project, so no system project is hidden with it; a Files or Inbox item
-  that only items of its database link to is still a satellite. The custom routes of the signed-in person decide
+  that only items of its database link to is still a satellite. The Files item of a recording is not one, because the
+  transcript names it in its `link` property, which is a string and no relation edge, so the item stays visible. The
+  checkpoints the pipeline keeps in its `computed` (`create`, `prepare`, `diarize`, `asr`, which holds the text,
+  `suggestSpeakers` and `eventRecommendation`) are left out while the app module is off, by a closed computed value
+  hider (`transcriptionCheckpointsHider`, registered like the one of the Journal days below), so they are gone from
+  every read that runs the hiders and from the item that `POST /api/files` answers when identical bytes already have a
+  Files item. The stored value is not changed, a read without a reader (the pipeline's own) still sees it, and
+  switching the app module on gives the checkpoints back. The custom routes of the signed-in person decide
   before they read or write a row: while the app module is off they answer 404 `not_found`, with the message and
   details the route gives for an id that does not exist, for every id (`GET /api/transcripts`, `GET` and
   `DELETE /api/transcripts/:id`, the speaker, speaker-candidate and action-item routes under `/api/transcripts/:id/`,
@@ -774,8 +781,10 @@ and its gates are in
   in the declared related order. The work the app module would start on its own does not start while it is off, and
   work that already started finishes: the Files transcription trigger and the requeue sweep enqueue nothing
   (`isTranscriptsAppModuleClosed`, read without a lock, as the heartbeat paths read the switch), the Inbox tick writes
-  no recording card, and a job queued or running is neither cancelled nor refused, so the transcript it stores is
-  hidden until the app module is on
+  no recording card, the write hook of the speaker suggestion queues no `transcriptSpeakerSuggestion` job for a change
+  of an Event's participants (the `people` edge is written all the same, since Events and People are open databases),
+  and a job queued or running is neither cancelled nor refused, so the transcript it stores is hidden until the app
+  module is on
   ([Transcription and recordings](domain-calendar-tasks-and-media.md#transcription-and-recordings)).
 - **Last contact** (`people/lastContact.ts`). A person's stored `lastContact` counts the transcripts the person speaks
   in only while the `transcripts` app module is on: the statement that reads a person's sources leaves out a source
@@ -835,7 +844,8 @@ and its gates are in
   (`registerClosedComputedValueHider`, registered in `domainWriteHooks.ts`) that `hideClosedRollupValues` runs after
   the rollup values, so it reaches every generic read that hides rollups (an item, a list or a query, for the person,
   an agent's project and an external `/mcp` client), and the Journal period read
-  (`GET /api/journal/periods/:type/:period`, which serves the day's item) calls it itself. A read without a reader, the
+  (`GET /api/journal/periods/:type/:period`, which serves the day's item) calls it itself. The transcription
+  checkpoints of a Files item (*Transcripts*, above) are hidden by the same registry. A read without a reader, the
   compute of the day and the search index are not served this way: the search document of a day holds the text of its
   entries only, so it names no target. The reads take no lock, as the listings do.
 - **Approval requests and their notifications** (`appModules/closedApprovalRequests.ts`). A request whose resource
