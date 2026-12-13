@@ -335,7 +335,7 @@ class QueueReplayTest {
 
     /**
      * Replays what [layer] holds through the window's own sender and the real client, against a server that answers
-     * the paths in [refused] with [status] and [APP_MODULE_DISABLED], and every other with 200; returns what it sent.
+     * the paths in [refused] with 403 and [APP_MODULE_DISABLED], and every other with 200; returns what it sent.
      * The replay is over when the queue's status shows nothing waiting; the engine answers on its own threads, and the
      * test scheduler is told when each answer is back, so nothing here waits for a stretch of time.
      */
