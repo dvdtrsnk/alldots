@@ -29,7 +29,7 @@ recorder of the list offers a take whose upload is refused.
   report finishes the screen with data while the app module is reported off and with not found when it went off after
   the screen opened; the state goes back to its start, one `Close` is sent, and the ViewModel closes, so the poll, the
   reads, the actions and the player stop. The recorder, which a ViewModel that ended on its own would drop, is not given
-  the list.
+  the report.
 - **A take in hand keeps the Recordings screen.** The Apple screen leaves on `Close` only while its recorder holds no
   take, no file on its way and no file that failed to upload (`RecorderState.holdsATake`), the rule the page of an event
   already follows. It shows the empty list and its recorder until the take ends or is discarded, and then leaves. The
