@@ -242,6 +242,8 @@ public enum TranscriptAction: Equatable, Sendable {
 public enum TranscriptEffect: Equatable, Sendable {
 
     case openEvent(eventId: String)
+    /// Transcripts was switched off: the screen leaves the stack on its own.
+    case close
 }
 
 public typealias TranscriptScreenModel = ScreenModel<TranscriptState, TranscriptAction, TranscriptEffect>

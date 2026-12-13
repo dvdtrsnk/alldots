@@ -46,7 +46,8 @@ struct RecordingsScreen: View {
             }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(RecordingsIdentifiers.recordingsScreen)
-            .task { await viewModel.observe() }
+            .observing(leavingWhen: viewModel.leaves(recorder: recorder.state)) { await viewModel.observe() }
+            .onAppear { viewModel.takeCurrentState() }
             .task { await recorder.observe { viewModel.send(.refresh) } }
     }
 }

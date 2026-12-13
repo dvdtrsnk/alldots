@@ -88,6 +88,8 @@ public enum RecordingsAction: Equatable, Sendable {
 public enum RecordingsEffect: Equatable, Sendable {
 
     case openTranscript(recordingId: String)
+    /// Transcripts was switched off: the screen leaves the stack on its own, once no take is in hand.
+    case close
 }
 
 public typealias RecordingsScreenModel = ScreenModel<RecordingsState, RecordingsAction, RecordingsEffect>

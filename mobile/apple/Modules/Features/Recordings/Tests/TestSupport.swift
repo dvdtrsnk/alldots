@@ -41,3 +41,46 @@ final class RouterSpy: RecordingsRouting {
         calls.append("details:\(eventId)")
     }
 }
+
+/// A recorder in some state, and whether it has a take or a file in hand that only its own controls can end.
+struct RecorderInHand {
+
+    // MARK: - Properties
+    let name: String
+    let state: RecorderState
+    let holdsATake: Bool
+
+    /// Every state a recorder can be in, with whether it holds a take.
+    static let every = [
+        RecorderInHand(name: "idle", state: RecorderState(), holdsATake: false),
+        RecorderInHand(name: "recording", state: RecorderState(phase: .recording, busy: true), holdsATake: true),
+        RecorderInHand(name: "paused", state: RecorderState(phase: .paused, busy: true), holdsATake: true),
+        RecorderInHand(name: "saving", state: RecorderState(phase: .saving, busy: true), holdsATake: true),
+        RecorderInHand(name: "uploading", state: RecorderState(phase: .uploading, busy: true), holdsATake: true),
+        RecorderInHand(
+            name: "the upload failed",
+            state: RecorderState(phase: .failed, problem: .uploadFailed, failure: .unavailable),
+            holdsATake: true
+        ),
+        RecorderInHand(
+            name: "the microphone is not allowed",
+            state: RecorderState(phase: .failed, problem: .permissionDenied),
+            holdsATake: false
+        ),
+        RecorderInHand(
+            name: "the microphone did not start",
+            state: RecorderState(phase: .failed, problem: .startFailed),
+            holdsATake: false
+        ),
+        RecorderInHand(
+            name: "the take left no file",
+            state: RecorderState(phase: .failed, problem: .captureFailed),
+            holdsATake: false
+        ),
+        RecorderInHand(
+            name: "the import failed",
+            state: RecorderState(phase: .failed, problem: .importFailed),
+            holdsATake: false
+        )
+    ]
+}
