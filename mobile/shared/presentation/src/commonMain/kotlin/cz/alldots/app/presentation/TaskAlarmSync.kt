@@ -6,9 +6,9 @@ import cz.alldots.app.core.DeviceAlarms
 import cz.alldots.app.core.HeldDeviceAlarm
 import cz.alldots.app.core.SleepAlarmLedger
 import cz.alldots.app.domain.AccountNotificationRepository
-import cz.alldots.app.domain.CalendarDay
 import cz.alldots.app.domain.CalendarRepository
 import cz.alldots.app.domain.LoadDeviceReminders
+import cz.alldots.app.domain.PlanSleepAlarms
 import cz.alldots.app.domain.PlanTaskAlarms
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SleepRepository
@@ -18,7 +18,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.datetime.Clock
 import kotlinx.datetime.Instant
 import kotlinx.datetime.TimeZone
-import kotlinx.datetime.toLocalDateTime
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
 
@@ -54,7 +53,7 @@ class TaskAlarmSync internal constructor(
     /** Reads the task reminders and brings the alarms of the device in step with them. */
     suspend fun sync(): TaskAlarmSyncOutcome = exclusively {
         val now = now()
-        val today = now.toLocalDateTime(zone()).date.let { CalendarDay(it.year, it.monthNumber, it.dayOfMonth) }
+        val today = PlanSleepAlarms.today(now, zone())
         when (val read = guarded { load(now, today) }) {
             is RepositoryResult.Content -> hold(read.value, now)
             is RepositoryResult.Failure, null -> TaskAlarmSyncOutcome(SleepAlarmSyncResult.READ_FAILED, emptyList())

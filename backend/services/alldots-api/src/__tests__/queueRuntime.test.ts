@@ -21,12 +21,12 @@ const EXPECTED_CRONTAB_IDENTIFIERS = [
   CORE_TASK_NAMES.MAIL_ACCOUNT_SYNC_SWEEP,
   CORE_TASK_NAMES.MAIL_OAUTH_STATES_SWEEP,
   CORE_TASK_NAMES.EXTERNAL_SIGN_IN_STATES_SWEEP,
+  CORE_TASK_NAMES.AUTH_RECORDS_SWEEP,
   CORE_TASK_NAMES.MAIL_CONTENT_CACHE_SWEEP,
   CORE_TASK_NAMES.MAIL_SEARCH_REINDEX_SWEEP,
   CORE_TASK_NAMES.ITEM_TRASH_PURGE_SWEEP,
   CORE_TASK_NAMES.BLOBS_UNREFERENCED_SWEEP,
   CORE_TASK_NAMES.OBSERVABILITY_CHECK_SYSTEM,
-  CORE_TASK_NAMES.TRASH_PURGE,
   CORE_TASK_NAMES.MCP_RUN_CREDENTIAL_EXPIRY_SWEEP,
   CORE_TASK_NAMES.AGENT_RUN_EVENTS_RETENTION,
   CORE_TASK_NAMES.SEMP_PROBLEMS_PRUNE,
@@ -138,12 +138,12 @@ describe("createApiQueueRuntime (issue #91)", () => {
     expect(rows).toEqual([{ attempts: 0 }]);
   });
 
-  it("executes heartbeatSweep, trashPurge, approvalExecute and notificationFanout only in the API runtime", async () => {
+  it("executes heartbeatSweep, itemTrashPurgeSweep, approvalExecute and notificationFanout only in the API runtime", async () => {
     const registry = await buildRegistryWith("apiFixtureModule.js", "fixture-api-queue-runtime");
     runtime = await createApiQueueRuntime(pool, registry);
 
     await inTenantZero(() => enqueueJob(pool, CORE_TASK_NAMES.HEARTBEAT_SWEEP, {}));
-    await inTenantZero(() => enqueueJob(pool, CORE_TASK_NAMES.TRASH_PURGE, {}));
+    await inTenantZero(() => enqueueJob(pool, CORE_TASK_NAMES.ITEM_TRASH_PURGE_SWEEP, {}));
     await inTenantZero(() =>
       enqueueJob(pool, CORE_TASK_NAMES.APPROVAL_REQUEST_EXECUTE, { approvalRequestId: randomUUID() }),
     );
@@ -153,7 +153,7 @@ describe("createApiQueueRuntime (issue #91)", () => {
     // ran each core task name.
     for (const identifier of [
       CORE_TASK_NAMES.HEARTBEAT_SWEEP,
-      CORE_TASK_NAMES.TRASH_PURGE,
+      CORE_TASK_NAMES.ITEM_TRASH_PURGE_SWEEP,
       CORE_TASK_NAMES.APPROVAL_REQUEST_EXECUTE,
       CORE_TASK_NAMES.NOTIFICATION_FANOUT,
     ]) {

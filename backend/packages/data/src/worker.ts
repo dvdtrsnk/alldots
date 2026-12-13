@@ -13,7 +13,14 @@ import {
 } from "./calendar/sync/calendarAccountSyncJob.js";
 import { handleMailLinkPersonEmailsTask } from "./mail/linkPersonEmailsJob.js";
 import type { Pool } from "pg";
-import { AGENT_TASK_NAMES, CORE_TASK_NAMES, registerTask, type Task, type TaskList } from "@alldots/queue";
+import {
+  AGENT_TASK_NAMES,
+  CORE_TASK_NAMES,
+  registerTask,
+  requireStringPayloadField,
+  type Task,
+  type TaskList,
+} from "@alldots/queue";
 import { withTransaction } from "./db/pool.js";
 import { resolveMailModuleIds } from "./mail/mailModuleIds.js";
 import { withTraceContext, type AiGatewayClientPort } from "@alldots/shared";
@@ -70,6 +77,7 @@ import { handleBlobsUnreferencedSweepTask } from "./blobs/unreferencedBlobSweep.
 import { handleItemTrashPurgeSweepTask } from "./trash/purgeExpiredTrash.js";
 import { handleObservabilityCheckSystemTask } from "./observability/observabilityCheckSystem.js";
 import { handleMailOauthStatesSweepTask } from "./mail/mailOauthStatesSweep.js";
+import { handleAuthRecordsSweepTask } from "./auth/authRecordsSweep.js";
 import { handleExternalSignInStatesSweepTask } from "./auth/externalSignInStatesStore.js";
 import { handleMailContentCacheSweepTask } from "./mail/mailContentCacheSweep.js";
 import { handleMcpRunCredentialExpirySweepTask } from "./mcp/mcpRunCredentialExpiry.js";
@@ -88,14 +96,8 @@ import {
 } from "./people/lastContact.js";
 import { handleDerivedValuesInvalidateTask } from "./derived/projectDerivedValueInvalidation.js";
 
-function requireString(payload: unknown, field: string): string {
-  const value = (payload as Record<string, unknown> | null)?.[field];
-  if (typeof value !== "string") throw new Error(`Job payload missing string field '${field}'`);
-  return value;
-}
-
 function requirePropertyType(payload: unknown, field: string): PropertyType {
-  const value = requireString(payload, field);
+  const value = requireStringPayloadField(payload, field);
   if (!PROPERTY_TYPES.includes(value as PropertyType))
     throw new Error(`Job payload field '${field}' is not a known property type`);
   return value as PropertyType;
@@ -119,13 +121,13 @@ export const CORE_CRONTAB = `* * * * * ${CORE_TASK_NAMES.HEARTBEAT_SWEEP}
 30 3 * * * ${CORE_TASK_NAMES.MAIL_SEARCH_REINDEX_SWEEP}
 45 3 * * * ${CORE_TASK_NAMES.ITEM_TRASH_PURGE_SWEEP}
 * * * * * ${CORE_TASK_NAMES.OBSERVABILITY_CHECK_SYSTEM}
-0 4 * * * ${CORE_TASK_NAMES.TRASH_PURGE}
 20 4 * * * ${CORE_TASK_NAMES.AGENT_RUN_EVENTS_RETENTION}
 20 4 * * * ${CORE_TASK_NAMES.QUEUE_FAILED_JOBS_PRUNE}
 30 4 * * * ${CORE_TASK_NAMES.SEMP_PROBLEMS_PRUNE}
 10 * * * * ${CORE_TASK_NAMES.MCP_RUN_CREDENTIAL_EXPIRY_SWEEP}
 */10 * * * * ${CORE_TASK_NAMES.MAIL_OAUTH_STATES_SWEEP}
 */10 * * * * ${CORE_TASK_NAMES.EXTERNAL_SIGN_IN_STATES_SWEEP}
+10 4 * * * ${CORE_TASK_NAMES.AUTH_RECORDS_SWEEP}
 55 3 * * * ${CORE_TASK_NAMES.MAIL_CONTENT_CACHE_SWEEP}
 40 4 * * * ${CORE_TASK_NAMES.TENANT_EXPORT_EXPIRY_SWEEP}
 50 4 * * * ${CORE_TASK_NAMES.BLOBS_UNREFERENCED_SWEEP}
@@ -190,21 +192,25 @@ export function createCoreTaskList(
     [AGENT_TASK_NAMES.HEARTBEAT_FIRE_AGENT]: createHeartbeatFireAgentTask(pool, actionRegistry, moduleRegistry),
     [CORE_TASK_NAMES.ROLLUP_RECOMPUTE]: async (payload) => {
       await handleRollupRecomputeTask(pool, {
-        rollupPropertyId: requireString(payload, "rollupPropertyId"),
-        itemId: requireString(payload, "itemId"),
+        rollupPropertyId: requireStringPayloadField(payload, "rollupPropertyId"),
+        itemId: requireStringPayloadField(payload, "itemId"),
       });
     },
     [CORE_TASK_NAMES.ROLLUP_RECOMPUTE_FULL]: async (payload) => {
-      await handleRollupRecomputeFullTask(pool, { rollupPropertyId: requireString(payload, "rollupPropertyId") });
+      await handleRollupRecomputeFullTask(pool, {
+        rollupPropertyId: requireStringPayloadField(payload, "rollupPropertyId"),
+      });
     },
     [CORE_TASK_NAMES.JOURNAL_INBOX_RECOMPUTE]: async (payload) => {
-      await handleJournalInboxRecomputeTask(pool, { journalDayItemId: requireString(payload, "journalDayItemId") });
+      await handleJournalInboxRecomputeTask(pool, {
+        journalDayItemId: requireStringPayloadField(payload, "journalDayItemId"),
+      });
     },
     [CORE_TASK_NAMES.PROPERTY_TYPE_MIGRATION]: async (payload, helpers) => {
       await handlePropertyTypeMigrationTask(
         pool,
         {
-          propertyId: requireString(payload, "propertyId"),
+          propertyId: requireStringPayloadField(payload, "propertyId"),
           fromType: requirePropertyType(payload, "fromType"),
         },
         { isFinalAttempt: helpers.job.attempts >= helpers.job.max_attempts },
@@ -220,8 +226,8 @@ export function createCoreTaskList(
       await handleProcessLibraryMetadataTask(
         pool,
         {
-          itemId: requireString(payload, "itemId"),
-          databaseId: requireString(payload, "databaseId"),
+          itemId: requireStringPayloadField(payload, "itemId"),
+          databaseId: requireStringPayloadField(payload, "databaseId"),
           config: requireLibraryMetadataConfig(payload),
         },
         libraryMetadataFetcher,
@@ -271,7 +277,7 @@ export function createCoreTaskList(
     [CORE_TASK_NAMES.MAIL_ACCOUNT_SYNC]: async (payload, helpers) => {
       // Resolved per job, inside the job's tenant scope: database ids differ per tenant.
       const mailModuleIds = await withTransaction(pool, (client) => resolveMailModuleIds(client));
-      const mailboxItemId = requireString(payload, "mailboxItemId");
+      const mailboxItemId = requireStringPayloadField(payload, "mailboxItemId");
       await withTraceContext({ mailboxId: mailboxItemId }, () =>
         handleSyncMailAccountTask(pool, { mailboxItemId }, mailSyncAdapters, mailModuleIds, mailBlobStorage, {
           job: { id: helpers.job.id },
@@ -281,7 +287,7 @@ export function createCoreTaskList(
     [CORE_TASK_NAMES.MAIL_SENT_COPY]: async (payload, helpers) => {
       await handleMailSentCopyTask(
         pool,
-        { copyId: requireString(payload, "copyId") },
+        { copyId: requireStringPayloadField(payload, "copyId") },
         { jobId: helpers.job.id, isFinalAttempt: helpers.job.attempts >= helpers.job.max_attempts },
       );
     },
@@ -294,7 +300,7 @@ export function createCoreTaskList(
     [CORE_TASK_NAMES.APPROVAL_REQUEST_EXECUTE]: async (payload) => {
       await handleApprovalRequestExecuteTask(
         pool,
-        { approvalRequestId: requireString(payload, "approvalRequestId") },
+        { approvalRequestId: requireStringPayloadField(payload, "approvalRequestId") },
         genericOperationApprovalReplay,
         moduleRegistry,
         mailSendTransports
@@ -308,7 +314,7 @@ export function createCoreTaskList(
     [CORE_TASK_NAMES.NOTIFICATION_FANOUT]: async (payload) => {
       await handleNotificationFanoutTask(
         pool,
-        { notificationId: requireString(payload, "notificationId") },
+        { notificationId: requireStringPayloadField(payload, "notificationId") },
         pushSenders,
       );
     },
@@ -322,10 +328,6 @@ export function createCoreTaskList(
       await handleRemindersResyncTask(pool, payload);
     },
     [CORE_TASK_NAMES.ITEM_TRASH_PURGE_SWEEP]: async () => {
-      await handleItemTrashPurgeSweepTask(pool, mailBlobStorage, filesBlobStorage);
-    },
-    // A second daily crontab name for the same purge sweep as `itemTrashPurgeSweep`.
-    [CORE_TASK_NAMES.TRASH_PURGE]: async () => {
       await handleItemTrashPurgeSweepTask(pool, mailBlobStorage, filesBlobStorage);
     },
     [CORE_TASK_NAMES.BLOBS_UNREFERENCED_SWEEP]: async () => {
@@ -362,8 +364,8 @@ export function createCoreTaskList(
       await handleMcpServerSyncTask(
         pool,
         {
-          mcpServerItemId: requireString(payload, "mcpServerItemId"),
-          actingUserId: requireString(payload, "actingUserId"),
+          mcpServerItemId: requireStringPayloadField(payload, "mcpServerItemId"),
+          actingUserId: requireStringPayloadField(payload, "actingUserId"),
         },
         aiGateway,
       );
@@ -373,6 +375,9 @@ export function createCoreTaskList(
     },
     [CORE_TASK_NAMES.EXTERNAL_SIGN_IN_STATES_SWEEP]: async () => {
       await handleExternalSignInStatesSweepTask(pool);
+    },
+    [CORE_TASK_NAMES.AUTH_RECORDS_SWEEP]: async () => {
+      await handleAuthRecordsSweepTask(pool);
     },
     [CORE_TASK_NAMES.MAIL_CONTENT_CACHE_SWEEP]: async () => {
       await handleMailContentCacheSweepTask(pool);
@@ -384,7 +389,7 @@ export function createCoreTaskList(
       await handleSempProblemsPruneTask(pool);
     },
     [CORE_TASK_NAMES.SEMP_THREAD_TITLE]: async (payload) => {
-      if (aiGateway) await handleSempThreadTitle(pool, requireString(payload, "threadId"), aiGateway);
+      if (aiGateway) await handleSempThreadTitle(pool, requireStringPayloadField(payload, "threadId"), aiGateway);
     },
     [CORE_TASK_NAMES.QUEUE_FAILED_JOBS_PRUNE]: async () => {
       await handleQueueFailedJobsPruneTask(pool);
@@ -394,7 +399,7 @@ export function createCoreTaskList(
       await handleTenantExportTask(
         pool,
         { files: filesBlobStorage, mailAttachments: mailBlobStorage },
-        { exportId: requireString(payload, "exportId") },
+        { exportId: requireStringPayloadField(payload, "exportId") },
         helpers,
       );
     },
@@ -405,9 +410,6 @@ export function createCoreTaskList(
     [CORE_TASK_NAMES.TENANT_PURGE]: async (_payload, helpers) => {
       await handleTenantPurgeTask(pool, tenantBlobStorageDirs, helpers, appleTokenRevoker);
     },
-    // Nothing enqueues this yet; the no-op keeps the `api` runtime's handlers matching its affinity set exactly,
-    // which startup validates.
-    [CORE_TASK_NAMES.DOC_HISTORY_SQUASH]: async () => {},
   };
 
   // Each task restores the trace its producer stamped (or mints one for a crontab tick) before running.

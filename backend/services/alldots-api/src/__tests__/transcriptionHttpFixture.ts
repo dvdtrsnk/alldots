@@ -30,7 +30,7 @@ const resultSchema = z.strictObject({
   fileItemId: z.uuid(),
   transcriptId: z.uuid(),
   normalizedBlobId: z.uuid(),
-  playbackBlobId: z.uuid().optional(),
+  playbackBlobId: z.uuid(),
   diarizeCalls: z.number().int().nonnegative(),
   transcribeCalls: z.number().int().nonnegative(),
   summaryCalls: z.number().int().nonnegative(),

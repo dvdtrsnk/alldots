@@ -154,6 +154,22 @@ class SempProjectAgentViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `a part put back to its first text after a save is saved again`() = runTest(dispatcher) {
+        val fake = FakeSempProjectAgentRepository()
+        val vm = agent(fake)
+        runCurrent()
+
+        vm.onAction(SempProjectAgentAction.SaveSection(SempSection.ALLOWED, "- read\n- write"))
+        runCurrent()
+        vm.onAction(SempProjectAgentAction.SaveSection(SempSection.ALLOWED, "- read"))
+        runCurrent()
+
+        assertEquals(2, fake.saves.size)
+        assertEquals(SempGuidance("Help", "- read", "", "Czech") to "v2", fake.saves.last())
+        assertEquals(SempSaveState.SAVED, vm.state.value.saveState)
+        vm.close()
+    }
+
     @Test fun `a part that did not change is not saved`() = runTest(dispatcher) {
         val fake = FakeSempProjectAgentRepository()
         val vm = agent(fake)

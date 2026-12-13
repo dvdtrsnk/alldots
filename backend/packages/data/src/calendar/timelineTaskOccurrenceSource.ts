@@ -1,5 +1,4 @@
 // Maps the projection of `projectTaskOccurrences` to timeline entries; computes no recurrence itself.
-import { DateTime } from "luxon";
 import type { PoolClient } from "pg";
 import { appModuleSatelliteHiddenSql } from "../appModules/closedAppModuleDatabases.js";
 import { TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
@@ -21,28 +20,8 @@ const VIRTUAL_UPDATED_AT = new Date(0).toISOString();
 /** Below every stored version, which starts at 1. */
 const VIRTUAL_VERSION = "0";
 
-/** The projection refuses more than 400 days, and `readCalendarTimeline` does not bound its range. */
-const PROJECTION_WINDOW_DAYS = 400;
-
 type VirtualOccurrence = Extract<ProjectedTaskOccurrence, { virtual: true }>;
 type StoredOccurrence = Extract<ProjectedTaskOccurrence, { virtual: false }>;
-
-function projectionWindows(from: string, to: string): { from: string; to: string }[] {
-  const last = DateTime.fromISO(to, { zone: "utc" });
-  const windows: { from: string; to: string }[] = [];
-  for (
-    let start = DateTime.fromISO(from, { zone: "utc" });
-    start <= last;
-    start = start.plus({ days: PROJECTION_WINDOW_DAYS })
-  ) {
-    const end = DateTime.min(start.plus({ days: PROJECTION_WINDOW_DAYS - 1 }), last);
-    const window = { from: start.toISODate(), to: end.toISODate() };
-    if (window.from === null || window.to === null)
-      throw new RangeError(`${from}..${to} is not a range of calendar dates`);
-    windows.push({ from: window.from, to: window.to });
-  }
-  return windows;
-}
 
 function text(value: unknown): string | null {
   return typeof value === "string" ? value : null;
@@ -172,7 +151,7 @@ async function applySeriesProjects(
  * Stored occurrences are read like core Tasks (`toShownTaskItems`). A missed occurrence stays on its own day:
  * nothing carries it forward. Tasks of a series no longer projected (restarted or deleted) are returned here too,
  * since the projection never returns them and the core source skips every Task with a `seriesId`. The number of
- * statements depends on the range length, not on the number of series.
+ * statements does not depend on the number of series.
  */
 export async function readTaskOccurrenceTimelineItems(
   client: PoolClient,
@@ -180,10 +159,7 @@ export async function readTaskOccurrenceTimelineItems(
 ): Promise<CalendarTaskOccurrence[]> {
   const tasks = await context.lookups.database(TASKS_MODULE_ID);
   if (!tasks) return [];
-  const projected: ProjectedTaskOccurrence[] = [];
-  for (const window of projectionWindows(context.from, context.to)) {
-    projected.push(...(await projectTaskOccurrences(client, { ...window, today: context.today })));
-  }
+  const projected = await projectTaskOccurrences(client, { from: context.from, to: context.to, today: context.today });
   const virtual = projected.filter((occurrence): occurrence is VirtualOccurrence => occurrence.virtual);
   const stored = projected.filter((occurrence): occurrence is StoredOccurrence => !occurrence.virtual);
 

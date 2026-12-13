@@ -197,6 +197,8 @@ describe("least-privilege runtime roles (alldots_data / alldots_side)", () => {
     const WRITE_PRIVILEGES = ["INSERT", "UPDATE", "DELETE"];
     // Written only by alldots_data; alldots_side holds only SELECT on these two; covered by identityTablePrivileges.test.ts.
     const IDENTITY_TABLES = new Set(["users", "tenants"]);
+    // alldots_side reads these by column only, so it holds no table-level SELECT; identityTablePrivileges.test.ts lists the columns.
+    const COLUMN_SELECT_FOR_SIDE_TABLES = new Set(["users"]);
 
     // Deliberately without UPDATE for both runtime roles: rewriting a key row would
     // orphan every credential sealed under it, so a key is only ever inserted or deleted (crypto-shred).
@@ -217,8 +219,8 @@ describe("least-privilege runtime roles (alldots_data / alldots_side)", () => {
     // privilege, alldots_data holds DML. admin_audit_log is append-only and tenant_deletions is the purge
     // tombstone: alldots_data only inserts. invites is written by the admin routes only. user_external_identities
     // decides who a sign-in is, external_sign_in_states holds the PKCE verifiers of sign-ins in flight, and
-    // external_sign_in_handoffs the codes an app redeems for a session, email_change_tokens the links that change an
-    // account's email.
+    // external_sign_in_handoffs the codes an app redeems for a session, external_sign_in_completions the codes an app
+    // redeems for a link or a re-authentication, email_change_tokens the links that change an account's email.
     const NO_ACCESS_FOR_SIDE_TABLES = new Set([
       "agent_run_mcp_credentials",
       "push_subscriptions",
@@ -232,6 +234,7 @@ describe("least-privilege runtime roles (alldots_data / alldots_side)", () => {
       "user_external_identities",
       "external_sign_in_states",
       "external_sign_in_handoffs",
+      "external_sign_in_completions",
     ]);
     // tenant_deletions is the purge tombstone: alldots_data only inserts.
     const NO_DELETE_TABLES = new Set(["tenant_ai_budgets", "admin_audit_log", "tenant_deletions"]);
@@ -258,6 +261,14 @@ describe("least-privilege runtime roles (alldots_data / alldots_side)", () => {
       return rows[0]?.granted === true;
     }
 
+    async function hasAnyColumnSelect(role: string, tableOid: string): Promise<boolean> {
+      const { rows } = await adminPool.query<{ granted: boolean }>(
+        `SELECT has_any_column_privilege($1, $2::oid, 'SELECT') AS granted`,
+        [role, tableOid],
+      );
+      return rows[0]?.granted === true;
+    }
+
     it("lists every choke-point table", async () => {
       const names = new Set((await listTables()).map((table) => table.name));
       expect(CHOKE_POINT_TABLES.filter((name) => !names.has(name))).toEqual([]);
@@ -272,9 +283,12 @@ describe("least-privilege runtime roles (alldots_data / alldots_side)", () => {
           chokePointNames.has(table.name) ||
           IDENTITY_TABLES.has(table.name) ||
           READ_ONLY_FOR_SIDE_TABLES.has(table.name);
-        if ((await hasPrivilege("alldots_side", table.oid, "SELECT")) === noAccessForSide) {
-          offenders.push(`${table.name}:alldots_side:SELECT`);
-        }
+        const columnSelectOnly = COLUMN_SELECT_FOR_SIDE_TABLES.has(table.name);
+        const sideSelects = columnSelectOnly
+          ? (await hasAnyColumnSelect("alldots_side", table.oid)) &&
+            !(await hasPrivilege("alldots_side", table.oid, "SELECT"))
+          : await hasPrivilege("alldots_side", table.oid, "SELECT");
+        if (sideSelects === noAccessForSide) offenders.push(`${table.name}:alldots_side:SELECT`);
         const noUpdate = NO_UPDATE_TABLES.has(table.name);
         for (const privilege of WRITE_PRIVILEGES) {
           const expectedForSide = !noAccessForSide && !sideReadOnly && !(noUpdate && privilege === "UPDATE");

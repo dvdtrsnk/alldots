@@ -374,6 +374,41 @@ class OfflinePagesTest {
         assertEquals("# Later", layer.pages.localText("p1"))
     }
 
+    /** Makes the directory of the pages a regular file, so that nothing can be written under it. */
+    private fun blockPages(layer: OfflineLayer) {
+        val pages = "${layer.store.root}/${accountKey(PAGE_SESSION)}/pages"
+        deleteCachePath(pages)
+        assertTrue(writeCacheFile(pages, "not a directory"))
+    }
+
+    @Test fun `a write the device cannot keep is not answered as kept when the server is out of reach`() = runTest {
+        val layer = layer()
+        blockPages(layer)
+        server.down = true
+        assertEquals(FailureKind.UNAVAILABLE, layer.pages.write("p1", "# Offline", "", "").failure())
+        assertNull(layer.pages.localText("p1"))
+    }
+
+    @Test fun `a write of an item the device made that cannot be kept is not answered as kept`() = runTest {
+        val layer = layer()
+        server.down = true
+        layer.observed(NO_PAGE_ANSWER)
+        val made = layer.write(PAGE_SESSION, QueuedRoute.PERIOD_PAGE, ApiRequest(HttpMethod.Put, "$DAY_PATH/doc")) {
+            NO_PAGE_ANSWER
+        }
+        val itemId = assertIs<ApiResponse.Success>(made).body.substringAfter("\"itemId\":\"").substringBefore('"')
+        blockPages(layer)
+        assertEquals(FailureKind.UNAVAILABLE, layer.pages.write(itemId, "Diary offline", "", "").failure())
+    }
+
+    @Test fun `a write the device cannot keep is still saved when the server takes it`() = runTest {
+        val layer = layer()
+        layer.pages.read("p1")
+        blockPages(layer)
+        assertTrue(layer.pages.write("p1", "# Saved", "\"v1\"", PLAN).content() is PageWrite.Saved)
+        assertEquals("# Saved", server.pages["p1"])
+    }
+
     @Test fun `a refused write fails as the server refused it and its text stays on the device`() = runTest {
         val layer = layer()
         layer.pages.read("p1")

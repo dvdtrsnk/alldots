@@ -16,8 +16,9 @@ import { createUser } from "../auth/usersStore.js";
 import { computeDestructiveResourceProjection } from "../chokePoint/destructiveProjection.js";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
-import { createRelationIfAbsentWithClient } from "../chokePoint/relationOps.js";
+import { createRelationIfAbsentWithClient, createRelationWithClient } from "../chokePoint/relationOps.js";
 import { insertValueLink } from "../chokePoint/valueLinksStore.js";
+import { insertItem } from "../chokePoint/itemsStore.js";
 import { createViewTypeRegistry } from "../chokePoint/viewTypeRegistry.js";
 import type { WriterIdentity } from "../chokePoint/writerKind.js";
 import { withTransaction } from "../db/pool.js";
@@ -33,7 +34,7 @@ import {
   TASKS_MODULE_ID,
   TRANSCRIPTS_MODULE_ID,
 } from "../seed/tenDatabaseKeys.js";
-import { INBOX_MODULE_ID } from "../seed/inboxPipelineKeys.js";
+import { INBOX_MODULE_ID, PROCESSING_PROPOSALS_MODULE_ID } from "../seed/inboxPipelineKeys.js";
 import { SLEEP_NIGHTS_MODULE_ID } from "../seed/sleepModuleKeys.js";
 import {
   createRuntimeRolePool,
@@ -1334,6 +1335,61 @@ describe("sensitivity inherited through relation edges (issue #1999)", () => {
       expect(await attachedFiles(project, task)).toMatchObject({
         names: expect.arrayContaining(["agenda.pdf", "blood-test.pdf"]),
       });
+    });
+
+    /** A Processing proposals card for `entry`, as the Inbox pipeline relates it through `sourceInbox`. */
+    async function newProposalCard(entry: ItemRow): Promise<ItemRow> {
+      const proposals = await systemDatabase(PROCESSING_PROPOSALS_MODULE_ID);
+      const sourceInbox = await propertyOf(proposals, "sourceInbox");
+      return inTransaction(async (client) => {
+        const card = await insertItem(client, {
+          databaseId: proposals.id,
+          properties: { kind: "inbox", fingerprint: randomUUID(), proposal: {}, history: [], status: "proposed" },
+        });
+        await createRelationWithClient(
+          client,
+          { relationPropertyId: sourceInbox.id, callerItemId: card.id, targetItemId: entry.id },
+          { ownerProcess: PROCESSING_PROPOSALS_MODULE_ID },
+        );
+        return card;
+      });
+    }
+
+    /** The `inboxRelated` part of a proposal card's context as an agent's project (or a person) reads it. */
+    async function inboxRelatedOf(project: string | undefined, card: ItemRow) {
+      const context = await inTransaction((client) =>
+        readSempRefContext(
+          client,
+          { kind: "item", itemId: card.id, databaseId: card.databaseId },
+          project === undefined ? undefined : { agentProjectItemId: project },
+        ),
+      );
+      const details = context?.details;
+      if (typeof details !== "object" || details === null || !("inboxRelated" in details))
+        throw new Error("Missing inboxRelated context");
+      return details.inboxRelated;
+    }
+
+    it("hides the Inbox entry of a proposal card while it is linked to a record the project may not read", async () => {
+      const project = await newProject();
+      const entry = await newInboxEntry("Doctor said something private");
+      const edge = await link(inboxToHealth, entry, await newRecord());
+      const card = await newProposalCard(entry);
+      const visible = {
+        items: [{ id: entry.id, properties: expect.objectContaining({ text: "Doctor said something private" }) }],
+        truncated: false,
+      };
+
+      expect(await inboxRelatedOf(project, card)).toEqual({
+        items: [{ id: entry.id, hidden: true }],
+        truncated: false,
+      });
+      expect(await inboxRelatedOf(undefined, card)).toEqual(visible);
+      await setGrant(project, health.id, "read");
+      expect(await inboxRelatedOf(project, card)).toEqual(visible);
+      await setGrant(project, health.id, "none");
+      await unlink(edge);
+      expect(await inboxRelatedOf(project, card)).toEqual(visible);
     });
   });
 });

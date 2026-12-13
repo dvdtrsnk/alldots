@@ -169,11 +169,42 @@ describe("createGraphWebhookRequestListener (issue #198)", () => {
     expect(res.status).toBe(202);
   });
 
+  it("drops a subscription id holding a NUL and still hands off the valid notification of the batch", async () => {
+    const mailboxItemId = await createMailboxItem("N");
+    await registerSubscription(mailboxItemId, "sub-6", "secret-state");
+
+    const res = await fetch(`${baseUrl}/api/mail/graph/webhook`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        value: [
+          { subscriptionId: "sub\u0000-6", clientState: "secret-state" },
+          { subscriptionId: "sub-6", clientState: "secret-state" },
+        ],
+      }),
+    });
+
+    expect(res.status).toBe(202);
+    expect(await pendingMailSyncJobCount(mailboxItemId)).toBe(1);
+  });
+
   it("returns 400 for a malformed JSON body", async () => {
     const res = await fetch(`${baseUrl}/api/mail/graph/webhook`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: "{not json",
+    });
+    expect(res.status).toBe(400);
+  });
+
+  it.each([
+    ["an empty array", "[]"],
+    ["an array of notifications", JSON.stringify([{ subscriptionId: "x" }])],
+  ])("returns 400 for %s as the body", async (_label, body) => {
+    const res = await fetch(`${baseUrl}/api/mail/graph/webhook`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body,
     });
     expect(res.status).toBe(400);
   });

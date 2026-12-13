@@ -47,6 +47,13 @@ final class SharedTasksMappingTests: XCTestCase {
     }
 
     @MainActor
+    func testTasksTakesFilterActiveFromTheKotlinState() {
+        XCTAssertTrue(Tasks.state(tasksState(.content, flaggedOnly: true)).filterActive)
+        XCTAssertTrue(Tasks.state(tasksState(.content, projectId: "p1")).filterActive)
+        XCTAssertFalse(Tasks.state(tasksState(.content)).filterActive)
+    }
+
+    @MainActor
     func testTasksMapsEveryTab() {
         let tabs: [(SharedSDK.TasksTab, CoreKit.TasksTab)] = [(.today, .today), (.planned, .planned), (.all, .all)]
         for (shared, native) in tabs {

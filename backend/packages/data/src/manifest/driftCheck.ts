@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import type { ModuleRegistry } from "@alldots/module-registry";
 import { withTransaction } from "../db/pool.js";
@@ -5,6 +6,7 @@ import type { ActionContext, ActionHandler } from "../scheduler/actions.js";
 import { getTenantUserLocale } from "../auth/usersStore.js";
 import { generatePermissionManifest, type ManifestLocale } from "./permissionManifest.js";
 import { toManifestLocale } from "./catalogResolution.js";
+import { publishFinding, resolveFindingsNotIn } from "../notifications/findings.js";
 
 export interface OrphanedOwnerProcessProperty {
   propertyId: string;
@@ -27,7 +29,15 @@ export async function findOrphanedOwnerProcessProperties(
     .map((row) => ({ propertyId: row.id, databaseId: row.database_id, key: row.key, ownerProcess: row.owner_process }));
 }
 
+const AGENT_MANIFEST_DRIFT_FINDING_KIND = "agent_manifest_drift";
 export const LINK_RULE_SCHEMA_DRIFT_FINDING_KIND = "link_rule_schema_drift";
+
+/** The same set of problems yields the same key on every run, so a persisting drift stays one finding. */
+function fingerprint(parts: readonly string[]): string {
+  return createHash("sha256")
+    .update(JSON.stringify([...parts].sort()))
+    .digest("hex");
+}
 
 export type InvalidLinkRuleReasonKind =
   | "missingSourceProperty"
@@ -129,12 +139,13 @@ export interface CreateDriftCheckActionOptions {
 }
 
 /**
- * Reports via `manifest_drift_findings`, never silently. Only the mechanical half
+ * Reports via `manifest_drift_findings`, never silently: a drift that persists stays one open finding and a repaired one
+ * is resolved. Only the mechanical half
  * (owner_process orphans) runs here; comparing the manifest with `agents` text needs an LLM.
  */
 export function createDriftCheckAction(pool: Pool, options: CreateDriftCheckActionOptions = {}): ActionHandler {
   return async (_actionConfig: Record<string, unknown>, context: ActionContext) => {
-    // Atomic, so a failure between detection and the INSERT cannot drop the report.
+    // Atomic, so a failure between detection and the report cannot drop it.
     await withTransaction(pool, async (client) => {
       // Read fresh each run so a locale change applies on the next tick; only when it will be used.
       const locale =
@@ -148,21 +159,33 @@ export function createDriftCheckAction(pool: Pool, options: CreateDriftCheckActi
       });
 
       const orphaned = await findOrphanedOwnerProcessProperties(client, options.activeProcessIds);
+      const orphanedKeys = new Set<string>();
       if (orphaned.length > 0) {
-        await client.query(
-          `INSERT INTO manifest_drift_findings (kind, payload) VALUES ('agent_manifest_drift', $1::jsonb)`,
-          [JSON.stringify({ projectItemId: context.projectItemId, orphanedOwnerProcess: orphaned })],
-        );
+        const dedupeKey = fingerprint(orphaned.map((property) => property.propertyId));
+        orphanedKeys.add(dedupeKey);
+        await publishFinding(client, {
+          kind: AGENT_MANIFEST_DRIFT_FINDING_KIND,
+          dedupeKey,
+          payload: { projectItemId: context.projectItemId, orphanedOwnerProcess: orphaned },
+        });
       }
+      await resolveFindingsNotIn(client, AGENT_MANIFEST_DRIFT_FINDING_KIND, orphanedKeys);
 
       if (options.moduleRegistry) {
         const invalidLinkRules = await findInvalidLinkRuleReferences(client, options.moduleRegistry);
+        const invalidLinkRuleKeys = new Set<string>();
         if (invalidLinkRules.length > 0) {
-          await client.query(`INSERT INTO manifest_drift_findings (kind, payload) VALUES ($1, $2::jsonb)`, [
-            LINK_RULE_SCHEMA_DRIFT_FINDING_KIND,
-            JSON.stringify({ projectItemId: context.projectItemId, invalidLinkRules }),
-          ]);
+          const dedupeKey = fingerprint(
+            invalidLinkRules.map((reference) => `${reference.ruleKey}:${reference.reason}:${reference.property}`),
+          );
+          invalidLinkRuleKeys.add(dedupeKey);
+          await publishFinding(client, {
+            kind: LINK_RULE_SCHEMA_DRIFT_FINDING_KIND,
+            dedupeKey,
+            payload: { projectItemId: context.projectItemId, invalidLinkRules },
+          });
         }
+        await resolveFindingsNotIn(client, LINK_RULE_SCHEMA_DRIFT_FINDING_KIND, invalidLinkRuleKeys);
       }
     });
   };

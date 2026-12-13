@@ -12,7 +12,11 @@ import { logger } from "./logger.js";
 
 const controlSchema = z.discriminatedUnion("type", [
   z
-    .object({ type: z.literal("start"), language: z.string().min(1).max(35), threadId: z.string().uuid().optional() })
+    .object({
+      type: z.literal("start"),
+      language: z.string().regex(/^[a-z]{2}$/),
+      threadId: z.string().uuid().optional(),
+    })
     .strict(),
   z.object({ type: z.literal("stop") }).strict(),
   z.object({ type: z.literal("end") }).strict(),
@@ -90,7 +94,6 @@ function bytes(data: RawData): Buffer {
 
 export function createVoiceChannel(pool: Pool, options: Options = {}): VoiceChannel {
   const wss = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 });
-  const identities = new Map<WebSocket, VoiceIdentity>();
   interface Slot {
     ws: WebSocket;
     identity: VoiceIdentity;
@@ -121,7 +124,6 @@ export function createVoiceChannel(pool: Pool, options: Options = {}): VoiceChan
     });
   const revalidate = options.revalidate ?? ((id: string) => isSessionActive(pool, id));
   function attach(ws: WebSocket, identity: VoiceIdentity): void {
-    identities.set(ws, identity);
     let resolveSettled!: () => void;
     const settled = new Promise<void>((resolve) => {
       resolveSettled = resolve;
@@ -222,7 +224,6 @@ export function createVoiceChannel(pool: Pool, options: Options = {}): VoiceChan
       clearTimeout(idleTimer);
       clearTimeout(duration);
       clearInterval(heartbeat);
-      identities.delete(ws);
       if (slot.cleanupStarted) return;
       slot.cleanupStarted = true;
       Promise.resolve(slot.active)

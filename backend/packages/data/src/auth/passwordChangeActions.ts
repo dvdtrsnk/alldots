@@ -6,7 +6,7 @@ import { lockUserTenantBinding } from "../tenancy/tenantsStore.js";
 import { MIN_PASSWORD_LENGTH, revokeOtherUserSessions } from "./authActions.js";
 import { normalizeEmail } from "./emailNormalization.js";
 import { getFailureStreak, recordLoginAttempt } from "./loginAttemptsStore.js";
-import { lockoutDurationSeconds } from "./loginLockout.js";
+import { isLockedOut } from "./loginLockout.js";
 import { hashPassword, verifyPassword } from "./passwordHash.js";
 import {
   consumeAllPasswordResetTokensForUser,
@@ -59,11 +59,7 @@ export async function changePassword(pool: Pool, input: ChangePasswordInput): Pr
   const email = normalizeEmail(user.email);
 
   const streak = await getFailureStreak(pool, email, input.ip);
-  let locked = false;
-  if (streak.lastFailedAt) {
-    const lockedUntil = new Date(streak.lastFailedAt).getTime() + lockoutDurationSeconds(streak.count) * 1000;
-    locked = Date.now() < lockedUntil;
-  }
+  const locked = isLockedOut(streak);
   // An account without a password has no current password to confirm: refused like a wrong one.
   const currentHash = user.passwordHash;
   const passwordOk = !locked && currentHash !== null && (await verifyPassword(currentHash, input.currentPassword));

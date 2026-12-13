@@ -24,7 +24,7 @@ internal actual fun writeCacheBytes(path: String, bytes: ByteArray): Boolean = t
     val target = File(path)
     val directory = target.absoluteFile.parentFile
     directory.mkdirs()
-    val written = File.createTempFile(target.name, ".tmp", directory)
+    val written = File.createTempFile("cache", ".tmp", directory)
     try {
         written.writeBytes(bytes)
         Files.move(

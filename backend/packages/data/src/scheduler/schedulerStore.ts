@@ -423,7 +423,7 @@ export async function updateHeartbeatName(
   name: string,
   moduleRuleKinds: HeartbeatRuleKindRegistry = new Map(),
 ): Promise<HeartbeatRow | null> {
-  const trimmed = typeof name === "string" ? name.trim() : "";
+  const trimmed = name.trim();
   if (trimmed.length === 0 || trimmed.length > HEARTBEAT_NAME_MAX_LENGTH) {
     throw new ValidationError(`'name' must be 1-${HEARTBEAT_NAME_MAX_LENGTH} characters after trimming`, {
       field: "name",
@@ -443,7 +443,7 @@ export async function updateHeartbeatTask(
   task: string,
   moduleRuleKinds: HeartbeatRuleKindRegistry = new Map(),
 ): Promise<HeartbeatRow | null> {
-  if (typeof task !== "string" || task.trim().length === 0 || task.length > HEARTBEAT_TASK_MAX_LENGTH) {
+  if (task.trim().length === 0 || task.length > HEARTBEAT_TASK_MAX_LENGTH) {
     throw new ValidationError(`'task' must be a non-empty string of at most ${HEARTBEAT_TASK_MAX_LENGTH} characters`, {
       field: "task",
     });

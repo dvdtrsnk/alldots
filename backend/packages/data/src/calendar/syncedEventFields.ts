@@ -16,7 +16,7 @@ import { ForbiddenError, ValidationError } from "../errors.js";
 import { EVENTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import type { DatabaseRow } from "../types.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY } from "./eventOccurrenceId.js";
-import { EVENT_RECURRENCE_PROPERTY_KEY } from "./eventRecurrenceRule.js";
+import { EVENT_RECURRENCE_END_PROPERTY_KEY, EVENT_RECURRENCE_PROPERTY_KEY } from "./eventRecurrenceRule.js";
 import { readTime } from "./eventTime.js";
 import {
   EVENT_EXCEPTION_DATES_PROPERTY_KEY,
@@ -250,6 +250,21 @@ function clearRawRule(
   if (!Object.hasOwn(patch, EVENT_RECURRENCE_PROPERTY_KEY) || !hasRawRule(stored)) return patch;
   if (Object.hasOwn(patch, EVENT_RECURRENCE_RULE_PROPERTY_KEY)) return patch;
   return { ...patch, [EVENT_RECURRENCE_RULE_PROPERTY_KEY]: null, [EVENT_EXCEPTION_DATES_PROPERTY_KEY]: null };
+}
+
+/**
+ * What a provider rule written onto a stored Event also clears: the Event's `recurrence`, which a raw rule never sits
+ * next to, and the `recurrenceEnd` that belonged to it.
+ */
+export function clearsRecurrenceReplacedByProviderRule(
+  stored: Record<string, unknown> | undefined,
+): Record<string, null> {
+  const isSet = (key: string): boolean => stored?.[key] !== undefined && stored[key] !== null;
+  if (!isSet(EVENT_RECURRENCE_PROPERTY_KEY)) return {};
+  return {
+    [EVENT_RECURRENCE_PROPERTY_KEY]: null,
+    ...(isSet(EVENT_RECURRENCE_END_PROPERTY_KEY) ? { [EVENT_RECURRENCE_END_PROPERTY_KEY]: null } : {}),
+  };
 }
 
 export const syncedRecurrenceTransform: ItemPreWriteTransform = async ({ stored, patch }) =>

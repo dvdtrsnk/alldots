@@ -9,6 +9,7 @@ struct SempThreadScreen: View {
 
     // MARK: - Dependencies
     @StateObject private var viewModel: SempThreadViewModel
+    @State private var hasAppeared = false
 
     // MARK: - Init
     init(viewModel: @autoclosure @escaping () -> SempThreadViewModel) {
@@ -34,6 +35,10 @@ struct SempThreadScreen: View {
                 message: { Text(FailureKind.sempMessage(for: state.actionFailure?.kind)) }
             )
             .task { await viewModel.observe() }
+            .onAppear {
+                if hasAppeared { viewModel.refresh() }
+                hasAppeared = true
+            }
     }
 }
 
@@ -75,7 +80,7 @@ private extension SempThreadScreen {
                     header
                     if state.entries.isEmpty, state.type == .chat { SempEmptyChatView(send: viewModel.send) }
                     ForEach(state.entries) { entry in
-                        SempEntryView(entry: entry, type: state.type, send: viewModel.send)
+                        SempEntryView(entry: entry, send: viewModel.send)
                     }
                     Color.clear.frame(height: 1).id(SempThreadScreen.bottom)
                 }
@@ -83,7 +88,7 @@ private extension SempThreadScreen {
                 .padding(.top, Theme.Spacing.small)
             }
             .defaultScrollAnchor(.bottom)
-            .onChange(of: state.entries.map(\.id)) { _, _ in
+            .onChange(of: state.entries.last?.id) { _, _ in
                 withAnimation { proxy.scrollTo(SempThreadScreen.bottom, anchor: .bottom) }
             }
         }

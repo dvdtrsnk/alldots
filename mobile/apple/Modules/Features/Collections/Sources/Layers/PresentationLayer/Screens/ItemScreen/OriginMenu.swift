@@ -123,20 +123,35 @@ private extension OriginMenu {
 
     var title: String {
         switch origin.kind {
-        case .inherited: String(format: String(localized: "origin.inherited.title", bundle: .module), field.name)
-        case .inheritedBroken: String(format: String(localized: "origin.broken.title", bundle: .module), field.name)
-        case .derived: String(format: String(localized: "origin.derived.title", bundle: .module), field.name)
+        case .inherited:
+            String(
+                format: String(localized: "origin.inherited.title", bundle: .module),
+                locale: .current,
+                field.name
+            )
+        case .inheritedBroken:
+            String(
+                format: String(localized: "origin.broken.title", bundle: .module),
+                locale: .current,
+                field.name
+            )
+        case .derived:
+            String(
+                format: String(localized: "origin.derived.title", bundle: .module),
+                locale: .current,
+                field.name
+            )
         }
     }
 
     var explanation: String {
         switch origin.kind {
         case .inherited:
-            String(format: String(localized: "origin.inherited.text", bundle: .module), sourceName)
+            String(format: String(localized: "origin.inherited.text", bundle: .module), locale: .current, sourceName)
         case .inheritedBroken:
-            String(format: String(localized: brokenKey, bundle: .module), sourceName)
+            String(format: String(localized: brokenKey, bundle: .module), locale: .current, sourceName)
         case .derived:
-            String(format: String(localized: "origin.derived.text", bundle: .module), sourceName)
+            String(format: String(localized: "origin.derived.text", bundle: .module), locale: .current, sourceName)
         }
     }
 
@@ -158,7 +173,7 @@ extension FieldView {
         guard let title else { return unknown }
         let format = source.databaseKey.flatMap { Self.localized("origin.source.\($0)") }
             ?? String(localized: "origin.source.other", bundle: .module)
-        return String(format: format, title)
+        return String(format: format, locale: .current, title)
     }
 
     /// The text of a key the catalog has, nil for a key it lacks (a database no noun is written for).

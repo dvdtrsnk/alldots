@@ -39,19 +39,25 @@ const DATABASE_CREATE_PROPERTY_TYPES = ["text", "number", "select", "date", "che
 export const DATABASE_CREATE_TITLE_PROPERTY_KEY = "name";
 const DATABASE_CREATE_MAX_PROPERTIES = 50;
 
+/** Postgres `text` cannot hold U+0000, so a name or key that does would fail the insert with a 500. */
+const storedName = z
+  .string()
+  .min(1)
+  .refine((text) => !text.includes("\u0000"), "must not hold U+0000");
+
 const DatabaseCreatePropertySchema = z.union([
   z
     .object({
-      key: z.string().min(1),
-      name: z.string().min(1),
+      key: storedName,
+      name: storedName,
       type: z.enum(DATABASE_CREATE_PROPERTY_TYPES),
       config: jsonObject.optional(),
     })
     .strict(),
   z
     .object({
-      key: z.string().min(1),
-      name: z.string().min(1),
+      key: storedName,
+      name: storedName,
       type: z.literal("relation"),
       targetDatabaseId: canonicalUuid,
       cardinality: z.enum(["one_to_one", "one_to_many", "many_to_many"]),
@@ -62,11 +68,11 @@ export type DatabaseCreateProperty = z.infer<typeof DatabaseCreatePropertySchema
 
 export const DatabaseCreateInputSchema = z
   .object({
-    name: z.string().min(1),
+    name: storedName,
     parentItemId: canonicalUuid.optional(),
     icon: DatabaseIconSchema.optional(),
     color: DatabaseColorSchema.optional(),
-    titlePropertyName: z.string().min(1).optional(),
+    titlePropertyName: storedName.optional(),
     properties: z.array(DatabaseCreatePropertySchema).max(DATABASE_CREATE_MAX_PROPERTIES).optional(),
   })
   .strict()
@@ -90,7 +96,7 @@ export const DatabasePatchInputSchema = z
     databaseId: canonicalUuid,
     patch: z
       .object({
-        name: z.string().min(1).optional(),
+        name: storedName.optional(),
         icon: DatabaseIconSchema.nullable().optional(),
         color: DatabaseColorSchema.nullable().optional(),
         overviewHidden: z.boolean().optional(),
@@ -135,8 +141,8 @@ const relationCardinalitySchema = z.enum(["one_to_one", "one_to_many", "many_to_
 
 const relationPropertySideInputSchema = z
   .object({
-    key: z.string().min(1),
-    name: z.string().min(1),
+    key: storedName,
+    name: storedName,
     locked: z.boolean(),
   })
   .strict();
@@ -176,8 +182,8 @@ export const PropertyCreateInputSchema = z.union([
   z
     .object({
       databaseId: canonicalUuid,
-      key: z.string().min(1),
-      name: z.string().min(1),
+      key: storedName,
+      name: storedName,
       type: nonRelationPropertyTypeSchema,
       config: jsonObject.optional(),
     })
@@ -185,8 +191,8 @@ export const PropertyCreateInputSchema = z.union([
   z
     .object({
       databaseId: canonicalUuid,
-      key: z.string().min(1),
-      name: z.string().min(1),
+      key: storedName,
+      name: storedName,
       type: z.literal("relation"),
       targetDatabaseId: canonicalUuid,
       cardinality: relationCardinalitySchema,
@@ -206,7 +212,7 @@ export const PropertyPatchInputSchema = z
     propertyId: canonicalUuid,
     patch: z
       .object({
-        name: z.string().min(1).optional(),
+        name: storedName.optional(),
         type: nonRelationPropertyTypeSchema.optional(),
         config: jsonObject.optional(),
       })

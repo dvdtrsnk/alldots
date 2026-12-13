@@ -49,6 +49,7 @@ extension SharedMeetingScreenModel {
         MeetingState(
             phase: phase(state.phase),
             failure: state.failure.map(FailureKind.init),
+            refreshing: state.refreshing,
             title: state.title,
             place: state.place,
             date: state.date,

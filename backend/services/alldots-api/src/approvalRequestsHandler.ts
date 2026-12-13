@@ -14,6 +14,7 @@ import {
   toApprovalRequestDecisionView,
   ValidationError,
   type ApprovalRequestSourceKind,
+  describeModuleToolFailure,
 } from "@alldots/data";
 import type { Pool } from "pg";
 import { toPublicErrorBody } from "./adapter/errorContract.js";
@@ -105,9 +106,10 @@ function parseCountQuery(query: URLSearchParams) {
 }
 
 /**
- * `GET /api/approval-requests` answers `{ rows }` (the caller's pending requests, oldest first)
- * without list parameters, and `{ rows, nextCursor }` with any of them. `/count` answers the number
- * the list returns for the same `status` and `source`. `GET /:id` answers one request in any
+ * `GET /api/approval-requests` answers `{ rows }` (the caller's oldest 100 pending requests, oldest
+ * first) without list parameters, and `{ rows, nextCursor }` with any of them; a client that needs
+ * more pages with `limit` and `cursor`. `/count` answers the number of requests matching the same
+ * `status` and `source`, which can exceed the unparameterized list. `GET /:id` answers one request in any
  * status; only an `mcpInvoke` request also carries `arguments`, redacted and bounded by
  * `toApprovalRequestArgumentValues`, and no other answer carries argument values
  * (docs/architecture/agents-approvals-and-ai.md#what-a-request-shows).
@@ -115,8 +117,7 @@ function parseCountQuery(query: URLSearchParams) {
  * `PATCH /:id` with `{ decision }` delegates to `decideAndEnqueueApprovalRequest`: one conditional
  * UPDATE on the caller being the run's actor plus, on approval, the `approvalExecute` job in the
  * same transaction. The decider is always the session user; a `decidedByUserId` body field is
- * ignored, not rejected, because deployed web clients still send it. A repeat decision answers 200
- * with the current state and `outcome: "unchanged"`.
+ * ignored. A repeat decision answers 200 with the current state and `outcome: "unchanged"`.
  *
  * Another user's request, an unknown id and another tenant's id answer the same 404. Every 200 is
  * the `toApprovalRequestDecisionView` projection (argument names, never values) with `source` in
@@ -221,7 +222,10 @@ export function createApprovalRequestsRequestListener(pool: Pool) {
         sendJson(res, err.status, toPublicErrorBody(err));
         return;
       }
-      logger.error({ err, method: req.method, path: url.pathname }, "Unexpected error handling request");
+      logger.error(
+        { ...describeModuleToolFailure(err), method: req.method, path: url.pathname },
+        "Unexpected error handling request",
+      );
       sendJson(res, 500, { error: "Internal server error" });
     }
   }
@@ -233,7 +237,7 @@ export function createApprovalRequestsRequestListener(pool: Pool) {
    */
   return function handleRequestSafely(req: IncomingMessage, res: ServerResponse): void {
     handleRequest(req, res).catch((err: unknown) => {
-      logger.error({ err }, "Unhandled error in the request listener");
+      logger.error(describeModuleToolFailure(err), "Unhandled error in the request listener");
       if (res.headersSent) {
         res.end();
         return;

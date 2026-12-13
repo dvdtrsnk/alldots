@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import type { ModuleRegistry, ModuleTaskDefinition, ModuleTaskProjection } from "@alldots/module-registry";
 import { AGENT_TASK_NAMES, CORE_TASK_NAMES, type TaskList } from "@alldots/queue";
 import {
-  mergeModuleTaskList,
   mergeModuleTaskListForAffinity,
   assertTaskListMatchesAffinity,
   CORE_TASK_NAME_SET,
@@ -111,95 +110,6 @@ describe("resolveTaskAffinitySets", () => {
   });
 });
 
-describe("mergeModuleTaskList", () => {
-  const coreTaskList: TaskList = {
-    [CORE_TASK_NAMES.HEARTBEAT_SWEEP]: async () => {},
-  };
-
-  it("adds an active module's task, validating its payload before invoking the handler", async () => {
-    const calls: unknown[] = [];
-    const registry = fakeRegistry([
-      {
-        moduleId: "fixture-module",
-        name: "fixtureModule.processThing",
-        payloadSchema: { parse: (raw: unknown) => ({ ...(raw as object), validated: true }) },
-        handler: async (payload: unknown) => {
-          calls.push(payload);
-        },
-        queueAffinity: "api",
-      },
-    ]);
-
-    const merged = await mergeModuleTaskList(coreTaskList, registry);
-    expect(Object.keys(merged).sort()).toEqual([CORE_TASK_NAMES.HEARTBEAT_SWEEP, "fixtureModule.processThing"].sort());
-
-    await merged["fixtureModule.processThing"]!(tenantEnvelope({ itemId: "abc" }), fakeHelpers);
-    expect(calls).toEqual([{ itemId: "abc", validated: true }]);
-  });
-
-  it("leaves the core task list's own handlers untouched", async () => {
-    const registry = fakeRegistry([]);
-    const merged = await mergeModuleTaskList(coreTaskList, registry);
-    expect(merged[CORE_TASK_NAMES.HEARTBEAT_SWEEP]).toBe(coreTaskList[CORE_TASK_NAMES.HEARTBEAT_SWEEP]);
-  });
-
-  it("propagates a payload schema rejection instead of running the handler", async () => {
-    let ran = false;
-    const registry = fakeRegistry([
-      {
-        moduleId: "fixture-module",
-        name: "fixtureModule.processThing",
-        payloadSchema: {
-          parse: () => {
-            throw new Error("invalid payload");
-          },
-        },
-        handler: async () => {
-          ran = true;
-        },
-        queueAffinity: "api",
-      },
-    ]);
-
-    const merged = await mergeModuleTaskList(coreTaskList, registry);
-    await expect(merged["fixtureModule.processThing"]!(tenantEnvelope({}), fakeHelpers)).rejects.toThrow(
-      "invalid payload",
-    );
-    expect(ran).toBe(false);
-  });
-
-  it("omits a module task once its module is no longer active", async () => {
-    const registryActive = fakeRegistry([
-      {
-        moduleId: "fixture-module",
-        name: "fixtureModule.processThing",
-        payloadSchema: { parse: (raw: unknown) => raw },
-        handler: async () => {},
-        queueAffinity: "api",
-      },
-    ]);
-    const mergedActive = await mergeModuleTaskList(coreTaskList, registryActive);
-    expect(Object.keys(mergedActive)).toContain("fixtureModule.processThing");
-
-    const registryInactive = fakeRegistry([]);
-    const mergedInactive = await mergeModuleTaskList(coreTaskList, registryInactive);
-    expect(Object.keys(mergedInactive)).not.toContain("fixtureModule.processThing");
-  });
-
-  it("rejects a module task colliding with a core task name, even if the registry didn't reserve it", async () => {
-    const registry = fakeRegistry([
-      {
-        moduleId: "fixture-module",
-        name: CORE_TASK_NAMES.HEARTBEAT_SWEEP,
-        payloadSchema: { parse: (raw: unknown) => raw },
-        handler: async () => {},
-        queueAffinity: "api",
-      },
-    ]);
-    await expect(mergeModuleTaskList(coreTaskList, registry)).rejects.toThrow(/collides with a core task name/);
-  });
-});
-
 describe("mergeModuleTaskListForAffinity", () => {
   const coreTaskList: TaskList = {
     [CORE_TASK_NAMES.HEARTBEAT_SWEEP]: async () => {},
@@ -225,6 +135,70 @@ describe("mergeModuleTaskListForAffinity", () => {
 
     const merged = await mergeModuleTaskListForAffinity(coreTaskList, registry, "api");
     expect(Object.keys(merged).sort()).toEqual([CORE_TASK_NAMES.HEARTBEAT_SWEEP, "fixtureModule.apiThing"].sort());
+  });
+
+  it("validates a module task's payload before invoking its handler", async () => {
+    const calls: unknown[] = [];
+    const registry = fakeRegistry([
+      {
+        moduleId: "fixture-module",
+        name: "fixtureModule.processThing",
+        payloadSchema: { parse: (raw: unknown) => ({ ...(raw as object), validated: true }) },
+        handler: async (payload: unknown) => {
+          calls.push(payload);
+        },
+        queueAffinity: "api",
+      },
+    ]);
+
+    const merged = await mergeModuleTaskListForAffinity(coreTaskList, registry, "api");
+    await merged["fixtureModule.processThing"]!(tenantEnvelope({ itemId: "abc" }), fakeHelpers);
+    expect(calls).toEqual([{ itemId: "abc", validated: true }]);
+  });
+
+  it("propagates a payload schema rejection instead of running the handler", async () => {
+    let ran = false;
+    const registry = fakeRegistry([
+      {
+        moduleId: "fixture-module",
+        name: "fixtureModule.processThing",
+        payloadSchema: {
+          parse: () => {
+            throw new Error("invalid payload");
+          },
+        },
+        handler: async () => {
+          ran = true;
+        },
+        queueAffinity: "api",
+      },
+    ]);
+
+    const merged = await mergeModuleTaskListForAffinity(coreTaskList, registry, "api");
+    await expect(merged["fixtureModule.processThing"]!(tenantEnvelope({}), fakeHelpers)).rejects.toThrow(
+      "invalid payload",
+    );
+    expect(ran).toBe(false);
+  });
+
+  it("leaves the core task list's own handlers untouched", async () => {
+    const merged = await mergeModuleTaskListForAffinity(coreTaskList, fakeRegistry([]), "api");
+    expect(merged[CORE_TASK_NAMES.HEARTBEAT_SWEEP]).toBe(coreTaskList[CORE_TASK_NAMES.HEARTBEAT_SWEEP]);
+  });
+
+  it("omits a module task once its module is no longer active", async () => {
+    const definition: ModuleTaskDefinition = {
+      moduleId: "fixture-module",
+      name: "fixtureModule.processThing",
+      payloadSchema: { parse: (raw: unknown) => raw },
+      handler: async () => {},
+      queueAffinity: "api",
+    };
+    const mergedActive = await mergeModuleTaskListForAffinity(coreTaskList, fakeRegistry([definition]), "api");
+    expect(Object.keys(mergedActive)).toContain("fixtureModule.processThing");
+
+    const mergedInactive = await mergeModuleTaskListForAffinity(coreTaskList, fakeRegistry([]), "api");
+    expect(Object.keys(mergedInactive)).not.toContain("fixtureModule.processThing");
   });
 
   it("rejects a module task colliding with a core/agent task name", async () => {

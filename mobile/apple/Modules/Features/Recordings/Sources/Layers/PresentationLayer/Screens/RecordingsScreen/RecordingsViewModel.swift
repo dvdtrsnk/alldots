@@ -50,11 +50,10 @@ final class RecordingsViewModel: ObservableObject {
         isClosing && !recorder.holdsATake
     }
 
-    /// Reloads in place and returns once the list is no longer loading, which is what ends a pull to refresh.
+    /// Reloads in place and returns once the list is no longer refreshing, which is what ends a pull to refresh.
     func refresh() async {
         model.send(.refresh)
-        for await state in model.states() {
-            if state.phase == .loading { continue }
+        for await state in model.states() where !state.refreshing && state.phase != .loading {
             break
         }
     }

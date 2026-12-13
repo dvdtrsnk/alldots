@@ -13,17 +13,12 @@ describe("CORE_TASK_AFFINITY", () => {
   it("includes the three inherited API-set names with affinity 'api'", () => {
     expect(CORE_TASK_AFFINITY[CORE_TASK_NAMES.APPROVAL_REQUEST_EXECUTE]).toBe("api");
     expect(CORE_TASK_AFFINITY[CORE_TASK_NAMES.NOTIFICATION_FANOUT]).toBe("api");
-    expect(CORE_TASK_AFFINITY[CORE_TASK_NAMES.TRASH_PURGE]).toBe("api");
+    expect(CORE_TASK_AFFINITY[CORE_TASK_NAMES.ITEM_TRASH_PURGE_SWEEP]).toBe("api");
   });
 
   it("declares heartbeatFireCore in the exhaustive API set", () => {
     expect(CORE_TASK_NAMES.HEARTBEAT_FIRE_CORE).toBe("heartbeatFireCore");
     expect(CORE_TASK_AFFINITY[CORE_TASK_NAMES.HEARTBEAT_FIRE_CORE]).toBe("api");
-  });
-
-  it("declares docHistorySquash in the exhaustive API set", () => {
-    expect(CORE_TASK_NAMES.DOC_HISTORY_SQUASH).toBe("docHistorySquash");
-    expect(CORE_TASK_AFFINITY[CORE_TASK_NAMES.DOC_HISTORY_SQUASH]).toBe("api");
   });
 
   it("declares mcpRunCredentialExpirySweep in the exhaustive API set", () => {

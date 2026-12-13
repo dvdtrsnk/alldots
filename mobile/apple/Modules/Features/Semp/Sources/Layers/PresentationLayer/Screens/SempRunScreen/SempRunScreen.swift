@@ -125,7 +125,7 @@ private extension SempRunScreen {
                 HStack {
                     Text("semp.run.fact.approvals", bundle: .module).foregroundStyle(.secondary)
                     Spacer()
-                    Text(approvalsText(run))
+                    Text(run.approvalsText)
                     Image(systemName: "chevron.right").imageScale(.small).foregroundStyle(.tertiary)
                 }
             }
@@ -138,6 +138,7 @@ private extension SempRunScreen {
         Button { viewModel.send(.retryRun) } label: {
             if state.retrying { ProgressView() } else { Text("semp.run.retry", bundle: .module) }
         }
+        .listRowButton()
         .disabled(state.retrying)
         .accessibilityIdentifier(SempIdentifiers.runRetry)
     }
@@ -177,15 +178,7 @@ private extension SempRunScreen {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
                 Text(usage.modelName)
-                Text(
-                    String(
-                        format: String(localized: "semp.run.usage.detail", bundle: .module),
-                        locale: .current,
-                        usage.calls,
-                        usage.inputTokens.formatted(),
-                        usage.outputTokens.formatted()
-                    )
-                )
+                Text(usage.detailText)
                 .font(.caption)
                 .foregroundStyle(.secondary)
             }
@@ -199,22 +192,6 @@ private extension SempRunScreen {
         if let started = SempTime.started(run.startedAt) { parts.append(started) }
         if let duration = run.durationMs { parts.append(SempTime.duration(milliseconds: duration)) }
         return parts.joined(separator: " · ")
-    }
-
-    func approvalsText(_ run: SempRunView) -> String {
-        if run.pendingApprovalCount == 0 {
-            return String(
-                format: String(localized: "semp.run.approvals.done", bundle: .module),
-                locale: .current,
-                run.approvalCount
-            )
-        }
-        return String(
-            format: String(localized: "semp.run.approvals.waiting", bundle: .module),
-            locale: .current,
-            run.approvalCount,
-            run.pendingApprovalCount
-        )
     }
 
     func triggerText(_ trigger: SempRunTriggerKind) -> String {

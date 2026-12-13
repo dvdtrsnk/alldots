@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import type { Pool } from "pg";
 import { withTransaction, type Queryable } from "../db/pool.js";
 import { assertKnownValue } from "../dbRowValidation.js";
+import { deleteExpiredExternalSignInCompletions } from "./externalSignInCompletionsStore.js";
 import { deleteExpiredExternalSignInHandoffs } from "./externalSignInHandoffsStore.js";
 import { hashToken } from "./token.js";
 
@@ -115,9 +116,10 @@ export type ConsumedExternalSignInState = ExternalSignInStateOwner &
 
 /**
  * Marks the state used in one guarded statement (state hash, unused, unexpired, and for a `web` state its binding
- * hash), so two racing callbacks succeed at most once. An app's state is found by `state` alone: the app's verifier
- * protects what the callback hands back. A `web` state is never found without its binding. `null` does not say which
- * condition failed.
+ * hash), so two racing callbacks succeed at most once. An app's state is found by `state` alone, so whoever completes
+ * its authorization URL reaches the callback: for a sign-in the app's verifier protects the handoff code the callback
+ * hands back, and for a link or a re-authentication the callback stores a completion only the verifier redeems. A `web`
+ * state is never found without its binding. `null` does not say which condition failed.
  */
 export async function consumeExternalSignInState(
   client: Queryable,
@@ -246,14 +248,18 @@ export async function findExternalSignInStatePlatform(
   return row ? assertKnownValue(EXTERNAL_SIGN_IN_PLATFORMS, row.platform, "external_sign_in_states.platform") : null;
 }
 
-/** Deletes states and handoffs that expired over an hour ago, used or not. */
+/** Deletes states and handoffs that expired over an hour ago, used or not, and completions that expired. */
 export async function handleExternalSignInStatesSweepTask(
   pool: Pool,
-): Promise<{ deleted: number; deletedHandoffs: number }> {
+): Promise<{ deleted: number; deletedHandoffs: number; deletedCompletions: number }> {
   return withTransaction(pool, async (client) => {
     const { rowCount } = await client.query(
       `DELETE FROM external_sign_in_states WHERE expires_at < now() - interval '1 hour'`,
     );
-    return { deleted: rowCount ?? 0, deletedHandoffs: await deleteExpiredExternalSignInHandoffs(client) };
+    return {
+      deleted: rowCount ?? 0,
+      deletedHandoffs: await deleteExpiredExternalSignInHandoffs(client),
+      deletedCompletions: await deleteExpiredExternalSignInCompletions(client),
+    };
   });
 }

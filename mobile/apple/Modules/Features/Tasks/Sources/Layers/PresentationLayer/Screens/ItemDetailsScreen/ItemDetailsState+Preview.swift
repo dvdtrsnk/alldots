@@ -11,7 +11,8 @@ extension ItemDetailsState {
         let text = if case .text(let markdown) = source { markdown } else { "" }
         return ScriptedNoteEditorScreenModel(state: NoteEditorState(
             phase: .content,
-            blocks: [NoteEditorBlock(id: "b1", type: .text, runs: text.isEmpty ? [] : [NoteEditorRun(text)])]
+            blocks: [NoteEditorBlock(id: "b1", type: .text, runs: text.isEmpty ? [] : [NoteEditorRun(text)])],
+            maxIndent: 5
         ))
     }
 

@@ -61,14 +61,17 @@ public enum SempScreenFactory {
 
     // MARK: - Bubble
     /// The bubble, over the whole area it is placed in. `registry` holds the objects it can be dragged onto, `dock` is
-    /// the place it is docked in (in global coordinates) or nil while it floats, `open` shows the chat, and
-    /// `reportFrame` is told where the bubble is (in global coordinates) whenever it moves.
+    /// the place it is docked in (in global coordinates) or nil while it floats, `isInFront` says whether the scene
+    /// is in the foreground with the chat closed, which is when requests that change the bubble's count are read
+    /// again, `open` shows the chat, and `reportFrame` is told where the bubble is (in global coordinates) whenever
+    /// it moves.
     public static func bubble(
         makeModel: @escaping @MainActor () -> any SempBubbleScreenModel,
         router: any SempRouting,
         registry: DropTargetRegistry,
         dock: CGRect? = nil,
         zoom: Namespace.ID? = nil,
+        isInFront: Bool,
         open: @escaping () -> Void,
         reportFrame: @escaping (CGRect) -> Void = { _ in }
     ) -> some View {
@@ -77,6 +80,7 @@ public enum SempScreenFactory {
             registry: registry,
             dock: dock,
             zoom: zoom,
+            isInFront: isInFront,
             open: open,
             reportFrame: reportFrame
         )

@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { Readable } from "node:stream";
 import { inflateRawSync } from "node:zlib";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -22,6 +22,8 @@ import { insertItemOrigins } from "../inbox/itemOriginsStore.js";
 import { replaceCoverCandidates } from "../library/coverCandidatesStore.js";
 import { LocalFsBlobStorageWriter, MaxBytesExceededError, type BlobStorageWriter } from "../mail/blobStorage.js";
 import { ingestEmailMessage } from "../mail/ingest.js";
+import { ensureMailAccountSyncState, recordGraphSubscriptionRegistration } from "../mail/mailAccountSyncStateStore.js";
+import { resolveMailModuleIds } from "../mail/mailModuleIds.js";
 import { createMailThread, reassignThread } from "../mail/mailMessageMetaStore.js";
 import { seedSystem } from "../seed/seedSystem.js";
 import { logger } from "../tenancy/logger.js";
@@ -555,6 +557,42 @@ describe("tenant data export (issue #1043)", () => {
     expect(manifest.tables.map((table) => table.name)).not.toContain("idempotent_responses");
   });
 
+  it("exports a mail account's sync state without the secret its Graph webhook is checked against", async () => {
+    await seedTenant(tenantA);
+    const mailboxId = await runInTenant(tenantA, () =>
+      withTransaction(pool, async (client) => {
+        const { mailboxesDatabaseId } = await resolveMailModuleIds(client);
+        const mailbox = await createItemWithClient(client, {
+          databaseId: mailboxesDatabaseId,
+          properties: { name: "Outlook", provider: "outlook" },
+        });
+        await ensureMailAccountSyncState(client, { itemId: mailbox.id, syncMode: "graph_api" });
+        await recordGraphSubscriptionRegistration(client, mailbox.id, {
+          subscriptionId: "graph-subscription-1",
+          expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+          clientState: "SENTINEL-CLIENT-STATE",
+        });
+        return mailbox.id;
+      }),
+    );
+    const exportId = await requestExportIn(tenantA);
+
+    await runExport(tenantA, exportId);
+
+    const entries = readZip(readFileSync(archivePath(tenantA, exportId)));
+    const file = entries.get("tables/mail_account_sync_state.jsonl");
+    if (!file) throw new Error("Missing mail account sync state in export");
+    const rows = file
+      .toString("utf8")
+      .trim()
+      .split("\n")
+      .map((line): unknown => JSON.parse(line));
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ item_id: mailboxId, graph_subscription_id: "graph-subscription-1" });
+    expect(rows[0]).not.toHaveProperty("graph_client_state");
+    expect(file.toString("utf8")).not.toContain("SENTINEL-CLIENT-STATE");
+  });
+
   it("writes the account's displayName into account.json when one is set", async () => {
     const email = `${randomUUID()}@example.com`;
     await createUser(adminPool, {
@@ -854,6 +892,61 @@ describe("tenant data export (issue #1043)", () => {
         { errorName: "Error", tenantId: tenantA },
         "Deleting an expired tenant export archive failed",
       );
+    });
+
+    describe("an export left pending or running", () => {
+      beforeEach(async () => {
+        for (const tenantId of [tenantA, tenantB]) {
+          await createUser(adminPool, { email: `${randomUUID()}@example.com`, passwordHash: "unused", tenantId });
+        }
+      });
+
+      async function activeExportIn(tenantId: string, status: "pending" | "running"): Promise<string> {
+        const exportId = await requestExportIn(tenantId);
+        if (status === "running") {
+          await runInTenant(tenantId, () =>
+            withTransaction(pool, (client) => markTenantExportRunning(client, exportId)),
+          );
+        }
+        return exportId;
+      }
+
+      async function ageHours(exportId: string, hours: number): Promise<void> {
+        await adminPool.query(
+          "UPDATE tenant_exports SET created_at = created_at - make_interval(hours => $2) WHERE id = $1",
+          [exportId, hours],
+        );
+      }
+
+      it.each(["pending", "running"] as const)(
+        "fails a %s export older than a day, deletes its partial archive and lets the tenant request again",
+        async (status) => {
+          const stale = await activeExportIn(tenantA, status);
+          const partial = archivePath(tenantA, stale);
+          mkdirSync(dirname(partial), { recursive: true });
+          writeFileSync(partial, "partial");
+          await ageHours(stale, 25);
+
+          await handleTenantExportExpirySweepTask(pool, filesStorage);
+
+          expect((await exportRow(stale))?.status).toBe("failed");
+          expect(existsSync(partial)).toBe(false);
+          const replacement = await requestExportIn(tenantA);
+          expect(replacement).not.toBe(stale);
+          expect((await exportRow(replacement))?.status).toBe("pending");
+        },
+      );
+
+      it("leaves a recent running export and another tenant's untouched", async () => {
+        const recent = await activeExportIn(tenantA, "running");
+        const staleB = await activeExportIn(tenantB, "running");
+        await ageHours(staleB, 25);
+
+        await handleTenantExportExpirySweepTask(pool, filesStorage);
+
+        expect((await exportRow(recent))?.status).toBe("running");
+        expect((await exportRow(staleB))?.status).toBe("failed");
+      });
     });
 
     it("removes a failed export older than seven days and keeps a recent failed one", async () => {

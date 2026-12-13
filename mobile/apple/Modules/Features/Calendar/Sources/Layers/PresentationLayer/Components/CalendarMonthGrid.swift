@@ -16,6 +16,17 @@ struct CalendarMonthGrid: UIViewRepresentable {
     func updateUIView(_ grid: CalendarMonthGridView, context: Context) {
         grid.content = content
     }
+
+    /// The callbacks hold the month view, which holds the grid, so they are dropped with the representable.
+    static func dismantleUIView(_ grid: CalendarMonthGridView, coordinator: ()) {
+        grid.onOpen = nil
+        grid.onOpenItem = nil
+        grid.onTopMonth = nil
+        grid.onFinger = nil
+        grid.onScroll = nil
+        grid.onMeasures = nil
+        grid.onRowHeight = nil
+    }
 }
 
 /// Keeps the month grid, made the first time it is asked for, and where the grid lies in the calendar's zoom space.

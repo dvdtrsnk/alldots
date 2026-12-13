@@ -373,6 +373,40 @@ describe("PUT /api/sleep/nights/:night (issue gh-1835)", () => {
     expect((await soleException(tenant, NIGHT)).id).toBe(created.id);
   });
 
+  it("patches the later live exception of a night, the one the resolver reads, when a restore left two", async () => {
+    const create = (properties: Record<string, unknown>) =>
+      runInTenant(tenant.tenantId, () =>
+        createChokePoint(dataPool).createItem(
+          { databaseId: tenant.nightsDatabaseId, properties },
+          undefined,
+          undefined,
+          USER,
+        ),
+      );
+    const first = await create({ night: NIGHT, bedTime: "21:00", wakeTime: "06:00" });
+    await trash(tenant, tenant.nightsDatabaseId, first.id);
+    const second = await create({ night: NIGHT, bedTime: "22:00", wakeTime: "07:00" });
+    await runInTenant(tenant.tenantId, () =>
+      createChokePoint(dataPool).restoreItem(tenant.nightsDatabaseId, first.id, undefined, USER),
+    );
+    const later = first.id > second.id ? first : second;
+    const earlier = later === first ? second : first;
+
+    const night = await putNight(tenant.tenantId, NIGHT, { bedTime: "20:30" });
+
+    expect(night).toMatchObject({ bedTime: "20:30" });
+    const rows = await exceptionsOf(tenant, NIGHT);
+    expect(rows.find((row) => row.id === later.id)?.properties).toMatchObject({ bedTime: "20:30" });
+    expect(rows.find((row) => row.id === earlier.id)?.properties).not.toMatchObject({ bedTime: "20:30" });
+
+    const cleared = await putNight(tenant.tenantId, NIGHT, { bedTime: null });
+
+    expect(cleared.bedTime).toBe("00:00");
+    expect((await exceptionsOf(tenant, NIGHT)).find((row) => row.id === later.id)?.properties).toMatchObject({
+      bedTime: null,
+    });
+  });
+
   it("leaves one item when two PUTs for the same night run at once, and applies both of them", async () => {
     // A holder takes the per-night lock until both PUTs wait for it. Without the handler's lock the second PUT
     // would be refused with 409 duplicate_item, so the test requires both to succeed.

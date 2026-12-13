@@ -200,7 +200,7 @@ private extension ProfileScreen {
     @ViewBuilder var footer: some View {
         if let host = AccountFormat.host(of: viewModel.state.serverUrl) {
             Section {} footer: {
-                Text(String(format: String(localized: "profile.server", bundle: .module), host))
+                Text(String(format: String(localized: "profile.server", bundle: .module), locale: .current, host))
                     .frame(maxWidth: .infinity)
             }
         }
@@ -257,7 +257,11 @@ private extension ProfileScreen {
     func sempSubtitle(_ figures: ProfileFigures) -> String {
         figures.problemCount == 0
             ? String(localized: "profile.semp.ok", bundle: .module)
-            : String(format: String(localized: "profile.semp.problems", bundle: .module), figures.problemCount)
+            : String(
+                format: String(localized: "profile.semp.problems", bundle: .module),
+                locale: .current,
+                figures.problemCount
+            )
     }
 
     var passwordSubtitle: String? {
@@ -265,6 +269,7 @@ private extension ProfileScreen {
         case .idle, .sending: nil
         case .sent: String(
             format: String(localized: "profile.password.sent", bundle: .module),
+            locale: .current,
             viewModel.state.email ?? ""
         )
         case .failed: String(localized: "profile.password.failed", bundle: .module)
@@ -274,7 +279,11 @@ private extension ProfileScreen {
     /// How many accounts need attention: those that must sign in again.
     var internetAccountsSubtitle: String? {
         guard let reauth = viewModel.state.figures?.mailAccountsNeedingReauth, reauth > 0 else { return nil }
-        return String(format: String(localized: "profile.internetAccounts.reauth", bundle: .module), reauth)
+        return String(
+            format: String(localized: "profile.internetAccounts.reauth", bundle: .module),
+            locale: .current,
+            reauth
+        )
     }
 
     func identifier(_ page: AccountPage) -> String {

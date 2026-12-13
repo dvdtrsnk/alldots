@@ -26,6 +26,13 @@ object ScheduleRules {
         return "$hours:${(clamped % MINUTES_PER_HOUR).toString().padStart(2, '0')}"
     }
 
+    /** [schedule] with an end at [minutes] for an item starting at [start], unless a single-day end is not after it. */
+    private fun withEnd(schedule: Schedule, start: Int, minutes: Int): Schedule {
+        val spansDays = schedule.date != null && schedule.endDate.orEmpty() > schedule.date
+        val notAfterStart = minutes.coerceAtMost(LAST_MINUTE) <= start
+        return if (!spansDays && notAfterStart) schedule else schedule.copy(timeTo = time(minutes))
+    }
+
     /** How long the item lasts, or `null` without both a start and an end. */
     fun lengthMinutes(schedule: Schedule): Int? {
         val from = minutes(schedule.timeFrom)
@@ -47,24 +54,28 @@ object ScheduleRules {
     fun withTimeFrom(schedule: Schedule, from: String?): Schedule {
         val start = minutes(from) ?: return schedule.copy(timeFrom = null, timeTo = null)
         val length = lengthMinutes(schedule)
-        return schedule.copy(timeFrom = time(start), timeTo = length?.let { time(start + it) })
+        val moved = schedule.copy(timeFrom = time(start), timeTo = null)
+        return if (length == null) moved else withEnd(moved, start, start + length)
     }
 
-    /** A new end time, never before the start plus five minutes; `null` removes it. Without a start nothing changes. */
+    /**
+     * A new end time, at least five minutes after the start as far as the last pickable minute allows; `null` removes
+     * it. Without a start, or when no end after the start can be picked, nothing changes.
+     */
     fun withTimeTo(schedule: Schedule, to: String?): Schedule {
         val start = minutes(schedule.timeFrom)
         val end = minutes(to)
         return when {
             start == null -> schedule
             end == null -> schedule.copy(timeTo = null)
-            else -> schedule.copy(timeTo = time(maxOf(start + MINIMUM_LENGTH, end)))
+            else -> withEnd(schedule, start, maxOf(start + MINIMUM_LENGTH, end))
         }
     }
 
     /** The end the end switch turns on: half an hour after the start. Without a start nothing changes. */
     fun withDefaultEnd(schedule: Schedule): Schedule {
         val start = minutes(schedule.timeFrom) ?: return schedule
-        return schedule.copy(timeTo = time(start + DEFAULT_LENGTH))
+        return withEnd(schedule, start, start + DEFAULT_LENGTH)
     }
 
     /** The start the time switch turns on: 9:00. */

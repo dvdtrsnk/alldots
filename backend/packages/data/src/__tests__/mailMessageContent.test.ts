@@ -419,6 +419,28 @@ describe("message content and attachments on demand", () => {
       },
     );
 
+    tenantIt("caches a fetched body that holds U+0000, which Postgres cannot store", async () => {
+      const account = await imapAccount();
+      const messageId = `<${randomUUID()}@sender.example.test>`;
+      // "=00" is a quoted-printable NUL inside the HTML part.
+      account.server.deliver(
+        "INBOX",
+        [],
+        Buffer.from(oldMessage(messageId).toString().replace("<b>old ", "<b>old=00")),
+      );
+      await account.pass();
+      const { item_id: emailId } = await messageByMessageId(messageId);
+
+      const answer = await readContent(
+        { mailContent: account.providers, throttle: countingThrottle().throttle },
+        emailId,
+      );
+
+      expect(answer.status).toBe(200);
+      expect(answer.body).toMatchObject({ contentState: "cached" });
+      expect(await cacheRows(emailId)).toEqual([{ body_html: HTML, expired: false }]);
+    });
+
     tenantIt("fetches again once the cached copy expired and replaces the row", async () => {
       const account = await indexedImapMessage();
       const dependencies = { mailContent: account.providers, throttle: countingThrottle().throttle };
@@ -677,6 +699,7 @@ describe("message content and attachments on demand", () => {
         if (url === "https://gmail.googleapis.com/gmail/v1/users/me/messages/gm-1?format=full") {
           return Response.json({
             id: "gm-1",
+            threadId: "gm-1-thread",
             payload: {
               mimeType: "multipart/alternative",
               parts: [

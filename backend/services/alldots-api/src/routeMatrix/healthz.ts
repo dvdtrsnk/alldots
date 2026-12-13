@@ -9,6 +9,6 @@ export const HEALTHZ_ROUTES: RouteMatrixEntry[] = [
     public: true,
     tenancy: "anonymous",
     publicReason:
-      "Issue #168: a deployment/orchestrator probe run with no session — its only content is a status word, never account or deployment detail.",
+      "A deployment/orchestrator probe run with no session — its only content is a status word, never account or deployment detail.",
   },
 ];

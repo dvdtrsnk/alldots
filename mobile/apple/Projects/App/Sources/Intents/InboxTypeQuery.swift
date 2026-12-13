@@ -9,11 +9,11 @@ struct InboxTypeQuery: EntityQuery {
 
     // MARK: - Methods
     func entities(for identifiers: [InboxTypeEntity.ID]) async throws -> [InboxTypeEntity] {
-        await Self.offered().filter { identifiers.contains($0.id) }
+        try await Self.offered().filter { identifiers.contains($0.id) }
     }
 
     func suggestedEntities() async throws -> [InboxTypeEntity] {
-        await Self.offered()
+        try await Self.offered()
     }
 
     /// The list for `types` as the bridge answered them, with "Scan" when `scannerSupported`, which is whether this
@@ -31,7 +31,7 @@ struct InboxTypeQuery: EntityQuery {
 
     // MARK: - Private
     @MainActor
-    private static func offered() async -> [InboxTypeEntity] {
-        offered(await InboxShortcutCapture.shared.types())
+    private static func offered() async throws -> [InboxTypeEntity] {
+        offered(try await InboxShortcutCapture.shared.types())
     }
 }

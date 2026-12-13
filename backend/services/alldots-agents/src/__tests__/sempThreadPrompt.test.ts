@@ -26,6 +26,7 @@ import {
   finishAgentRun,
   loadFullModuleRegistry,
   loadGuidanceSections,
+  RETENTION_DAYS,
   seedSystem,
   saveGuidanceSections,
   sendSempMessage,
@@ -511,7 +512,7 @@ describe("Semp thread live prompt", () => {
         expect(prompt).toContain("Batch guidance marker");
         expect(prompt).toContain("user's assistant");
         expect(prompt).toContain("approval");
-        expect(prompt).toContain("30 days");
+        expect(prompt).toContain(`${RETENTION_DAYS} days`);
         expect(prompt).toContain("alldots://items/<id>");
         expect(prompt).toContain("Data schema:");
         expect(prompt).toContain(`"databaseId":"${fixture.inboxId}","key":null,"name":"Inbox"`);

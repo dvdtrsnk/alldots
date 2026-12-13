@@ -10,7 +10,8 @@ import { createBlob, tenantBlobStorageKey } from "../blobs/blobsStore.js";
 import { createChokePoint } from "../chokePoint/chokePoint.js";
 import { withTransaction } from "../db/pool.js";
 import { ConflictError, NotFoundError, UpstreamUnavailableError, ValidationError } from "../errors.js";
-import { ensureItemAutomation, getItemAutomation, setItemAutomationLocked } from "../library/itemAutomationStore.js";
+import { ensureItemAutomation, getItemAutomation } from "../library/itemAutomationStore.js";
+import { lockItemAutomation } from "../testSupport/libraryAutomationFixtures.js";
 import {
   getCoverCandidate,
   listCoverCandidates,
@@ -409,7 +410,7 @@ describe("library cover candidates (issue gh-1812)", () => {
       await runInTenant(tenantId, () =>
         withTransaction(runtime, async (client) => {
           await ensureItemAutomation(client, locked);
-          await setItemAutomationLocked(client, locked, true);
+          await lockItemAutomation(client, locked);
         }),
       );
 
@@ -605,7 +606,7 @@ describe("library cover candidates (issue gh-1812)", () => {
       await runInTenant(tenantId, () =>
         withTransaction(runtime, async (client) => {
           await ensureItemAutomation(client, itemId);
-          await setItemAutomationLocked(client, itemId, true);
+          await lockItemAutomation(client, itemId);
         }),
       );
       const events = recordInvalidations();

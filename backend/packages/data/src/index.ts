@@ -164,6 +164,7 @@ export {
   resolveDatabaseName,
   resolveDatabasePlaceholderForRow,
   resolveDatabaseSearchPlaceholder,
+  resolveDatabaseTitlePropertyName,
   resolveProperty,
   toManifestLocale,
   type CatalogResolver,
@@ -296,7 +297,6 @@ export * from "./calendarTime.js";
 export { createCoreTaskList, createApiCoreTaskList, CORE_CRONTAB } from "./worker.js";
 export { createAgentTaskList, noopAgentQueueTask, type AgentQueueTaskHandler } from "./agentWorker.js";
 export {
-  mergeModuleTaskList,
   mergeModuleTaskListForAffinity,
   assertTaskListMatchesAffinity,
   CORE_TASK_NAME_SET,
@@ -305,16 +305,6 @@ export {
   resolveTaskAffinitySets,
   type TaskAffinitySets,
 } from "./moduleTasks.js";
-export {
-  deriveDesiredWorkerInstances,
-  createModuleWorkerInstanceReconciler,
-  workerInstanceId,
-  type DesiredWorkerInstance,
-  type WorkerInstanceIdentity,
-  type WorkerActiveRowIdsSource,
-  type WorkerSupervisorPort,
-  type ModuleWorkerInstanceReconciler,
-} from "./moduleWorkers.js";
 export { manifest as libraryModuleManifest } from "./library/libraryModuleManifest.js";
 export { createLibraryAutomationRetryRouteHandler } from "./library/libraryAutomationRouteHandlers.js";
 export {
@@ -568,7 +558,6 @@ export {
   createTaskRecurrence,
   getTaskRecurrence,
   getTaskRecurrenceBySeriesId,
-  setTaskRecurrenceActive,
   type CreateTaskRecurrenceInput,
   type TaskRecurrence,
   type TaskRecurrenceTemplate,

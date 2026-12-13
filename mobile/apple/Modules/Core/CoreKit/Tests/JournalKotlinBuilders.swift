@@ -5,25 +5,6 @@ import SharedSDK
 enum JournalKotlin {
 
     // MARK: - Builders
-    static func run(
-        _ text: String,
-        bold: Bool = false,
-        link: String? = nil
-    ) -> SharedSDK.JournalRun {
-        SharedSDK.JournalRun(text: text, bold: bold, italic: false, code: false, link: link)
-    }
-
-    static func block(
-        index: Int32,
-        kind: SharedSDK.JournalBlockKind,
-        runs: [SharedSDK.JournalRun] = [],
-        pageId: String? = nil
-    ) -> SharedSDK.JournalBlock {
-        SharedSDK.JournalBlock(
-            index: index, kind: kind, indent: 1, done: true, ordinal: 0, runs: runs, pageId: pageId
-        )
-    }
-
     static func state(
         _ phase: SharedSDK.JournalPhase,
         failure: SharedSDK.FailureKind? = nil,

@@ -171,7 +171,7 @@ describe("mail preview and ingest time on ingest and send", () => {
     const { itemId } = await ingest("<html@example.com>", { bodyHtml: "<div><p>Hi <b>there</b></p><br/>bye</div>" });
 
     const meta = await getMailMessageMetaByItemId(pool, itemId);
-    expect(meta?.previewText).toBe("Hi therebye");
+    expect(meta?.previewText).toBe("Hi there bye");
     expect(meta?.previewText).not.toMatch(/[<>]/);
     expect(meta?.ingestedAt).toBeInstanceOf(Date);
   });

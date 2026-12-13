@@ -814,6 +814,7 @@ describe("external sign-in: signing in to the web with a linked identity", () =>
 });
 
 const HANDOFF_PATH = "/api/auth/external/handoff";
+const FINISH_PATH = "/api/auth/external/finish";
 const IPHONE = {
   deviceId: "6f1c2b9e-3d4a-4f5b-8c7d-9e0f1a2b3c4d",
   deviceName: "Test iPhone",
@@ -991,24 +992,228 @@ describe("external sign-in: iOS and macOS apps through the handoff", () => {
     return { Authorization: `Bearer ${tokenBody.parse(await res.json()).token}` };
   }
 
-  it("links an identity for an iOS Bearer session and answers the app with result=linked and no cookie", async () => {
-    const user = await makeUser("person@example.com");
-    const { challenge } = newVerifier();
-    const res = await nativeStart("ios", challenge, await bearer("person@example.com", "ios"), "link");
-    expect(res.status).toBe(200);
-    expect(res.headers.get("set-cookie")).toBeNull();
-    op.setNextIdToken({ sub: "google-subject-1" });
-    const redirected = await op.authorize(startBody.parse(await res.json()).authorizeUrl);
+  describe(`an app's link and re-authentication: the callback, then POST ${FINISH_PATH}`, () => {
+    const REFUSED = { error: { code: "external_sign_in_failed" } };
 
-    const answer = await appCallback(redirected.search);
+    const finish = (headers: Record<string, string>, body: Record<string, unknown>) =>
+      fetch(`${server.base}${FINISH_PATH}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...headers },
+        body: JSON.stringify(body),
+      });
 
-    expect(answer.status).toBe(302);
-    expect(answer.location?.href).toBe("alldots://sign-in?result=linked");
-    expect(answer.cookies).toEqual([]);
-    expect(answer.referrerPolicy).toBe("no-referrer");
-    expect(await identities()).toEqual([
-      expect.objectContaining({ user_id: user.id, subject: "google-subject-1", provider: "google" }),
-    ]);
+    /**
+     * Starts an app's `purpose` flow with its Bearer session, lets the provider answer for `subject` and presents the
+     * redirect to the callback without any cookie, as whoever completes the provider's page does.
+     */
+    async function appFlow(
+      purpose: "link" | "reauthenticate",
+      headers: Record<string, string>,
+      subject: string,
+    ): Promise<{ answer: AppAnswer; verifier: string }> {
+      const { verifier, challenge } = newVerifier();
+      const res = await api.start(headers, {
+        provider: "google",
+        purpose,
+        platform: "ios",
+        handoffChallenge: challenge,
+      });
+      expect(res.status).toBe(200);
+      expect(res.headers.get("set-cookie")).toBeNull();
+      op.setNextIdToken({
+        sub: subject,
+        ...(purpose === "reauthenticate" ? { authTime: Math.floor(Date.now() / 1000) } : {}),
+      });
+      const redirected = await op.authorize(startBody.parse(await res.json()).authorizeUrl);
+      return { answer: await appCallback(redirected.search), verifier };
+    }
+
+    function completionOf(answer: AppAnswer): string {
+      expect(`${answer.location?.protocol}//${answer.location?.host}${answer.location?.pathname}`).toBe(
+        "alldots://sign-in",
+      );
+      expect([...(answer.location?.searchParams.keys() ?? [])]).toEqual(["completion"]);
+      const code = answer.location?.searchParams.get("completion");
+      if (!code) throw new Error(`expected a completion code in ${answer.location?.href}`);
+      expect(code).toMatch(/^[A-Za-z0-9_-]{43}$/);
+      return code;
+    }
+
+    async function markedSessions(): Promise<string[]> {
+      const { rows } = await pool.query<{ id: string }>(
+        "SELECT id FROM sessions WHERE reauthenticated_at IS NOT NULL ORDER BY id",
+      );
+      return rows.map((row) => row.id);
+    }
+
+    async function completionRows(): Promise<number> {
+      const { rows } = await pool.query<{ n: number }>("SELECT count(*)::int AS n FROM external_sign_in_completions");
+      return rows[0]?.n ?? -1;
+    }
+
+    async function expectRefused(res: Response): Promise<void> {
+      expect({ status: res.status, body: await res.json() }).toEqual({ status: 400, body: REFUSED });
+    }
+
+    it("writes no identity in the callback, answers a completion code and stores only its hash", async () => {
+      await makeUser("person@example.com");
+
+      const { answer } = await appFlow("link", await bearer("person@example.com", "ios"), "google-subject-1");
+
+      expect(answer.status).toBe(302);
+      expect(answer.cookies).toEqual([]);
+      expect(answer.referrerPolicy).toBe("no-referrer");
+      expect(answer.cacheControl).toBe("no-store");
+      const code = completionOf(answer);
+      expect(await identities()).toEqual([]);
+      const { rows } = await pool.query<{ code_hash: string; purpose: string; platform: string }>(
+        "SELECT code_hash, purpose, platform FROM external_sign_in_completions",
+      );
+      expect(rows).toEqual([{ code_hash: expect.not.stringContaining(code), purpose: "link", platform: "ios" }]);
+    });
+
+    it("links the identity once the app finishes with its verifier and session, and tells the account's address", async () => {
+      await server.close();
+      const notices = noticeRecorder();
+      server = await listen(listenerWith(pool, { externalIdentityNoticeMailer: notices.mailer }));
+      const user = await makeUser("person@example.com", undefined, "cs");
+      const headers = await bearer("person@example.com", "ios");
+      const { answer, verifier } = await appFlow("link", headers, "google-subject-1");
+      const completion = completionOf(answer);
+      expect(notices.notices).toEqual([]);
+
+      const res = await finish(headers, { completion, handoffVerifier: verifier, platform: "ios" });
+
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ ok: true });
+      expect(await identities()).toEqual([
+        expect.objectContaining({ user_id: user.id, subject: "google-subject-1", provider: "google" }),
+      ]);
+      expect(notices.notices).toEqual([
+        { to: "person@example.com", kind: "externalIdentityLinked", provider: "google", locale: "cs" },
+      ]);
+      expect(await completionRows()).toBe(0);
+      await expectRefused(await finish(headers, { completion, handoffVerifier: verifier, platform: "ios" }));
+      expect(await identities()).toHaveLength(1);
+    });
+
+    interface FinishAttempt {
+      headers: Record<string, string>;
+      completion: string;
+      handoffVerifier: string;
+    }
+
+    it.each<[string, (genuine: FinishAttempt, other: Record<string, string>) => FinishAttempt]>([
+      ["another verifier", (genuine) => ({ ...genuine, handoffVerifier: newVerifier().verifier })],
+      ["another account's session", (genuine, other) => ({ ...genuine, headers: other })],
+      ["a code nobody issued", (genuine) => ({ ...genuine, completion: newVerifier().verifier })],
+    ])("refuses a finish with %s, links nothing and leaves the code to its own app", async (_name, attempt) => {
+      await makeUser("person@example.com");
+      await makeUser("other@example.com");
+      const own = await bearer("person@example.com", "ios");
+      const other = await bearer("other@example.com", "ios");
+      const { answer, verifier } = await appFlow("link", own, "google-subject-1");
+      const genuine = { headers: own, completion: completionOf(answer), handoffVerifier: verifier };
+      const refused = attempt(genuine, other);
+
+      await expectRefused(
+        await finish(refused.headers, {
+          completion: refused.completion,
+          handoffVerifier: refused.handoffVerifier,
+          platform: "ios",
+        }),
+      );
+
+      expect(await identities()).toEqual([]);
+      const genuineAnswer = await finish(own, {
+        completion: genuine.completion,
+        handoffVerifier: genuine.handoffVerifier,
+        platform: "ios",
+      });
+      expect(genuineAnswer.status).toBe(200);
+      expect(await identities()).toHaveLength(1);
+    });
+
+    it("refuses a code older than two minutes", async () => {
+      await makeUser("person@example.com");
+      const headers = await bearer("person@example.com", "ios");
+      const { answer, verifier } = await appFlow("link", headers, "google-subject-1");
+      // Production writes completions valid for two minutes; ageing the row stands in for waiting them out.
+      await pool.query("UPDATE external_sign_in_completions SET expires_at = now() - interval '1 second'");
+
+      await expectRefused(
+        await finish(headers, { completion: completionOf(answer), handoffVerifier: verifier, platform: "ios" }),
+      );
+
+      expect(await identities()).toEqual([]);
+    });
+
+    it("answers 401 for a finish without a session, or with a session of another platform than the body's", async () => {
+      await makeUser("person@example.com");
+      const headers = await bearer("person@example.com", "ios");
+      const { answer, verifier } = await appFlow("link", headers, "google-subject-1");
+      const body = { completion: completionOf(answer), handoffVerifier: verifier, platform: "ios" };
+
+      expect((await finish({}, body)).status).toBe(401);
+      expect((await finish(await bearer("person@example.com", "macos"), body)).status).toBe(401);
+      expect((await finish(headers, { ...body, platform: "macos" })).status).toBe(401);
+
+      expect(await identities()).toEqual([]);
+      expect((await finish(headers, body)).status).toBe(200);
+    });
+
+    it("answers the app the failure and stores no completion for a session revoked before the callback", async () => {
+      await makeUser("person@example.com");
+      const headers = await bearer("person@example.com", "ios");
+      const { challenge } = newVerifier();
+      const res = await api.start(headers, {
+        provider: "google",
+        purpose: "link",
+        platform: "ios",
+        handoffChallenge: challenge,
+      });
+      op.setNextIdToken({ sub: "google-subject-1" });
+      const redirected = await op.authorize(startBody.parse(await res.json()).authorizeUrl);
+      await pool.query("UPDATE sessions SET revoked_at = now()");
+
+      const answer = await appCallback(redirected.search);
+
+      expect(answer.location?.href).toBe("alldots://sign-in?error=external_sign_in_failed");
+      expect(await completionRows()).toBe(0);
+      expect(await identities()).toEqual([]);
+    });
+
+    it("marks the Bearer session and the identity only once the app finishes a re-authentication", async () => {
+      const user = await linkedUser("person@example.com", "google-subject-1");
+      const headers = await bearer("person@example.com", "ios");
+      const { rows: sessions } = await pool.query<{ id: string }>(
+        "SELECT id FROM sessions WHERE user_id = $1 AND platform = 'ios'",
+        [user.id],
+      );
+      const { answer, verifier } = await appFlow("reauthenticate", headers, "google-subject-1");
+      const completion = completionOf(answer);
+      expect(await markedSessions()).toEqual([]);
+      expect(await identityUsed()).toEqual([false]);
+
+      const res = await finish(headers, { completion, handoffVerifier: verifier, platform: "ios" });
+
+      expect({ status: res.status, body: await res.json() }).toEqual({ status: 200, body: { ok: true } });
+      expect(await markedSessions()).toEqual(sessions.map((row) => row.id));
+      expect(await identityUsed()).toEqual([true]);
+    });
+
+    it("refuses to mark the session when the identity belongs to another account", async () => {
+      await linkedUser("owner@example.com", "google-subject-1");
+      await makeUser("person@example.com");
+      const headers = await bearer("person@example.com", "ios");
+      const { answer, verifier } = await appFlow("reauthenticate", headers, "google-subject-1");
+
+      await expectRefused(
+        await finish(headers, { completion: completionOf(answer), handoffVerifier: verifier, platform: "ios" }),
+      );
+
+      expect(await markedSessions()).toEqual([]);
+    });
   });
 
   it("signs in on iOS: the callback hands the app a code that its verifier redeems for a Bearer session", async () => {
@@ -1824,30 +2029,6 @@ describe("external sign-in: re-authenticating with a linked identity", () => {
         throw error;
       }
       if (failure) throw failure.error;
-    });
-
-    it("marks an iOS Bearer session and answers the app with result=reauthenticated and no cookie", async () => {
-      await linkedUser("person@example.com", "google-subject-1");
-      const login = await api.login("person@example.com", "ios");
-      const headers = { Authorization: `Bearer ${tokenBody.parse(await login.json()).token}` };
-      const current = await fetch(`${server.base}/api/auth/session`, { headers });
-      const iosSessionId = sessionBody.parse(await current.json()).session.id;
-      const res = await api.start(headers, {
-        ...REAUTHENTICATE_BODY,
-        platform: "ios",
-        handoffChallenge: newVerifier().challenge,
-      });
-      expect(res.status).toBe(200);
-      expect(res.headers.get("set-cookie")).toBeNull();
-      op.setNextIdToken({ sub: "google-subject-1", authTime: now() });
-      const redirected = await op.authorize(startBody.parse(await res.json()).authorizeUrl);
-
-      const answer = await fetch(`${server.base}${CALLBACK_PATH}${redirected.search}`, { redirect: "manual" });
-
-      expect(answer.status).toBe(302);
-      expect(answer.headers.get("location")).toBe("alldots://sign-in?result=reauthenticated");
-      expect(answer.headers.getSetCookie()).toEqual([]);
-      expect(await markedSessions()).toEqual([iosSessionId]);
     });
   });
 });

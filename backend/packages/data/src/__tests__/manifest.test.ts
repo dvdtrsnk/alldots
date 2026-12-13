@@ -540,6 +540,40 @@ describe("permission manifest and drift check", () => {
     expect(rows[0].payload.orphanedOwnerProcess).toHaveLength(1);
   });
 
+  it("the drift check action keeps one open finding while an orphan persists, resolves it once repaired and reports a new orphan again", async () => {
+    const project = await chokePoint.createDatabase({ name: "Projects4" });
+    const projectItem = await chokePoint.createItem({ databaseId: project.id, properties: {} });
+    const db = await chokePoint.createDatabase({ name: "Owned4", ownerProjectItemId: projectItem.id });
+    const orphan = await chokePoint.createProperty({
+      databaseId: db.id,
+      key: "orphan",
+      name: "Orphan",
+      type: "text",
+      owner: "system",
+    });
+    const run = (): Promise<void> =>
+      createDriftCheckAction(pool)({}, { heartbeatId: "hb", projectItemId: projectItem.id });
+    const findings = async (): Promise<Array<{ resolved: boolean }>> => {
+      const { rows } = await pool.query<{ resolved: boolean }>(
+        `SELECT resolved_at IS NOT NULL AS resolved FROM manifest_drift_findings
+          WHERE kind = 'agent_manifest_drift' ORDER BY created_at`,
+      );
+      return rows;
+    };
+
+    await run();
+    await run();
+    expect(await findings()).toEqual([{ resolved: false }]);
+
+    await pool.query("UPDATE properties SET owner_process = 'known' WHERE id = $1", [orphan.id]);
+    await run();
+    expect(await findings()).toEqual([{ resolved: true }]);
+
+    await pool.query("UPDATE properties SET owner_process = NULL WHERE id = $1", [orphan.id]);
+    await run();
+    expect(await findings()).toEqual([{ resolved: true }, { resolved: false }]);
+  });
+
   it("the drift check action runs cleanly against a real user's locale, live, with no throw across a locale change (issue #147 AC #9/#10)", async () => {
     const project = await chokePoint.createDatabase({ name: "Projects3" });
     const projectItem = await chokePoint.createItem({ databaseId: project.id, properties: {} });

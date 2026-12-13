@@ -46,6 +46,14 @@ final class FieldFormatTests: XCTestCase {
         XCTAssertEqual(format.day("soon"), "soon")
     }
 
+    func testTheDeadlineIsOneSentenceEvenForTodayTomorrowAndYesterday() {
+        XCTAssertEqual(format.deadline("2026-10-16"), "until today")
+        XCTAssertEqual(format.deadline("2026-10-17"), "until tomorrow")
+        XCTAssertEqual(format.deadline("2026-10-15"), "until yesterday")
+        XCTAssertEqual(format.deadline("2026-10-22"), "until Thu, 10/22")
+        XCTAssertEqual(format.deadline("soon"), "until soon")
+    }
+
     func testTheTodayFlagFollowsTheClock() {
         XCTAssertTrue(format.isToday("2026-10-16"))
         XCTAssertFalse(format.isToday("2026-10-17"))
@@ -84,6 +92,15 @@ final class FieldFormatTests: XCTestCase {
         XCTAssertEqual(format.text(for: .targets([target, target])), "Work, Work")
         let blob = FieldContent.blob(blobId: "b", filename: "a.pdf", mimeType: "application/pdf", byteSize: 1)
         XCTAssertEqual(format.text(for: blob), "a.pdf")
+    }
+
+    func testANumberDraftKeepsEveryFractionDigitAndNoGrouping() {
+        XCTAssertEqual(format.draft(for: 0.0004), "0.0004")
+        XCTAssertEqual(format.draft(for: 12.34567), "12.34567")
+        XCTAssertEqual(format.draft(for: 1_500.5), "1500.5")
+        XCTAssertEqual(format.draft(for: 2_000), "2000")
+        let czech = FieldFormat(calendar: calendar, locale: Locale(identifier: "cs_CZ"))
+        XCTAssertEqual(czech.draft(for: 12.34567), "12,34567")
     }
 
     func testASubtitleJoinsWhatThereIsAndLeavesOutWhatIsEmpty() {

@@ -5,7 +5,6 @@ import { dispatchGenericOperation, restActor } from "./adapter/genericBinding.js
 import type { RouteDefinition } from "./adapter/routeTable.js";
 import { requireUuidParam } from "./adapter/requestValidation.js";
 
-/** Also the default without a `limit`. */
 const MAX_LIMIT = 500;
 const DEFAULT_LIMIT = 100;
 

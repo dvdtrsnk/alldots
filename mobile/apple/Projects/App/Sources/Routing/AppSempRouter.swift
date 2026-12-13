@@ -33,7 +33,7 @@ extension AppSempRouter: SempRouting {
         show(.new)
     }
 
-    func showThread(threadId: String, type: SempThreadType, title: String?) {
+    func showThread(threadId: String, title: String?) {
         show(.thread(start: .existing, threadId: threadId, inboxItemId: nil, title: title, meta: nil))
     }
 
@@ -65,7 +65,8 @@ extension AppSempRouter: SempRouting {
 
     func showProject(projectId: String) {
         afterClosing { [context, tab] in
-            context.push(.collectionItem(itemId: projectId, databaseKey: "projects"), in: tab())
+            let tab = tab()
+            context.push(.collectionItem(itemId: projectId, databaseKey: "projects", tab: tab), in: tab)
         }
     }
 

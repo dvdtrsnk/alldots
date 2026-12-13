@@ -183,7 +183,7 @@ class OfflinePages internal constructor(
         store.pages.keep(account, page)
         if (target != itemId) store.pages.forget(account, itemId)
         val written = if (queued.waitsFor(target)) {
-            RepositoryResult.Content(page.held(text, markdown))
+            sync.held(account, page, text, markdown)
         } else {
             sync.push(PageWriting(account, sender, markdown), page, text)
         }
@@ -268,9 +268,20 @@ private class PageSync(private val store: OfflineStore, private val state: Layer
             is Attempt.Saved -> RepositoryResult.Content(
                 if (step.text == writing.sent) PageWrite.Saved(step.etag) else PageWrite.Merged(step.etag, step.text),
             )
-            Attempt.Waits -> RepositoryResult.Content(page.held(text, writing.sent))
+            Attempt.Waits -> held(writing.account, page, text, writing.sent)
             is Attempt.Finished -> step.result
             is Attempt.Rebased -> push(writing, step.page, step.text, round + 1)
+        }
+
+    /**
+     * What a write that waits for the server answers: [PageWrite.Kept] or the merge, or [FailureKind.UNAVAILABLE] when
+     * the device does not hold [text] of [page], as when it could not write the file.
+     */
+    suspend fun held(account: String, page: KeptPage, text: String, sent: String): RepositoryResult<PageWrite> =
+        if (store.pages.page(account, page.itemId)?.local == text) {
+            RepositoryResult.Content(page.held(text, sent))
+        } else {
+            RepositoryResult.Failure(FailureKind.UNAVAILABLE)
         }
 
     /** Reads the server's page of [itemId], which becomes the base; [kept] answers when the server cannot. */

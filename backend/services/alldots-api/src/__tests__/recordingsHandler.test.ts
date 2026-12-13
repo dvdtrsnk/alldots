@@ -449,6 +449,9 @@ describe("POST /api/recordings through the dispatcher", () => {
       { "Content-Type": "text/plain" },
       { "X-Event-Id": "not-a-uuid" },
       { "X-Recorded-At": "2026-01-01T10:00:00" },
+      { "X-Recorded-At": "0000-01-01T00:00:00Z" },
+      { "X-Recorded-At": "2026-01-01T00:00:00+16:00" },
+      { "X-Recorded-At": "2026-01-01T00:00:00-23:59" },
     ];
     for (const headers of invalidHeaders) {
       const invalid = await upload(authA, "invalid input", headers);
@@ -456,6 +459,14 @@ describe("POST /api/recordings through the dispatcher", () => {
       expect(await invalid.json()).toMatchObject({ error: { code: "validation_failed" } });
     }
   });
+
+  it.each(["2026-01-01T00:00:00+15:59", "2026-01-01T00:00:00-15:59", "0001-01-01T00:00:00Z"])(
+    "accepts the recording time %s that Postgres stores",
+    async (recordedAt) => {
+      const response = await upload(authA, `recording at ${recordedAt}`, { "X-Recorded-At": recordedAt });
+      expect(response.status).toBe(201);
+    },
+  );
 
   it("rolls back a busy duplicate upload, including its temporary bytes", async () => {
     const first = await upload(authA, "busy recording bytes");

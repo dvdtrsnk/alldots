@@ -332,12 +332,12 @@ export async function proposeSpeakerMappings(
 
 /**
  * The `suggestSpeakers` checkpoint on the source Files item: keys that got a card and the binding the
- * suggestion was asked for. A checkpoint written before the binding existed has neither field.
+ * suggestion was asked for.
  */
 export const speakerSuggestionCheckpointSchema = z.object({
   proposedSpeakers: z.array(z.string()),
-  eventId: z.string().nullable().optional(),
-  candidateIds: z.array(z.string()).optional(),
+  eventId: z.string().nullable(),
+  candidateIds: z.array(z.string()),
 });
 
 /** The transcript's live Event and the sorted ids of the people it may map to. */
@@ -345,13 +345,13 @@ export function speakerSuggestionBinding(context: Pick<SpeakerSuggestionContext,
   return { eventId: context.eventId, candidateIds: context.candidates.map((candidate) => candidate.id).sort() };
 }
 
-/** A missing, binding-less or unreadable checkpoint counts as different, so the model is asked again. */
+/** A missing or unreadable checkpoint counts as different, so the model is asked again. */
 export function isSpeakerSuggestionCurrent(
   checkpoint: unknown,
   context: Pick<SpeakerSuggestionContext, "eventId" | "candidates">,
 ): boolean {
   const parsed = speakerSuggestionCheckpointSchema.safeParse(checkpoint);
-  if (!parsed.success || parsed.data.eventId === undefined || parsed.data.candidateIds === undefined) return false;
+  if (!parsed.success) return false;
   const binding = speakerSuggestionBinding(context);
   return parsed.data.eventId === binding.eventId && isDeepStrictEqual(parsed.data.candidateIds, binding.candidateIds);
 }

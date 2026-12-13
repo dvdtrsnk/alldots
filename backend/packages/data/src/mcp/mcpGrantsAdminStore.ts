@@ -1,3 +1,4 @@
+import type { RiskClass } from "@alldots/shared";
 import { requireSingleRow, type Queryable } from "../db/pool.js";
 import { NotFoundError, ValidationError } from "../errors.js";
 import {
@@ -24,7 +25,7 @@ import { rowToGrant, type ProjectMcpGrant, type ProjectMcpGrantRow } from "./mcp
 export async function setMcpToolRiskClass(
   client: Queryable,
   id: string,
-  riskClass: string,
+  riskClass: RiskClass,
 ): Promise<McpToolRegistration> {
   const result = await client.query<McpToolRegistrationRow>(
     `UPDATE mcp_tool_registrations SET risk_class = $2, classification_source = 'manual', updated_at = now() WHERE id = $1 RETURNING *`,

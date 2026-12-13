@@ -136,6 +136,8 @@ public struct NoteEditorState: Equatable, Sendable {
     public var problem: NoteEditorProblem?
     public var caret: NoteEditorCaret?
     public var caretRequest: Int
+    /// The deepest indent a block may have.
+    public var maxIndent: Int
 
     public init(
         phase: NoteEditorPhase,
@@ -148,7 +150,8 @@ public struct NoteEditorState: Equatable, Sendable {
         working: Bool = false,
         problem: NoteEditorProblem? = nil,
         caret: NoteEditorCaret? = nil,
-        caretRequest: Int = 0
+        caretRequest: Int = 0,
+        maxIndent: Int
     ) {
         self.phase = phase
         self.title = title
@@ -161,6 +164,7 @@ public struct NoteEditorState: Equatable, Sendable {
         self.problem = problem
         self.caret = caret
         self.caretRequest = caretRequest
+        self.maxIndent = maxIndent
     }
 }
 

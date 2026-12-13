@@ -1,6 +1,12 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Pool } from "pg";
-import { ChokePointError, PageVersionConflictError, ValidationError } from "@alldots/data";
+import {
+  describeModuleToolFailure,
+  ChokePointError,
+  PageVersionConflictError,
+  ValidationError,
+  retryingTransientConflicts,
+} from "@alldots/data";
 import type { GenericOperationGateway } from "@alldots/application";
 import { runInTenant, type CapabilityId, type GenericApplicationPort } from "@alldots/shared";
 import { authenticateRequest } from "./authHandler.js";
@@ -59,14 +65,17 @@ export function createPageMarkdownRequestListener(pool: Pool, service: GenericAp
         sendJson(res, statusForError(err), toErrorResponseBody(err));
         return;
       }
-      logger.error({ err, method: req.method, path: url.pathname }, "Unexpected error handling request");
+      logger.error(
+        { ...describeModuleToolFailure(err), method: req.method, path: url.pathname },
+        "Unexpected error handling request",
+      );
       sendJson(res, 500, { error: { code: "internal_error" } });
     }
   }
 
   return function handleRequestSafely(req: IncomingMessage, res: ServerResponse): void {
     handleRequest(req, res).catch((err: unknown) => {
-      logger.error({ err }, "Unhandled error in the request listener");
+      logger.error(describeModuleToolFailure(err), "Unhandled error in the request listener");
       if (res.headersSent) {
         res.end();
         return;
@@ -138,10 +147,11 @@ export function createPageInsertRequestListener(
         // Group 1 of PAGE_INSERT_PATH is not optional.
         const itemId = assertUuid(PAGE_INSERT_PATH.exec(url.pathname)?.[1] ?? "", "id");
         const input = { itemId, placement: body.placement, markdown: body.markdown, blockIds: body.blockIds };
-        if (credentialCaller !== null) {
-          return gateway.invoke("page.insert", credentialCaller.actor, credentialCaller.capabilities, input);
-        }
-        return dispatchGenericOperation(service, "page.insert", restActor(userId), input);
+        return retryingTransientConflicts(() =>
+          credentialCaller !== null
+            ? gateway.invoke("page.insert", credentialCaller.actor, credentialCaller.capabilities, input)
+            : dispatchGenericOperation(service, "page.insert", restActor(userId), input),
+        );
       });
       sendJson(res, 200, inserted);
     } catch (err) {
@@ -153,14 +163,17 @@ export function createPageInsertRequestListener(
         sendJson(res, statusForError(err), toErrorResponseBody(err));
         return;
       }
-      logger.error({ err, method: req.method, path: url.pathname }, "Unexpected error handling request");
+      logger.error(
+        { ...describeModuleToolFailure(err), method: req.method, path: url.pathname },
+        "Unexpected error handling request",
+      );
       sendJson(res, 500, { error: { code: "internal_error" } });
     }
   }
 
   return function handleRequestSafely(req: IncomingMessage, res: ServerResponse): void {
     handleRequest(req, res).catch((err: unknown) => {
-      logger.error({ err }, "Unhandled error in the request listener");
+      logger.error(describeModuleToolFailure(err), "Unhandled error in the request listener");
       if (res.headersSent) {
         res.end();
         return;
@@ -234,10 +247,11 @@ export function createPageReplaceRequestListener(
         // Group 1 of PAGE_MARKDOWN_PATH is not optional.
         const itemId = assertUuid(PAGE_MARKDOWN_PATH.exec(url.pathname)?.[1] ?? "", "id");
         const input = { itemId, markdown: await readMarkdownBody(req), expectedEtag };
-        if (credentialCaller !== null) {
-          return gateway.invoke("page.replace", credentialCaller.actor, credentialCaller.capabilities, input);
-        }
-        return dispatchGenericOperation(service, "page.replace", restActor(userId), input);
+        return retryingTransientConflicts(() =>
+          credentialCaller !== null
+            ? gateway.invoke("page.replace", credentialCaller.actor, credentialCaller.capabilities, input)
+            : dispatchGenericOperation(service, "page.replace", restActor(userId), input),
+        );
       });
       sendJson(
         res,
@@ -265,14 +279,17 @@ export function createPageReplaceRequestListener(
         sendJson(res, statusForError(err), toErrorResponseBody(err));
         return;
       }
-      logger.error({ err, method: req.method, path: url.pathname }, "Unexpected error handling request");
+      logger.error(
+        { ...describeModuleToolFailure(err), method: req.method, path: url.pathname },
+        "Unexpected error handling request",
+      );
       sendJson(res, 500, { error: { code: "internal_error" } });
     }
   }
 
   return function handleRequestSafely(req: IncomingMessage, res: ServerResponse): void {
     handleRequest(req, res).catch((err: unknown) => {
-      logger.error({ err }, "Unhandled error in the request listener");
+      logger.error(describeModuleToolFailure(err), "Unhandled error in the request listener");
       if (res.headersSent) {
         res.end();
         return;

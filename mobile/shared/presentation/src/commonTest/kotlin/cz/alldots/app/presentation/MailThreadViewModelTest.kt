@@ -381,22 +381,64 @@ class MailThreadViewModelTest : MainDispatcherTest() {
         without.close()
     }
 
-    @Test fun `editing and replying open the editor from the right message`() = runTest(dispatcher) {
+    @Test fun `replying opens the editor from the right message and a task opens its page`() = runTest(dispatcher) {
         val vm = viewModel(ScriptedMailRepository(thread = MailCall(mailContent(withDraft))))
         val effects = collectEffects(vm)
         runCurrent()
-        vm.onAction(MailThreadAction.Open(MailThreadTarget.Draft))
         vm.onAction(MailThreadAction.Open(MailThreadTarget.Reply(MailReplyMode.FORWARD)))
         vm.onAction(MailThreadAction.Open(MailThreadTarget.Task("k1")))
         runCurrent()
         assertEquals(
             listOf(
-                MailThreadEffect.Compose(MailComposeStart.Draft("d1")),
                 MailThreadEffect.Compose(MailComposeStart.Reply("e1", "m1", MailReplyMode.FORWARD)),
                 MailThreadEffect.OpenTask("k1"),
             ),
             effects,
         )
+        vm.close()
+    }
+
+    @Test fun `editing a changed draft saves it with the version before the editor opens`() = runTest(dispatcher) {
+        val drafts = ScriptedMailDraftRepository()
+        val vm = viewModel(ScriptedMailRepository(thread = MailCall(mailContent(withDraft))), drafts)
+        val effects = collectEffects(vm)
+        runCurrent()
+        vm.onAction(MailThreadAction.EditDraft("Nový text"))
+        assertEquals(MailSendPhase.SENDING, vm.state.value.sendPhase)
+        assertTrue(effects.isEmpty())
+        runCurrent()
+        val (id, version, fields) = drafts.update.asked.single()
+        assertEquals("d1", id)
+        assertEquals("v1", version)
+        assertEquals("Nový text", fields.body)
+        assertEquals(0, drafts.send.count)
+        assertEquals(MailSendPhase.IDLE, vm.state.value.sendPhase)
+        assertEquals(listOf<MailThreadEffect>(MailThreadEffect.Compose(MailComposeStart.Draft("d1"))), effects)
+        vm.close()
+    }
+
+    @Test fun `editing the unchanged draft opens the editor without saving`() = runTest(dispatcher) {
+        val drafts = ScriptedMailDraftRepository()
+        val vm = viewModel(ScriptedMailRepository(thread = MailCall(mailContent(withDraft))), drafts)
+        val effects = collectEffects(vm)
+        runCurrent()
+        vm.onAction(MailThreadAction.EditDraft("Dobrý den"))
+        runCurrent()
+        assertEquals(0, drafts.update.count)
+        assertEquals(listOf<MailThreadEffect>(MailThreadEffect.Compose(MailComposeStart.Draft("d1"))), effects)
+        vm.close()
+    }
+
+    @Test fun `a refused save keeps the editor closed and says why`() = runTest(dispatcher) {
+        val drafts = ScriptedMailDraftRepository(update = MailCall(mailFailure(FailureKind.REJECTED)))
+        val vm = viewModel(ScriptedMailRepository(thread = MailCall(mailContent(withDraft))), drafts)
+        val effects = collectEffects(vm)
+        runCurrent()
+        vm.onAction(MailThreadAction.EditDraft("Změněno"))
+        runCurrent()
+        assertEquals(MailSendPhase.FAILED, vm.state.value.sendPhase)
+        assertEquals(FailureKind.REJECTED, vm.state.value.sendFailure)
+        assertTrue(effects.isEmpty())
         vm.close()
     }
 

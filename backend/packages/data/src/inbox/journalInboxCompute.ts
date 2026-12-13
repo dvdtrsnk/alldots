@@ -34,7 +34,6 @@ export interface JournalInboxFollowUp {
 /** Null for an unknown part. */
 export interface JournalInboxProposalSummary {
   entityKind: ProposalEntityKind | null;
-  documentKind: string | null;
   targetDatabaseKey: string | null;
   targetItemId: string | null;
   targetItemName: string | null;
@@ -187,7 +186,6 @@ function numberOrNull(value: unknown): number | null {
 function emptyProposalSummary(): JournalInboxProposalSummary {
   return {
     entityKind: null,
-    documentKind: null,
     targetDatabaseKey: null,
     targetItemId: null,
     targetItemName: null,
@@ -261,7 +259,6 @@ async function buildProposalSummary(
 
   return {
     entityKind: envelope.entityKind,
-    documentKind: null,
     targetDatabaseKey,
     targetItemId,
     targetItemName: targetItem ? (stringOrNull(targetTitle) ?? stringOrNull(targetItem.properties.name)) : null,
@@ -272,7 +269,8 @@ async function buildProposalSummary(
 }
 
 /**
- * The card each entry of the Journal reports on: the first live card that an Inbox item's `sourceInbox` edges lead to.
+ * The card each entry of the Journal reports on: the first live card that an Inbox item's `sourceInbox` edges lead to,
+ * other than one split from another card (`splitFromProposalId`).
  * An Inbox item without a live card is absent. Two statements for any number of Inbox items: the edges of all of them,
  * then the cards the edges lead to, so the generic reads of a Journal day (`journalInboxClosedTargetsHider`) can resolve
  * the card of every entry of a page.
@@ -314,7 +312,7 @@ export async function listJournalEntryCards(
   for (const inboxItemId of inboxItemIds) {
     for (const cardId of leadsTo.get(inboxItemId) ?? []) {
       const proposal = proposals.get(cardId);
-      if (proposal && !proposal.deletedAt) {
+      if (proposal && !proposal.deletedAt && typeof proposal.properties.splitFromProposalId !== "string") {
         cards.set(inboxItemId, proposal);
         break;
       }

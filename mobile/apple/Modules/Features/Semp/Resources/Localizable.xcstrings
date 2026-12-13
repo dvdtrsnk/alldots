@@ -657,6 +657,22 @@
         }
       }
     },
+    "semp.approval.conflict.failed" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Neprovedeno – volání nástroje selhalo"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not done – the tool call failed"
+          }
+        }
+      }
+    },
     "semp.approval.conflict.other" : {
       "localizations" : {
         "cs" : {
@@ -685,6 +701,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Not done – the request no longer matches who asked"
+          }
+        }
+      }
+    },
+    "semp.approval.conflict.toolUnavailable" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Neprovedeno – nástroj už není dostupný"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not done – the tool is no longer available"
           }
         }
       }
@@ -3194,9 +3226,21 @@
           }
         },
         "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%lld requests"
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld request"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld requests"
+                }
+              }
+            }
           }
         }
       }
@@ -3228,7 +3272,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$lld requests, %2$lld waiting"
+            "value" : "Requests: %1$lld, waiting: %2$lld"
           }
         }
       }
@@ -3476,15 +3520,51 @@
     "semp.run.steps" : {
       "localizations" : {
         "cs" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%lld kroků"
+          "variations" : {
+            "plural" : {
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld kroky"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld kroku"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld krok"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld kroků"
+                }
+              }
+            }
           }
         },
         "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%lld steps"
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld step"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld steps"
+                }
+              }
+            }
           }
         }
       }
@@ -3644,7 +3724,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$lld calls · %2$@ input / %3$@ output tokens"
+            "value" : "Calls: %1$lld · %2$@ input / %3$@ output tokens"
           }
         }
       }

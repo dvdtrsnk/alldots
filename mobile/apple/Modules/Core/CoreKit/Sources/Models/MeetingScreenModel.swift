@@ -82,6 +82,7 @@ public struct MeetingState: Equatable, Sendable {
 
     public var phase: MeetingPhase
     public var failure: FailureKind?
+    public var refreshing: Bool
     public var title: String
     public var place: String
     public var date: String?
@@ -102,6 +103,7 @@ public struct MeetingState: Equatable, Sendable {
     public init(
         phase: MeetingPhase = .loading,
         failure: FailureKind? = nil,
+        refreshing: Bool = false,
         title: String = "",
         place: String = "",
         date: String? = nil,
@@ -121,6 +123,7 @@ public struct MeetingState: Equatable, Sendable {
     ) {
         self.phase = phase
         self.failure = failure
+        self.refreshing = refreshing
         self.title = title
         self.place = place
         self.date = date

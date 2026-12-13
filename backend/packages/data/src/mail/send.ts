@@ -4,6 +4,7 @@ import { ChokePointError, ConflictError, ForbiddenError, NotFoundError } from ".
 import { updateItemWithClient } from "../chokePoint/itemWrites.js";
 import { createRelationWithClient, deleteRelationWithClient } from "../chokePoint/relationOps.js";
 import { getItemById, lockItemById } from "../chokePoint/itemsStore.js";
+import { isUniqueViolation } from "../chokePoint/propertiesStore.js";
 import { getRelationDefinitionByPropertyId } from "../chokePoint/relationsStore.js";
 import type { ApprovalRequest } from "../mcp/approvalRequestsStore.js";
 import { EMAIL_INGEST_ALLOWED_SYSTEM_KEYS, formatAddress, formatAddressList } from "./ingest.js";
@@ -147,8 +148,7 @@ export interface SendEmailResult {
 
 /** The `mail_message_meta` primary-key (item_id) violation. */
 function isItemAlreadyClaimedError(err: unknown): boolean {
-  const pgErr = err as { code?: string; constraint?: string };
-  return pgErr?.code === "23505" && pgErr?.constraint === "mail_message_meta_pkey";
+  return isUniqueViolation(err, "mail_message_meta_pkey");
 }
 
 /** Removes the Drafts edge once a draft becomes Sent. */

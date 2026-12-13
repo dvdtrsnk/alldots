@@ -50,6 +50,26 @@ class ScheduleRulesTest {
         assertNull(ScheduleRules.withTimeTo(timed, null).timeTo)
     }
 
+    @Test fun `a single-day item that starts at the last pickable minute gets no end that is not after its start`() {
+        val late = Schedule("2026-10-16", "23:55", null)
+        assertEquals(late, ScheduleRules.withDefaultEnd(late))
+        assertEquals(late, ScheduleRules.withTimeTo(late, "00:00"))
+        assertEquals(late, ScheduleRules.withTimeTo(late, "23:59"))
+        assertEquals(late, ScheduleRules.withTimeFrom(Schedule("2026-10-16", "23:00", "23:30"), "23:55"))
+    }
+
+    @Test fun `an item starting shortly before the last pickable minute still gets an end after its start`() {
+        val late = Schedule("2026-10-16", "23:50", null)
+        assertEquals("23:55", ScheduleRules.withDefaultEnd(late).timeTo)
+        assertEquals("23:55", ScheduleRules.withTimeTo(late, "00:00").timeTo)
+    }
+
+    @Test fun `a multi-day event keeps an end that equals its start`() {
+        val span = Schedule("2026-10-16", "23:55", null, endDate = "2026-10-17")
+        assertEquals("23:55", ScheduleRules.withDefaultEnd(span).timeTo)
+        assertEquals("23:55", ScheduleRules.withTimeTo(span, "00:00").timeTo)
+    }
+
     @Test fun `an end without a start changes nothing`() {
         val allDay = Schedule("2026-10-16", null, null)
         assertEquals(allDay, ScheduleRules.withTimeTo(allDay, "10:00"))

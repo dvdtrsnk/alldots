@@ -26,10 +26,16 @@ const DOCUMENT_TYPES = ["receipt", "invoice", "contract", "businessCard", "other
 
 const FIELD_MAX_CHARS = 200;
 
+/** Cut by code point and `null` when empty or not storable in `jsonb` (U+0000, an unpaired surrogate). */
 const textField = z
   .string()
   .nullish()
-  .transform((value) => value?.trim().slice(0, FIELD_MAX_CHARS) || null);
+  .transform((value) => {
+    const text = Array.from(value?.trim() ?? "")
+      .slice(0, FIELD_MAX_CHARS)
+      .join("");
+    return text === "" || text.includes("\u0000") || /\p{Surrogate}/u.test(text) ? null : text;
+  });
 
 const dateField = z
   .string()

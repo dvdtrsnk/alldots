@@ -91,8 +91,8 @@ same generic catalog.
 ### Application port
 
 - `backend/packages/application/src/genericApplicationService.ts` is the only implementation of
-  `GenericApplicationPort`. It imports only the data package's public choke-point facade and shared
-  types, never a store, SQL or a service. Each composition root builds one instance per `Pool` and
+  `GenericApplicationPort`. It imports only `@alldots/data`'s public entry points and shared types,
+  never a store file, SQL or a service. Each composition root builds one instance per `Pool` and
   dispatches every catalog operation through it.
 - Transport adapters (REST, MCP, agent tools) only build the canonical command from their own input
   shape, validate it with the binding's Zod schema and dispatch (`dispatchGenericOperation`). They
@@ -103,7 +103,7 @@ same generic catalog.
   pre-check call followed by a write call.
 - A port method outside the catalog exists only to return results from a single choke-point
   transaction. It is REST-only, validated with the matching catalog operation's schema, built from
-  existing choke-point calls and named `<operation>With<Extra>` (`patchPropertyWithDatabase`). If a
+  existing choke-point calls and named `<operation>With<Extra>` (`patchPropertyWithDatabase`, `deletePropertyWithDatabase`). If a
   second transport needs the same shape, it becomes a catalog operation.
 - `packages/shared` never imports `packages/data` (dependency-cruiser rule `no-shared-data-import`).
   `shared/src/genericOperations/rows.ts` mirrors the data row types by hand and is updated in the
@@ -247,6 +247,7 @@ feature can avoid taking a URL at all, it does.
     `mail/mailServerConnections.ts`.
 
   Node's global `fetch` or a default agent is never used for such a host.
+
 - The lookup resolves once (`dns.lookup(…, { all: true })`), refuses the connection with
   `OutboundAddressNotAllowedError` unless every address is allowed, and pins the socket to the vetted
   address.
@@ -339,14 +340,16 @@ Test it through the real route, not a shared test transaction.
 - A process stops in dependency order. In `alldots-api` (`src/shutdown.ts`) the order is:
   1. the tenant deactivation listener, bounded by `LISTENER_CLOSE_TIMEOUT_MS`;
   2. the sync server (1012 to every client, `LISTEN` released);
-  3. the HTTP drain (`SHUTDOWN_DRAIN_TIMEOUT_MS`, then `closeAllConnections`);
-  4. the Gmail Pub/Sub dispatcher;
-  5. the mail live-sync root;
-  6. the queue runtime;
-  7. the speech guard pool, then `pool.end()`, each bounded by `POOL_END_TIMEOUT_MS`.
+  3. the voice server (1012 to every client);
+  4. the HTTP drain (`SHUTDOWN_DRAIN_TIMEOUT_MS`, then `closeAllConnections`);
+  5. the Gmail Pub/Sub dispatcher;
+  6. the mail live-sync root;
+  7. the queue runtime;
+  8. the kept IMAP sync sessions (each closes with a bounded LOGOUT);
+  9. the speech guard pool, then `pool.end()`, each bounded by `POOL_END_TIMEOUT_MS`.
 - A server tearing itself down uses `terminate()`, not a `close()` handshake that one unresponsive
-  client can hold forever. The sync server's 1012 close is the exception, and it is safe only
-  because its `WebSocketServer` is `noServer: true`.
+  client can hold forever. The sync and voice servers' 1012 close is the exception, and it is safe
+  only because their `WebSocketServer`s are `noServer: true`.
 - Set a `closed` flag before the shutdown loop and check it when in-flight work resolves, so a late
   completion (an authentication that attaches its socket) is rejected.
 - A bounded wait that elapses is not evidence that the work stopped. Log it and move on, and keep

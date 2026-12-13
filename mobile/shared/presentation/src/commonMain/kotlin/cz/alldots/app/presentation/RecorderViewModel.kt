@@ -6,7 +6,9 @@ import cz.alldots.app.core.CapturedAudio
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.RecordingsRepository
 import cz.alldots.app.domain.RepositoryResult
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
@@ -20,7 +22,7 @@ internal const val RECORDER_LEVEL_COUNT = 40
  * Makes a recording: asks for the microphone, runs the take (start, pause, resume, stop), and sends the file to the
  * server, to the page of the calendar event [eventId] when one is named: the event [pageOf] names for it, asked before
  * the first upload, which makes the page when the event had none yet. A file that failed to upload (or whose page
- * could not be had) stays on the device until it is retried or thrown away. Leaving the screen with the microphone
+ * could not be had) stays on the device until it is retried or thrown away, or the screen is left. Leaving the screen with the microphone
  * open ends the take and drops it; the screen keeps people from leaving while [RecorderState.busy].
  */
 class RecorderViewModel internal constructor(
@@ -36,6 +38,16 @@ class RecorderViewModel internal constructor(
     private var kept: CapturedAudio? = null
     private var asking = false
     private var pageId: String? = null
+
+    init {
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                awaitCancellation()
+            } finally {
+                kept?.let(recorder::delete)
+            }
+        }
+    }
 
     override fun onAction(action: RecorderAction) {
         if (isClosed) return

@@ -9,7 +9,7 @@ import { listSempTurnEvents } from "../agentRuns/agentRunEventsStore.js";
 import { deriveReplyOutcome } from "../agentRuns/replyOutcome.js";
 import { getTenantUserId } from "../auth/usersStore.js";
 import { publishSempThreadInvalidation } from "../realtimeHook.js";
-import { requireSingleRow } from "../db/pool.js";
+import { requireAffectedRows, requireSingleRow } from "../db/pool.js";
 import { raiseAgentHeartbeatProblem, resolveAgentHeartbeatProblem, resolveAgentRunProblem } from "./agentProblems.js";
 import { allocateSempMessageTimestamp } from "./sempMessageOrder.js";
 import { sempMessageSearchVectorSql } from "./sempMessageSearch.js";
@@ -30,7 +30,7 @@ export async function getOrCreateTickThread(client: PoolClient, heartbeatId: str
     `INSERT INTO semp_threads (kind, heartbeat_id)
      VALUES ('tick', $1)
      ON CONFLICT (tenant_id, heartbeat_id) WHERE kind = 'tick'
-     DO UPDATE SET last_activity_at = now()
+     DO UPDATE SET last_activity_at = GREATEST(semp_threads.last_activity_at, now())
      RETURNING id, tenant_id`,
     [heartbeatId],
   );
@@ -115,7 +115,11 @@ export async function finishTickRunWithMessage(
       await resolveAgentRunProblem(client, await getRetryChainFirstRunId(client, agentRunId));
     }
   }
-  await client.query(`UPDATE semp_threads SET last_activity_at = now() WHERE id = $1`, [thread.id]);
+  const touched = await client.query(
+    "UPDATE semp_threads SET last_activity_at = GREATEST(last_activity_at, now()) WHERE id = $1",
+    [thread.id],
+  );
+  requireAffectedRows(touched, "touching the tick thread");
   publishSempThreadInvalidation(client, thread.tenantId, thread.id);
   return true;
 }

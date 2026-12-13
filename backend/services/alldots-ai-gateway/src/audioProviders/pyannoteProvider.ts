@@ -6,7 +6,7 @@ import {
   type DiarizationRequest,
   type DiarizationTurn,
 } from "./types.js";
-import { isObject, readJsonBodyWithSizeCap } from "./httpUtils.js";
+import { isObject, readJsonBodyWithSizeCap, throwHttpFailure } from "./httpUtils.js";
 
 const PYANNOTE_API_URL = "https://api.pyannote.ai/v1";
 const PYANNOTE_DIARIZATION_MODEL = "pyannote-3";
@@ -47,15 +47,18 @@ function parseTurns(output: unknown): DiarizationTurn[] {
   });
 }
 
-/** IPv4 octets or lowercased IPv6 groups that are loopback, link-local, or RFC 1918/4193 private. */
+/** IPv4 octets or lowercased IPv6 groups that are loopback, link-local, private, shared, benchmarking, multicast or reserved. */
 function isPrivateOrReservedIp(hostname: string, family: 4 | 6): boolean {
   if (family === 4) {
-    const [a = 0, b = 0] = hostname.split(".").map(Number);
+    const [a = 0, b = 0, c = 0] = hostname.split(".").map(Number);
     if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
     if (a === 169 && b === 254) return true;
     if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 0 && c === 0) return true;
     if (a === 192 && b === 168) return true;
-    return false;
+    if (a === 198 && (b === 18 || b === 19)) return true;
+    return a >= 224;
   }
   const lower = hostname.toLowerCase();
   if (lower === "::1" || lower === "::" || lower.startsWith("fc") || lower.startsWith("fd")) {
@@ -66,10 +69,11 @@ function isPrivateOrReservedIp(hostname: string, family: 4 | 6): boolean {
   if (firstGroup && /^[0-9a-f]{1,4}$/.test(firstGroup)) {
     const groupVal = parseInt(firstGroup, 16);
     if (groupVal >= 0xfe80 && groupVal <= 0xfebf) return true;
+    if (groupVal >= 0xff00) return true;
   }
-  // IPv4-mapped IPv6 (::ffff:a.b.c.d) embeds an IPv4 address that WHATWG URL canonicalizes to
-  // hex groups (e.g. ::ffff:7f00:1 for 127.0.0.1), which the textual-prefix check above misses.
-  const mappedV4 = lower.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+  // IPv4-mapped (::ffff:a.b.c.d) and NAT64 (64:ff9b::a.b.c.d) IPv6 embed an IPv4 address that WHATWG URL
+  // canonicalizes to hex groups (e.g. ::ffff:7f00:1 for 127.0.0.1), which the textual-prefix check above misses.
+  const mappedV4 = lower.match(/^(?:::ffff:|64:ff9b::)([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
   if (mappedV4?.[1] !== undefined && mappedV4[2] !== undefined) {
     const high = parseInt(mappedV4[1], 16);
     const low = parseInt(mappedV4[2], 16);
@@ -136,13 +140,14 @@ async function uploadMedia(headers: Record<string, string>, request: Diarization
       `pyannoteAI media upload request failed: ${err instanceof Error ? err.name : "unknown error"}`,
     );
   }
-  if (!created.ok) throw new AudioProviderCallError(`pyannoteAI media upload responded with HTTP ${created.status}`);
+  if (!created.ok) return throwHttpFailure(created, `pyannoteAI media upload responded with HTTP ${created.status}`);
   const presignedUrl = parseUploadUrl(await readJsonBodyWithSizeCap(created, "pyannoteAI", MAX_RESPONSE_BODY_BYTES));
 
   let put: Response;
   try {
     put = await fetch(presignedUrl, {
       method: "PUT",
+      redirect: "error",
       headers: { "content-type": request.mimeType },
       body: request.audio,
       signal: requestSignal(request.signal),
@@ -152,7 +157,7 @@ async function uploadMedia(headers: Record<string, string>, request: Diarization
       `pyannoteAI media upload PUT failed: ${err instanceof Error ? err.name : "unknown error"}`,
     );
   }
-  if (!put.ok) throw new AudioProviderCallError(`pyannoteAI media upload PUT responded with HTTP ${put.status}`);
+  if (!put.ok) return throwHttpFailure(put, `pyannoteAI media upload PUT responded with HTTP ${put.status}`);
 
   return mediaKey;
 }
@@ -185,7 +190,7 @@ export function createPyannoteDiarizationProvider(apiKey: string): DiarizationPr
           `pyannoteAI request failed: ${err instanceof Error ? err.name : "unknown error"}`,
         );
       }
-      if (!created.ok) throw new AudioProviderCallError(`pyannoteAI responded with HTTP ${created.status}`);
+      if (!created.ok) return throwHttpFailure(created, `pyannoteAI responded with HTTP ${created.status}`);
       const jobId = parseJob(await readJsonBodyWithSizeCap(created, "pyannoteAI", MAX_RESPONSE_BODY_BYTES)).jobId;
       if (typeof jobId !== "string") throw new AudioProviderCallError("pyannoteAI did not return a job id");
 
@@ -205,7 +210,7 @@ export function createPyannoteDiarizationProvider(apiKey: string): DiarizationPr
             `pyannoteAI job request failed: ${err instanceof Error ? err.name : "unknown error"}`,
           );
         }
-        if (!response.ok) throw new AudioProviderCallError(`pyannoteAI job responded with HTTP ${response.status}`);
+        if (!response.ok) return throwHttpFailure(response, `pyannoteAI job responded with HTTP ${response.status}`);
         const job = parseJob(await readJsonBodyWithSizeCap(response, "pyannoteAI", MAX_RESPONSE_BODY_BYTES));
         if (job.status === "succeeded") return parseTurns(job.output);
         if (job.status === "failed" || job.status === "canceled") {

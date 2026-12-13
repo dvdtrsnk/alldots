@@ -20,12 +20,6 @@ class LoadSempConversation(private val repository: SempRepository) {
     }
 }
 
-/** Reads the newest messages again, to see how a queued reply came out. */
-class RefreshSempMessages(private val repository: SempRepository) {
-    suspend operator fun invoke(threadId: String): RepositoryResult<SempMessagesPage> =
-        repository.messages(threadId, null)
-}
-
 /** Reads the page of messages before [cursor]. */
 class LoadOlderSempMessages(private val repository: SempRepository) {
     suspend operator fun invoke(threadId: String, cursor: String): RepositoryResult<SempMessagesPage> =

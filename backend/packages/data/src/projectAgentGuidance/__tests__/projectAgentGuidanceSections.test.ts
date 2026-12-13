@@ -160,6 +160,21 @@ describe("project agent guidance sections", () => {
         ),
       ).rejects.toMatchObject({ code: "validation_failed", details: { field: "sections", reason: "too_long" } });
     }));
+  it.each(Object.keys(sections))("rejects a NUL character in the %s section and writes nothing", async (key) =>
+    runInTenant(tenant, async () => {
+      const save = createProjectAgentGuidanceSaveRouteHandler(pool);
+      await expect(
+        save(context(project, user, { sections: { ...sections, [key]: "a\u0000b" }, expectedUpdatedAt: null })),
+      ).rejects.toMatchObject({
+        code: "validation_failed",
+        details: { field: `sections.${key}`, reason: "invalid_characters" },
+      });
+      expect(
+        (await pool.query("SELECT project_item_id FROM project_agent_guidance WHERE project_item_id = $1", [project]))
+          .rowCount,
+      ).toBe(0);
+    }),
+  );
   it("allows one of two concurrent writes with the same expected version", async () =>
     runInTenant(tenant, async () => {
       const read = createProjectAgentGuidanceReadRouteHandler(pool);
@@ -204,7 +219,7 @@ describe("project agent guidance sections", () => {
       expect((await read(context(project, user, null))).body).toEqual(before);
       expect(second.updatedAt).not.toBe(first.updatedAt);
     }));
-  it("rejects a stale version after two same-owner store transfers in one transaction", async () =>
+  it("rejects a stale version after two further store upserts in one transaction", async () =>
     runInTenant(tenant, async () => {
       const [first, middle, returned] = await withTransaction(pool, async (tx) => {
         const first = await projectAgentGuidanceStore.upsert(tx, {
@@ -212,8 +227,16 @@ describe("project agent guidance sections", () => {
           ownerUserId: user,
           markdown: "## Purpose\nOriginal\n",
         });
-        const middle = await projectAgentGuidanceStore.transfer(tx, project, user);
-        const returned = await projectAgentGuidanceStore.transfer(tx, project, user);
+        const middle = await projectAgentGuidanceStore.upsert(tx, {
+          projectItemId: project,
+          ownerUserId: user,
+          markdown: "## Purpose\nOriginal\n",
+        });
+        const returned = await projectAgentGuidanceStore.upsert(tx, {
+          projectItemId: project,
+          ownerUserId: user,
+          markdown: "## Purpose\nOriginal\n",
+        });
         return [first, middle, returned];
       });
       const read = createProjectAgentGuidanceReadRouteHandler(pool);

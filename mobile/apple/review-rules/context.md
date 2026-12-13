@@ -47,11 +47,13 @@ same shared ViewModels, so the two apps are expected to behave alike
 - `Modules/Core/DesignSystem` — `Theme` tokens, `StatusView` (loading, empty,
   failure with retry), `inlineNavigationTitle()`, `listRowButton()` (the
   whole-row style of a `Button` in a `List`, which every such row uses) and
-  `StatusIdentifiers`; it uses SwiftUI only.
+  `StatusIdentifiers`; it uses SwiftUI, and UIKit or AppKit only in the small files
+  that `mobile/docs/architecture.md` lists.
 - `Modules/Core/Dependencies` — `SceneContainer`, the Factory container each
   scene creates, which registers the `ScreenModelFactory`.
-- `Modules/Features/Home` (`HomeFeature`) and `Modules/Features/Settings`
-  (`SettingsFeature`) — per screen,
+- `Modules/Features/<Name>` (`<Name>FeatureTests` beside each; Account, Auth,
+  Calendar, Collections, Inbox, Journal, Mail, Notes, Overview, Recordings, Semp,
+  Sleep, Tasks) — per screen,
   `Sources/Layers/PresentationLayer/Screens/<X>Screen/` holds `<X>Screen.swift`
   and, for a screen with a shared ViewModel, `<X>ViewModel.swift`: an internal
   `@MainActor final class … : ObservableObject` over `any <X>ScreenModel`,
@@ -59,9 +61,9 @@ same shared ViewModels, so the two apps are expected to behave alike
   and observed in the screen's `.task`. The public surface is the
   `<Feature>ScreenFactory`, which takes a `makeModel` closure, and the routing
   protocol in `Sources/Routing/`; next to them are the module's identifiers
-  enum, `Resources/Localizable.xcstrings` and `Tests/`. About has no shared
-  ViewModel: `AboutScreen` is a view that closes itself through
-  `@Environment(\.dismiss)`.
+  enum, `Resources/Localizable.xcstrings` and `Tests/`.
+- `Modules/Core/NoteEditor` — the note editor the Inbox, Journal, Notes and
+  Tasks features use.
 - `Projects/App` — the `Alldots` app target: `AlldotsApp` (one `WindowGroup`),
   `AppScene` (a `TabView(selection:)` with a NavigatorUI
   `ManagedNavigationStack` per tab, the selected tab and the scene's root
@@ -72,8 +74,8 @@ same shared ViewModels, so the two apps are expected to behave alike
   the destination already on top of a stack as Android does, the routers, the
   version and build from `Bundle.main`), `NavigatorStackAdapter` (a tab's
   NavigatorUI stack, which remembers what it pushed to tell the stack's top),
-  the routers `AppHomeRouter` and
-  `AppSettingsRouter`, the Info.plist keys in `Project.swift`, and the macOS
+  the routers in `Sources/Routing/` (`AppOverviewRouter`, `AppSempRouter` and one
+  for each other feature), the Info.plist keys in `Project.swift`, and the macOS
   App Sandbox entitlements (`Entitlements/Alldots.entitlements` in Debug and
   `Entitlements/Alldots-Release.entitlements`, the same plus Associated
   Domains, in Release, applied only for `sdk=macosx*`). A pre-compile phase runs
@@ -84,27 +86,28 @@ same shared ViewModels, so the two apps are expected to behave alike
 The unit test bundles run hosted in the app and in the `Alldots` scheme:
 `CoreKitTests` check every mapping branch of the bridges with Kotlin values
 they build (`SharedMappingTests`) and drive the real Kotlin ViewModels through
-the bridges (`SharedScreenModelTests`), `HomeFeatureTests` and
-`SettingsFeatureTests` use scripted models, and `AlldotsTests` cover the
+the bridges (`SharedScreenModelTests`), the `<Name>FeatureTests` of the feature
+modules use scripted models, and `AlldotsTests` cover the
 routers and `NavigationContext` over a spy and a real `Navigator`
-(`NavigationTests`), the real `AppScene` in a window, where the Home router
-pushes onto the Home stack and the Settings router presents About as a sheet
-over the Settings stack (`AppSceneNavigationTests`), and that a closed scene
+(`NavigationTests`), the real `AppScene` in a window, where each tab registers its
+own stack, a route reaches the stack of its tab and a sheet is presented over it
+(`AppSceneNavigationTests`), and that a closed scene
 releases its composition (`SceneLifetimeTests`); only `AlldotsTests` links
 against the app executable (`BUNDLE_LOADER`), and it is the one test bundle
 that imports NavigatorUI. The
 XCUITest bundle `AlldotsUITests` (`Projects/App/UITests/`, its own
 `AlldotsUITests` scheme, iOS simulator only) launches the app and walks its
 flows by the identifiers the app and the features declare, compiling
-`AppIdentifiers.swift`, `HomeIdentifiers.swift` and `SettingsIdentifiers.swift`
-instead of importing their modules; no UI test runs on macOS. The platform
-conditionals in the modules and the app are two DesignSystem modifiers:
-`#if os(iOS)` in `Modules/Core/DesignSystem/Sources/View+InlineNavigationTitle.swift`
-and `#if os(macOS)` in `Modules/Core/DesignSystem/Sources/View+ListRowButton.swift`;
-among the tests, the shared window helper
-`Projects/App/Tests/Support/SceneWindow.swift` branches on the window type,
-and `AppSceneNavigationTests` on what only one platform can check (the About
-sheet's title on iOS, a click beside a row's label on macOS). The
+`AppIdentifiers.swift` and the identifiers files of the Collections, Journal,
+Overview, Semp and Sleep features
+instead of importing their modules; no UI test runs on macOS. Platform
+conditionals sit in small DesignSystem modifiers such as
+`Modules/Core/DesignSystem/Sources/View+InlineNavigationTitle.swift` (`#if os(iOS)`)
+and `Modules/Core/DesignSystem/Sources/View+ListRowButton.swift` (`#if os(macOS)`),
+and elsewhere in CoreKit, feature and app files that need an API only one
+platform has; the iOS and macOS table of `mobile/docs/architecture.md` lists
+the larger ones. Among the tests, the shared window helper
+`Projects/App/Tests/Support/SceneWindow.swift` branches on the window type. The
 decisions this platform is held to are
 `docs/adr/2026-10-24-kotlin-multiplatform-below-native-mobile-ui.md` (one
 SwiftUI codebase for iOS and macOS, CoreKit's sources as the only production

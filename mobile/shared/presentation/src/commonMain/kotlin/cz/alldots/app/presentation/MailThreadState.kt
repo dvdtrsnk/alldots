@@ -107,9 +107,6 @@ data class MailThreadState(
 enum class MailThreadMove { ARCHIVE, TRASH, RESTORE }
 
 sealed interface MailThreadTarget {
-    /** Semp's draft in the editor. */
-    data object Draft : MailThreadTarget
-
     /** A reply, reply-all or forward of the thread's last message in the editor. */
     data class Reply(val mode: MailReplyMode) : MailThreadTarget
     data class Task(val taskId: String) : MailThreadTarget
@@ -138,7 +135,10 @@ sealed interface MailThreadAction {
     data class SendDraft(val body: String) : MailThreadAction
     data object AddTask : MailThreadAction
 
-    /** Asks the app to show [target]: the draft or a reply in the editor, or a task of the thread. */
+    /** Saves [body] when it differs from the stored text, then opens Semp's draft in the editor. */
+    data class EditDraft(val body: String) : MailThreadAction
+
+    /** Asks the app to show [target]: a reply in the editor, a task of the thread or a saved attachment. */
     data class Open(val target: MailThreadTarget) : MailThreadAction
     data object DismissFailure : MailThreadAction
 }

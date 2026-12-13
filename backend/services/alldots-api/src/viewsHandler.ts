@@ -133,7 +133,7 @@ export function createViewRoutes(service: GenericApplicationPort, pool: Pool): R
       path: "/api/views/:id/query",
       handler: async (ctx) => {
         const viewId = requireUuidParam(ctx.params, "id");
-        const body = ctx.body === undefined ? {} : requireJsonObjectBody(ctx.body);
+        const body = requireJsonObjectBody(ctx.body);
         const result = await dispatchGenericOperation(service, "view.query", restActor(ctx.identity.user.id), {
           viewId,
           include: body.include,

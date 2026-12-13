@@ -39,6 +39,8 @@ struct ProjectContent: View {
                     Button(role: .destructive) { send(.deletion(.request)) } label: {
                         Text("item.delete", bundle: .module)
                     }
+                    .listRowButton()
+                    .foregroundStyle(Theme.Colors.destructive)
                     .accessibilityIdentifier(CollectionsIdentifiers.deleteButton)
                 }
             }
@@ -117,7 +119,7 @@ private extension ProjectContent {
     /// "until 31. 1." for a project with a deadline.
     var deadline: String? {
         guard case .day(let iso) = field("date")?.content else { return nil }
-        return String(format: String(localized: "project.deadline", bundle: .module), FieldFormat().day(iso))
+        return FieldFormat().deadline(iso)
     }
 
     func field(_ key: String) -> FieldView? {

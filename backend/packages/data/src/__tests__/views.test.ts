@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
-import type { Pool } from "pg";
+import type { Pool, PoolClient } from "pg";
 import { getTestPool, resetDatabase } from "../testSupport/testDb.js";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
 import { type Actor } from "../chokePoint/authorization.js";
@@ -21,6 +21,44 @@ let agentB: string;
 const userActor: Actor = { type: "user" };
 function agentActor(agentProjectItemId: string): Actor {
   return { type: "ai_agent", agentProjectItemId };
+}
+
+/** Runs `write` in a transaction that stays open, holding its row locks, until `commit` is called. */
+function holdOpenTransaction(write: (client: PoolClient) => Promise<unknown>): {
+  written: Promise<void>;
+  commit: () => Promise<void>;
+} {
+  let release!: () => void;
+  const mayCommit = new Promise<void>((resolve) => (release = resolve));
+  let transaction!: Promise<void>;
+  const written = new Promise<void>((resolve, reject) => {
+    transaction = withTransaction(pool, async (client) => {
+      await write(client);
+      resolve();
+      await mayCommit;
+    });
+    transaction.catch(reject);
+  });
+  return {
+    written,
+    commit: async () => {
+      release();
+      await transaction;
+    },
+  };
+}
+
+/** Waits until a transaction is blocked on the row lock of a `views` row it selected FOR UPDATE. */
+async function waitForViewRowLockWait(): Promise<void> {
+  for (let attempt = 0; attempt < 200; attempt++) {
+    const { rows } = await pool.query<{ waiting: number }>(
+      `SELECT count(*)::int AS waiting FROM pg_stat_activity
+       WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE 'SELECT%FROM views%FOR UPDATE'`,
+    );
+    if ((rows[0]?.waiting ?? 0) > 0) return;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  throw new Error("No transaction ever waited on a views row lock");
 }
 
 describe("views", () => {
@@ -322,18 +360,72 @@ describe("views", () => {
         () => null,
         (err: unknown) => err,
       );
-      for (let attempt = 0; attempt < 200; attempt++) {
-        const { rows } = await pool.query<{ waiting: number }>(
-          `SELECT count(*)::int AS waiting FROM pg_stat_activity
-           WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE 'DELETE FROM views%'`,
-        );
-        if ((rows[0]?.waiting ?? 0) > 0) break;
-        await new Promise((resolve) => setTimeout(resolve, 25));
-      }
+      await waitForViewRowLockWait();
       releaseWinner();
       await winner;
 
       expect(await loserOutcome).toBeInstanceOf(NotFoundError);
+    });
+
+    it("a patch that waits for a concurrent patch of another config key merges onto the committed row", async () => {
+      const db = await makeTasksDb();
+      const view = await chokePoint.createView({ databaseId: db.id, type: "table", name: "Merged" });
+      const filter = { type: "equals", property: "title", value: "x" };
+      const sort = [{ property: "title", direction: "asc" }];
+      const holder = holdOpenTransaction((client) =>
+        viewsStore.patchView(client, view.id, { config: { filter } }, viewTypeRegistry),
+      );
+      await holder.written;
+
+      const waiting = chokePoint.patchView({ id: view.id, actor: userActor, config: { sort } });
+      await waitForViewRowLockWait();
+      await holder.commit();
+      await waiting;
+
+      expect((await chokePoint.getView(view.id))?.config).toMatchObject({ filter, sort });
+    });
+
+    it("an agent write waiting for a user write that adopts the view is refused as user-owned", async () => {
+      const db = await makeTasksDb();
+      const view = await chokePoint.createView(
+        { databaseId: db.id, type: "table", name: "Agent view" },
+        agentActor(agentA),
+      );
+      const holder = holdOpenTransaction((client) =>
+        viewsStore.patchView(client, view.id, { createdBy: "user", creatorProjectItemId: null }, viewTypeRegistry),
+      );
+      await holder.written;
+
+      const waiting = chokePoint.patchView({ id: view.id, actor: agentActor(agentA), name: "Agent rename" });
+      const outcome = waiting.then(
+        () => null,
+        (err: unknown) => err,
+      );
+      await waitForViewRowLockWait();
+      await holder.commit();
+
+      expect(await outcome).toMatchObject({ code: "owner_violation", details: { reason: "user_owned" } });
+      expect((await chokePoint.getView(view.id))?.name).toBe("Agent view");
+    });
+
+    it("an agent write on its own view that no user touched is still applied after waiting for a lock", async () => {
+      const db = await makeTasksDb();
+      const view = await chokePoint.createView(
+        { databaseId: db.id, type: "table", name: "Agent view" },
+        agentActor(agentA),
+      );
+      const holder = holdOpenTransaction((client) =>
+        viewsStore.patchView(client, view.id, { config: { widths: { title: 120 } } }, viewTypeRegistry),
+      );
+      await holder.written;
+
+      const waiting = chokePoint.patchView({ id: view.id, actor: agentActor(agentA), name: "Agent rename" });
+      await waitForViewRowLockWait();
+      await holder.commit();
+      await waiting;
+
+      const stored = await chokePoint.getView(view.id);
+      expect(stored).toMatchObject({ name: "Agent rename", createdBy: "ai_agent", config: { widths: { title: 120 } } });
     });
 
     it("an uncontended delete answers the row it deleted", async () => {
@@ -639,6 +731,47 @@ describe("views", () => {
     });
   });
 
+  describe("config filter depth", () => {
+    function nestedNot(levels: number): Record<string, unknown> {
+      let node: Record<string, unknown> = { type: "equals", property: "title", value: "x" };
+      for (let level = 0; level < levels; level++) node = { type: "not", node };
+      return node;
+    }
+
+    it("stores a filter nested eight levels deep on create and on patch", async () => {
+      const db = await makeTasksDb();
+      const view = await chokePoint.createView({
+        databaseId: db.id,
+        type: "table",
+        name: "Deep",
+        config: { filter: nestedNot(8) },
+      });
+      const patched = await chokePoint.patchView({
+        id: view.id,
+        actor: userActor,
+        config: { filter: nestedNot(7) },
+      });
+      expect(patched.config.filter).toEqual(nestedNot(7));
+    });
+
+    it.each([9, 5000])("rejects a filter nested %i levels deep with a validation error", async (levels) => {
+      const db = await makeTasksDb();
+      const view = await chokePoint.createView({ databaseId: db.id, type: "table", name: "Shallow" });
+
+      await expect(
+        chokePoint.createView({
+          databaseId: db.id,
+          type: "table",
+          name: "Deep",
+          config: { filter: nestedNot(levels) },
+        }),
+      ).rejects.toBeInstanceOf(ValidationError);
+      await expect(
+        chokePoint.patchView({ id: view.id, actor: userActor, config: { filter: nestedNot(levels) } }),
+      ).rejects.toBeInstanceOf(ValidationError);
+    });
+  });
+
   describe("view_items (curated membership)", () => {
     it("add/remove/reorder respects position and only applies to curated views", async () => {
       const db = await makeTasksDb();
@@ -723,6 +856,54 @@ describe("views", () => {
       const members = await chokePoint.listViewItems(curated.id);
       expect(members.map((m) => m.itemId)).toEqual([item3.id, item1.id, item2.id]);
       expect(new Set(members.map((m) => m.position)).size).toBe(3);
+    });
+
+    describe("a member at the last int4 position", () => {
+      const LAST_POSITION = 2147483647;
+
+      async function curatedViewWithLastMember() {
+        const db = await makeTasksDb();
+        const last = await chokePoint.createItem({ databaseId: db.id, properties: { title: "Last" } });
+        const other = await chokePoint.createItem({ databaseId: db.id, properties: { title: "Other" } });
+        const curated = await chokePoint.createView({
+          type: "list",
+          name: "Collection",
+          config: { membership: "manual" },
+        });
+        await chokePoint.addViewItem({
+          viewId: curated.id,
+          itemId: last.id,
+          position: LAST_POSITION,
+          actor: userActor,
+        });
+        return { curated, last, other };
+      }
+
+      it.each([
+        ["appending without a position", undefined],
+        ["inserting at an explicit position", 0],
+      ])("refuses %s with a validation error naming the position, and changes nothing", async (_name, position) => {
+        const { curated, last, other } = await curatedViewWithLastMember();
+
+        await expect(
+          chokePoint.addViewItem({ viewId: curated.id, itemId: other.id, position, actor: userActor }),
+        ).rejects.toMatchObject({ status: 400, details: { field: "position" } });
+
+        expect(await chokePoint.listViewItems(curated.id)).toEqual([
+          { viewId: curated.id, itemId: last.id, position: LAST_POSITION },
+        ]);
+      });
+
+      it("takes members again once the last one is removed", async () => {
+        const { curated, last, other } = await curatedViewWithLastMember();
+        await chokePoint.removeViewItem({ viewId: curated.id, itemId: last.id, actor: userActor });
+
+        await chokePoint.addViewItem({ viewId: curated.id, itemId: other.id, actor: userActor });
+
+        expect(await chokePoint.listViewItems(curated.id)).toEqual([
+          { viewId: curated.id, itemId: other.id, position: 0 },
+        ]);
+      });
     });
 
     it("re-adding an existing member with a new position moves it instead of duplicating", async () => {

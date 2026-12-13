@@ -1084,7 +1084,7 @@ describe("transcription step 0: the upload's Event", () => {
 
 const prepareCheckpointSchema = z.object({
   normalizedBlobId: z.string(),
-  playbackBlobId: z.string().optional(),
+  playbackBlobId: z.string(),
   durationSeconds: z.number(),
   creationTime: z.string().nullable(),
 });
@@ -1425,7 +1425,12 @@ describe("transcription step 1 (prepare)", () => {
         storageKey: concurrentStorageKey,
       }),
     );
-    const concurrentCheckpoint = { normalizedBlobId: concurrentBlob.id, durationSeconds: 1, creationTime: null };
+    const concurrentCheckpoint = {
+      normalizedBlobId: concurrentBlob.id,
+      playbackBlobId: concurrentBlob.id,
+      durationSeconds: 1,
+      creationTime: null,
+    };
     // The concurrent run's own `date`, which it writes in the same transaction as its checkpoint.
     const concurrentDate = "2020-01-01T00:00:00.000Z";
     const storage = storageWithMidNormalizationHook(async () => {
@@ -1717,7 +1722,6 @@ describe("transcription steps 4-8 (merge, summarize, match, suggest speakers, fi
     expect((await readTranscript(file.id)).computed).toEqual(transcript.computed);
     // Every notes field is present; no action items is [].
     expect(transcript.computed.meetingNotes).toEqual(STORED_NOTES);
-    expect(transcript.computed).not.toHaveProperty("summaryByInstruction");
     expect(transcript.properties.status).toBe("done");
     expect(await readAutomation(transcript.id)).toMatchObject({ status: "done" });
 
@@ -1823,7 +1827,7 @@ describe("transcription steps 4-8 (merge, summarize, match, suggest speakers, fi
     });
   });
 
-  it("leaves the row processing when the summary fails, then stores the notes once on retry without repeating a paid call, keeping an earlier summaryByInstruction", async () => {
+  it("leaves the row processing when the summary fails, then stores the notes once on retry without repeating a paid call", async () => {
     const { file } = await createSourceFile();
     summaryClient.failure = new Error("simulated gateway failure");
     await expect(runPipeline(file.id)).rejects.toMatchObject(TASK_FAILED);
@@ -1832,11 +1836,6 @@ describe("transcription steps 4-8 (merge, summarize, match, suggest speakers, fi
     expect(failed.computed).not.toHaveProperty("meetingNotes");
     expect(failed.properties.status).toBe("processing");
     expect(await readAutomation(failed.id)).toMatchObject({ status: "pending" });
-    // A key no current writer produces.
-    const legacy = { meetingSummary: "Summary written before structured notes." };
-    await withTransaction(pool, async (client) =>
-      writeComputed(client, await requireDatabaseId(client, "transcripts"), failed.id, "summaryByInstruction", legacy),
-    );
     summaryClient.failure = null;
 
     await runPipeline(file.id);
@@ -1847,7 +1846,6 @@ describe("transcription steps 4-8 (merge, summarize, match, suggest speakers, fi
     expect(await readAutomation(done.id)).toMatchObject({ status: "done" });
     expect(done.computed.segments).toEqual(failed.computed.segments);
     expect(done.computed.meetingNotes).toEqual(STORED_NOTES);
-    expect(done.computed.summaryByInstruction).toEqual(legacy);
     expect((await readTranscript(file.id)).computed).toEqual(done.computed);
     // One failed and one successful notes call; the rerun of the done row pays nothing.
     expect(summaryClient.notesCalls()).toHaveLength(2);
@@ -2687,6 +2685,34 @@ describe("transcription steps 4-8 (merge, summarize, match, suggest speakers, fi
       expect(summaryClient.calls).toHaveLength(2);
     });
 
+    it("records a missing gateway token as a failed attempt, then closes it with an error status and one notification", async () => {
+      const { file } = await createSourceFile();
+      await createUser();
+      vi.stubEnv("AI_GATEWAY_INTERNAL_TOKEN", "");
+      try {
+        const withoutToken = createTranscriptionTask(pool, blobStorage);
+        await expect(withoutToken({ fileItemId: file.id }, FIRST_ATTEMPT)).rejects.toMatchObject(TASK_FAILED);
+
+        const pending = await readTranscript(file.id);
+        expect(pending.properties.status).toBe("processing");
+        expect(await readAutomation(pending.id)).toEqual({
+          status: "pending",
+          error: "AI_GATEWAY_INTERNAL_TOKEN is not set",
+          attempts: 1,
+        });
+        expect(await readNotifications(pending.id)).toEqual([]);
+
+        await expect(withoutToken({ fileItemId: file.id }, FINAL_ATTEMPT)).rejects.toMatchObject(TASK_FAILED);
+
+        const failed = await readTranscript(file.id);
+        expect(failed.properties.status).toBe("error");
+        expect(await readAutomationCode(failed.id)).toEqual({ status: "error", error_code: "unknown" });
+        expect(await readNotifications(failed.id)).toHaveLength(1);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+
     it("deduplicates a replayed failure transition and emits a later distinct transition", async () => {
       const { file } = await createSourceFile();
       await createUser();
@@ -2936,7 +2962,6 @@ describe("transcription steps 4-8 (merge, summarize, match, suggest speakers, fi
 
       const stopped = await readTranscript(file.id);
       expect(stopped.properties.status).toBe("processing");
-      expect(stopped.computed).not.toHaveProperty("summaryByInstruction");
       expect(await readMatch(stopped.id)).toEqual({ eventIds: [], cards: [] });
       expect(await readAutomation(stopped.id)).toEqual({ status: "locked", error: null, attempts: 1 });
     });
@@ -3712,6 +3737,11 @@ describe("transcription steps 4-8 (merge, summarize, match, suggest speakers, fi
         const { job, appOutput, workerOutput } = await runObservedJob(file.id, 1);
         expect(job?.last_error).toContain("Transcription task failed");
         expect(appOutput).toContain("Failed to record a transcription failure");
+        const recording = observedLogRecords().find(
+          (record) => record.msg === "Failed to record a transcription failure",
+        );
+        expect(recording?.errorName).toBeDefined();
+        expect(recording).not.toHaveProperty("err");
         for (const sentinel of ["PRIVATE_ORIGINAL_RECORD_FAILURE_1386", "PRIVATE_RECORDING_FAILURE_1386"])
           for (const output of [job?.last_error, appOutput, workerOutput]) expect(output).not.toContain(sentinel);
         const transcript = await readTranscript(file.id);

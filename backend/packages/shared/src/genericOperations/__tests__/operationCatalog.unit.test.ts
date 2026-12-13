@@ -470,6 +470,96 @@ describe("select-option input schemas (issue #1699)", () => {
   });
 });
 
+describe("database and property names and keys", () => {
+  const databaseId = "11111111-1111-4111-8111-111111111111";
+  const propertyId = "22222222-2222-4222-8222-222222222222";
+  const targetDatabaseId = "33333333-3333-4333-8333-333333333333";
+
+  it.each([
+    ["database.create name", schemas.DatabaseCreateInputSchema, { name: "a\u0000b" }],
+    [
+      "database.create titlePropertyName",
+      schemas.DatabaseCreateInputSchema,
+      { name: "Books", titlePropertyName: "a\u0000b" },
+    ],
+    [
+      "database.create property key",
+      schemas.DatabaseCreateInputSchema,
+      { name: "Books", properties: [{ key: "a\u0000b", name: "Author", type: "text" }] },
+    ],
+    [
+      "database.create property name",
+      schemas.DatabaseCreateInputSchema,
+      { name: "Books", properties: [{ key: "author", name: "a\u0000b", type: "text" }] },
+    ],
+    [
+      "database.create relation property key",
+      schemas.DatabaseCreateInputSchema,
+      {
+        name: "Books",
+        properties: [
+          { key: "a\u0000b", name: "Author", type: "relation", targetDatabaseId, cardinality: "one_to_many" },
+        ],
+      },
+    ],
+    ["database.patch name", schemas.DatabasePatchInputSchema, { databaseId, patch: { name: "a\u0000b" } }],
+    [
+      "property.create key",
+      schemas.PropertyCreateInputSchema,
+      { databaseId, key: "a\u0000b", name: "Author", type: "text" },
+    ],
+    [
+      "property.create name",
+      schemas.PropertyCreateInputSchema,
+      { databaseId, key: "author", name: "a\u0000b", type: "text" },
+    ],
+    [
+      "property.create relation key",
+      schemas.PropertyCreateInputSchema,
+      {
+        databaseId,
+        key: "a\u0000b",
+        name: "Author",
+        type: "relation",
+        targetDatabaseId,
+        cardinality: "one_to_many",
+        locked: false,
+      },
+    ],
+    [
+      "property.create relation name",
+      schemas.PropertyCreateInputSchema,
+      {
+        databaseId,
+        key: "author",
+        name: "a\u0000b",
+        type: "relation",
+        targetDatabaseId,
+        cardinality: "one_to_many",
+        locked: false,
+      },
+    ],
+    [
+      "property.create relation inverse key",
+      schemas.PropertyCreateInputSchema,
+      {
+        databaseId,
+        key: "author",
+        name: "Author",
+        type: "relation",
+        targetDatabaseId,
+        cardinality: "one_to_many",
+        locked: false,
+        inverse: { key: "a\u0000b", name: "Books", locked: false },
+      },
+    ],
+    ["property.patch name", schemas.PropertyPatchInputSchema, { propertyId, patch: { name: "a\u0000b" } }],
+  ])("refuses U+0000 in %s but accepts the same input without it", (_label, schema, input) => {
+    expect(schema.safeParse(input).success).toBe(false);
+    expect(schema.safeParse(JSON.parse(JSON.stringify(input).replace("\\u0000", "-"))).success).toBe(true);
+  });
+});
+
 describe("page.ensureJournalPeriod input (issue #1861)", () => {
   const schema = schemas.PageEnsureJournalPeriodInputSchema;
 

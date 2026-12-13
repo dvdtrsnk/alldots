@@ -14,6 +14,7 @@ struct FieldRowView: View {
 
     // MARK: - State
     @State private var draft = ""
+    @FocusState private var focused: Bool
 
     // MARK: - Body
     var body: some View {
@@ -35,7 +36,13 @@ struct FieldRowView: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(CollectionsIdentifiers.fieldPrefix + field.propertyKey)
         .onAppear { draft = FieldRowView.draft(of: field.content, format: format) }
-        .onChange(of: field.content) { _, content in draft = FieldRowView.draft(of: content, format: format) }
+        .onChange(of: field.content) { _, content in
+            if !focused { draft = FieldRowView.draft(of: content, format: format) }
+        }
+        .onChange(of: focused) { _, isFocused in
+            if !isFocused { commitText() }
+        }
+        .onDisappear(perform: commitText)
     }
 }
 
@@ -88,15 +95,16 @@ private extension FieldRowView {
         }
         .multilineTextAlignment(.trailing)
         .textInput(field.kind == .url ? .url : .plain)
-        .onSubmit(commitText)
+        .focused($focused)
+        .onSubmit { focused = false }
     }
 
+    /// Sends the draft when it differs from the stored value; a draft that is not a number reverts to the stored value.
     func commitText() {
-        if field.kind == .number {
-            let number = Double(draft.replacingOccurrences(of: ",", with: "."))
-            send(.edit(.setNumber(propertyKey: field.propertyKey, number: number)))
+        if let edit = FieldRowView.edit(saving: draft, into: field, format: format) {
+            send(.edit(edit))
         } else {
-            send(.edit(.setText(propertyKey: field.propertyKey, text: draft)))
+            draft = FieldRowView.draft(of: field.content, format: format)
         }
     }
 
@@ -198,8 +206,23 @@ private extension FieldRowView {
     static func draft(of content: FieldContent, format: FieldFormat) -> String {
         switch content {
         case .text(let text), .link(let text): text
-        case .number(let number): number.formatted(.number.grouping(.never))
+        case .number(let number): format.draft(for: number)
         default: ""
         }
+    }
+}
+
+// MARK: - Commit
+extension FieldRowView {
+
+    /// The edit that saves `draft` as the value of `field`; nil when it equals the stored value or is not a number.
+    /// An empty number draft clears the value.
+    static func edit(saving draft: String, into field: FieldView, format: FieldFormat) -> ItemAction.Edit? {
+        guard draft != FieldRowView.draft(of: field.content, format: format) else { return nil }
+        guard field.kind == .number else { return .setText(propertyKey: field.propertyKey, text: draft) }
+        let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return .setNumber(propertyKey: field.propertyKey, number: nil) }
+        guard let number = Double(trimmed.replacingOccurrences(of: ",", with: ".")), number.isFinite else { return nil }
+        return .setNumber(propertyKey: field.propertyKey, number: number)
     }
 }

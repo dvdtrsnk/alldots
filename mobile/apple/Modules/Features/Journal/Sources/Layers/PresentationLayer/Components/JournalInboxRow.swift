@@ -123,7 +123,7 @@ private extension JournalInboxRow {
             DatePicker(selection: $pickedTime, displayedComponents: .hourAndMinute) {
                 Text("journal.inbox.time", bundle: .module)
             }
-            .clockWheels()
+            .wheelDatePicker()
             .labelsHidden()
             .frame(width: 220)
             .accessibilityIdentifier(JournalIdentifiers.inboxTimePicker)
@@ -300,20 +300,6 @@ private extension JournalInboxStatus {
         case .proposed, .needsClarification: Theme.Colors.accent
         case .none, .waiting, .pending, .confirmed: Theme.Colors.secondaryText
         }
-    }
-}
-
-// MARK: - Time picker style
-private extension View {
-
-    /// Hours and minutes on wheels on an iPhone or iPad; a Mac has no wheels and edits them in a field.
-    @ViewBuilder
-    func clockWheels() -> some View {
-        #if os(iOS)
-            datePickerStyle(.wheel)
-        #else
-            datePickerStyle(.stepperField)
-        #endif
     }
 }
 

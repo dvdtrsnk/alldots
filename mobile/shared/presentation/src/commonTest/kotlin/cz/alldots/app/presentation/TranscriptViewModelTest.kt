@@ -210,9 +210,31 @@ class TranscriptViewModelTest : MainDispatcherTest() {
         runCurrent()
         val loaded = vm.state.value
         vm.onAction(TranscriptAction.Refresh)
-        assertEquals(loaded, vm.state.value)
+        assertEquals(loaded.copy(refreshing = true), vm.state.value)
         runCurrent()
         assertEquals(loaded, vm.state.value)
+        vm.close()
+    }
+
+    @Test fun `a refresh is refreshing until the transcript is read again`() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val repository = ScriptedTranscript(
+            details = listOf(
+                { RepositoryResult.Content(detail()) },
+                answersLate(gate, RepositoryResult.Content(detail().copy(name = "Renamed"))),
+            ),
+        )
+        val vm = viewModel(repository)
+        runCurrent()
+        assertEquals(false, vm.state.value.refreshing)
+        vm.onAction(TranscriptAction.Refresh)
+        runCurrent()
+        assertEquals(true, vm.state.value.refreshing)
+        assertEquals("Client meeting", vm.state.value.title)
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(false, vm.state.value.refreshing)
+        assertEquals("Renamed", vm.state.value.title)
         vm.close()
     }
 

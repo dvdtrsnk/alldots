@@ -7,7 +7,7 @@ import { parseAddressListProperty } from "./addressListParsing.js";
 import { normalizeEmailAddress } from "./personEmailIndexStore.js";
 import { linkEmailEnvelopeToPeople } from "./personLinkingActions.js";
 
-const payloadSchema = z.object({ personId: z.uuid(), addresses: z.array(z.string()) }).strict();
+const payloadSchema = z.object({ personId: z.uuid() }).strict();
 const addressSchema = z.object({ address: z.string() });
 const envelopeSchema = z.object({
   from: addressSchema.optional(),

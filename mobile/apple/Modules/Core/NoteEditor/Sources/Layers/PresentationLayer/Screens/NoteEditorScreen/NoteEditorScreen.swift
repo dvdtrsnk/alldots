@@ -81,7 +81,7 @@ struct NoteEditorScreen: View {
                 if selecting { viewModel.endEditing() }
             }
             .onChange(of: selectionKey, initial: true) { focus.selection = selectionActions }
-            .onDisappear { focus.selection = nil }
+            .onDisappear { focus.selection = nil; focus.formatting = nil }
             .onChange(of: formattable) { _, selection in
                 focus.formatting = selection.map { selection in
                     NoteFormatting(
@@ -194,7 +194,8 @@ private extension NoteEditorScreen {
                     by: $0,
                     at: $1,
                     editing: viewModel.editingBlockId == block.id,
-                    indentFloor: NoteFolding.indentFloor(of: block.id, in: state.blocks)
+                    indentFloor: NoteFolding.indentFloor(of: block.id, in: state.blocks),
+                    indentCeiling: state.maxIndent
                 )
             },
             onReleased: { perform(interaction.released(block)) },
@@ -320,7 +321,7 @@ private extension NoteEditorScreen {
         viewModel.edit(edit)
         switch edit {
         case .duplicate, .delete, .makeSubpage, .move: confirmations += 1
-        default: break
+        case .setType, .toggleType, .shiftIndent, .toggleDone, .openPage: break
         }
     }
 

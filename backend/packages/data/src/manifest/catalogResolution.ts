@@ -146,6 +146,16 @@ export async function resolveDatabasePlaceholderForRow(
   return resolveDatabaseSearchPlaceholder(database.key, catalogs, locale);
 }
 
+/** The name stored on the title property of a database created with properties but no explicit title name. */
+export async function resolveDatabaseTitlePropertyName(
+  catalogResolver: CatalogResolver,
+  locale: ManifestLocale,
+): Promise<string> {
+  const catalogs = await catalogResolver.getCatalogsForModuleId(SYSTEM_DATABASES_MODULE_ID);
+  if (!catalogs) throw new Error(`Module ${SYSTEM_DATABASES_MODULE_ID} has no catalogs`);
+  return resolveCatalogLabel(null, catalogs[locale], catalogs.en, "collection.custom.titlePropertyName");
+}
+
 const ALWAYS_FILTERABLE_TYPES: readonly PropertyType[] = ["select", "multi_select", "relation", "date", "checkbox"];
 const DEFAULT_TYPES: readonly PropertyType[] = ["select", "multi_select", "checkbox", "number", "text", "date"];
 

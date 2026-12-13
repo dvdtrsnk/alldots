@@ -36,6 +36,7 @@ import {
   deleteGraphCalendarSubscription,
   renewGraphCalendarSubscription,
 } from "./graphCalendarSubscriptions.js";
+import { errorName } from "@alldots/shared";
 
 /** A channel this close to its expiry is replaced or extended. */
 export const CALENDAR_PUSH_RENEW_BEFORE_MS = 24 * 60 * 60 * 1000;
@@ -145,10 +146,6 @@ function newestFirst(channels: CalendarPushChannel[]): CalendarPushChannel[] {
 
 function expiresSoon(channel: CalendarPushChannel, now: number): boolean {
   return channel.expiresAt.getTime() - now <= CALENDAR_PUSH_RENEW_BEFORE_MS;
-}
-
-function errorName(error: unknown): string {
-  return error instanceof Error ? error.name : typeof error;
 }
 
 /** Builds each provider's HTTP client once, on first use, over a token refreshed through the stored credential. */

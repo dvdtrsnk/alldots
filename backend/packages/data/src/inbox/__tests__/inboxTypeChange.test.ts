@@ -31,6 +31,7 @@ import type { ItemRow } from "../../types.js";
 import { createChangeInboxItemTypeRouteHandler } from "../inboxRouteHandlers.js";
 import { createAlldotsTickAction, type ComputeAlldotsProposalFn } from "../inboxTickAction.js";
 import { changeInboxItemTypeWithClient } from "../inboxTypeChange.js";
+import { splitInboxSourceWithClient } from "../proposalSplit.js";
 import { createInboxTypeWithClient, type CreateInboxTypeInput } from "../inboxTypesStore.js";
 import {
   confirmProposalWithClient,
@@ -100,6 +101,7 @@ type TypeFixture = Pick<CreateInboxTypeInput, "processingMethod" | "targetDataba
 const TASK_TYPE: TypeFixture = { processingMethod: "database", targetDatabase: "tasks" };
 const EVENT_TYPE: TypeFixture = { processingMethod: "database", targetDatabase: "events" };
 const PAGE_TYPE: TypeFixture = { processingMethod: "pageContent" };
+const JOURNAL_TYPE: TypeFixture = { processingMethod: "journal" };
 
 async function createType(p: Pipeline, name: string, fixture: TypeFixture): Promise<string> {
   const type = await inTenant(p, (client) =>
@@ -159,6 +161,12 @@ async function cardOf(p: Pipeline, itemId: string): Promise<ItemRow | null> {
     }
     return null;
   });
+}
+
+async function cardById(p: Pipeline, cardId: string): Promise<ItemRow> {
+  const card = await inTenant(p, (client) => itemsStore.getItemById(client, p.proposalsId, cardId));
+  if (!card) throw new Error(`Card ${cardId} does not exist`);
+  return card;
 }
 
 async function requireCard(p: Pipeline, itemId: string): Promise<ItemRow> {
@@ -489,6 +497,65 @@ describe("PUT /api/inbox/items/:id/type (issue gh-1947)", () => {
       });
     });
 
+    async function editedJournalEntry() {
+      const typeId = await createType(p, "Diary", JOURNAL_TYPE);
+      const itemId = await capture(p, "Walked in the park", typeId);
+      await tick(p, itemId, async () => ({ properties: { markdown: "Walked in the park" } }));
+      const card = await requireCard(p, itemId);
+      expect(card.properties).toMatchObject({ status: "proposed", aiProposal: { entityKind: "journalEntry" } });
+      await inTenant(p, (client) =>
+        updateProposalValuesWithClient(client, { processingProposalsDatabaseId: p.proposalsId }, card.id, {
+          set: { primary: { markdown: "My own entry" } },
+        }),
+      );
+      expect((await requireCard(p, itemId)).properties.userOverrides).toEqual({
+        primary: { markdown: "My own entry" },
+      });
+      return { itemId };
+    }
+
+    it("keeps the manual value of a journal entry when the new type is a journal type too, since the Journal database is the same", async () => {
+      const { itemId } = await editedJournalEntry();
+      const otherJournalTypeId = await createType(p, "Log", JOURNAL_TYPE);
+
+      await change(p, itemId, { typeId: otherJournalTypeId });
+
+      expect((await requireCard(p, itemId)).properties).toMatchObject({
+        status: "computing",
+        userOverrides: { primary: { markdown: "My own entry" } },
+        userEditedKeys: ["primary.markdown"],
+      });
+    });
+
+    it.each([
+      ["a page type", PAGE_TYPE],
+      ["a database type", TASK_TYPE],
+    ])("clears the manual value of a journal entry when the new type is %s", async (_label, fixture) => {
+      const { itemId } = await editedJournalEntry();
+      const newTypeId = await createType(p, "Other", fixture);
+
+      await change(p, itemId, { typeId: newTypeId });
+
+      expect((await requireCard(p, itemId)).properties).toMatchObject({
+        status: "computing",
+        userOverrides: {},
+        userEditedKeys: [],
+      });
+    });
+
+    it("clears the manual value of a page card when the new type is a journal type", async () => {
+      const { itemId } = await pageCard("A page card");
+      const journalTypeId = await createType(p, "Diary", JOURNAL_TYPE);
+
+      await change(p, itemId, { typeId: journalTypeId });
+
+      expect((await requireCard(p, itemId)).properties).toMatchObject({
+        status: "computing",
+        userOverrides: {},
+        userEditedKeys: [],
+      });
+    });
+
     it("sends a card without an envelope back with a page type, which has nothing to clear", async () => {
       const itemId = await capture(p, "No envelope yet");
       await tick(p, itemId, noCandidates);
@@ -637,6 +704,51 @@ describe("PUT /api/inbox/items/:id/type (issue gh-1947)", () => {
 
       expect(await writtenState(p, itemId)).toEqual(before);
     });
+  });
+
+  describe("a split source", () => {
+    /** A proposed item split into the primary card and two siblings, until a sibling's id sorts before the primary's. */
+    async function splitWithSiblingFirst() {
+      for (let attempt = 0; attempt < 40; attempt++) {
+        const fixture = await proposedTaskItem(p, `Buy milk ${attempt}`);
+        const card = (name: string) => ({
+          entityKind: "database" as const,
+          target: p.tasksId,
+          properties: { name },
+        });
+        const { primary, siblings } = await inTenant(p, (client) =>
+          splitInboxSourceWithClient(
+            client,
+            { processingProposalsDatabaseId: p.proposalsId },
+            {
+              proposalId: fixture.cardId,
+              subjectItemId: fixture.itemId,
+              threadId: randomUUID(),
+              messageId: randomUUID(),
+              cards: [card("Buy milk"), card("Renew the passport"), card("Call mom")],
+            },
+          ),
+        );
+        if (siblings.some((sibling) => sibling.id < primary.id)) return { ...fixture, primary, siblings };
+      }
+      throw new Error("No split put a sibling's id before the primary card's");
+    }
+
+    it.each([{ withVersion: true }, { withVersion: false }])(
+      "sends back only the primary card, leaving the siblings untouched (ifVersion: $withVersion)",
+      async ({ withVersion }) => {
+        const { itemId, primary, siblings } = await splitWithSiblingFirst();
+        const newTypeId = await createType(p, "Event", EVENT_TYPE);
+        const siblingsBefore = await Promise.all(siblings.map((sibling) => cardById(p, sibling.id)));
+
+        await change(p, itemId, { typeId: newTypeId, ...(withVersion ? { ifVersion: primary.version } : {}) });
+
+        const sentBack = await cardById(p, primary.id);
+        expect(sentBack.properties.status).toBe("computing");
+        expect(historyOf(sentBack).at(-1)).toMatchObject({ kind: "typeChosen" });
+        expect(await Promise.all(siblings.map((sibling) => cardById(p, sibling.id)))).toEqual(siblingsBefore);
+      },
+    );
   });
 
   describe("the type", () => {

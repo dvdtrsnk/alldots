@@ -615,6 +615,11 @@ export async function createSyncServer(pool: Pool, options: SyncServerOptions): 
       return agentRunWatch.subscribeVoice(input);
     },
     handleUpgrade(req, socket, head) {
+      // Node removes its own socket error listener before emitting 'upgrade'; until `ws` takes the socket over, a
+      // reset during authentication would otherwise be an uncaught exception.
+      socket.once("error", (err: unknown) => {
+        logger.warn({ errorName: err instanceof Error ? err.name : typeof err }, "Sync upgrade socket error");
+      });
       const closesBefore = tenantCloseCount;
       runAsSystem("realtime:upgrade", () => options.authenticate(req))
         .then((identity) => {

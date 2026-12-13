@@ -1,7 +1,9 @@
 import "../../domainWriteHooks.js";
+import { randomUUID } from "node:crypto";
 import type { Pool } from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createChokePoint, type ChokePoint } from "../../chokePoint/chokePoint.js";
+import { CALENDAR_SYNC_WRITER, type WriterIdentity } from "../../chokePoint/writerKind.js";
 import { seedSystem } from "../../seed/seedSystem.js";
 import { getTestPool, resetDatabase } from "../../testSupport/testDb.js";
 
@@ -117,6 +119,39 @@ describe("Events recurrence hooks (issue gh-1817)", () => {
     expect(await refusal(patchEvent(event.id, { recurrence: value, name: "Renamed" }))).toMatchObject(INVALID);
 
     expect(await cp.getItem(eventsId, event.id)).toEqual(before);
+  });
+
+  it.each<[string, WriterIdentity]>([
+    ["a user", USER],
+    ["an agent", { writerKind: "agent", onBehalfOfUserId: randomUUID() }],
+  ])("refuses %s clearing the rule with null", async (_writer, writer) => {
+    const event = await createEvent({ recurrence: WEEKDAYS });
+
+    expect(
+      await refusal(
+        cp.updateItem(
+          { databaseId: eventsId, itemId: event.id, propertiesPatch: { recurrence: null } },
+          undefined,
+          undefined,
+          writer,
+        ),
+      ),
+    ).toMatchObject(INVALID);
+
+    expect((await storedProperties(event.id))?.recurrence).toEqual(WEEKDAYS);
+  });
+
+  it("lets the calendar sync clear the rule with null, for a provider rule that replaces it", async () => {
+    const event = await createEvent({ recurrence: WEEKDAYS });
+
+    await cp.updateItem(
+      { databaseId: eventsId, itemId: event.id, propertiesPatch: { recurrence: null } },
+      undefined,
+      undefined,
+      CALENDAR_SYNC_WRITER,
+    );
+
+    expect((await storedProperties(event.id))?.recurrence ?? null).toBeNull();
   });
 
   it("does not judge an update that does not name the rule", async () => {

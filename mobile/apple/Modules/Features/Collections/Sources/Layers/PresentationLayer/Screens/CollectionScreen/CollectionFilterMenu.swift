@@ -57,6 +57,7 @@ private extension CollectionFilterMenu {
         guard state.activeFilterCount > 0 else { return Text("collection.filters.more", bundle: .module) }
         return Text(String(
             format: String(localized: "collection.filters.moreCount", bundle: .module),
+            locale: .current,
             state.activeFilterCount
         ))
     }

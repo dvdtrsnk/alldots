@@ -135,7 +135,7 @@ private extension CalendarSleepBand {
     var planNote: String? {
         guard sleep.changed, let bed = sleep.planBedMinutes, let wake = sleep.planWakeMinutes else { return nil }
         let format = String(localized: "calendar.sleep.plan", bundle: .module)
-        return String(format: format, CalendarDates.range(from: bed, to: wake))
+        return String(format: format, locale: .current, CalendarDates.range(from: bed, to: wake))
     }
 
     var accessibilityValue: String {

@@ -42,8 +42,7 @@ struct CalendarTaskCheckbox: View {
         .sensoryFeedback(.impact(weight: .light), trigger: asked) { _, new in new != nil }
         .onChange(of: shown) { asked = nil }
         .task(id: asked) {
-            guard asked != nil else { return }
-            try? await Task.sleep(for: .seconds(4))
+            guard asked != nil, (try? await Task.sleep(for: .seconds(4))) != nil else { return }
             asked = nil
         }
         .accessibilityLabel(label)

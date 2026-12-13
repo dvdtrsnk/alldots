@@ -347,12 +347,6 @@ enum CalendarDayFit {
         if CGFloat(total) * line <= room { return total }
         return min(max(Int(((room - more) / line).rounded(.down)), 0), total)
     }
-
-    /// How many of the `shown` items, from the first, the `spare` room lets grow by `growth` points each.
-    static func whole(_ shown: Int, spare: CGFloat, growth: CGFloat) -> Int {
-        guard growth > 0, spare > 0 else { return 0 }
-        return min(Int((spare / growth).rounded(.down)), shown)
-    }
 }
 
 private extension RectangleCornerRadii {

@@ -181,20 +181,26 @@ private extension TrashScreen {
         let count = viewModel.state.selected.count
         return count == 0
             ? String(localized: "trash.selected.none", bundle: .module)
-            : String(format: String(localized: "trash.selected.count", bundle: .module), count)
+            : String(format: String(localized: "trash.selected.count", bundle: .module), locale: .current, count)
     }
 
     static func meta(of item: TrashItemRow) -> String {
         let deleted = AccountFormat.relative(item.deletedAt).map {
-            String(format: String(localized: "trash.deleted", bundle: .module), $0)
+            String(format: String(localized: "trash.deleted", bundle: .module), locale: .current, $0)
         }
-        let left = String(format: String(localized: "trash.daysLeft", bundle: .module), item.daysLeft)
+        let left = String(format: String(localized: "trash.daysLeft", bundle: .module), locale: .current, item.daysLeft)
         return [item.databaseName, deleted, left].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
     static func meta(of database: TrashDatabaseRow) -> String {
-        let items = String(format: String(localized: "trash.database.items", bundle: .module), database.itemCount)
-        let left = database.daysLeft.map { String(format: String(localized: "trash.daysLeft", bundle: .module), $0) }
+        let items = String(
+            format: String(localized: "trash.database.items", bundle: .module),
+            locale: .current,
+            database.itemCount
+        )
+        let left = database.daysLeft.map {
+            String(format: String(localized: "trash.daysLeft", bundle: .module), locale: .current, $0)
+        }
         return [items, left].compactMap { $0 }.joined(separator: " · ")
     }
 }

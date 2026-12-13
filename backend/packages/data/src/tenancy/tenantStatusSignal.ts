@@ -1,5 +1,5 @@
 import type { Pool, PoolClient } from "pg";
-import { runAsSystem } from "@alldots/shared";
+import { errorName, runAsSystem } from "@alldots/shared";
 import { logger } from "./logger.js";
 
 /** Cross-process tenant deactivation signal; payload `{"tenantId":"<uuid>"}`, built by Postgres. */
@@ -49,10 +49,6 @@ interface Connected {
   collect: (msg: ListenNotification) => void;
   buffered: ListenNotification[];
   deactivated: string[];
-}
-
-function errorName(err: unknown): string {
-  return err instanceof Error ? err.name : typeof err;
 }
 
 /**

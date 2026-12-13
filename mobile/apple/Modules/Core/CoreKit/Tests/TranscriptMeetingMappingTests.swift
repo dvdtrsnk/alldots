@@ -12,6 +12,7 @@ final class TranscriptMeetingMappingTests: XCTestCase {
     func testTranscriptMapsTheNotesTheContextTheSegmentsAndThePlayer() {
         let state = SharedTranscriptScreenModel.state(transcriptState())
         XCTAssertEqual(state.phase, .content)
+        XCTAssertTrue(state.refreshing)
         XCTAssertEqual(state.title, "Client meeting")
         XCTAssertEqual(state.durationSeconds, 4_867)
         XCTAssertEqual(state.status, .done)
@@ -56,9 +57,9 @@ final class TranscriptMeetingMappingTests: XCTestCase {
         ]
         for (shared, expected) in phases {
             let state = SharedSDK.TranscriptState(
-                phase: shared, failure: .notFound, title: "", date: nil, durationSeconds: nil, language: nil,
-                status: nil, eventId: nil, eventName: nil, project: nil, company: nil, people: [], summary: nil,
-                decisions: [], actionItems: [], tab: .summary, query: "", segments: [], matchCount: 0,
+                phase: shared, failure: .notFound, refreshing: false, title: "", date: nil, durationSeconds: nil,
+                language: nil, status: nil, eventId: nil, eventName: nil, project: nil, company: nil, people: [],
+                summary: nil, decisions: [], actionItems: [], tab: .summary, query: "", segments: [], matchCount: 0,
                 speakerMenu: nil, candidates: [], player: SharedSDK.TranscriptPlayer(
                     available: false, failed: false, playing: false, position: 0, duration: 0, rate: 1
                 ), working: false, writeFailure: nil
@@ -105,6 +106,7 @@ final class TranscriptMeetingMappingTests: XCTestCase {
     func testMeetingMapsTheEventTheTasksTheSuggestionsAndTheRecordings() {
         let state = SharedMeetingScreenModel.state(meetingState())
         XCTAssertEqual(state.phase, .content)
+        XCTAssertTrue(state.refreshing)
         XCTAssertEqual(state.title, "Client meeting")
         XCTAssertEqual(state.place, "Office")
         XCTAssertEqual(state.timeFrom, "10:00")
@@ -177,6 +179,7 @@ private func transcriptState() -> SharedSDK.TranscriptState {
     SharedSDK.TranscriptState(
         phase: .content,
         failure: nil,
+        refreshing: true,
         title: "Client meeting",
         date: "2026-10-16T10:02:00+02:00",
         durationSeconds: KotlinInt(int: 4_867),
@@ -242,6 +245,7 @@ private func meetingState(
     return SharedSDK.MeetingState(
         phase: phase,
         failure: failure,
+        refreshing: true,
         title: "Client meeting",
         place: "Office",
         date: "2026-10-16",

@@ -12,7 +12,6 @@ import {
   TRANSCRIPTION_ASR_COMPUTED_KEY,
   TRANSCRIPT_SEGMENTS_COMPUTED_KEY,
   TRANSCRIPT_LANGUAGE_COMPUTED_KEY,
-  TRANSCRIPT_SUMMARY_BY_INSTRUCTION_COMPUTED_KEY,
 } from "../transcriptionComputedKeys.js";
 
 let pool: Pool;
@@ -47,7 +46,6 @@ describe("Transcripts computed key registration (issue #180)", () => {
     TRANSCRIPTION_DIARIZE_COMPUTED_KEY,
     TRANSCRIPTION_ASR_COMPUTED_KEY,
     TRANSCRIPT_SEGMENTS_COMPUTED_KEY,
-    TRANSCRIPT_SUMMARY_BY_INSTRUCTION_COMPUTED_KEY,
     TRANSCRIPT_LANGUAGE_COMPUTED_KEY,
   ])("rejects a new property named %s as a computed-key collision", async (key) => {
     const chokePoint = createChokePoint(pool, computedKeyRegistry);

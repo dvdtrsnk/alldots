@@ -9,6 +9,7 @@ import { GraphCalendarHttp } from "./adapters/graph/graphCalendarHttp.js";
 import { takeCalendarPushChannelsOfAccount, type CalendarPushChannel } from "./calendarPushChannelsStore.js";
 import { stopGoogleChannel } from "./googleChannels.js";
 import { deleteGraphCalendarSubscription } from "./graphCalendarSubscriptions.js";
+import { errorName } from "@alldots/shared";
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 
@@ -42,6 +43,10 @@ export async function takeRemovedAccountCalendarPush(
     });
   } catch (error) {
     if (error instanceof DatabaseError) throw error;
+    logger.warn(
+      { accountItemId, errorName: errorName(error) },
+      "A removed account's credential could not be decrypted; its calendar push channels will not be stopped at the provider",
+    );
     refreshToken = null;
   }
   return { accountItemId, channels, refreshToken };
@@ -56,10 +61,6 @@ interface OauthClient {
 export interface CalendarPushRemovalDependencies {
   oauth?: { gmail?: OauthClient; msGraph?: OauthClient };
   outboundHttp?: typeof fetch;
-}
-
-function errorName(error: unknown): string {
-  return error instanceof Error ? error.name : typeof error;
 }
 
 /**

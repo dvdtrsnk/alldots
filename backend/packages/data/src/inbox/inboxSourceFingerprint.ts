@@ -28,14 +28,16 @@ export async function inboxFingerprintInput(
   type: ItemRow | null,
 ): Promise<InboxFingerprintV2Input> {
   const properties = z.record(z.string(), z.unknown()).parse(item.properties);
+  const text = typeof properties.text === "string" ? properties.text : "";
   return {
     typeId: type?.id ?? "",
-    text: typeof properties.text === "string" ? properties.text : "",
+    text,
     date: typeof properties.date === "string" ? properties.date : "",
     time: typeof properties.time === "string" ? properties.time : "",
     attachmentHashes: await readAttachmentHashes(client, item.id),
-    // Inbox audio attachments are not transcribed yet, so there is no transcript text to cover.
-    transcribedText: "",
+    // The model reads the transcript only while `text` is blank, so it covers the fingerprint only then.
+    transcribedText:
+      text.trim() === "" && typeof properties.transcribedText === "string" ? properties.transcribedText : "",
   };
 }
 export async function getRelationDefinitionByKey(client: PoolClient, databaseId: string, key: string) {

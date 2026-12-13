@@ -1,20 +1,16 @@
 import "../domainWriteHooks.js";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
-import type { Pool, PoolClient } from "pg";
+import type { Pool } from "pg";
 import { getTestPool, resetDatabase } from "../testSupport/testDb.js";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
-import { createRelationWithClient } from "../chokePoint/relationOps.js";
-import { PROCESSING_PROPOSALS_MODULE_ID } from "../seed/inboxPipelineKeys.js";
 import { createViewTypeRegistry, type ViewTypeRegistry } from "../chokePoint/viewTypeRegistry.js";
 import { seedSystem } from "../seed/seedSystem.js";
 import { withTransaction } from "../db/pool.js";
 import * as relationsStore from "../chokePoint/relationsStore.js";
-import * as itemsStore from "../chokePoint/itemsStore.js";
 import { ValidationError } from "../errors.js";
 import { createInboxItemWithClient } from "../inbox/inboxStore.js";
 import {
   createInboxTypeWithClient,
-  deleteInboxTypeWithClient,
   listActiveInboxTypes,
   updateInboxTypeWithClient,
 } from "../inbox/inboxTypesStore.js";
@@ -27,18 +23,6 @@ async function databaseIdFor(moduleId: string): Promise<string> {
   const { rows } = await pool.query<{ id: string }>("SELECT id FROM databases WHERE owner_module_id = $1", [moduleId]);
   if (!rows[0]) throw new Error(`Database '${moduleId}' was not seeded`);
   return rows[0].id;
-}
-
-function instrumentQueries(client: PoolClient): string[] {
-  const texts: string[] = [];
-  const originalQuery = client.query.bind(client);
-  client.query = ((...args: Parameters<typeof client.query>) => {
-    const [first] = args;
-    const text = typeof first === "string" ? first : (first as { text?: string })?.text;
-    if (typeof text === "string") texts.push(text);
-    return (originalQuery as (...a: unknown[]) => unknown)(...args);
-  }) as typeof client.query;
-  return texts;
 }
 
 describe("Inbox pipeline databases (issue #101)", () => {
@@ -556,200 +540,5 @@ describe("Inbox pipeline databases (issue #101)", () => {
     );
     expect(switched.properties.processingMethod).toBe("pageContent");
     expect(switched.properties.targetDatabase).toBeNull();
-  });
-
-  it("deleting a referenced type dereferences unlocked Inbox items but leaves locked ones untouched", async () => {
-    const inboxId = await databaseIdFor("inbox");
-    const typesId = await databaseIdFor("inboxItemTypes");
-    const proposalsId = await databaseIdFor("processingProposals");
-
-    const type = await withTransaction(pool, (client) =>
-      createInboxTypeWithClient(client, {
-        inboxItemTypesDatabaseId: typesId,
-        name: "Task",
-        emoji: "☑️",
-        processingMethod: "database",
-        targetDatabase: "tasks",
-      }),
-    );
-
-    const unlockedItem = await withTransaction(pool, (client) =>
-      createInboxItemWithClient(client, {
-        inboxDatabaseId: inboxId,
-        date: "2026-08-28",
-        time: "09:00",
-        type: type.id,
-      }),
-    );
-    const lockedItem = await withTransaction(pool, (client) =>
-      createInboxItemWithClient(client, {
-        inboxDatabaseId: inboxId,
-        date: "2026-08-28",
-        time: "10:00",
-        type: type.id,
-      }),
-    );
-
-    // A confirmed Processing proposal card locks its source Inbox item. `kind`/`status` are owner:'system',
-    // so the row is seeded directly.
-    const proposal = await withTransaction(pool, (client) =>
-      itemsStore.insertItem(client, {
-        databaseId: proposalsId,
-        properties: { kind: "inbox", fingerprint: "x", proposal: {}, history: [], status: "confirmed" },
-      }),
-    );
-    const sourceInboxProperty = await chokePoint
-      .listProperties(proposalsId)
-      .then((props) => props.find((p) => p.key === "sourceInbox")!);
-    await withTransaction(pool, (client) =>
-      createRelationWithClient(
-        client,
-        { relationPropertyId: sourceInboxProperty.id, callerItemId: proposal.id, targetItemId: lockedItem.id },
-        { ownerProcess: PROCESSING_PROPOSALS_MODULE_ID },
-      ),
-    );
-
-    await withTransaction(pool, (client) =>
-      deleteInboxTypeWithClient(client, {
-        inboxDatabaseId: inboxId,
-        inboxItemTypesDatabaseId: typesId,
-        processingProposalsDatabaseId: proposalsId,
-        typeItemId: type.id,
-      }),
-    );
-
-    const { rows: typeRow } = await pool.query("SELECT deleted_at FROM items WHERE id = $1", [type.id]);
-    expect(typeRow[0].deleted_at).not.toBeNull();
-
-    const unlockedEdges = await withTransaction(pool, (client) =>
-      relationsStore.listAllRelationsForItem(client, unlockedItem.id),
-    );
-    expect(unlockedEdges.some((e) => e.itemA === type.id || e.itemB === type.id)).toBe(false);
-
-    const lockedEdges = await withTransaction(pool, (client) =>
-      relationsStore.listAllRelationsForItem(client, lockedItem.id),
-    );
-    expect(lockedEdges.some((e) => e.itemA === type.id || e.itemB === type.id)).toBe(true);
-  });
-
-  it("deleting a type referenced by locked and unlocked Inbox items reserves cards and mirrors the rollup-recompute step", async () => {
-    const inboxId = await databaseIdFor("inbox");
-    const typesId = await databaseIdFor("inboxItemTypes");
-    const proposalsId = await databaseIdFor("processingProposals");
-
-    const type = await withTransaction(pool, (client) =>
-      createInboxTypeWithClient(client, {
-        inboxItemTypesDatabaseId: typesId,
-        name: "Task",
-        emoji: "☑️",
-        processingMethod: "database",
-        targetDatabase: "tasks",
-      }),
-    );
-    const sourceInboxProperty = await chokePoint
-      .listProperties(proposalsId)
-      .then((props) => props.find((p) => p.key === "sourceInbox")!);
-
-    // Three referencing Inbox items: one unlocked with no proposals, one unlocked with several non-locking
-    // proposals, and one locked by a confirmed proposal, whose `type` edge must survive the delete.
-    const unlockedNoProposals = await withTransaction(pool, (client) =>
-      createInboxItemWithClient(client, {
-        inboxDatabaseId: inboxId,
-        date: "2026-08-28",
-        time: "09:00",
-        type: type.id,
-      }),
-    );
-    const unlockedManyProposals = await withTransaction(pool, (client) =>
-      createInboxItemWithClient(client, {
-        inboxDatabaseId: inboxId,
-        date: "2026-08-28",
-        time: "10:00",
-        type: type.id,
-      }),
-    );
-    for (let i = 0; i < 3; i++) {
-      const pendingProposal = await withTransaction(pool, (client) =>
-        itemsStore.insertItem(client, {
-          databaseId: proposalsId,
-          properties: { kind: "inbox", fingerprint: `p${i}`, proposal: {}, history: [], status: "pending" },
-        }),
-      );
-      await withTransaction(pool, (client) =>
-        createRelationWithClient(
-          client,
-          {
-            relationPropertyId: sourceInboxProperty.id,
-            callerItemId: pendingProposal.id,
-            targetItemId: unlockedManyProposals.id,
-          },
-          { ownerProcess: PROCESSING_PROPOSALS_MODULE_ID },
-        ),
-      );
-    }
-    const lockedItem = await withTransaction(pool, (client) =>
-      createInboxItemWithClient(client, {
-        inboxDatabaseId: inboxId,
-        date: "2026-08-28",
-        time: "11:00",
-        type: type.id,
-      }),
-    );
-    // A confirmed Processing proposal card locks its source Inbox item; seeded directly as above.
-    const confirmedProposal = await withTransaction(pool, (client) =>
-      itemsStore.insertItem(client, {
-        databaseId: proposalsId,
-        properties: { kind: "inbox", fingerprint: "x", proposal: {}, history: [], status: "confirmed" },
-      }),
-    );
-    await withTransaction(pool, (client) =>
-      createRelationWithClient(
-        client,
-        { relationPropertyId: sourceInboxProperty.id, callerItemId: confirmedProposal.id, targetItemId: lockedItem.id },
-        { ownerProcess: PROCESSING_PROPOSALS_MODULE_ID },
-      ),
-    );
-
-    const queries = await withTransaction(pool, async (client) => {
-      const texts = instrumentQueries(client);
-      await deleteInboxTypeWithClient(client, {
-        inboxDatabaseId: inboxId,
-        inboxItemTypesDatabaseId: typesId,
-        processingProposalsDatabaseId: proposalsId,
-        typeItemId: type.id,
-      });
-      return texts;
-    });
-
-    // Every associated card is reserved, including all three open cards and the decided card.
-    expect(queries.filter((sql) => sql.includes("UPDATE NOWAIT")).length).toBeGreaterThanOrEqual(4);
-
-    // `enqueueRollupRecomputeForEdge` always calls `findDependenciesByRelationDefinition`, which issues a
-    // SELECT even without rollup dependencies, so it proves the recompute step ran. The two unlocked items'
-    // edges produce their own lookups; only the locked item's surviving edge produces one issued after the
-    // soft-delete `UPDATE`.
-    const softDeleteIndex = queries.findIndex((sql) =>
-      sql.includes("UPDATE items SET deleted_at = COALESCE($3::timestamptz, now())"),
-    );
-    expect(softDeleteIndex).toBeGreaterThanOrEqual(0);
-    const dependencyLookupsAfterSoftDelete = queries
-      .slice(softDeleteIndex + 1)
-      .filter((sql) => sql.includes("FROM rollup_dependencies"));
-    expect(dependencyLookupsAfterSoftDelete).toHaveLength(1);
-
-    const unlockedNoProposalsEdges = await withTransaction(pool, (client) =>
-      relationsStore.listAllRelationsForItem(client, unlockedNoProposals.id),
-    );
-    expect(unlockedNoProposalsEdges.some((e) => e.itemA === type.id || e.itemB === type.id)).toBe(false);
-
-    const unlockedManyProposalsEdges = await withTransaction(pool, (client) =>
-      relationsStore.listAllRelationsForItem(client, unlockedManyProposals.id),
-    );
-    expect(unlockedManyProposalsEdges.some((e) => e.itemA === type.id || e.itemB === type.id)).toBe(false);
-
-    const lockedEdges = await withTransaction(pool, (client) =>
-      relationsStore.listAllRelationsForItem(client, lockedItem.id),
-    );
-    expect(lockedEdges.some((e) => e.itemA === type.id || e.itemB === type.id)).toBe(true);
   });
 });

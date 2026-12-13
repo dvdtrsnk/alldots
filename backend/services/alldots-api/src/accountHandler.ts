@@ -24,7 +24,7 @@ import {
   type BlobStorageWriter,
   type EmailChangeMailer,
 } from "@alldots/data";
-import { runAsSystem, runInTenant } from "@alldots/shared";
+import { errorName, runAsSystem, runInTenant } from "@alldots/shared";
 import { authenticateRequest } from "./authHandler.js";
 import { statusForError, toErrorResponseBody } from "./adapter/errorContract.js";
 import { NO_STORE, PayloadTooLargeError, readJsonBody, sendJson } from "./adapter/http.js";
@@ -115,10 +115,6 @@ export function createAccountRoutes(pool: Pool, options: AppOptions): RouteDefin
       },
     },
   ];
-}
-
-function errorName(err: unknown): string {
-  return err instanceof Error ? err.name : typeof err;
 }
 
 const DOWNLOAD_PATH = /^\/api\/account\/exports\/([^/]+)\/download$/;

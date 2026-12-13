@@ -11,21 +11,18 @@ Where the counterparts live (Apple under `mobile/apple/`; Android under
 `mobile/android/`, where `...` stands for the module's Kotlin package
 directories below `src/main/kotlin/`):
 
-- Home and Detail screens:
-  `Modules/Features/Home/Sources/Layers/PresentationLayer/Screens/HomeScreen/`
-  and `.../DetailScreen/`, with the bridges
-  `Modules/Core/CoreKit/Sources/Shared/SharedHomeScreenModel.swift` and
-  `SharedDetailScreenModel.swift` ↔ `feature/home/.../presentation/screen/home/`
-  and `.../screen/detail/`.
-- Failure messages:
-  `Modules/Features/Home/Sources/Extensions/FailureKind+Message.swift` ↔
-  `feature/home/.../presentation/FailureMessage.kt`.
-- Settings and About:
-  `Modules/Features/Settings/Sources/Layers/PresentationLayer/Screens/SettingsScreen/`
-  and `.../AboutScreen/AboutScreen.swift` ↔
-  `feature/settings/.../presentation/screen/settings/` and
+- Home and Detail screens (the Android app has them, in `feature/home`, and
+  no Apple module renders them):
+  `feature/home/.../presentation/screen/home/` and `.../screen/detail/`.
+  The screens of the Apple feature modules
+  (`Modules/Features/<Name>/Sources/Layers/PresentationLayer/Screens/`) and their
+  bridges (`Modules/Core/CoreKit/Sources/Shared/Shared<X>ScreenModel.swift`) have
+  no Android counterpart yet.
+- Failure messages: `Modules/Features/<Name>/Sources/Extensions/FailureKind+Message.swift`
+  (for example Overview's) ↔ `feature/home/.../presentation/FailureMessage.kt`.
+- Settings and About: `feature/settings/.../presentation/screen/settings/` and
   `.../screen/about/AboutScreenLayout.kt` (presented by
-  `app/.../components/AboutSheet.kt`).
+  `app/.../components/AboutSheet.kt`) have no Apple screen.
 - Status views: `Modules/Core/DesignSystem/Sources/StatusView.swift` ↔
   `core/ui/.../StatusView.kt`.
 - Effect routing: the feature ViewModels' `route(_:)`,
@@ -35,9 +32,10 @@ directories below `src/main/kotlin/`):
   `app/.../navigation/SceneNavigation.kt` with `AppSceneState.execute`.
 - Copy: each target's `Resources/Localizable.xcstrings` ↔ the matching
   module's `res/values/strings.xml` and `res/values-cs/strings.xml`.
-- Test identifiers: `StatusIdentifiers`, `HomeIdentifiers`,
-  `SettingsIdentifiers`, `AppIdentifiers` ↔ `StatusTestTags`, `HomeTestTags`,
-  `SettingsTestTags`, `AppTestTags`.
+- Test identifiers: `StatusIdentifiers` and `AppIdentifiers` ↔ `StatusTestTags`
+  and `AppTestTags`; the identifiers of a feature module (`OverviewIdentifiers`,
+  `SleepIdentifiers`, …) match the Android `HomeTestTags` and `SettingsTestTags`
+  only where Android has the element.
 
 1. For a state or effect the shared ViewModel can produce, the two apps'
    existing handlers give a different functional outcome — a different status,
@@ -45,7 +43,7 @@ directories below `src/main/kotlin/`):
    `FailureKind`, a different destination or presentation for the same effect,
    a different action sent for the same tap — medium. A `default` branch is a
    handler. Cite both locations and the shared state or effect. Both apps push a
-   detail for every `HomeEffect.OpenDetail` except the detail of the same id
+   detail for every effect that opens one except the detail of the same id
    already on top (`NavigationContext.push` with `StackNavigating.top` ↔
    `AppSceneState.execute`), so a repeated effect opens one detail on each, and
    another item's detail stacks on both; a change that drops or alters that on
@@ -58,8 +56,7 @@ directories below `src/main/kotlin/`):
 3. An accessibility identifier whose value differs from the Android test tag of
    the same element, or an asserted or interactive element that has an
    identifier on one app only — medium. `detail.back` exists only on Android,
-   because this app uses the system back button; `HomeIdentifiers` documents
-   it.
+   because this app uses the system back button.
 
 Not findings: a counterpart the Android app does not have yet (say which side
 is missing instead of reporting an inconsistency); a different fallback for a

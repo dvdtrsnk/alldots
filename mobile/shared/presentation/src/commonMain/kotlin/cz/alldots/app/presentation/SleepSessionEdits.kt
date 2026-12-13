@@ -31,13 +31,22 @@ private fun SleepSession.changeSettings(change: SleepSettingsChange) {
     publish()
 }
 
-/** Writes the settings that differ from the server's, and undoes them when the write fails. */
+/**
+ * Writes the settings that differ from the server's, and undoes them when the write fails. While a write runs, it
+ * compares again when that write is over, so a commit never writes what the running write already wrote.
+ */
 internal fun SleepSession.commitSettings() {
     val current = overview ?: return
     val saved = savedSettings ?: return
-    val change = current.settings.differencesFrom(saved)
-    if (!saving && change != SleepSettingsChange()) {
-        write(onFailed = { overview = current.copy(settings = saved) }) { useCases.settings(current.settings, change) }
+    if (saving) {
+        afterWrite { commitSettings() }
+    } else {
+        val change = current.settings.differencesFrom(saved)
+        if (change != SleepSettingsChange()) {
+            write(onFailed = { overview = current.copy(settings = saved) }) {
+                useCases.settings(current.settings, change)
+            }
+        }
     }
 }
 

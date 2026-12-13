@@ -5,6 +5,7 @@ import type { ItemRow } from "../types.js";
 import { appendHistoryEntry, isFinalInvalid, readAiProposal } from "./inboxTickAction.js";
 import { LOCKED_PROPOSAL_STATUSES } from "./inboxTypesStore.js";
 import { enqueueJournalInboxRecomputeForProposal } from "./journalInboxCompute.js";
+import { publishInboxCardChange } from "./inboxCardsRealtime.js";
 import { referencedItemIdsOf } from "./proposalReferences.js";
 import {
   assertValidEnvelopeForCard,
@@ -36,7 +37,10 @@ export interface UpdateProposalValuesInput {
   relations?: Record<string, RelationOverrides>;
   /** Step ref -> `{ enabled }`. The primary step cannot be switched off. */
   steps?: Record<string, { enabled: boolean }>;
-  /** A value other than the card's `updatedAt` refuses the edit with a `ConflictError`. */
+  /**
+   * A value other than the card's current `version` (the decimal counter string of the card row) refuses the edit with a
+   * `ConflictError`.
+   */
   ifVersion?: string;
 }
 
@@ -174,8 +178,6 @@ export async function updateProposalValuesWithClient(
   );
   const warnings = rules ? toProposalWarnings(rules.schema, editorValues) : [];
 
-  const materializesAiProposal =
-    proposal.properties.aiProposal === undefined || proposal.properties.aiProposal === null;
   const updated = await updateItemWithClient(
     client,
     {
@@ -184,7 +186,6 @@ export async function updateProposalValuesWithClient(
       propertiesPatch: {
         proposal: effective,
         referencedItemIds: referencedItemIdsOf(effective),
-        ...(materializesAiProposal ? { aiProposal: aiEnvelope } : {}),
         userOverrides,
         userEditedKeys: computeUserEditedKeys(aiEnvelope, userOverrides, hiddenKeys),
         status: "proposed",
@@ -199,7 +200,6 @@ export async function updateProposalValuesWithClient(
       allowedSystemKeys: [
         "proposal",
         "referencedItemIds",
-        ...(materializesAiProposal ? ["aiProposal"] : []),
         "userOverrides",
         "userEditedKeys",
         "status",
@@ -208,6 +208,7 @@ export async function updateProposalValuesWithClient(
       ],
     },
   );
+  publishInboxCardChange(client, proposal.id, "updated");
   await enqueueJournalInboxRecomputeForProposal(client, proposal.id);
   return { item: updated, warnings };
 }

@@ -1,5 +1,5 @@
 import type { Pool, PoolClient } from "pg";
-import { requireSingleRow } from "../db/pool.js";
+import { requireAffectedRows, requireSingleRow } from "../db/pool.js";
 import type { SupportedLocale } from "./locales.js";
 import type { UserRole, UserRow } from "./types.js";
 
@@ -32,8 +32,7 @@ export interface CreateUserInput {
   passwordHash: string | null;
   /** Column default (`cs`) when omitted. */
   locale?: string;
-  /** Optional in the type, but `users.tenant_id` is NOT NULL: omitting it fails with `23502`. */
-  tenantId?: string;
+  tenantId: string;
   /** Column default (`member`) when omitted. */
   role?: UserRole;
   /** Request-supplied names must go through `normalizeDisplayName` first. */
@@ -42,11 +41,10 @@ export interface CreateUserInput {
 
 /** Throws `23505` if `email` is already taken. */
 export async function createUser(client: Pool | PoolClient, input: CreateUserInput): Promise<UserRow> {
-  const columns = ["email", "password_hash"];
-  const values: unknown[] = [input.email, input.passwordHash];
+  const columns = ["email", "password_hash", "tenant_id"];
+  const values: unknown[] = [input.email, input.passwordHash, input.tenantId];
   const optional: [string, unknown][] = [
     ["locale", input.locale],
-    ["tenant_id", input.tenantId],
     ["role", input.role],
     ["display_name", input.displayName],
   ];
@@ -119,7 +117,10 @@ export async function updateUserPasswordHash(
   id: string,
   passwordHash: string,
 ): Promise<void> {
-  await client.query(`UPDATE users SET password_hash = $1 WHERE id = $2`, [passwordHash, id]);
+  requireAffectedRows(
+    await client.query(`UPDATE users SET password_hash = $1 WHERE id = $2`, [passwordHash, id]),
+    "the users password hash update",
+  );
 }
 
 /** `null` when nothing changed (same locale or no such user); a returned row means this call changed it. */

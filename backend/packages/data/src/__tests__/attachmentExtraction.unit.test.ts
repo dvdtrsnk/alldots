@@ -299,6 +299,24 @@ describe("attachmentExtractionSchema (issue gh-1970)", () => {
 
     expect(attachmentExtractionSchema.parse(stored)).toEqual(stored);
   });
+
+  it.each(["supplier", "ico", "suggestedFileName", "suggestedFileType"] as const)(
+    "cuts %s on a code point boundary, so no half of a surrogate pair is left",
+    (field) => {
+      const cut = attachmentExtractionSchema.parse({ [field]: `${"a".repeat(199)}\u{1F600}b` })[field];
+
+      expect(cut).toBe(`${"a".repeat(199)}\u{1F600}`);
+      expect(Array.from(cut ?? "")).toHaveLength(200);
+    },
+  );
+
+  it.each([
+    ["a NUL", "A\u0000B"],
+    ["a high surrogate without its pair", "A\ud83dB"],
+    ["a low surrogate without its pair", "A\ude00B"],
+  ])("drops a text with %s, which a jsonb column cannot store", (_name, supplier) => {
+    expect(attachmentExtractionSchema.parse({ supplier }).supplier).toBeNull();
+  });
 });
 
 describe("classifyForExtraction (issue gh-1970)", () => {

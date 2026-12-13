@@ -16,7 +16,6 @@ import { parseAddressListProperty } from "./addressListParsing.js";
 import {
   claimMailSyncPass,
   getMailAccountSyncState,
-  classifyUnclassifiedMailSyncErrors,
   isMailSyncBackingOff,
   releaseMailSyncPass,
   renewMailSyncPass,
@@ -127,7 +126,6 @@ export async function handleMailAccountSyncSweepTask(pool: Pool): Promise<void> 
     for (const account of due) {
       await enqueueMailAccountSync(pool, account.itemId);
     }
-    await withTransaction(pool, (client) => classifyUnclassifiedMailSyncErrors(client));
   });
 }
 

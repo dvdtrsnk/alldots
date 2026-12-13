@@ -2724,6 +2724,54 @@
         }
       }
     },
+    "project.deadline.today" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "do dneška"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "until today"
+          }
+        }
+      }
+    },
+    "project.deadline.tomorrow" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "do zítřka"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "until tomorrow"
+          }
+        }
+      }
+    },
+    "project.deadline.yesterday" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "do včerejška"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "until yesterday"
+          }
+        }
+      }
+    },
     "project.notes" : {
       "localizations" : {
         "cs" : {

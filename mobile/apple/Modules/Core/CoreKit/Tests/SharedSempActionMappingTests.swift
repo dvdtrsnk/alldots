@@ -180,12 +180,10 @@ final class SharedSempActionMappingTests: XCTestCase {
     }
 
     func testEveryTargetKindRoundTrips() {
-        let kinds: [SempTargetKind] = [
-            .task, .event, .mail, .inbox, .journal, .project, .person, .company, .file, .note, .recording,
-            .finance, .health, .recipe, .book, .movie, .run, .other
-        ]
-        for kind in kinds { XCTAssertEqual(SempTargetKind(kind.shared), kind) }
-        XCTAssertEqual(Set(kinds.map { "\($0.shared)" }).count, kinds.count)
+        let shared = SharedSDK.SempTargetKind.allCases
+        for kind in shared { XCTAssertEqual(SempTargetKind(kind).shared, kind) }
+        XCTAssertEqual(SempTargetKind.allCases.count, shared.count)
+        XCTAssertEqual(Set(SempTargetKind.allCases.map { "\($0.shared)" }).count, shared.count)
     }
 
     func testEveryThreadStartMapsToItsKotlinCase() {

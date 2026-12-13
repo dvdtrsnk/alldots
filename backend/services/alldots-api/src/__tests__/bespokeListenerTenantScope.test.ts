@@ -64,7 +64,7 @@ function requestSpecFor(route: RouteMatrixEntry): RequestSpec {
     return json({ projectItemId: randomUUID(), capabilities: [] });
   }
   if (route.path.includes("/mcp-grants/")) return json({ granted: true });
-  if (route.path.startsWith("/api/mcp-tool-registrations/")) return json({ riskClass: "low" });
+  if (route.path.startsWith("/api/mcp-tool-registrations/")) return json({ riskClass: "read" });
   if (route.path.endsWith("/page/insert")) return json({ placement: "end", markdown: "Scoped" });
   return json({});
 }

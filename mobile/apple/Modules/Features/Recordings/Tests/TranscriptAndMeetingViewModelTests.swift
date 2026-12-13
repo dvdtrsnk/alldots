@@ -44,6 +44,23 @@ final class TranscriptAndMeetingViewModelTests: XCTestCase {
     }
 
     @MainActor
+    func testTranscriptRefreshLastsWhileTheModelIsRefreshing() async throws {
+        let model = ScriptedTranscriptScreenModel(state: TranscriptState(phase: .content, refreshing: true))
+        let viewModel = TranscriptViewModel(model: model, router: RouterSpy())
+        let flag = RefreshFlag()
+        let refresh = Task { @MainActor in
+            await viewModel.refresh()
+            flag.finished = true
+        }
+        defer { refresh.cancel() }
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(model.actions, [.refresh])
+        XCTAssertFalse(flag.finished, "A pull to refresh lasts while the transcript refreshes")
+        model.publish(TranscriptState(phase: .content, refreshing: false))
+        try await eventually { flag.finished }
+    }
+
+    @MainActor
     func testReleasingTheTranscriptViewModelReleasesItsModel() {
         weak var weakModel: ScriptedTranscriptScreenModel?
         var viewModel: TranscriptViewModel?
@@ -97,6 +114,23 @@ final class TranscriptAndMeetingViewModelTests: XCTestCase {
         let viewModel = MeetingViewModel(model: model, router: RouterSpy())
         await viewModel.refresh()
         XCTAssertEqual(model.actions, [.refresh])
+    }
+
+    @MainActor
+    func testMeetingRefreshLastsWhileTheModelIsRefreshing() async throws {
+        let model = ScriptedMeetingScreenModel(state: MeetingState(phase: .content, refreshing: true))
+        let viewModel = MeetingViewModel(model: model, router: RouterSpy())
+        let flag = RefreshFlag()
+        let refresh = Task { @MainActor in
+            await viewModel.refresh()
+            flag.finished = true
+        }
+        defer { refresh.cancel() }
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(model.actions, [.refresh])
+        XCTAssertFalse(flag.finished, "A pull to refresh lasts while the page refreshes")
+        model.publish(MeetingState(phase: .content, refreshing: false))
+        try await eventually { flag.finished }
     }
 
     @MainActor

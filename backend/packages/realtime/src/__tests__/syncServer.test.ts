@@ -1,5 +1,6 @@
 import { createServer, type IncomingMessage } from "node:http";
 import type { Socket } from "node:net";
+import type { Duplex } from "node:stream";
 import { randomUUID } from "node:crypto";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Pool, type PoolClient } from "pg";
@@ -1109,6 +1110,51 @@ describe("createSyncServer doc sync tenancy", () => {
 
     await notifyEvent(tenantA, message);
     await waitUntil(() => clientA!.received.length > receivedBefore);
+  });
+});
+
+describe("createSyncServer upgrade socket errors", () => {
+  it("survives a socket error while the upgrade is still authenticating and still serves a later connection", async () => {
+    await resetDatabase(pool);
+    const upgradeSockets: Duplex[] = [];
+    let releaseAuth!: () => void;
+    const authGate = new Promise<void>((resolve) => (releaseAuth = resolve));
+    const server = await createSyncServer(pool, {
+      authenticate: async (req) => {
+        if (new URL(req.url ?? "/", "http://localhost").searchParams.get("token") === "held") await authGate;
+        return { tenantId: getTenantZeroId(), userId: "user-1", sessionId: "session-1" };
+      },
+      revalidateSession: async () => true,
+      heartbeatIntervalMs: 30_000,
+    });
+    const http = createServer();
+    http.on("upgrade", (req, socket, head) => {
+      upgradeSockets.push(socket);
+      server.handleUpgrade(req, socket, head);
+    });
+    await new Promise<void>((resolve) => http.listen(0, resolve));
+    const address = http.address();
+    if (!address || typeof address === "string") throw new Error("expected a bound TCP address");
+    try {
+      realtimeWarn.mockClear();
+      const held = new WebSocket(`ws://127.0.0.1:${address.port}/api/sync?token=held`);
+      held.on("error", () => undefined);
+      await waitUntil(() => upgradeSockets.length === 1);
+
+      const [socket] = upgradeSockets;
+      expect(() => socket?.emit("error", new Error("read ECONNRESET"))).not.toThrow();
+      expect(realtimeWarn).toHaveBeenCalledWith({ errorName: "Error" }, "Sync upgrade socket error");
+
+      releaseAuth();
+      held.terminate();
+      const later = new WebSocket(`ws://127.0.0.1:${address.port}/api/sync?token=later`);
+      await waitForOpen(later);
+      later.close();
+    } finally {
+      releaseAuth();
+      await server.close();
+      await new Promise<void>((resolve) => http.close(() => resolve()));
+    }
   });
 });
 

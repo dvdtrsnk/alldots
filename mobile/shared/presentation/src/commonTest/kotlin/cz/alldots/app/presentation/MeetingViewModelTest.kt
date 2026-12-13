@@ -321,9 +321,30 @@ class MeetingViewModelTest : MainDispatcherTest() {
         runCurrent()
         val loaded = s.vm.state.value
         s.vm.onAction(MeetingAction.Refresh)
-        assertEquals(loaded, s.vm.state.value)
+        assertEquals(loaded.copy(refreshing = true), s.vm.state.value)
         runCurrent()
         assertEquals(loaded, s.vm.state.value)
+        s.vm.close()
+    }
+
+    @Test fun `a refresh is refreshing until the page is read again`() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val s = setup(
+            events = listOf(
+                { RepositoryResult.Content(EVENT) },
+                answersLate(gate, RepositoryResult.Content(EVENT.copy(title = "Moved"))),
+            ),
+        )
+        runCurrent()
+        assertEquals(false, s.vm.state.value.refreshing)
+        s.vm.onAction(MeetingAction.Refresh)
+        runCurrent()
+        assertEquals(true, s.vm.state.value.refreshing)
+        assertEquals("Client meeting", s.vm.state.value.title)
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(false, s.vm.state.value.refreshing)
+        assertEquals("Moved", s.vm.state.value.title)
         s.vm.close()
     }
 

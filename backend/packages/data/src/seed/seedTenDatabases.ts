@@ -370,7 +370,7 @@ export async function seedTenDatabasesInTransaction(
     },
     { key: "notes", name: "Notes", type: "longText", owner: "user" },
     { key: "link", name: "Link", type: "url", owner: "system", ownerProcess: TRANSCRIPTION_OWNER_PROCESS },
-    // `segments`/`summaryByInstruction` live in items.computed, not as properties.
+    // `segments` lives in items.computed, not as properties.
   ]);
 
   const journal = await createDb(client, JOURNAL_MODULE_ID);

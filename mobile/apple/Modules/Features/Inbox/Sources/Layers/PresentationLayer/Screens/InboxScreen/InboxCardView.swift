@@ -63,7 +63,9 @@ private extension InboxCardView {
         case .clarify: "inbox.section.clarify"
         case .transcriptEvent: "inbox.section.event"
         case .speaker: "inbox.section.speaker"
-        default: "inbox.section.proposal"
+        case .task, .event, .page, .journal, .project, .company, .person, .health, .file, .recording, .mcp,
+             .invalid, .approval, .unsupported:
+            "inbox.section.proposal"
         }
     }
 
@@ -105,7 +107,11 @@ struct InboxCardHeader: View {
 
     // MARK: - Private
     private var targetText: String {
-        String(format: String(localized: "inbox.target", bundle: .module), card.targets.joined(separator: ", "))
+        String(
+            format: String(localized: "inbox.target", bundle: .module),
+            locale: .current,
+            card.targets.joined(separator: ", ")
+        )
     }
 
     // MARK: - Body

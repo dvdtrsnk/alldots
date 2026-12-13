@@ -15,7 +15,10 @@ import { undoConfirmedProposalWithClient, type KeptItem } from "./undoConfirmedP
 // functions, so the import cycle is harmless at module load.
 
 export interface ReopenProposalInput {
-  /** A value other than the card's `updatedAt` refuses reopening a `rejected` or `confirmed` card (`ConflictError`). */
+  /**
+   * A value other than the card's current `version` (the decimal counter string of the card row) refuses reopening a
+   * `rejected` or `confirmed` card (`ConflictError`).
+   */
   ifVersion?: string;
 }
 
@@ -27,14 +30,14 @@ export interface ReopenProposalResult {
 
 /**
  * True when the card still holds the `sourceDeleted` reason it had when discarded and that Inbox item is still
- * deleted. Discarding writes only status and history; a source restored while the card was locked never cleared the
- * reason, because the tick skips locked cards.
+ * deleted (`getItemsByIds` leaves out trashed rows). Discarding writes only status and history; a source restored while
+ * the card was locked never cleared the reason, because the tick skips locked cards.
  */
 async function holdsLiveSourceDeletion(client: PoolClient, proposal: ItemRow): Promise<boolean> {
   const reason = invalidReasonSchema.safeParse(proposal.properties.invalidReason);
   if (!reason.success || reason.data.code !== "sourceDeleted") return false;
   const [source] = await itemsStore.getItemsByIds(client, [reason.data.itemId]);
-  return source === undefined || source.deletedAt !== null;
+  return source === undefined;
 }
 
 export interface ConfirmationReversal {

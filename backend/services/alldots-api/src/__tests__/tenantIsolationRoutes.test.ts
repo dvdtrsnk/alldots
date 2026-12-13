@@ -155,7 +155,6 @@ const MAILBOX_PASSWORD_DEPENDENCIES: CustomRouteDependencies = {
   },
   // The password replacement restarts the hosted live sync after its commit; this process hosts none.
   mailLiveSync: {
-    startMailbox: async () => {},
     stopMailbox: async () => {},
     restartAccount: async () => {},
   },
@@ -479,6 +478,31 @@ async function externalHandoffFor(tenant: TenantFixture, verifier: string): Prom
   const handedOff = await send(null, GET(`/api/auth/external/callback${signInRedirect.search}`));
   const code = new URL(handedOff.headers.location ?? "alldots://sign-in").searchParams.get("handoff");
   if (!code) throw new Error(`expected a handoff code: ${handedOff.status} ${handedOff.headers.location}`);
+  return code;
+}
+
+/**
+ * Starts an app's link for the tenant's iOS member, lets the provider answer for a new subject and presents the
+ * redirect to the callback, which answers the completion code, unredeemed.
+ */
+async function externalCompletionFor(tenant: TenantFixture, verifier: string): Promise<string> {
+  const provider = identityProvider;
+  if (!provider) throw new Error("the test identity provider is not running");
+  const started = await send(
+    tenant.member,
+    POST("/api/auth/external/start", {
+      provider: "google",
+      purpose: "link",
+      platform: "ios",
+      handoffChallenge: createHash("sha256").update(verifier).digest("base64url"),
+    }),
+  );
+  expect(started.status).toBe(200);
+  provider.setNextIdToken({ sub: `isolation-${randomUUID()}` });
+  const redirected = await provider.authorize(readString(started.text, "authorizeUrl"));
+  const answered = await send(null, GET(`/api/auth/external/callback${redirected.search}`));
+  const code = new URL(answered.headers.location ?? "alldots://sign-in").searchParams.get("completion");
+  if (!code) throw new Error(`expected a completion code: ${answered.status} ${answered.headers.location}`);
   return code;
 }
 
@@ -3655,6 +3679,28 @@ const ROUTE_CASES: Record<string, RouteCase> = {
     expect(await sessionsOfA()).toBe(sessionsBefore);
     expect(await externalSignInHandoffsOf(a.member.userId)).toEqual([{ used: false }]);
   },
+  // A's completion code presented by B's session, even with A's own verifier, answers exactly like a random code,
+  // links nothing for B and stays redeemable by A's app only.
+  "finish external sign-in": async () => {
+    const verifierOfA = randomBytes(32).toString("base64url");
+    const completionOfA = await externalCompletionFor(a, verifierOfA);
+    const identitiesOfB = await externalIdentitiesOf(b.member.userId);
+    await leavesAUnchanged(async () => {
+      const answer = await expectForeignLikeRandom(b.member, [completionOfA], ([completion]) =>
+        POST("/api/auth/external/finish", { completion, handoffVerifier: verifierOfA, platform: "ios" }),
+      );
+      expect({ status: answer.status, body: answer.text }).toEqual({
+        status: 400,
+        body: JSON.stringify({ error: { code: "external_sign_in_failed" } }),
+      });
+    });
+    expect(await externalIdentitiesOf(b.member.userId)).toEqual(identitiesOfB);
+    const { rows } = await adminPool.query<{ n: number }>(
+      "SELECT count(*)::int AS n FROM external_sign_in_completions WHERE user_id = $1",
+      [a.member.userId],
+    );
+    expect(rows).toEqual([{ n: 1 }]);
+  },
   // The public callback only reads the redirect target of an open state, and A's state names none,
   // so it is handed on like a random value and stays unused.
   "mail oauth callback": async () => {
@@ -4682,8 +4728,7 @@ const ROUTE_CASES: Record<string, RouteCase> = {
     expect(await totalOf(a)).toBe(aBefore + 4);
     expect(await totalOf(b)).toBe(bBefore + 2);
   },
-  // Counts are compared as deltas on top of whatever earlier cases left; the field without a source
-  // stays 0 for both.
+  // Counts are compared as deltas on top of whatever earlier cases left.
   "badge counts": async () => {
     const request: Request = GET("/api/badge-counts");
     const countsOf = async (tenant: TenantFixture) =>
@@ -4708,16 +4753,19 @@ const ROUTE_CASES: Record<string, RouteCase> = {
     await seedApprovals(b, 1);
     await seedInvitations(a, 2);
     await seedInvitations(b, 1);
+    await seedProposalCard(a);
+    await seedProposalCard(a);
+    await seedProposalCard(b);
 
     expect(await countsOf(a)).toEqual({
       pendingApprovals: aBefore.pendingApprovals + 3,
       pendingInvites: aBefore.pendingInvites + 2,
-      openInboxItems: 0,
+      openInboxItems: aBefore.openInboxItems + 2,
     });
     expect(await countsOf(b)).toEqual({
       pendingApprovals: bBefore.pendingApprovals + 1,
       pendingInvites: bBefore.pendingInvites + 1,
-      openInboxItems: 0,
+      openInboxItems: bBefore.openInboxItems + 1,
     });
   },
   "calendar timeline": async () => {

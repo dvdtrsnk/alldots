@@ -12,7 +12,7 @@ import {
   type AppModuleSwitchLock,
 } from "../appModules/closedAppModuleDatabases.js";
 
-// Per-database access check for an agent (docs/architecture/agents-approvals-and-ai.md#per-database-grants).
+// Per-database access check for an agent.
 // It runs in the transaction of the read or write it guards; a gateway pre-check followed by a separate write
 // would leave a gap.
 

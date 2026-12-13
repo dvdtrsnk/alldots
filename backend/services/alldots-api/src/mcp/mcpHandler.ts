@@ -1,10 +1,9 @@
 import { readFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { Pool } from "pg";
+import { DatabaseError, type Pool } from "pg";
 import {
   ApprovalRequiredError,
   ChokePointError,
-  NotFoundError,
   UnauthorizedError,
   ValidationError,
   createModuleToolApprovalRequest,
@@ -14,6 +13,8 @@ import {
   type ResolvedHumanModuleAgentTool,
   type ResolvedModuleAgentTool,
   withTransaction,
+  describeModuleToolFailure,
+  retryingTransientConflicts,
 } from "@alldots/data";
 import {
   GENERIC_OPERATION_NAMES,
@@ -25,7 +26,7 @@ import {
 } from "@alldots/shared";
 import type { ModuleRegistry } from "@alldots/module-registry";
 import type { GenericOperationGateway } from "@alldots/application";
-import { toPublicErrorBody } from "../adapter/errorContract.js";
+import { databaseErrorResponse, toPublicErrorBody } from "../adapter/errorContract.js";
 import { extractBearerToken, PayloadTooLargeError, readJsonBody, sendJson } from "../adapter/http.js";
 import type { CustomRouteDependencies } from "../adapter/customRouteMount.js";
 import { authenticateRequest } from "../authHandler.js";
@@ -270,7 +271,13 @@ export async function createMcpRequestListener(
           const operation = toolName !== undefined ? fromMcpToolName(toolName) : null;
           try {
             if (operation !== null) {
-              const output = await gateway.invoke(operation, actor, effectiveCapabilities, params?.arguments ?? {});
+              if (!gateway.listOperations(effectiveCapabilities).includes(operation)) {
+                sendJson(res, 200, rpcError(rpcId, -32601, `Unknown tool '${toMcpToolName(operation)}'`));
+                return;
+              }
+              const output = await retryingTransientConflicts(() =>
+                gateway.invoke(operation, actor, effectiveCapabilities, params?.arguments ?? {}),
+              );
               sendJson(res, 200, rpcResult(rpcId, { content: [{ type: "text", text: JSON.stringify(output) }] }));
             } else {
               const modules = await resolveModuleTools(actor, effectiveCapabilities, moduleCapabilities);
@@ -301,7 +308,7 @@ export async function createMcpRequestListener(
                   link: `?page=approvals&id=${request.id}`,
                 });
               }
-              const output = await tool.invoke(args);
+              const output = await retryingTransientConflicts(() => tool.invoke(args));
               sendJson(
                 res,
                 200,
@@ -309,10 +316,6 @@ export async function createMcpRequestListener(
               );
             }
           } catch (err) {
-            if (err instanceof NotFoundError) {
-              sendJson(res, 200, rpcError(rpcId, -32601, `Unknown tool '${toolName}'`));
-              return;
-            }
             if (err instanceof ApprovalRequiredError) {
               sendJson(res, 200, rpcError(rpcId, -32001, err.message, toPublicErrorBody(err).details));
               return;
@@ -329,6 +332,17 @@ export async function createMcpRequestListener(
               );
               return;
             }
+            if (err instanceof DatabaseError) {
+              const mapped = databaseErrorResponse(err);
+              if (mapped !== null) {
+                logger.warn(
+                  { sqlState: err.code, constraint: err.constraint },
+                  "Database error answered by its SQLSTATE",
+                );
+                sendJson(res, 200, rpcError(rpcId, -32000, mapped.body.error.code, { code: mapped.body.error.code }));
+                return;
+              }
+            }
             throw err;
           }
           return;
@@ -342,14 +356,14 @@ export async function createMcpRequestListener(
         sendJson(res, err.status, toPublicErrorBody(err));
         return;
       }
-      logger.error({ err }, "Unexpected error handling MCP request");
+      logger.error(describeModuleToolFailure(err), "Unexpected error handling MCP request");
       sendJson(res, 500, { error: "Internal server error" });
     }
   }
 
   return function handleRequestSafely(req: IncomingMessage, res: ServerResponse): void {
     handleRequest(req, res).catch((err: unknown) => {
-      logger.error({ err }, "Unhandled error in the MCP request listener");
+      logger.error(describeModuleToolFailure(err), "Unhandled error in the MCP request listener");
       if (res.headersSent) {
         res.end();
         return;

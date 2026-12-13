@@ -220,6 +220,26 @@ function scriptedStreamFn(events: AssistantMessageEvent[]): PiMessagesHandlerOpt
   };
 }
 
+function assistantMessageStub(stopReason: AssistantMessage["stopReason"]): AssistantMessage {
+  return {
+    role: "assistant",
+    content: [],
+    api: "anthropic-messages",
+    provider: "anthropic",
+    model: MODEL_ID,
+    usage: {
+      input: 0,
+      output: 0,
+      cacheRead: 0,
+      cacheWrite: 0,
+      totalTokens: 0,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+    },
+    stopReason,
+    timestamp: 1,
+  };
+}
+
 /** An agent run needs an owning account, so the run the header names exists for the foreign key. */
 async function createRun(task: string): Promise<{ id: string }> {
   await createUser(pool, {
@@ -594,23 +614,7 @@ describe("POST /internal/pi/messages", () => {
   });
 
   it("marks the row failed rather than relaying an unrequested deferred response", async () => {
-    const message: AssistantMessage = {
-      role: "assistant",
-      content: [],
-      api: "anthropic-messages",
-      provider: "anthropic",
-      model: MODEL_ID,
-      usage: {
-        input: 0,
-        output: 0,
-        cacheRead: 0,
-        cacheWrite: 0,
-        totalTokens: 0,
-        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-      },
-      stopReason: "deferred",
-      timestamp: 1,
-    };
+    const message = assistantMessageStub("deferred");
     startServer(scriptedStreamFn([{ type: "done", reason: "deferred", message }]));
     await listen();
 
@@ -638,6 +642,70 @@ describe("POST /internal/pi/messages", () => {
     if (!reader) throw new Error("expected a response body");
     await reader.read();
     controller.abort();
+
+    const rows = await waitForStatus("failed");
+    expect(rows).toHaveLength(1);
+    expect(Number(rows[0]?.cost_usd)).toBe(0);
+    expect(streamCalls[0]?.signal?.aborted).toBe(true);
+  });
+
+  it("aborts the provider stream when the client left while the reservation was waiting", async () => {
+    faux.setResponses([fauxAssistantMessage("hi")]);
+    startServer();
+    await listen();
+
+    const holder = await pool.connect();
+    try {
+      await holder.query("BEGIN");
+      await holder.query("SELECT pg_advisory_xact_lock(hashtext('ai_gateway_budget'))");
+
+      const controller = new AbortController();
+      const request = fetch(`${baseUrl}/internal/pi/messages`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${TOKEN}` },
+        body: JSON.stringify({ model: MODEL_ID, context: CONTEXT }),
+        signal: controller.signal,
+      }).catch(() => undefined);
+      await vi.waitFor(async () => {
+        const { rows } = await pool.query<{ waiting: string }>(
+          "SELECT count(*) AS waiting FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND wait_event = 'advisory'",
+        );
+        expect(Number(rows[0]?.waiting)).toBe(1);
+      });
+      controller.abort();
+      await request;
+      await vi.waitFor(async () => {
+        const open = await new Promise<number>((resolve, reject) => {
+          server.getConnections((err, count) => (err ? reject(err) : resolve(count)));
+        });
+        expect(open).toBe(0);
+      });
+    } finally {
+      await holder.query("COMMIT");
+      holder.release();
+    }
+
+    const rows = await waitForStatus("failed");
+    expect(rows).toHaveLength(1);
+    expect(Number(rows[0]?.cost_usd)).toBe(0);
+    expect(streamCalls[0]?.signal?.aborted).toBe(true);
+  });
+
+  it("aborts the provider stream and marks the row failed when an event cannot be serialized", async () => {
+    const partial = assistantMessageStub("stop");
+    startServer((_model, _context, options) => {
+      streamCalls.push(options);
+      const out = createAssistantMessageEventStream();
+      queueMicrotask(() => {
+        out.push({ type: "toolcall_start", contentIndex: 0, partial });
+        out.end();
+      });
+      return out;
+    });
+    await listen();
+
+    const res = await post({ model: MODEL_ID, context: CONTEXT });
+    expect(parseEvents(await res.text())).toEqual([]);
 
     const rows = await waitForStatus("failed");
     expect(rows).toHaveLength(1);

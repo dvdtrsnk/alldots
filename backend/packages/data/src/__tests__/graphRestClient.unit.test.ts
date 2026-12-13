@@ -1,10 +1,70 @@
 import { Readable } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { MAIL_HEADER_VALUE_MAX_BYTES } from "../mail/imapLightFetch.js";
 import { GraphRestClient, toGraphMessageContent, toGraphMessageEnvelope } from "../mail/graphRestClient.js";
-import { MailReauthorizationRequiredError, MailRecipientRejectedError } from "../mail/providerTypes.js";
+import {
+  AttachmentCapExceededError,
+  MAX_ATTACHMENT_BYTES,
+  MailReauthorizationRequiredError,
+  MailRecipientRejectedError,
+} from "../mail/providerTypes.js";
 
 afterEach(() => {
   vi.unstubAllGlobals();
+});
+
+describe("Graph folder listing bounds", () => {
+  const listingUrl = (input: Parameters<typeof fetch>[0]): string =>
+    typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+
+  it("lists nested folders in tree order across pages", async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+      const url = listingUrl(input);
+      if (!url.includes("?$top=")) return new Response(null, { status: 404 });
+      if (url.includes("page=2")) return Response.json({ value: [{ id: "c", displayName: "C" }] });
+      if (url.includes("/mailFolders/a/childFolders"))
+        return Response.json({ value: [{ id: "a1", displayName: "A1" }] });
+      return Response.json({
+        value: [
+          { id: "a", displayName: "A", childFolderCount: 1 },
+          { id: "b", displayName: "B" },
+        ],
+        "@odata.nextLink": "https://graph.microsoft.com/v1.0/me/mailFolders?$top=999&page=2",
+      });
+    });
+
+    const folders = await new GraphRestClient(async () => "token", fetchImpl).listFolders();
+
+    expect(folders.map((folder) => folder.id)).toEqual(["a", "a1", "b", "c"]);
+  });
+
+  it("stops following a next link that never ends", async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async (input) =>
+      listingUrl(input).includes("?$top=")
+        ? Response.json({
+            value: [],
+            "@odata.nextLink": "https://graph.microsoft.com/v1.0/me/mailFolders?$top=999&again=1",
+          })
+        : new Response(null, { status: 404 }),
+    );
+
+    await expect(new GraphRestClient(async () => "token", fetchImpl).listFolders()).rejects.toThrow(
+      "mailFolders listing exceeded 100 pages",
+    );
+    const listingRequests = fetchImpl.mock.calls.filter(([input]) => listingUrl(input).includes("?$top="));
+    expect(listingRequests).toHaveLength(100);
+  });
+
+  it("rejects a listing that holds more folders than a mailbox can", async () => {
+    const value = Array.from({ length: 20_001 }, (_, index) => ({ id: `f${index}`, displayName: `F${index}` }));
+    const fetchImpl = vi.fn<typeof fetch>(async (input) =>
+      listingUrl(input).includes("?$top=") ? Response.json({ value }) : new Response(null, { status: 404 }),
+    );
+
+    await expect(new GraphRestClient(async () => "token", fetchImpl).listFolders()).rejects.toThrow(
+      "mailFolders listing exceeded 20000 folders",
+    );
+  });
 });
 
 describe("Graph sync provider privacy", () => {
@@ -170,6 +230,37 @@ describe("Graph sync provider privacy", () => {
     expect(JSON.stringify(error)).not.toContain("GRAPH-PRIVATE-SENTINEL");
   });
 
+  it("fails an attachment stream over the size cap with the typed cap error", async () => {
+    const chunk = new Uint8Array(1024 * 1024);
+    let sent = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (sent > MAX_ATTACHMENT_BYTES) controller.close();
+        else controller.enqueue(chunk);
+        sent += chunk.length;
+      },
+    });
+    const fetchImpl = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ id: "m", hasAttachments: true }))
+      .mockResolvedValueOnce(
+        Response.json({ value: [{ "@odata.type": "#microsoft.graph.fileAttachment", id: "a", name: "a.pdf" }] }),
+      )
+      .mockResolvedValueOnce(new Response(body));
+    const content = await new GraphRestClient(async () => "token", fetchImpl).fetchMessageContent("m");
+    const attachment = content?.attachments[0];
+    if (!attachment) throw new Error("Missing Graph attachment");
+    const stream = await attachment.openStream();
+
+    await expect(
+      (async () => {
+        for await (const _chunk of stream) {
+          /* drain until the cap fails the stream */
+        }
+      })(),
+    ).rejects.toBeInstanceOf(AttachmentCapExceededError);
+  });
+
   it("settles the owned source on consumer teardown without relabeling its error", async () => {
     let cancelled = false;
     const body = new ReadableStream<Uint8Array>({
@@ -324,6 +415,33 @@ describe("Graph non-file attachments (issue #203)", () => {
     );
   });
 
+  it("reads the plain text of an HTML body in full, not from Graph's short body preview", async () => {
+    const message = await toGraphMessageContent(
+      {
+        id: "message-4",
+        hasAttachments: true,
+        bodyPreview: "Dear customer, ",
+        body: { contentType: "html", content: `<p>Dear customer,</p><p>${"filler ".repeat(100)}<b>zebrafish</b></p>` },
+      },
+      async () => [{ "@odata.type": "#microsoft.graph.itemAttachment", id: "item-1", name: "note" }],
+      async () => Readable.from([]),
+    );
+
+    expect(message.bodyText).toContain("zebrafish");
+    expect(message.bodyText).not.toContain("<");
+    expect(message.bodyText?.endsWith("\n\n[itemAttachment: note]")).toBe(true);
+  });
+
+  it("keeps Graph's body preview for a message with no body", async () => {
+    const message = await toGraphMessageContent(
+      { id: "message-5", bodyPreview: "Only a preview" },
+      async () => [],
+      async () => Readable.from([]),
+    );
+
+    expect(message.bodyText).toBe("Only a preview");
+  });
+
   it("adds annotations to plain text when an attachment name is missing", async () => {
     const message = await toGraphMessageContent(
       { id: "message-2", hasAttachments: true, body: { contentType: "text", content: "Message" } },
@@ -385,6 +503,65 @@ describe("Graph Reply-To envelope", () => {
   it("leaves replyTo absent when Graph returns none", async () => {
     const message = toGraphMessageEnvelope({ id: "message-1", ...addresses, replyTo: [] });
     expect(message.envelope).toEqual(expectedEnvelope);
+  });
+});
+
+describe("Graph envelope bounds", () => {
+  const tooLong = (prefix: string, suffix = ""): string =>
+    `${prefix}${"x".repeat(MAIL_HEADER_VALUE_MAX_BYTES)}${suffix}`;
+  const recipient = (address: string) => ({ emailAddress: { name: "Person", address } });
+
+  it("falls back to the generated Message-ID for one over the bound", () => {
+    const message = toGraphMessageEnvelope({ id: "graph-id-1", internetMessageId: tooLong("<", "@example.test>") });
+    expect(message.messageId).toBe("<no-message-id-graph-id-1@graph-api>");
+  });
+
+  it("keeps a Message-ID at the bound", () => {
+    const messageId = "<".padEnd(MAIL_HEADER_VALUE_MAX_BYTES - 1, "x") + ">";
+    expect(Buffer.byteLength(messageId)).toBe(MAIL_HEADER_VALUE_MAX_BYTES);
+    expect(toGraphMessageEnvelope({ id: "graph-id-1", internetMessageId: messageId }).messageId).toBe(messageId);
+  });
+
+  it("measures the bound in UTF-8 bytes", () => {
+    const messageId = `<${"é".repeat(MAIL_HEADER_VALUE_MAX_BYTES / 2)}>`;
+    expect(messageId.length).toBeLessThan(MAIL_HEADER_VALUE_MAX_BYTES);
+    expect(toGraphMessageEnvelope({ id: "graph-id-1", internetMessageId: messageId }).messageId).toBe(
+      "<no-message-id-graph-id-1@graph-api>",
+    );
+  });
+
+  it("reads an In-Reply-To over the bound as none", () => {
+    const message = toGraphMessageEnvelope({
+      id: "graph-id-1",
+      internetMessageHeaders: [{ name: "In-Reply-To", value: tooLong("<", "@example.test>") }],
+    });
+    expect(message.inReplyTo).toBeNull();
+  });
+
+  it("drops a reference over the bound and keeps its neighbours", () => {
+    const message = toGraphMessageEnvelope({
+      id: "graph-id-1",
+      internetMessageHeaders: [
+        { name: "References", value: `<a@example.test> ${tooLong("<", "@example.test>")} <b@example.test>` },
+      ],
+    });
+    expect(message.references).toEqual(["<a@example.test>", "<b@example.test>"]);
+  });
+
+  it("leaves out an address over the bound and keeps the others", () => {
+    const message = toGraphMessageEnvelope({
+      id: "graph-id-1",
+      from: recipient(tooLong("sender+", "@example.test")),
+      toRecipients: [recipient(tooLong("to+", "@example.test")), recipient("to@example.test")],
+      ccRecipients: [recipient(tooLong("cc+", "@example.test"))],
+      replyTo: [recipient(tooLong("reply+", "@example.test"))],
+    });
+    expect(message.envelope).toEqual({
+      from: undefined,
+      to: [{ name: "Person", address: "to@example.test" }],
+      cc: [],
+      bcc: [],
+    });
   });
 });
 

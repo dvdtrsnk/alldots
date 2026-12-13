@@ -4,11 +4,15 @@ import type { Pool } from "pg";
 import { runInTenant } from "@alldots/shared";
 import { createUser as createRawUser } from "../auth/usersStore.js";
 import { createAgentRun, type CreateAgentRunInput } from "../agentRuns/agentRunsStore.js";
+import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
+import { createItemWithClient, updateItemWithClient } from "../chokePoint/itemWrites.js";
 import { createViewTypeRegistry } from "../chokePoint/viewTypeRegistry.js";
+import { withTransaction } from "../db/pool.js";
 import { createBadgeCountsRouteHandler } from "../notifications/badgeCountsRoute.js";
 import { listApprovalRequestsQueue } from "../mcp/approvalRequestsQueue.js";
 import { createPendingApprovalRequest, decideApprovalRequest } from "../mcp/approvalRequestsStore.js";
 import { seedSystem } from "../seed/seedSystem.js";
+import { provisionTenant } from "../tenancy/provisionTenant.js";
 import {
   createRuntimeRolePool,
   createTenantZeroUser,
@@ -47,6 +51,37 @@ async function createForeignUser(): Promise<{ id: string; tenantId: string }> {
     tenantId,
   });
   return { id: user.id, tenantId };
+}
+
+/** An open inbox proposal card of tenant zero, written through the choke point. */
+function createOpenCard(properties: Record<string, unknown> = {}): Promise<string> {
+  return inTenantZero(() =>
+    withTransaction(adminPool, async (client) => {
+      const database = await getDatabaseByModuleId(client, "processingProposals");
+      if (!database) throw new Error("no processingProposals database");
+      const all = { kind: "inbox", status: "proposed", proposal: null, ...properties };
+      const card = await createItemWithClient(
+        client,
+        { databaseId: database.id, properties: all },
+        { allowedSystemKeys: Object.keys(all) },
+      );
+      return card.id;
+    }),
+  );
+}
+
+function setCardStatus(cardId: string, status: string): Promise<void> {
+  return inTenantZero(() =>
+    withTransaction(adminPool, async (client) => {
+      const database = await getDatabaseByModuleId(client, "processingProposals");
+      if (!database) throw new Error("no processingProposals database");
+      await updateItemWithClient(
+        client,
+        { databaseId: database.id, itemId: cardId, propertiesPatch: { status } },
+        { allowedSystemKeys: ["status"] },
+      );
+    }),
+  );
 }
 
 function badgeCountsOf(pool: Pool, userId: string) {
@@ -92,7 +127,32 @@ describe("GET /api/badge-counts (issue #1828)", () => {
     await pendingRequestOf(ownerId, "heartbeat");
     await pendingRequestOf(ownerId, "mcp");
 
-    expect(await badgeCountsOf(adminPool, ownerId)).toMatchObject({ body: { pendingApprovals: 3 } });
+    expect(await badgeCountsOf(adminPool, ownerId)).toEqual({
+      status: 200,
+      body: { pendingApprovals: 3, pendingInvites: 0, openInboxItems: 0 },
+    });
+  });
+
+  it("counts the open Inbox cards as openInboxItems and not the cards that are decided", async () => {
+    await createOpenCard();
+    await createOpenCard({ status: "needsClarification" });
+    const rejected = await createOpenCard();
+    await setCardStatus(rejected, "rejected");
+
+    expect(await badgeCountsOf(adminPool, ownerId)).toEqual({
+      status: 200,
+      body: { pendingApprovals: 0, pendingInvites: 0, openInboxItems: 2 },
+    });
+  });
+
+  it("counts a pending tick approval once, as a pending approval and not as an open Inbox item", async () => {
+    await createOpenCard();
+    await pendingRequestOf(ownerId, "heartbeat");
+
+    expect(await badgeCountsOf(adminPool, ownerId)).toEqual({
+      status: 200,
+      body: { pendingApprovals: 1, pendingInvites: 0, openInboxItems: 1 },
+    });
   });
 
   it("no longer counts a request once it is approved or rejected", async () => {
@@ -163,6 +223,19 @@ describe("GET /api/badge-counts (issue #1828)", () => {
       });
       expect(inOtherTenant).toMatchObject({ body: { pendingApprovals: 0 } });
       expect(await badgeCountsOf(dataPool, ownerId)).toMatchObject({ body: { pendingApprovals: 2 } });
+    });
+
+    it("keeps the open cards of the first tenant out of a second tenant's openInboxItems", async () => {
+      await createOpenCard();
+      const otherUser = await createForeignUser();
+      await provisionTenant(dataPool, otherUser.tenantId);
+
+      const inOtherTenant = await runInTenant(otherUser.tenantId, () =>
+        createBadgeCountsRouteHandler(dataPool)({ identity: { user: { id: otherUser.id } } }),
+      );
+
+      expect(inOtherTenant).toMatchObject({ body: { openInboxItems: 0 } });
+      expect(await badgeCountsOf(dataPool, ownerId)).toMatchObject({ body: { openInboxItems: 1 } });
     });
   });
 });

@@ -5,11 +5,12 @@ import { toOperationError, type OperationError } from "../../api/genericOperatio
 import type { McpAgentPageOperations, McpToolGrant } from "../../api/mcpAgentPageOperations.js";
 
 const RISK_CLASS_KEYS: Record<string, MessageKey> = {
-  unclassified: "agentPage.tools.riskClass.unclassified",
-  low: "agentPage.tools.riskClass.low",
-  moderate: "agentPage.tools.riskClass.moderate",
-  high: "agentPage.tools.riskClass.high",
-  destructive: "agentPage.tools.riskClass.destructive",
+  unclassified: "riskClass.unclassified",
+  read: "riskClass.read",
+  write: "riskClass.write",
+  destructive: "riskClass.destructive",
+  outbound: "riskClass.outbound",
+  breaksLink: "riskClass.breaksLink",
 };
 
 type ToolsResource =
@@ -122,7 +123,7 @@ function ToolRow({
             disabled={pending}
             onChange={(event) => onReclassify(row, { riskClass: event.target.value })}
           >
-            {[row.riskClass, "unclassified", "low", "moderate", "high", "destructive"]
+            {[row.riskClass, ...Object.keys(RISK_CLASS_KEYS)]
               .filter((value, index, all) => all.indexOf(value) === index)
               .map((value) => (
                 <option key={value} value={value}>

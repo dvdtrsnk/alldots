@@ -5,6 +5,7 @@ import {
   GuidanceReferenceNotFoundError,
   MAX_PROJECT_AGENT_GUIDANCE_MARKDOWN_BYTES,
   parseProjectAgentGuidanceMarkdown,
+  PROJECT_AGENT_GUIDANCE_SECTION_KEYS,
   type ProjectAgentGuidanceSections,
 } from "@alldots/shared";
 import { isAppModuleSatellite } from "../appModules/closedAppModuleDatabases.js";
@@ -63,6 +64,12 @@ export async function saveGuidanceSections(
     throw new ValidationError("Reserved heading in section", {
       field: `sections.${reserved}`,
       reason: "reserved_heading",
+    });
+  const nulSection = PROJECT_AGENT_GUIDANCE_SECTION_KEYS.find((key) => input.sections[key].includes("\u0000"));
+  if (nulSection)
+    throw new ValidationError("Guidance must not contain NUL characters", {
+      field: `sections.${nulSection}`,
+      reason: "invalid_characters",
     });
   const markdown = composeProjectAgentGuidanceMarkdown(input.sections);
   if (Buffer.byteLength(markdown, "utf8") > MAX_PROJECT_AGENT_GUIDANCE_MARKDOWN_BYTES) {

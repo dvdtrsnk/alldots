@@ -698,6 +698,19 @@ describe("database routes (issue #240)", () => {
       expect(item.status).toBe(201);
     });
 
+    it.each([
+      ["cs", {}, "Název"],
+      ["en", {}, "Name"],
+      ["cs", { titlePropertyName: "Titel" }, "Titel"],
+    ])("names the title property for a %s user creating with %j: %s", async (locale, extra, expected) => {
+      const headers = await jsonHeaders(locale);
+      const res = await post(headers, { name: "Named", properties: threeProperties, ...extra });
+      expect(res.status).toBe(201);
+      const created = (await res.json()) as DatabaseBody;
+      const properties = await chokePoint.listProperties(created.id);
+      expect(properties.find((property) => property.type === "title")?.name).toBe(expected);
+    });
+
     it("creates no title property without properties", async () => {
       const res = await post(await jsonHeaders(), { name: "Bare" });
       const created = (await res.json()) as DatabaseBody;
@@ -769,6 +782,19 @@ describe("database routes (issue #240)", () => {
       });
       expect(res.status).toBeGreaterThanOrEqual(400);
       expect(res.status).toBeLessThan(500);
+      expect(await footprint()).toEqual(before);
+    });
+
+    it.each([
+      ["name", { name: "a\u0000b" }],
+      ["titlePropertyName", { name: "Books", titlePropertyName: "a\u0000b" }],
+      ["a property key", { name: "Books", properties: [{ key: "a\u0000b", name: "Author", type: "text" }] }],
+      ["a property name", { name: "Books", properties: [{ key: "author", name: "a\u0000b", type: "text" }] }],
+    ])("answers 400 validation_failed to a create whose %s holds U+0000 and writes nothing", async (_label, body) => {
+      const before = await footprint();
+      const res = await post(await jsonHeaders(), body);
+      expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({ error: { code: "validation_failed" } });
       expect(await footprint()).toEqual(before);
     });
 

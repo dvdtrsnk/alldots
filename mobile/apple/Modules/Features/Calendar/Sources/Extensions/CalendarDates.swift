@@ -1,3 +1,4 @@
+import CoreKit
 import Foundation
 
 /// Reads and writes the days the shared layer names as `YYYY-MM-DD` and formats them for the person's locale. The
@@ -6,13 +7,8 @@ import Foundation
 enum CalendarDates {
 
     // MARK: - Properties
-    private static let calendar: Calendar = {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(identifier: "UTC") ?? .gmt
-        calendar.locale = .current
-        calendar.firstWeekday = 2
-        return calendar
-    }()
+    private static var calendar = makeCalendar()
+    private static var uses12Hours = readsTwelveHours()
     private static var formatters: [String: DateFormatter] = [:]
     private static var clocks: [Int: String] = [:]
     private static var dates: [String: Date] = [:]
@@ -21,8 +17,7 @@ enum CalendarDates {
     // MARK: - Parsing
     /// The device's current day. The server answers with its own today, which the calendar adopts once loaded.
     static func deviceToday(now: Date = Date()) -> String {
-        let parts = Calendar.current.dateComponents([.year, .month, .day], from: now)
-        return String(format: "%04d-%02d-%02d", parts.year ?? 1970, parts.month ?? 1, parts.day ?? 1)
+        IsoDay.string(from: now)
     }
 
     /// The device's clock read against the zone of the device: the day it is on and how far into it, in minutes with
@@ -177,12 +172,11 @@ enum CalendarDates {
         return capitalized(symbols[isoWeekday % symbols.count])
     }
 
-    /// `pá 16. 10.`, the way the board writes a date next to a time.
+    /// The weekday, day and month as the person's region writes them (`pá 16. 10.`), the way the board writes a date
+    /// next to a time.
     static func shortDate(_ key: String) -> String {
         guard let date = date(key) else { return key }
-        let weekday = calendar.shortStandaloneWeekdaySymbols[calendar.component(.weekday, from: date) - 1]
-        let parts = calendar.dateComponents([.day, .month], from: date)
-        return "\(weekday) \(parts.day ?? 0). \(parts.month ?? 0)."
+        return formatter(template: "EEEdM").string(from: date)
     }
 
     /// A time of day for minutes since midnight, written as the person's region writes it (`09:05`, or `9:05 AM`);
@@ -213,10 +207,14 @@ enum CalendarDates {
         return written
     }
 
-    /// Whether the person's region writes times with AM and PM.
-    /// Read once: the locale's clock does not change while the app runs.
-    private static let uses12Hours: Bool =
-        (DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: .current) ?? "").contains("a")
+    /// Drops everything derived from the locale, so the next label follows a changed region, calendar or 24-hour
+    /// setting.
+    static func localeChanged() {
+        calendar = makeCalendar()
+        uses12Hours = readsTwelveHours()
+        formatters = [:]
+        clocks = [:]
+    }
 
     /// `14:00–15:30`.
     static func range(from start: Int, to end: Int) -> String {
@@ -224,22 +222,37 @@ enum CalendarDates {
     }
 
     // MARK: - Private
+    private static func makeCalendar() -> Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC") ?? .gmt
+        calendar.locale = .autoupdatingCurrent
+        calendar.firstWeekday = 2
+        return calendar
+    }
+
+    /// Whether the person's region writes times with AM and PM.
+    private static func readsTwelveHours() -> Bool {
+        (DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: .autoupdatingCurrent) ?? "").contains("a")
+    }
+
     private static func format(_ key: String, template: String) -> String {
         guard let date = date(key) else { return key }
         return formatted(date, template: template)
     }
 
     private static func formatted(_ date: Date, template: String) -> String {
-        let formatter = formatters[template] ?? {
-            let made = DateFormatter()
-            made.calendar = calendar
-            made.timeZone = calendar.timeZone
-            made.locale = .current
-            made.setLocalizedDateFormatFromTemplate(template)
-            formatters[template] = made
-            return made
-        }()
-        return capitalized(formatter.string(from: date))
+        capitalized(formatter(template: template).string(from: date))
+    }
+
+    private static func formatter(template: String) -> DateFormatter {
+        if let cached = formatters[template] { return cached }
+        let made = DateFormatter()
+        made.calendar = calendar
+        made.timeZone = calendar.timeZone
+        made.locale = .autoupdatingCurrent
+        made.setLocalizedDateFormatFromTemplate(template)
+        formatters[template] = made
+        return made
     }
 
     private static func capitalized(_ text: String) -> String {

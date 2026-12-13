@@ -23,9 +23,11 @@ data class RecordingRow(
             pairing == RecordingPairing.PROCESSING
 }
 
+/** [refreshing] is true while a [RecordingsAction.Refresh] reads again with the list on screen. */
 data class RecordingsState(
     val phase: RecordingsPhase = RecordingsPhase.LOADING,
     val failure: FailureKind? = null,
+    val refreshing: Boolean = false,
     val recordings: List<RecordingRow> = emptyList(),
 )
 

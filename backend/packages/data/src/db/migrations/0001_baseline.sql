@@ -1,14 +1,9 @@
--- The schema of a fresh Alldots database, in its final shape.
---
--- This file replaced the 177 development-era migrations (0001_core_schema.sql through
--- 0177_side_role_cannot_mint_actors.sql) before the first production release: no database with data
--- existed, so their history carried nothing worth keeping. It was generated from a pg_dump of a database
--- those migrations built, regrouped by object, and proven equal to it by schema and seed-data comparison.
--- Every later change is a new numbered migration on top of this one (docs/operations/migrations.md).
+-- The schema of a fresh Alldots database, in its final shape. A schema change edits the statement that
+-- defines the object in place; no second migration file is added (docs/operations/migrations.md).
 --
 -- Ownership: every object belongs to the migrating role, except the cross-tenant router functions, which
--- belong to alldots_router (docs/adr/2026-10-07-cross-tenant-router-functions.md). Tenancy annotations
--- (`alldots:tenancy=...`) are table comments that db/tenancyInvariants.ts reads.
+-- belong to alldots_router (docs/architecture/tenancy-and-security.md, Cross-tenant router functions).
+-- Tenancy annotations (`alldots:tenancy=...`) are table comments that db/tenancyInvariants.ts reads.
 
 -- SQL function bodies below reference tables created later in this file.
 SET LOCAL check_function_bodies = false;
@@ -137,7 +132,7 @@ CREATE FUNCTION public.app_tenant_default() RETURNS uuid
     LANGUAGE sql STABLE
     AS $$ SELECT public.app_current_tenant() $$;
 
-COMMENT ON FUNCTION public.app_tenant_default() IS 'Strict: the tenant of the current scope (app.tenant_id), or NULL outside one. It no longer falls back to the sole tenant.';
+COMMENT ON FUNCTION public.app_tenant_default() IS 'Strict: the tenant of the current scope (app.tenant_id), or NULL outside one.';
 
 CREATE FUNCTION public.enforce_relation_cardinality() RETURNS trigger
     LANGUAGE plpgsql
@@ -1113,7 +1108,6 @@ CREATE TABLE public.databases (
     schema_locked boolean DEFAULT false NOT NULL,
     system boolean DEFAULT false NOT NULL,
     archived_at timestamp with time zone,
-    migration_cursor uuid,
     key text,
     tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
     icon text,
@@ -1180,7 +1174,6 @@ CREATE TABLE public.doc_snapshot_history (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     doc_id uuid NOT NULL,
     state bytea NOT NULL,
-    taken_at timestamp with time zone DEFAULT now() NOT NULL,
     expires_at timestamp with time zone,
     created_by text NOT NULL,
     through_update_id bigint DEFAULT 0 NOT NULL,
@@ -1195,8 +1188,6 @@ ALTER TABLE ONLY public.doc_snapshot_history
     ADD CONSTRAINT doc_snapshot_history_pkey PRIMARY KEY (id);
 
 CREATE INDEX doc_snapshot_history_doc_id_represented_at_idx ON public.doc_snapshot_history USING btree (doc_id, represented_at);
-
-CREATE INDEX doc_snapshot_history_doc_id_taken_at_idx ON public.doc_snapshot_history USING btree (doc_id, taken_at);
 
 CREATE INDEX doc_snapshot_history_expires_at_idx ON public.doc_snapshot_history USING btree (expires_at);
 
@@ -1348,12 +1339,8 @@ CREATE TABLE public.external_credentials (
     credential_type text NOT NULL,
     ciphertext bytea NOT NULL,
     nonce bytea NOT NULL,
-    key_version smallint DEFAULT 1 NOT NULL,
     tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
-    scheme text DEFAULT 'master'::text NOT NULL,
-    CONSTRAINT external_credentials_credential_type_check CHECK ((credential_type = ANY (ARRAY['oauth2_refresh_token'::text, 'app_password'::text, 'plain_password'::text, 'api_key'::text, 'bearer_token'::text]))),
-    CONSTRAINT external_credentials_scheme_check CHECK ((scheme = ANY (ARRAY['master'::text, 'tenant'::text]))),
-    CONSTRAINT external_credentials_scheme_tenant_only CHECK ((scheme = 'tenant'::text))
+    CONSTRAINT external_credentials_credential_type_check CHECK ((credential_type = ANY (ARRAY['oauth2_refresh_token'::text, 'app_password'::text, 'plain_password'::text, 'api_key'::text, 'bearer_token'::text])))
 );
 
 COMMENT ON TABLE public.external_credentials IS 'alldots:tenancy=tenant';
@@ -1440,6 +1427,49 @@ CREATE INDEX external_sign_in_handoffs_user_id_idx ON public.external_sign_in_ha
 CREATE INDEX external_sign_in_handoffs_identity_id_idx ON public.external_sign_in_handoffs USING btree (identity_id);
 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.external_sign_in_handoffs TO alldots_data;
+
+-- ----------------------------------------------------------------------------------------------------
+-- external_sign_in_completions
+-- ----------------------------------------------------------------------------------------------------
+
+CREATE TABLE public.external_sign_in_completions (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    code_hash text NOT NULL,
+    purpose text NOT NULL,
+    provider text NOT NULL,
+    platform text NOT NULL,
+    handoff_challenge text NOT NULL,
+    user_id uuid NOT NULL,
+    session_id uuid NOT NULL,
+    issuer text NOT NULL,
+    subject text NOT NULL,
+    email_at_provider text,
+    refresh_token_ciphertext bytea,
+    refresh_token_nonce bytea,
+    refresh_token_client_id text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    expires_at timestamp with time zone DEFAULT (now() + '00:02:00'::interval) NOT NULL,
+    CONSTRAINT external_sign_in_completions_purpose_check CHECK ((purpose = ANY (ARRAY['link'::text, 'reauthenticate'::text]))),
+    CONSTRAINT external_sign_in_completions_provider_check CHECK ((provider = ANY (ARRAY['google'::text, 'microsoft'::text, 'apple'::text]))),
+    CONSTRAINT external_sign_in_completions_platform_check CHECK ((platform = ANY (ARRAY['ios'::text, 'macos'::text, 'android'::text]))),
+    CONSTRAINT external_sign_in_completions_refresh_token_check CHECK ((((refresh_token_ciphertext IS NULL) = (refresh_token_nonce IS NULL)) AND ((refresh_token_ciphertext IS NULL) = (refresh_token_client_id IS NULL)) AND ((refresh_token_ciphertext IS NULL) OR ((provider = 'apple'::text) AND (purpose = 'link'::text)))))
+);
+
+COMMENT ON TABLE public.external_sign_in_completions IS 'alldots:tenancy=global';
+
+ALTER TABLE ONLY public.external_sign_in_completions
+    ADD CONSTRAINT external_sign_in_completions_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY public.external_sign_in_completions
+    ADD CONSTRAINT external_sign_in_completions_code_hash_key UNIQUE (code_hash);
+
+CREATE INDEX external_sign_in_completions_expires_idx ON public.external_sign_in_completions USING btree (expires_at);
+
+CREATE INDEX external_sign_in_completions_user_id_idx ON public.external_sign_in_completions USING btree (user_id);
+
+CREATE INDEX external_sign_in_completions_session_id_idx ON public.external_sign_in_completions USING btree (session_id);
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.external_sign_in_completions TO alldots_data;
 
 -- ----------------------------------------------------------------------------------------------------
 -- heartbeat_occurrences
@@ -3381,7 +3411,7 @@ CREATE UNIQUE INDEX users_tenant_id_id_uq ON public.users USING btree (tenant_id
 
 CREATE UNIQUE INDEX users_tenant_id_key ON public.users USING btree (tenant_id);
 
-GRANT SELECT ON TABLE public.users TO alldots_side;
+GRANT SELECT (id, created_at, email, locale, tenant_id, role, display_name) ON TABLE public.users TO alldots_side;
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.users TO alldots_data;
 
 -- ----------------------------------------------------------------------------------------------------
@@ -3672,6 +3702,12 @@ ALTER TABLE ONLY public.external_credentials
 
 ALTER TABLE ONLY public.email_change_tokens
     ADD CONSTRAINT email_change_tokens_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id);
+
+ALTER TABLE ONLY public.external_sign_in_completions
+    ADD CONSTRAINT external_sign_in_completions_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id);
+
+ALTER TABLE ONLY public.external_sign_in_completions
+    ADD CONSTRAINT external_sign_in_completions_session_id_fkey FOREIGN KEY (session_id) REFERENCES public.sessions(id);
 
 ALTER TABLE ONLY public.external_sign_in_handoffs
     ADD CONSTRAINT external_sign_in_handoffs_identity_id_fkey FOREIGN KEY (identity_id) REFERENCES public.user_external_identities(id);
@@ -4236,7 +4272,7 @@ ALTER TABLE ONLY public.views
 -- ====================================================================================================
 -- Row-level security
 --
--- Tenant isolation: docs/adr/2026-10-03-tenant-isolation-through-row-level-security.md.
+-- Tenant isolation: docs/architecture/tenancy-and-security.md, Row-level security.
 -- ====================================================================================================
 
 ALTER TABLE public.agent_database_grants ENABLE ROW LEVEL SECURITY;

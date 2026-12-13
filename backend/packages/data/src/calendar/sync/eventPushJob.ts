@@ -24,7 +24,12 @@ import type { ItemRow } from "../../types.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY } from "../eventOccurrenceId.js";
 import { EVENT_RECURRENCE_PROPERTY_KEY, parseEventRecurrenceRule } from "../eventRecurrenceRule.js";
 import { logger } from "../logger.js";
-import { readExceptionDates, readEventTimeZone, SYNCED_EVENT_PROPERTY_KEYS } from "../syncedEventFields.js";
+import {
+  clearsRecurrenceReplacedByProviderRule,
+  readExceptionDates,
+  readEventTimeZone,
+  SYNCED_EVENT_PROPERTY_KEYS,
+} from "../syncedEventFields.js";
 import {
   EVENT_EXCEPTION_DATES_PROPERTY_KEY,
   EVENT_RECURRENCE_ID_PROPERTY_KEY,
@@ -73,6 +78,7 @@ import {
   type StoredRemoteEvent as StoredRemoteEventRow,
 } from "./calendarSyncStore.js";
 import { changedEventFields, mergeEventFields, type RemoteEventFieldKey } from "./eventMerge.js";
+import { errorName } from "@alldots/shared";
 
 /** An Event's remote state with the calendar it is in at the provider. */
 type StoredRemoteEvent = StoredRemoteEventRow & { calendarItemId: string };
@@ -107,6 +113,7 @@ const snapshotParticipantsSchema = z.object({
   icalUid: z.string().nullable().optional().catch(undefined),
   sequence: z.number().int().nullable().optional().catch(undefined),
   selfStatus: z.string().nullable().optional().catch(undefined),
+  guestsCanInviteOthers: z.boolean().nullable().optional().catch(undefined),
 });
 
 export type CalendarEventPushResult =
@@ -279,7 +286,6 @@ async function recordPushFailure(
   jobId: string,
 ): Promise<CalendarEventPushResult> {
   const { pool, eventItemId, revision } = context;
-  const errorName = error instanceof Error ? error.name : typeof error;
   /** The push's failure is what the queue must see, also when its status cannot be written. */
   const recording = async <T>(write: (client: PoolClient) => Promise<T>): Promise<T> => {
     try {
@@ -296,12 +302,15 @@ async function recordPushFailure(
     await recording((client) =>
       recordEventPushOutcome(client, eventItemId, revision, { status: "failed", errorCode: "unsupported" }),
     );
-    logger.warn({ eventItemId, errorName, code: "unsupported" }, "Calendar event push failed");
+    logger.warn({ eventItemId, errorName: errorName(error), code: "unsupported" }, "Calendar event push failed");
     return { kind: "failed", code: "unsupported" };
   }
   const failure = failureRecordOf(error, context.signal);
   // Provider errors can carry request details: only ids, the error's name and the fixed code are logged.
-  logger.error({ eventItemId, accountItemId, errorName, code: failure.code }, "Calendar event push attempt failed");
+  logger.error(
+    { eventItemId, accountItemId, errorName: errorName(error), code: failure.code },
+    "Calendar event push attempt failed",
+  );
   const attempts = await recording((client) =>
     recordEventPushAttemptFailure(client, eventItemId, revision, failure.code),
   );
@@ -540,13 +549,15 @@ async function storeResult(
 /** The participants and invitation identity of a stored snapshot, which a push of the fields leaves as they are. */
 function participantsOf(
   snapshot: Record<string, unknown>,
-): Pick<RemoteEvent, "organizer" | "attendees" | "icalUid" | "sequence" | "selfStatus"> {
-  const { icalUid, sequence, selfStatus, ...participants } = snapshotParticipantsSchema.parse(snapshot);
+): Pick<RemoteEvent, "organizer" | "attendees" | "icalUid" | "sequence" | "selfStatus" | "guestsCanInviteOthers"> {
+  const { icalUid, sequence, selfStatus, guestsCanInviteOthers, ...participants } =
+    snapshotParticipantsSchema.parse(snapshot);
   return {
     ...participants,
     ...(icalUid === undefined ? {} : { icalUid }),
     ...(sequence === undefined ? {} : { sequence }),
     ...(selfStatus === undefined ? {} : { selfStatus }),
+    ...(guestsCanInviteOthers === undefined ? {} : { guestsCanInviteOthers }),
   };
 }
 
@@ -627,6 +638,7 @@ async function createRemote(
     if (duplicate !== null && duplicate !== context.eventItemId) {
       // Another Event here holds the provider's Event. Only one the sync made for it (a pass that read the provider
       // between the write and this store), which no change here has touched since, is this Event twice.
+      await lockItemById(client, context.ids.eventsDatabaseId, duplicate);
       if ((await getEventPushState(client, duplicate)) !== null) {
         taken = true;
         return "conflict";
@@ -811,8 +823,7 @@ async function applyLocally(
   }
   if (Object.hasOwn(patch, EVENT_RECURRENCE_RULE_PROPERTY_KEY)) {
     const item = await getItemById(client, context.ids.eventsDatabaseId, context.eventItemId);
-    const recurrence = item?.properties[EVENT_RECURRENCE_PROPERTY_KEY];
-    if (recurrence !== undefined && recurrence !== null) patch[EVENT_RECURRENCE_PROPERTY_KEY] = null;
+    Object.assign(patch, clearsRecurrenceReplacedByProviderRule(item?.properties));
   }
   if (Object.hasOwn(patch, EVENT_TIME_ZONE_PROPERTY_KEY) && patch[EVENT_TIME_ZONE_PROPERTY_KEY] === null) {
     // The local side was sent in the tenant's zone only because it had none; null keeps it so.

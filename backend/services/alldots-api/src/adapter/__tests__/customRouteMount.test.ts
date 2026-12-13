@@ -94,10 +94,10 @@ const redirectBaseFactory: CustomRouteHandlerFactory = (_pool, dependencies) => 
 };
 
 /** Reads the `mailLiveSync` member when it runs, never when the factory is mounted. */
-const startMailboxFactory: CustomRouteHandlerFactory = (_pool, dependencies) => async () => {
+const stopMailboxFactory: CustomRouteHandlerFactory = (_pool, dependencies) => async () => {
   const liveSync = requireCustomRouteDependency(dependencies, "mailLiveSync");
-  await liveSync.startMailbox("tenant-fixture", "mailbox-fixture");
-  return { status: 200, body: { started: true } };
+  await liveSync.stopMailbox("tenant-fixture", "mailbox-fixture");
+  return { status: 200, body: { stopped: true } };
 };
 
 const REDIRECT_DEFINITION: ModuleCustomRouteDefinition = {
@@ -112,10 +112,10 @@ const DEPENDENT_DEFINITIONS: ModuleCustomRouteDefinition[] = [
   REDIRECT_DEFINITION,
   {
     moduleId: "fixture-module",
-    name: "fixtureStartMailbox",
+    name: "fixtureStopMailbox",
     method: "POST",
-    path: "/api/fixture-mailbox/start",
-    handler: startMailboxFactory,
+    path: "/api/fixture-mailbox/stop",
+    handler: stopMailboxFactory,
   },
 ];
 
@@ -238,7 +238,7 @@ describe("composition-root dependencies of custom routes (issue gh-1460)", () =>
     openServers.push(server);
     const baseUrl = baseUrlOf(server);
 
-    const missing = await fetch(`${baseUrl}/api/fixture-mailbox/start`, {
+    const missing = await fetch(`${baseUrl}/api/fixture-mailbox/stop`, {
       method: "POST",
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
       body: "{}",
@@ -316,7 +316,6 @@ describe("composition-root dependencies of custom routes (issue gh-1460)", () =>
   it("uses the injected mailbox control through the dispatcher and factory on a request", async () => {
     const moduleRegistry = await loadFullModuleRegistry();
     vi.spyOn(moduleRegistry, "getCustomRouteDefinitions").mockResolvedValue(DEPENDENT_DEFINITIONS);
-    const startMailbox = vi.fn(async () => {});
     const stopMailbox = vi.fn(async () => {});
     const restartAccount = vi.fn(async () => {});
     const dispatcher = await createDispatcher(pool, {
@@ -326,21 +325,20 @@ describe("composition-root dependencies of custom routes (issue gh-1460)", () =>
       moduleRegistry,
       blobStorage: new LocalFsBlobStorageWriter(join(tmpdir(), `alldots-test-blobs-${randomUUID()}`)),
       maxFileSizeBytes: 1024,
-      customRouteDependencies: { mailLiveSync: { startMailbox, stopMailbox, restartAccount } },
+      customRouteDependencies: { mailLiveSync: { stopMailbox, restartAccount } },
     });
     const server = createServer(dispatcher);
     openServers.push(server);
     await new Promise<void>((resolve) => server.listen(0, resolve));
     const token = await tokenFor("dispatcher-control@example.com");
-    const response = await fetch(`${baseUrlOf(server)}/api/fixture-mailbox/start`, {
+    const response = await fetch(`${baseUrlOf(server)}/api/fixture-mailbox/stop`, {
       method: "POST",
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
       body: "{}",
     });
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ started: true });
-    expect(startMailbox).toHaveBeenCalledExactlyOnceWith("tenant-fixture", "mailbox-fixture");
-    expect(stopMailbox).not.toHaveBeenCalled();
+    expect(await response.json()).toEqual({ stopped: true });
+    expect(stopMailbox).toHaveBeenCalledExactlyOnceWith("tenant-fixture", "mailbox-fixture");
     expect(restartAccount).not.toHaveBeenCalled();
   });
 

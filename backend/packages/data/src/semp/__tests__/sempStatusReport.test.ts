@@ -209,7 +209,7 @@ describe("Semp status report", () => {
             fingerprint: randomUUID(),
             payload: {
               kind: "permission",
-              subject: null,
+              subject: { operation: "mail.send", databaseId: null },
               claim,
               guidanceExcerpt: claim,
               manifestFacts: ["Sending needs the owner's confirmation"],
@@ -601,37 +601,6 @@ describe("Semp status report", () => {
         for (const field of ["title", "text", "shortText"]) {
           const key = `status.aiBudgetExhausted.${field}`;
           expect(catalogText("cs", key)).not.toBe(catalogText("en", key));
-        }
-      },
-    );
-
-    // The settings writer accepts fixed offsets that `Intl.DateTimeFormat` refuses as `timeZone`; each is paired with
-    // an IANA zone of constant offset since before 1970 so `Intl` can write the expected text.
-    it.each([
-      ["UTC+2", "Etc/GMT-2"],
-      ["UTC+5:30", "Asia/Kolkata"],
-    ] as const)(
-      "lists aiBudgetExhausted with the reset time for a tenant whose stored zone is the fixed offset %s",
-      async (storedZone, sameOffsetZone) => {
-        for (const [tenantId, userId, locale] of [
-          [own, ownUser, "en"],
-          [foreign, foreignUser, "cs"],
-        ] as const) {
-          await setZone(tenantId, storedZone);
-          await adminSetsBudget(tenantId, userId, { dailyCapUsd: 5, monthlyCapUsd: null });
-          await spend(tenantId, 6);
-
-          // The window can roll between two reads, so the report may carry the reset instant of either side.
-          const before = await resetInstant(tenantId);
-          const report = await read(tenantId);
-          const after = await resetInstant(tenantId);
-
-          expect(report.activeCount).toBe(1);
-          expect(report.problems).toHaveLength(1);
-          expect([before, after].map((resetsAt) => exhaustedProblem(locale, sameOffsetZone, resetsAt))).toContainEqual(
-            report.problems[0],
-          );
-          expect(resetTimeText(locale, sameOffsetZone, before)).not.toBe(resetTimeText(locale, "UTC", before));
         }
       },
     );

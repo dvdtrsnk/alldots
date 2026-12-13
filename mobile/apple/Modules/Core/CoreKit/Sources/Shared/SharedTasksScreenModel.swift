@@ -52,6 +52,7 @@ extension SharedTasksScreenModel {
             hideDone: state.hideDone,
             projectId: state.projectId,
             flaggedOnly: state.flaggedOnly,
+            filterActive: state.filterActive,
             groups: state.groups.map(group),
             openCount: Int(state.openCount),
             projectOptions: state.projectOptions.map(option),

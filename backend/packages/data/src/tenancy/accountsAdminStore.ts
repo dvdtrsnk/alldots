@@ -5,16 +5,13 @@ import { requireAffectedRows, type Queryable } from "../db/pool.js";
 import { ChokePointError, NotFoundError } from "../errors.js";
 import { revokeAllSessionsForUser } from "../auth/sessionsStore.js";
 import { revokeAllPushSubscriptionsForUser } from "../push/pushSubscriptionsStore.js";
-import { transitionTenantStatus, type TenantStatus } from "./tenantsStore.js";
+import { transitionTenantStatus, TENANT_STATUSES, USER_ROLES, type TenantStatus } from "./tenantsStore.js";
 import { publishTenantDeactivated } from "./tenantStatusSignal.js";
 
 /**
  * Admin-plane reads and the audit log. Touches only global tables (`users`, `tenants`, `sessions`,
  * `admin_audit_log`), never a tenant's rows, in system scope.
  */
-
-const USER_ROLES: readonly UserRole[] = ["admin", "member"];
-const TENANT_STATUSES: readonly TenantStatus[] = ["provisioning", "active", "suspended", "deleting"];
 
 export interface AdminAccountSummary {
   userId: string;
@@ -138,22 +135,41 @@ interface LockedTarget {
   isActiveAdmin: boolean;
 }
 
-/** Takes the membership lock, then reads the target's user row `FOR UPDATE`. */
-async function lockTarget(client: PoolClient, targetUserId: string): Promise<LockedTarget> {
+/**
+ * Takes the membership lock, then reads the account's user row `FOR UPDATE`; returns its tenant, role, tenant status
+ * and password hash as seen under the lock.
+ */
+export async function lockAccountForMutation(
+  client: PoolClient,
+  userId: string,
+): Promise<{ tenantId: string; role: UserRole; status: TenantStatus; passwordHash: string | null }> {
   await lockAdminMembership(client);
-  const { rows } = await client.query<{ tenant_id: string; role: string; status: string }>(
-    `SELECT t.id AS tenant_id, u.role, t.status
+  const { rows } = await client.query<{
+    tenant_id: string;
+    role: string;
+    status: string;
+    password_hash: string | null;
+  }>(
+    `SELECT t.id AS tenant_id, u.role, t.status, u.password_hash
        FROM users u
        JOIN tenants t ON t.id = u.tenant_id
       WHERE u.id = $1
         FOR UPDATE OF u`,
-    [targetUserId],
+    [userId],
   );
   const row = rows[0];
-  if (!row) throw new NotFoundError("Account not found", { userId: targetUserId });
-  const role = assertKnownValue(USER_ROLES, row.role, "users.role");
-  const status = assertKnownValue(TENANT_STATUSES, row.status, "tenants.status");
-  return { tenantId: row.tenant_id, role, status, isActiveAdmin: role === "admin" && status === "active" };
+  if (!row) throw new NotFoundError("Account not found", { userId });
+  return {
+    tenantId: row.tenant_id,
+    role: assertKnownValue(USER_ROLES, row.role, "users.role"),
+    status: assertKnownValue(TENANT_STATUSES, row.status, "tenants.status"),
+    passwordHash: row.password_hash,
+  };
+}
+
+async function lockTarget(client: PoolClient, targetUserId: string): Promise<LockedTarget> {
+  const { tenantId, role, status } = await lockAccountForMutation(client, targetUserId);
+  return { tenantId, role, status, isActiveAdmin: role === "admin" && status === "active" };
 }
 
 /**

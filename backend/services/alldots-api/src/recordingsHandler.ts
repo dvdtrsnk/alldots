@@ -23,6 +23,9 @@ import { statusForError, toErrorResponseBody } from "./adapter/errorContract.js"
 import { sendJson } from "./adapter/http.js";
 import { logger } from "./logger.js";
 
+// Valid ISO 8601 that timestamptz refuses: Postgres has no year 0 and limits the zone offset to 15:59.
+const POSTGRES_REJECTED_TIMESTAMP = /^0000-|[+-](?:1[6-9]|2\d):\d{2}$/;
+
 export function createRecordingsRequestListener(
   pool: Pool,
   options: { storage: BlobStorageWriter; maxFileSizeBytes: number },
@@ -42,7 +45,11 @@ export function createRecordingsRequestListener(
         const eventId = rawEventId === undefined ? null : z.uuid().safeParse(rawEventId);
         if (eventId !== null && !eventId.success) throw new ValidationError("Invalid event", { field: "X-Event-Id" });
         const recordedAt = optionalHeader(req, "X-Recorded-At") ?? null;
-        if (recordedAt !== null && !z.iso.datetime({ offset: true }).safeParse(recordedAt).success)
+        if (
+          recordedAt !== null &&
+          (!z.iso.datetime({ offset: true }).safeParse(recordedAt).success ||
+            POSTGRES_REJECTED_TIMESTAMP.test(recordedAt))
+        )
           throw new ValidationError("Invalid recording time", { field: "X-Recorded-At" });
         const length = req.headers["content-length"];
         if (

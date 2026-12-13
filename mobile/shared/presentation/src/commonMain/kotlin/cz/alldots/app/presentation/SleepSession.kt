@@ -58,7 +58,7 @@ internal class SleepSession(
     /** The night on the night view, until the view is left or the night is written; a refresh never replaces it. */
     var nightDraft: SleepDraftEdit? = null
 
-    /** Writes of a draft that were asked for while another write ran; they run in turn, none is dropped. */
+    /** What was asked for while another write ran (a draft write, a commit of the settings); it runs in turn. */
     private val waiting = ArrayDeque<() -> Unit>()
     private var saveFailed = false
     private var saveFailure: FailureKind? = null
@@ -108,8 +108,9 @@ internal class SleepSession(
     /**
      * Writes one change and reads the overview again. A refused or failed write keeps the shown overview and sets
      * [SleepState.saveFailure]; [onFailed] undoes what was shown ahead of the write, and [onDone] runs only after a
-     * successful write, before the overview is read again. While another write runs, a write that [waits] takes its
-     * turn after it and any other is ignored.
+     * successful write, before the overview is read again. A failed read after a successful write is a load failure
+     * ([SleepPhase.ERROR]), not a save failure. While another write runs, a write that [waits] takes its turn after it
+     * and any other is ignored.
      */
     fun <T> write(
         waits: Boolean = false,
@@ -143,8 +144,13 @@ internal class SleepSession(
                     publish()
                 }
             }
-            waiting.removeFirstOrNull()?.invoke()
+            while (!saving) (waiting.removeFirstOrNull() ?: break)()
         }
+    }
+
+    /** Runs [action] when the write that runs now is over, in turn with the writes that wait. */
+    fun afterWrite(action: () -> Unit) {
+        waiting.addLast(action)
     }
 
     fun publish() {
@@ -167,8 +173,8 @@ internal class SleepSession(
         when (result) {
             is Attempt.Done -> show(result.value)
             is Attempt.Failed -> {
-                saveFailed = true
-                saveFailure = result.kind
+                phase = SleepPhase.ERROR
+                loadFailure = result.kind
             }
         }
         saving = false

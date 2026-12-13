@@ -21,7 +21,9 @@ extension AppScene {
                 makeModel: { composition.models.makeTranscript(transcriptId: recordingId) },
                 router: composition.recordingsRouter(in: tab)
             )
-        default:
+        case .pending, .profile, .tasks, .details, .collection, .collectionItem, .itemSheet, .sleepPlan, .sleepNight,
+             .calendars, .invitations, .newItem, .notes, .inbox, .mailList, .mailThread, .mailFolders, .mailCompose,
+             .projectMailSignals, .sempProjectAgent, .sempStatus, .calendarAgenda:
             EmptyView()
         }
     }

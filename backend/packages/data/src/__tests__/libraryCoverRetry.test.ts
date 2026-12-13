@@ -16,8 +16,8 @@ import {
   getItemAutomation,
   markItemAutomationError,
   resetItemAutomationToPending,
-  setItemAutomationLocked,
 } from "../library/itemAutomationStore.js";
+import { lockItemAutomation } from "../testSupport/libraryAutomationFixtures.js";
 import { createLibraryAutomationRetryRouteHandler } from "../library/libraryAutomationRouteHandlers.js";
 import {
   LIBRARY_METADATA_RETRY_SWEEP_ACTION_ID,
@@ -366,7 +366,7 @@ describe("library cover override and retry (issue gh-1793)", () => {
           withTransaction(runtime, async (client) => {
             await ensureItemAutomation(client, itemId);
             await markItemAutomationError(client, itemId, "failed", "providerFailed", source);
-            await setItemAutomationLocked(client, itemId, true);
+            await lockItemAutomation(client, itemId);
           }),
         );
         expect((await automationOf(itemId))?.status).toBe("locked");

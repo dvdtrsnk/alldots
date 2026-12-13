@@ -135,6 +135,7 @@ public struct TasksState: Equatable, Sendable {
     public var hideDone: Bool
     public var projectId: String?
     public var flaggedOnly: Bool
+    public var filterActive: Bool
     public var groups: [TaskGroup]
     public var openCount: Int
     public var projectOptions: [TaskFilterOption]
@@ -143,14 +144,13 @@ public struct TasksState: Equatable, Sendable {
     /// A write that failed; the list shows what the server holds again.
     public var notice: FailureKind?
 
-    public var filterActive: Bool { projectId != nil || flaggedOnly }
-
     public init(
         phase: TasksPhase = .loading,
         tab: TasksTab = .today,
         hideDone: Bool = false,
         projectId: String? = nil,
         flaggedOnly: Bool = false,
+        filterActive: Bool = false,
         groups: [TaskGroup] = [],
         openCount: Int = 0,
         projectOptions: [TaskFilterOption] = [],
@@ -163,6 +163,7 @@ public struct TasksState: Equatable, Sendable {
         self.hideDone = hideDone
         self.projectId = projectId
         self.flaggedOnly = flaggedOnly
+        self.filterActive = filterActive
         self.groups = groups
         self.openCount = openCount
         self.projectOptions = projectOptions

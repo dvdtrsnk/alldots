@@ -5,6 +5,7 @@ import {
   redactAssistantMessage,
   redactToolUse,
   storedAssistantMessage,
+  toolCallIdsNamed,
   toolCallTargetsOf,
 } from "./sensitiveMessageRedaction.js";
 import { carriesSensitiveMark, redactSensitiveToolResult } from "./sensitiveToolResult.js";
@@ -12,6 +13,9 @@ import type { AgentMessage } from "./types.js";
 
 /** The operations whose call arguments carry the values to write. */
 const CONTENT_BEARING_WRITES: ReadonlySet<unknown> = new Set(["item.create", "item.patch"]);
+
+/** The module tools whose call arguments carry sensitive values, by the name the model calls them with. */
+const SENSITIVE_MODULE_WRITES: ReadonlySet<unknown> = new Set(["sleepNightSet"]);
 
 /** A stored `tool_use` carries it as its fields, an assistant `message` as a `ToolCallTarget`. */
 interface CallIdentity {
@@ -58,14 +62,14 @@ async function isSensitiveContentWrite(
 
 /**
  * The `toolCall` block ids of an assistant `message` that are sensitive content writes, decided from the message's
- * `toolCallTargets` with the same lookup as the later `tool_use`.
+ * `toolCallTargets` with the same lookup as the later `tool_use`, and the blocks that call a sensitive module write.
  */
 async function sensitiveWriteCallIds(
   chokePoint: ChokePoint | null,
   message: AgentMessage,
   agentRunId: string,
 ): Promise<Set<string>> {
-  const ids = new Set<string>();
+  const ids = new Set(toolCallIdsNamed(message, SENSITIVE_MODULE_WRITES));
   for (const target of toolCallTargetsOf(message)) {
     if (await isSensitiveContentWrite(chokePoint, target, agentRunId)) ids.add(target.toolCallId);
   }
@@ -76,7 +80,8 @@ async function sensitiveWriteCallIds(
  * The persisted form of one `runAgentTurn` call's messages, in arrival order. After a stored `tool_result` carried the
  * sensitive mark, every later `tool_use` stores the marker as its arguments and every later assistant `message` is
  * redacted (`redactAssistantMessage`). A sensitive content write's `tool_use` is redacted from the start, as is its
- * `toolCall` block in the preceding assistant message (decided from `toolCallTargets`, which are never stored). Other
+ * `toolCall` block in the preceding assistant message (decided from `toolCallTargets`, which are never stored); so is
+ * every call of a sensitive module write such as `sleepNightSet`, which has no database target to look up. Other
  * messages are returned as they are. Inputs are not modified: the running turn keeps the real messages.
  */
 export interface SensitiveTurnRedactor {
@@ -99,6 +104,7 @@ export function createSensitiveTurnRedactor(client: Pool | PoolClient, agentRunI
       if (message.kind === "tool_use") {
         const sensitive =
           sensitiveResultSeen ||
+          SENSITIVE_MODULE_WRITES.has(message.name) ||
           (await isSensitiveContentWrite(
             chokePointOf(),
             {

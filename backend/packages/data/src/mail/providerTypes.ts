@@ -1,6 +1,7 @@
 import type { MailEnvelope } from "./mailMessageMetaStore.js";
 import type { ClassifiedAttachment } from "./attachments.js";
 import type { BulkMailHeaders } from "./bulkMail.js";
+import { logger } from "./logger.js";
 
 /**
  * The stored credential itself is no longer valid (revoked refresh token or app-specific password), as
@@ -189,4 +190,13 @@ export interface FetchedMessage {
   isDsn?: boolean;
   /** IMAP flags in the fetched folder; `undefined` on REST adapters, which then leave read/flagged absent. */
   flags?: string[];
+}
+
+/** Cancels a provider response body that will not be read; a failing cancel is logged and never replaces the caller's outcome. */
+export async function discardProviderBody(body: { cancel(): Promise<void> } | null | undefined): Promise<void> {
+  try {
+    await body?.cancel();
+  } catch {
+    logger.warn({ stage: "provider-body-cancel" }, "Provider response cleanup failed");
+  }
 }

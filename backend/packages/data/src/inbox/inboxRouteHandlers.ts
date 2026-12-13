@@ -24,7 +24,8 @@ import type { ProposalEntityKind } from "./proposalEnvelope.js";
 import type { KeptItem } from "./undoConfirmedProposal.js";
 import { hashIdempotentRequest, readIdempotencyKeyHeader, runIdempotent } from "./idempotentResponsesStore.js";
 import { listActiveInboxTypes, type InboxTypeSummary } from "./inboxTypesStore.js";
-import { countOpenInboxCards, listInboxCards } from "./inboxCardsStore.js";
+import { listInboxCards } from "./inboxCardsStore.js";
+import { countOpenInboxCards } from "./openInboxCount.js";
 import { listClosedInboxTargetKeys } from "./proposalOperations.js";
 import { resolveEditorSchema, type ResolvedEditorSchema } from "./editorSchema.js";
 import type { ProposalWarning } from "./editorSchema.js";
@@ -62,7 +63,7 @@ import type { ModuleRegistry } from "@alldots/module-registry";
 import { loadFullModuleRegistry } from "../manifest/fullModuleRegistry.js";
 import { UUID_RE } from "../docs/pageOwnerDatabase.js";
 import { NotFoundError, ValidationError } from "../errors.js";
-import { containsNul, MAX_REVISE_MESSAGE_LENGTH } from "./reviseInputChecks.js";
+import { containsUnstorableText, MAX_REVISE_MESSAGE_LENGTH } from "./reviseInputChecks.js";
 import type { ItemRow } from "../types.js";
 import { isProposalOptionField, listProposalOptions, PROPOSAL_OPTION_FIELDS } from "./proposalOptions.js";
 import { readItemOrigin } from "./itemOriginsStore.js";
@@ -147,6 +148,7 @@ function parseConfirmCredential(body: Record<string, unknown>): ConfirmProposalC
 export function createConfirmProposalRouteHandler(pool: Pool) {
   return async (ctx: InboxRouteContext): Promise<InboxRouteResult> => {
     const proposalId = requireParam(ctx.params, "id");
+    if (!UUID_RE.test(proposalId)) throw new ValidationError("'id' must be a UUID string", { field: "id" });
     const body = bodyObject(ctx.body);
     const credential = parseConfirmCredential(body);
     const ifVersion = parseIfVersion(body);
@@ -179,6 +181,9 @@ function parseRejectMessage(body: Record<string, unknown>): string | undefined {
       field: "message",
     });
   }
+  if (containsUnstorableText(message)) {
+    throw new ValidationError("'message' must not contain NUL characters or unpaired surrogates", { field: "message" });
+  }
   return message;
 }
 
@@ -189,6 +194,7 @@ function parseRejectMessage(body: Record<string, unknown>): string | undefined {
 export function createRejectProposalRouteHandler(pool: Pool) {
   return async (ctx: InboxRouteContext): Promise<InboxRouteResult> => {
     const proposalId = requireParam(ctx.params, "id");
+    if (!UUID_RE.test(proposalId)) throw new ValidationError("'id' must be a UUID string", { field: "id" });
     const body = bodyObject(ctx.body);
     const message = parseRejectMessage(body);
     const ifVersion = parseIfVersion(body);
@@ -207,6 +213,7 @@ export function createRejectProposalRouteHandler(pool: Pool) {
 export function createReopenProposalRouteHandler(pool: Pool) {
   return async (ctx: InboxRouteContext): Promise<InboxRouteResult> => {
     const proposalId = requireParam(ctx.params, "id");
+    if (!UUID_RE.test(proposalId)) throw new ValidationError("'id' must be a UUID string", { field: "id" });
     const ifVersion = parseIfVersion(bodyObject(ctx.body));
     const actingUserId = ctx.identity?.user.id;
     const { item, keptItems } = await withTransaction(pool, async (client) => {
@@ -235,9 +242,9 @@ function requireNonEmptyString(value: unknown, field: string): string {
   if (typeof value !== "string" || value.length === 0) {
     throw new ValidationError(`'${field}' must be a non-empty string`, { field });
   }
-  // Postgres cannot store U+0000 in jsonb or text (22P05), so refuse it here as a 400 naming the field.
-  if (value.includes("\u0000")) {
-    throw new ValidationError(`'${field}' must not contain NUL characters`, { field });
+  // Postgres cannot store U+0000 or an unpaired surrogate in jsonb, so refuse it here as a 400 naming the field.
+  if (containsUnstorableText(value)) {
+    throw new ValidationError(`'${field}' must not contain NUL characters or unpaired surrogates`, { field });
   }
   return value;
 }
@@ -290,8 +297,10 @@ function parseReviseBody(body: unknown): ReviseProposalInput {
   if (typeof properties !== "object" || properties === null || Array.isArray(properties)) {
     throw new ValidationError("'properties' must be a JSON object", { field: "properties" });
   }
-  if (containsNul(properties)) {
-    throw new ValidationError("'properties' must not contain NUL characters", { field: "properties" });
+  if (containsUnstorableText(properties)) {
+    throw new ValidationError("'properties' must not contain NUL characters or unpaired surrogates", {
+      field: "properties",
+    });
   }
   return {
     entityKind,
@@ -306,6 +315,7 @@ function parseReviseBody(body: unknown): ReviseProposalInput {
 export function createReviseProposalRouteHandler(pool: Pool) {
   return async (ctx: InboxRouteContext): Promise<InboxRouteResult> => {
     const proposalId = requireParam(ctx.params, "id");
+    if (!UUID_RE.test(proposalId)) throw new ValidationError("'id' must be a UUID string", { field: "id" });
     const input = parseReviseBody(ctx.body);
     const actingUserId = ctx.identity?.user.id;
     const item = await withTransaction(pool, async (client) => {
@@ -353,6 +363,9 @@ function parseUpdateValuesBody(body: unknown): UpdateProposalValuesInput {
   const { set, relations, steps, ifVersion } = body;
   if (set === undefined && relations === undefined && steps === undefined) {
     throw new ValidationError("The request must hold at least one of 'set', 'relations' and 'steps'", { field: "set" });
+  }
+  if (containsUnstorableText(set)) {
+    throw new ValidationError("'set' must not contain NUL characters or unpaired surrogates", { field: "set" });
   }
   if (ifVersion !== undefined && typeof ifVersion !== "string") {
     throw new ValidationError("'ifVersion' must be a string", { field: "ifVersion" });
@@ -415,6 +428,7 @@ const UPDATE_VALUES_ROUTE = "PATCH /api/proposals/:id/values";
 export function createUpdateProposalValuesRouteHandler(pool: Pool) {
   return async (ctx: InboxRouteContext): Promise<InboxRouteResult> => {
     const proposalId = requireParam(ctx.params, "id");
+    if (!UUID_RE.test(proposalId)) throw new ValidationError("'id' must be a UUID string", { field: "id" });
     const input = parseUpdateValuesBody(ctx.body);
     const idempotencyKey = readIdempotencyKeyHeader(ctx.req?.headers);
     const update = async (client: PoolClient): Promise<UpdateProposalValuesResult> => {
@@ -449,6 +463,7 @@ export function createUpdateProposalValuesRouteHandler(pool: Pool) {
 export function createResetProposalOverridesRouteHandler(pool: Pool) {
   return async (ctx: InboxRouteContext): Promise<InboxRouteResult> => {
     const proposalId = requireParam(ctx.params, "id");
+    if (!UUID_RE.test(proposalId)) throw new ValidationError("'id' must be a UUID string", { field: "id" });
     const ifVersion = parseIfVersion(bodyObject(ctx.body));
     const item = await withTransaction(pool, async (client) => {
       const processingProposalsDatabaseId = await resolveDatabaseIdByModuleId(client, PROCESSING_PROPOSALS_MODULE_ID);
@@ -604,7 +619,7 @@ const removeAttachmentIdsSchema = z
 const editBodySchema = z.strictObject({
   text: z
     .string()
-    .refine((text) => !containsNul(text))
+    .refine((text) => !containsUnstorableText(text))
     .optional(),
   date: z.string().refine(isCalendarDate).optional(),
   time: z.string().refine(isWallClockTime).optional(),
@@ -622,7 +637,7 @@ const editBodySchema = z.strictObject({
 type EditBodyKey = keyof z.infer<typeof editBodySchema>;
 
 const EDIT_FIELD_MESSAGES: Record<EditBodyKey, string> = {
-  text: "'text' must be a string without NUL characters",
+  text: "'text' must be a string without NUL characters or unpaired surrogates",
   date: "'date' must be a valid calendar date 'YYYY-MM-DD'",
   time: "'time' must be a valid time 'HH:mm'",
   typeId: "'typeId' must be a UUID string or null",
@@ -737,7 +752,8 @@ function parseCaptureBody(body: unknown): CaptureInput {
       field: "text",
     });
   }
-  if (containsNul(text)) throw new ValidationError("'text' must not contain NUL characters", { field: "text" });
+  if (containsUnstorableText(text))
+    throw new ValidationError("'text' must not contain NUL characters or unpaired surrogates", { field: "text" });
   if (typeof date !== "string") throw new ValidationError("'date' must be a string 'YYYY-MM-DD'", { field: "date" });
   if (typeof time !== "string") throw new ValidationError("'time' must be a string 'HH:mm'", { field: "time" });
   const source = parseCaptureSource(body);

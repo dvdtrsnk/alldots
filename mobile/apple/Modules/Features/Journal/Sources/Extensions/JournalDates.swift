@@ -27,8 +27,7 @@ enum JournalDates {
     // MARK: - Parsing
     /// The device's current day. The server answers with its own today, which the diary adopts once it is loaded.
     static func deviceToday(now: Date = Date()) -> String {
-        let parts = Calendar.current.dateComponents([.year, .month, .day], from: now)
-        return String(format: "%04d-%02d-%02d", parts.year ?? 1970, parts.month ?? 1, parts.day ?? 1)
+        IsoDay.string(from: now)
     }
 
     static func date(_ key: String) -> Date? {
@@ -38,21 +37,14 @@ enum JournalDates {
     }
 
     // MARK: - Titles
-    /// `pátek 16. října`, capitalized.
+    /// `pátek 16. října 2026`, capitalized.
     static func dayTitle(_ key: String) -> String {
-        format(key, template: "EEEEdMMMM")
+        format(key, template: "EEEEdMMMMy")
     }
 
     /// `Říjen 2026`.
     static func monthTitle(_ key: String) -> String {
         format(key, template: "LLLLy")
-    }
-
-    /// `Q4 2026` for the quarter that starts on `start`.
-    static func quarterTitle(start: String) -> String {
-        guard let date = date(start) else { return start }
-        let parts = calendar.dateComponents([.year, .month], from: date)
-        return "Q\(((parts.month ?? 1) - 1) / 3 + 1) \(parts.year ?? 0)"
     }
 
     /// The calendar year of a day.
@@ -87,9 +79,12 @@ enum JournalDates {
         return capitalized(symbols[(month - 1) % symbols.count])
     }
 
-    /// `9:05` for minutes since midnight.
+    /// `9:05`, or `9:05 AM` where the region writes 12 hours, for minutes since midnight; 24:00 reads as midnight.
     static func clock(minutes: Int) -> String {
-        String(format: "%d:%02d", minutes / 60, minutes % 60)
+        let time = minutes % 1_440
+        let parts = DateComponents(year: 2001, month: 1, day: 1, hour: time / 60, minute: time % 60)
+        return calendar.date(from: parts).map { formatted($0, template: "jmm") }
+            ?? String(format: "%d:%02d", time / 60, time % 60)
     }
 
     // MARK: - Private

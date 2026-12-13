@@ -163,9 +163,6 @@ public struct PaperPattern: View {
         )
     }
 
-    /// The top row of the haze, from left to right: the colours the page starts with.
-    public static var topColors: [Color] { Array(colors.prefix(3)) }
-
     /// Three columns, from the top row to the bottom one.
     private static let colors: [Color] = [
         Color(light: 0xC8D7E8, dark: 0x18222F),

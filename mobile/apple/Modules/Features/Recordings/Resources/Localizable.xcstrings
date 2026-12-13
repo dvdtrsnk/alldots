@@ -1185,6 +1185,22 @@
         }
       }
     },
+    "transcript.context.untitledEvent" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Událost bez názvu"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Untitled event"
+          }
+        }
+      }
+    },
     "transcript.failed" : {
       "localizations" : {
         "cs" : {

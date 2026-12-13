@@ -67,7 +67,10 @@ class MeetingViewModel internal constructor(
         if (isClosed) return
         when (action) {
             MeetingAction.Retry -> read(showWait = true)
-            MeetingAction.Refresh -> read(showWait = state.value.phase != MeetingPhase.CONTENT)
+            MeetingAction.Refresh -> {
+                val showWait = state.value.phase != MeetingPhase.CONTENT
+                read(showWait = showWait, refreshing = !showWait)
+            }
             is MeetingAction.ToggleTask -> toggle(action.taskId)
             is MeetingAction.AddTask -> addTask(action.title.trim())
             is MeetingAction.AddSuggestion -> addSuggestion(action)
@@ -121,10 +124,12 @@ class MeetingViewModel internal constructor(
         if (!enabled) pollJob?.cancel()
     }
 
-    private fun read(showWait: Boolean) {
+    private fun read(showWait: Boolean, refreshing: Boolean = false) {
         loadJob?.cancel()
         pollJob?.cancel()
-        update { if (showWait) MeetingState(transcriptsEnabled = it.transcriptsEnabled) else it }
+        update {
+            if (showWait) MeetingState(transcriptsEnabled = it.transcriptsEnabled) else it.copy(refreshing = refreshing)
+        }
         loadJob = viewModelScope.launch {
             val result = answer { load() }
             ensureActive()
@@ -133,7 +138,7 @@ class MeetingViewModel internal constructor(
                     is Answer.Done -> result.value.toState(it)
                     is Answer.Rejected ->
                         if (it.phase == MeetingPhase.CONTENT) {
-                            it
+                            it.copy(refreshing = false)
                         } else {
                             MeetingState(MeetingPhase.ERROR, result.kind, transcriptsEnabled = it.transcriptsEnabled)
                         }
@@ -200,6 +205,7 @@ class MeetingViewModel internal constructor(
             update { current ->
                 val idle = current.copy(
                     working = false,
+                    refreshing = false,
                     tasks = current.tasks.map { it.copy(busy = false) },
                     suggestions = current.suggestions.map { it.copy(busy = false) },
                 )
@@ -231,6 +237,7 @@ private fun combine(
 private fun MeetingData.toState(current: MeetingState): MeetingState = current.copy(
     phase = MeetingPhase.CONTENT,
     failure = null,
+    refreshing = false,
     title = event.title,
     place = event.place,
     date = event.schedule.date,

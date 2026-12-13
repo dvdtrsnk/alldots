@@ -28,7 +28,7 @@ import { createViewTypeRegistry, type ViewTypeRegistry } from "../chokePoint/vie
 import { seedSystem } from "../seed/seedSystem.js";
 import { withTransaction } from "../db/pool.js";
 import { createInboxItemWithClient } from "../inbox/inboxStore.js";
-import { createInboxTypeWithClient, deleteInboxTypeWithClient } from "../inbox/inboxTypesStore.js";
+import { createInboxTypeWithClient } from "../inbox/inboxTypesStore.js";
 import * as itemsStore from "../chokePoint/itemsStore.js";
 import * as relationsStore from "../chokePoint/relationsStore.js";
 import * as propertiesStore from "../chokePoint/propertiesStore.js";
@@ -72,6 +72,7 @@ import {
 } from "../inbox/proposalActions.js";
 import { linkSourceInboxRelation } from "../inbox/inboxCardSourceLink.js";
 import { splitInboxSourceWithClient } from "../inbox/proposalSplit.js";
+import { TRANSCRIPTION_OWNER_PROCESS } from "../transcription/transcriptionJob.js";
 
 let pool: Pool;
 let viewTypeRegistry: ViewTypeRegistry;
@@ -312,7 +313,7 @@ async function databaseIdFor(moduleId: string): Promise<string> {
 
 /**
  * The version 2 fingerprint written out by hand: canonical JSON with keys in code-point order, attachment
- * hashes sorted and `transcribedText` empty. The test does not reuse the production function it checks.
+ * hashes sorted and `transcribedText` empty unless given. The test does not reuse the production function it checks.
  */
 function fingerprintV2Of(input: {
   typeId: string;
@@ -320,13 +321,14 @@ function fingerprintV2Of(input: {
   date?: string;
   time?: string;
   attachmentHashes?: string[];
+  transcribedText?: string;
 }): string {
   const canonical = JSON.stringify({
     attachmentHashes: [...(input.attachmentHashes ?? [])].sort(),
     date: input.date ?? "2026-08-28",
     text: input.text,
     time: input.time ?? "09:00",
-    transcribedText: "",
+    transcribedText: input.transcribedText ?? "",
     typeId: input.typeId,
     v: 2,
   });
@@ -473,6 +475,15 @@ function counted(result: ProposalComputationResult | ((input: ProposalComputatio
   };
   return counter;
 }
+
+/** The transcription process's own write of an Inbox item's transcript. */
+const writeTranscript = (itemId: string, text: string) =>
+  editItem(
+    inboxId,
+    itemId,
+    { transcribedText: text },
+    { allowedSystemKeys: ["transcribedText"], systemOwnerProcess: TRANSCRIPTION_OWNER_PROCESS },
+  );
 
 /** A write through the choke point's item writer. */
 const editItem = (
@@ -704,14 +715,7 @@ describe("alldots.tick fingerprinting and proposal create/revise/skip", () => {
         const beforeProjects = (await api.listItems(projects)).items;
         await tick(item.id, async () => {
           if (change === "deleted") {
-            await withTransaction(pool, (client) =>
-              deleteInboxTypeWithClient(client, {
-                inboxItemTypesDatabaseId: typesId,
-                inboxDatabaseId: inboxId,
-                processingProposalsDatabaseId: proposalsId,
-                typeItemId: type.id,
-              }),
-            );
+            await api.softDeleteItem(typesId, type.id);
           } else {
             await editItem(
               typesId,
@@ -1165,6 +1169,23 @@ describe("alldots.tick fingerprinting and proposal create/revise/skip", () => {
       await tick(item.id, noCompute("Unexpected computation"));
       expect((await cardOf(item.id))?.properties.status).toBe("needsClarification");
     });
+
+    it("recognizes an item with no text but a stored transcript", async () => {
+      const { type, item } = await fixture();
+      await editItem(inboxId, item.id, { text: "" });
+      await tick(item.id, noCompute("Unexpected computation"));
+      expect((await cardOf(item.id))?.properties.status).toBe("needsClarification");
+
+      await writeTranscript(item.id, "Buy milk");
+      const counter = counted({ properties: { name: "Buy milk" }, candidates: [candidate("type", type.id, 0.9)] });
+      await tick(item.id, counter.compute);
+
+      expect(counter.calls).toBe(1);
+      expect((await cardOf(item.id))?.properties).toMatchObject({
+        status: "proposed",
+        fingerprint: fingerprintV2Of({ typeId: "", text: "", transcribedText: "Buy milk" }),
+      });
+    });
   });
 
   describe("locale passed to computeProposal", () => {
@@ -1199,6 +1220,8 @@ describe("alldots.tick fingerprinting and proposal create/revise/skip", () => {
       ["", null],
       ["   ", null],
       ["x".repeat(501), "x".repeat(500)],
+      [`${"x".repeat(499)}\u{1F600}`, `${"x".repeat(499)}\u{1F600}`],
+      [`${"x".repeat(499)}\u{1F600}\u{1F600}`, `${"x".repeat(499)}\u{1F600}`],
     ] as const)("normalizes reason %s", async (reason, expected) => {
       const itemId = await createTaskInboxItem();
       await tick(itemId, propose({ name: "Task" }, { reason }));
@@ -1326,6 +1349,29 @@ describe("alldots.tick fingerprinting and proposal create/revise/skip", () => {
       await tick(item.id, counter.compute);
       expect(counter.calls).toBe(2);
       expect(await fingerprint(item.id)).toBe(fingerprintV2Of({ typeId: type.id, text: "Buy milk", ...patch }));
+    });
+
+    it("a transcript written after the card was computed from a blank text recomputes the proposal", async () => {
+      const { type, item } = await typedSource("");
+      const counter = counted({ properties: { name: "Buy milk" } });
+      await tick(item.id, counter.compute);
+      expect(counter.calls).toBe(1);
+      await writeTranscript(item.id, "Buy milk");
+      await tick(item.id, counter.compute);
+      expect(counter.calls).toBe(2);
+      expect(await fingerprint(item.id)).toBe(
+        fingerprintV2Of({ typeId: type.id, text: "", transcribedText: "Buy milk" }),
+      );
+    });
+
+    it("a transcript does not recompute a proposal of an item that has its own text", async () => {
+      const { type, item } = await typedSource("Buy milk");
+      const counter = counted({ properties: { name: "Buy milk" } });
+      await tick(item.id, counter.compute);
+      await writeTranscript(item.id, "Something said aloud");
+      await tick(item.id, counter.compute);
+      expect(counter.calls).toBe(1);
+      expect(await fingerprint(item.id)).toBe(fingerprintV2Of({ typeId: type.id, text: "Buy milk" }));
     });
 
     it("adding an attachment to the item and then removing it each recomputes the proposal", async () => {
@@ -1628,14 +1674,7 @@ describe("alldots.tick needsClarification, invalid, history, and envelope valida
 
   it("a source whose type was deleted out from under it is marked needsClarification, the same path as no type at all", async () => {
     const { type, item } = await typedSource();
-    await withTransaction(pool, (client) =>
-      deleteInboxTypeWithClient(client, {
-        inboxDatabaseId: inboxId,
-        inboxItemTypesDatabaseId: typesId,
-        processingProposalsDatabaseId: proposalsId,
-        typeItemId: type.id,
-      }),
-    );
+    await createChokePoint(pool).softDeleteItem(typesId, type.id);
     await tick(item.id, unrecognized);
     const proposal = await requireCard(item.id);
     expect(proposal.properties).toMatchObject({
@@ -3894,23 +3933,6 @@ describe("aiProposal, aiVersion and referencedItemIds on the tick's writes", () 
     });
   });
 
-  it("a legacy card without aiProposal reads its proposal, and its next automated write sets aiProposal at aiVersion 1", async () => {
-    const { item } = await typedSource();
-    await tick(item.id, propose({ name: "Buy milk" }));
-    const created = await requireCard(item.id);
-    // A card without aiProposal and aiVersion: no current writer can produce that state.
-    await pool.query("UPDATE items SET properties = properties - 'aiProposal' - 'aiVersion' WHERE id = $1", [
-      created.id,
-    ]);
-    const legacy = await requireCard(item.id);
-    expect(legacy.properties).not.toHaveProperty("aiProposal");
-    expect(legacy.properties).not.toHaveProperty("aiVersion");
-    expect(readAiProposal(legacy.properties, legacy.id)).toEqual(created.properties.proposal);
-    const revised = await recompute(item.id, "Buy milk and eggs");
-    expect(revised.properties.aiProposal).toEqual(revised.properties.proposal);
-    expect(revised.properties.aiVersion).toBe(1);
-  });
-
   it("an envelope without relations stores no ids, and a recompute replaces them with those of the new envelope", async () => {
     const [first, second] = [await createProject("Alpha"), await createProject("Beta")];
     const { item } = await typedSource();
@@ -4241,8 +4263,8 @@ describe("aiProposalPatch and readAiProposal", () => {
       { aiProposal: envelope, proposal: otherEnvelope },
       envelope,
     ],
-    ["the stored proposal when aiProposal is absent", { proposal: envelope }, envelope],
-    ["the stored proposal when aiProposal is JSON null", { aiProposal: null, proposal: envelope }, envelope],
+    ["null when aiProposal is absent, whatever proposal holds", { proposal: envelope }, null],
+    ["null when aiProposal is JSON null, whatever proposal holds", { aiProposal: null, proposal: envelope }, null],
     ["null when no property holds an envelope", {}, null],
     ["null when both properties are null", { aiProposal: null, proposal: null }, null],
   ])("readAiProposal returns %s", (_, properties, expected) => {

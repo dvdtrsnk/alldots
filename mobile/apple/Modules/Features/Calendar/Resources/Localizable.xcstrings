@@ -289,18 +289,42 @@
         }
       }
     },
-    "calendar.invitations.new" : {
+    "calendar.invitations.new %lld" : {
       "localizations" : {
         "cs" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Pozvánky a upozornění: %lld nových"
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Pozvánky a upozornění: %lld nová"
+                }
+              },
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Pozvánky a upozornění: %lld nové"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Pozvánky a upozornění: %lld nových"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Pozvánky a upozornění: %lld nových"
+                }
+              }
+            }
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Invitations and notices: %lld new"
+            "value" : "New invitations and notices: %lld"
           }
         }
       }

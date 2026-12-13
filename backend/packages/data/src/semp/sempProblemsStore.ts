@@ -11,8 +11,7 @@ export type SempProblemCategory = "mail" | "agents" | "guidance" | "automation" 
 export type SempProblemSeverity = "critical" | "warning";
 
 /** `recovered` when the source works again, `sourceDeleted` when the source itself was deleted. */
-const SEMP_PROBLEM_RESOLUTION_KINDS = ["recovered", "sourceDeleted"] as const;
-export type SempProblemResolutionKind = (typeof SEMP_PROBLEM_RESOLUTION_KINDS)[number];
+export type SempProblemResolutionKind = "recovered" | "sourceDeleted";
 
 export type RaiseProblemOutcome = "created" | "merged" | "escalated";
 
@@ -170,9 +169,6 @@ export async function resolveProblem(
   client: PoolClient,
   input: { dedupeKey: string; resolutionKind: SempProblemResolutionKind },
 ): Promise<boolean> {
-  if (!SEMP_PROBLEM_RESOLUTION_KINDS.includes(input.resolutionKind)) {
-    throw new ValidationError(`Unknown problem resolution kind: ${String(input.resolutionKind)}`);
-  }
   const result = await client.query(
     `UPDATE semp_problems SET resolved_at = now(), resolution_kind = $2
       WHERE tenant_id = app_tenant_default() AND dedupe_key = $1 AND resolved_at IS NULL`,

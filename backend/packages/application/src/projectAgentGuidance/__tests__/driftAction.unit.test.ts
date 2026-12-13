@@ -53,9 +53,6 @@ function fakeGuidance(initial: ProjectAgentGuidance | null): ProjectAgentGuidanc
     async upsert() {
       throw new Error("not used by driftAction");
     },
-    async transfer() {
-      throw new Error("not used by driftAction");
-    },
   };
 }
 
@@ -525,7 +522,9 @@ describe("createAgentGuidanceDriftAction (issue #85)", () => {
       clock: () => new Date("2026-02-01T00:00:00.000Z"),
     });
 
-    await expect(action({ projectItemId: "project-1" })).rejects.toThrow(/missing its subject/);
+    await expect(action({ projectItemId: "project-1" })).rejects.toThrow(
+      /contradiction 1: contradiction has an invalid subject/,
+    );
     expect(findings.rows.size).toBe(0);
     expect(notifications.created).toHaveLength(0);
   });

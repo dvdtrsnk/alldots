@@ -18,6 +18,7 @@ import {
   settleBlobReadStream,
   type LabeledSempMessageRef,
 } from "@alldots/shared";
+import { logger } from "./logger.js";
 import { boundRefSections } from "./refExpansionLimits.js";
 import { decodeRefImage, MAX_IMAGE_INPUT_BYTES } from "./refImage.js";
 
@@ -132,7 +133,7 @@ export async function expandSempRefs(
       if (!resolved) {
         sections.push(`${ref.kind}: no longer exists or is unavailable.`);
       } else {
-        if (!old.success) label = resolved.label.slice(0, 500);
+        if (!old.success) label = Array.from(resolved.label).slice(0, 500).join("");
         let section = `${ref.kind}: ${resolved.state === "trashed" ? "[trashed] " : ""}${resolved.label}\n${JSON.stringify(resolved.details)}`;
         const blob = resolved.blob;
         if (blob) {
@@ -172,6 +173,10 @@ export async function expandSempRefs(
             } catch (error) {
               if (error instanceof BlobReadCleanupError) throw error;
               signal?.throwIfAborted();
+              logger.warn(
+                { refKind: ref.kind, errorName: error instanceof Error ? error.name : typeof error },
+                "Referenced attachment could not be read; its content is left out of the prompt",
+              );
               section += image ? "\nImage unavailable." : "\nAttachment text unavailable.";
             }
           }
@@ -182,6 +187,12 @@ export async function expandSempRefs(
       if (error instanceof BlobReadCleanupError) throw error;
       signal?.throwIfAborted();
       // Only a sleep night is refused by an access check; the refusal is rendered as the state of the ref and does not fail the turn.
+      // Any other failure is rendered the same way so one ref cannot fail the turn, but it is logged.
+      if (!(ref.kind === "sleepNight" && error instanceof ForbiddenError))
+        logger.error(
+          { refKind: ref.kind, errorName: error instanceof Error ? error.name : typeof error },
+          "Referenced item could not be read; it is rendered as unavailable",
+        );
       sections.push(
         ref.kind === "sleepNight" && error instanceof ForbiddenError
           ? `${ref.kind}: unavailable (no access).`

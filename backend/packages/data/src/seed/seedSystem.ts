@@ -26,7 +26,6 @@ import {
   TRANSCRIPT_FINALIZED_AT_COMPUTED_KEY,
   TRANSCRIPT_SEGMENTS_COMPUTED_KEY,
   TRANSCRIPT_LANGUAGE_COMPUTED_KEY,
-  TRANSCRIPT_SUMMARY_BY_INSTRUCTION_COMPUTED_KEY,
   TRANSCRIPT_MEETING_NOTES_COMPUTED_KEY,
   TRANSCRIPTION_SUGGEST_SPEAKERS_COMPUTED_KEY,
   TRANSCRIPTION_EVENT_RECOMMENDATION_COMPUTED_KEY,
@@ -38,7 +37,7 @@ import {
 } from "../transcription/transcriptionActions.js";
 import { seedTenDatabasesInTransaction } from "./seedTenDatabases.js";
 import { TASKS_DAY_ROLLOVER_ACTION_ID, TASKS_DAY_ROLLOVER_HEARTBEAT } from "../tasks/tasksDayRolloverAction.js";
-import { ensureJournalWeeklyCleanupHeartbeat } from "../journal/journalWeeklyCleanupAction.js";
+import { createJournalWeeklyCleanupHeartbeat } from "../journal/journalWeeklyCleanupAction.js";
 import { seedLibraryModuleInTransaction } from "./seedLibraryModule.js";
 import { seedEmailModuleInTransaction } from "./seedEmailModule.js";
 import { seedInboxPipelineInTransaction } from "./seedInboxPipeline.js";
@@ -129,7 +128,6 @@ async function prepareSeedRegistries(
   computedKeyRegistry.add(TRANSCRIPTION_PREPARE_COMPUTED_KEY);
   computedKeyRegistry.add(TRANSCRIPTION_DIARIZE_COMPUTED_KEY);
   computedKeyRegistry.add(TRANSCRIPTION_ASR_COMPUTED_KEY);
-  computedKeyRegistry.add(TRANSCRIPT_SUMMARY_BY_INSTRUCTION_COMPUTED_KEY);
   computedKeyRegistry.add(TRANSCRIPT_MEETING_NOTES_COMPUTED_KEY);
   computedKeyRegistry.add(TRANSCRIPT_LANGUAGE_COMPUTED_KEY);
   computedKeyRegistry.add(TRANSCRIPTION_SUGGEST_SPEAKERS_COMPUTED_KEY);
@@ -308,7 +306,7 @@ async function seedSystemInTransaction(
     actionConfig: { tasksDatabaseId: tenDatabases.tasks.id },
   });
   // Sunday evening: asks the assistant to tidy the Journal.
-  await ensureJournalWeeklyCleanupHeartbeat(client, alldotsProject.id);
+  await createJournalWeeklyCleanupHeartbeat(client, alldotsProject.id);
 
   // Needs Journal, Transcripts, Threads and the Alldots project item.
   await seedInboxPipelineInTransaction(

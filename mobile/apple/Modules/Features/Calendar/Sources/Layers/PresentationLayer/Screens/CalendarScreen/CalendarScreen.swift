@@ -96,6 +96,9 @@ struct CalendarScreen: View {
             .onReceive(Self.dayChanges) { _ in
                 viewModel.navigate(.refresh)
             }
+            .onReceive(Self.localeChanges) { _ in
+                CalendarDates.localeChanged()
+            }
     }
 }
 
@@ -348,11 +351,16 @@ private extension CalendarScreen {
     }
 }
 
-// MARK: - Day changes
+// MARK: - System notices
 private extension CalendarScreen {
 
     /// The system's notice that the date changed (midnight passed or the clock was set), on the main thread.
     static var dayChanges: some Publisher<Notification, Never> {
         NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)
+    }
+
+    /// The system's notice that the region, calendar or 24-hour setting changed, on the main thread.
+    static var localeChanges: some Publisher<Notification, Never> {
+        NotificationCenter.default.publisher(for: NSLocale.currentLocaleDidChangeNotification).receive(on: RunLoop.main)
     }
 }

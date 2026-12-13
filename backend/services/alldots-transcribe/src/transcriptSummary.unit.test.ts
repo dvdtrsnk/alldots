@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildMeetingNotesRequest,
   emptyMeetingNotes,
-  MEETING_NOTES_INSTRUCTION,
+  MEETING_NOTES_PROMPT,
   MEETING_NOTES_RESPONSE_SCHEMA,
   normalizeMeetingNotes,
   parseMeetingNotesContent,
@@ -32,20 +32,19 @@ describe("buildMeetingNotesRequest (issue #1695)", () => {
     const day = recordingDay("2026-10-16T08:00:00Z", "Europe/Prague");
     const request = buildMeetingNotesRequest(SEGMENTS, "cs", day);
 
-    expect(MEETING_NOTES_INSTRUCTION.key).toBe("meetingNotes");
     expect(request).toMatchObject({ projectItemId: null, operation: "transcript_summary", temperature: 0 });
     expect(request.system).toContain("(cs)");
     expect(request.messages).toEqual([
       {
         role: "user",
         content:
-          `Instruction:\n${MEETING_NOTES_INSTRUCTION.prompt}\n\n` +
+          `Instruction:\n${MEETING_NOTES_PROMPT}\n\n` +
           `Recording date: 2026-10-16 (${weekdayOf("2026-10-16T08:00:00Z", "Europe/Prague")})\n\n` +
           "Transcript:\n[0] SPEAKER_00: Let's ship it.\n[12.5] SPEAKER_01: I will send the pricing tomorrow.",
       },
     ]);
-    expect(MEETING_NOTES_INSTRUCTION.prompt).toContain("{SPEAKER_00}");
-    expect(MEETING_NOTES_INSTRUCTION.prompt).toContain("YYYY-MM-DD");
+    expect(MEETING_NOTES_PROMPT).toContain("{SPEAKER_00}");
+    expect(MEETING_NOTES_PROMPT).toContain("YYYY-MM-DD");
     expect(request.responseSchema).toBe(MEETING_NOTES_RESPONSE_SCHEMA);
   });
 

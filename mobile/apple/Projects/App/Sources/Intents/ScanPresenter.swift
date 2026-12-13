@@ -123,7 +123,19 @@ final class ScanPresenter: ObservableObject {
 
     // MARK: - Private
     private static func inbox(day: String, time: String, file: InboxShortcutCapture.File) async -> Failed? {
-        await InboxShortcutCapture.shared.capture(text: "", day: day, time: time, typeId: nil, file: file)
+        do {
+            return try await InboxShortcutCapture.shared.capture(
+                text: "",
+                day: day,
+                time: time,
+                typeId: nil,
+                file: file
+            )
+        } catch {
+            // `finish(pages:)` calls this from an unstructured task that nothing cancels, so the capture's throw, which
+            // only a cancellation causes, is not expected here; the scan is answered as an unexpected failure.
+            return Failed(kind: nil)
+        }
     }
 
     /// Ends the request shown now, if any, and answers its waiting continuation with `outcome`.

@@ -15,8 +15,10 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.concurrent.atomics.AtomicBoolean
+import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import kotlin.concurrent.atomics.fetchAndIncrement
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
@@ -235,6 +237,7 @@ internal class QueueReplayer(
     private val again = AtomicBoolean(false)
     private val sender = AtomicReference<QueueSender?>(null)
     private val retry = AtomicReference<Job?>(null)
+    private val unanswered = AtomicInt(0)
 
     /**
      * Stores [next] in place of the sender stored before, or, without [replace], only when none is stored; answers
@@ -290,7 +293,7 @@ internal class QueueReplayer(
             else -> {
                 val request = write.toRequest().resolved(queued.ids)
                 val goesOn = settle(Replaying(account, write, sender), request, sender.send(request), retried = false)
-                if (!goesOn) waiters.releaseAll()
+                if (goesOn) unanswered.store(0) else waiters.releaseAll()
                 goesOn
             }
         }
@@ -312,14 +315,7 @@ internal class QueueReplayer(
                 state.changed()
                 true
             }
-            ReplayOutcome.Unanswered -> false.also { retryLater(write.attempts) }
-            ReplayOutcome.ServerError -> if (write.attempts + 1 >= MAX_QUEUED_WRITE_ATTEMPTS) {
-                drop(replaying, FailureKind.UNAVAILABLE, response)
-            } else {
-                store.queue.attempted(replaying.account, write)?.let(publish)
-                false.also { retryLater(write.attempts + 1) }
-            }
-            ReplayOutcome.SessionRefused -> false
+            is ReplayOutcome.Stays -> keepOrStop(replaying, outcome, response)
             ReplayOutcome.StaleVersion -> retryWithVersion(replaying, request)
             is ReplayOutcome.Refused -> drop(replaying, outcome.kind, response)
         }
@@ -327,12 +323,39 @@ internal class QueueReplayer(
 
     /** Reads the item of a `PATCH` refused as stale and sends the change once more against its current version. */
     private suspend fun retryWithVersion(replaying: Replaying, request: ApiRequest): Boolean {
-        val current = replaying.sender.send(ApiRequest(HttpMethod.Get, request.path))
+        val reading = ApiRequest(HttpMethod.Get, request.path)
+        val current = replaying.sender.send(reading)
+        val outcome = replayOutcome(reading, current, retried = true)
+        // A read without an answer does not make the process offline: the change just answered, and flipping the state
+        // back and forth would start a replay at once each time the change is answered again.
+        if (outcome != ReplayOutcome.Unanswered) state.answered(current)
         val version = (current as? ApiResponse.Success)?.let { versionOf(it.body) }
         val body = version?.let { request.body?.let { text -> withVersion(text, it) } }
-            ?: return drop(replaying, FailureKind.REJECTED, null)
-        val resent = request.copy(body = body)
-        return settle(replaying, resent, replaying.sender.send(resent), retried = true)
+        return when {
+            outcome is ReplayOutcome.Stays -> keepOrStop(replaying, outcome, current)
+            body == null -> drop(replaying, FailureKind.REJECTED, null)
+            else -> {
+                val resent = request.copy(body = body)
+                settle(replaying, resent, replaying.sender.send(resent), retried = true)
+            }
+        }
+    }
+
+    /** The write stays: it is retried later, counted when the server answered with an error, or the replay stops. */
+    private suspend fun keepOrStop(replaying: Replaying, outcome: ReplayOutcome.Stays, response: ApiResponse): Boolean {
+        val write = replaying.write
+        if (outcome != ReplayOutcome.Unanswered) unanswered.store(0)
+        return when (outcome) {
+            ReplayOutcome.Unanswered ->
+                false.also { scope.replayLater(unanswered.fetchAndIncrement(), clock.random, retry, this::run) }
+            ReplayOutcome.ServerError -> if (write.attempts + 1 >= MAX_QUEUED_WRITE_ATTEMPTS) {
+                drop(replaying, FailureKind.UNAVAILABLE, response)
+            } else {
+                store.queue.attempted(replaying.account, write)?.let(publish)
+                false.also { scope.replayLater(write.attempts + 1, clock.random, retry, this::run) }
+            }
+            ReplayOutcome.SessionRefused -> false
+        }
     }
 
     /** Drops the write with a failure of [kind]; its caller, if it still waits, gets [response]. Always goes on. */
@@ -344,14 +367,25 @@ internal class QueueReplayer(
         state.changed()
         return true
     }
+}
 
-    private fun retryLater(attempt: Int) {
-        val next = scope.launch {
-            delay(nextReplayDelayMillis(attempt, clock.random))
-            run()
-        }
-        retry.exchange(next)?.cancel()
+/**
+ * Runs [run] after the delay of the [attempt]-th retry, in place of a retry scheduled before it. A retry that is still
+ * waiting is cancelled; the replay an earlier retry started is not, so it cannot cancel itself when it fails again.
+ */
+@OptIn(ExperimentalAtomicApi::class)
+private fun CoroutineScope.replayLater(
+    attempt: Int,
+    random: () -> Double,
+    retry: AtomicReference<Job?>,
+    run: suspend () -> Unit,
+) {
+    val scope = this
+    val next = launch {
+        delay(nextReplayDelayMillis(attempt, random))
+        scope.launch { run() }
     }
+    retry.exchange(next)?.cancel()
 }
 
 /** What an answer to a queued write does to it. */
@@ -359,14 +393,17 @@ internal sealed interface ReplayOutcome {
     /** The server acted on it (or a deleted item was gone already); [answer] is what its caller gets. */
     data class Done(val answer: ApiResponse.Success) : ReplayOutcome
 
-    /** No answer: it stays and is sent again later. */
-    data object Unanswered : ReplayOutcome
+    /** An answer that leaves the write queued. */
+    sealed interface Stays : ReplayOutcome
+
+    /** No answer: it stays and is sent again later, after a backoff that grows with each one in a row. */
+    data object Unanswered : Stays
 
     /** A server error or a throttle: it stays, counted, until it is dropped after [MAX_QUEUED_WRITE_ATTEMPTS]. */
-    data object ServerError : ReplayOutcome
+    data object ServerError : Stays
 
     /** The session was refused: nothing more is sent; the window forgets the session, and the queue with it. */
-    data object SessionRefused : ReplayOutcome
+    data object SessionRefused : Stays
 
     /** A `PATCH` against a version the item no longer has. */
     data object StaleVersion : ReplayOutcome

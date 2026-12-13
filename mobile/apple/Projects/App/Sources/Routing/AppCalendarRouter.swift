@@ -38,7 +38,7 @@ extension AppCalendarRouter: CalendarRouting {
         switch kind {
         case .event: context.showDetails(kind: .event, id: itemId, from: .calendar)
         case .task: context.showDetails(kind: .task, id: itemId, from: .calendar)
-        default: break
+        case .birthday, .holiday, .sleep, .trace: break
         }
     }
 

@@ -9,6 +9,7 @@ import { getItemById } from "../../chokePoint/itemsStore.js";
 import { getDecryptedCredential } from "../../credentials/externalCredentialsStore.js";
 import { getMailServerSettings, recordResolvedCalDavUrl } from "../../mail/mailServerSettingsStore.js";
 import { requireSingleRow, withSavepoint, withTransaction } from "../../db/pool.js";
+import { isLockNotAvailable } from "../../db/tenantAdvisoryGuard.js";
 import { NotFoundError, ConflictError } from "../../errors.js";
 import type { CustomRouteResult, RouteParams } from "../../customRoute.js";
 import {
@@ -161,7 +162,7 @@ export async function handleCalendarAccountSyncTask(
       const changes = parseCalendarChanges(
         await adapter.fetchChanges(calendar, cursor, { window: prologue.window, signal, known }),
       );
-      fetched.push({ calendar, changes });
+      fetched.push({ calendar, changes, knownRemoteIds: new Set(known.map((ref) => ref.remoteId)) });
     }
     const result = await applyCalendarSync(pool, {
       accountItemId,
@@ -332,14 +333,8 @@ export async function handleCalendarAccountSyncSweepTask(pool: Pool): Promise<vo
 const accountIdSchema = z.uuid();
 const accountRowSchema = z.object({ properties: z.record(z.string(), z.unknown()) });
 
-/** `lock_not_available`, raised when `lock_timeout` ends a wait. */
-const LOCK_NOT_AVAILABLE = "55P03";
 /** How long the manual request waits for the account row or its state row before it queues without recording. */
 const MANUAL_SYNC_LOCK_WAIT_MS = 50;
-
-function isLockNotAvailable(error: unknown): boolean {
-  return typeof error === "object" && error !== null && "code" in error && error.code === LOCK_NOT_AVAILABLE;
-}
 
 /** Unknown, foreign and trashed ids are the same 404; Calendars off is 409 `calendars_disabled`. */
 async function readEnabledAccount(

@@ -47,7 +47,8 @@ struct InboxPageRow: View {
                     focus: focus,
                     makeModel: { makeNote(.text(field.text)) },
                     router: NoSubpagesRouter(),
-                    onTextChanged: { send(.setText(cardId: cardId, key: field.key, text: $0)) }
+                    onTextChanged: { send(.setText(cardId: cardId, key: field.key, text: $0)) },
+                    text: field.text
                 )
                 .id(cardId)
             }

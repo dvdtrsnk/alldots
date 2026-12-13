@@ -44,24 +44,28 @@ class RecordingsViewModel internal constructor(
         if (isClosed) return
         when (action) {
             RecordingsAction.Retry -> read(showWait = true)
-            RecordingsAction.Refresh -> read(showWait = state.value.phase != RecordingsPhase.CONTENT)
+            RecordingsAction.Refresh -> {
+                val showWait = state.value.phase != RecordingsPhase.CONTENT
+                read(showWait = showWait, refreshing = !showWait)
+            }
             is RecordingsAction.Open -> emit(RecordingsEffect.OpenTranscript(action.recordingId))
         }
     }
 
-    private fun read(showWait: Boolean) {
+    private fun read(showWait: Boolean, refreshing: Boolean = false) {
         loadJob?.cancel()
         pollJob?.cancel()
-        update { if (showWait) RecordingsState() else it }
+        update { if (showWait) RecordingsState() else it.copy(refreshing = refreshing) }
         loadJob = viewModelScope.launch {
             val result = answer { recordings.list(eventId = null) }
             ensureActive()
             if (finishedBySwitch(result)) return@launch
             update {
                 when (result) {
-                    is Answer.Done -> RecordingsState(RecordingsPhase.CONTENT, null, result.value.map { it.toRow() })
+                    is Answer.Done ->
+                        RecordingsState(RecordingsPhase.CONTENT, null, recordings = result.value.map { it.toRow() })
                     is Answer.Rejected -> if (it.phase == RecordingsPhase.CONTENT) {
-                        it
+                        it.copy(refreshing = false)
                     } else {
                         RecordingsState(RecordingsPhase.ERROR, result.kind)
                     }

@@ -96,6 +96,24 @@ final class AppNotificationsTests: XCTestCase {
     }
 
     @MainActor
+    func testTheDeviceAsksForItsTokenAgainAfterTheServerRefusedIt() async {
+        let (notifications, service, _) = Self.make(authorized: true)
+        var asks = 0
+        notifications.registerForRemoteNotifications = { asks += 1 }
+        service.registers = false
+
+        _ = await notifications.reconcile().value
+        await notifications.didRegister(deviceToken: Data([0x01]))
+        _ = await notifications.reconcile().value
+        XCTAssertEqual(asks, 2)
+
+        service.registers = true
+        await notifications.didRegister(deviceToken: Data([0x01]))
+        _ = await notifications.reconcile().value
+        XCTAssertEqual(asks, 2, "A token the server took is not asked for again")
+    }
+
+    @MainActor
     func testTheTokenIsRegisteredForTheBuildsEnvironment() async {
         let (notifications, service, _) = Self.make(authorized: true, environment: .production)
 
@@ -201,13 +219,14 @@ final class AppNotificationsTests: XCTestCase {
     }
 
     @MainActor
-    func testSigningOutRemovesTheRemindersTheBadgeAndTheSleepAlarms() async {
+    func testSigningOutRemovesTheRemindersTheDeliveredOnesTheBadgeAndTheSleepAlarms() async {
         let (notifications, service, center) = Self.make(authorized: true)
         center.pending = [Self.held("reminder.e1"), Self.held("other.kept")]
 
         await notifications.signedOut()
 
         XCTAssertEqual(center.removed, [["reminder.e1"]])
+        XCTAssertEqual(center.deliveredRemovals, 1)
         XCTAssertEqual(center.badges, [0])
         XCTAssertEqual(service.alarmRuns, [.removal])
         XCTAssertEqual(service.taskAlarmRuns, [.removal])

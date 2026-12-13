@@ -6,6 +6,9 @@ import { visibleDatabaseIds } from "./itemsStore.js";
 import { inheritedSensitivityDeniedSql } from "../agentGrants/agentDatabaseAccess.js";
 import { appModuleSatelliteHiddenSql } from "../appModules/closedAppModuleDatabases.js";
 
+/** The largest value of the int4 `view_items.position` column. */
+const INT4_MAX = 2147483647;
+
 type ViewItemDbRow = { view_id: string; item_id: string; position: number };
 
 function mapViewItemRow(row: ViewItemDbRow): ViewItemRow {
@@ -145,13 +148,21 @@ export async function addViewItem(
     return reorderViewItem(client, viewId, itemId, position);
   }
 
+  const { rows: maxRows } = await client.query<{ max: number | null }>(
+    `SELECT MAX(position) AS max FROM view_items WHERE view_id = $1`,
+    [viewId],
+  );
+  const max = requireSingleRow(maxRows, "view_items max position").max;
+  // The next position, and the shift of the member at INT4_MAX, would leave the int4 column's range.
+  if (max === INT4_MAX) {
+    throw new ValidationError(`View ${viewId} has a member at the last position; no member can be added`, {
+      field: "position",
+    });
+  }
+
   let pos = position;
   if (pos === undefined) {
-    const { rows } = await client.query<{ next: number }>(
-      `SELECT COALESCE(MAX(position), -1) + 1 AS next FROM view_items WHERE view_id = $1`,
-      [viewId],
-    );
-    pos = requireSingleRow(rows, "view_items next position").next;
+    pos = (max ?? -1) + 1;
   } else {
     await client.query(`UPDATE view_items SET position = position + 1 WHERE view_id = $1 AND position >= $2`, [
       viewId,

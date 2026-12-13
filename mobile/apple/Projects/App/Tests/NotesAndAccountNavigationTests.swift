@@ -1,3 +1,4 @@
+import Combine
 import CoreKit
 import XCTest
 
@@ -117,10 +118,14 @@ final class NotesAndAccountNavigationTests: XCTestCase {
             dismissSheet: { dismissals += 1 },
             requestPermission: {}
         )
+        var requested: [AppTab] = []
+        let subscription = context.tabRequests.sink { requested.append($0) }
         router.show(.sempStatus)
         XCTAssertEqual(dismissals, 1)
         XCTAssertEqual(overview.pushed, [.sempStatus])
+        XCTAssertEqual(requested, [.overview], "The Overview tab must be shown, whichever tab the sheet covered")
         XCTAssertTrue(path.pages.isEmpty, "The status is not a page of the sheet's own stack")
+        subscription.cancel()
     }
 }
 

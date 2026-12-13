@@ -6,7 +6,7 @@ import { ChokePointError, NotFoundError } from "../errors.js";
 export type TenantStatus = "provisioning" | "active" | "suspended" | "deleting";
 
 export const TENANT_STATUSES: readonly TenantStatus[] = ["provisioning", "active", "suspended", "deleting"];
-const USER_ROLES: readonly UserRole[] = ["admin", "member"];
+export const USER_ROLES: readonly UserRole[] = ["admin", "member"];
 
 function isTenantStatus(value: unknown): value is TenantStatus {
   return typeof value === "string" && (TENANT_STATUSES as readonly string[]).includes(value);
@@ -25,8 +25,8 @@ export async function createTenant(client: PoolClient, status: TenantStatus): Pr
 }
 
 /**
- * Via `app_sole_tenant()`. While the single-tenant guard exists a missing sole tenant is an invariant
- * violation, so it is a plain `Error` (500), never a domain error.
+ * The only tenant, via `app_sole_tenant()`. A deployment with none or several is an invariant violation, so it
+ * is a plain `Error` (500), never a domain error.
  */
 export async function getSoleTenantId(client: Pool | PoolClient): Promise<string> {
   const { rows } = await client.query<{ id: string | null }>("SELECT app_sole_tenant() AS id");

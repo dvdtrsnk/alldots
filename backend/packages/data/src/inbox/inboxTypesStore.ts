@@ -1,14 +1,7 @@
-import { reserveInboxTypeCards, resolveInboxTypeCardConfiguration } from "./inboxTypeCardReservation.js";
-import { lockInboxSourceIfPresent } from "./inboxSourceGuard.js";
 import type { PoolClient } from "pg";
-import { markManagedTransactionRollbackOnly, type Queryable } from "../db/pool.js";
+import type { Queryable } from "../db/pool.js";
 import * as itemsStore from "../chokePoint/itemsStore.js";
-import * as propertiesStore from "../chokePoint/propertiesStore.js";
-import * as relationsStore from "../chokePoint/relationsStore.js";
 import { createItemWithClient, updateItemWithClient } from "../chokePoint/itemWrites.js";
-import { deleteRelationWithClient } from "../chokePoint/relationOps.js";
-import { enqueueRollupRecomputeForEdge } from "../rollup/recompute.js";
-import { triggerOnItemEventHeartbeats } from "../scheduler/schedulerStore.js";
 import {
   INBOX_TYPE_MODULE_TARGET_DATABASES,
   INBOX_TYPE_TARGET_DATABASES,
@@ -138,67 +131,6 @@ export async function updateInboxTypeWithClient(client: PoolClient, input: Updat
 
 /** A card in these states, and therefore its source Inbox item, is never recomputed. */
 export const LOCKED_PROPOSAL_STATUSES = new Set(["confirmed", "rejected"]);
-
-export interface DeleteInboxTypeInput {
-  inboxDatabaseId: string;
-  inboxItemTypesDatabaseId: string;
-  processingProposalsDatabaseId: string;
-  typeItemId: string;
-}
-
-/**
- * Clears the `type` relation on every unlocked referencing Inbox item, so it falls into the ordinary untyped path
- * (`needsClarification`) with no special case for deleted references. Locked items (a `confirmed`/`rejected` card) are
- * left alone: they are historical, and dereferencing them would discard the record of their type.
- */
-export async function deleteInboxTypeWithClient(
-  client: PoolClient,
-  input: DeleteInboxTypeInput,
-): Promise<ItemRow | null> {
-  const typeProperty = await propertiesStore.getPropertyByKey(client, input.inboxDatabaseId, "type");
-  if (!typeProperty) throw new NotFoundError(`Inbox database ${input.inboxDatabaseId} has no 'type' relation property`);
-  const typeRelationDefinition = await relationsStore.getRelationDefinitionByPropertyId(client, typeProperty.id);
-  if (!typeRelationDefinition) throw new NotFoundError(`Property '${typeProperty.id}' has no relation definition`);
-
-  let configuration: Awaited<ReturnType<typeof resolveInboxTypeCardConfiguration>>;
-  try {
-    configuration = await resolveInboxTypeCardConfiguration(client, input.processingProposalsDatabaseId);
-  } catch (error) {
-    markManagedTransactionRollbackOnly(client, error);
-    throw error;
-  }
-
-  const typeEdges = await relationsStore.listRelationsForItem(client, typeRelationDefinition.id, input.typeItemId);
-  const inboxItemIds = typeEdges.map((edge) => relationsStore.otherSide(edge, input.typeItemId)).sort();
-
-  for (const inboxItemId of inboxItemIds) {
-    if (!(await lockInboxSourceIfPresent(client, inboxItemId, true))) continue;
-    let cards: ItemRow[];
-    try {
-      cards = await reserveInboxTypeCards(client, inboxItemId, configuration);
-    } catch (error) {
-      markManagedTransactionRollbackOnly(client, error);
-      throw error;
-    }
-    const locked = cards.some(
-      (card) => typeof card.properties.status === "string" && LOCKED_PROPOSAL_STATUSES.has(card.properties.status),
-    );
-    if (locked) continue;
-
-    await deleteRelationWithClient(client, {
-      relationPropertyId: typeProperty.id,
-      callerItemId: inboxItemId,
-      targetItemId: input.typeItemId,
-    });
-  }
-
-  const item = await itemsStore.softDeleteItem(client, input.inboxItemTypesDatabaseId, input.typeItemId);
-  if (!item) return null;
-  await triggerOnItemEventHeartbeats(client, input.inboxItemTypesDatabaseId, "delete", input.typeItemId);
-  const remainingEdges = await relationsStore.listAllRelationsForItem(client, input.typeItemId);
-  for (const edge of remainingEdges) await enqueueRollupRecomputeForEdge(client, edge);
-  return item;
-}
 
 /**
  * Only active types: archiving removes a type from new capture while existing items keep its id. Relations store the

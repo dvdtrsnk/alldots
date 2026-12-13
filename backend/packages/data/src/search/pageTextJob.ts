@@ -26,7 +26,7 @@ interface OwnerRow {
  * Converts the item's page to plain text and rebuilds its index row. Missing, trashed or Emails items, and items
  * without a page doc, complete without writing, except a Journal entry, whose summary becomes null. For a Journal
  * entry it also recomputes `computed.journalSummary` and syncs its `events` relation to the page's event links. All
- * writes share one transaction.
+ * writes share one transaction, which locks the item row before the page document, as every page writer does.
  */
 export async function handleItemSearchPageTextTask(pool: Pool, payload: unknown): Promise<void> {
   const { itemId } = payloadSchema.parse(payload);
@@ -36,7 +36,8 @@ export async function handleItemSearchPageTextTask(pool: Pool, payload: unknown)
        FROM items i
        JOIN databases db ON db.id = i.database_id
        LEFT JOIN docs d ON d.item_id = i.id AND d.kind = 'page'
-       WHERE i.id = $1 AND i.deleted_at IS NULL AND db.owner_module_id IS DISTINCT FROM $2`,
+       WHERE i.id = $1 AND i.deleted_at IS NULL AND db.owner_module_id IS DISTINCT FROM $2
+       FOR NO KEY UPDATE OF i`,
       [itemId, EMAILS_MODULE_ID],
     );
     const item = rows[0];

@@ -35,6 +35,11 @@ final class SignedInModels: ScreenModelFactory {
     var scriptedRecordings: ScriptedRecordingsScreenModel?
     var scriptedRecorder: ScriptedRecorderScreenModel?
     var scriptedTranscripts: [String: ScriptedTranscriptScreenModel] = [:]
+    /// When set, every item screen not scripted by its id is this scripted model, so that a test decides what the
+    /// item raises.
+    var scriptedItem: ScriptedItemScreenModel?
+    /// When set, the scene's session is this scripted model, so that a test decides when the session ends.
+    var scriptedSession: ScriptedSessionScreenModel?
 
     // MARK: - Protocol conformance
     func startLiveUpdates() {
@@ -80,7 +85,7 @@ final class SignedInModels: ScreenModelFactory {
     }
 
     func makeItem(itemId: String, databaseKey: String?) -> any ItemScreenModel {
-        scriptedItems[itemId] ?? real.makeItem(itemId: itemId, databaseKey: databaseKey)
+        scriptedItems[itemId] ?? scriptedItem ?? real.makeItem(itemId: itemId, databaseKey: databaseKey)
     }
 
     func makeJournal(initialDay: String) -> any JournalScreenModel {
@@ -191,7 +196,7 @@ final class SignedInModels: ScreenModelFactory {
     func makeMeeting(eventId: String) -> any MeetingScreenModel { real.makeMeeting(eventId: eventId) }
 
     func makeSession() -> any SessionScreenModel {
-        ScriptedSessionScreenModel(
+        scriptedSession ?? ScriptedSessionScreenModel(
             state: .signedIn(SessionUser(email: "a@b.cz", role: "member", serverUrl: "https://s.example"))
         )
     }

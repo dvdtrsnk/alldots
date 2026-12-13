@@ -23,6 +23,7 @@ import {
   toManifestLocale,
   withTransaction,
   APPROVAL_REQUEST_REASON_MAX_LENGTH,
+  RETENTION_DAYS,
   listMcpToolGrantsForProject,
   projectAgentGuidanceStore,
   readProjectNotes,
@@ -366,7 +367,7 @@ export async function createAgentSessionFactoryForRun(
     ? [
         "You are Semp, the user's assistant for tasks, calendar, notes and other data.",
         "Answer in the user's language. A tool requiring approval has not run yet.",
-        "Deleting an item moves it to trash for 30 days; item.restore restores it.",
+        `Deleting an item moves it to trash for ${RETENTION_DAYS} days; item.restore restores it.`,
         "Link items as alldots://items/<id>.",
         `Data schema: ${JSON.stringify(threadContext.databases)}`,
       ].join("\n")

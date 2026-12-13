@@ -14,7 +14,7 @@ import { parseStoredProposalEnvelope, proposalEnvelopeSchema } from "./proposalE
 import { proposalHistoryEntrySchema } from "./proposalHistory.js";
 import { lockInboxSource } from "./inboxSourceGuard.js";
 import { MAX_SPLIT_CARDS, splitInboxSourceWithClient } from "./proposalSplit.js";
-import { containsNul, MAX_REVISE_MESSAGE_LENGTH } from "./reviseInputChecks.js";
+import { containsUnstorableText, MAX_REVISE_MESSAGE_LENGTH } from "./reviseInputChecks.js";
 
 // Re-exported here because `index.ts` exports this file whole and has no line left under the ESLint line cap.
 export { loadInboxCardThreadContext, renderInboxCardThreadContext } from "./threadCardContext.js";
@@ -178,8 +178,10 @@ export function createInboxProposalReviseTool(pool: Pool) {
     const args = parsed.data;
     if (!z.string().uuid().safeParse(runId).success || currentTenantScope()?.kind !== "tenant") return notFound;
     for (const field of ["properties", "target", "message"] as const) {
-      if (containsNul(args[field])) {
-        return refusal(new ValidationError(`'${field}' must not contain NUL characters`, { field }));
+      if (containsUnstorableText(args[field])) {
+        return refusal(
+          new ValidationError(`'${field}' must not contain NUL characters or unpaired surrogates`, { field }),
+        );
       }
     }
     try {
@@ -286,8 +288,12 @@ export function createInboxProposalSplitTool(pool: Pool) {
     if (!parsed.success) return { error: true, result: "Invalid arguments" };
     const args = parsed.data;
     if (!z.string().uuid().safeParse(runId).success || currentTenantScope()?.kind !== "tenant") return notFound;
-    if (containsNul(args.cards) || containsNul(args.message)) {
-      return refusal(new ValidationError("'cards' and 'message' must not contain NUL characters", { field: "cards" }));
+    if (containsUnstorableText(args.cards) || containsUnstorableText(args.message)) {
+      return refusal(
+        new ValidationError("'cards' and 'message' must not contain NUL characters or unpaired surrogates", {
+          field: "cards",
+        }),
+      );
     }
     try {
       return await withTransaction(pool, async (client) => {

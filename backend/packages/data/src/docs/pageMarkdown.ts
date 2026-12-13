@@ -501,8 +501,8 @@ export interface PageReplaceCheckResult {
 }
 
 /**
- * Read-only version of `replacePageMarkdown`'s refusals, for approvals. It locks only the item row, never a subpage or
- * the document, so it cannot take locks in a different order than the replace that follows.
+ * Read-only version of `replacePageMarkdown`'s refusals, for approvals. It locks the item row, then reads the
+ * document through `loadDocWithClient`, whose row locks are held to commit, and never locks a subpage.
  */
 export async function checkPageReplace(
   client: PoolClient,

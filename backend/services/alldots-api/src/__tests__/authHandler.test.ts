@@ -526,6 +526,9 @@ describe("createAuthRequestListener", () => {
         ["a non-string osVersion", { platform: "macos", osVersion: 26 }, "osVersion"],
         ["a 51-character osVersion", { platform: "ios", osVersion: "1".repeat(51) }, "osVersion"],
         ["a 51-character appVersion", { platform: "ios", appVersion: "1".repeat(51) }, "appVersion"],
+        ["a deviceName that holds U+0000", { platform: "ios", deviceName: "iPhone\u0000" }, "deviceName"],
+        ["an osVersion that holds U+0000", { platform: "ios", osVersion: "26\u0000.0" }, "osVersion"],
+        ["an appVersion that holds U+0000", { platform: "ios", appVersion: "\u00001.0" }, "appVersion"],
       ])("rejects %s with 400 naming the field and creates no session", async (_label, fields, field) => {
         const res = await postDeviceLogin(fields);
         expect(res.status).toBe(400);
@@ -591,6 +594,32 @@ describe("createAuthRequestListener", () => {
           "platform",
         ]);
       expect((await fetch(api.url("/api/auth/sessions"))).status).toBe(401);
+    });
+
+    it("returns the 100 most recently seen sessions, the caller's own among them", async () => {
+      const user = await makeUser();
+      const login = await api.login(user.email);
+      expect(login.status).toBe(200);
+      const current = sessionCookieFrom(login);
+      for (let i = 0; i < 100; i++) {
+        await createSession(pool, {
+          userId: user.id,
+          tokenHash: generateOpaqueToken().tokenHash,
+          platform: "web",
+          expiresAt: new Date(Date.now() + 86_400_000),
+        });
+      }
+      await pool.query("UPDATE sessions SET last_seen_at = now() - interval '1 hour' WHERE user_id = $1", [user.id]);
+
+      const response = await fetch(api.url("/api/auth/sessions"), { headers: cookie(current) });
+      expect(response.status).toBe(200);
+      const body = z
+        .object({ sessions: z.array(z.object({ current: z.boolean(), lastSeenAt: z.string() })) })
+        .parse(await response.json());
+      expect(body.sessions).toHaveLength(100);
+      expect(body.sessions[0]?.current).toBe(true);
+      const lastSeen = body.sessions.map((session) => session.lastSeenAt);
+      expect(lastSeen).toEqual([...lastSeen].sort().reverse());
     });
   });
 
@@ -734,6 +763,21 @@ describe("createAuthRequestListener", () => {
   });
 
   describe("POST /api/auth/password-reset/request", () => {
+    it.each([
+      ["an address of 255 characters", `${"a".repeat(243)}@example.com`],
+      ["an address that holds U+0000", "per\u0000son@example.com"],
+    ])("answers %s with 400 validation_failed naming email and mails nothing", async (_name, email) => {
+      await makeUser();
+
+      const res = await api.post("/api/auth/password-reset/request", { email });
+
+      expect(res.status).toBe(400);
+      const error = errorBody.parse(await res.json());
+      expect(error.code).toBe("validation_failed");
+      expect(error.details).toEqual({ field: "email" });
+      expect(mailer.sent).toEqual([]);
+    });
+
     it("emails a signed reset link for a known email and answers an unknown email identically without mail", async () => {
       const user = await makeUser();
       const known = await api.post("/api/auth/password-reset/request", { email: user.email });

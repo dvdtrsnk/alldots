@@ -12,6 +12,7 @@ internal fun TranscriptDetail.toState(current: TranscriptState): TranscriptState
     return current.copy(
         phase = TranscriptPhase.CONTENT,
         failure = null,
+        refreshing = false,
         title = name,
         date = date,
         durationSeconds = durationSeconds,

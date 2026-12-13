@@ -8,6 +8,7 @@ import {
   requireSingleRow,
 } from "../db/pool.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
+import { isUniqueViolation } from "../chokePoint/propertiesStore.js";
 import { createItemWithClient } from "../chokePoint/itemWrites.js";
 import { itemDeleteWithClient } from "../chokePoint/itemTrash.js";
 import { getItemsByIdsIncludingDeleted, lockItemById } from "../chokePoint/itemsStore.js";
@@ -263,8 +264,22 @@ const PROVIDER_MESSAGE_ID_CONFLICT_CONSTRAINT = "mail_message_meta_tenant_provid
 
 /** The concurrency-safe signal ingest's SAVEPOINT-guarded catch converges on. */
 export function isProviderMessageIdConflict(err: unknown): boolean {
-  const pgErr = err as { code?: string; constraint?: string };
-  return pgErr?.code === "23505" && pgErr.constraint === PROVIDER_MESSAGE_ID_CONFLICT_CONSTRAINT;
+  return isUniqueViolation(err, PROVIDER_MESSAGE_ID_CONFLICT_CONSTRAINT);
+}
+
+/** Swaps the provider id of one mailbox copy when it still is `from`; `false` when no such row exists. */
+export async function replaceProviderMessageId(
+  client: PoolClient,
+  input: { itemId: string; mailboxItemId: string; from: string; to: string },
+): Promise<boolean> {
+  requireManagedTransaction(client);
+  const result = await client.query(
+    `UPDATE mail_message_meta SET provider_message_id = $4
+     WHERE tenant_id = app_tenant_default() AND item_id = $1 AND mailbox_item_id = $2
+       AND provider_message_id = $3`,
+    [input.itemId, input.mailboxItemId, input.from, input.to],
+  );
+  return result.rowCount === 1;
 }
 
 /**
@@ -562,85 +577,4 @@ export async function resolveMergedThreadId(client: Queryable, threadId: string)
     [threadId],
   );
   return rows[0]?.id ?? null;
-}
-
-export interface UnthreadedMailMessage {
-  itemId: string;
-  messageId: string;
-  inReplyTo: string | null;
-  references: string[];
-  subject: string | null;
-}
-
-/**
- * A keyset page of rows without a thread, locked `FOR UPDATE OF m` so no concurrent writer threads a row before the
- * caller's write. `LEFT JOIN` keeps a row whose item is missing; it is threaded without a subject hint.
- */
-export async function listUnthreadedMailMessagePage(
-  client: PoolClient,
-  afterItemId: string | null,
-  limit: number,
-): Promise<UnthreadedMailMessage[]> {
-  await lockMailThreadMutation(client);
-  const { rows } = await client.query<{
-    item_id: string;
-    message_id: string;
-    in_reply_to: string | null;
-    references: string[] | null;
-    subject: string | null;
-  }>(
-    `SELECT m.item_id, m.message_id, m.in_reply_to, m."references", i.properties ->> 'name' AS subject
-       FROM mail_message_meta m
-       LEFT JOIN items i ON i.id = m.item_id
-      WHERE m.thread_id IS NULL AND ($1::uuid IS NULL OR m.item_id > $1::uuid)
-      ORDER BY m.item_id
-      LIMIT $2
-        FOR UPDATE OF m`,
-    [afterItemId, limit],
-  );
-  return rows.map((row) => ({
-    itemId: row.item_id,
-    messageId: row.message_id,
-    inReplyTo: row.in_reply_to,
-    references: row.references ?? [],
-    subject: row.subject,
-  }));
-}
-
-/**
- * A keyset page of `Message-ID`s present in several mailboxes whose rows name several threads. Candidates only: the
- * caller decides on the locked re-read of `lockMailMessageThreads`.
- */
-export async function listSplitMailMessageIdPage(
-  client: PoolClient,
-  afterMessageId: string | null,
-  limit: number,
-): Promise<string[]> {
-  await lockMailThreadMutation(client);
-  const { rows } = await client.query<{ message_id: string }>(
-    `SELECT message_id
-       FROM mail_message_meta
-      WHERE thread_id IS NOT NULL AND ($1::text IS NULL OR message_id > $1::text)
-      GROUP BY message_id
-     HAVING COUNT(DISTINCT mailbox_item_id) > 1 AND COUNT(DISTINCT thread_id) > 1
-      ORDER BY message_id
-      LIMIT $2`,
-    [afterMessageId, limit],
-  );
-  return rows.map((row) => row.message_id);
-}
-
-/**
- * Locks every row of one `Message-ID` and returns its distinct thread ids lowest first, the order `resolveThreadId`
- * picks a merge target by. Fewer than two means nothing to merge.
- */
-export async function lockMailMessageThreads(client: PoolClient, messageId: string): Promise<string[]> {
-  await lockMailThreadMutation(client);
-  const { rows } = await client.query<{ thread_id: string | null }>(
-    `SELECT thread_id FROM mail_message_meta WHERE message_id = $1 ORDER BY thread_id FOR UPDATE`,
-    [messageId],
-  );
-  const threadIds = new Set<string>();
-  for (const row of rows) if (row.thread_id) threadIds.add(row.thread_id);
-  return [...threadIds];
 }

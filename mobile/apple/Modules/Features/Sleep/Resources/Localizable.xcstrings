@@ -2561,22 +2561,6 @@
         }
       }
     },
-    "sleep.trigger.off" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Turn on the sleep plan to see the notifications."
-          }
-        },
-        "cs" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Zapni plán spánku, aby oznámení chodila."
-          }
-        }
-      }
-    },
     "sleep.trigger.guide.title" : {
       "localizations" : {
         "en" : {

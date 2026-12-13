@@ -8,6 +8,10 @@ import Foundation
 @MainActor
 final class SleepViewModel: ObservableObject {
 
+    // MARK: - Constants
+    /// The write of the settings and the overview read after it each take up to the 30 s request timeout.
+    private static let commitWaitLimit = Duration.seconds(90)
+
     // MARK: - Dependencies
     private let model: any SleepScreenModel
 
@@ -34,10 +38,9 @@ final class SleepViewModel: ObservableObject {
     /// view model alive meanwhile, because releasing it closes the shared ViewModel and with it the write.
     func commitSettings() async {
         model.send(.commitSettings)
-        var waited = 0
-        while model.state.saving, waited < 150 {
+        let deadline = ContinuousClock.now + Self.commitWaitLimit
+        while model.state.saving, ContinuousClock.now < deadline {
             do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
-            waited += 1
         }
     }
 

@@ -36,12 +36,6 @@ type BreadcrumbEntry = NonNullable<
 >[number];
 
 /**
- * The only implementation of `GenericApplicationPort`, built solely over `packages/data`'s public
- * entry points (`createChokePoint`, `createDocStore`, `searchItemGroups`), never a store or SQL.
- * It is transport-agnostic; a composition root builds one per `Pool`.
- */
-
-/**
  * Maps the caller identity to the choke point's `Actor`; an agent is identified by carrying
  * `agentProjectItemId`. Exported for the gateway's approval executor and preflight.
  */
@@ -67,6 +61,12 @@ function paginate<T extends { id: string }>(rows: readonly T[], cursor: string |
   return { items: windowRows, nextCursor };
 }
 
+/**
+ * The only implementation of `GenericApplicationPort`, built solely over `@alldots/data`'s public
+ * entry points (the choke point, the doc store, `searchItemGroups` and the journal and reader
+ * helpers it runs in `withTransaction`), with no deep import of a store file and no SQL of its own.
+ * It is transport-agnostic; a composition root builds one per `Pool`.
+ */
 export function createGenericApplicationService(
   pool: Pool,
   resolver: CollectionMetadataResolver,
@@ -255,6 +255,15 @@ export function createGenericApplicationService(
 
     async deleteProperty(actor, input) {
       return chokePoint.deleteProperty(input.propertyId, actor.userId, schemaReaderOf(actor));
+    },
+
+    async deletePropertyWithDatabase(actor, input) {
+      const { property, database } = await chokePoint.deletePropertyWithDatabase(
+        input.propertyId,
+        actor.userId,
+        schemaReaderOf(actor),
+      );
+      return { property, database };
     },
 
     async addPropertyOption(actor, input) {
@@ -633,31 +642,40 @@ export function createGenericApplicationService(
               closedDatabaseIds: await listClosedAppModuleDatabaseIds(client, { lock: "" }),
             }));
       let hostedByPagesDatabase = false;
-      const breadcrumbs = await Promise.all(
-        path
-          .filter((entry) => !closedDatabaseIds.has(entry.databaseId))
-          .map(async (entry): Promise<BreadcrumbEntry> => {
-            if (unreadableDatabaseIds.has(entry.databaseId)) {
-              return { itemId: entry.id, title: "", databaseKey: null, hidden: true };
-            }
-            const database = await chokePoint.getDatabase(entry.databaseId);
-            const properties = await chokePoint.listProperties(entry.databaseId);
+      const shownPath = path.filter((entry) => !closedDatabaseIds.has(entry.databaseId));
+      const readableDatabaseIds = [...new Set(shownPath.map((entry) => entry.databaseId))].filter(
+        (databaseId) => !unreadableDatabaseIds.has(databaseId),
+      );
+      const databaseById = new Map(
+        await Promise.all(
+          readableDatabaseIds.map(async (databaseId) => {
+            const database = await chokePoint.getDatabase(databaseId);
+            const properties = await chokePoint.listProperties(databaseId);
             const titleKey = properties
               .filter((property) => property.type === "title")
               .map((property) => property.key)
               .sort()[0];
-            const titleValue = entry.properties[titleKey ?? "name"];
-            const title = typeof titleValue === "string" ? titleValue : "";
-            if (entry.id === item.id) hostedByPagesDatabase = database?.ownerModuleId === PAGES_MODULE_ID;
-            const journal =
-              database?.ownerModuleId === "journal" &&
-              typeof entry.properties.type === "string" &&
-              typeof entry.properties.period === "string"
-                ? { type: entry.properties.type, period: entry.properties.period }
-                : undefined;
-            return { itemId: entry.id, title, databaseKey: database?.key ?? null, ...(journal ? { journal } : {}) };
+            return [databaseId, { database, titleKey }] as const;
           }),
+        ),
       );
+      const breadcrumbs = shownPath.map((entry): BreadcrumbEntry => {
+        const resolved = databaseById.get(entry.databaseId);
+        if (resolved === undefined) {
+          return { itemId: entry.id, title: "", databaseKey: null, hidden: true };
+        }
+        const { database, titleKey } = resolved;
+        const titleValue = entry.properties[titleKey ?? "name"];
+        const title = typeof titleValue === "string" ? titleValue : "";
+        if (entry.id === item.id) hostedByPagesDatabase = database?.ownerModuleId === PAGES_MODULE_ID;
+        const journal =
+          database?.ownerModuleId === "journal" &&
+          typeof entry.properties.type === "string" &&
+          typeof entry.properties.period === "string"
+            ? { type: entry.properties.type, period: entry.properties.period }
+            : undefined;
+        return { itemId: entry.id, title, databaseKey: database?.key ?? null, ...(journal ? { journal } : {}) };
+      });
       // A Pages item always has breadcrumbs, even the one-element trail of a page whose parent is missing or trashed.
       const hasTrail = breadcrumbs.length > 1 || breadcrumbs[0]?.journal || hostedByPagesDatabase;
       return { ...summary, breadcrumbs: hasTrail ? breadcrumbs : null };

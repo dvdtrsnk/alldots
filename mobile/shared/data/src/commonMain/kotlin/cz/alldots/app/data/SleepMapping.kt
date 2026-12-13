@@ -20,8 +20,11 @@ internal val SOUNDS = mapOf(
 
 internal fun RepositoryResult<List<SleepStoredItem>>.mapSettings(): RepositoryResult<SleepSettings> = when (this) {
     is RepositoryResult.Failure -> this
-    is RepositoryResult.Content -> value.firstOrNull()?.toSettings()?.let { RepositoryResult.Content(it) }
-        ?: RepositoryResult.Failure(FailureKind.NOT_FOUND)
+    is RepositoryResult.Content -> when (val first = value.firstOrNull()) {
+        null -> RepositoryResult.Failure(FailureKind.NOT_FOUND)
+        else -> first.toSettings()?.let { RepositoryResult.Content(it) }
+            ?: RepositoryResult.Failure(FailureKind.INVALID_DATA)
+    }
 }
 
 internal fun RepositoryResult<List<SleepStoredItem>>.mapPlans(): RepositoryResult<List<SleepPlan>> = when (this) {

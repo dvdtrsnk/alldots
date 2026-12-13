@@ -61,10 +61,10 @@ final class CalendarItemTransferTests: XCTestCase {
         XCTAssertTrue(span.contains("DTEND;VALUE=DATE:20270101"))
     }
 
-    func testATaskWithoutAnEndLastsAQuarterOfAnHourAndSaysItIsATask() {
+    func testATaskWithoutAnEndLastsHalfAnHourAndSaysItIsATask() {
         let all = lines(transfer(isTask: true, timeFrom: 14 * 60, timeTo: nil))
         XCTAssertTrue(all.contains("DTSTART:20261208T130000Z"))
-        XCTAssertTrue(all.contains("DTEND:20261208T131500Z"))
+        XCTAssertTrue(all.contains("DTEND:20261208T133000Z"))
         XCTAssertTrue(all.contains("TRANSP:TRANSPARENT"))
         XCTAssertTrue(all.contains { $0.hasPrefix("CATEGORIES:") })
         XCTAssertTrue(all.contains { $0.hasPrefix("DESCRIPTION:") })

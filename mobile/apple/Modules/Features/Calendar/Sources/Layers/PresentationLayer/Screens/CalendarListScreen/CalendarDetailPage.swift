@@ -50,6 +50,12 @@ struct CalendarDetailPage: View {
         .onChange(of: nameFocused) { _, focused in
             if !focused { commitName() }
         }
+        // A name stored elsewhere replaces a draft the person is not editing, so leaving sends nothing over it.
+        .onChange(of: calendar.name) { _, stored in
+            guard !nameFocused else { return }
+            name = stored
+            sentName = nil
+        }
         .onDisappear(perform: commitName)
     }
 }
@@ -109,6 +115,7 @@ private extension CalendarDetailPage {
                     .contentShape(Rectangle())
                 }
                 .listRowButton()
+                .disabled(busy)
                 .accessibilityAddTraits(selected ? .isSelected : [])
                 .accessibilityIdentifier(CalendarSheetIdentifiers.calendarColor(swatch.key))
             }
@@ -138,7 +145,7 @@ private extension CalendarDetailPage {
             .contentShape(Rectangle())
         }
         .listRowButton()
-        .disabled(calendar.usesRemoteColor)
+        .disabled(busy || calendar.usesRemoteColor)
         .accessibilityAddTraits(calendar.usesRemoteColor ? .isSelected : [])
         .accessibilityIdentifier(CalendarSheetIdentifiers.calendarsRemoteColor)
     }
@@ -148,6 +155,7 @@ private extension CalendarDetailPage {
             Toggle(isOn: notify) {
                 Text("calendars.detail.notify", tableName: "Sheets", bundle: .module)
             }
+            .disabled(busy)
             .accessibilityLabel(Text("calendars.detail.notify.a11y", tableName: "Sheets", bundle: .module))
             .accessibilityIdentifier(CalendarSheetIdentifiers.calendarsNotify)
         } footer: {

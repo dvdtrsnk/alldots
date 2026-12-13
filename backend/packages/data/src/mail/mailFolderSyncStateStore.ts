@@ -315,10 +315,6 @@ export async function recordClientBackfill(
   return { backfillBelowUid: row.backfill_below_uid, leaseUntil: row.client_backfill_lease_until };
 }
 
-export async function recordFolderSyncError(client: Queryable, itemId: string, error: string): Promise<void> {
-  await client.query(`UPDATE mail_folder_sync_state SET last_error = $2 WHERE item_id = $1`, [itemId, error]);
-}
-
 /** Deletes the sync state of every folder related to the mailbox, trashed folders included; returns the row count. */
 export async function deleteMailFolderSyncStatesOfMailbox(
   client: Queryable,

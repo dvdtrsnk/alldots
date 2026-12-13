@@ -81,14 +81,16 @@ final class MailViewModelTests: XCTestCase {
         viewModel.send(.toggleFlag)
         viewModel.send(.move(.archive))
         viewModel.send(.sendDraft(body: "Text"))
+        viewModel.send(.editDraft(body: "Edited"))
         viewModel.send(.loadBody(emailId: "e1"))
         viewModel.send(.saveAttachment(emailId: "e1", attachmentId: "a1"))
         viewModel.send(.open(.file(fileItemId: "f1")))
         XCTAssertEqual(
             model.actions,
             [
-                .toggleFlag, .move(.archive), .sendDraft(body: "Text"), .loadBody(emailId: "e1"),
-                .saveAttachment(emailId: "e1", attachmentId: "a1"), .open(.file(fileItemId: "f1"))
+                .toggleFlag, .move(.archive), .sendDraft(body: "Text"), .editDraft(body: "Edited"),
+                .loadBody(emailId: "e1"), .saveAttachment(emailId: "e1", attachmentId: "a1"),
+                .open(.file(fileItemId: "f1"))
             ]
         )
         let observer = Task { await viewModel.observe() }

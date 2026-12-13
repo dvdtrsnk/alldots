@@ -10,12 +10,13 @@ import {
   setProjectMcpGrantForAgentPage,
   suggestMcpToolLabels,
   syncMcpServerTools,
+  ValidationError,
 } from "@alldots/data";
 import type { Pool } from "pg";
 import { toPublicErrorBody } from "./adapter/errorContract.js";
 import { assertUuid, requireJsonObjectBody } from "./adapter/requestValidation.js";
 import { PayloadTooLargeError, readJsonBody, sendJson } from "./adapter/http.js";
-import { runInTenant, type AiGatewayClientPort } from "@alldots/shared";
+import { isRiskClass, RISK_CLASSES, runInTenant, type AiGatewayClientPort } from "@alldots/shared";
 import { authenticateRequest } from "./authHandler.js";
 import { logger } from "./logger.js";
 
@@ -98,9 +99,8 @@ export function createMcpAgentPageRequestListener(pool: Pool, gateway?: AiGatewa
           const riskClass = "riskClass" in body ? body.riskClass : undefined;
           const requiresApproval = "requiresApproval" in body ? body.requiresApproval : undefined;
           const rawLabel = "displayLabel" in body ? body.displayLabel : undefined;
-          if (riskClass !== undefined && typeof riskClass !== "string") {
-            sendJson(res, 400, { error: "'riskClass' must be a string" });
-            return;
+          if (riskClass !== undefined && !(typeof riskClass === "string" && isRiskClass(riskClass))) {
+            throw new ValidationError(`'riskClass' must be one of: ${RISK_CLASSES.join(", ")}`, { field: "riskClass" });
           }
           if (requiresApproval !== undefined && typeof requiresApproval !== "boolean") {
             sendJson(res, 400, { error: "'requiresApproval' must be a boolean" });

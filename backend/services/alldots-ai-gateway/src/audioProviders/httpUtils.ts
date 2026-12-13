@@ -28,3 +28,10 @@ export async function readJsonBodyWithSizeCap(res: Response, providerName: strin
     throw new AudioProviderCallError(`${providerName} response body was not valid JSON`);
   }
 }
+
+/** Releases the connection of an error response before reporting it. */
+export async function throwHttpFailure(res: Response, message: string): Promise<never> {
+  // A cancel error must not replace the failure reported below.
+  await res.body?.cancel().catch(() => {});
+  throw new AudioProviderCallError(message);
+}

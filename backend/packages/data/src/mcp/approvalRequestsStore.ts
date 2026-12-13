@@ -545,17 +545,20 @@ export async function listApprovalRequestStatesByIdsForOwner(
   return rows.map(rowToApprovalRequestState);
 }
 
+const MAX_PENDING_APPROVAL_REQUESTS = 100;
+
 /**
- * Oldest first. Decided requests never appear, and neither do the requests that name what a disabled app module hides:
- * they are kept and listed again once the app module is on.
+ * The oldest `MAX_PENDING_APPROVAL_REQUESTS`, oldest first. Decided requests never appear, and neither do the requests
+ * that name what a disabled app module hides: they are kept and listed again once the app module is on.
  */
 export async function listPendingApprovalRequests(client: Queryable, ownerUserId: string): Promise<ApprovalRequest[]> {
   const { rows } = await client.query<ApprovalRequestRow>(
     `SELECT ar.* FROM approval_requests ar
        JOIN agent_runs r ON r.id = ar.agent_run_id
       WHERE ar.status = 'pending' AND r.actor_user_id = $1 AND NOT ${approvalRequestClosedSql("ar")}
-      ORDER BY ar.requested_at ASC`,
-    [ownerUserId],
+      ORDER BY ar.requested_at ASC
+      LIMIT $2`,
+    [ownerUserId, MAX_PENDING_APPROVAL_REQUESTS],
   );
   return rows.map(rowToApprovalRequest);
 }

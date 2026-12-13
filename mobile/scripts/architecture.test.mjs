@@ -183,6 +183,14 @@ describe("ARCH-APPLE", () => {
     assertViolations(root, ["ARCH-APPLE"], /DesignSystem imports CoreBluetooth, which is no system module, target or external module/);
   });
 
+  it("fails an import of UIKit or AppKit, which a module reaches through SwiftUI", () => {
+    for (const framework of ["UIKit", "AppKit"]) {
+      const root = copyOfTree();
+      replace(root, "apple/Modules/Core/DesignSystem/Sources/StatusView.swift", "import SwiftUI\n", `import SwiftUI\nimport ${framework}\n`);
+      assertViolations(root, ["ARCH-APPLE"], new RegExp(`DesignSystem imports ${framework}, which is no system module, target or external module`));
+    }
+  });
+
   it("fails a project dependency the policy does not allow", () => {
     const root = copyOfTree();
     replace(root, `${AUTH_MODULE}/Project.swift`, '.project(target: "DesignSystem", path: "../../Core/DesignSystem"),', '.project(target: "DesignSystem", path: "../../Core/DesignSystem"),\n                .project(target: "Dependencies", path: "../../Core/Dependencies"),');

@@ -38,4 +38,47 @@ final class RepeatRuleDraftTests: XCTestCase {
         XCTAssertEqual(yearly.month, 3)
         XCTAssertEqual(yearly.day, 8)
     }
+
+    // MARK: - Choosing the basis
+    func testChoosingAfterCompletionForSpecificDatesSwitchesToADailyRepeatThatSavesAsFloating() {
+        let dates = RepeatRule(frequency: .dates, dates: ["2027-12-01"])
+        let rule = RepeatRuleDraft.settingBasis(dates, afterCompletion: true, date: taskDay)
+
+        XCTAssertEqual(rule.frequency, .daily)
+        XCTAssertTrue(rule.afterCompletion)
+        let saved = RepeatRuleDraft.normalized(rule, ending: .never, pickedDates: [], start: taskDay)
+        XCTAssertEqual(saved.frequency, .daily)
+        XCTAssertTrue(saved.afterCompletion)
+    }
+
+    func testChoosingTheBasisKeepsTheFrequencyOtherwise() {
+        let dates = RepeatRule(frequency: .dates, dates: ["2027-12-01"])
+        XCTAssertEqual(RepeatRuleDraft.settingBasis(dates, afterCompletion: false, date: taskDay).frequency, .dates)
+
+        let weekly = RepeatRule(frequency: .weekly, weekdays: [4])
+        let floating = RepeatRuleDraft.settingBasis(weekly, afterCompletion: true, date: taskDay)
+        XCTAssertEqual(floating.frequency, .weekly)
+        XCTAssertTrue(floating.afterCompletion)
+        XCTAssertFalse(RepeatRuleDraft.settingBasis(floating, afterCompletion: false, date: taskDay).afterCompletion)
+    }
+
+    // MARK: - Specific dates
+    func testASpecificDateIsPickedAndSavedAsTheSameGregorianDay() throws {
+        let picked = try XCTUnwrap(RepeatRuleDraft.components("2026-12-10"))
+        XCTAssertEqual(picked.calendar?.identifier, .gregorian)
+
+        let rule = RepeatRule(frequency: .dates)
+        let saved = RepeatRuleDraft.normalized(rule, ending: .never, pickedDates: [picked], start: taskDay)
+        XCTAssertEqual(saved.dates, ["2026-12-10"])
+    }
+
+    func testADayPickedInAnotherCalendarIsSavedAsItsGregorianDay() throws {
+        var buddhist = Calendar(identifier: .buddhist)
+        buddhist.timeZone = .current
+        let picked = DateComponents(calendar: buddhist, year: 2569, month: 12, day: 10)
+
+        let rule = RepeatRule(frequency: .dates)
+        let saved = RepeatRuleDraft.normalized(rule, ending: .never, pickedDates: [picked], start: taskDay)
+        XCTAssertEqual(saved.dates, ["2026-12-10"])
+    }
 }

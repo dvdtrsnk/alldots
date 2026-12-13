@@ -72,20 +72,12 @@ final class SharedJournalMappingTests: XCTestCase {
     }
 
     // MARK: - Content
-    func testStateMapsThePageAndItsBlocks() {
+    func testStateMapsThePage() {
         let ref = SharedSDK.JournalPageRef(kind: .day, period: "2026-10-16")
-        let block = JournalKotlin.block(index: 2, kind: .todo, runs: [JournalKotlin.run("Boots", bold: true)])
         let state = SharedJournalScreenModel.state(JournalKotlin.state(
-            .content, page: SharedSDK.JournalPageState(ref: ref, blocks: [block])
+            .content, page: SharedSDK.JournalPageState(ref: ref, blocks: [])
         ))
         XCTAssertEqual(state.page?.ref, CoreKit.JournalPageRef(kind: .day, period: "2026-10-16"))
-        XCTAssertEqual(
-            state.page?.blocks,
-            [CoreKit.JournalBlock(
-                index: 2, kind: .todo, indent: 1, done: true, ordinal: 0,
-                runs: [CoreKit.JournalRun(text: "Boots", bold: true)]
-            )]
-        )
     }
 
     func testStateMapsAWeekWithItsPage() {

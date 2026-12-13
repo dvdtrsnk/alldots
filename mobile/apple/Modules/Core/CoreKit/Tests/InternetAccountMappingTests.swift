@@ -143,7 +143,8 @@ final class InternetAccountMappingTests: XCTestCase {
                 id: "m1", name: "Gmail", address: "me@gmail.com", provider: "gmail", syncMode: "imap",
                 mailEnabled: false, calendarsEnabled: true, mail: .off, calendars: .pending,
                 lastSuccessfulSyncAt: "2026-10-19T08:12:00Z", failingSince: "2026-10-19T09:12:00Z",
-                connectionLimit: 3, connectionLimitApplies: true, autonomousSendProjectCount: 1,
+                connectionLimit: 3, connectionLimitApplies: true, minConnectionLimit: 1, maxConnectionLimit: 15,
+                autonomousSendProjectCount: 1,
                 syncedMessageCount: 42, signsInInBrowser: true, canSignInAgain: false, canAllowCalendarAccess: false
             )
         )

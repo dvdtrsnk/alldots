@@ -57,9 +57,9 @@ class HttpSleepRepositoryTest {
     private val bodies = mutableListOf<String>()
 
     private fun repository(
+        storage: InMemorySessionStorage = InMemorySessionStorage().apply { save(StoredSession(SERVER, "tok")) },
         handler: suspend MockRequestHandleScope.(HttpRequestData) -> HttpResponseData,
     ): HttpSleepRepository {
-        val storage = InMemorySessionStorage().apply { save(StoredSession(SERVER, "tok")) }
         val engine = MockEngine { request ->
             requests += request
             bodies += request.body.toByteArray().decodeToString()
@@ -188,6 +188,47 @@ class HttpSleepRepositoryTest {
             }
         }
         assertEquals(FailureKind.NOT_FOUND, assertIs<RepositoryResult.Failure>(repo.overview(null)).kind)
+    }
+
+    @Test
+    fun aSettingsItemThatCannotBeReadIsInvalidData() = runTest {
+        val unknownSound = SETTINGS_ITEM.replace("\"alarmSound\":\"piano\"", "\"alarmSound\":\"chime\"")
+        val missingGoal = SETTINGS_ITEM.replace("\"goalMinutes\":480,", "")
+        for (item in listOf(unknownSound, missingGoal)) {
+            val repo = repository {
+                when (it.path()) {
+                    "/api/databases/db-set/query" -> json("""{"items":[$item]}""")
+                    else -> reads(it)
+                }
+            }
+            assertEquals(FailureKind.INVALID_DATA, assertIs<RepositoryResult.Failure>(repo.overview(null)).kind)
+        }
+    }
+
+    @Test
+    fun theDatabaseIdsAreLookedUpAgainForAnotherSession() = runTest {
+        val storage = InMemorySessionStorage().apply { save(StoredSession(SERVER, "first")) }
+        val repo = repository(storage) { request ->
+            val second = request.headers[HttpHeaders.Authorization] == "Bearer second"
+            when (request.path()) {
+                "/api/schema" -> json(
+                    if (second) SCHEMA.replace("db-set", "db-set2").replace("db-plan", "db-plan2") else SCHEMA,
+                )
+                else -> reads(request)
+            }
+        }
+
+        repo.overview(null)
+        repo.overview(null)
+        assertEquals(1, requests.count { it.path() == "/api/schema" })
+
+        storage.save(StoredSession(SERVER, "second"))
+        requests.clear()
+        repo.overview(null)
+
+        assertEquals(listOf("/api/schema"), requests.map { it.path() }.filter { it == "/api/schema" })
+        assertTrue(requests.any { it.path() == "/api/databases/db-set2/query" })
+        assertTrue(requests.any { it.path() == "/api/databases/db-plan2/query" })
     }
 
     @Test

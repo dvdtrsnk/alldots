@@ -347,6 +347,56 @@ class SleepEditorTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `a commit of the settings made while a plan write runs is written after it`() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val written = sleepOverview(settings = sleepSettings().copy(muteSemp = false))
+        val repository = FakeSleepRepository(sleepContent(), sleepContent(), sleepContent(written))
+        val vm = sleep(repository)
+        runCurrent()
+        vm.onAction(SleepAction.SetSwitch(SleepSwitch.MUTE_SEMP, on = false))
+        vm.onAction(SleepAction.Draft.EditPlan("p2"))
+        vm.onAction(SleepAction.Draft.SetDraftAlarm(on = true))
+        repository.gate = gate
+        vm.onAction(SleepAction.Draft.ConfirmDraft("Name"))
+        vm.onAction(SleepAction.CommitSettings)
+        runCurrent()
+        assertEquals(1, repository.writes.size)
+        repository.gate = null
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(2, repository.writes.size)
+        assertTrue(repository.writes[0].startsWith("plan:p2:"))
+        assertTrue(repository.writes[1].startsWith("settings:"))
+        assertTrue(repository.writes[1].contains("muteSemp=false"))
+        assertFalse(vm.state.value.muteSemp)
+        assertFalse(vm.state.value.saving)
+        vm.close()
+    }
+
+    @Test fun `a draft waiting behind a commit that has nothing to write is still written`() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val written = sleepOverview(settings = sleepSettings().copy(alarmSnooze = false))
+        val repository = FakeSleepRepository(sleepContent(), sleepContent(written))
+        val vm = sleep(repository)
+        runCurrent()
+        repository.gate = gate
+        vm.onAction(SleepAction.SetSwitch(SleepSwitch.ALARM_SNOOZE, on = false))
+        vm.onAction(SleepAction.CommitSettings)
+        runCurrent()
+        vm.onAction(SleepAction.CommitSettings)
+        vm.onAction(SleepAction.Draft.EditPlan("p1"))
+        vm.onAction(SleepAction.Draft.SetDraftAlarm(on = false))
+        vm.onAction(SleepAction.Draft.ConfirmDraft("Name"))
+        repository.gate = null
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(2, repository.writes.size)
+        assertTrue(repository.writes[0].startsWith("settings:"))
+        assertTrue(repository.writes[1].startsWith("plan:p1:"))
+        assertFalse(vm.state.value.saving)
+        vm.close()
+    }
+
     @Test fun `a retry drops the drafts that wait so that they never write after the reload`() = runTest(dispatcher) {
         val gate = CompletableDeferred<Unit>()
         val repository = FakeSleepRepository(sleepContent())

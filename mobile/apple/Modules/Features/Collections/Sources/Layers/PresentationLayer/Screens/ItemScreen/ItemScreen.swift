@@ -69,7 +69,7 @@ private extension ItemScreen {
         }
         .sheet(isPresented: previewBinding) {
             if let preview = state.preview {
-                FilePreviewSheet(preview: preview, format: FieldFormat(), send: viewModel.send)
+                FilePreviewSheet(preview: preview, fields: state.fields, format: FieldFormat(), send: viewModel.send)
             }
         }
         .deletionAlert(state.deletion, title: header.title, names: relatedNames(state), send: viewModel.send)
@@ -129,6 +129,8 @@ struct ItemContent: View {
             RelatedSection(related: state.related, send: send)
             Section {
                 Button(role: .destructive) { send(.deletion(.request)) } label: { Text("item.delete", bundle: .module) }
+                    .listRowButton()
+                    .foregroundStyle(Theme.Colors.destructive)
                     .accessibilityIdentifier(CollectionsIdentifiers.deleteButton)
             }
         }

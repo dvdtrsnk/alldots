@@ -84,6 +84,7 @@ private extension ProjectSettingsSheet {
                         }
                         .contentShape(Rectangle())
                     }
+                    .listRowButton()
                     .foregroundStyle(.primary)
                     .disabled(!status.editable)
                 }

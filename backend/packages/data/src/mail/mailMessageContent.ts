@@ -29,6 +29,7 @@ import {
   MailReauthorizationRequiredError,
 } from "./providerTypes.js";
 import { logger } from "./logger.js";
+import { storableMailText } from "./storableMailText.js";
 
 /** Why a message's content or an attachment's bytes could not be fetched from the provider. */
 export const MAIL_CONTENT_UNAVAILABLE_REASONS = [
@@ -401,8 +402,8 @@ async function fetchAndCacheBody(
   const cached = await withTransaction(pool, (client) =>
     writeMailContentCache(client, {
       itemId: locator.emailId,
-      bodyHtml: body.bodyHtml ?? null,
-      bodyText: body.bodyText ?? null,
+      bodyHtml: body.bodyHtml === undefined ? null : storableMailText(body.bodyHtml),
+      bodyText: body.bodyText === undefined ? null : storableMailText(body.bodyText),
     }),
   );
   // Trashed or purged while the provider answered: answered as an unknown id.

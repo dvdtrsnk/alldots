@@ -473,6 +473,28 @@ describe("page.rename (issue #1725)", () => {
     expect(await parentAuthors(project)).toEqual(authorsBefore);
   });
 
+  it("retitles the parent's block when the requested title is the one the lagging item title still holds", async () => {
+    const { project, checklist } = await projectWithChecklist();
+    const parentDocId = await docIdOf(project);
+    await runInTenant(tenant, () =>
+      mutateDoc(runtime, parentDocId, "user", (doc) =>
+        writeBlock(doc, {
+          id: checklist.blockId,
+          type: "page",
+          pageId: checklist.pageItemId,
+          text: "Edited in the parent",
+        }),
+      ),
+    );
+    expect(await titleOf(checklist.pageItemId)).toBe("Release checklist");
+
+    const renamed = await rename(checklist.pageItemId, "Release checklist");
+
+    expect(renamed.title).toBe("Release checklist");
+    expect((await readBlocks(project))[1]?.text).toEqual([{ insert: "Release checklist" }]);
+    expect(await titleOf(checklist.pageItemId)).toBe("Release checklist");
+  });
+
   it("retitles the first of two blocks that name the page and keeps the caption of the other", async () => {
     const { project, checklist, lastId } = await projectWithChecklist();
     const parentDocId = await docIdOf(project);

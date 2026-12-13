@@ -485,5 +485,23 @@ export function createPropertyOps(deps: Pick<ChokePointDeps, "pool" | "computedK
         return propertyDeleteWithClient(client, id, actingUserId);
       });
     },
+
+    /**
+     * `deleteProperty` that also reads the owning database in the same transaction, for the REST response's
+     * catalog/locale resolution, so a concurrently deleted database cannot fail a delete that already succeeded.
+     */
+    async deletePropertyWithDatabase(
+      id: string,
+      actingUserId?: string,
+      reader?: DatabaseReader,
+    ): Promise<{ property: PropertyRow; database: DatabaseRow }> {
+      return withTransaction(pool, async (client) => {
+        if (reader !== undefined) await assertReaderPropertyWrite(client, reader, id);
+        const property = await propertyDeleteWithClient(client, id, actingUserId);
+        const database = await databasesStore.getDatabase(client, property.databaseId);
+        if (!database) throw new NotFoundError(`Database ${property.databaseId} not found`);
+        return { property, database };
+      });
+    },
   };
 }

@@ -54,15 +54,4 @@ final class SleepTriggerDraftTests: XCTestCase {
         XCTAssertEqual(Set(store.load()), [moved, added])
         XCTAssertTrue(modeOff.isEnabled)
     }
-
-    func testDiscardShowsTheStoresAgain() {
-        let draft = draft()
-        draft.save(SleepShortcutTrigger.sleepModeOn())
-        draft.turnsOffOnStop = true
-        draft.discard()
-
-        XCTAssertNil(draft.sleepModeOn)
-        XCTAssertFalse(draft.turnsOffOnStop)
-        XCTAssertTrue(store.load().isEmpty)
-    }
 }

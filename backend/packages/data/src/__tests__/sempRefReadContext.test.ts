@@ -118,6 +118,25 @@ describe("Semp reference turn reads", () => {
     });
   });
 
+  it("cuts the label of an item with a long title by code points, never between the halves of a pair", async () => {
+    const tenant = await createTestTenant(admin);
+    await runInTenant(tenant, () => seedSystem(runtime));
+    const title = `${"a".repeat(499)}\u{1F600}${"b".repeat(10)}`;
+    const context = await runInTenant(tenant, async () => {
+      const database = await withTransaction(runtime, (client) => getDatabaseByModuleId(client, "projects"));
+      if (!database) throw new Error("Missing projects database");
+      const item = await createChokePoint(runtime).createItem({
+        databaseId: database.id,
+        properties: { name: title },
+      });
+      return withTransaction(runtime, (client) =>
+        readSempRefContext(client, { kind: "item", itemId: item.id, databaseId: database.id }),
+      );
+    });
+    expect(context?.label).not.toMatch(/\p{Surrogate}/u);
+    expect(context?.label).toBe(Array.from(title).slice(0, 500).join(""));
+  });
+
   it("returns the tenant-owned blob ID for a Files reference and refuses foreign references", async () => {
     const tenant = await createTestTenant(admin);
     const foreign = await createTestTenant(admin);

@@ -562,6 +562,19 @@ describe("durable Semp thread history", () => {
     },
   );
 
+  it("refuses a NUL character in the text on both message routes without effects", async () => {
+    const tenant = await createTestTenant(admin);
+    const { token } = await signIn(tenant);
+    const threadId = await chatThread(tenant);
+    const before = await effects(tenant);
+    for (const path of bothRoutes(threadId)) {
+      for (const text of ["hi\u0000", "\u0000", "he\u0000llo"]) {
+        await expectRefused(await send(token, path, { text }), "text", `${path} ${JSON.stringify(text)}`);
+        expect(await effects(tenant)).toEqual(before);
+      }
+    }
+  });
+
   it("accepts owned and trashed item refs and refuses foreign, random and mismatched refs without effects", async () => {
     const tenant = await createTestTenant(admin);
     const { token } = await signIn(tenant);

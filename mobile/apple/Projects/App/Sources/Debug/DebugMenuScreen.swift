@@ -20,6 +20,7 @@ struct DebugMenuScreen: View {
                             .foregroundStyle(Theme.Colors.secondaryText)
                     }
                 }
+                .listRowButton()
                 .accessibilityIdentifier(AppIdentifiers.debugAlarmsRow)
             }
         }

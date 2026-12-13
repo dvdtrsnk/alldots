@@ -76,10 +76,14 @@ extension JournalAxisCell {
     var title: String {
         switch kind {
         case .year: String(year)
-        case .quarter: "Q\(quarter) \(String(format: "%02d", year % 100))"
+        case .quarter: quarterName
         case .month: JournalDates.monthShort(month)
         case .day, .week: "\(JournalDates.weekdayShort(weekday)) \(day)"
         }
+    }
+
+    private var quarterName: String {
+        String(format: String(localized: "journal.quarter", bundle: .module), locale: .current, quarter)
     }
 
     var identifier: String {
@@ -89,9 +93,9 @@ extension JournalAxisCell {
     var accessibilityTitle: String {
         switch kind {
         case .year: String(year)
-        case .quarter: "Q\(quarter) \(year)"
+        case .quarter: "\(quarterName) \(year)"
         case .month: JournalDates.monthTitle(start)
-        case .day, .week: "\(JournalDates.dayTitle(start)) \(year)"
+        case .day, .week: JournalDates.dayTitle(start)
         }
     }
 }

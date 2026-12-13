@@ -1,7 +1,7 @@
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { escapeIdentifier, type Pool, type PoolClient } from "pg";
-import { runAsSystem, runInTenant } from "@alldots/shared";
+import { errorName, runAsSystem, runInTenant } from "@alldots/shared";
 import {
   revokeTenantAppleRefreshTokens,
   unconfiguredAppleTokenRevoker,
@@ -42,10 +42,6 @@ class TenantPurgeInterruptedError extends Error {
     super("Tenant purge interrupted by worker shutdown");
     this.name = "TenantPurgeInterruptedError";
   }
-}
-
-function errorName(err: unknown): string {
-  return err instanceof Error ? err.name : typeof err;
 }
 
 interface PurgeContext {
@@ -262,6 +258,11 @@ async function finalise(ctx: PurgeContext): Promise<void> {
         "DELETE FROM external_sign_in_handoffs WHERE user_id = $1",
         [user.id],
       );
+      // Before the sessions: a completion references the session that started it.
+      const { rowCount: externalSignInCompletions } = await client.query(
+        "DELETE FROM external_sign_in_completions WHERE user_id = $1",
+        [user.id],
+      );
       const { rowCount: externalIdentities } = await client.query(
         "DELETE FROM user_external_identities WHERE user_id = $1",
         [user.id],
@@ -294,6 +295,7 @@ async function finalise(ctx: PurgeContext): Promise<void> {
             externalIdentities: externalIdentities ?? 0,
             externalSignInStates: externalSignInStates ?? 0,
             externalSignInHandoffs: externalSignInHandoffs ?? 0,
+            externalSignInCompletions: externalSignInCompletions ?? 0,
             invitationSignInStates: invitationSignInStates ?? 0,
             sessions: sessions ?? 0,
             resetTokens: resetTokens ?? 0,

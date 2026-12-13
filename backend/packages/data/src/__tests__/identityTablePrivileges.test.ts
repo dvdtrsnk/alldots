@@ -14,7 +14,8 @@ import { UnauthorizedError } from "../errors.js";
  */
 const TEST_ROLE_PASSWORD = randomUUID();
 const IDENTITY_TABLES = ["users", "sessions", "password_reset_tokens", "login_attempts", "tenants"];
-const SIDE_READABLE_IDENTITY_TABLES = ["users", "tenants"];
+const SIDE_READABLE_IDENTITY_TABLES = ["tenants"];
+const SIDE_READABLE_USER_COLUMNS = "id, created_at, email, locale, tenant_id, role, display_name";
 const SIDE_UNREADABLE_IDENTITY_TABLES = ["sessions", "password_reset_tokens", "login_attempts"];
 const SETUP_TOKEN = "setup-token-for-identity-privileges";
 const PASSWORD = "s3cret-password";
@@ -62,6 +63,16 @@ describe("identity table privileges (issue #976)", () => {
   describe("alldots_side", () => {
     it.each(SIDE_READABLE_IDENTITY_TABLES)("can SELECT %s", async (table) => {
       await expect(sidePool.query(`SELECT * FROM ${table} LIMIT 1`)).resolves.toBeDefined();
+    });
+
+    it("can SELECT every column of users except the password hash", async () => {
+      await expect(sidePool.query(`SELECT ${SIDE_READABLE_USER_COLUMNS} FROM users LIMIT 1`)).resolves.toBeDefined();
+    });
+
+    it.each(["password_hash", "*"])("cannot SELECT users.%s", async (column) => {
+      await expect(sidePool.query(`SELECT ${column} FROM users LIMIT 1`)).rejects.toThrow(
+        /permission denied for table users/,
+      );
     });
 
     it.each(SIDE_UNREADABLE_IDENTITY_TABLES)("cannot SELECT %s", async (table) => {

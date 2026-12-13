@@ -7,7 +7,6 @@ struct SempEntryView: View {
 
     // MARK: - Dependencies
     let entry: SempEntry
-    let type: SempThreadType
     let send: (SempThreadAction) -> Void
 
     // MARK: - Body
@@ -215,12 +214,10 @@ private extension SempEntryView {
                 text: "Co mám dnes v plánu?",
                 chips: [SempChip(kind: .task, label: "Odeslat fakturu")]
             ),
-            type: .chat,
             send: { _ in }
         )
         SempEntryView(
             entry: SempEntry(id: "a1", role: .assistant, text: "Dnes tě čeká:\n- **14:00**", canRegenerate: true),
-            type: .chat,
             send: { _ in }
         )
     }

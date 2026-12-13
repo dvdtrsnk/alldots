@@ -9,9 +9,8 @@ const AGENT_GUIDANCE_DRIFT_HEARTBEAT_NAME = "Detect agent guidance drift";
 const AGENT_GUIDANCE_DRIFT_RULE = { kind: "dailyTime", at: "04:30" } as const;
 
 /**
- * The upsert is race-safe through the partial unique index `project_heartbeats_guidance_drift_unique`. Recomputing
- * `next_fire_at` from now is idempotent for the fixed `dailyTime` rule, and the `CASE` replaces it only when the rule,
- * `enabled` or the computed occurrence actually differ.
+ * The upsert is race-safe through the partial unique index `project_heartbeats_guidance_drift_unique`. It recomputes
+ * `next_fire_at` from now, which is idempotent for the fixed `dailyTime` rule.
  */
 export const guidanceDriftHeartbeatStore: GuidanceHeartbeatStore<PoolClient> = {
   async disableDriftHeartbeat(tx, projectItemId) {
@@ -35,13 +34,7 @@ export const guidanceDriftHeartbeatStore: GuidanceHeartbeatStore<PoolClient> = {
          rule = EXCLUDED.rule,
          action_config = EXCLUDED.action_config,
          enabled = true,
-         next_fire_at = CASE
-           WHEN project_heartbeats.rule IS DISTINCT FROM EXCLUDED.rule
-             OR project_heartbeats.enabled IS DISTINCT FROM true
-             OR project_heartbeats.next_fire_at IS DISTINCT FROM EXCLUDED.next_fire_at
-           THEN EXCLUDED.next_fire_at
-           ELSE project_heartbeats.next_fire_at
-         END`,
+         next_fire_at = EXCLUDED.next_fire_at`,
       [
         projectItemId,
         AGENT_GUIDANCE_DRIFT_HEARTBEAT_NAME,

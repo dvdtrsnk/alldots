@@ -340,8 +340,11 @@ private class KeptReads(
         copy: suspend () -> ApiResponse? = { null },
     ): ApiResponse = when (response) {
         is ApiResponse.Success -> {
-            store.answers.keep(account, key, KeptAnswer(response.status, response.body, response.etag), sent.clears)
-            state.locked { state.freshness.kept(account, key, sent.signal) }
+            val kept =
+                store.answers.keep(account, key, KeptAnswer(response.status, response.body, response.etag), sent.clears)
+            state.locked {
+                if (kept) state.freshness.kept(account, key, sent.signal) else state.freshness.unkept(account, key)
+            }
             state.reached()
             response
         }
@@ -534,6 +537,7 @@ internal class Freshness(private val timeSource: TimeSource) {
     var signal = FreshnessStamp(changes = 0, writes = 0)
         private set
     private val kept = HashMap<String, Pair<FreshnessStamp, TimeMark>>()
+    private val unkept = HashSet<String>()
 
     fun changed() {
         signal = signal.copy(changes = signal.changes + 1)
@@ -544,11 +548,19 @@ internal class Freshness(private val timeSource: TimeSource) {
     }
 
     fun kept(account: String, key: String, sentAt: FreshnessStamp) {
+        unkept.remove(freshnessKey(account, key))
         kept[freshnessKey(account, key)] = sentAt to timeSource.markNow()
+    }
+
+    /** The answer of [key] arrived but could not be kept: the answer kept before it is never served online again. */
+    fun unkept(account: String, key: String) {
+        kept.remove(freshnessKey(account, key))
+        unkept.add(freshnessKey(account, key))
     }
 
     fun forgot(account: String, key: String) {
         kept.remove(freshnessKey(account, key))
+        unkept.remove(freshnessKey(account, key))
     }
 
     fun isFresh(account: String, key: String): Boolean {
@@ -560,15 +572,22 @@ internal class Freshness(private val timeSource: TimeSource) {
      * Whether a kept answer that is not fresh may still be given at once, its request going out behind it: when no write
      * went to the server after its request went out (only time or a change on the server made it stale), or, for one
      * this process has not kept (it was read from disk), when this process has written nothing yet. After a write the
-     * read waits, so it shows the write.
+     * read waits, so it shows the write. An answer that arrived but could not be kept is never served at once: the
+     * kept one is older.
      */
     fun servesAtOnce(account: String, key: String): Boolean {
-        val (sentAt, _) = kept[freshnessKey(account, key)] ?: return signal.writes == 0L
-        return sentAt.writes == signal.writes
+        val freshnessKey = freshnessKey(account, key)
+        val sentAt = kept[freshnessKey]?.first
+        return when {
+            freshnessKey in unkept -> false
+            sentAt == null -> signal.writes == 0L
+            else -> sentAt.writes == signal.writes
+        }
     }
 
     fun clear() {
         kept.clear()
+        unkept.clear()
     }
 }
 

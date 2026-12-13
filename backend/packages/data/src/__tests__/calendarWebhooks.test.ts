@@ -17,6 +17,7 @@ import { routeCalendarPushChannel } from "../calendar/sync/calendarPushChannelsS
 import { resolveCalendarSyncIds } from "../calendar/sync/calendarSyncStore.js";
 import { handleGoogleCalendarNotification } from "../calendar/sync/googleChannels.js";
 import { handleGraphCalendarNotification } from "../calendar/sync/graphCalendarSubscriptions.js";
+import { logger } from "../calendar/logger.js";
 import { createChokePoint } from "../chokePoint/chokePoint.js";
 import { storeCredential } from "../credentials/externalCredentialsStore.js";
 import { withTransaction } from "../db/pool.js";
@@ -279,6 +280,7 @@ describe("calendar push channels and webhooks", () => {
   afterEach(() => {
     setCalendarPushRuntime(null);
     vi.useRealTimers();
+    vi.restoreAllMocks();
   });
 
   describe("router functions", () => {
@@ -477,6 +479,29 @@ describe("calendar push channels and webhooks", () => {
       expect(urls).toEqual([GOOGLE_TOKEN_URL, `${GOOGLE_API}/channels/stop`, `${GOOGLE_API}/channels/stop`]);
       expect(providers.requests.slice(1, 3).map((request) => request.body)).toEqual(
         expect.arrayContaining(stored.map((row) => ({ id: row.channel_id, resourceId: row.resource_id }))),
+      );
+    });
+
+    it("removes an account whose credential cannot be decrypted and logs it without the error text", async () => {
+      const accountId = await createSyncedAccount("google", calendarProvider());
+      await maintain(accountId);
+      providers.clear();
+      await admin.query("DELETE FROM tenant_keys WHERE tenant_id = $1", [tenant]);
+      const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+
+      const removed = await runInTenant(tenant, () =>
+        removeMailbox(runtime, accountId, {
+          queueAffinity: createActionQueueAffinity(),
+          cleanupDependencies: { oauth: { gmail: CLIENT }, outboundHttp: providers.fetch },
+        }),
+      );
+
+      expect(removed).toBe(true);
+      expect(await channels(accountId)).toEqual([]);
+      expect(providers.requests).toEqual([]);
+      expect(warn).toHaveBeenCalledWith(
+        { accountItemId: accountId, errorName: "Error" },
+        "A removed account's credential could not be decrypted; its calendar push channels will not be stopped at the provider",
       );
     });
 

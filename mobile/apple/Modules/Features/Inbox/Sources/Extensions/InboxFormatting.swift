@@ -1,3 +1,4 @@
+import CoreKit
 import Foundation
 
 /// Dates and times of the Inbox as the person reads them. The server speaks `yyyy-MM-dd` and `HH:mm`.
@@ -27,8 +28,7 @@ enum InboxFormatting {
 
     /// Today as an ISO day, where the date picker opens when a field has no day yet.
     static func today(now: Date = Date()) -> String {
-        let parts = Calendar.current.dateComponents([.year, .month, .day], from: now)
-        return String(format: "%04d-%02d-%02d", parts.year ?? 1970, parts.month ?? 1, parts.day ?? 1)
+        IsoDay.string(from: now)
     }
 
     /// The day and the time of a capture, `16. 10. 8:12`.

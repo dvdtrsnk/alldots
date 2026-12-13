@@ -12,6 +12,8 @@ private typealias SempBubbleEffect = CoreKit.SempBubbleEffect
 private typealias SempThreadEffect = CoreKit.SempThreadEffect
 private typealias SempThreadStart = CoreKit.SempThreadStart
 private typealias SempRisk = CoreKit.SempRisk
+private typealias SempFinding = CoreKit.SempFinding
+private typealias SempFindingKind = CoreKit.SempFindingKind
 private typealias SempOrigin = CoreKit.SempOrigin
 private typealias SempDecisionState = CoreKit.SempDecisionState
 private typealias SempRunDisplay = CoreKit.SempRunDisplay
@@ -175,6 +177,23 @@ final class SharedSempValueMappingTests: XCTestCase {
                 .map(SempDecisionState.init),
             [.pending, .approving, .rejecting, .queued, .executed, .rejected, .conflict]
         )
+    }
+
+    func testAFindingMapsItsKindAndAnswers() {
+        for (shared, expected) in [
+            (SharedSDK.SempFindingKind.permission, SempFindingKind.permission),
+            (.behavior, .behavior)
+        ] {
+            let finding = SharedSDK.SempFinding(
+                id: "f1", kind: shared, claim: "Sends mail", blocking: true, canAllow: true, canForbid: false
+            )
+            XCTAssertEqual(
+                SempFinding(finding),
+                SempFinding(
+                    id: "f1", kind: expected, claim: "Sends mail", blocking: true, canAllow: true, canForbid: false
+                )
+            )
+        }
     }
 
     func testRunValuesMap() {

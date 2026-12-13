@@ -98,27 +98,6 @@ describe("the custom routes' mail live-sync control (issues gh-1742 and gh-2030)
     );
   });
 
-  it("refuses startMailbox with a configuration error that names it, bound or not", async () => {
-    const stopped: string[][] = [];
-    const binding = createMailLiveSyncControl(noKeptSessions);
-    const unbound = await caught(binding.control.startMailbox("tenant-1", "mailbox-1"));
-    binding.bind({
-      async restartAccount() {},
-      async stopMailbox(tenantId, mailboxItemId) {
-        stopped.push([tenantId, mailboxItemId]);
-      },
-    });
-    const bound = await caught(binding.control.startMailbox("tenant-1", "mailbox-1"));
-
-    for (const error of [unbound, bound]) {
-      expect(error).toBeInstanceOf(CustomRouteConfigurationError);
-      expect(error.message).toBe(
-        'custom route dependency "mailLiveSync.startMailbox" is not wired in this composition root yet',
-      );
-    }
-    expect(stopped).toEqual([]);
-  });
-
   it.each(["restartAccount", "stopMailbox"] as const)(
     "closes the account's kept IMAP sync session after %s, also when the root refuses it",
     async (call) => {

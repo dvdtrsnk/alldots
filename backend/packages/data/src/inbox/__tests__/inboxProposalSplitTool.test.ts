@@ -473,16 +473,26 @@ describe("inbox.proposal.split agent tool (issue #1939)", () => {
       (cards: ReturnType<typeof taskCards>) => ({ cards: [cards[0], { ...cards[1], target: "bad\u0000" }] }),
     ],
     ["the message", (cards: ReturnType<typeof taskCards>) => ({ cards, message: "bad\u0000" })],
-  ])("refuses a NUL character in %s as a validation error and writes nothing", async (_label, change) => {
-    const fixture = await createCardThread(owner);
-    const before = await snapshot(fixture);
+    [
+      "a property value with a lone surrogate",
+      (cards: ReturnType<typeof taskCards>) => ({
+        cards: withName(cards, "bad\ud800value"),
+      }),
+    ],
+    ["the message with a lone surrogate", (cards: ReturnType<typeof taskCards>) => ({ cards, message: "bad\ud83d" })],
+  ])(
+    "refuses a NUL character or lone surrogate in %s as a validation error and writes nothing",
+    async (_label, change) => {
+      const fixture = await createCardThread(owner);
+      const before = await snapshot(fixture);
 
-    const result = await call(fixture, { proposalId: fixture.cardId, ...change(taskCards(fixture)) });
+      const result = await call(fixture, { proposalId: fixture.cardId, ...change(taskCards(fixture)) });
 
-    expect(result.error).toBe(true);
-    expect(refusalSchema.parse(JSON.parse(result.result))).toMatchObject({ status: 400, field: "cards" });
-    expect(await snapshot(fixture)).toEqual(before);
-  });
+      expect(result.error).toBe(true);
+      expect(refusalSchema.parse(JSON.parse(result.result))).toMatchObject({ status: 400, field: "cards" });
+      expect(await snapshot(fixture)).toEqual(before);
+    },
+  );
 
   it("refuses to split a sibling card, which the thread owns through the same source, and writes nothing", async () => {
     const fixture = await createCardThread(owner);

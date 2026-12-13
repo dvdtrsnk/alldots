@@ -315,9 +315,9 @@ empties the write registries.
 - `getItemPath` (`data/chokePoint/itemReads.ts`) walks ancestors iteratively, per level: a missing
   ancestor ends the walk (no error), a repeated database id ends it (cycle guard), and the chain
   length is capped. Follow this shape for any new hierarchy walk.
-- `item_origins.capture_time_basis` says how `captured_at` is known: `inboxCapture` (verified),
-  `unknown` (null), `legacyUnverified` (estimate). Readers check the basis before treating the value
-  as a capture instant.
+- `item_origins.capture_time_basis` says how `captured_at` is known: `inboxCapture` (a verified
+  capture instant) or `unknown` (`captured_at` is null). Readers check the basis before treating the
+  value as a capture instant.
 
 ## Views
 

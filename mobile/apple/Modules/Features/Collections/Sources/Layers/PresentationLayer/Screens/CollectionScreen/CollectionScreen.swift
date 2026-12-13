@@ -16,6 +16,8 @@ struct CollectionScreen: View {
     @State private var query = ""
     @State private var isNaming = false
     @State private var isImporting = false
+    /// A picked file whose bytes could not be read.
+    @State private var isUnreadable = false
     @State private var hasAppeared = false
     /// The ids of the list's sections whose rows are hidden.
     @State private var collapsed: Set<String> = []
@@ -98,6 +100,11 @@ private extension CollectionScreen {
             } message: { failure in
                 Text(FailureKind.message(for: failure.kind))
             }
+            .alert(Text("collection.writeFailed", bundle: .module), isPresented: $isUnreadable) {
+                Button(role: .cancel) {} label: { Text("collection.writeFailed.ok", bundle: .module) }
+            } message: {
+                Text(FailureKind.message(for: nil))
+            }
     }
 
     @ViewBuilder
@@ -109,9 +116,21 @@ private extension CollectionScreen {
             switch state.layout {
             case .list: list(state, appearance)
             case .gallery:
-                CollectionGalleryView(sections: state.sections, appearance: appearance, open: open)
+                CollectionGalleryView(
+                    sections: state.sections,
+                    appearance: appearance,
+                    hasMore: state.hasMore,
+                    open: open,
+                    send: viewModel.send
+                )
             case .board:
-                CollectionBoardView(sections: state.sections, appearance: appearance, open: open)
+                CollectionBoardView(
+                    sections: state.sections,
+                    appearance: appearance,
+                    hasMore: state.hasMore,
+                    open: open,
+                    send: viewModel.send
+                )
             }
         }
     }
@@ -278,11 +297,13 @@ private extension CollectionScreen {
     func upload(_ result: Result<URL, Error>) {
         guard case .success(let url) = result else { return }
         Task {
-            let picked = try? await Task.detached { try UploadFile.read(url) }.value
-            if let picked {
+            do {
+                let picked = try await Task.detached { try UploadFile.read(url) }.value
                 viewModel.send(
                     .write(.upload(filename: picked.filename, mimeType: picked.mimeType, base64: picked.base64))
                 )
+            } catch {
+                isUnreadable = true
             }
         }
     }

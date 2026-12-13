@@ -131,6 +131,11 @@ describe("MCP run credentials across two tenants (issue #994)", () => {
     return { status: res.status, body: await res.json() };
   }
 
+  /** The answer with the item id the caller itself sent masked, as the error echoes it. */
+  function answerWithoutId(answer: { status: number; body: unknown }, itemId: string): unknown {
+    return JSON.parse(JSON.stringify(answer).replaceAll(itemId, "<requested>"));
+  }
+
   it("validates Inbox capture and type creates through authenticated MCP without retaining rejected rows", async () => {
     await runInTenant(tenantA, () => seedSystem(pool));
     const user = await createUserIn(tenantA);
@@ -338,9 +343,12 @@ describe("MCP run credentials across two tenants (issue #994)", () => {
     const a = await mintCredentialIn(tenantA, aUser.id);
     const b = await mintCredentialIn(tenantB, bUser.id);
 
+    const unknownId = randomUUID();
     const foreignGet = await callTool(a.token, "alldots.item.get", { itemId: b.projectItemId });
-    const unknownGet = await callTool(a.token, "alldots.item.get", { itemId: randomUUID() });
-    expect(foreignGet).toEqual(unknownGet);
+    const unknownGet = await callTool(a.token, "alldots.item.get", { itemId: unknownId });
+    expect(foreignGet.status).toBe(200);
+    expect(foreignGet.body).toMatchObject({ error: { code: -32000, data: { code: "not_found" } } });
+    expect(answerWithoutId(foreignGet, b.projectItemId)).toEqual(answerWithoutId(unknownGet, unknownId));
 
     const databaseId = await runInTenant(tenantA, async () => {
       const { rows } = await withTransaction(pool, (client) =>
@@ -395,8 +403,11 @@ describe("MCP run credentials across two tenants (issue #994)", () => {
     expect(invalid.status).toBe(200);
     expect(invalid.body).toMatchObject({ error: { code: -32602, data: { field: "color" } } });
     expect((await runInTenant(tenantA, () => cp.getItem(own.databaseId, own.id)))?.properties.color).toBe("#FF3B30");
+    const missingId = randomUUID();
     const foreignResult = await patch(foreign.id, "#ff3b30", foreign.version);
-    expect(foreignResult).toEqual(await patch(randomUUID(), "#ff3b30", foreign.version));
+    expect(answerWithoutId(foreignResult, foreign.id)).toEqual(
+      answerWithoutId(await patch(missingId, "#ff3b30", foreign.version), missingId),
+    );
     expect((await runInTenant(tenantB, () => cp.getItem(foreign.databaseId, foreign.id)))?.properties.color).toBe(
       "#FF3B30",
     );
@@ -540,10 +551,11 @@ describe("MCP run credentials across two tenants (issue #994)", () => {
         properties: { note: "forbidden" },
         ifVersion: foreign.version,
       });
+    const missingId = randomUUID();
     const foreignAttempt = await patchOther(foreign.id);
-    const missingAttempt = await patchOther(randomUUID());
-    expect(foreignAttempt).toEqual(missingAttempt);
-    expect(foreignAttempt.body).toMatchObject({ error: { code: -32601 } });
+    const missingAttempt = await patchOther(missingId);
+    expect(answerWithoutId(foreignAttempt, foreign.id)).toEqual(answerWithoutId(missingAttempt, missingId));
+    expect(foreignAttempt.body).toMatchObject({ error: { code: -32000, data: { code: "not_found" } } });
     const patched = await callTool(credential.token, "alldots.item.patch", {
       itemId: own.id,
       properties: { note: "after" },

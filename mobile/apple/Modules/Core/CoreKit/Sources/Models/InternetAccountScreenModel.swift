@@ -44,6 +44,9 @@ public struct InternetAccountDetail: Equatable, Sendable {
     public let failingSince: String?
     public let connectionLimit: Int
     public let connectionLimitApplies: Bool
+    /// The fewest and the most connections the limit can be stepped to.
+    public let minConnectionLimit: Int
+    public let maxConnectionLimit: Int
     public let autonomousSendProjectCount: Int
     /// The messages downloaded so far while the first mail sync runs.
     public let syncedMessageCount: Int?
@@ -65,6 +68,8 @@ public struct InternetAccountDetail: Equatable, Sendable {
         failingSince: String?,
         connectionLimit: Int,
         connectionLimitApplies: Bool,
+        minConnectionLimit: Int,
+        maxConnectionLimit: Int,
         autonomousSendProjectCount: Int,
         syncedMessageCount: Int? = nil,
         signsInInBrowser: Bool = false,
@@ -84,6 +89,8 @@ public struct InternetAccountDetail: Equatable, Sendable {
         self.failingSince = failingSince
         self.connectionLimit = connectionLimit
         self.connectionLimitApplies = connectionLimitApplies
+        self.minConnectionLimit = minConnectionLimit
+        self.maxConnectionLimit = maxConnectionLimit
         self.autonomousSendProjectCount = autonomousSendProjectCount
         self.syncedMessageCount = syncedMessageCount
         self.signsInInBrowser = signsInInBrowser

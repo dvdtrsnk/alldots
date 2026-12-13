@@ -136,12 +136,23 @@ extension SempFinding {
     init(_ finding: SharedSDK.SempFinding) {
         self.init(
             id: finding.id,
-            kind: finding.kind == .permission ? .permission : .behavior,
+            kind: SempFindingKind(finding.kind),
             claim: finding.claim,
             blocking: finding.blocking,
             canAllow: finding.canAllow,
             canForbid: finding.canForbid
         )
+    }
+}
+
+// MARK: - SempFindingKind
+extension SempFindingKind {
+
+    init(_ kind: SharedSDK.SempFindingKind) {
+        switch kind {
+        case .permission: self = .permission
+        case .behavior: self = .behavior
+        }
     }
 }
 

@@ -4,7 +4,6 @@ import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.RepositoryResult
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.serializer
 
 /** What a backend call answered: a success with its raw body, or the expected failure it maps to. */
@@ -49,6 +48,3 @@ fun ApiResponse.ignoreBody(): RepositoryResult<Unit> = when (this) {
     is ApiResponse.Failure -> RepositoryResult.Failure(kind)
     is ApiResponse.Success -> RepositoryResult.Content(Unit)
 }
-
-/** Parses a success body as a JSON tree, for screens that read open-ended property maps. */
-fun ApiResponse.decodeTree(): RepositoryResult<JsonElement> = decode<JsonElement>()

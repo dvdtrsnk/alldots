@@ -25,6 +25,8 @@ export interface ManifestProperty {
   locked: boolean;
   /** select/multi_select only. */
   options?: ManifestPropertyOption[];
+  /** The stored default of a property that has one. */
+  config?: { default: unknown };
 }
 
 export interface ManifestDatabase {
@@ -108,7 +110,8 @@ export async function generatePermissionManifest(
 
     const dbName = resolveDatabaseName(db.name, db.key, db.id, catalogs, locale);
     const manifestProperties: ManifestProperty[] = properties.map((p) => {
-      // id, type, filterable and the typed config belong to /api/schema, not the manifest.
+      // id, type, filterable and the type-specific config belong to /api/schema; the manifest carries only the
+      // stored `config.default`.
       const { key, name, owner, locked, options, config } = resolveProperty(p, db.key, catalogs, locale);
       return {
         key,

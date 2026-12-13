@@ -211,6 +211,20 @@ describe("voice channel", () => {
     ended = closed(ws);
     expect(await ended).toBe(1008);
   });
+  it.each(["en-US", "EN", "e", "", "čs"])(
+    "refuses a start frame whose language %j is not a two-letter code before the handler runs",
+    async (language) => {
+      await start({ handler });
+      const user = await identity();
+      const ws = await connect(user.session.token);
+      const ended = closed(ws);
+      const errorFrame = message(ws);
+      ws.send(JSON.stringify({ type: "start", language }));
+      expect(JSON.parse(await errorFrame)).toEqual({ type: "error", code: "invalidFrame" });
+      expect(await ended).toBe(1002);
+      expect(lastIdentity).toBeUndefined();
+    },
+  );
   it("closes with the typed asynchronous budget failure and cleans up exactly once", async () => {
     const user = await identity();
     let sender: VoiceSender | undefined;

@@ -88,95 +88,7 @@ extension SharedItemDetailsScreenModel {
     }
 
     static func action(_ action: ItemDetailsAction) -> any SharedSDK.ItemDetailsAction {
-        switch action {
-        case .retry: SharedSDK.ItemDetailsActionRetry.shared
-        case .dismissNotice: SharedSDK.ItemDetailsActionDismissNotice.shared
-        case .loadChoices: SharedSDK.ItemDetailsActionLoadChoices.shared
-        case .setRepeatRule(let rule): SharedSDK.ItemDetailsActionSetRepeatRule(rule: rule.shared)
-        case .toggleDone, .skip, .skipOccurrence, .delete, .deleteFollowing:
-            lifecycleAction(action)
-        case .answerAttendance(let reply, let onlyOccurrence):
-            SharedSDK.ItemDetailsActionAnswerAttendance(reply: reply.shared, onlyOccurrence: onlyOccurrence)
-        case .invite(let invitees, let onlyOccurrence, let mailboxId):
-            SharedSDK.ItemDetailsActionInvite(
-                invitees: invitees.map(\.shared),
-                onlyOccurrence: onlyOccurrence,
-                mailboxId: mailboxId
-            )
-        case .removeAttendee(let address, let onlyOccurrence):
-            SharedSDK.ItemDetailsActionRemoveAttendee(address: address, onlyOccurrence: onlyOccurrence)
-        case .openPerson(let personId):
-            SharedSDK.ItemDetailsActionOpenPerson(personId: personId)
-        case .setSeriesEnd, .applyScope, .cancelScope:
-            seriesAction(action)
-        case .setTitle, .setDescription, .setPlace, .setFlagged, .setReminder, .setRepeat:
-            fieldAction(action)
-        case .setDate, .setTimed, .setEnded, .setTimeFrom, .setTimeTo, .setAllDay:
-            scheduleAction(action)
-        case .selectProject, .togglePerson, .removeFile, .unlink, .relink:
-            relationAction(action)
-        }
-    }
-
-    private static func lifecycleAction(_ action: ItemDetailsAction) -> any SharedSDK.ItemDetailsAction {
-        switch action {
-        case .toggleDone: SharedSDK.ItemDetailsActionToggleDone.shared
-        case .skip: SharedSDK.ItemDetailsActionSkip.shared
-        case .skipOccurrence: SharedSDK.ItemDetailsActionSkipOccurrence.shared
-        case .delete: SharedSDK.ItemDetailsActionDelete.shared
-        default: SharedSDK.ItemDetailsActionDeleteFollowing.shared
-        }
-    }
-
-    private static func seriesAction(_ action: ItemDetailsAction) -> any SharedSDK.ItemDetailsAction {
-        switch action {
-        case .setSeriesEnd(let date): SharedSDK.ItemDetailsActionSetSeriesEnd(date: date)
-        case .applyScope(let scope): SharedSDK.ItemDetailsActionApplyScope(scope: scope.shared)
-        default: SharedSDK.ItemDetailsActionCancelScope.shared
-        }
-    }
-
-    private static func fieldAction(_ action: ItemDetailsAction) -> any SharedSDK.ItemDetailsAction {
-        switch action {
-        case .setTitle(let title): SharedSDK.ItemDetailsActionSetTitle(title: title)
-        case .setDescription(let text): SharedSDK.ItemDetailsActionSetDescription(text: text)
-        case .setPlace(let text): SharedSDK.ItemDetailsActionSetPlace(text: text)
-        case .setFlagged(let flagged): SharedSDK.ItemDetailsActionSetFlagged(flagged: flagged)
-        case .setReminder(let reminder): SharedSDK.ItemDetailsActionSetReminder(reminder: reminder.shared)
-        default: SharedSDK.ItemDetailsActionSetRepeat(repeat: repeatOf(action).shared)
-        }
-    }
-
-    private static func repeatOf(_ action: ItemDetailsAction) -> TaskRepeat {
-        if case .setRepeat(let repeats) = action { return repeats }
-        return .never
-    }
-
-    private static func scheduleAction(_ action: ItemDetailsAction) -> any SharedSDK.ItemDetailsAction {
-        switch action {
-        case .setDate(let date): SharedSDK.ItemDetailsActionSetDate(date: date)
-        case .setTimed(let timed): SharedSDK.ItemDetailsActionSetTimed(timed: timed)
-        case .setEnded(let ended): SharedSDK.ItemDetailsActionSetEnded(ended: ended)
-        case .setTimeFrom(let time): SharedSDK.ItemDetailsActionSetTimeFrom(time: time)
-        case .setTimeTo(let time): SharedSDK.ItemDetailsActionSetTimeTo(time: time)
-        default: SharedSDK.ItemDetailsActionSetAllDay(allDay: allDayOf(action))
-        }
-    }
-
-    private static func allDayOf(_ action: ItemDetailsAction) -> Bool {
-        if case .setAllDay(let allDay) = action { return allDay }
-        return false
-    }
-
-    private static func relationAction(_ action: ItemDetailsAction) -> any SharedSDK.ItemDetailsAction {
-        switch action {
-        case .selectProject(let id): SharedSDK.ItemDetailsActionSelectProject(projectId: id)
-        case .togglePerson(let id): SharedSDK.ItemDetailsActionTogglePerson(personId: id)
-        case .removeFile(let id): SharedSDK.ItemDetailsActionRemoveFile(fileId: id)
-        case .unlink(let value): SharedSDK.ItemDetailsActionUnlink(value: value.shared)
-        case .relink(let value): SharedSDK.ItemDetailsActionRelink(value: value.shared)
-        default: SharedSDK.ItemDetailsActionRetry.shared
-        }
+        action.shared
     }
 
     static func effect(_ effect: any SharedSDK.ItemDetailsEffect) -> ItemDetailsEffect {
@@ -200,6 +112,55 @@ extension SharedItemDetailsScreenModel {
         case .loading: .loading
         case .ready: .ready
         case .error: .failed
+        }
+    }
+}
+
+// MARK: - Actions
+extension ItemDetailsAction {
+
+    var shared: any SharedSDK.ItemDetailsAction {
+        switch self {
+        case .retry: SharedSDK.ItemDetailsActionRetry.shared
+        case .dismissNotice: SharedSDK.ItemDetailsActionDismissNotice.shared
+        case .loadChoices: SharedSDK.ItemDetailsActionLoadChoices.shared
+        case .setTitle(let title): SharedSDK.ItemDetailsActionSetTitle(title: title)
+        case .toggleDone: SharedSDK.ItemDetailsActionToggleDone.shared
+        case .skip: SharedSDK.ItemDetailsActionSkip.shared
+        case .setDescription(let text): SharedSDK.ItemDetailsActionSetDescription(text: text)
+        case .setPlace(let text): SharedSDK.ItemDetailsActionSetPlace(text: text)
+        case .setFlagged(let flagged): SharedSDK.ItemDetailsActionSetFlagged(flagged: flagged)
+        case .setReminder(let reminder): SharedSDK.ItemDetailsActionSetReminder(reminder: reminder.shared)
+        case .setDate(let date): SharedSDK.ItemDetailsActionSetDate(date: date)
+        case .setTimed(let timed): SharedSDK.ItemDetailsActionSetTimed(timed: timed)
+        case .setEnded(let ended): SharedSDK.ItemDetailsActionSetEnded(ended: ended)
+        case .setTimeFrom(let time): SharedSDK.ItemDetailsActionSetTimeFrom(time: time)
+        case .setTimeTo(let time): SharedSDK.ItemDetailsActionSetTimeTo(time: time)
+        case .setAllDay(let allDay): SharedSDK.ItemDetailsActionSetAllDay(allDay: allDay)
+        case .setRepeat(let repeats): SharedSDK.ItemDetailsActionSetRepeat(repeat: repeats.shared)
+        case .setRepeatRule(let rule): SharedSDK.ItemDetailsActionSetRepeatRule(rule: rule.shared)
+        case .skipOccurrence: SharedSDK.ItemDetailsActionSkipOccurrence.shared
+        case .setSeriesEnd(let date): SharedSDK.ItemDetailsActionSetSeriesEnd(date: date)
+        case .applyScope(let scope): SharedSDK.ItemDetailsActionApplyScope(scope: scope.shared)
+        case .cancelScope: SharedSDK.ItemDetailsActionCancelScope.shared
+        case .selectProject(let id): SharedSDK.ItemDetailsActionSelectProject(projectId: id)
+        case .togglePerson(let id): SharedSDK.ItemDetailsActionTogglePerson(personId: id)
+        case .removeFile(let id): SharedSDK.ItemDetailsActionRemoveFile(fileId: id)
+        case .unlink(let value): SharedSDK.ItemDetailsActionUnlink(value: value.shared)
+        case .relink(let value): SharedSDK.ItemDetailsActionRelink(value: value.shared)
+        case .delete: SharedSDK.ItemDetailsActionDelete.shared
+        case .deleteFollowing: SharedSDK.ItemDetailsActionDeleteFollowing.shared
+        case .answerAttendance(let reply, let onlyOccurrence):
+            SharedSDK.ItemDetailsActionAnswerAttendance(reply: reply.shared, onlyOccurrence: onlyOccurrence)
+        case .invite(let invitees, let onlyOccurrence, let mailboxId):
+            SharedSDK.ItemDetailsActionInvite(
+                invitees: invitees.map(\.shared),
+                onlyOccurrence: onlyOccurrence,
+                mailboxId: mailboxId
+            )
+        case .removeAttendee(let address, let onlyOccurrence):
+            SharedSDK.ItemDetailsActionRemoveAttendee(address: address, onlyOccurrence: onlyOccurrence)
+        case .openPerson(let personId): SharedSDK.ItemDetailsActionOpenPerson(personId: personId)
         }
     }
 }

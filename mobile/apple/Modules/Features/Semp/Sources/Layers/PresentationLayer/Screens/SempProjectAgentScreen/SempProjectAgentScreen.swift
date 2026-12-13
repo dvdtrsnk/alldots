@@ -67,6 +67,7 @@ private extension SempProjectAgentScreen {
                     }
                         .foregroundStyle(Theme.Colors.sempWaiting)
                     Button { viewModel.send(.retry) } label: { Text("semp.action.retry", bundle: .module) }
+                        .listRowButton()
                 }
             }
             if let finding = state.finding { Section { drift(finding) } }

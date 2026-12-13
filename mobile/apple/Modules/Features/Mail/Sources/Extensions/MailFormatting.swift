@@ -47,6 +47,21 @@ enum MailFormatting {
         return date.formatted(style(locale, calendar).day().month(.defaultDigits).hour().minute())
     }
 
+    /// The weekday, day and month of a `yyyy-MM-dd` day, read and written in the calendar's own time zone so the day
+    /// never moves; nil for text that is not a day.
+    static func dueDay(
+        _ iso: String?,
+        calendar: Calendar = .current,
+        locale: Locale = .current
+    ) -> String? {
+        guard let iso else { return nil }
+        let parts = iso.split(separator: "-", omittingEmptySubsequences: false).map { Int($0) }
+        guard parts.count == 3, let year = parts[0], let month = parts[1], let day = parts[2],
+            let date = calendar.date(from: DateComponents(year: year, month: month, day: day))
+        else { return nil }
+        return date.formatted(style(locale, calendar).weekday(.abbreviated).day().month())
+    }
+
     // MARK: - People
     /// Up to two capital letters: the first letters of the first and last word of the name, or the first letter of the
     /// address when the name is empty.

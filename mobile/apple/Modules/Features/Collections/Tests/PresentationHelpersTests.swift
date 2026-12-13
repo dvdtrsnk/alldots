@@ -119,6 +119,33 @@ final class PresentationHelpersTests: XCTestCase {
         XCTAssertEqual(UploadFile.mimeType(of: unknown), "application/octet-stream")
         XCTAssertThrowsError(try UploadFile.read(url.appendingPathExtension("missing")))
     }
+
+    // MARK: - Whole numbers
+    func testAStoredNumberIsWholeOnlyWhenItFitsAnInt() {
+        let cases: [(Double, Int?)] = [
+            (2_025.4, 2_025), (4.6, 5), (-0.0, 0), (1e20, nil), (-1e20, nil), (.infinity, nil), (.nan, nil)
+        ]
+        for (value, whole) in cases {
+            XCTAssertEqual(MediaItemContent.whole(value), whole, "\(value)")
+        }
+    }
+
+    func testANumberOutOfRangeLeavesTheMediaMetaLineInsteadOfTrapping() {
+        func number(_ value: Double) -> FieldView {
+            FieldView(
+                propertyKey: "year",
+                name: "Year",
+                kind: .number,
+                content: .number(value),
+                options: [],
+                editable: true,
+                origin: nil
+            )
+        }
+        XCTAssertEqual(MediaItemContent.text(of: number(2_024.4)), "2024")
+        XCTAssertNil(MediaItemContent.text(of: number(1e30)))
+        XCTAssertNil(MediaItemContent.text(of: number(.nan)))
+    }
 }
 
 // MARK: - Fixtures

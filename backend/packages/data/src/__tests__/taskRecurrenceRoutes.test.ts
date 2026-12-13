@@ -563,6 +563,21 @@ describe("PUT and DELETE /api/tasks/:id/recurrence (issue #1665)", () => {
     ["an unknown mode", { mode: "sometimes", rule: {} }, "mode"],
     ["a mode without a rule", { mode: "fixed" }, "rule"],
     ["a rule outside the schema", { mode: "fixed", rule: { kind: "weekdays", days: [] } }, "rule"],
+    [
+      "a floating interval in days above its limit",
+      { mode: "floating", rule: { unit: "days", n: 3_000_000_000 } },
+      "rule",
+    ],
+    [
+      "a floating interval in weeks above its limit",
+      { mode: "floating", rule: { unit: "weeks", n: 300_000_000 } },
+      "rule",
+    ],
+    [
+      "a floating interval in months above its limit",
+      { mode: "floating", rule: { unit: "months", n: 4_000_000 } },
+      "rule",
+    ],
     ["a date that is no calendar date", { preset: "weekly", date: "2026-02-30" }, "date"],
   ])("refuses %s with 400 naming the field and writes nothing", async (_label, body, field) => {
     const id = await task({ date: "2026-10-22" });

@@ -42,7 +42,7 @@ enum NoteBlockStyle {
         switch type {
         case .text where isOnlyBlock: "noteEditor.placeholder.empty"
         case .text: isEditing ? "noteEditor.placeholder.text" : nil
-        default: typeName(type)
+        case .heading1, .heading2, .heading3, .bullet, .number, .todo, .toggle, .quote, .page: typeName(type)
         }
     }
 
@@ -66,7 +66,7 @@ enum NoteBlockStyle {
         switch type {
         case .heading1: "noteEditor.type.toggleHeading1"
         case .heading2: "noteEditor.type.toggleHeading2"
-        default: "noteEditor.type.toggleHeading3"
+        case .heading3, .text, .bullet, .number, .todo, .toggle, .quote, .page: "noteEditor.type.toggleHeading3"
         }
     }
 }

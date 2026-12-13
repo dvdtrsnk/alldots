@@ -29,7 +29,7 @@ struct InboxToastView: View {
         .glassEffect(.regular.interactive(), in: .capsule)
         .transition(.move(edge: .top).combined(with: .opacity))
         .task(id: result) {
-            try? await Task.sleep(for: .seconds(Self.visibleSeconds))
+            guard (try? await Task.sleep(for: .seconds(Self.visibleSeconds))) != nil else { return }
             send(.dismissResult)
         }
         .accessibilityIdentifier(InboxIdentifiers.toast)

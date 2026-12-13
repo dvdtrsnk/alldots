@@ -132,6 +132,47 @@ final class SempFormatTests: XCTestCase {
         )
     }
 
+    func testEachConflictReasonTheServerSendsHasItsOwnWording() {
+        let reasons: [String: String] = [
+            "approval.conflict.toolUnavailable": "Not done \u{2013} the tool is no longer available",
+            "approval.outcome.failed": "Not done \u{2013} the tool call failed",
+            "approval.conflict.changed": "Not done \u{2013} the data changed meanwhile",
+            "approval.conflict.other": "Not done \u{2013} the data changed meanwhile"
+        ]
+        for (key, label) in reasons {
+            let item = SempApprovalItem(id: "a", decision: .conflict, conflictKey: key)
+            XCTAssertEqual(item.outcomeLabel, label, key)
+        }
+    }
+
+    // MARK: - Run counts
+    func testTheCountsOfARunTakeTheNounFormTheirNumberNeeds() {
+        let steps: [Int: String] = [1: "1 step", 2: "2 steps"]
+        for (count, text) in steps {
+            let chip = SempRunChip(
+                runId: "r", messageId: "m", stepCount: count, durationMs: 0, state: .ok, expanded: false,
+                stepsPhase: .none, steps: []
+            )
+            XCTAssertEqual(chip.stepsText, text)
+        }
+        let approvals: [Int: String] = [1: "1 request", 2: "2 requests"]
+        for (count, text) in approvals {
+            XCTAssertEqual(run(approvals: count, pending: 0).approvalsText, text)
+        }
+        XCTAssertEqual(run(approvals: 2, pending: 1).approvalsText, "Requests: 2, waiting: 1")
+        let usage = SempUsageRow(modelName: "m", calls: 1, inputTokens: 10, outputTokens: 20, costUsd: 0)
+        XCTAssertEqual(usage.detailText, "Calls: 1 \u{00B7} 10 input / 20 output tokens")
+    }
+
+    private func run(approvals: Int, pending: Int) -> SempRunView {
+        SempRunView(
+            id: "r", title: "t", display: .done, trigger: .user, threadId: nil, projectName: nil,
+            startedAt: "2026-10-21T13:24:02.000Z", durationMs: nil, approvalCount: approvals,
+            pendingApprovalCount: pending, errorSummary: nil, canRetry: false, totalCostUsd: 0,
+            costIsEstimate: false, usage: []
+        )
+    }
+
     // MARK: - Bubble
     func testTheBubbleRestsOnTheNearerEdgeAndSnapsIntoCorners() {
         let placement = SempBubblePlacement(size: CGSize(width: 400, height: 800))

@@ -163,7 +163,7 @@ describe("MCP tool sync (issue #125)", () => {
         const item = await createMcpServerItem(contract.connectionConfig);
         await syncMcpServerTools(pool, item.id);
         const first = (await listMcpToolRegistrationsForServer(pool, item.id))[0]!;
-        await setMcpToolRiskClass(pool, first.id, "high");
+        await setMcpToolRiskClass(pool, first.id, "outbound");
         await setMcpToolRequiresApproval(pool, first.id, false);
 
         contract.setTools([
@@ -179,7 +179,7 @@ describe("MCP tool sync (issue #125)", () => {
         expect(resynced.id).toBe(first.id);
         expect(resynced.description).toBe("Updated description");
         expect(resynced.toolSchema).toEqual({ type: "object", properties: { q: { type: "string" } } });
-        expect(resynced.riskClass).toBe("high");
+        expect(resynced.riskClass).toBe("outbound");
         expect(resynced.requiresApproval).toBe(false);
       } finally {
         await contract.stop();

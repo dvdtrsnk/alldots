@@ -99,15 +99,17 @@ describe("round trips of one item write", () => {
       expect(count(write, SETTINGS_DATABASE)).toBeGreaterThan(0);
       expect(await withTransaction(pool, (client) => getSystemTimezone(client))).toBe("America/New_York");
 
-      await expect(
-        withTransaction(pool, (client) =>
-          updateItemWithClient(client, {
-            databaseId: settingsDatabaseId,
-            itemId: settingsItemId,
-            propertiesPatch: { timezone: "Mars/Olympus" },
-          }),
-        ),
-      ).rejects.toBeInstanceOf(ValidationError);
-      expect(await withTransaction(pool, (client) => getSystemTimezone(client))).toBe("America/New_York");
+      for (const refused of ["Mars/Olympus", "system", "UTC+2"]) {
+        await expect(
+          withTransaction(pool, (client) =>
+            updateItemWithClient(client, {
+              databaseId: settingsDatabaseId,
+              itemId: settingsItemId,
+              propertiesPatch: { timezone: refused },
+            }),
+          ),
+        ).rejects.toBeInstanceOf(ValidationError);
+        expect(await withTransaction(pool, (client) => getSystemTimezone(client))).toBe("America/New_York");
+      }
     }));
 });

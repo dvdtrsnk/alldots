@@ -28,6 +28,7 @@ import {
   toManifestLocale,
   type AgentRunReplyScope,
   type AgentRunRow,
+  describeModuleToolFailure,
 } from "@alldots/data";
 import type { Pool, PoolClient } from "pg";
 import type { ModuleRegistry } from "@alldots/module-registry";
@@ -65,6 +66,10 @@ function parseMintMcpCredentialBody(body: unknown): { projectItemId: string; cap
   }
   if (parsed.task !== undefined && typeof parsed.task !== "string") {
     throw new ValidationError("'task' must be a string when present");
+  }
+  // Postgres refuses a NUL in a text value.
+  if (parsed.task?.includes("\u0000")) {
+    throw new ValidationError("'task' must not contain a NUL character", { field: "task" });
   }
   return { projectItemId, capabilities: parsed.capabilities, task: parsed.task };
 }
@@ -337,7 +342,10 @@ export function createAgentRunRequestListener(pool: Pool, moduleRegistry?: Modul
         sendJson(res, err.status, toPublicErrorBody(err));
         return;
       }
-      logger.error({ err, method: req.method, path: url.pathname }, "Unexpected error handling request");
+      logger.error(
+        { ...describeModuleToolFailure(err), method: req.method, path: url.pathname },
+        "Unexpected error handling request",
+      );
       sendJson(res, 500, { error: "Internal server error" });
     }
   }
@@ -349,7 +357,7 @@ export function createAgentRunRequestListener(pool: Pool, moduleRegistry?: Modul
    */
   return function handleRequestSafely(req: IncomingMessage, res: ServerResponse): void {
     handleRequest(req, res).catch((err: unknown) => {
-      logger.error({ err }, "Unhandled error in the request listener");
+      logger.error(describeModuleToolFailure(err), "Unhandled error in the request listener");
       if (res.headersSent) {
         res.end();
         return;

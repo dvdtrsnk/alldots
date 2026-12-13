@@ -109,15 +109,26 @@ const filterConditionSchema = z.union([
   z.object({ type: z.enum(["relation_is_empty", "relation_is_not_empty"]), property }).strict(),
 ]);
 
-/** zod needs an explicit `z.ZodType` plus `z.lazy` for a self-referential schema. */
-export const filterNodeSchema: z.ZodType<FilterNode> = z.lazy(() =>
-  z.union([
+/**
+ * Unrolled into `MAX_FILTER_DEPTH` levels instead of a `z.lazy` self-reference, which has no depth bound: a few
+ * thousand nested `not`/`and`/`or` levels overflow the stack. A deeper tree fails validation (400); `nodes` is capped
+ * to bound fan-out per level.
+ */
+const MAX_FILTER_DEPTH = 8;
+const MAX_FILTER_NODES_PER_LEVEL = 20;
+
+function buildFilterNodeSchema(remainingDepth: number): z.ZodType<FilterNode> {
+  if (remainingDepth <= 0) return filterConditionSchema;
+  const child = buildFilterNodeSchema(remainingDepth - 1);
+  return z.union([
     filterConditionSchema,
-    z.object({ type: z.literal("and"), nodes: z.array(filterNodeSchema).min(1) }),
-    z.object({ type: z.literal("or"), nodes: z.array(filterNodeSchema).min(1) }),
-    z.object({ type: z.literal("not"), node: filterNodeSchema }),
-  ]),
-);
+    z.object({ type: z.literal("and"), nodes: z.array(child).min(1).max(MAX_FILTER_NODES_PER_LEVEL) }),
+    z.object({ type: z.literal("or"), nodes: z.array(child).min(1).max(MAX_FILTER_NODES_PER_LEVEL) }),
+    z.object({ type: z.literal("not"), node: child }),
+  ]);
+}
+
+export const filterNodeSchema: z.ZodType<FilterNode> = buildFilterNodeSchema(MAX_FILTER_DEPTH);
 
 export function parseFilterNode(raw: unknown): FilterNode {
   const result = filterNodeSchema.safeParse(raw);

@@ -23,6 +23,8 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -370,6 +372,31 @@ class HttpAuthRepositoryTest {
         )
         assertTrue(requests.all { it.headers[HttpHeaders.Authorization] == "Bearer tok" })
         assertNull(subscriptions.load())
+        assertEquals(SessionStatus.SignedOut, repo.status.value)
+    }
+
+    @Test
+    fun signOutEndsTheSessionOnTheServerEvenWhenTheCallerIsCancelledOnceTheDeviceForgotIt() = runTest {
+        val storage = InMemorySessionStorage().apply { save(StoredSession("https://s.example", "tok")) }
+        val subscriptions = InMemoryPushSubscriptionStorage().apply { save("sub-1") }
+        lateinit var caller: Job
+        val repo = repository(
+            storage,
+            sessionEnded = { caller.cancel() },
+            endingSession = { ending -> RevokePushSubscription(HttpPushRepository(ending), subscriptions)() },
+        ) { json("""{"revoked":true}""") }
+
+        caller = launch { repo.signOut() }
+        caller.join()
+
+        assertEquals(
+            listOf(
+                "https://s.example/api/push-subscriptions/sub-1/revoke",
+                "https://s.example/api/auth/logout",
+            ),
+            requests.map { it.url.toString() },
+        )
+        assertNull(storage.load())
         assertEquals(SessionStatus.SignedOut, repo.status.value)
     }
 

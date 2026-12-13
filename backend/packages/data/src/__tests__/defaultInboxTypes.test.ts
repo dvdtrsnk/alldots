@@ -4,6 +4,7 @@ import { z } from "zod";
 import { runInTenant } from "@alldots/shared";
 import { createPool, withTransaction } from "../db/pool.js";
 import { createUser } from "../auth/usersStore.js";
+import { createChokePoint } from "../chokePoint/chokePoint.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { createViewTypeRegistry } from "../chokePoint/viewTypeRegistry.js";
 import { ValidationError } from "../errors.js";
@@ -15,7 +16,7 @@ import {
 } from "../inbox/defaultInboxTypes.js";
 import { getInboxCatalogs } from "../inbox/inboxCatalogs.js";
 import { createInboxTypesRouteHandler } from "../inbox/inboxRouteHandlers.js";
-import { assertValidProcessingConfig, deleteInboxTypeWithClient } from "../inbox/inboxTypesStore.js";
+import { assertValidProcessingConfig } from "../inbox/inboxTypesStore.js";
 import { seedSystem } from "../seed/seedSystem.js";
 import { provisionTenant } from "../tenancy/provisionTenant.js";
 import { createTestTenant, getTenantZeroId, getTestPool, resetDatabase } from "../testSupport/testDb.js";
@@ -227,17 +228,14 @@ describe("default Inbox item types seeding (issue gh-1977)", () => {
     it("does not restore a deleted type or change a renamed one, and does not seed a tenant whose types were all deleted", async () => {
       await seedTenant(zero);
       await seed(zero);
-      const ids = await runInTenant(zero, () =>
+      const typesId = await runInTenant(zero, () =>
         withTransaction(dataPool, async (client) => {
-          const [types, inbox, proposals] = await Promise.all([
-            getDatabaseByModuleId(client, "inboxItemTypes"),
-            getDatabaseByModuleId(client, "inbox"),
-            getDatabaseByModuleId(client, "processingProposals"),
-          ]);
-          if (!types || !inbox || !proposals) throw new Error("Inbox databases missing");
-          return { types: types.id, inbox: inbox.id, proposals: proposals.id };
+          const types = await getDatabaseByModuleId(client, "inboxItemTypes");
+          if (!types) throw new Error("Inbox types database missing");
+          return types.id;
         }),
       );
+      const chokePoint = createChokePoint(dataPool);
       const before = await readTypes(zero);
       const renamed = before.find((row) => row.properties.name === "Úkol");
       if (!renamed) throw new Error("Task type missing");
@@ -247,16 +245,7 @@ describe("default Inbox item types seeding (issue gh-1977)", () => {
       const deleted = before.filter((row) => ["Nápad", "Kontakt"].includes(String(row.properties.name)));
       expect(deleted).toHaveLength(2);
       for (const row of deleted) {
-        await runInTenant(zero, () =>
-          withTransaction(dataPool, (client) =>
-            deleteInboxTypeWithClient(client, {
-              inboxDatabaseId: ids.inbox,
-              inboxItemTypesDatabaseId: ids.types,
-              processingProposalsDatabaseId: ids.proposals,
-              typeItemId: row.id,
-            }),
-          ),
-        );
+        await runInTenant(zero, () => chokePoint.softDeleteItem(typesId, row.id));
       }
       const afterDeletion = await readTypes(zero);
 
@@ -270,16 +259,7 @@ describe("default Inbox item types seeding (issue gh-1977)", () => {
 
       // Every remaining type is deleted as well: the tenant is still not seeded again.
       for (const row of afterDeletion.filter((candidate) => candidate.deleted_at === null)) {
-        await runInTenant(zero, () =>
-          withTransaction(dataPool, (client) =>
-            deleteInboxTypeWithClient(client, {
-              inboxDatabaseId: ids.inbox,
-              inboxItemTypesDatabaseId: ids.types,
-              processingProposalsDatabaseId: ids.proposals,
-              typeItemId: row.id,
-            }),
-          ),
-        );
+        await runInTenant(zero, () => chokePoint.softDeleteItem(typesId, row.id));
       }
       expect(liveNames(await readTypes(zero))).toEqual([]);
       expect(await seed(zero)).toEqual([]);
@@ -292,7 +272,7 @@ describe("default Inbox item types seeding (issue gh-1977)", () => {
       const first = await readTypes(zero);
       const idea = first.find((row) => row.properties.name === "Nápad");
       if (!idea) throw new Error("Idea type missing");
-      // Fixture: the type is trashed directly, the shape `deleteInboxTypeWithClient` leaves for a type no item uses.
+      // Fixture: the type is trashed directly, the shape a type delete leaves.
       await adminPool.query("UPDATE items SET deleted_at = now() WHERE id = $1", [idea.id]);
       const extended: DefaultInboxTypeSpec[] = [
         ...DEFAULT_INBOX_TYPES,

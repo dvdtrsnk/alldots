@@ -11,8 +11,8 @@ import { getItemsByIds } from "./itemsStore.js";
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function isUniqueViolation(err: unknown, constraint: string): boolean {
-  const pgErr = err as { code?: string; constraint?: string };
-  return pgErr?.code === "23505" && pgErr?.constraint === constraint;
+  if (typeof err !== "object" || err === null) return false;
+  return "code" in err && err.code === "23505" && "constraint" in err && err.constraint === constraint;
 }
 
 type DatabaseDbRow = {

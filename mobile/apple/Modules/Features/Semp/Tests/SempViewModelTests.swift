@@ -10,7 +10,7 @@ final class SempRouterSpy: SempRouting {
     enum Call: Equatable {
         case history
         case newChat
-        case thread(String, SempThreadType, String?)
+        case thread(String, String?)
         case chat(String, String)
         case run(String, String?)
         case approvals
@@ -25,8 +25,8 @@ final class SempRouterSpy: SempRouting {
 
     func showHistory() { calls.append(.history) }
     func showNewChat() { calls.append(.newChat) }
-    func showThread(threadId: String, type: SempThreadType, title: String?) {
-        calls.append(.thread(threadId, type, title))
+    func showThread(threadId: String, title: String?) {
+        calls.append(.thread(threadId, title))
     }
     func showChat(threadId: String, messageId: String) { calls.append(.chat(threadId, messageId)) }
     func showRun(runId: String, messageId: String?) { calls.append(.run(runId, messageId)) }
@@ -101,7 +101,7 @@ final class SempViewModelTests: XCTestCase {
 
         try await eventually { router.calls.count == 3 }
         observer.cancel()
-        XCTAssertEqual(router.calls, [.thread("t1", .tick, "Weekly"), .approvals, .newChat])
+        XCTAssertEqual(router.calls, [.thread("t1", "Weekly"), .approvals, .newChat])
         viewModel.send(.setQuery("faktura"))
         viewModel.retry()
         XCTAssertEqual(model.actions, [.setQuery("faktura"), .retry])
@@ -125,7 +125,7 @@ final class SempViewModelTests: XCTestCase {
 
         try await eventually { router.calls.count == 4 }
         observer.cancel()
-        XCTAssertEqual(router.calls, [.chat("t", "m"), .thread("h", .tick, nil), .project("p"), .mailbox("mb")])
+        XCTAssertEqual(router.calls, [.chat("t", "m"), .thread("h", nil), .project("p"), .mailbox("mb")])
         viewModel.send(.fix(issueId: "p1"))
         XCTAssertEqual(model.actions, [.fix(issueId: "p1")])
     }
@@ -143,7 +143,7 @@ final class SempViewModelTests: XCTestCase {
 
         try await eventually { router.calls.count == 2 }
         observer.cancel()
-        XCTAssertEqual(router.calls, [.thread("t", .chat, nil), .approvals])
+        XCTAssertEqual(router.calls, [.thread("t", nil), .approvals])
         viewModel.send(.retryRun)
         XCTAssertEqual(model.actions, [.retryRun])
     }
@@ -161,7 +161,7 @@ final class SempViewModelTests: XCTestCase {
 
         try await eventually { router.calls.count == 2 }
         observer.cancel()
-        XCTAssertEqual(router.calls, [.thread("t", .chat, nil), .run("r", nil)])
+        XCTAssertEqual(router.calls, [.thread("t", nil), .run("r", nil)])
         viewModel.send(.decide(approvalId: "a", approve: true))
         XCTAssertEqual(model.actions, [.decide(approvalId: "a", approve: true)])
     }
@@ -179,7 +179,7 @@ final class SempViewModelTests: XCTestCase {
 
         try await eventually { router.calls.count == 2 }
         observer.cancel()
-        XCTAssertEqual(router.calls, [.thread("t", .tick, nil), .run("r", "m")])
+        XCTAssertEqual(router.calls, [.thread("t", nil), .run("r", "m")])
         viewModel.send(.saveSection(.allowed, text: "- read"))
         XCTAssertEqual(model.actions, [.saveSection(.allowed, text: "- read")])
     }

@@ -13,7 +13,6 @@ final class NewItemFormTests: XCTestCase {
         XCTAssertEqual(form.endMinutes, 660)
         XCTAssertEqual(form.kind, .event)
         XCTAssertTrue(form.timed)
-        XCTAssertTrue(form.hasEnd)
     }
 
     func testTheDefaultStartStaysEarlyEnoughForItsEndToFitTheDay() {
@@ -88,14 +87,6 @@ final class NewItemFormTests: XCTestCase {
         XCTAssertFalse(form.draft.hasEnd)
     }
 
-    func testAnEventWhoseEndIsOffHasNoEnd() {
-        var form = makeForm()
-        form.title = "Call"
-        form.hasEnd = false
-        XCTAssertTrue(form.draft.timed)
-        XCTAssertFalse(form.draft.hasEnd)
-    }
-
     func testATaskDraftHasNoEndPlaceOrCalendar() {
         var form = makeForm()
         form.kind = .task
@@ -139,6 +130,42 @@ final class NewItemFormTests: XCTestCase {
         XCTAssertEqual(pacific.dateComponents([.hour, .minute], from: date), DateComponents(hour: 0, minute: 0))
         XCTAssertEqual(NewItemForm.day(of: date, calendar: pacific), "2026-03-08")
         XCTAssertEqual(NewItemForm.day(of: date.addingTimeInterval(23 * 3_600 - 1), calendar: pacific), "2026-03-08")
+    }
+
+    func testDaysKeepTheirGregorianYearOnTheDeviceWhateverCalendarTheRegionUses() {
+        let date = NewItemForm.date(ofDay: "2026-12-10")
+        XCTAssertEqual(NewItemForm.day(of: date), "2026-12-10")
+        XCTAssertEqual(IsoDay.string(from: date), "2026-12-10")
+        XCTAssertEqual(NewItemForm.days(from: "2026-12-10", to: "2026-12-12"), 2)
+    }
+
+    func testAnEventEndsBeforeItsStartWhenTheTimesSnapToTheSameQuarterHour() {
+        let cases: [(start: Int, end: Int, endsBeforeStart: Bool)] = [
+            (605, 607, true), (600, 608, false), (600, 600, true), (600, 599, true), (600, 615, false),
+            (1_439, 1_440, false), (1_439, 1_430, true)
+        ]
+        for (start, end, endsBeforeStart) in cases {
+            var form = makeForm()
+            form.title = "Standup"
+            form.startMinutes = start
+            form.endMinutes = end
+            XCTAssertEqual(form.endsBeforeStart, endsBeforeStart, "\(start) to \(end)")
+            XCTAssertEqual(form.canSubmit, !endsBeforeStart, "\(start) to \(end)")
+        }
+    }
+
+    func testAnAllDayEventAndATaskNeverEndBeforeTheirStart() {
+        var allDay = makeForm()
+        allDay.timed = false
+        allDay.startMinutes = 605
+        allDay.endMinutes = 607
+        XCTAssertFalse(allDay.endsBeforeStart)
+
+        var task = makeForm()
+        task.kind = .task
+        task.startMinutes = 605
+        task.endMinutes = 607
+        XCTAssertFalse(task.endsBeforeStart)
     }
 
     func testAKeyThatIsNoDayGivesToday() {

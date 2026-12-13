@@ -31,8 +31,8 @@ because macOS XCUITest needs the Accessibility permission, which a build
 machine does not grant; give no other target its own destinations.
 
 - Write a platform conditional only where iOS and macOS really diverge, and
-  wrap it in one small view modifier in `DesignSystem` so screens stay free of
-  `#if`. There are two in the modules and the app today, both in DesignSystem:
+  wrap a view-level one in one small view modifier in `DesignSystem` so screens
+  stay free of `#if`. Such modifiers are, among others,
   `inlineNavigationTitle()` in
   `Modules/Core/DesignSystem/Sources/View+InlineNavigationTitle.swift`
   (`#if os(iOS)`), because a macOS window has no large title to replace, and
@@ -44,9 +44,9 @@ machine does not grant; give no other target its own destinations.
   type differs (`NSWindow` on macOS, `UIWindow` on iOS), so the app's tests
   keep their `#if os(macOS)` in the shared window helper
   `Projects/App/Tests/Support/SceneWindow.swift`, which reaches both types
-  through `import SwiftUI` alone, and `AppSceneNavigationTests` branches only
-  for what one platform can show: the About sheet's title on iOS (a macOS
-  sheet window has none) and a click beside a row's label on macOS.
+  through `import SwiftUI` alone. Other places exist where an API is on
+  one platform only; the iOS and macOS table of `mobile/docs/architecture.md`
+  lists the larger ones.
 - No `import UIKit` and no `import AppKit` in any module or in the app; use
   SwiftUI and Foundation. Why: either import breaks the other platform's
   build, and every type in a shared module must compile for both. `ARCH-APPLE`
@@ -70,19 +70,20 @@ machine does not grant; give no other target its own destinations.
 | `CoreKit` (`Modules/Core/CoreKit`) | the only sources that import `SharedSDK`; `ScreenModel`, the Swift screen values, the `Shared*ScreenModel` bridges, `ScreenModelFactory`, `SharedScreenModelFactory`, `ScriptedScreenModel`, `EffectQueue` | no project dependency; its `kmp-framework` phase builds `SharedSDK` and `OTHER_LDFLAGS` links it |
 | `DesignSystem` (`Modules/Core/DesignSystem`) | `Theme` tokens (`Theme.Opacity.pressed` among them), `StatusView`, `StatusIdentifiers`, `inlineNavigationTitle()`, `listRowButton()`, the `state.*` strings | nothing |
 | `Dependencies` (`Modules/Core/Dependencies`) | `SceneContainer`, the Factory container of one scene | CoreKit, `FactoryKit` |
-| `HomeFeature`, `SettingsFeature` (`Modules/Features/<Name>`) | screens, feature ViewModels, routing protocol, identifiers, strings | CoreKit, DesignSystem |
-| `Alldots` (`Projects/App`) | `AlldotsApp`, `AppScene`, `AppComposition`, navigation, routers | CoreKit, Dependencies, both features, `NavigatorUI` |
+| `NoteEditor` (`Modules/Core/NoteEditor`) | the note editor the Inbox, Journal, Notes and Tasks features use | CoreKit, DesignSystem |
+| `<Name>Feature` (`Modules/Features/<Name>`: Account, Auth, Calendar, Collections, Inbox, Journal, Mail, Notes, Overview, Recordings, Semp, Sleep, Tasks) | screens, feature ViewModels, routing protocol, identifiers, strings | CoreKit, DesignSystem; NoteEditor for Inbox, Journal, Notes and Tasks |
+| `Alldots` (`Projects/App`) | `AlldotsApp`, `AppScene`, `AppComposition`, navigation, routers | CoreKit, Dependencies, DesignSystem, every feature, `NavigatorUI` |
 
-Test targets (`CoreKitTests`, `HomeFeatureTests`, `SettingsFeatureTests`,
-`AlldotsTests`) depend on the target they test, the feature tests on CoreKit
+Test targets (`CoreKitTests`, `DesignSystemTests`, `NoteEditorTests`,
+`<Name>FeatureTests`, `AlldotsTests`) depend on the target they test, the feature tests on CoreKit
 too, and `AlldotsTests` on `NavigatorUI`, because `NavigationTests` and
 `AppSceneNavigationTests` drive the app's real stacks. `CoreKitTests` is the
 only test target that imports `SharedSDK`: `SharedMappingTests` builds Kotlin
 values for the bridges' mappings. `AlldotsUITests` depends on the app it
 launches (`appUnderTest` in the policy) but imports nothing of it: it finds
-elements by identifier, and compiles `Sources/AppIdentifiers.swift`,
-`HomeIdentifiers.swift` and `SettingsIdentifiers.swift` one file each through
-its `sources:`. An identifier file therefore imports no module of the app;
+elements by identifier, and compiles `Sources/AppIdentifiers.swift` and the
+identifiers files of the Collections, Journal, Overview, Semp and Sleep features
+one file each through its `sources:`. An identifier file therefore imports no module of the app;
 `ARCH-APPLE` checks a borrowed file's imports against the borrowing target. A
 feature never imports another feature, `NavigatorUI`, `FactoryKit` or
 `SharedSDK`. The
@@ -128,12 +129,12 @@ for view-local UI state, `let` for read-only inputs, `@Binding` for real
 write-back, and `@ObservedObject` for an object a child observes but does not
 own.
 
-A screen with no decisions has no ViewModel: `AboutScreen` takes `version` and
-`build` and dismisses itself through `@Environment(\.dismiss)`.
+A screen with no decisions has no ViewModel: it takes its inputs as parameters and
+dismisses itself through `@Environment(\.dismiss)`.
 
 Every list row that is a `Button` gets `.listRowButton()` from DesignSystem,
-before its `.accessibilityIdentifier(...)`, as `HomeScreen` and
-`SettingsScreen` do: `Button(...) { viewModel.select(row) }.listRowButton()`.
+before its `.accessibilityIdentifier(...)`, as `OverviewRow`
+does: `Button(...) { viewModel.select(row) }.listRowButton()`.
 On macOS it makes the whole row's width react to a click; on iOS it keeps the
 system row highlight; the button keeps its accessibility trait on both. Arrow
 keys and Return do not move through a macOS list; that would need
@@ -148,20 +149,19 @@ keys and Return do not move through a macOS list; that would need
   A string with arguments keeps its plain dotted key and formats afterwards:
   `String(format: String(localized: "home.item.title", bundle: .module), locale: .current, ordinal)`
   (catalog value `Placeholder item %lld`). The app target's strings use the
-  main bundle (`Tab("tab.home", systemImage: "house")`). Load
+  main bundle (`Tab("tab.overview", systemImage: "list.bullet.rectangle", value: …)`). Load
   `canonical-keys` before adding a key.
 - Each module declares its accessibility identifiers in one internal enum
-  (`StatusIdentifiers`, `HomeIdentifiers`, `SettingsIdentifiers`,
-  `AppIdentifiers`). Each value equals the Android test tag of the same
+  (`StatusIdentifiers`, `AppIdentifiers`, `OverviewIdentifiers`,
+  `SleepIdentifiers`, …). Each value equals the Android test tag of the same
   element; a screen's root applies
   `.accessibilityElement(children: .contain)` and its identifier. The one
-  Android tag without an Apple counterpart, `detail.back`, is documented in
-  `HomeIdentifiers.swift`, because the back button belongs to the system
-  navigation stack.
+  Android tag without an Apple counterpart, `detail.back`, has no identifier
+  here, because the back button belongs to the system navigation stack.
 - Loading, empty and failure use `StatusView(.loading)`,
   `.empty(message:systemImage:)` and `.failure(message:retry:)`. A failure's
   text is `FailureKind.message(for:)`
-  (`Modules/Features/Home/Sources/Extensions/FailureKind+Message.swift`), which
+  (`Modules/Features/Overview/Sources/Extensions/FailureKind+Message.swift`), which
   gives `failure.unexpected` for `nil`.
 - Colors, spacing and fonts come from `Theme` in DesignSystem, not literals.
 
@@ -191,7 +191,7 @@ keys and Return do not move through a macOS list; that would need
 
 ## 6. The Tuist module recipe
 
-A new module copies `Modules/Features/Home/Project.swift`:
+A new module copies `Modules/Features/Semp/Project.swift`:
 
 - `Project(name: "<Name>Feature", options: .options(automaticSchemesOptions: .disabled), settings: AlldotsProject.moduleSettings(loadsKotlinFramework: true), targets: […], resourceSynthesizers: [])`.
   `loadsKotlinFramework` is `true` for every module that imports CoreKit,
@@ -259,10 +259,9 @@ Without that flag the UI tests, which run on iOS only, compile but do not run.
 
 ## Before committing, check
 
-- [ ] No `UIKit` or `AppKit` import; every `#if os(...)` sits in a small
-      DesignSystem view modifier (or, in the app's tests, in `SceneWindow` or
-      around a check only one platform can make) and exists because the
-      platforms really differ.
+- [ ] No `UIKit` or `AppKit` import; every `#if os(...)` exists because the
+      platforms really differ, a view-level one sits in a small DesignSystem
+      view modifier.
 - [ ] Every list row that is a `Button` uses `.listRowButton()`.
 - [ ] No new import or Tuist dependency outside the table in §2; `SharedSDK`
       only in CoreKit's Sources and Tests.

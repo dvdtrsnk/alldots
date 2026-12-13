@@ -1,3 +1,4 @@
+import type { RiskClass } from "@alldots/shared";
 import type { PoolClient } from "pg";
 import * as databasesStore from "../chokePoint/databasesStore.js";
 import { ValidationError } from "../errors.js";
@@ -136,7 +137,7 @@ export async function setProjectMcpGrantForAgentPage(
 
 export interface ReclassifyMcpToolInput {
   mcpToolRegistrationId: string;
-  riskClass?: string;
+  riskClass?: RiskClass;
   requiresApproval?: boolean;
   /** An object sets the label, `null` clears it. */
   displayLabel?: McpToolDisplayLabel | null;

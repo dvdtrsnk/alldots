@@ -108,7 +108,6 @@
   "packages/data/src/__tests__/eventValidationHook.test.ts": 8183,
   "packages/data/src/__tests__/externalClientDatabaseAccess.test.ts": 1144,
   "packages/data/src/__tests__/externalCredentialsStore.test.ts": 2105,
-  "packages/data/src/__tests__/externalCredentialsTenantSchemeOnlyMigration.test.ts": 287,
   "packages/data/src/__tests__/fileCompaniesLinkRule.test.ts": 3624,
   "packages/data/src/__tests__/filesCreateFromBlob.test.ts": 4468,
   "packages/data/src/__tests__/fileUploadStore.test.ts": 6895,

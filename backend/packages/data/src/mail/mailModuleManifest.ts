@@ -90,7 +90,6 @@ import { THREAD_SIGNALS_PROJECT_LINK_RULE_KEY } from "./projectMailSignals.js";
 import { MAIL_SYNC_THREAD_TASK_PEOPLE_TASK } from "./threadTaskPeople.js";
 import { MAIL_HISTORY_MAX_BODY_BYTES } from "./mailHistoryUpload.js";
 
-export { createNoopMailLiveSyncLifecycleFactory } from "./mailLiveSyncRoot.js";
 export { createMailboxRemovalImpactRouteHandler } from "./mailboxRemovalImpact.js";
 export { createMailboxRemovalRouteHandler } from "./mailboxRemoval.js";
 
@@ -104,9 +103,6 @@ export { createMailboxRemovalRouteHandler } from "./mailboxRemoval.js";
  * generic deferral would add a second approval. Over `/mcp` a human session runs the `mcp` handler as its user and a
  * run credential runs the regular handler as its run. `mail.thread.proposeTask` only writes an Inbox card; the user's
  * confirm creates the task.
- *
- * `workers` declares one per-mailbox sync worker per active Mailboxes row, hosting that account's lifecycle
- * (`createNoopMailLiveSyncLifecycleFactory`); this manifest only declares it.
  */
 export const manifest: ModuleManifest = {
   id: "mailSync",
@@ -191,7 +187,6 @@ export const manifest: ModuleManifest = {
   ],
   viewTypes: [MAILBOX_CLIENT_VIEW_TYPE],
   heartbeatActions: [MAIL_REINDEX_PERSON_EMAILS_ACTION_ID, MAIL_LINK_EMAIL_TO_PEOPLE_ACTION_ID],
-  workers: [{ name: "alldots-mailsync", handlerExport: "createNoopMailLiveSyncLifecycleFactory" }],
   linkRules: [
     // A task made from a thread takes over the thread's project. Ownership handoff: `Tasks.project` stays
     // `owner: user`; `valueLinks` writes it only while the task's value link is `on`. Runs in the transaction that

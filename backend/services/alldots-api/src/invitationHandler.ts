@@ -6,6 +6,7 @@ import { PayloadTooLargeError, readJsonBody, sendJson } from "./adapter/http.js"
 import { clientIpFromRequest } from "./clientIp.js";
 import { createClientIpThrottle, type ClientIpThrottle, type ThrottleReservation } from "./clientIpThrottle.js";
 import { logger } from "./logger.js";
+import { errorName } from "@alldots/shared";
 
 export interface InvitationRequestListenerOptions {
   /** Read the throttle key from the last `X-Forwarded-For` hop. */
@@ -19,10 +20,6 @@ const ACCEPT_PATH = "/api/invitations/accept";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function errorName(err: unknown): string {
-  return err instanceof Error ? err.name : typeof err;
 }
 
 /**

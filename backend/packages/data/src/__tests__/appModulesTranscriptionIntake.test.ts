@@ -18,7 +18,8 @@ import { createViewTypeRegistry } from "../chokePoint/viewTypeRegistry.js";
 import { withTransaction } from "../db/pool.js";
 import { audioKindForDuration } from "../inbox/inboxAttachmentMetadata.js";
 import { listInboxAttachments, recordInboxAttachmentMetadata } from "../inbox/inboxAttachmentsStore.js";
-import { countOpenInboxCards, listInboxCards } from "../inbox/inboxCardsStore.js";
+import { listInboxCards } from "../inbox/inboxCardsStore.js";
+import { countOpenInboxCards } from "../inbox/openInboxCount.js";
 import { createInboxProposalGetTool } from "../inbox/inboxAgentTools.js";
 import {
   createConfirmProposalRouteHandler,

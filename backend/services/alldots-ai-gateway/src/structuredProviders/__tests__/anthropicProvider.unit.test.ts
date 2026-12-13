@@ -114,6 +114,54 @@ describe("createAnthropicStructuredProvider", () => {
     await expect(provider.complete(REQUEST)).rejects.toBeInstanceOf(ProviderCallError);
   });
 
+  it.each([
+    [
+      "a body larger than the cap whose cancel() rejects",
+      () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(new Uint8Array(11 * 1024 * 1024));
+            },
+            cancel() {
+              throw new Error("cancel failed");
+            },
+          }),
+          { status: 200 },
+        ),
+      "Anthropic response body exceeded the maximum allowed size",
+    ],
+    [
+      "a body stream that errors mid-read",
+      () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.error(new TypeError("terminated"));
+            },
+          }),
+          { status: 200 },
+        ),
+      "Anthropic response body read failed: TypeError",
+    ],
+    [
+      "a body that is not JSON",
+      () => new Response("not json", { status: 200 }),
+      "Anthropic response body was not valid JSON",
+    ],
+  ])("reports the real cause of %s", async (_label, makeResponse, expectedMessage) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => makeResponse()),
+    );
+
+    const provider = createAnthropicStructuredProvider("test-api-key");
+
+    const failure: unknown = await provider.complete(REQUEST).catch((err: unknown) => err);
+    expect(failure).toBeInstanceOf(ProviderCallError);
+    expect(failure).toMatchObject({ message: expectedMessage });
+  });
+
   it("returns the tool_use input and usage on a well-formed response", async () => {
     vi.stubGlobal(
       "fetch",

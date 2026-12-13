@@ -7,7 +7,11 @@ interface AuthRepository {
     /** The current session status; every change of it is published here. */
     val status: StateFlow<SessionStatus>
 
-    /** Checks the stored session against the server; ends in [SessionStatus.SignedIn] or [SessionStatus.SignedOut]. */
+    /**
+     * Checks the stored session against the server; ends in [SessionStatus.SignedIn] (confirmed, or kept from the
+     * person stored on this device when the server cannot be reached), [SessionStatus.SignedOut] (none stored, or the
+     * server refused it) or [SessionStatus.Unreachable] (the server cannot be reached and no person is kept for it).
+     */
     suspend fun restore()
 
     /** Signs in with a password. A refusal is [cz.alldots.app.core.FailureKind.UNAUTHORIZED]. */

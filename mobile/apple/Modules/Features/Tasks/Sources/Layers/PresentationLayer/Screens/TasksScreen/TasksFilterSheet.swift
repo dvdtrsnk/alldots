@@ -107,6 +107,7 @@ private extension TasksFilterSheet {
             }
         }
         .accessibilityAddTraits(isOn ? .isSelected : [])
+        .listRowButton()
     }
 }
 
@@ -116,6 +117,7 @@ private extension TasksFilterSheet {
         state: TasksState(
             phase: .content,
             projectId: "ios",
+            filterActive: true,
             projectOptions: [
                 TaskFilterOption(id: "ios", title: "Alldots iOS", color: "#007AFF", count: 2),
                 TaskFilterOption(id: "bath", title: "Koupelna", color: "#AF52DE", count: 3)

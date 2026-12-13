@@ -60,40 +60,46 @@ function pdf(text: string): Buffer {
   return Buffer.from(`${body}trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`, "latin1");
 }
 
+/** Must run inside the tenant scope. */
+async function ingestFixture() {
+  const cp = createChokePoint(pool);
+  const getDb = async (key: string): Promise<string> => {
+    const db = await withTransaction(pool, (client) => getDatabaseByModuleId(client, key));
+    if (!db) throw new Error(`Missing database ${key}`);
+    return db.id;
+  };
+  const emails = await getDb("emails");
+  const folders = await getDb("folders");
+  const files = await getDb("files");
+  const props = await cp.listProperties(emails);
+  const folderProperty = props.find((p) => p.key === "folder");
+  const attachmentsProperty = props.find((p) => p.key === "attachments");
+  if (!folderProperty || !attachmentsProperty) throw new Error("Missing email relations");
+  const folder = await withTransaction(pool, (client) =>
+    createItemWithClient(
+      client,
+      { databaseId: folders, properties: { name: "INBOX" } },
+      { allowedSystemKeys: ["name"] },
+    ),
+  );
+  const storage = new LocalFsBlobStorageWriter(directory);
+  const common = {
+    emailsDatabaseId: emails,
+    filesDatabaseId: files,
+    folderRelationPropertyId: folderProperty.id,
+    attachmentsRelationPropertyId: attachmentsProperty.id,
+    folderItemId: folder.id,
+    mailboxItemId: randomUUID(),
+    storage,
+    storageKeyPrefix: "search",
+  };
+  return { emails, common };
+}
+
 describe("mail search at ingest", () => {
   it("indexes sender, subject, body and real PDF text, and handles an absent sender", async () => {
     await runInTenant(tenant, async () => {
-      const cp = createChokePoint(pool);
-      const getDb = async (key: string): Promise<string> => {
-        const db = await withTransaction(pool, (client) => getDatabaseByModuleId(client, key));
-        if (!db) throw new Error(`Missing database ${key}`);
-        return db.id;
-      };
-      const emails = await getDb("emails");
-      const folders = await getDb("folders");
-      const files = await getDb("files");
-      const props = await cp.listProperties(emails);
-      const folderProperty = props.find((p) => p.key === "folder");
-      const attachmentsProperty = props.find((p) => p.key === "attachments");
-      if (!folderProperty || !attachmentsProperty) throw new Error("Missing email relations");
-      const folder = await withTransaction(pool, (client) =>
-        createItemWithClient(
-          client,
-          { databaseId: folders, properties: { name: "INBOX" } },
-          { allowedSystemKeys: ["name"] },
-        ),
-      );
-      const storage = new LocalFsBlobStorageWriter(directory);
-      const common = {
-        emailsDatabaseId: emails,
-        filesDatabaseId: files,
-        folderRelationPropertyId: folderProperty.id,
-        attachmentsRelationPropertyId: attachmentsProperty.id,
-        folderItemId: folder.id,
-        mailboxItemId: randomUUID(),
-        storage,
-        storageKeyPrefix: "search",
-      };
+      const { emails, common } = await ingestFixture();
       const message = await withTransaction(pool, (client) =>
         ingestEmailMessage(client, {
           arrival: "live",
@@ -164,6 +170,52 @@ describe("mail search at ingest", () => {
         ),
       );
       expect(negative[0]?.matched).toBe(false);
+    });
+  });
+});
+
+/**
+ * About 900,000 characters of distinct words, more than a tsvector can hold. "pocatecni" is first, "zaverecne" last,
+ * far beyond the indexed prefix.
+ */
+const HUGE_TEXT = [
+  "pocatecni",
+  ...Array.from({ length: 150_000 }, (_, n) => `w${n.toString(36).padStart(4, "0")}`),
+  "zaverecne",
+].join(" ");
+
+describe("mail search of a text longer than a tsvector can hold", () => {
+  it("uses a text that Postgres cannot make one vector of, so the case below tests the bound", async () => {
+    await expect(
+      admin.query("SELECT to_tsvector('czech', $1::text) || to_tsvector('czech_simple', $1::text)", [HUGE_TEXT]),
+    ).rejects.toThrow(/too long for tsvector/);
+  });
+
+  it("ingests the message, stores its body whole and searches its first code points", async () => {
+    await runInTenant(tenant, async () => {
+      const { emails, common } = await ingestFixture();
+      const message = await withTransaction(pool, (client) =>
+        ingestEmailMessage(client, {
+          arrival: "live",
+          contentState: "full",
+          ...common,
+          messageId: "<huge-body@example.test>",
+          subject: "Longlog",
+          bodyText: HUGE_TEXT,
+          envelope: {},
+          attachments: [],
+        }),
+      );
+      const hits = (query: string) =>
+        withTransaction(pool, (client) => searchItems(client, { databaseId: emails, query }));
+      expect((await hits("pocatecni")).map((hit) => hit.itemId)).toEqual([message.itemId]);
+      expect(await hits("zaverecne")).toEqual([]);
+      const { rows } = await withTransaction(pool, (client) =>
+        client.query<{ body: string }>("SELECT properties ->> 'body' AS body FROM items WHERE id = $1", [
+          message.itemId,
+        ]),
+      );
+      expect(rows).toEqual([{ body: HUGE_TEXT }]);
     });
   });
 });

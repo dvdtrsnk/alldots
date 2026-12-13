@@ -49,7 +49,6 @@ export interface MailServerClients {
 }
 
 export interface MailLiveSyncControl {
-  startMailbox(tenantId: string, mailboxItemId: string): Promise<void>;
   stopMailbox(tenantId: string, mailboxItemId: string): Promise<void>;
   /** A reauthorization calls it after its commit. */
   restartAccount(mailboxItemId: string): Promise<void>;

@@ -24,9 +24,9 @@ private const val EMPTY_BODY = "{}"
 private const val PROJECTS_KEY = "projects"
 
 /**
- * The mail reads and thread actions of `/api/mail/threads*` (the list's changes since a cursor included), `/api/mail/summary` and `/api/mail/contacts`. The names
- * and colors of the projects in the filter are read as items, because the counts carry only their ids. A
- * read mark, flag or move refused with a known code is [MailOutcome.Refused].
+ * The mail reads and thread actions of `/api/mail/threads*` (the list's changes since a cursor included) and
+ * `/api/mail/summary`. The names and colors of the projects in the filter are read as items, because the counts carry
+ * only their ids. A read mark, flag or move refused with a known code is [MailOutcome.Refused].
  */
 class HttpMailRepository internal constructor(
     private val api: AuthenticatedApi,

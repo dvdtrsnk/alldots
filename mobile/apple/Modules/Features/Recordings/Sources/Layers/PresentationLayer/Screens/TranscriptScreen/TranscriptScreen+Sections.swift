@@ -13,10 +13,10 @@ extension TranscriptScreen {
 
     var contextSection: some View {
         Section {
-            if let eventId = state.eventId, let name = state.eventName ?? Optional(eventId) {
+            if state.eventId != nil {
                 Button { viewModel.send(.openEvent) } label: {
                     LabeledContent {
-                        Text(name).foregroundStyle(Theme.Colors.secondaryText)
+                        Text(eventName).foregroundStyle(Theme.Colors.secondaryText)
                     } label: {
                         Text("transcript.context.event", bundle: .module)
                     }
@@ -30,6 +30,11 @@ extension TranscriptScreen {
         } footer: {
             if state.eventId != nil { Text("transcript.context.note", bundle: .module) }
         }
+    }
+
+    var eventName: String {
+        let name = state.eventName.flatMap { $0.isEmpty ? nil : $0 }
+        return name ?? String(localized: "transcript.context.untitledEvent", bundle: .module)
     }
 
     func contextRow(_ title: LocalizedStringKey, values: [TranscriptContextItem]) -> some View {

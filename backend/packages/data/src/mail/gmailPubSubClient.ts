@@ -1,4 +1,4 @@
-import { assertJsonObject } from "./providerTypes.js";
+import { assertJsonObject, discardProviderBody } from "./providerTypes.js";
 import type { GmailPubSubNotification, GmailWatchRegistration, GmailWatchTransport } from "./gmailWatchLifecycle.js";
 
 const GMAIL_BASE_URL = "https://gmail.googleapis.com/gmail/v1/users/me";
@@ -41,7 +41,7 @@ async function readBoundedText(response: Response, url: string, maxBytes: number
     if (done) break;
     received += value.byteLength;
     if (received > maxBytes) {
-      await reader.cancel().catch(() => {});
+      await discardProviderBody(reader);
       throw new Error(`Response from ${url} exceeded the ${maxBytes}-byte cap`);
     }
     text += decoder.decode(value, { stream: true });
@@ -57,7 +57,10 @@ async function jsonRequest(url: string, accessToken: string, init: RequestInit =
     headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json", ...init.headers },
     signal: AbortSignal.timeout(30_000),
   });
-  if (!response.ok) throw new Error(`Request to ${url} failed with status ${response.status}`);
+  if (!response.ok) {
+    await discardProviderBody(response.body);
+    throw new Error(`Request to ${url} failed with status ${response.status}`);
+  }
   const text = await readBoundedText(response, url, MAX_JSON_RESPONSE_BYTES);
   return assertJsonObject(JSON.parse(text), `response from ${url}`);
 }

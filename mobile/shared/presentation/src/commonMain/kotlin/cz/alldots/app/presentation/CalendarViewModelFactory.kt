@@ -26,9 +26,10 @@ import kotlin.native.HiddenFromObjC
  * Creates the ViewModels of the calendar, whose constructors are internal, for the SDK in the umbrella module. The
  * ViewModels share [changes], so a write made in one of them is read by the others, and follow [sync], so a change
  * the server reports (another device, a synced remote calendar) is read as well. They share one request for the sync
- * of the internet accounts' calendars too, so the calendar and its list together ask at most once a minute. The
- * calendar moves the line of the present time with [clock] ([deviceMinutes] in the app). Hidden
- * from Objective-C and Swift so that the domain types it takes stay out of the exported native API.
+ * of the internet accounts' calendars too: requests made while a round is under way wait for it and go out together in
+ * one more round (the server itself coalesces passes to at most one per 15 s). The calendar moves the line of the
+ * present time with [clock] ([deviceMinutes] in the app). Hidden from Objective-C and Swift so that the domain types
+ * it takes stay out of the exported native API.
  */
 @OptIn(ExperimentalObjCRefinement::class)
 @HiddenFromObjC

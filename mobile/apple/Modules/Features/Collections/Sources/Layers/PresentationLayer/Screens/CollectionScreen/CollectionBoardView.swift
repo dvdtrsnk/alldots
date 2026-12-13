@@ -8,7 +8,9 @@ struct CollectionBoardView: View {
     // MARK: - Dependencies
     let sections: [CollectionSection]
     let appearance: CollectionAppearance
+    let hasMore: Bool
     let open: (CollectionRow) -> Void
+    let send: (CollectionAction) -> Void
 
     // MARK: - Body
     var body: some View {
@@ -37,6 +39,14 @@ private extension CollectionBoardView {
                 LazyVStack(spacing: Theme.Spacing.small) {
                     ForEach(section.rows) { row in
                         card(row)
+                    }
+                    if hasMore {
+                        // Every column asks, so a board whose columns all fit the screen still loads the next page.
+                        ProgressView()
+                            .frame(maxWidth: .infinity)
+                            .id(sections.reduce(0) { $0 + $1.rows.count })
+                            .onAppear { send(.loadMore) }
+                            .accessibilityIdentifier(CollectionsIdentifiers.loadMore)
                     }
                 }
             }

@@ -17,6 +17,7 @@ import { isBaselineOutboundUrl } from "../net/storedOutboundUrl.js";
 import { CALENDARS_MODULE_ID } from "../seed/calendarsKeys.js";
 import { feedUrlHash, recordCalendarFeedFailure, recordCalendarFeedFetched } from "./calendarFeedState.js";
 import { logger } from "./logger.js";
+import { errorName } from "@alldots/shared";
 
 export interface CalendarFeedInput {
   calendarItemId: string;
@@ -98,10 +99,6 @@ interface FeedTarget {
 type FeedAnswer =
   | { kind: "notModified"; etag: string | null; lastModified: string | null }
   | { kind: "changed"; body: string; etag: string | null; lastModified: string | null };
-
-function errorName(err: unknown): string {
-  return err instanceof Error ? err.name : typeof err;
-}
 
 /** Names only: a message can hold an address. */
 function errorNameChain(err: unknown): string {

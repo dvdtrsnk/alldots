@@ -152,8 +152,7 @@ private extension CalendarEditMenu {
     }
 
     var doneTitle: LocalizedStringKey {
-        let closed = item.done || item.skipped
-        return closed ? "calendar.menu.markOpen" : "calendar.menu.markDone"
+        item.isClosed ? "calendar.menu.markOpen" : "calendar.menu.markDone"
     }
 
     func barButton(

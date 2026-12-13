@@ -134,7 +134,7 @@ export function createResourceRouteDefinitions(
     ...createSempThreadRoutes(pool, heartbeatRuleKinds),
     ...createAdminRoutes(pool, options),
     ...createDatabaseRoutes(genericApplicationService, options.moduleRegistry, pool),
-    ...createPropertyRoutes(genericApplicationService, options.moduleRegistry, pool),
+    ...createPropertyRoutes(genericApplicationService, options.moduleRegistry),
     ...createViewRoutes(genericApplicationService, pool),
     ...createItemRoutes(genericApplicationService, pool, collectionMetadataResolver),
     ...createPageChangesRoutes(genericApplicationService),

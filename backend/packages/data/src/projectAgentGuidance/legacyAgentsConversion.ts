@@ -68,7 +68,7 @@ export async function seedProjectAgentGuidanceFromLegacyText(
     return false;
   }
 
-  // The owner is set only on first insert; only `transfer` may change it.
+  // The owner is set only on first insert.
   await projectAgentGuidanceVersionStore.lock(client, input.projectItemId);
   const existing = await client.query<{ project_item_id: string }>(
     "SELECT project_item_id FROM project_agent_guidance WHERE project_item_id = $1 FOR UPDATE",

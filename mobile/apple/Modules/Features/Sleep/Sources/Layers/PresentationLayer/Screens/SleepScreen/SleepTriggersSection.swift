@@ -13,6 +13,8 @@ struct SleepTriggersSection: View {
     /// The trigger the editor sheet shows; the sheet itself belongs to the sleep sheet, which a sheet opened from a
     /// row of this form would close.
     @Binding var editing: SleepTriggerEditing?
+    @Environment(\.openURL)
+    private var openURL
 
     // MARK: - Body
     var body: some View {
@@ -57,7 +59,7 @@ struct SleepTriggersSection: View {
     }
 
     private func addOffShortcut() {
-        if let file = SleepShortcutFile.stagedSleepModeOff() { ShortcutImporter.open(file) }
+        if let file = SleepShortcutFile.stagedSleepModeOff() { ShortcutImporter.open(file, using: openURL) }
     }
 
     private func newTrigger() -> SleepShortcutTrigger? {

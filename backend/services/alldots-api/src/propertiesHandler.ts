@@ -1,12 +1,5 @@
 import type { ModuleRegistry } from "@alldots/module-registry";
-import type { Pool } from "pg";
-import {
-  createCatalogResolver,
-  createChokePoint,
-  NotFoundError,
-  resolveProperty,
-  toManifestLocale,
-} from "@alldots/data";
+import { createCatalogResolver, resolveProperty, toManifestLocale } from "@alldots/data";
 import type { GenericApplicationPort } from "@alldots/shared";
 import type { RouteDefinition } from "./adapter/routeTable.js";
 import {
@@ -40,20 +33,7 @@ function requestUrl(rawUrl: string | undefined): URL {
 export function createPropertyRoutes(
   service: GenericApplicationPort,
   moduleRegistry: ModuleRegistry,
-  pool: Pool,
 ): RouteDefinition[] {
-  const chokePoint = createChokePoint(pool);
-
-  /**
-   * The database a deleted property belonged to, for the response, found without the person's read refusal: the
-   * delete has committed, so this lookup must not turn it into a refusal.
-   */
-  async function databaseOfDeletedProperty(databaseId: string) {
-    const database = await chokePoint.getDatabase(databaseId);
-    if (!database) throw new NotFoundError(`Database ${databaseId} not found`, { resource: "database", databaseId });
-    return database;
-  }
-
   return [
     {
       method: "GET",
@@ -101,11 +81,12 @@ export function createPropertyRoutes(
         const propertyId = requireUuidParam(ctx.params, "id");
         const actor = restActor(ctx.identity.user.id);
 
-        // The deleted row comes back from `property.delete` itself: exactly the state the deletion
-        // transaction saw.
-        const property = await dispatchGenericOperation(service, "property.delete", actor, { propertyId });
+        // The deleted row and its owning database come back from `property.delete`'s own transaction, so a
+        // database deleted in between cannot surface as a not-found for a delete that already succeeded. It is not a
+        // catalog operation, so the input is validated with `parseOperationInput` and the method called directly.
+        const input = parseOperationInput("property.delete", { propertyId });
+        const { property, database } = await service.deletePropertyWithDatabase(actor, input);
         const locale = toManifestLocale(ctx.identity.user.locale);
-        const database = await databaseOfDeletedProperty(property.databaseId);
         const catalogResolver = await createCatalogResolver(moduleRegistry);
         const catalogs = await catalogResolver.getCatalogsForDbKey(database.key);
         const resolved = resolveProperty(property, database.key, catalogs, locale);

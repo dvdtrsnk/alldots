@@ -16,6 +16,13 @@ final class AccountFormatTests: XCTestCase {
         XCTAssertEqual(AccountFormat.usd(0, locale: english), "$0.00")
     }
 
+    // MARK: - Counts
+    func testTheProjectsAMailboxSendsForAreCountedInTheSingularAndThePlural() {
+        XCTAssertEqual(AccountFormat.autoSend(projects: 1), "in 1 project")
+        XCTAssertEqual(AccountFormat.autoSend(projects: 2), "in 2 projects")
+        XCTAssertEqual(AccountFormat.autoSend(projects: 5), "in 5 projects")
+    }
+
     // MARK: - Dates
     func testAnInstantIsReadWithAndWithoutFractionsOfASecond() {
         XCTAssertEqual(AccountFormat.instant("2026-10-21T10:00:00Z"), Date(timeIntervalSince1970: 1_792_576_800))

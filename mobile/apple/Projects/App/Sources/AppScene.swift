@@ -1,6 +1,7 @@
 import AuthFeature
 import CalendarFeature
 import CollectionsFeature
+import CoreKit
 import DesignSystem
 import JournalFeature
 import MailFeature
@@ -61,6 +62,10 @@ struct AppScene: View {
                 .task {
                     // The tabs made ahead hold the data of the session that ended; the next sign-in makes its own.
                     composition.preparedTabs.discard()
+                    // The stacks of the ended session's tabs are gone; a tab shown again registers its new stack.
+                    composition.navigation.reset()
+                    // The chat of the ended session must not open again with the next one.
+                    composition.sempChat.dismiss()
                     await composition.notifications?.signedOut()
                 }
         }
@@ -135,16 +140,10 @@ private extension AppScene {
         .task {
             // Cancelled when the tabs go away, as on signing out: nothing is made ahead for a session that ended.
             guard (try? await Task.sleep(for: .milliseconds(300))) != nil else { return }
-            composition.preparedTabs.prepare(today: AppScene.deviceToday())
+            composition.preparedTabs.prepare(today: IsoDay.today())
         }
         // Signed in: a tapped notification opens.
         .onReceive(composition.notificationArrivals) { composition.openTappedNotification() }
-    }
-
-    /// The device's current day, `YYYY-MM-DD`, as the tabs' screens are given it.
-    static func deviceToday(now: Date = Date()) -> String {
-        let parts = Calendar.current.dateComponents([.year, .month, .day], from: now)
-        return String(format: "%04d-%02d-%02d", parts.year ?? 1970, parts.month ?? 1, parts.day ?? 1)
     }
 
     /// One tab's navigation stack around `root`; the stack registers itself with the scene's navigation each time its
@@ -175,11 +174,11 @@ private extension AppScene {
                 router: composition.tasksRouter(in: tab)
             )
         case .details(let target): Self.detailsView(target, composition: composition)
-        case .collection(let target):
+        case .collection(let target, let tab):
             CollectionsScreenFactory.collection(
                 target,
                 makeModel: { composition.models.makeCollection(target: $0) },
-                router: composition.collectionsRouter
+                router: composition.collectionsRouter(in: tab)
             )
         case .notes(let itemId, let tab, let trail, let focusTitle):
             NotesDestination(itemId: itemId, tab: tab, trail: trail, focusTitle: focusTitle, composition: composition)
@@ -187,11 +186,11 @@ private extension AppScene {
             InboxDestination(tab: tab, composition: composition)
         case .recordings, .transcript:
             Self.recordingsDestinationView(destination, composition: composition)
-        case .collectionItem(let itemId, let databaseKey):
+        case .collectionItem(let itemId, let databaseKey, let tab):
             CollectionsScreenFactory.item(
                 itemId: itemId,
                 makeModel: { composition.models.makeItem(itemId: itemId, databaseKey: databaseKey) },
-                router: composition.collectionsRouter
+                router: composition.collectionsRouter(in: tab)
             )
         case .itemSheet(let itemId, let databaseKey, let tab):
             CollectionsScreenFactory.itemSheet(
@@ -225,7 +224,9 @@ private extension AppScene {
                 makeModel: { composition.models.makeCalendarAgenda(from: $0) },
                 router: composition.calendarRouter
             )
-        default:
+        case .pending, .profile, .tasks, .details, .collection, .collectionItem, .itemSheet, .sleepPlan, .sleepNight,
+             .notes, .inbox, .mailList, .mailThread, .mailFolders, .mailCompose, .projectMailSignals,
+             .sempProjectAgent, .sempStatus, .recordings, .transcript:
             EmptyView()
         }
     }
@@ -263,7 +264,9 @@ private extension AppScene {
             AnyView(
                 MailScreenFactory.projectSignals { composition.models.makeProjectMailSignals(projectId: projectId) }
             )
-        default:
+        case .pending, .profile, .tasks, .details, .collection, .collectionItem, .itemSheet, .sleepPlan, .sleepNight,
+             .calendars, .invitations, .newItem, .notes, .inbox, .sempProjectAgent, .sempStatus, .recordings,
+             .transcript, .calendarAgenda:
             AnyView(EmptyView())
         }
     }

@@ -337,7 +337,7 @@ describe("createAgentsQueueRuntime (issue #91)", () => {
 
     const apiOnlyIdentifiers = [
       CORE_TASK_NAMES.HEARTBEAT_SWEEP,
-      CORE_TASK_NAMES.TRASH_PURGE,
+      CORE_TASK_NAMES.ITEM_TRASH_PURGE_SWEEP,
       CORE_TASK_NAMES.APPROVAL_REQUEST_EXECUTE,
       CORE_TASK_NAMES.NOTIFICATION_FANOUT,
     ];

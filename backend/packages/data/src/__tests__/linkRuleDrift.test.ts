@@ -230,6 +230,31 @@ describe("link rule schema drift", () => {
     ]);
   });
 
+  it("keeps one open link_rule_schema_drift finding while the drift persists and resolves it once repaired", async () => {
+    const project = await chokePoint.createDatabase({ name: "Drift projects" });
+    const projectItem = await chokePoint.createItem({ databaseId: project.id, properties: {} });
+    const invalid = await registryWith(["fixtureLinkRuleInvalid", "linkRuleInvalidModule.js"]);
+    const valid = await registryWith(["fixtureLinkRuleValid", "linkRuleValidModule.js"]);
+    const run = (moduleRegistry: ModuleRegistry): Promise<void> =>
+      createDriftCheckAction(pool, { moduleRegistry, locale: "en" })({}, {
+        projectItemId: projectItem.id,
+      } as never);
+    const findings = async (): Promise<Array<{ resolved: boolean }>> => {
+      const { rows } = await pool.query<{ resolved: boolean }>(
+        `SELECT resolved_at IS NOT NULL AS resolved FROM manifest_drift_findings WHERE kind = $1`,
+        [LINK_RULE_SCHEMA_DRIFT_FINDING_KIND],
+      );
+      return rows;
+    };
+
+    await run(invalid);
+    await run(invalid);
+    expect(await findings()).toEqual([{ resolved: false }]);
+
+    await run(valid);
+    expect(await findings()).toEqual([{ resolved: true }]);
+  });
+
   it("reports nothing for the full registry; guards every rule declared later", async () => {
     const registry = await loadFullModuleRegistry();
     const findings = await withTransaction(pool, (client) => findInvalidLinkRuleReferences(client, registry));

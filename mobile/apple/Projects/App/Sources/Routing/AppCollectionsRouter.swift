@@ -30,7 +30,7 @@ extension AppCollectionsRouter: CollectionsRouting {
 
     func showCollection(_ target: CollectionTarget) {
         leaveSheet()
-        context.push(.collection(target), in: tab)
+        context.push(.collection(target, tab: tab), in: tab)
     }
 
     func showEvent(itemId: String) {

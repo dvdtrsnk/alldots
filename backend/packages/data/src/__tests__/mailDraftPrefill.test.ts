@@ -809,34 +809,22 @@ describe("the prefill of a reply, a reply-all and a forward draft (issue gh-1899
   });
 
   describe("the date of the quote", () => {
-    it("is written in a fixed-offset timezone such as UTC+2 that the tenant stored, for a reply, a reply-all and a forward", async () => {
-      await runInTenant(tenant, async () => {
-        await setTenantTimezone("UTC+2");
-        const f = await setup();
-        const source = await receive(f, { bodyText: "Hi", date: SOURCE_DATE });
+    it.each(["Mars/Base", "UTC+2"])(
+      "is refused with a 400 naming the timezone when the stored zone %s is not an IANA zone, and writes nothing",
+      async (zone) => {
+        await runInTenant(tenant, async () => {
+          await setTenantTimezone(zone);
+          const f = await setup();
+          const source = await receive(f, { bodyText: "Hi", date: SOURCE_DATE });
 
-        const date = await shown(SOURCE_DATE, "en");
-        expect(date).toContain("11:00");
-        for (const mode of ["reply", "replyAll", "forward"] as const) {
-          const draft = await start(f, mode, source);
-          expect(draft.body).toContain(date);
-        }
-      });
-    });
-
-    it("is refused with a 400 naming the timezone when the stored zone is one Luxon cannot read, and writes nothing", async () => {
-      await runInTenant(tenant, async () => {
-        await setTenantTimezone("Mars/Base");
-        const f = await setup();
-        const source = await receive(f, { bodyText: "Hi", date: SOURCE_DATE });
-
-        await expect(start(f, "reply", source)).rejects.toMatchObject({
-          status: 400,
-          details: { field: "timezone" },
+          await expect(start(f, "reply", source)).rejects.toMatchObject({
+            status: 400,
+            details: { field: "timezone" },
+          });
+          expect(await draftCount()).toBe(0);
         });
-        expect(await draftCount()).toBe(0);
-      });
-    });
+      },
+    );
   });
 
   describe("the forwarded attachments", () => {

@@ -1,10 +1,6 @@
 import DesignSystem
 import SwiftUI
 
-/// The vertical scroll of one day's timeline at the hour height the person zoomed to. Its content starts below
-/// `topInset`, the glass header the day scrolls on under. While a zoom is under way (`pinchY`, the screen height
-/// between the fingers), the minute between the fingers stays where it is as the hour height changes, and the
-/// fingers do not also scroll the day.
 /// How the day scrolls by itself under a held item: how fast, in points a second (down is positive), and what to do
 /// after each step, for the held item to follow the day.
 struct CalendarAutoScroll {
@@ -27,6 +23,10 @@ final class CalendarSharedScroll {
     var contentY: CGFloat?
 }
 
+/// The vertical scroll of one day's timeline at the hour height the person zoomed to. Its content starts below
+/// `topInset`, the glass header the day scrolls on under. While a zoom is under way (`pinchY`, the screen height
+/// between the fingers), the minute between the fingers stays where it is as the hour height changes, and the
+/// fingers do not also scroll the day.
 struct CalendarZoomableTimeline<Content: View>: View {
 
     // MARK: - Dependencies

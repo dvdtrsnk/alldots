@@ -455,6 +455,28 @@ describe("property routes (issue #240)", () => {
     expect(body).toMatchObject({ error: { code: "version_conflict", details: { field: "key" } } });
   });
 
+  it.each([
+    ["key", { key: "a\u0000b", name: "Title", type: "text" }],
+    ["name", { key: "title", name: "a\u0000b", type: "text" }],
+  ])(
+    "answers 400 validation_failed to a property create whose %s holds U+0000 and writes nothing",
+    async (_field, body) => {
+      const headers = { ...(await authHeader()), "Content-Type": "application/json" };
+      const database = await chokePoint.createDatabase({ name: "D" });
+      const before = await chokePoint.listProperties(database.id);
+
+      const res = await fetch(`${baseUrl}/api/databases/${database.id}/properties`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(body),
+      });
+
+      expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({ error: { code: "validation_failed" } });
+      expect(await chokePoint.listProperties(database.id)).toEqual(before);
+    },
+  );
+
   describe("select options on a schema-locked database (issue #1699)", () => {
     const SEEDED_TAG_KEYS = ["bloodTests", "medication", "epilepsy", "dentalHygiene", "bloodPressure", "prevention"];
     const optionShape = z.strictObject({ key: z.string(), label: z.string(), color: z.string().optional() });

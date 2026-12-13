@@ -126,8 +126,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
 
 - The rule is the user-owned `json` property `recurrence` of Events, validated by `calendar/eventRecurrenceHook.ts`
   against `fixedRecurrenceRuleSchema` (`weekdays`, `monthDates`, `nthWeekday`; `yearDates`, floating rules and
-  `null` are refused). The Event's `date` is the series start. Day matching is shared with
-  `tasks/nextDueDate.ts` (`eventSeriesOccursOn`).
+  `null` are refused, except `null` from the calendar sync). The Event's `date` is the series start. Day matching is
+  shared with `tasks/nextDueDate.ts` (`eventSeriesOccursOn`).
 - An Event series has no row of its own: `seriesId` is the id of the Event carrying the rule. An occurrence item is
   never a series.
 - A series with `recurrence` may carry `recurrenceEnd`, a user-owned `date` property: the inclusive last day of the
@@ -181,7 +181,9 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   `withOverrideMaterialization`. A raw-rule date that the rule skips or excludes is `400 validation_failed`.
 - Editing rules (`syncedRecurrenceTransform`): a `recurrence` edit of an Event with a raw rule clears
   `recurrenceRule` and `exceptionDates` in the same write, so the sync serializes the simple rule; edits that do not
-  name `recurrence` keep the raw rule. A user cannot edit the raw rule itself.
+  name `recurrence` keep the raw rule. A user cannot edit the raw rule itself. The reverse: a provider rule written
+  onto an Event that holds `recurrence` (a pass, or the merge of a push) clears `recurrence` and its `recurrenceEnd`
+  in the same write, which the recurrence hook admits only for the calendar sync.
 
 ### Next occurrence date
 
@@ -239,6 +241,15 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   `COUNT`, `UNTIL`, `BYDAY`, `BYMONTHDAY`, `BYMONTH`; anything else is shown once and counted as `unsupportedRules`.
 - Days are computed in the series' zone and converted to tenant wall clock; at most 100 entries per series and 20,000
   rule periods per iteration. Occurrence ids are `<row id>@<date>`.
+- One read expands at most 1000 recurring series (`MAX_EXPANDED_SERIES_PER_READ`). Every recurring series that starts
+  on or before the end of the range counts, a finished one or one with an unsupported rule included, and one of a
+  trashed calendar does not. They are taken in the order the rows were created; the rows of one import share that time
+  and fall in `id` order. A series beyond the limit is shown once, at its own start and with its bare row id, like one
+  with an unsupported rule, and the read logs it. Which series that is can differ between reads of a tenant above the
+  limit, because the candidates depend on the range.
+- The expansion runs on the shared event loop, so the subscribed source hands the loop back once 10 ms have passed,
+  checked after each entry. A feed with thousands of series slows the reading tenant's request, and another request
+  waits at most one slice plus one series per turn; sorting and serializing the result are not sliced.
 
 ### Event pages
 
@@ -362,8 +373,9 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   the fetch is discarded), then the calendars: a new remote calendar becomes a Calendars row of `kind` `account` with
   its `account` edge and a `calendar_remote_state` row without cursor, a known one gets changed
   `remoteName`/`remoteColor`/`readOnly`, one no longer listed loses its remote state and the cleanup is queued. The
-  deletions are decided here (a deletion, or for a full fetch a stored Event of the window not listed), and the pass
-  claims the account (`calendar_account_sync_state.apply_pass_id`). *Batches* of at most 25 Event operations
+  deletions are decided here (a deletion, or for a full fetch a stored Event of the window not listed that the fetch was
+  made against: one a push stored since stays), and the pass claims the account
+  (`calendar_account_sync_state.apply_pass_id`). *Batches* of at most 25 Event operations
   (deletions, then masters, then overrides): each checks that the account is live with Calendars on (else skipped)
   and still claimed by this pass (else superseded: a newer pass applies its own fetch), takes its calendars' share
   locks, re-reads its Events' remote state and applies them by `(calendar, remote_id)`: a deletion is trashed and its
@@ -836,7 +848,9 @@ never locked by an Event trash (it must not wait for an open transcription match
 - Suggestions are asked again when a transcript's `event` edge or the Event's `people` edges change
   (`transcriptSpeakerSuggestionEdgeChangedHook` enqueues `transcriptSpeakerSuggestion`, and nothing while the
   `transcripts` app module is off). The checkpoint binds the Event id and candidate ids; only `needsClarification`
-  cards untouched by the user are refreshed.
+  cards untouched by the user are refreshed. The job asks nothing for a transcript still `processing` that has no
+  checkpoint yet (the pipeline's own step asks); a run whose checkpoint no longer matches the binding it reads at its
+  write enqueues the job again.
 
 ### Transcript cards recompute
 

@@ -1,4 +1,5 @@
 import type { RouteMatrixEntry } from "../routeMatrix.js";
+import { EXAMPLE_ID } from "./exampleId.js";
 
 export const ADMIN_ROUTES: RouteMatrixEntry[] = [
   {
@@ -31,7 +32,7 @@ export const ADMIN_ROUTES: RouteMatrixEntry[] = [
   {
     name: "admin set ai budget",
     method: "PUT",
-    path: "/api/admin/accounts/00000000-0000-0000-0000-000000000000/ai-budget",
+    path: `/api/admin/accounts/${EXAMPLE_ID}/ai-budget`,
     surface: "api",
     public: false,
     tenancy: "admin",
@@ -40,7 +41,7 @@ export const ADMIN_ROUTES: RouteMatrixEntry[] = [
   {
     name: "admin suspend account",
     method: "POST",
-    path: "/api/admin/accounts/00000000-0000-0000-0000-000000000000/suspend",
+    path: `/api/admin/accounts/${EXAMPLE_ID}/suspend`,
     surface: "api",
     public: false,
     tenancy: "admin",
@@ -49,7 +50,7 @@ export const ADMIN_ROUTES: RouteMatrixEntry[] = [
   {
     name: "admin reactivate account",
     method: "POST",
-    path: "/api/admin/accounts/00000000-0000-0000-0000-000000000000/reactivate",
+    path: `/api/admin/accounts/${EXAMPLE_ID}/reactivate`,
     surface: "api",
     public: false,
     tenancy: "admin",
@@ -58,7 +59,7 @@ export const ADMIN_ROUTES: RouteMatrixEntry[] = [
   {
     name: "admin delete account",
     method: "POST",
-    path: "/api/admin/accounts/00000000-0000-0000-0000-000000000000/delete",
+    path: `/api/admin/accounts/${EXAMPLE_ID}/delete`,
     surface: "api",
     public: false,
     tenancy: "admin",
@@ -67,7 +68,7 @@ export const ADMIN_ROUTES: RouteMatrixEntry[] = [
   {
     name: "admin change account role",
     method: "PUT",
-    path: "/api/admin/accounts/00000000-0000-0000-0000-000000000000/role",
+    path: `/api/admin/accounts/${EXAMPLE_ID}/role`,
     surface: "api",
     public: false,
     tenancy: "admin",
@@ -94,7 +95,7 @@ export const ADMIN_ROUTES: RouteMatrixEntry[] = [
   {
     name: "admin revoke invite",
     method: "POST",
-    path: "/api/admin/invites/00000000-0000-0000-0000-000000000000/revoke",
+    path: `/api/admin/invites/${EXAMPLE_ID}/revoke`,
     surface: "api",
     public: false,
     tenancy: "admin",

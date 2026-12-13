@@ -96,17 +96,15 @@ async function verifyMailCredentialsWithOptions(
       try {
         result = await attempt(endpoint, protocol);
       } catch (error) {
-        const internalFailures: unknown[] = [error];
         try {
           logger.error(
             { errorCategory: error instanceof Error ? "error" : "non_error", protocol },
             "Mail credential verification failed unexpectedly",
           );
-        } catch (diagnosticError) {
-          internalFailures.push(diagnosticError);
+        } catch {
+          // A failing logger must not replace the fixed outward failure.
         }
-        // Exact values remain local through diagnostics; the outward boundary carries no raw cause.
-        void internalFailures;
+        // The raw error can carry the credential: only a fixed category is logged and no cause is attached.
         // eslint-disable-next-line preserve-caught-error
         throw new Error("Mail credential verification failed unexpectedly");
       }

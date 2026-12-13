@@ -44,7 +44,7 @@ final class JournalFormattingTests: XCTestCase {
         parts.month = 3
         parts.day = 5
         parts.hour = 23
-        let date = try XCTUnwrap(Calendar.current.date(from: parts))
+        let date = try XCTUnwrap(IsoDay.calendar.date(from: parts))
         XCTAssertEqual(JournalDates.deviceToday(now: date), "2026-03-05")
     }
 
@@ -59,10 +59,8 @@ final class JournalFormattingTests: XCTestCase {
 
     @MainActor
     func testTitlesNameTheDayMonthAndQuarter() {
-        XCTAssertEqual(JournalDates.dayTitle("2026-10-16"), "Friday, October 16")
+        XCTAssertEqual(JournalDates.dayTitle("2026-10-16"), "Friday, October 16, 2026")
         XCTAssertEqual(JournalDates.monthTitle("2026-10-01"), "October 2026")
-        XCTAssertEqual(JournalDates.quarterTitle(start: "2026-10-01"), "Q4 2026")
-        XCTAssertEqual(JournalDates.quarterTitle(start: "2026-01-01"), "Q1 2026")
         XCTAssertEqual(JournalDates.quarterSpan(start: "2026-10-01"), "October – December")
         XCTAssertEqual(JournalDates.dayTitle("soon"), "soon")
     }
@@ -76,9 +74,27 @@ final class JournalFormattingTests: XCTestCase {
     }
 
     @MainActor
+    func testTheAxisCellsAreNamedForTheEyeAndForVoiceOver() {
+        let day = JournalAxisCell(
+            kind: .day, start: "2026-10-16", year: 2026, quarter: 4, month: 10, day: 16, weekday: 5,
+            onPath: true, current: false, today: false
+        )
+        let quarter = JournalAxisCell(
+            kind: .quarter, start: "2026-10-01", year: 2026, quarter: 4, month: 10, day: 1, weekday: 4,
+            onPath: true, current: false, today: false
+        )
+        XCTAssertEqual(day.accessibilityTitle, "Friday, October 16, 2026")
+        XCTAssertEqual(quarter.title, "Q4")
+        XCTAssertEqual(quarter.accessibilityTitle, "Q4 2026")
+    }
+
+    @MainActor
     func testClockAndWeekRange() {
-        XCTAssertEqual(JournalDates.clock(minutes: 545), "9:05")
-        XCTAssertEqual(JournalDates.clock(minutes: 0), "0:00")
+        let nineFive = JournalDates.clock(minutes: 545)
+        XCTAssertTrue(nineFive.contains("9"), nineFive)
+        XCTAssertTrue(nineFive.contains("05"), nineFive)
+        XCTAssertEqual(JournalDates.clock(minutes: 1440), JournalDates.clock(minutes: 0))
+        XCTAssertNotEqual(JournalDates.clock(minutes: 0), JournalDates.clock(minutes: 720))
         XCTAssertFalse(JournalDates.weekRange(first: "2026-10-12", last: "2026-10-18").isEmpty)
         XCTAssertEqual(JournalDates.weekRange(first: "x", last: "y"), "x – y")
     }
@@ -100,6 +116,7 @@ final class JournalFormattingTests: XCTestCase {
         XCTAssertEqual(message("journal.today"), "Dnes")
         XCTAssertEqual(message("journal.events.none"), "Žádné události")
         XCTAssertEqual(message("journal.week"), "Týden %lld")
+        XCTAssertEqual(message("journal.quarter"), "%lld. kvartál")
         XCTAssertEqual(message("journal.subtitle.month"), "Celý měsíc")
     }
 
