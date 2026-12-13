@@ -54,6 +54,16 @@ runs through the production composition: the runtime-role pool, the switch turne
   still sees them. `appModulesPagesAndUploads.test.ts`: `POST /api/files` with identical bytes. `appModulesPersonHttp.test.ts`:
   the same over HTTP. `transcriptionTask.test.ts`: a job that finishes after the switch stores its checkpoints and the
   person's read leaves them out.
+- `transcriptSpeakerSuggestionTask.test.ts` (`alldots-transcribe`, an existing file that the issue's Touches list does
+  not name; the approved specification is left as it was): the speaker suggestion hook now queues
+  nothing while Transcripts is off, and a new tenant starts with every app module off, so five of its 13 tests (the ones
+  that write an Events `people` edge or the edge the match step writes and expect a job) failed on the branch. Its
+  `beforeEach` now switches Transcripts on through the production route (`setAppModulesForTest`), as
+  `transcriptSpeakerSuggestion.test.ts` and `transcriptSpeakerSuggestionTrigger.test.ts` do. The task is run
+  directly by the other tests and is not gated, so they are unaffected. The whole `alldots-transcribe` test directory passes,
+  and so does every other file of the backend integration tier except two that the branch does not touch
+  (`mcpConnectionFactory.test.ts` counts a macOS-only environment name, and `acceptInvitation.test.ts` passed alone
+  after a statement timeout under the full run's load).
 
 ## Known gaps
 
