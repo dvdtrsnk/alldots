@@ -22,6 +22,7 @@ import { countOpenInboxCards, listInboxCards } from "../inbox/inboxCardsStore.js
 import { createInboxProposalGetTool } from "../inbox/inboxAgentTools.js";
 import {
   createConfirmProposalRouteHandler,
+  createDeleteInboxItemRouteHandler,
   createEditInboxItemRouteHandler,
   createInboxCardsCountRouteHandler,
   createInboxCardsRouteHandler,
@@ -44,6 +45,7 @@ import { recomputeJournalInboxDay } from "../inbox/journalInboxCompute.js";
 import { ensureItemAutomation, markItemAutomationError } from "../library/itemAutomationStore.js";
 import { getOverviewSummary } from "../overview/overviewSummary.js";
 import { seedSystem } from "../seed/seedSystem.js";
+import { setInboxCardsInvalidationHook, type InboxCardsInvalidationEvent } from "../realtimeHook.js";
 import { readSempRefContext } from "../semp/sempRefReadContext.js";
 import { openInboxCardThread } from "../testSupport/inboxCardThreadFixtures.js";
 import {
@@ -300,6 +302,20 @@ async function surfaces(t: TenantFixture) {
   return { ids: body.cards.map((card) => card.cardId).sort(), total: body.total };
 }
 
+const editItem = (t: TenantFixture, itemId: string) =>
+  runInTenant(t.tenantId, () =>
+    createEditInboxItemRouteHandler(dataPool)({
+      params: { id: itemId },
+      body: { text: "Retrospective" },
+      identity: identityOf(t),
+    }),
+  );
+
+const deleteItem = (t: TenantFixture, itemId: string) =>
+  runInTenant(t.tenantId, () =>
+    createDeleteInboxItemRouteHandler(dataPool)({ params: { id: itemId }, identity: identityOf(t) }),
+  );
+
 const confirmRoute = (t: TenantFixture, id: string) =>
   runInTenant(t.tenantId, () =>
     createConfirmProposalRouteHandler(dataPool)({ params: { id }, body: {}, identity: identityOf(t) }),
@@ -417,6 +433,31 @@ describe("the recording card the Inbox produces", () => {
       status: "proposed",
       proposal: { entityKind: "transcription", properties: { name: "Retrospective" } },
     });
+  });
+
+  it("is announced after an edit and after a delete of its Inbox item for a card that the gate then hides while transcripts is off, and not once it is on", async () => {
+    for (const transcriptsOn of [false, true]) {
+      await setModules(tenant, { transcripts: true });
+      const itemId = await recordingItem(tenant, "Standup");
+      const card = await onlyCard(await tickWrote(tenant, itemId));
+      await setModules(tenant, { transcripts: transcriptsOn });
+      const events: InboxCardsInvalidationEvent[] = [];
+      setInboxCardsInvalidationHook((event) => events.push(event));
+      try {
+        await editItem(tenant, itemId);
+        await deleteItem(tenant, itemId);
+      } finally {
+        setInboxCardsInvalidationHook(() => {});
+      }
+      const hidden = await inTenant(tenant, (client) => listAppModuleHiddenItemIds(client, [card.id], { lock: "" }));
+
+      // The announcements name the card whatever the switch says; the realtime gate decides on this same id.
+      expect(events.map(({ op, cardId }) => ({ op, cardId }))).toEqual([
+        { op: "updated", cardId: card.id },
+        { op: "closed", cardId: card.id },
+      ]);
+      expect(hidden.has(card.id)).toBe(!transcriptsOn);
+    }
   });
 
   it("still computes a short voice note while transcripts is off", async () => {
