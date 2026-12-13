@@ -28,16 +28,17 @@ class RecordingsViewModelFactory(
     private val player: AudioPlayer,
     private val changes: Flow<Unit> = emptyFlow(),
     private val enabledAppModules: Flow<Set<AppModuleKey>> = emptyFlow(),
+    private val switchedOffAppModules: Flow<Set<AppModuleKey>> = emptyFlow(),
 ) {
     /** One new ViewModel per call; the caller owns it (see [ScreenViewModel]). */
-    fun recordingsViewModel(): RecordingsViewModel = RecordingsViewModel(recordings, changes)
+    fun recordingsViewModel(): RecordingsViewModel = RecordingsViewModel(recordings, changes, switchedOffAppModules)
 
     /** The recorder; its recording belongs to the page of the calendar event [eventId] when one is named. */
     fun recorderViewModel(eventId: String?): RecorderViewModel =
         RecorderViewModel(eventId, recorder, recordings, meetings::page)
 
     fun transcriptViewModel(transcriptId: String): TranscriptViewModel =
-        TranscriptViewModel(transcriptId, transcripts, player)
+        TranscriptViewModel(transcriptId, transcripts, player, switchedOffAppModules)
 
     fun meetingViewModel(eventId: String): MeetingViewModel =
         MeetingViewModel(eventId, details, meetings, recordings, transcripts, changes, enabledAppModules)

@@ -97,6 +97,7 @@ final class TranscriptMeetingMappingTests: XCTestCase {
         XCTAssertTrue(Model.action(.openEvent) is SharedSDK.TranscriptActionOpenEvent)
         XCTAssertTrue(Model.action(.dismissFailure) is SharedSDK.TranscriptActionDismissFailure)
         XCTAssertEqual(Model.effect(SharedSDK.TranscriptEffectOpenEvent(eventId: "e1")), .openEvent(eventId: "e1"))
+        XCTAssertEqual(Model.effect(SharedSDK.TranscriptEffectClose.shared), .close)
     }
 
     // MARK: - Meeting

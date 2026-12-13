@@ -27,7 +27,7 @@ private fun entry(
 ) =
     RecordingEntry(id, "Name $id", "2026-10-16T10:02:00+02:00", 4867, status, pairing, null, null, null)
 
-private class ScriptedRecordings(
+internal class ScriptedRecordings(
     lists: List<ScriptedStep<List<RecordingEntry>>>,
 ) : RecordingsRepository {
     val listCalls = CallScript(lists)

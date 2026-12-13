@@ -46,7 +46,8 @@ struct TranscriptScreen: View {
             }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(RecordingsIdentifiers.transcriptScreen)
-            .task { await viewModel.observe() }
+            .observing(leavingWhen: viewModel.isClosing) { await viewModel.observe() }
+            .onAppear { viewModel.takeCurrentState() }
     }
 }
 

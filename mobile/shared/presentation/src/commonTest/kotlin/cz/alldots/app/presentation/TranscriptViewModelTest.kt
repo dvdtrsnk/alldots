@@ -33,7 +33,7 @@ private val SEGMENTS = listOf(
     TranscriptSegment(2, "S3", "Speaker 3", "I need the logos by Friday.", 31.0, 40.0),
 )
 
-private fun detail(
+internal fun detail(
     items: List<TranscriptActionItem> = listOf(
         TranscriptActionItem(0, "Send the offer", "David", "2026-10-23", TranscriptActionState.OPEN, null, true),
         TranscriptActionItem(1, "Deliver the logos", "Petr", null, TranscriptActionState.ADDED, "t1", false),
@@ -63,7 +63,7 @@ private fun detail(
     blobId = blobId,
 )
 
-private class ScriptedTranscript(
+internal class ScriptedTranscript(
     details: List<ScriptedStep<TranscriptDetail>> = listOf({ RepositoryResult.Content(detail()) }),
     var candidates: ScriptedStep<List<TranscriptCandidate>> = {
         RepositoryResult.Content(
@@ -108,7 +108,7 @@ private class ScriptedTranscript(
     override suspend fun playback(blobId: String): RepositoryResult<PlaybackSource> = playback
 }
 
-private class LoggedPlayer : AudioPlayer {
+internal class LoggedPlayer : AudioPlayer {
     val log = mutableListOf<String>()
     var listener: PlayerListener? = null
 

@@ -71,6 +71,7 @@ final class RecordingsMappingTests: XCTestCase {
             SharedRecordingsScreenModel.effect(SharedSDK.RecordingsEffectOpenTranscript(recordingId: "r1")),
             .openTranscript(recordingId: "r1")
         )
+        XCTAssertEqual(SharedRecordingsScreenModel.effect(SharedSDK.RecordingsEffectClose.shared), .close)
     }
 
     // MARK: - Recorder

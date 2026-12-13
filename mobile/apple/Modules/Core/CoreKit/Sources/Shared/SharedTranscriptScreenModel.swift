@@ -170,6 +170,7 @@ extension SharedTranscriptScreenModel {
     static func effect(_ effect: any SharedSDK.TranscriptEffect) -> TranscriptEffect {
         switch onEnum(of: effect) {
         case .openEvent(let open): .openEvent(eventId: open.eventId)
+        case .close: .close
         }
     }
 }

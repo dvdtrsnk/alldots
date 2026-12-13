@@ -14,6 +14,8 @@ final class TranscriptViewModel: ObservableObject {
 
     // MARK: - Published Properties
     @Published private(set) var state: TranscriptState
+    /// Whether the shared ViewModel asked for the screen to leave the stack, as Transcripts was switched off.
+    @Published private(set) var isClosing = false
 
     // MARK: - Init
     init(model: any TranscriptScreenModel, router: any RecordingsRouting) {
@@ -35,6 +37,14 @@ final class TranscriptViewModel: ObservableObject {
         model.send(action)
     }
 
+    /// Takes the model's state as it is now. A screen another one covered is not observed, so when it is revealed it
+    /// still holds what it had published when it was covered, which the shared ViewModel can have left since: one that
+    /// finished shows nothing of the transcript.
+    func takeCurrentState() {
+        let current = model.state
+        if current != state { state = current }
+    }
+
     /// Reloads in place and returns once the transcript is no longer loading.
     func refresh() async {
         model.send(.refresh)
@@ -51,6 +61,7 @@ private extension TranscriptViewModel {
     func route(_ effect: TranscriptEffect) {
         switch effect {
         case .openEvent(let eventId): router.showEvent(eventId: eventId)
+        case .close: isClosing = true
         }
     }
 }

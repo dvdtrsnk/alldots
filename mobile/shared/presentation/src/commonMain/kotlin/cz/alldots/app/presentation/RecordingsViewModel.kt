@@ -1,6 +1,9 @@
 package cz.alldots.app.presentation
 
 import androidx.lifecycle.viewModelScope
+import cz.alldots.app.core.AppModuleKey
+import cz.alldots.app.core.FailureKind
+import cz.alldots.app.domain.RecordingEntry
 import cz.alldots.app.domain.RecordingsRepository
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -14,17 +17,26 @@ internal const val RECORDINGS_POLL_MILLIS = 5_000L
 
 /**
  * The recordings that belong to no event or to any, newest first. A recording the server is still processing makes the
- * list read again on its own, until none is. A newer read supersedes the one before it.
+ * list read again on its own, until none is. A newer read supersedes the one before it. The screen finishes when the
+ * window reports Transcripts as switched off ([switchedOff]), so it shows nothing of the app module and reads nothing
+ * more.
  */
 class RecordingsViewModel internal constructor(
     private val recordings: RecordingsRepository,
     changes: Flow<Unit> = emptyFlow(),
+    switchedOff: Flow<Set<AppModuleKey>> = emptyFlow(),
 ) : ScreenViewModel<RecordingsState, RecordingsAction, RecordingsEffect>(RecordingsState()) {
     private var loadJob: Job? = null
     private var pollJob: Job? = null
 
     init {
         reloadOnChanges(changes) { onAction(RecordingsAction.Refresh) }
+        finishWhenSwitchedOff(
+            switchedOff,
+            module = { AppModuleKey.TRANSCRIPTS.takeIf { state.value.phase == RecordingsPhase.CONTENT } },
+            last = RecordingsState(RecordingsPhase.CONTENT),
+            farewell = RecordingsEffect.Close,
+        )
         read(showWait = true)
     }
 
@@ -44,6 +56,7 @@ class RecordingsViewModel internal constructor(
         loadJob = viewModelScope.launch {
             val result = answer { recordings.list(eventId = null) }
             ensureActive()
+            if (finishedBySwitch(result)) return@launch
             update {
                 when (result) {
                     is Answer.Done -> RecordingsState(RecordingsPhase.CONTENT, null, result.value.map { it.toRow() })
@@ -56,6 +69,13 @@ class RecordingsViewModel internal constructor(
             }
             if (state.value.recordings.any { it.processing }) schedulePoll()
         }
+    }
+
+    /** Ends the screen when [result] answers for Transcripts that the window reports as off; then it shows nothing. */
+    private fun finishedBySwitch(result: Answer<List<RecordingEntry>>): Boolean = when (result) {
+        is Answer.Done -> finishIfSwitchedOff(AppModuleKey.TRANSCRIPTS)
+        is Answer.Rejected ->
+            result.kind == FailureKind.NOT_FOUND && finishIfSwitchedOff(AppModuleKey.TRANSCRIPTS, sinceOpening = true)
     }
 
     private fun schedulePoll() {

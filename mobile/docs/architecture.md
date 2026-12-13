@@ -468,6 +468,14 @@ state of its shared ViewModel the moment it appears (`takeCurrentState` of the c
 called from their `onAppear`) or, where it was never reported as gone, when its observer restarts, so it shows the state
 of a screen that finished and not what it had when it was covered
 (`docs/adr/2026-12-12-mobile-screens-of-an-app-module-leave-when-it-is-switched-off.md`).
+The Recordings list and the Transcript, the two screens that are made of Transcripts alone, finish the same way when
+`AppModuleKey.TRANSCRIPTS` is reported off (`RecordingsEffect.Close`, `TranscriptEffect.Close`; the list's poll and the
+transcript's player stop with the closed ViewModel). Their app module is theirs while they show data, so one that opened
+while Transcripts was already off keeps the failure of its read, and a read that answers after the report finishes it.
+On Apple both observe with `observing(leavingWhen:)` and take the state of their model when they appear. The Recordings
+screen leaves only while its recorder holds no take, no file on its way and no file that failed to upload
+(`RecordingsViewModel.leaves(recorder:)`, `RecorderState.holdsATake`); until then it shows an empty list and the recorder
+(`docs/adr/2026-12-13-mobile-the-recordings-and-transcript-screens-leave-when-transcripts-is-switched-off.md`).
 A screen that stays open and only hides what belongs to an app module follows the other direction
 (`docs/adr/2026-12-12-mobile-a-screen-that-hides-the-entry-points-of-an-app-module-follows-the-enabled-list.md`):
 `AuthenticatedApi.enabledAppModules` emits the app modules the loaded list has on, and the empty set until a list is

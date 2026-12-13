@@ -72,6 +72,7 @@ extension SharedRecordingsScreenModel {
     static func effect(_ effect: any SharedSDK.RecordingsEffect) -> RecordingsEffect {
         switch onEnum(of: effect) {
         case .openTranscript(let open): .openTranscript(recordingId: open.recordingId)
+        case .close: .close
         }
     }
 }
