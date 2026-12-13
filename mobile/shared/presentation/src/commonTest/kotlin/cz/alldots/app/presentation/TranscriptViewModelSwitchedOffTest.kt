@@ -194,6 +194,18 @@ class TranscriptViewModelSwitchedOffTest : MainDispatcherTest() {
             assertFalse(screen.vm.isClosed)
         }
 
+    @Test fun `a transcript opened while Transcripts is already off leaves when its read answers with data`() =
+        runTest(dispatcher) {
+            switched.switchOff(AppModuleKey.TRANSCRIPTS)
+            val screen = open(ScriptedTranscript(details = listOf({ RepositoryResult.Content(detail()) })))
+            assertEquals(TranscriptState(), screen.vm.state.value)
+            assertEquals(listOf<TranscriptEffect>(TranscriptEffect.Close), screen.effects)
+            assertTrue(screen.vm.isClosed)
+            assertTrue(screen.shown.none { it.phase == TranscriptPhase.ERROR || it.segments.isNotEmpty() })
+            assertTrue(screen.shown.none { it.actionItems.isNotEmpty() })
+            assertEquals(emptyList(), screen.player.log.filter { it.startsWith("prepare") })
+        }
+
     @Test fun `a refresh that answers not found while no report says Transcripts went off keeps the transcript`() =
         runTest(dispatcher) {
             val screen = open(

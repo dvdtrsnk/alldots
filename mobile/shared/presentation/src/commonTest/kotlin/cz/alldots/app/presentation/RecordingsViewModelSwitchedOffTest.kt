@@ -184,6 +184,21 @@ class RecordingsViewModelSwitchedOffTest : MainDispatcherTest() {
         assertFalse(screen.vm.isClosed)
     }
 
+    @Test fun `a list opened while Transcripts is already off leaves when its read answers with data`() =
+        runTest(dispatcher) {
+            switched.switchOff(AppModuleKey.TRANSCRIPTS)
+            val screen = open(
+                { RepositoryResult.Content(listOf(processing, recording("b"))) },
+                { RepositoryResult.Content(listOf(recording("a"))) },
+            )
+            assertEquals(EMPTY_LIST, screen.vm.state.value)
+            assertEquals(listOf<RecordingsEffect>(RecordingsEffect.Close), screen.effects)
+            assertTrue(screen.vm.isClosed)
+            assertTrue(screen.shown.none { it.phase == RecordingsPhase.ERROR || it.recordings.isNotEmpty() })
+            advanceTimeBy(RECORDINGS_POLL_MILLIS * 2)
+            assertEquals(1, screen.repository.listCalls.calls)
+        }
+
     @Test fun `a refresh that answers not found while no report says Transcripts went off keeps the list`() =
         runTest(dispatcher) {
             val screen = open(
