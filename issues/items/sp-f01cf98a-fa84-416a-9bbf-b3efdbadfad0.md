@@ -3,18 +3,18 @@ schemaVersion: 1
 id: "sp-f01cf98a-fa84-416a-9bbf-b3efdbadfad0"
 title: "[app-modules-hardening 01/01] Close the three places where a switched-off Transcripts still starts work or gives something away"
 kind: "implementation"
-state: "open"
-stateReason: null
+state: "closed"
+stateReason: "completed"
 labels: ["spec:approved"]
 parent: "sp-4db92567-573a-40be-b522-41df8fce620e"
 assignees: []
 milestone: null
 createdAt: "2026-12-13T00:26:10.744Z"
-updatedAt: "2026-12-13T00:26:23.925Z"
-closedAt: null
+updatedAt: "2026-12-13T00:54:07.887Z"
+closedAt: "2026-12-13T00:54:07.887Z"
 source: null
 approval: {"specSha256":"1113b2270a7b659998281d42fc29972746a3d7315fbdf2ec489c656754625fd3","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-13T00:26:23.925Z"}
-resolution: null
+resolution: {"pullRequests":[],"commit":"2fdf69d5cbdcf7a8278cad3afc344371776ad922","at":"2026-12-13T00:54:07.887Z"}
 ---
 **Blocked by:** none
 
