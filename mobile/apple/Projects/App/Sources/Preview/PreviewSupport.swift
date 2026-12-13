@@ -82,10 +82,13 @@ final class PreviewSupport: ObservableObject {
     func signInIfNeeded(models: any ScreenModelFactory) async {
         guard let configuration, !isSigningIn else { return }
         await start(models: models)
-        refresh(models: models)
-        guard selected == .preview else { return }
         isSigningIn = true
         defer { isSigningIn = false }
+        // A switch signs out first and stores the choice last, so a sign-in sent before it ends goes to the old one.
+        let environment = models.makeServerEnvironment()
+        for await state in environment.states() where !state.isSwitching { break }
+        refresh(models: models)
+        guard selected == .preview else { return }
         let login = models.makeLogin()
         login.send(.signIn(email: configuration.email, password: configuration.password))
         // The model must stay alive until the sign-in ends: releasing it closes the Kotlin ViewModel and its work.

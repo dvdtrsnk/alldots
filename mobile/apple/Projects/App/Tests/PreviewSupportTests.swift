@@ -132,11 +132,14 @@ final class PreviewSupportTests: XCTestCase {
         XCTAssertEqual(login.actions, [], "Production is chosen: nobody is signed in")
         XCTAssertNil(support.bannerText)
 
-        environment.publish(.init(selected: .preview, isSwitching: false))
+        environment.publish(.init(selected: .preview, isSwitching: true))
         support.refresh(models: models)
         XCTAssertEqual(support.bannerText, "PREVIEW T12 · 3")
         let signingIn = Task { await support.signInIfNeeded(models: models) }
         let expected = [LoginAction.signIn(email: configuration.email, password: configuration.password)]
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(login.actions, [], "Nobody is signed in while the switch runs: it would go to the old backend")
+        environment.publish(.init(selected: .preview, isSwitching: false))
         try await eventually { login.actions == expected }
         XCTAssertEqual(login.actions, expected)
         login.publish(.signingIn(provider: nil))
