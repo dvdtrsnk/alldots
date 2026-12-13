@@ -7,6 +7,7 @@ import type { BlobStorageWriter } from "../mail/blobStorage.js";
 import { createItemWithClient } from "../chokePoint/itemWrites.js";
 import { findFileItemByBlobId } from "../chokePoint/itemsStore.js";
 import { lockAppModuleSwitches } from "../appModules/closedAppModuleDatabases.js";
+import { hideClosedComputedValues } from "../appModules/closedComputedValues.js";
 import { findOrCreateBlob, lockBlobById, recordDetectedBlobMimeType, tenantBlobStorageKey } from "./blobsStore.js";
 import { UnsupportedMediaTypeError, ValidationError } from "../errors.js";
 import type { BlobRow, ItemRow } from "../types.js";
@@ -120,7 +121,10 @@ export async function ingestUploadedFileWithTransaction<T>(
       // read holds them, so a `PATCH /api/app-modules` that disables the app module waits for this upload and an
       // upload that starts after it committed sees the item as a satellite.
       await lockAppModuleSwitches(client);
-      const existing = await findFileItemByBlobId(client, input.filesDatabaseId, blob.id, { hideSatellites: true });
+      const found = await findFileItemByBlobId(client, input.filesDatabaseId, blob.id, { hideSatellites: true });
+      // The reused item is answered to the person without a reader, so what a disabled app module keeps in its
+      // `computed` (the checkpoints of a transcription) is left out here.
+      const existing = found === null ? null : (await hideClosedComputedValues(client, [found]))[0]!;
       const item =
         existing ??
         (await createItemWithClient(client, {

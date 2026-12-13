@@ -32,6 +32,12 @@ import {
 } from "../testSupport/appModuleLeakFixtures.js";
 import { actWhileHeld } from "../testSupport/lockWaitFixtures.js";
 import { createRuntimeRolePool, getTestPool, resetDatabase, setAppModulesForTest } from "../testSupport/testDb.js";
+import {
+  TRANSCRIPTION_ASR_TEXT,
+  TRANSCRIPTION_CHECKPOINT_COMPUTED_KEYS,
+  transcriptionCheckpointKeysOf,
+  writeTranscriptionCheckpoints,
+} from "../testSupport/transcriptionCheckpointFixtures.js";
 
 // Reads that answer the person and name what a disabled app module hides, although none is a plain read of its
 // database: the choices the proposal picker offers for a page, and the lookup that decides whether bytes already held
@@ -88,6 +94,29 @@ afterEach(async () => {
 afterAll(async () => {
   await dataPool?.end();
 });
+
+/** Keeps what was streamed in memory, so the upload reads the head of the file back as it does from disk. */
+class MemoryStorage implements BlobStorageWriter {
+  readonly bytesByKey = new Map<string, Buffer>();
+
+  async writeStream(storageKey: string, source: Readable): Promise<{ byteSize: number; contentHash: string }> {
+    const chunks: Buffer[] = [];
+    for await (const chunk of source) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    const bytes = Buffer.concat(chunks);
+    this.bytesByKey.set(storageKey, bytes);
+    return { byteSize: bytes.length, contentHash: createHash("sha256").update(bytes).digest("hex") };
+  }
+
+  async delete(storageKey: string): Promise<void> {
+    this.bytesByKey.delete(storageKey);
+  }
+
+  readStream(storageKey: string, range?: { start: number; end: number }): Readable {
+    const bytes = this.bytesByKey.get(storageKey);
+    if (!bytes) throw new Error(`no bytes stored for ${storageKey}`);
+    return Readable.from([range ? bytes.subarray(range.start, range.end + 1) : bytes]);
+  }
+}
 
 function leakOf(key: AppModuleKey): AppModuleLeakData {
   const found = fixtures.get(key);
@@ -165,29 +194,6 @@ describe.each(APP_MODULES)("the app module $key", ({ key }) => {
   });
 
   describe("an upload of bytes that only a hidden Files item holds", () => {
-    /** Keeps what was streamed in memory, so the upload reads the head of the file back as it does from disk. */
-    class MemoryStorage implements BlobStorageWriter {
-      readonly bytesByKey = new Map<string, Buffer>();
-
-      async writeStream(storageKey: string, source: Readable): Promise<{ byteSize: number; contentHash: string }> {
-        const chunks: Buffer[] = [];
-        for await (const chunk of source) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-        const bytes = Buffer.concat(chunks);
-        this.bytesByKey.set(storageKey, bytes);
-        return { byteSize: bytes.length, contentHash: createHash("sha256").update(bytes).digest("hex") };
-      }
-
-      async delete(storageKey: string): Promise<void> {
-        this.bytesByKey.delete(storageKey);
-      }
-
-      readStream(storageKey: string, range?: { start: number; end: number }): Readable {
-        const bytes = this.bytesByKey.get(storageKey);
-        if (!bytes) throw new Error(`no bytes stored for ${storageKey}`);
-        return Readable.from([range ? bytes.subarray(range.start, range.end + 1) : bytes]);
-      }
-    }
-
     /**
      * Uploads of bytes that no other test holds, and the first of them as a Files item whose only link leads to the
      * app module's item, the way a file attached to an item of the app module is.
@@ -390,4 +396,57 @@ describe.each(APP_MODULES)("the app module $key", ({ key }) => {
       CASE_TEST_TIMEOUT_MS,
     );
   });
+});
+
+describe("an upload of bytes that a transcribed Files item holds", () => {
+  // The Files item of a recording keeps the pipeline's checkpoints in `computed` and has no relation edge to its
+  // transcript, so it is no satellite and the upload reuses it while Transcripts is off. The person is answered the
+  // item without the checkpoints, which hold the text of the transcript.
+  it(
+    "answers the reused item without its checkpoints while transcripts is off, and with them while it is on",
+    async () => {
+      const storage = new MemoryStorage();
+      const bytes = Buffer.from("A transcribed recording");
+      const input = (): IngestUploadedFileInput => ({
+        filesDatabaseId: world.files.id,
+        filename: "standup.mp3",
+        contentType: "audio/mpeg",
+        source: Readable.from([bytes]),
+        storageKeyPrefix: "files",
+        maxBytes: 1024,
+        storage,
+      });
+      const upload = (): Promise<IngestUploadedFileResult> => inTenant(() => ingestUploadedFile(dataPool, input()));
+      const first = await upload();
+      expect(first.created).toBe(true);
+      await inTransaction((client) => writeTranscriptionCheckpoints(client, world.files.id, first.item.id));
+
+      await setModules({ transcripts: true });
+      const opened = await upload();
+      expect({ created: opened.created, itemId: opened.item.id }).toEqual({ created: false, itemId: first.item.id });
+      expect(transcriptionCheckpointKeysOf(opened.item.computed)).toEqual(TRANSCRIPTION_CHECKPOINT_COMPUTED_KEYS);
+      expect(JSON.stringify(opened.item)).toContain(TRANSCRIPTION_ASR_TEXT);
+
+      await setModules({ transcripts: false });
+      const seenByAfterFile: string[] = [];
+      const closed = await inTenant(() =>
+        ingestUploadedFileWithTransaction(dataPool, input(), async (_client, result) => {
+          seenByAfterFile.push(result.item.id);
+        }),
+      );
+      // The item is no match to hide: it is visible, so it is the file that is reused, and its checkpoints are left out.
+      expect({ created: closed.result.created, itemId: closed.result.item.id }).toEqual({
+        created: false,
+        itemId: first.item.id,
+      });
+      expect(transcriptionCheckpointKeysOf(closed.result.item.computed)).toEqual([]);
+      expect(JSON.stringify(closed.result.item)).not.toContain(TRANSCRIPTION_ASR_TEXT);
+      expect(seenByAfterFile).toEqual([first.item.id]);
+
+      await setModules({ transcripts: true });
+      const reopened = await upload();
+      expect(reopened.item.computed).toEqual(opened.item.computed);
+    },
+    CASE_TEST_TIMEOUT_MS,
+  );
 });

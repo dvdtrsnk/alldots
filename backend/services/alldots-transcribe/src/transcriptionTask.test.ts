@@ -26,6 +26,7 @@ import {
   ingestUploadedFileWithTransaction,
   itemDeleteWithClient,
   LocalFsBlobStorageWriter,
+  PERSON_READER,
   readRecordingRequest,
   recordRecordingIntake,
   seedSystem,
@@ -53,6 +54,7 @@ import {
   inTenantZero,
   getTestPool,
   resetDatabase,
+  transcriptionCheckpointKeysOf,
   withTenantTransaction,
   enableAppModulesForTest,
   setAppModulesForTest,
@@ -1742,6 +1744,29 @@ describe("transcription steps 4-8 (merge, summarize, match, suggest speakers, fi
     expect(transcript.computed.segments).toHaveLength(2);
     expect(await readAutomation(transcript.id)).toMatchObject({ status: "done" });
     expect(await readJobs(key, true)).toEqual([]);
+  });
+
+  it("stores the checkpoints of a job that finishes after the app module was switched off, which the person's read of the Files item leaves out", async () => {
+    const { file, filesId } = await createSourceFile();
+    await enqueuePipeline(file.id);
+    await setAppModulesForTest(pool, { transcripts: false });
+
+    await runPipelineJobs();
+
+    const readAs = (reader?: typeof PERSON_READER) =>
+      inTenantZero(() => createChokePoint(pool).findItem(file.id, undefined, reader));
+    const stored = await inTenantZero(() => withTransaction(pool, (client) => getItemById(client, filesId, file.id)));
+    expect(transcriptionCheckpointKeysOf(stored?.computed ?? null)).toEqual(
+      expect.arrayContaining(["create", "prepare", "diarize", "asr"]),
+    );
+    expect((await readAs())?.computed).toEqual(stored?.computed);
+    const person = await readAs(PERSON_READER);
+    expect(person).not.toBeNull();
+    expect(transcriptionCheckpointKeysOf(person?.computed ?? null)).toEqual([]);
+
+    await setAppModulesForTest(pool, { transcripts: true });
+
+    expect((await readAs(PERSON_READER))?.computed).toEqual(stored?.computed);
   });
 
   it("merges overlapping ASR chunks without duplicating the overlap band", async () => {

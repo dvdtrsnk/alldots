@@ -11,8 +11,9 @@ import { createBlob } from "../blobs/blobsStore.js";
 import * as databasesStore from "../chokePoint/databasesStore.js";
 import { createItemWithClient, updateItemWithClient } from "../chokePoint/itemWrites.js";
 import * as itemsStore from "../chokePoint/itemsStore.js";
-import { createRelationWithClient } from "../chokePoint/relationOps.js";
+import { createRelationWithClient, deleteRelationWithClient } from "../chokePoint/relationOps.js";
 import * as propertiesStore from "../chokePoint/propertiesStore.js";
+import * as relationsStore from "../chokePoint/relationsStore.js";
 import { createViewTypeRegistry } from "../chokePoint/viewTypeRegistry.js";
 import { withTransaction } from "../db/pool.js";
 import { audioKindForDuration } from "../inbox/inboxAttachmentMetadata.js";
@@ -21,6 +22,7 @@ import { countOpenInboxCards, listInboxCards } from "../inbox/inboxCardsStore.js
 import { createInboxProposalGetTool } from "../inbox/inboxAgentTools.js";
 import {
   createConfirmProposalRouteHandler,
+  createDeleteInboxItemRouteHandler,
   createEditInboxItemRouteHandler,
   createInboxCardsCountRouteHandler,
   createInboxCardsRouteHandler,
@@ -43,6 +45,7 @@ import { recomputeJournalInboxDay } from "../inbox/journalInboxCompute.js";
 import { ensureItemAutomation, markItemAutomationError } from "../library/itemAutomationStore.js";
 import { getOverviewSummary } from "../overview/overviewSummary.js";
 import { seedSystem } from "../seed/seedSystem.js";
+import { setInboxCardsInvalidationHook, type InboxCardsInvalidationEvent } from "../realtimeHook.js";
 import { readSempRefContext } from "../semp/sempRefReadContext.js";
 import { openInboxCardThread } from "../testSupport/inboxCardThreadFixtures.js";
 import {
@@ -54,7 +57,10 @@ import {
 } from "../testSupport/testDb.js";
 import { createTranscriptRecord } from "../testSupport/transcriptFixtures.js";
 import { matchTranscriptToEvent } from "../transcription/transcriptEventMatch.js";
-import { proposeSpeakerMappings } from "../transcription/transcriptSpeakerSuggestion.js";
+import {
+  proposeSpeakerMappings,
+  transcriptSpeakerSuggestionJobKey,
+} from "../transcription/transcriptSpeakerSuggestion.js";
 import {
   createFilesTranscriptionTriggerAction,
   createTranscriptionRequeueSweepAction,
@@ -296,6 +302,20 @@ async function surfaces(t: TenantFixture) {
   return { ids: body.cards.map((card) => card.cardId).sort(), total: body.total };
 }
 
+const editItem = (t: TenantFixture, itemId: string) =>
+  runInTenant(t.tenantId, () =>
+    createEditInboxItemRouteHandler(dataPool)({
+      params: { id: itemId },
+      body: { text: "Retrospective" },
+      identity: identityOf(t),
+    }),
+  );
+
+const deleteItem = (t: TenantFixture, itemId: string) =>
+  runInTenant(t.tenantId, () =>
+    createDeleteInboxItemRouteHandler(dataPool)({ params: { id: itemId }, body: undefined, identity: identityOf(t) }),
+  );
+
 const confirmRoute = (t: TenantFixture, id: string) =>
   runInTenant(t.tenantId, () =>
     createConfirmProposalRouteHandler(dataPool)({ params: { id }, body: {}, identity: identityOf(t) }),
@@ -413,6 +433,31 @@ describe("the recording card the Inbox produces", () => {
       status: "proposed",
       proposal: { entityKind: "transcription", properties: { name: "Retrospective" } },
     });
+  });
+
+  it("is announced after an edit and after a delete of its Inbox item for a card that the gate then hides while transcripts is off, and not once it is on", async () => {
+    for (const transcriptsOn of [false, true]) {
+      await setModules(tenant, { transcripts: true });
+      const itemId = await recordingItem(tenant, "Standup");
+      const card = await onlyCard(await tickWrote(tenant, itemId));
+      await setModules(tenant, { transcripts: transcriptsOn });
+      const events: InboxCardsInvalidationEvent[] = [];
+      setInboxCardsInvalidationHook((event) => events.push(event));
+      try {
+        await editItem(tenant, itemId);
+        await deleteItem(tenant, itemId);
+      } finally {
+        setInboxCardsInvalidationHook(() => {});
+      }
+      const hidden = await inTenant(tenant, (client) => listAppModuleHiddenItemIds(client, [card.id], { lock: "" }));
+
+      // The announcements name the card whatever the switch says; the realtime gate decides on this same id.
+      expect(events.map(({ op, cardId }) => ({ op, cardId }))).toEqual([
+        { op: "updated", cardId: card.id },
+        { op: "closed", cardId: card.id },
+      ]);
+      expect(hidden.has(card.id)).toBe(!transcriptsOn);
+    }
   });
 
   it("still computes a short voice note while transcripts is off", async () => {
@@ -958,5 +1003,168 @@ describe("the requeue sweep", () => {
     await sweep(tenant, transcriptsId);
 
     expect(await queuedJobs(fileItemId)).not.toEqual(queued);
+  });
+});
+
+describe("the speaker suggestion trigger", () => {
+  const PERSON_WRITER = { writerKind: "user" } as const;
+
+  interface SpeakerFixture {
+    transcriptId: string;
+    eventId: string;
+    peopleRelationId: string;
+    nextPersonId: () => Promise<string>;
+  }
+
+  interface SpeakerJob {
+    key: string;
+    queue_name: string | null;
+    max_attempts: number;
+    revision: number;
+  }
+
+  /**
+   * A transcript with segments, linked to an Event, as it stands when the pipeline has finished while transcripts is on.
+   * The Transcripts `event` edge is written then, because a person cannot write it while the app module is off.
+   */
+  async function speakerFixture(t: TenantFixture): Promise<SpeakerFixture> {
+    await setModules(t, { transcripts: true });
+    const transcriptsId = await databaseIdOf(t, "transcripts");
+    const eventsId = await databaseIdOf(t, "events");
+    const peopleId = await databaseIdOf(t, "people");
+    const transcript = await runInTenant(t.tenantId, () =>
+      createTranscriptRecord(dataPool, transcriptsId, { name: "Weekly sync", segments: SEGMENTS }),
+    );
+    const { eventId, peopleRelationId } = await inTenant(t, async (client) => {
+      const event = await createItemWithClient(client, {
+        databaseId: eventsId,
+        properties: { name: "Weekly sync", date: "2026-10-16" },
+      });
+      const relationId = async (databaseId: string, key: string) => {
+        const property = await propertiesStore.getPropertyByKey(client, databaseId, key);
+        if (!property) throw new Error(`Property '${key}' was not seeded`);
+        return property.id;
+      };
+      await createRelationWithClient(client, {
+        relationPropertyId: await relationId(transcriptsId, "event"),
+        callerItemId: transcript.id,
+        targetItemId: event.id,
+      });
+      return { eventId: event.id, peopleRelationId: await relationId(eventsId, "people") };
+    });
+    const nextPersonId = () =>
+      inTenant(t, async (client) => {
+        const person = await createItemWithClient(client, { databaseId: peopleId, properties: { name: "Alice" } });
+        return person.id;
+      });
+    await clearSpeakerJobs(transcript.id);
+    return { transcriptId: transcript.id, eventId, peopleRelationId, nextPersonId };
+  }
+
+  async function clearSpeakerJobs(transcriptId: string): Promise<void> {
+    await adminPool.query("DELETE FROM graphile_worker._private_jobs WHERE key = $1", [
+      transcriptSpeakerSuggestionJobKey(transcriptId),
+    ]);
+  }
+
+  async function speakerJobs(transcriptId: string): Promise<SpeakerJob[]> {
+    const { rows } = await adminPool.query<SpeakerJob>(
+      `SELECT key, queue_name, max_attempts, revision FROM graphile_worker.jobs
+        WHERE task_identifier = 'transcriptSpeakerSuggestion' AND key = $1`,
+      [transcriptSpeakerSuggestionJobKey(transcriptId)],
+    );
+    return rows;
+  }
+
+  /** The participant write of a person: the edge `PUT` and `DELETE` of the participants sheet. */
+  const addParticipant = (t: TenantFixture, fixture: SpeakerFixture, personId: string) =>
+    inTenant(t, (client) =>
+      createRelationWithClient(
+        client,
+        { relationPropertyId: fixture.peopleRelationId, callerItemId: fixture.eventId, targetItemId: personId },
+        undefined,
+        PERSON_WRITER,
+        t.userId,
+      ),
+    );
+
+  const removeParticipant = (t: TenantFixture, fixture: SpeakerFixture, personId: string) =>
+    inTenant(t, (client) =>
+      deleteRelationWithClient(
+        client,
+        { relationPropertyId: fixture.peopleRelationId, callerItemId: fixture.eventId, targetItemId: personId },
+        undefined,
+        PERSON_WRITER,
+        t.userId,
+      ),
+    );
+
+  const participantIds = (t: TenantFixture, fixture: SpeakerFixture) =>
+    inTenant(t, async (client) => {
+      const definition = await relationsStore.getRelationDefinitionByPropertyId(client, fixture.peopleRelationId);
+      if (!definition) throw new Error("The Events people relation has no definition");
+      const edges = await relationsStore.listRelationsForItem(client, definition.id, fixture.eventId);
+      return edges.map((edge) => relationsStore.otherSide(edge, fixture.eventId));
+    });
+
+  it("queues nothing for a participant that is added or removed while transcripts is off, and one job each once it is on", async () => {
+    const fixture = await speakerFixture(tenant);
+    const personId = await fixture.nextPersonId();
+    await setModules(tenant, { transcripts: false });
+
+    await addParticipant(tenant, fixture, personId);
+
+    expect(await participantIds(tenant, fixture)).toEqual([personId]);
+    expect(await speakerJobs(fixture.transcriptId)).toEqual([]);
+
+    await removeParticipant(tenant, fixture, personId);
+
+    expect(await participantIds(tenant, fixture)).toEqual([]);
+    expect(await speakerJobs(fixture.transcriptId)).toEqual([]);
+
+    await setModules(tenant, { transcripts: true });
+    await addParticipant(tenant, fixture, personId);
+
+    expect(await speakerJobs(fixture.transcriptId)).toEqual([
+      {
+        key: transcriptSpeakerSuggestionJobKey(fixture.transcriptId),
+        queue_name: `transcript-speaker-suggestion:${tenant.tenantId}`,
+        max_attempts: 3,
+        revision: expect.any(Number),
+      },
+    ]);
+
+    await clearSpeakerJobs(fixture.transcriptId);
+    await removeParticipant(tenant, fixture, personId);
+
+    expect(await speakerJobs(fixture.transcriptId)).toHaveLength(1);
+  });
+
+  it("follows the switch of the tenant that wrote the edge, not another tenant's", async () => {
+    const fixture = await speakerFixture(tenant);
+    const otherFixture = await speakerFixture(otherTenant);
+    const personId = await fixture.nextPersonId();
+    const otherPersonId = await otherFixture.nextPersonId();
+    await setModules(tenant, { transcripts: false });
+
+    await addParticipant(tenant, fixture, personId);
+    await addParticipant(otherTenant, otherFixture, otherPersonId);
+
+    expect(await speakerJobs(fixture.transcriptId)).toEqual([]);
+    expect(await speakerJobs(otherFixture.transcriptId)).toHaveLength(1);
+  });
+
+  it("leaves the job it queued before the app module was switched off as it is", async () => {
+    const fixture = await speakerFixture(tenant);
+    const firstId = await fixture.nextPersonId();
+    const secondId = await fixture.nextPersonId();
+    await addParticipant(tenant, fixture, firstId);
+    const queued = await speakerJobs(fixture.transcriptId);
+    expect(queued).toHaveLength(1);
+
+    await setModules(tenant, { transcripts: false });
+    await addParticipant(tenant, fixture, secondId);
+
+    expect(await speakerJobs(fixture.transcriptId)).toEqual(queued);
   });
 });

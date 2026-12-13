@@ -750,6 +750,15 @@ never locked by an Event trash (it must not wait for an open transcription match
   deciding at the start of its transaction with `isTranscriptsAppModuleClosed`. A file created while it is off gets no
   job when the app module is switched on, since the trigger fires on creation; the sweep queues a failed transcript
   again at its first run after the switch. The heartbeats themselves stay enabled and keep firing.
+- A change of an Event's participants made while it is off asks for no speakers either:
+  `transcriptSpeakerSuggestionEdgeChangedHook` queues no `transcriptSpeakerSuggestion` job for the transcripts linked to
+  the Event, deciding with `isTranscriptsAppModuleClosed` once it has those transcripts, so an edge write that names none
+  reads no switch. The `people` edge is written as usual. A job queued before the switch runs and stores its cards,
+  which are hidden. Nothing asks again when the app module is switched on; the next change of one of those edges does.
+- The checkpoints the pipeline keeps on the Files item of a recording, among them the raw text of the transcription,
+  are left out of what a read of that item answers while it is off, whoever the reader is; a read without a reader,
+  which is how the pipeline reads them, still sees them (`transcriptionCheckpointsHider`, *App modules* in
+  `data-model-and-writes.md`).
 - `POST /api/recordings` (`alldots-api/src/recordingsHandler.ts`) is refused with 403 `app_module_disabled` while it is
   off, as `POST /api/transcriptions` is (`assertTranscriptsAppModuleOpen`). The check is the first statement of the
   route's preflight transaction, before the Event is looked up and before a byte of the body is read, so nothing is
@@ -825,8 +834,9 @@ never locked by an Event trash (it must not wait for an open transcription match
   locks the key's card, then the transcript, re-looks up the card and takes it `NOWAIT` (`409 version_conflict`), and
   settles it with `settleSpeakerCardWithClient`. Producers that lock the transcript first take cards only `NOWAIT`.
 - Suggestions are asked again when a transcript's `event` edge or the Event's `people` edges change
-  (`transcriptSpeakerSuggestionEdgeChangedHook` enqueues `transcriptSpeakerSuggestion`). The checkpoint binds the
-  Event id and candidate ids; only `needsClarification` cards untouched by the user are refreshed.
+  (`transcriptSpeakerSuggestionEdgeChangedHook` enqueues `transcriptSpeakerSuggestion`, and nothing while the
+  `transcripts` app module is off). The checkpoint binds the Event id and candidate ids; only `needsClarification`
+  cards untouched by the user are refreshed.
 
 ### Transcript cards recompute
 
