@@ -31,6 +31,7 @@ class SempSDK internal constructor(api: AuthenticatedApi) {
         HttpSempProjectAgentRepository(api),
         SempSession(),
         api.enabledAppModules,
+        api.changes.events,
     )
 
     /**

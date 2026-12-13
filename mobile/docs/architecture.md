@@ -491,7 +491,10 @@ as `UNAUTHORIZED` (`ApiResponse.Failure.closedByAppModule`, applied by `ApiClien
 recorder says that the thing no longer exists and not that the person is signed out. The failure keeps its status `403`
 and its body, which the queue replay and the offline layer key on, and every other `403` and every `401` keep their
 kind; only a `401` ends the session
-(`docs/adr/2026-12-13-mobile-a-403-app-module-disabled-reads-as-not-found.md`).
+(`docs/adr/2026-12-13-mobile-a-403-app-module-disabled-reads-as-not-found.md`). The status of Semp reads its report
+again, quietly, on every change event of its window (`reloadOnChanges`), so the transcription problem, the count, the
+failing service and the resolved rows leave an open status when Transcripts goes off and return when it is on; a
+quiet read that fails keeps the report on screen.
 
 Frames within 300 ms of each other raise once. The topics are revisions of
 `SyncChanges` (`shared/domain`), which `HomeSDK` shares with `CalendarSDK` and

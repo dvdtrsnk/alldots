@@ -91,12 +91,15 @@ internal class SempStatusFixes(
 
 /**
  * The health of Semp: the problems that need attention with the one thing that can fix each, the services, and the
- * problems solved in the last days.
+ * problems solved in the last days. The report is read again, quietly, on every event of [changes], the window's change
+ * events, so what a switch of an app module closes or reopens leaves the screen and returns to it with the server's
+ * snapshot; such a read that fails keeps the report on screen.
  */
 class SempStatusViewModel internal constructor(
     private val load: LoadSempStatus,
     private val fixes: SempStatusFixes,
     enabledAppModules: Flow<Set<AppModuleKey>> = emptyFlow(),
+    changes: Flow<Unit> = emptyFlow(),
 ) : ScreenViewModel<SempStatusState, SempStatusAction, SempStatusEffect>(SempStatusState()) {
     private var loadJob: Job? = null
     private var report: SempStatusReport? = null
@@ -104,6 +107,7 @@ class SempStatusViewModel internal constructor(
     private val failed = mutableSetOf<String>()
 
     init {
+        reloadOnChanges(changes) { read(silent = true, keepShown = state.value.phase == SempStatusPhase.READY) }
         followAppModule(enabledAppModules, AppModuleKey.TRANSCRIPTS) { enabled ->
             update { it.copy(transcriptsEnabled = enabled) }
         }
@@ -120,7 +124,8 @@ class SempStatusViewModel internal constructor(
         }
     }
 
-    private fun read(silent: Boolean) {
+    /** [keepShown] leaves the report on screen when this read fails; [silent] only skips the loading state. */
+    private fun read(silent: Boolean, keepShown: Boolean = false) {
         loadJob?.cancel()
         if (!silent) update { it.copy(phase = SempStatusPhase.LOADING, failure = null) }
         loadJob = viewModelScope.launch {
@@ -131,8 +136,9 @@ class SempStatusViewModel internal constructor(
                     report = result.value
                     publish()
                 }
-                is RepositoryResult.Failure -> update { it.copy(phase = SempStatusPhase.ERROR, failure = result.kind) }
-                null -> update { it.copy(phase = SempStatusPhase.ERROR, failure = null) }
+                is RepositoryResult.Failure ->
+                    if (!keepShown) update { it.copy(phase = SempStatusPhase.ERROR, failure = result.kind) }
+                null -> if (!keepShown) update { it.copy(phase = SempStatusPhase.ERROR, failure = null) }
             }
         }
     }

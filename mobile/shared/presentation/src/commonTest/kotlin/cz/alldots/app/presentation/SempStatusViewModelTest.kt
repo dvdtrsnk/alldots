@@ -13,11 +13,13 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
@@ -47,6 +49,46 @@ private fun report(vararg problems: SempProblem) = SempStatusReport(
     resolved = listOf(SempResolvedProblem("x", "Queue is empty", "2026-10-20T16:40:00.000Z")),
 )
 
+private const val TRANSCRIPTION_SINCE = "2026-10-21T09:10:00.000Z"
+
+private val TRANSCRIPTION_PROBLEM = SempProblem(
+    id = "t1",
+    category = "transcription",
+    severity = SempProblemSeverity.CRITICAL,
+    title = "Transcription failed",
+    text = "Transcription of Client meeting needs attention.",
+    shortText = "Needs attention",
+    since = TRANSCRIPTION_SINCE,
+    mergedCount = 1,
+    projectName = null,
+    actions = emptyList(),
+)
+
+private fun transcriptionService(failingSince: String?) =
+    SempService("transcription", "Transcription", failingSince, null)
+
+/** The report of the server while Transcripts is on: a problem of the agents and a failing transcription. */
+private val REPORT_WITH_TRANSCRIPTS = SempStatusReport(
+    activeCount = 2,
+    services = listOf(
+        SempService("agents", "Semp and agents", null, null),
+        transcriptionService(TRANSCRIPTION_SINCE),
+    ),
+    problems = listOf(problem("p1"), TRANSCRIPTION_PROBLEM),
+    resolved = listOf(
+        SempResolvedProblem("x", "Queue is empty", "2026-10-20T16:40:00.000Z"),
+        SempResolvedProblem("r1", "Transcription of Client meeting needs attention.", "2026-10-20T17:00:00.000Z"),
+    ),
+)
+
+/** The report of the server once Transcripts is off: what belongs to a closed database is left out. */
+private val REPORT_WITHOUT_TRANSCRIPTS = SempStatusReport(
+    activeCount = 1,
+    services = listOf(SempService("agents", "Semp and agents", null, null), transcriptionService(null)),
+    problems = listOf(problem("p1")),
+    resolved = listOf(SempResolvedProblem("x", "Queue is empty", "2026-10-20T16:40:00.000Z")),
+)
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class SempStatusViewModelTest : MainDispatcherTest() {
 
@@ -56,12 +98,14 @@ class SempStatusViewModelTest : MainDispatcherTest() {
         chats: FakeSempRepository = FakeSempRepository(),
         agent: FakeSempProjectAgentRepository = FakeSempProjectAgentRepository(),
         enabledAppModules: Flow<Set<AppModuleKey>> = emptyFlow(),
+        changes: Flow<Unit> = emptyFlow(),
     ) = sempFactory(
         chats = chats,
         status = fake,
         runs = runs,
         agent = agent,
         enabledAppModules = enabledAppModules,
+        changes = changes,
     ).statusViewModel()
 
     private fun TestScope.effectsOf(vm: SempStatusViewModel): List<SempStatusEffect> {
@@ -310,6 +354,123 @@ class SempStatusViewModelTest : MainDispatcherTest() {
 
             assertEquals(SempStatusPhase.READY, vm.state.value.phase)
             assertTrue(vm.state.value.transcriptsEnabled)
+            vm.close()
+        }
+
+    @Test fun `the problems of Transcripts leave the open status when it is switched off and return when it is on`() =
+        runTest(dispatcher) {
+            val enabled = MutableStateFlow(setOf(AppModuleKey.TRANSCRIPTS))
+            val changes = MutableSharedFlow<Unit>()
+            val fake = FakeSempStatusRepository(reportAnswer = RepositoryResult.Content(REPORT_WITH_TRANSCRIPTS))
+            val vm = status(fake, enabledAppModules = enabled, changes = changes)
+            val phases = mutableListOf<SempStatusPhase>()
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect { phases += it.phase } }
+            runCurrent()
+
+            assertEquals(listOf("p1", "t1"), vm.state.value.issues.map { it.id })
+            assertEquals("Transcription of Client meeting needs attention.", vm.state.value.issues[1].text)
+            assertEquals(TRANSCRIPTION_SINCE, vm.state.value.services.single { it.key == "transcription" }.failingSince)
+            assertEquals(listOf("x", "r1"), vm.state.value.resolved.map { it.id })
+            assertTrue(vm.state.value.transcriptsEnabled)
+            assertEquals(1, fake.reportCalls)
+
+            fake.reportAnswer = RepositoryResult.Content(REPORT_WITHOUT_TRANSCRIPTS)
+            enabled.value = emptySet()
+            changes.emit(Unit)
+            runCurrent()
+
+            assertEquals(listOf("p1"), vm.state.value.issues.map { it.id })
+            assertNull(vm.state.value.services.single { it.key == "transcription" }.failingSince)
+            assertEquals(listOf("x"), vm.state.value.resolved.map { it.id })
+            assertFalse(vm.state.value.transcriptsEnabled)
+            assertEquals(2, fake.reportCalls)
+
+            fake.reportAnswer = RepositoryResult.Content(REPORT_WITH_TRANSCRIPTS)
+            enabled.value = setOf(AppModuleKey.TRANSCRIPTS)
+            changes.emit(Unit)
+            runCurrent()
+
+            assertEquals(listOf("p1", "t1"), vm.state.value.issues.map { it.id })
+            assertEquals(TRANSCRIPTION_SINCE, vm.state.value.services.single { it.key == "transcription" }.failingSince)
+            assertEquals(listOf("x", "r1"), vm.state.value.resolved.map { it.id })
+            assertTrue(vm.state.value.transcriptsEnabled)
+            assertEquals(3, fake.reportCalls)
+            assertEquals(listOf(SempStatusPhase.LOADING, SempStatusPhase.READY), phases.distinct())
+            vm.close()
+        }
+
+    @Test fun `a quiet read that fails keeps the report on screen and the next one that answers replaces it`() =
+        runTest(dispatcher) {
+            val changes = MutableSharedFlow<Unit>()
+            val fake = FakeSempStatusRepository(reportAnswer = RepositoryResult.Content(REPORT_WITH_TRANSCRIPTS))
+            val vm = status(fake, changes = changes)
+            runCurrent()
+            val shown = vm.state.value
+
+            fake.reportAnswer = sempFailure(FailureKind.UNAVAILABLE)
+            changes.emit(Unit)
+            runCurrent()
+
+            assertEquals(shown, vm.state.value)
+            assertEquals(2, fake.reportCalls)
+
+            fake.reportAnswer = RepositoryResult.Content(REPORT_WITHOUT_TRANSCRIPTS)
+            changes.emit(Unit)
+            runCurrent()
+
+            assertEquals(listOf("p1"), vm.state.value.issues.map { it.id })
+            vm.close()
+        }
+
+    @Test fun `a status that failed to open stays failed through a failing change and recovers on an answering one`() =
+        runTest(dispatcher) {
+            val changes = MutableSharedFlow<Unit>()
+            val fake = FakeSempStatusRepository(reportAnswer = sempFailure(FailureKind.UNAVAILABLE))
+            val vm = status(fake, changes = changes)
+            runCurrent()
+            assertEquals(SempStatusPhase.ERROR, vm.state.value.phase)
+
+            changes.emit(Unit)
+            runCurrent()
+            assertEquals(SempStatusPhase.ERROR, vm.state.value.phase)
+            assertEquals(FailureKind.UNAVAILABLE, vm.state.value.failure)
+
+            fake.reportAnswer = RepositoryResult.Content(REPORT_WITHOUT_TRANSCRIPTS)
+            changes.emit(Unit)
+            runCurrent()
+            assertEquals(SempStatusPhase.READY, vm.state.value.phase)
+            assertEquals(listOf("p1"), vm.state.value.issues.map { it.id })
+            assertEquals(3, fake.reportCalls)
+            vm.close()
+        }
+
+    @Test fun `a closed status reads nothing on a change`() = runTest(dispatcher) {
+        val changes = MutableSharedFlow<Unit>()
+        val fake = FakeSempStatusRepository(reportAnswer = RepositoryResult.Content(REPORT_WITH_TRANSCRIPTS))
+        val vm = status(fake, changes = changes)
+        runCurrent()
+
+        vm.close()
+        changes.emit(Unit)
+        runCurrent()
+
+        assertEquals(1, fake.reportCalls)
+    }
+
+    @Test fun `a fix that is followed by a report that cannot be read ends in the failure of that read`() =
+        runTest(dispatcher) {
+            val fake = FakeSempStatusRepository(
+                reportAnswer = RepositoryResult.Content(report(problem("p1", SempProblemAction.RetryRun("r1")))),
+            )
+            val vm = status(fake)
+            runCurrent()
+
+            fake.reportAnswer = sempFailure(FailureKind.UNAVAILABLE)
+            vm.onAction(SempStatusAction.Fix("p1"))
+            runCurrent()
+
+            assertEquals(SempStatusPhase.ERROR, vm.state.value.phase)
+            assertEquals(FailureKind.UNAVAILABLE, vm.state.value.failure)
             vm.close()
         }
 }

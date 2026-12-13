@@ -405,4 +405,5 @@ fun sempFactory(
     agent: FakeSempProjectAgentRepository = FakeSempProjectAgentRepository(),
     session: SempSession = SempSession(),
     enabledAppModules: Flow<Set<AppModuleKey>> = emptyFlow(),
-) = SempViewModelFactory(chats, status, runs, approvals, agent, session, enabledAppModules)
+    changes: Flow<Unit> = emptyFlow(),
+) = SempViewModelFactory(chats, status, runs, approvals, agent, session, enabledAppModules, changes)
