@@ -142,8 +142,8 @@ same generic catalog.
   `realtime_message_without_tenant` warning, which names the channel and type and never the content.
 - Delivery goes only to the sockets that `isRecipient(client, tenantId, userId?)` in `syncServer.ts`
   chooses: open sockets of that tenant, optionally narrowed to one user. `sendToTenant` sends to them
-  at once; `sendUnlessClosed` sends the `item`, `relation` and `schema` invalidations to them once the
-  closed database gate has let the message through. There is no broadcast.
+  at once; `sendUnlessClosed` sends the `item`, `relation`, `schema` and `inboxCards` invalidations to them once
+  the closed database gate has let the message through. There is no broadcast.
 - Inbound frames resolve inside the socket's tenant. `doc:open` looks up the document under RLS,
   doc-sync subscriptions are keyed by `tenantId:docId`, and agent watchers and deltas are matched on
   tenant. `forwardNotification` re-checks the fetched row's `userId` against the payload.
@@ -178,8 +178,8 @@ same generic catalog.
   At most one lookup runs per key. The trailing read sends the current persisted state, even when
   its `lastEditedAt` is smaller than one already sent. `close` stops new reads and waits for the
   lookups it owns.
-- A database is closed while its app module is off. `item`, `relation` and `schema` invalidations pass
-  `closedDatabaseGate.ts` before they are sent: it reads the tenant's closed databases from the database
+- A database is closed while its app module is off. `item`, `relation`, `schema` and `inboxCards` invalidations
+  pass `closedDatabaseGate.ts` before they are sent: it reads the tenant's closed databases from the database
   in the tenant's scope, never from a cache, and drops what names one. A `relation` invalidation names
   both ends of its edge (`databaseId` and `counterpartDatabaseId`, set where the edge is announced and not
   sent to a client) and is dropped when either end is closed. An `item` or `relation` invalidation also
@@ -187,7 +187,9 @@ same generic catalog.
   module hides that item although its database is open (`listAppModuleHiddenItemIds`): a Pages subpage
   under a hidden host, a satellite such as the system project of a closed database or a Files item only it
   links to, what hangs under a satellite, and a proposal card that targets a closed database, trashed
-  or live. The item test is skipped while no database is closed. The other end of an
+  or live. An `inboxCards` invalidation names a proposal card and no database, and the gate drops it for the same
+  card test: a card that targets a closed database, and a recording card or the card of a transcript while Transcripts
+  is off. The item test is skipped while no database is closed. The other end of an
   edge is known by its database only, so an edge from an open item to a hidden item of an open database
   (a satellite project) is still announced as a change of the open item, which a client refetches and
   reads without the edge. The `schema` invalidation of an app module switch (`appModuleSwitch`) is never

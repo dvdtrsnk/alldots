@@ -50,6 +50,7 @@ const tmpBlobDir = join(tmpdir(), `alldots-test-blobs-${randomUUID()}`);
 const noopMailer: PasswordResetMailer = { async sendPasswordResetEmail() {} };
 const moduleRegistry = await loadFullModuleRegistry();
 const createdItem = z.object({ id: z.string() }).passthrough();
+const relationsBody = z.object({ relations: z.array(z.object({ propertyKey: z.string(), targetItemId: z.string() })) });
 
 let pool: Pool;
 
@@ -157,6 +158,39 @@ describe("the speaker suggestion trigger over the generic edge writes (issue gh-
     await clearJobs();
 
     expect((await call("PUT", `/api/items/${eventId}/relations/people/${personId}`)).status).toBe(200);
+    expect(await speakerJobKeys()).toEqual([`transcript-speaker-suggestion:${transcriptId}`]);
+  });
+
+  it("enqueues nothing for the participant PUT and DELETE of the Event of a transcript while transcripts is off, and one job each once it is on", async () => {
+    const transcriptId = await create(transcriptsId, { name: "Weekly sync" });
+    const eventId = await create(eventsId, { name: "Weekly sync", date: "2026-11-16" });
+    const personId = await create(peopleId, { name: "Alice" });
+    expect((await call("PUT", `/api/items/${transcriptId}/relations/event/${eventId}`)).status).toBe(200);
+    const participants = async () =>
+      relationsBody
+        .parse((await call("GET", `/api/items/${eventId}/relations`)).body)
+        .relations.filter((relation) => relation.propertyKey === "people")
+        .map((relation) => relation.targetItemId);
+    const switchTranscripts = async (enabled: boolean) =>
+      expect((await call("PATCH", "/api/app-modules", { modules: { transcripts: enabled } })).status).toBe(200);
+    await switchTranscripts(false);
+    await clearJobs();
+
+    expect((await call("PUT", `/api/items/${eventId}/relations/people/${personId}`)).status).toBe(200);
+    expect(await participants()).toEqual([personId]);
+    expect(await speakerJobKeys()).toEqual([]);
+
+    expect((await call("DELETE", `/api/items/${eventId}/relations/people/${personId}`)).status).toBe(200);
+    expect(await participants()).toEqual([]);
+    expect(await speakerJobKeys()).toEqual([]);
+
+    await switchTranscripts(true);
+
+    expect((await call("PUT", `/api/items/${eventId}/relations/people/${personId}`)).status).toBe(200);
+    expect(await speakerJobKeys()).toEqual([`transcript-speaker-suggestion:${transcriptId}`]);
+    await clearJobs();
+
+    expect((await call("DELETE", `/api/items/${eventId}/relations/people/${personId}`)).status).toBe(200);
     expect(await speakerJobKeys()).toEqual([`transcript-speaker-suggestion:${transcriptId}`]);
   });
 

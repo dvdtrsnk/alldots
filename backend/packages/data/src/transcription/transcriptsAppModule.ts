@@ -1,10 +1,19 @@
 import type { PoolClient } from "pg";
 import { appModuleClosedSql } from "../appModules/closedAppModuleDatabases.js";
+import type { ClosedComputedValueHider } from "../appModules/closedComputedValues.js";
 import { assertDatabaseAppModuleOpen, isDatabaseAppModuleClosed } from "../chokePoint/databaseGuards.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { NotFoundError } from "../errors.js";
 import { TRANSCRIPTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import type { DatabaseRow } from "../types.js";
+import {
+  TRANSCRIPTION_ASR_COMPUTED_KEY,
+  TRANSCRIPTION_CREATE_COMPUTED_KEY,
+  TRANSCRIPTION_DIARIZE_COMPUTED_KEY,
+  TRANSCRIPTION_EVENT_RECOMMENDATION_COMPUTED_KEY,
+  TRANSCRIPTION_PREPARE_COMPUTED_KEY,
+  TRANSCRIPTION_SUGGEST_SPEAKERS_COMPUTED_KEY,
+} from "./transcriptionComputedKeys.js";
 
 function transcriptNotFound(): NotFoundError {
   return new NotFoundError("Transcript not found");
@@ -53,3 +62,34 @@ export async function assertTranscriptsAppModuleOpen(client: PoolClient): Promis
   if (!database) throw new NotFoundError(`Database for module '${TRANSCRIPTS_MODULE_ID}' not found`);
   await assertDatabaseAppModuleOpen(client, database.id);
 }
+
+/**
+ * The pipeline's checkpoints on the Files item of a recording: the transcript it made, the prepared audio, the speaker
+ * turns, the raw result of speech recognition (the text), the candidates of the speakers and the reason of an Event
+ * recommendation.
+ */
+const TRANSCRIPTION_CHECKPOINT_KEYS: readonly string[] = [
+  TRANSCRIPTION_CREATE_COMPUTED_KEY,
+  TRANSCRIPTION_PREPARE_COMPUTED_KEY,
+  TRANSCRIPTION_DIARIZE_COMPUTED_KEY,
+  TRANSCRIPTION_ASR_COMPUTED_KEY,
+  TRANSCRIPTION_SUGGEST_SPEAKERS_COMPUTED_KEY,
+  TRANSCRIPTION_EVENT_RECOMMENDATION_COMPUTED_KEY,
+];
+
+/**
+ * The Files item of a recording is an item of an open database that no relation edge ties to the transcript, so it
+ * stays visible while the `transcripts` app module is off. Its checkpoints hold what the app module hides, so they are
+ * left out of what a reader is served, whoever it is, and the stored value is untouched, so switching the app module on
+ * gives them back. The switch is read without a lock, as the listings read it.
+ */
+export const transcriptionCheckpointsHider: ClosedComputedValueHider = {
+  carries: (computed) => TRANSCRIPTION_CHECKPOINT_KEYS.some((key) => Object.hasOwn(computed, key)),
+
+  async hide(client, computedValues) {
+    if (!(await isTranscriptsAppModuleClosed(client))) return [...computedValues];
+    return computedValues.map((computed) =>
+      Object.fromEntries(Object.entries(computed).filter(([key]) => !TRANSCRIPTION_CHECKPOINT_KEYS.includes(key))),
+    );
+  },
+};

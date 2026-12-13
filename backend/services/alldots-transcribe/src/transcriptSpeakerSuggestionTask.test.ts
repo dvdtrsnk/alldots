@@ -23,7 +23,13 @@ import {
   writeComputed,
   installQueueSchema,
 } from "@alldots/data";
-import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "@alldots/data/testSupport";
+import {
+  createRuntimeRolePool,
+  createTestTenant,
+  getTestPool,
+  resetDatabase,
+  setAppModulesForTest,
+} from "@alldots/data/testSupport";
 import { createTranscriptSpeakerSuggestionTask } from "./transcriptSpeakerSuggestionTask.js";
 
 /** Captures the service's log output, as `transcriptionTask.test.ts` does, to prove the task logs no recording text. */
@@ -247,6 +253,8 @@ beforeEach(async () => {
   await resetDatabase(adminPool);
   tenant = await createTestTenant(adminPool);
   await runInTenant(tenant, () => seedSystem(dataPool));
+  // A new tenant starts with every app module off, and a switched-off Transcripts queues no speaker suggestion.
+  await setAppModulesForTest(dataPool, tenant, { transcripts: true });
   gateway = new FakeSpeakerGateway();
   observedLogs.chunks.length = 0;
 });

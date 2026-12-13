@@ -547,6 +547,52 @@ describe.each(APP_MODULES)("the app module $key", ({ key }) => {
   );
 
   it(
+    "tells a connected client nothing of a change to a proposal card that writes into it while it is off, and the same again once it is on",
+    async () => {
+      const f = fixtures.get(key);
+      if (!f) throw new Error(`${key} was not seeded`);
+      const cardOps = ["created", "updated", "closed"] as const;
+      // The two cards are told about one after the other, so that a frame of the open card that arrives shows the
+      // closed card's frames were decided before it.
+      const announce = async () => {
+        frames = [];
+        await inTenant(async () => {
+          for (const cardId of [f.card.cardId, f.openCard.cardId]) {
+            for (const op of cardOps) {
+              await publishRealtimeMessage(runtimePool, { type: "invalidation", scope: "inboxCards", op, cardId });
+            }
+          }
+        });
+        await drained();
+        const opsOf = (cardId: string) =>
+          frames.filter((frame) => frame.scope === "inboxCards" && frame.cardId === cardId).map((frame) => frame.op);
+        return { closedCard: opsOf(f.card.cardId), openCard: opsOf(f.openCard.cardId), text: JSON.stringify(frames) };
+      };
+
+      await setModules(ALL_ON);
+      await drained();
+      const open = await announce();
+      expect(open.closedCard).toEqual([...cardOps]);
+      expect(open.openCard).toEqual([...cardOps]);
+
+      await setModules({ [key]: false });
+      await drained();
+      const closed = await announce();
+      // The card of an open database is told about as before, so that the silence is the app module's doing.
+      expect(closed.openCard).toEqual([...cardOps]);
+      expect(closed.closedCard).toEqual([]);
+      expect(closed.text.toLowerCase()).not.toContain(f.card.cardId.toLowerCase());
+
+      await setModules({ [key]: true });
+      await drained();
+      const reopened = await announce();
+      expect(reopened.closedCard).toEqual([...cardOps]);
+      expect(reopened.openCard).toEqual([...cardOps]);
+    },
+    CASE_TEST_TIMEOUT_MS,
+  );
+
+  it(
     "opens no page of it and sends no invalidation for an edit of one while it is off, and does both again once it is on",
     async () => {
       const f = fixtures.get(key);

@@ -109,10 +109,11 @@ function rejectUpgrade(socket: Duplex): void {
  *   `agentRuns`, `notificationPreferences`, `badgeCounts`, `account`) go only to the named user and are dropped when no
  *   user is named; the other scopes go tenant-wide, narrowed to one user when the message names one. An `item`,
  *   `relation` or `schema` invalidation is dropped while a database it names is closed because its app module is off,
- *   and a document invalidation while the page is one that module closes (`isPageOpenToPerson`); the closed databases are read from the database, in the tenant's scope, after the
- *   message arrived, never from a cache; a `relation` one names both ends of its edge and is dropped when either is
- *   closed. The `schema` invalidation of an app module switch is not checked: it is delivered even for a closed
- *   database, so a client drops it.
+ *   an `inboxCards` one while a disabled app module hides its card, and a document invalidation while the page is one
+ *   that module closes (`isPageOpenToPerson`); the closed databases are read from the database, in the tenant's scope,
+ *   after the message arrived, never from a cache; a `relation` one names both ends of its edge and is dropped when
+ *   either is closed. The `schema` invalidation of an app module switch is not checked: it is delivered even for a
+ *   closed database, so a client drops it.
  * - `notification_created` / `notification_read_state` fetch the current row and send it only to its own `userId`:
  *   the one place a full row is sent, because a notification's pre-rendered `title` has no second enforcement layer.
  * - `doc_update` fans out to `docSync`, which forwards it only to sockets that have that document open, and not while
@@ -262,10 +263,10 @@ export async function createSyncServer(pool: Pool, options: SyncServerOptions): 
   }
 
   /**
-   * Sends an invalidation that names a database (and an item of it) once the gate has found that database open and the
-   * item not hidden by a disabled app module, to the sockets of `tenantId` (narrowed to `userId`) that were open when
-   * the message arrived and still are. Without such a socket nothing is read, because every process hears every
-   * tenant's messages.
+   * Sends an invalidation that names a database (and an item of it), or a proposal card, once the gate has found that
+   * database open and the item or card not hidden by a disabled app module, to the sockets of `tenantId` (narrowed to
+   * `userId`) that were open when the message arrived and still are. Without such a socket nothing is read, because
+   * every process hears every tenant's messages.
    */
   function sendUnlessClosed(
     tenantId: string,
@@ -481,8 +482,9 @@ export async function createSyncServer(pool: Pool, options: SyncServerOptions): 
             return;
           }
           if (parsed.scope === "inboxCards") {
-            sendToTenant(
+            sendUnlessClosed(
               tenantId,
+              parsed,
               { type: "invalidate", scope: "inboxCards", op: parsed.op, cardId: parsed.cardId },
               parsed.userId,
             );

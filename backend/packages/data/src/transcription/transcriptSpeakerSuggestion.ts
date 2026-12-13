@@ -29,6 +29,7 @@ import { NotFoundError } from "../errors.js";
 import type { ItemRow } from "../types.js";
 import { PROCESSING_PROPOSALS_RELATION_CONTEXT } from "./transcriptEventMatch.js";
 import { listTranscriptSpeakers, TRANSCRIPT_SPEAKERS_PROPERTY_KEY } from "./transcriptionSpeakerEdges.js";
+import { isTranscriptsAppModuleClosed } from "./transcriptsAppModule.js";
 
 export interface SpeakerSuggestionCandidate {
   id: string;
@@ -399,7 +400,9 @@ const edgeKindRowSchema = z.object({
  * Re-asks the speakers when the suggestion's binding may have changed: a created or deleted Transcripts
  * `event` edge (that transcript) or Events `people` edge (every live transcript of that Event). Enqueues
  * in the writing transaction; ignores updates, other relations and trashed transcripts. This hook
- * never runs for the dry-run validation, so revising an unconfirmed card enqueues nothing.
+ * never runs for the dry-run validation, so revising an unconfirmed card enqueues nothing. While the
+ * `transcripts` app module is off it enqueues nothing: the Events `people` edge is written all the same, and a job
+ * that was queued before the switch is left as it is.
  */
 export const transcriptSpeakerSuggestionEdgeChangedHook: RelationEdgeChangedHook = async (context) => {
   if (context.op === "update") return;
@@ -442,8 +445,10 @@ export const transcriptSpeakerSuggestionEdgeChangedHook: RelationEdgeChangedHook
       transcriptIds.push(...linked.map((transcript) => transcript.id));
     }
   }
-  for (const transcriptId of [...new Set(transcriptIds)].sort())
-    await enqueueTranscriptSpeakerSuggestion(client, { transcriptId });
+  const uniqueTranscriptIds = [...new Set(transcriptIds)].sort();
+  // Asked after the lists above, so an edge write that names no transcript pays for no extra read.
+  if (uniqueTranscriptIds.length === 0 || (await isTranscriptsAppModuleClosed(client))) return;
+  for (const transcriptId of uniqueTranscriptIds) await enqueueTranscriptSpeakerSuggestion(client, { transcriptId });
 };
 
 /** `null` for a transcript that is gone, trashed or has no source link; the task then has nothing to ask. */
