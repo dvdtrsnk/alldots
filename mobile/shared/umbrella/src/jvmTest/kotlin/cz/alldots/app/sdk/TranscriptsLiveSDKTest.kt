@@ -6,6 +6,8 @@ import cz.alldots.app.presentation.RecordingsEffect
 import cz.alldots.app.presentation.RecordingsPhase
 import cz.alldots.app.presentation.RecordingsState
 import cz.alldots.app.presentation.ScreenViewModel
+import cz.alldots.app.presentation.SempStatusPhase
+import cz.alldots.app.presentation.SempStatusState
 import cz.alldots.app.presentation.TranscriptEffect
 import cz.alldots.app.presentation.TranscriptPhase
 import cz.alldots.app.presentation.TranscriptState
@@ -52,10 +54,28 @@ private fun modules(transcripts: Boolean, books: Boolean) =
     """{"modules":[{"key":"books","enabled":$books},{"key":"transcripts","enabled":$transcripts}]}"""
 
 /**
- * `GET /api/app-modules`, `WS /api/sync`, the list of the recordings and one transcript on the loopback interface, for a
- * server whose Transcripts app module is [transcripts] and whose Books app module is [books]. The recordings routes
- * answer not found while Transcripts is off, as the server does. It answers nothing else, so the other screens that
- * read their data end in an error, which does not change whether they show what belongs to Transcripts.
+ * The status of Semp as the server gives it: a transcription problem, a failing `transcription` service and a resolved
+ * row of it while Transcripts is on, and none of them once it is off.
+ */
+private fun sempStatus(transcripts: Boolean): String {
+    val problem = """{"id":"t1","category":"transcription","severity":"critical","title":"Transcription failed",""" +
+        """"text":"Transcription of Client meeting needs attention.","shortText":"Needs attention"}"""
+    val resolved = """{"id":"r1","resolutionTitle":"Transcription of Client meeting needs attention.",""" +
+        """"resolvedAt":"2026-10-20T17:00:00.000Z"}"""
+    val state = if (transcripts) """"state":"error","since":"2026-10-21T09:10:00.000Z"""" else """"state":"ok""""
+    val service = """{"key":"transcription","name":"Transcription",$state}"""
+    val problems = if (transcripts) problem else ""
+    val resolvedRecent = if (transcripts) resolved else ""
+    return """{"activeCount":${if (transcripts) 1 else 0},"services":[$service],""" +
+        """"problems":[$problems],"resolvedRecent":[$resolvedRecent]}"""
+}
+
+/**
+ * `GET /api/app-modules`, `GET /api/semp-status`, `WS /api/sync`, the list of the recordings and one transcript on the
+ * loopback interface, for a server whose Transcripts app module is [transcripts] and whose Books app module is [books].
+ * The recordings routes answer not found while Transcripts is off, as the server does. It answers nothing else, so the
+ * other screens that read their data end in an error, which does not change whether they show what belongs to
+ * Transcripts.
  */
 private class LiveTranscriptsServer {
     @Volatile var transcripts = false
@@ -71,6 +91,7 @@ private class LiveTranscriptsServer {
                 modulesReads.incrementAndGet()
                 call.respondText(modules(transcripts, books), ContentType.Application.Json)
             }
+            get("/api/semp-status") { call.respondText(sempStatus(transcripts), ContentType.Application.Json) }
             get("/api/transcripts") {
                 if (transcripts) call.respondText(RECORDINGS_LIST, ContentType.Application.Json)
                 else call.respond(HttpStatusCode.NotFound)
@@ -150,6 +171,30 @@ class TranscriptsLiveSDKTest {
             meeting.state.first { it.transcriptsEnabled }
         }
     }
+
+    @Test fun `the open status of Semp loses what belongs to Transcripts when it is switched off and gets it back`() =
+        runBlocking<Unit> {
+            server.transcripts = true
+            val sdk = HomeSDK(sessionStorage = storage).also { closers += { it.sync.stop() } }
+            val status = sdk.semp.statusViewModel().owned()
+            sdk.sync.start()
+            val socket = withTimeout(LIVE_WAIT_MILLIS) { server.sockets.receive() }
+            withTimeout(LIVE_WAIT_MILLIS) { status.state.first { it.transcriptsEnabled && it.showsTranscription() } }
+
+            server.transcripts = false
+            socket.send(Frame.Text(APP_MODULES_INVALIDATION))
+            withTimeout(LIVE_WAIT_MILLIS) { status.state.first { !it.transcriptsEnabled && !it.showsTranscription() } }
+
+            server.transcripts = true
+            socket.send(Frame.Text(APP_MODULES_INVALIDATION))
+            withTimeout(LIVE_WAIT_MILLIS) { status.state.first { it.transcriptsEnabled && it.showsTranscription() } }
+        }
+
+    /** Whether the status shows the problem of a transcription, the service failing and the problem resolved. */
+    private fun SempStatusState.showsTranscription() = phase == SempStatusPhase.READY &&
+        issues.any { it.category == "transcription" } &&
+        services.any { it.key == "transcription" && it.failingSince != null } &&
+        resolved.any { it.id == "r1" }
 
     @Test fun `an appModules frame that switches Transcripts off closes the open recordings and transcript`() =
         runBlocking<Unit> {

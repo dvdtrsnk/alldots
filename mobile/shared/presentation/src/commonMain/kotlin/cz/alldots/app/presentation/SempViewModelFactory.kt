@@ -44,6 +44,7 @@ class SempViewModelFactory(
     private val agent: SempProjectAgentRepository,
     private val session: SempSession,
     private val enabledAppModules: Flow<Set<AppModuleKey>> = emptyFlow(),
+    private val changes: Flow<Unit> = emptyFlow(),
 ) {
     private fun approvalFlow() = SempApprovalFlow(DecideSempApproval(approvals), GetSempApproval(approvals))
 
@@ -92,6 +93,7 @@ class SempViewModelFactory(
         LoadSempStatus(status),
         SempStatusFixes(RetrySempRun(runs), RetrySempReply(chats), EditSempProjectAgent(agent)),
         enabledAppModules,
+        changes,
     )
 
     fun runViewModel(runId: String, messageId: String?): SempRunViewModel =

@@ -226,8 +226,19 @@ class FakeSempStatusRepository(
 ) : SempStatusRepository {
     var reportCalls = 0
 
+    /** The next read waits until this completes before it answers; it takes it, so the reads after answer at once. */
+    var holdNextReport: CompletableDeferred<Unit>? = null
+
+    /** While set, a read throws it, an exception the repository did not expect, instead of answering. */
+    var reportError: Exception? = null
+
     override suspend fun report(): RepositoryResult<SempStatusReport> {
         reportCalls += 1
+        holdNextReport?.let { gate ->
+            holdNextReport = null
+            gate.await()
+        }
+        reportError?.let { throw it }
         return reportAnswer
     }
 
@@ -405,4 +416,5 @@ fun sempFactory(
     agent: FakeSempProjectAgentRepository = FakeSempProjectAgentRepository(),
     session: SempSession = SempSession(),
     enabledAppModules: Flow<Set<AppModuleKey>> = emptyFlow(),
-) = SempViewModelFactory(chats, status, runs, approvals, agent, session, enabledAppModules)
+    changes: Flow<Unit> = emptyFlow(),
+) = SempViewModelFactory(chats, status, runs, approvals, agent, session, enabledAppModules, changes)
