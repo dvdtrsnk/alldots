@@ -39,9 +39,10 @@ jobs:
     # Drafts are not reviewed. A manual dispatch has no pull_request payload, so it
     # always runs.
     if: github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false
-    # A ceiling, not a duration. The last 100 completed runs took at most 30 minutes (most under 20),
-    # so 45 leaves headroom without letting a stuck run block a pull request for hours.
-    timeout-minutes: 45
+    # A ceiling, not a duration. A pull request whose platforms are split into parts (CRB_SHARD_BYTES) runs up
+    # to CRB_MAX_SHARDS (16) review units, four at a time, and needs more than the half hour a single round of
+    # platforms takes; 120 leaves room for four rounds without letting a stuck run block a pull request all day.
+    timeout-minutes: 120
     steps:
       - name: Checkout alldots
         uses: actions/checkout@v4
@@ -85,7 +86,7 @@ jobs:
           repository: dvdtrsnk/code-review-bot
           # The code-review Check Run is required on `develop`; keep its producer
           # stable so a bot default-branch change cannot rename that context.
-          ref: 6e89b61913ef0efe5b6008fa27f53dc94691bf9f
+          ref: 18de1fccad7bbe93aa5e02b372cecf2e62c8474c
           token: ${{ secrets.CODE_REVIEW_BOT_TOKEN }}
           path: .code-review-bot
 
