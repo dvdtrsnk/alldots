@@ -144,11 +144,11 @@ keys and Return do not move through a macOS list; that would need
 
 - Every user-visible string comes from the module's
   `Resources/Localizable.xcstrings` (source language `en`, every key
-  translated to `cs`): `Text("home.title", bundle: .module)` or
+  translated to `cs`): `Text("overview.title", bundle: .module)` or
   `String(localized: "failure.unavailable", bundle: .module)` inside a module.
   A string with arguments keeps its plain dotted key and formats afterwards:
-  `String(format: String(localized: "home.item.title", bundle: .module), locale: .current, ordinal)`
-  (catalog value `Placeholder item %lld`). The app target's strings use the
+  `String(format: String(localized: "overview.profile.problems", bundle: .module), locale: .current, count)`
+  (catalog value `Profile and settings. Problems with Semp: %lld`). The app target's strings use the
   main bundle (`Tab("tab.overview", systemImage: "list.bullet.rectangle", value: …)`). Load
   `canonical-keys` before adding a key.
 - Each module declares its accessibility identifiers in one internal enum

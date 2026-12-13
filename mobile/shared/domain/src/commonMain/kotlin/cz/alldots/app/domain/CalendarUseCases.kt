@@ -157,7 +157,10 @@ suspend fun EditCalendarEntry.rescheduleFollowing(
     else -> repository.rescheduleFollowing(entry, schedule)
 }
 
-/** A move to a place the entry already is changes nothing and is not an error. */
+/**
+ * What a write that changes nothing answers: no error for an editable entry (a move to where it already is, a change
+ * that only applies elsewhere), a refusal for one that cannot be edited.
+ */
 private fun refused(editable: Boolean): RepositoryResult<Unit> =
     if (editable) RepositoryResult.Content(Unit) else RepositoryResult.Failure(FailureKind.REJECTED)
 

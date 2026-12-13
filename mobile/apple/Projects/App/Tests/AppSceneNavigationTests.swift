@@ -185,6 +185,27 @@ final class AppSceneNavigationTests: XCTestCase {
     }
 
     @MainActor
+    func testTheStacksOfTheEndedSessionAreForgottenWhenTheSessionEnds() async throws {
+        let models = SignedInModels()
+        let session = ScriptedSessionScreenModel(
+            state: .signedIn(SessionUser(email: "a@b.cz", role: "member", serverUrl: "https://s.example"))
+        )
+        models.scriptedSession = session
+        let window = try SceneWindow()
+        let scene = AppComposition(models: models)
+        try await window.show(AppScene(composition: scene))
+        let overview = try await registeredStack(.overview, of: scene)
+        scene.navigation.showItem(itemId: "p1", databaseKey: "projects", from: .overview)
+        try await eventually { overview.navigator.count == 1 }
+
+        session.publish(.signedOut)
+
+        try await eventually { scene.navigation.stack(for: .overview) == nil }
+        XCTAssertNil(scene.navigation.stack(for: .overview), "A route of the next session must not reach this stack")
+        window.close()
+    }
+
+    @MainActor
     func testAMissionThatStartsRingingClosesTheSetANewPasswordSheet() async throws {
         let models = SignedInModels()
         let guardModel = ScriptedWakeGuardScreenModel(state: WakeGuardState())
