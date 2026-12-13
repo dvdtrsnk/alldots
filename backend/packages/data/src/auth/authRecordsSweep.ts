@@ -8,26 +8,20 @@ const MAX_CHUNKS_PER_TABLE = 100;
 /** A login attempt is kept while its email+IP pair has any attempt newer than this, so a live failure streak stays whole. */
 export const LOGIN_ATTEMPTS_RETENTION_DAYS = 90;
 
-interface SweptTable {
-  table: "password_reset_tokens" | "email_change_tokens" | "login_attempts";
-  idType: "uuid" | "bigint";
-  /** Over alias `t`; selects the rows that are due. */
-  due: string;
-}
-
-const PASSWORD_RESET_TOKENS: SweptTable = {
+// Each swept table: its name, the type of its id, and `due`, the condition over alias `t` that selects its due rows.
+const PASSWORD_RESET_TOKENS = {
   table: "password_reset_tokens",
   idType: "uuid",
   due: "t.expires_at < now() - interval '1 day'",
-};
+} as const;
 
-const EMAIL_CHANGE_TOKENS: SweptTable = {
+const EMAIL_CHANGE_TOKENS = {
   table: "email_change_tokens",
   idType: "uuid",
   due: "t.expires_at < now() - interval '1 day'",
-};
+} as const;
 
-const LOGIN_ATTEMPTS: SweptTable = {
+const LOGIN_ATTEMPTS = {
   table: "login_attempts",
   idType: "bigint",
   due: `NOT EXISTS (
@@ -35,7 +29,10 @@ const LOGIN_ATTEMPTS: SweptTable = {
            WHERE newer.email = t.email AND newer.ip = t.ip
              AND newer.attempted_at >= now() - make_interval(days => ${LOGIN_ATTEMPTS_RETENTION_DAYS})
         )`,
-};
+} as const;
+
+/** One of the three constants above, and nothing else. */
+type SweptTable = typeof PASSWORD_RESET_TOKENS | typeof EMAIL_CHANGE_TOKENS | typeof LOGIN_ATTEMPTS;
 
 interface DeletedChunk {
   lastId: string;
@@ -49,6 +46,8 @@ async function deleteChunk(
   afterId: string | null,
 ): Promise<DeletedChunk | null> {
   return withTransaction(pool, async (client) => {
+    // `table`, `idType` and `due` are interpolated: `SweptTable` admits only this module's three constants, whose
+    // values are literals (the retention days a numeric constant), so no input reaches this SQL.
     const { rows } = await client.query<{ id: string }>(
       `SELECT t.id FROM ${table} t
         WHERE ${due} AND ($1::${idType} IS NULL OR t.id > $1::${idType})

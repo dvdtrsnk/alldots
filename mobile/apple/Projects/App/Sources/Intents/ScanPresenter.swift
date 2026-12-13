@@ -30,7 +30,9 @@ final class ScanPresenter: ObservableObject {
     }
 
     /// Keeps a capture of a file on a day (`yyyy-MM-dd`) at a time (`HH:mm`), without a type and a text; nil once kept.
-    typealias Capture = @MainActor (_ day: String, _ time: String, _ file: InboxShortcutCapture.File) async -> Failed?
+    /// Throws when the calling task is cancelled.
+    typealias Capture = @MainActor (_ day: String, _ time: String, _ file: InboxShortcutCapture.File) async throws
+        -> Failed?
 
     // MARK: - Shared
     static let shared = ScanPresenter()
@@ -103,7 +105,15 @@ final class ScanPresenter: ObservableObject {
         let capture = capture
         let captured = captured
         Task { @MainActor in
-            let failure = await capture(IsoDay.string(from: request.day ?? date), ClockTime.string(from: date), file)
+            let failure: Failed?
+            do {
+                let day = IsoDay.string(from: request.day ?? date)
+                failure = try await capture(day, ClockTime.string(from: date), file)
+            } catch {
+                // Only a cancellation throws, and a cancelled capture keeps nothing.
+                waiting.resume(returning: .cancelled)
+                return
+            }
             // Reported before the intent hears of it, so the background sending is scheduled before its brief send.
             if failure == nil { await captured() }
             waiting.resume(returning: failure.map(Outcome.failed) ?? .saved)
@@ -122,20 +132,8 @@ final class ScanPresenter: ObservableObject {
     }
 
     // MARK: - Private
-    private static func inbox(day: String, time: String, file: InboxShortcutCapture.File) async -> Failed? {
-        do {
-            return try await InboxShortcutCapture.shared.capture(
-                text: "",
-                day: day,
-                time: time,
-                typeId: nil,
-                file: file
-            )
-        } catch {
-            // `finish(pages:)` calls this from an unstructured task that nothing cancels, so the capture's throw, which
-            // only a cancellation causes, is not expected here; the scan is answered as an unexpected failure.
-            return Failed(kind: nil)
-        }
+    private static func inbox(day: String, time: String, file: InboxShortcutCapture.File) async throws -> Failed? {
+        try await InboxShortcutCapture.shared.capture(text: "", day: day, time: time, typeId: nil, file: file)
     }
 
     /// Ends the request shown now, if any, and answers its waiting continuation with `outcome`.
