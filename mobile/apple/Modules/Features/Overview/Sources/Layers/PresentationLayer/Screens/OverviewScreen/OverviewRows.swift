@@ -8,7 +8,7 @@ enum OverviewRows {
 
     // MARK: - Main
     static func main(_ content: OverviewContent) -> [OverviewRow] {
-        communication(content) + planning()
+        communication(content) + planning(content)
     }
 
     private static func communication(_ content: OverviewContent) -> [OverviewRow] {
@@ -49,7 +49,7 @@ enum OverviewRows {
         ]
     }
 
-    private static func planning() -> [OverviewRow] {
+    private static func planning(_ content: OverviewContent) -> [OverviewRow] {
         [
             OverviewRow(
                 id: "tasks",
@@ -58,7 +58,14 @@ enum OverviewRows {
                 title: Text("overview.row.tasks", bundle: .module),
                 target: .tasks,
                 identifier: OverviewIdentifiers.rowPrefix + "tasks"
-            ),
+            )
+        ] + finance(content)
+    }
+
+    /// The Finance row, which belongs to the Finance app module.
+    private static func finance(_ content: OverviewContent) -> [OverviewRow] {
+        guard content.financeEnabled else { return [] }
+        return [
             OverviewRow(
                 id: "finance",
                 symbol: "creditcard",

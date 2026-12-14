@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import type { Pool } from "pg";
 import {
+  allAppModules,
   createTenantZeroUser,
   getTenantZeroId,
   getTestPool,
@@ -53,7 +54,7 @@ const metadataResolver: CollectionMetadataResolver = {
 
 const ALL_CAPABILITIES = new Set(CAPABILITY_IDS);
 const SEEDING_TEST_TIMEOUT_MS = 120_000;
-const ALL_OFF: Record<AppModuleKey, boolean> = { books: false, movies: false, recipes: false, transcripts: false };
+const ALL_OFF = allAppModules(false);
 const SECRET = "Shelf note of a closed database";
 const APP_MODULE_DISABLED = { status: 403, code: "app_module_disabled" };
 

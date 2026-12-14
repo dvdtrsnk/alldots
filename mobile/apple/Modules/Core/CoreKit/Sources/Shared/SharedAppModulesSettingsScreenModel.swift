@@ -72,6 +72,7 @@ extension SharedAppModulesSettingsScreenModel {
         case .movies: .movies
         case .recipes: .recipes
         case .transcripts: .transcripts
+        case .finance: .finance
         }
     }
 
@@ -81,6 +82,7 @@ extension SharedAppModulesSettingsScreenModel {
         case .movies: .movies
         case .recipes: .recipes
         case .transcripts: .transcripts
+        case .finance: .finance
         }
     }
 

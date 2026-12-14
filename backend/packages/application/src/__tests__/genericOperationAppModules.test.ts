@@ -1,7 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import type { Pool } from "pg";
-import { createTenantZeroUser, getTestPool, inTenantZero, resetDatabase } from "@alldots/data/testSupport";
+import {
+  allAppModules,
+  createTenantZeroUser,
+  getTestPool,
+  inTenantZero,
+  resetDatabase,
+} from "@alldots/data/testSupport";
 import {
   allowItemsForTurn,
   clearForRun,
@@ -44,7 +50,7 @@ const ALL_CAPABILITIES = new Set(CAPABILITY_IDS);
 const FORBIDDEN = { status: 403, code: "forbidden" };
 const NOT_FOUND = { status: 404, code: "not_found" };
 const SEEDING_TEST_TIMEOUT_MS = 120_000;
-const ALL_OFF: Record<AppModuleKey, boolean> = { books: false, movies: false, recipes: false, transcripts: false };
+const ALL_OFF = allAppModules(false);
 
 let pool: Pool;
 let chokePoint: ChokePoint;

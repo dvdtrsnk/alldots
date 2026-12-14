@@ -944,6 +944,11 @@ describe("derived realtime invalidations (issues #1863, #1866, #1868, #1918, #19
         withTransaction(writer(), (client) => setAppModules(client, { books: enabled })),
       );
 
+    const setFinance = (enabled: boolean) =>
+      runInTenant(getTenantZeroId(), () =>
+        withTransaction(writer(), (client) => setAppModules(client, { finance: enabled })),
+      );
+
     async function seedTenantZeroAndFindBooks(): Promise<string> {
       return runInTenant(getTenantZeroId(), async () => {
         await seedSystem(writer());
@@ -955,7 +960,7 @@ describe("derived realtime invalidations (issues #1863, #1866, #1868, #1918, #19
       });
     }
 
-    /** The badge counts of the tenant's person change with a switch (the pending approvals they count), and are told to that person only. */
+    /** The badge counts of the tenant's person change with a switch of an app module that owns databases (the pending approvals they count), and are told to that person only. */
     const BADGE_COUNTS = { type: "invalidate", scope: "badgeCounts" };
     const badgeFramesOf = (inbox: Inbox) => inbox.frames.filter((frame) => frame.scope === "badgeCounts");
     const withoutBadgeFrames = (inbox: Inbox) => inbox.frames.filter((frame) => frame.scope !== "badgeCounts");
@@ -979,6 +984,27 @@ describe("derived realtime invalidations (issues #1863, #1866, #1868, #1918, #19
       expect(withoutBadgeFrames(second)).toHaveLength(3);
       expect(withoutBadgeFrames(second)).toEqual(expect.arrayContaining(expected));
       expect([...badgeFramesOf(first), ...badgeFramesOf(second)]).toEqual([BADGE_COUNTS]);
+      expect(foreign.frames).toEqual([]);
+    });
+
+    it("sends a change of an app module that owns no database to every socket of the tenant as appModules and overview only, with no schema frame and no badge counts, and to no other tenant's socket", async () => {
+      const { first, second, foreign } = await connectTenantTwoUsersAndForeign();
+      // The databases exist, so a missing schema frame is not owed to there being none to announce.
+      await seedTenantZeroAndFindBooks();
+      wireRealtimeHooks(writer());
+
+      await setFinance(true);
+      await waitUntil(() => first.frames.length >= 2 && second.frames.length >= 2);
+      await settle();
+
+      const expected = [
+        { type: "invalidate", scope: "appModules" },
+        { type: "invalidate", scope: "overview" },
+      ];
+      expect(first.frames).toHaveLength(2);
+      expect(first.frames).toEqual(expect.arrayContaining(expected));
+      expect(second.frames).toHaveLength(2);
+      expect(second.frames).toEqual(expect.arrayContaining(expected));
       expect(foreign.frames).toEqual([]);
     });
 

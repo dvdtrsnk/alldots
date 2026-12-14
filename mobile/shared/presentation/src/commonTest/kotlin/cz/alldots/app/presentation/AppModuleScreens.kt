@@ -21,10 +21,13 @@ val booksDb = moduleDb(AppModuleKey.BOOKS)
 /** The schema of an account that has the Books app module on. */
 val booksSchema = CollectionSchema("2026-10-16", listOf(booksDb, projectsDb, peopleDb, filesDb))
 
+/** The app modules that own databases: the ones whose database an account has while the module is on. */
+val modulesWithDatabases = AppModuleKey.entries.filter { it.ownsDatabases }
+
 /** The schema of an account that has every app module on. */
 val appModulesSchema = CollectionSchema(
     "2026-10-16",
-    AppModuleKey.entries.map(::moduleDb) + listOf(projectsDb, peopleDb, filesDb),
+    modulesWithDatabases.map(::moduleDb) + listOf(projectsDb, peopleDb, filesDb),
 )
 
 /** The schema of an account that has no app module on: the databases of the modules are not in it. */

@@ -5,7 +5,6 @@ import type { Pool, PoolClient } from "pg";
 import { runInTenant } from "@alldots/shared";
 import { PERSON_READER, type DatabaseReader } from "../agentGrants/agentDatabaseAccess.js";
 import { createAgentRun } from "../agentRuns/agentRunsStore.js";
-import type { AppModuleKey } from "../appModules/appModuleCatalog.js";
 import { isAppModuleSatellite } from "../appModules/closedAppModuleDatabases.js";
 import { createPatchAppModulesRouteHandler } from "../appModules/appModulesRoutes.js";
 import { setAppModules, type AppModulesPatch } from "../appModules/appModulesStore.js";
@@ -42,6 +41,7 @@ import {
 import { searchItemGroups } from "../search/searchItemsQuery.js";
 import type { CollectionMetadataResolver } from "../manifest/collectionMetadata.js";
 import {
+  allAppModules,
   createRuntimeRolePool,
   createTestProjectItem,
   createTestTenant,
@@ -58,7 +58,7 @@ import type { DatabaseRow, ItemRow, PropertyRow } from "../types.js";
 
 const SEEDING_TEST_TIMEOUT_MS = 180_000;
 const APP_MODULE_DISABLED = { status: 403, code: "app_module_disabled" };
-const ALL_OFF: Record<AppModuleKey, boolean> = { books: false, movies: false, recipes: false, transcripts: false };
+const ALL_OFF = allAppModules(false);
 /** How long a change that must wait for a lock is given to show up as blocked in Postgres. */
 const LOCK_PATIENCE_MS = 10_000;
 const POLL_MS = 20;

@@ -33,6 +33,9 @@ class OverviewViewModel internal constructor(
         followAppModule(enabledAppModules, AppModuleKey.TRANSCRIPTS) { enabled ->
             update { it.copy(transcriptsEnabled = enabled) }
         }
+        followAppModule(enabledAppModules, AppModuleKey.FINANCE) { enabled ->
+            update { it.copy(financeEnabled = enabled) }
+        }
         load(showWait = true)
     }
 
@@ -55,6 +58,7 @@ class OverviewViewModel internal constructor(
                     accountEmail = account?.email,
                     accountName = account?.displayName,
                     transcriptsEnabled = it.transcriptsEnabled,
+                    financeEnabled = it.financeEnabled,
                 )
             } else {
                 it.copy(refreshing = true)
@@ -78,7 +82,7 @@ class OverviewViewModel internal constructor(
 
 private fun OverviewState.after(result: RepositoryResult<Overview>?, account: SessionUser?): OverviewState =
     when (result) {
-        is RepositoryResult.Content -> result.value.toState(account, transcriptsEnabled)
+        is RepositoryResult.Content -> result.value.toState(account, transcriptsEnabled, financeEnabled)
         is RepositoryResult.Failure -> failed(result.kind)
         null -> failed(null)
     }
@@ -88,10 +92,19 @@ private fun OverviewState.failed(kind: FailureKind?): OverviewState =
     if (phase == OverviewPhase.CONTENT) {
         copy(refreshing = false)
     } else {
-        OverviewState(OverviewPhase.ERROR, kind, transcriptsEnabled = transcriptsEnabled)
+        OverviewState(
+            OverviewPhase.ERROR,
+            kind,
+            transcriptsEnabled = transcriptsEnabled,
+            financeEnabled = financeEnabled,
+        )
     }
 
-private fun Overview.toState(account: SessionUser?, transcriptsEnabled: Boolean) = OverviewState(
+private fun Overview.toState(
+    account: SessionUser?,
+    transcriptsEnabled: Boolean,
+    financeEnabled: Boolean,
+) = OverviewState(
     phase = OverviewPhase.CONTENT,
     accountEmail = account?.email,
     accountName = account?.displayName,
@@ -103,4 +116,5 @@ private fun Overview.toState(account: SessionUser?, transcriptsEnabled: Boolean)
         OverviewCollectionItem(it.databaseId, it.ownerModuleId, it.name, it.icon, it.color)
     },
     transcriptsEnabled = transcriptsEnabled,
+    financeEnabled = financeEnabled,
 )

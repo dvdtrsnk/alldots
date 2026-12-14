@@ -15,8 +15,8 @@ private const val APP_MODULES_PATH = "/api/app-modules"
 
 /**
  * How long a connect waits for the list it reads of the app modules. The offline layer is told of the connect only
- * after it, so a route that stalls must not hold the connect for the client's whole request timeout; the list is three
- * entries long, and a read that does not answer in time is an ordinary failed read that applies nothing.
+ * after it, so a route that stalls must not hold the connect for the client's whole request timeout; the list is short,
+ * and a read that does not answer in time is an ordinary failed read that applies nothing.
  */
 internal const val APP_MODULES_READ_TIMEOUT_MILLIS = 5_000L
 

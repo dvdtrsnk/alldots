@@ -207,10 +207,10 @@ The project set on a mail thread never takes part in a send decision.
   regenerate a reply whose turn asked (`sempReplyWroteOrAsked`) read every request on purpose: gating them would let an
   agent turn run on, or a reply be regenerated, as if the request had not been made.
 - Nothing is written: the request stays `pending`, keeps its snapshot and its notification, and is listed, counted,
-  pushed and decidable once the app module is on. A switch that changes refreshes the badge of the tenant's person
-  (`setAppModules` queues the device badge job and announces `badgeCounts`), because the approvals it counts change. It
-  queues no notification job: a push the job skipped while the app module was off is sent when the job runs again.
-  The other reads take no lock, as the listings do.
+  pushed and decidable once the app module is on. A switch that changes the value of an app module that owns a database
+  refreshes the badge of the tenant's person (`setAppModules` queues the device badge job and announces `badgeCounts`),
+  because the approvals it counts change. It queues no notification job: a push the job skipped while the app module was
+  off is sent when the job runs again. The other reads take no lock, as the listings do.
 
 ## Grants and sensitive data
 

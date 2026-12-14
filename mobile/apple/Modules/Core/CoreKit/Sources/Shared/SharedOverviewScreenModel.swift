@@ -73,7 +73,8 @@ extension SharedOverviewScreenModel {
                     color: $0.color
                 )
             },
-            transcriptsEnabled: state.transcriptsEnabled
+            transcriptsEnabled: state.transcriptsEnabled,
+            financeEnabled: state.financeEnabled
         )
     }
 

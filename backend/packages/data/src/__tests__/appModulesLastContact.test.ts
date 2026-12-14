@@ -419,7 +419,7 @@ describe("the recompute job of the transcripts switch", () => {
 
   it("queues nothing for a call that changes no value or only another app module", async () => {
     await switchTranscripts(tenantA, false);
-    await setAppModulesForTest(pool, tenantA, { books: true, movies: true, recipes: true });
+    await setAppModulesForTest(pool, tenantA, { books: true, movies: true, recipes: true, finance: true });
     expect(await queuedTenantRecomputes()).toEqual([]);
 
     await switchTranscripts(tenantA, true);

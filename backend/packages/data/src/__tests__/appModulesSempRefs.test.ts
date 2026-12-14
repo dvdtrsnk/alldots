@@ -41,6 +41,7 @@ import { listSempThreadMessages, sendSempMessage } from "../sempThreads/sempThre
 import { createInboxCardThread } from "../testSupport/inboxCardThreadFixtures.js";
 import { startTaskSeries } from "../testSupport/taskSeriesFixtures.js";
 import {
+  allAppModules,
   createRuntimeRolePool,
   createTestTenant,
   getTestPool,
@@ -55,7 +56,8 @@ import type { DatabaseRow, ItemRow, PropertyRow } from "../types.js";
 // switches go through the production write (`setAppModulesForTest`); a new tenant starts with every app module off.
 
 const SEEDING_TEST_TIMEOUT_MS = 180_000;
-const ALL_ON: Record<AppModuleKey, boolean> = { books: true, movies: true, recipes: true, transcripts: true };
+const ALL_ON = allAppModules(true);
+const ALL_OFF = allAppModules(false);
 /** How long a change that must wait for a lock is given to show up as blocked in Postgres. */
 const LOCK_PATIENCE_MS = 10_000;
 /** How long a change that must not wait is given to finish. */
@@ -387,7 +389,7 @@ describe("the context of a Semp reference to an item of a disabled app module", 
   });
 
   it.each(VISIBLE_REFS)("reads $name while every app module is off", async ({ ref }) => {
-    await setModules({ books: false, movies: false, recipes: false, transcripts: false });
+    await setModules(ALL_OFF);
 
     await expect(readRef(ref())).resolves.not.toBeNull();
   });
@@ -656,7 +658,7 @@ describe("the message refs served to clients", () => {
   });
 
   it("serve refs that are no item refs as they were", async () => {
-    await setModules({ books: false, movies: false, recipes: false, transcripts: false });
+    await setModules(ALL_OFF);
     const refs: SempMessageRef[] = [{ kind: "sleepNight", night: "2026-03-01" }, itemRef(home)];
     const threadId = await sendThread([refs]);
 
@@ -705,7 +707,7 @@ describe("the refs validated when a message is sent", () => {
   );
 
   it.each(VISIBLE_REFS)("accepts $name while every app module is off", async ({ ref }) => {
-    await setModules({ books: false, movies: false, recipes: false, transcripts: false });
+    await setModules(ALL_OFF);
 
     await expect(validate([ref()])).resolves.toEqual([ref()]);
   });

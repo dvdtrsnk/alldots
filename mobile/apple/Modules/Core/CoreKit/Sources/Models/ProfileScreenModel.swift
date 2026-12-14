@@ -11,7 +11,7 @@ public enum AccountPage: Equatable, Hashable, Sendable, CaseIterable {
     case internetAccounts
     /// The look of the app on this device: light, dark or the system's, and its accent colour.
     case appearance
-    /// The app modules (Books, Movies/TV, Recipes) the person switches on or off.
+    /// The app modules the person switches on or off.
     case modules
 }
 

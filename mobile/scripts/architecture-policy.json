@@ -1199,6 +1199,8 @@
         "modules.recipes.description",
         "modules.transcripts.name",
         "modules.transcripts.description",
+        "modules.finance.name",
+        "modules.finance.description",
         "modules.off.title",
         "modules.off.message",
         "modules.off.confirm",

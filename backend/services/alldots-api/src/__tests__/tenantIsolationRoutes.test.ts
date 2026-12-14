@@ -2770,6 +2770,7 @@ const ROUTE_CASES: Record<string, RouteCase> = {
           { key: "movies", enabled: false },
           { key: "recipes", enabled: false },
           { key: "transcripts", enabled: true },
+          { key: "finance", enabled: false },
         ],
       });
       const foreign = await expectExcludesA(b.member, GET("/api/app-modules"));
@@ -2779,6 +2780,7 @@ const ROUTE_CASES: Record<string, RouteCase> = {
           { key: "movies", enabled: false },
           { key: "recipes", enabled: false },
           { key: "transcripts", enabled: true },
+          { key: "finance", enabled: false },
         ],
       });
     } finally {
@@ -2794,6 +2796,7 @@ const ROUTE_CASES: Record<string, RouteCase> = {
           { key: "movies", enabled: true },
           { key: "recipes", enabled: false },
           { key: "transcripts", enabled: true },
+          { key: "finance", enabled: false },
         ],
       });
       expect(await sendOk(a.member, GET("/api/app-modules"))).toEqual(aBefore);
@@ -8442,6 +8445,7 @@ describe("two-tenant isolation over every REST route and MCP operation (issue #1
         { key: "movies", enabled: false },
         { key: "recipes", enabled: false },
         { key: "transcripts", enabled: true },
+        { key: "finance", enabled: false },
       ],
     });
 

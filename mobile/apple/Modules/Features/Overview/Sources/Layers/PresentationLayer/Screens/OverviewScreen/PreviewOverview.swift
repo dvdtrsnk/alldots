@@ -22,7 +22,8 @@ enum PreviewOverview {
                 icon: "person", color: "#30B0C7"
             )
         ],
-        transcriptsEnabled: true
+        transcriptsEnabled: true,
+        financeEnabled: true
     )
 
     // MARK: - Search

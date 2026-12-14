@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Pool, PoolClient } from "pg";
 import { runInTenant } from "@alldots/shared";
-import { APP_MODULES, type AppModuleKey } from "../appModules/appModuleCatalog.js";
+import { APP_MODULES_WITH_DATABASES } from "../appModules/appModuleCatalog.js";
 import { createUser } from "../auth/usersStore.js";
 import { createChokePoint } from "../chokePoint/chokePoint.js";
 import * as databasesStore from "../chokePoint/databasesStore.js";
@@ -31,6 +31,7 @@ import { RECIPES_MODULE_ID } from "../seed/recipesModuleKeys.js";
 import { seedSystem } from "../seed/seedSystem.js";
 import { createRecipeInboxItem } from "../testSupport/recipeInboxFixtures.js";
 import {
+  allAppModules,
   createRuntimeRolePool,
   createTestTenant,
   getTestPool,
@@ -45,7 +46,7 @@ import type { ItemRow } from "../types.js";
 
 const SEEDING_HOOK_TIMEOUT_MS = 90_000;
 const LINK = "https://recipes.example.com/goulash";
-const ALL_OFF: Record<AppModuleKey, boolean> = { books: false, movies: false, recipes: false, transcripts: false };
+const ALL_OFF = allAppModules(false);
 
 let adminPool: Pool;
 let dataPool: Pool;
@@ -164,19 +165,18 @@ async function typeEdgeTargets(itemId: string): Promise<string[]> {
 }
 
 describe("the writable proposal targets", () => {
-  describe.each(APP_MODULES.map(({ key, databaseModuleIds }) => ({ key, moduleId: databaseModuleIds[0] })))(
-    "of $key",
-    ({ key, moduleId }) => {
-      it("leaves out its database while the app module is off and lists it, with every other target unchanged, once on", async () => {
-        const off = await targetModuleIds();
-        await setAppModulesForTest(dataPool, tenantId, { [key]: true });
-        const on = await targetModuleIds();
+  describe.each(
+    APP_MODULES_WITH_DATABASES.map(({ key, databaseModuleIds }) => ({ key, moduleId: databaseModuleIds[0] })),
+  )("of $key", ({ key, moduleId }) => {
+    it("leaves out its database while the app module is off and lists it, with every other target unchanged, once on", async () => {
+      const off = await targetModuleIds();
+      await setAppModulesForTest(dataPool, tenantId, { [key]: true });
+      const on = await targetModuleIds();
 
-        expect(off).not.toContain(moduleId);
-        expect(on).toEqual([...off, moduleId].sort());
-      });
-    },
-  );
+      expect(off).not.toContain(moduleId);
+      expect(on).toEqual([...off, moduleId].sort());
+    });
+  });
 
   it("follows the switch of the tenant it reads, not another tenant's", async () => {
     await enableRecipes(true);

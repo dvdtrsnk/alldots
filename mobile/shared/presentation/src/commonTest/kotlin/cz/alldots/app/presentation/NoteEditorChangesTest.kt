@@ -121,6 +121,22 @@ class NoteEditorChangesTest : NoteEditorTest() {
             vm.close()
         }
 
+    @Test fun `a page that is gone was deleted when only an app module that owns no database went off`() =
+        runTest(dispatcher) {
+            val vm = following()
+            val received = effects(vm)
+            val before = vm.texts()
+            switched.switchOff(AppModuleKey.FINANCE)
+            pages.gone += "p1"
+            itemChanges.emit(Unit)
+            runCurrent()
+            assertEquals(NoteEditorPhase.CONTENT, vm.state.value.phase)
+            assertEquals(before, vm.texts())
+            assertTrue(received.isEmpty())
+            assertTrue(!vm.isClosed)
+            vm.close()
+        }
+
     @Test fun `a page that is gone ignores an app module that was off when it opened until it goes on and off again`() =
         runTest(dispatcher) {
             switched.switchOff(AppModuleKey.MOVIES)

@@ -55,6 +55,7 @@ const EXPECTED_RUNTIME_EXPORTS = [
   "APPROVAL_REQUEST_REASON_MAX_LENGTH",
   "APPROVAL_REQUEST_SOURCE_KINDS",
   "APP_MODULES",
+  "APP_MODULES_WITH_DATABASES",
   "AgentRunError",
   "AiBudgetExceededError",
   "ApprovalRequiredError",
