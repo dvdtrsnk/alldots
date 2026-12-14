@@ -29,6 +29,7 @@ import { seedSystem } from "../seed/seedSystem.js";
 import { PEOPLE_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { setAppModulesForTest } from "../testSupport/appModuleFixtures.js";
 import {
+  allAppModules,
   createRuntimeRolePool,
   createTestProjectItem,
   createTestTenant,
@@ -45,8 +46,8 @@ import type { DatabaseRow, ItemRow, PropertyRow } from "../types.js";
 
 const SEEDING_TEST_TIMEOUT_MS = 180_000;
 const APP_MODULE_DISABLED = { status: 403, code: "app_module_disabled" };
-const ALL_OFF: Record<AppModuleKey, boolean> = { books: false, movies: false, recipes: false, transcripts: false };
-const ALL_ON: Record<AppModuleKey, boolean> = { books: true, movies: true, recipes: true, transcripts: true };
+const ALL_OFF = allAppModules(false);
+const ALL_ON = allAppModules(true);
 /** How long a change that must wait for a lock is given to show up as blocked in Postgres. */
 const LOCK_PATIENCE_MS = 10_000;
 const POLL_MS = 20;

@@ -13,7 +13,7 @@ import {
 import { allowItemsForTurn, clearForRun } from "../agentGrants/agentRunReadAllowancesStore.js";
 import { getAgentRunDetail } from "../agentRuns/agentRunDetail.js";
 import { createAgentRun, getAgentRun } from "../agentRuns/agentRunsStore.js";
-import { APP_MODULES, type AppModuleKey } from "../appModules/appModuleCatalog.js";
+import { APP_MODULES_WITH_DATABASES, type AppModuleKey } from "../appModules/appModuleCatalog.js";
 import { isBlobHeldOnlyByHiddenItems } from "../blobs/closedBlobs.js";
 import {
   computeDestructiveResourceProjection,
@@ -147,6 +147,7 @@ import {
   type RaisedAtReply,
 } from "../testSupport/raisedProblemFixtures.js";
 import {
+  allAppModules,
   createRuntimeRolePool,
   createTestProjectItem,
   getTestPool,
@@ -202,21 +203,23 @@ import type { DatabaseRow, ItemRow } from "../types.js";
 // databases the item owns, and the items and pages of those. The last surface reads each of them with the person, an
 // agent's project and an external client and asserts that every one is told it does not exist.
 //
-// Adding an app module to the catalog is covered by the rows, but not for free. The fixture seeds exactly one database
-// per app module and needs a select property and an item that holds a choice in it (a select only the system writes is
-// written by its process), and it throws otherwise, so an app module with several databases needs the fixture extended
-// first. `LIBRARY_APP_MODULES` names the app modules whose items the Library locate finds. An app module whose database
-// has no system project (`APP_MODULES_WITHOUT_SYSTEM_PROJECT`: Transcripts is declared next to the core databases) gets
-// the same data without the project and what hangs off it (its run, heartbeat, guidance, Event and the archived inline
-// database below it), so the rows that probe the project are asked of the others only and the counts that include the
-// project drop by it. The routes of the transcripts are a row of their own, asked of Transcripts only.
+// Adding an app module that owns a database to the catalog is covered by the rows, but not for free. The fixture seeds
+// exactly one database per app module and needs a select property and an item that holds a choice in it (a select only
+// the system writes is written by its process), and it throws otherwise, so an app module with several databases needs
+// the fixture extended first. An app module that owns no database (`APP_MODULES_WITH_DATABASES` leaves it out: Finance)
+// has nothing to hide, so it has no rows. `LIBRARY_APP_MODULES` names the app modules whose items the Library locate
+// finds. An app module whose database has no system project (`APP_MODULES_WITHOUT_SYSTEM_PROJECT`: Transcripts is
+// declared next to the core databases) gets the same data without the project and what hangs off it (its run,
+// heartbeat, guidance, Event and the archived inline database below it), so the rows that probe the project are asked
+// of the others only and the counts that include the project drop by it. The routes of the transcripts are a row of
+// their own, asked of Transcripts only.
 
 const SEEDING_TEST_TIMEOUT_MS = 300_000;
 const CASE_TEST_TIMEOUT_MS = 120_000;
 const NOW = new Date("2026-12-11T10:00:00Z");
 const PERSON: DatabaseReader = PERSON_READER;
 const EXTERNAL: DatabaseReader = { externalClient: true };
-const ALL_ON: Partial<Record<AppModuleKey, boolean>> = Object.fromEntries(APP_MODULES.map(({ key }) => [key, true]));
+const ALL_ON = allAppModules(true);
 
 /** An id that names nothing, fixed so that what is said about it reads the same in every snapshot. */
 const MISSING_ID = randomUUID();
@@ -265,7 +268,7 @@ beforeAll(async () => {
   dataPool = await createRuntimeRolePool(adminPool, "alldots_data");
   await resetDatabase(adminPool);
   world = await seedAppModuleLeakWorld(adminPool, dataPool);
-  for (const { key } of APP_MODULES) {
+  for (const { key } of APP_MODULES_WITH_DATABASES) {
     const data = await seedAppModuleLeakData(world, key);
     fixtures.set(key, data);
     channels.set(key, await seedAppModuleLeakChannels(world, data));
@@ -3316,7 +3319,7 @@ const SURFACES: Surface[] = [
       expect(closed.threads).toEqual(open.threads.filter(({ id }) => !hiddenThreads.includes(id)));
       expect(rowsOf(closed.ticks)).toEqual(rowsOf(open.ticks).filter(({ id }) => !hiddenThreads.includes(id)));
       // The control project's tick thread, and those of the other app modules, are still listed.
-      const others = APP_MODULES.filter(({ key }) => key !== f.appModule).flatMap(({ key }) => {
+      const others = APP_MODULES_WITH_DATABASES.filter(({ key }) => key !== f.appModule).flatMap(({ key }) => {
         const other = raised.get(key);
         return other === undefined
           ? []
@@ -4063,7 +4066,7 @@ function failedProbe(name: string): never {
   throw new Error(`${name} was not probed`);
 }
 
-describe.each(APP_MODULES)("the app module $key", ({ key }) => {
+describe.each(APP_MODULES_WITH_DATABASES)("the app module $key", ({ key }) => {
   for (const surface of SURFACES) {
     it.skipIf(surface.appliesTo?.(key) === false)(
       surface.name,

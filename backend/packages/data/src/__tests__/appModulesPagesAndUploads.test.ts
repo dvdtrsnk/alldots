@@ -5,7 +5,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import type { Pool, PoolClient } from "pg";
 import { runInTenant } from "@alldots/shared";
 import { PERSON_READER } from "../agentGrants/agentDatabaseAccess.js";
-import { APP_MODULES, type AppModuleKey } from "../appModules/appModuleCatalog.js";
+import { APP_MODULES_WITH_DATABASES, type AppModuleKey } from "../appModules/appModuleCatalog.js";
 import { setAppModules } from "../appModules/appModulesStore.js";
 import { isAppModuleSatellite } from "../appModules/closedAppModuleDatabases.js";
 import {
@@ -31,7 +31,13 @@ import {
   type AppModuleLeakWorld,
 } from "../testSupport/appModuleLeakFixtures.js";
 import { actWhileHeld } from "../testSupport/lockWaitFixtures.js";
-import { createRuntimeRolePool, getTestPool, resetDatabase, setAppModulesForTest } from "../testSupport/testDb.js";
+import {
+  allAppModules,
+  createRuntimeRolePool,
+  getTestPool,
+  resetDatabase,
+  setAppModulesForTest,
+} from "../testSupport/testDb.js";
 import {
   TRANSCRIPTION_ASR_TEXT,
   TRANSCRIPTION_CHECKPOINT_COMPUTED_KEYS,
@@ -46,7 +52,7 @@ import {
 
 const SEEDING_TEST_TIMEOUT_MS = 300_000;
 const CASE_TEST_TIMEOUT_MS = 60_000;
-const ALL_ON: Partial<Record<AppModuleKey, boolean>> = Object.fromEntries(APP_MODULES.map(({ key }) => [key, true]));
+const ALL_ON = allAppModules(true);
 
 let adminPool: Pool;
 let dataPool: Pool;
@@ -84,7 +90,7 @@ beforeAll(async () => {
   dataPool = await createRuntimeRolePool(adminPool, "alldots_data");
   await resetDatabase(adminPool);
   world = await seedAppModuleLeakWorld(adminPool, dataPool);
-  for (const { key } of APP_MODULES) fixtures.set(key, await seedAppModuleLeakData(world, key));
+  for (const { key } of APP_MODULES_WITH_DATABASES) fixtures.set(key, await seedAppModuleLeakData(world, key));
 }, SEEDING_TEST_TIMEOUT_MS);
 
 afterEach(async () => {
@@ -124,7 +130,7 @@ function leakOf(key: AppModuleKey): AppModuleLeakData {
   return found;
 }
 
-describe.each(APP_MODULES)("the app module $key", ({ key }) => {
+describe.each(APP_MODULES_WITH_DATABASES)("the app module $key", ({ key }) => {
   describe("the options of the page picker", () => {
     const optionsOf = (cardId: string, field: ProposalOptionField): Promise<ProposalOption[]> =>
       inTenant(() =>

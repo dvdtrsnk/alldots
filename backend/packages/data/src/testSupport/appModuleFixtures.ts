@@ -33,3 +33,11 @@ export function enableAppModulesForTest(pool: Pool, ...keys: readonly AppModuleK
   const named = keys.length > 0 ? keys : APP_MODULES.map(({ key }) => key);
   return setAppModulesForTest(pool, Object.fromEntries(named.map((key) => [key, true])));
 }
+
+/**
+ * Every app module of the catalog set to `enabled`, for a test that switches all of them or compares the whole list.
+ * The keys are written out so that an app module added to the catalog fails to compile here instead of being left out.
+ */
+export function allAppModules(enabled: boolean): Record<AppModuleKey, boolean> {
+  return { books: enabled, movies: enabled, recipes: enabled, transcripts: enabled, finance: enabled };
+}

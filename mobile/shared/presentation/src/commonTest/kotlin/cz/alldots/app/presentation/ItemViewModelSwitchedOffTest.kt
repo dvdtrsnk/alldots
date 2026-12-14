@@ -86,12 +86,12 @@ class ItemViewModelSwitchedOffTest : MainDispatcherTest() {
     }
 
     @Test fun `an item of every app module leaves for its own module and for no other`() = runTest(dispatcher) {
-        val opened = AppModuleKey.entries.associateWith { module ->
+        val opened = modulesWithDatabases.associateWith { module ->
             fake.itemAnswer = { RepositoryResult.Content(moduleItem(module, "i-${module.wireKey}", "Row")) }
             open("i-${module.wireKey}", module.wireKey)
         }
         val left = mutableSetOf<AppModuleKey>()
-        for (module in AppModuleKey.entries) {
+        for (module in modulesWithDatabases) {
             switched.switchOff(module)
             runCurrent()
             left += module

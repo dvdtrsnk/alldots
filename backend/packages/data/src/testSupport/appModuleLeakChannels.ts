@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
 import { runInTenant } from "@alldots/shared";
 import { createAgentRun } from "../agentRuns/agentRunsStore.js";
-import type { AppModuleKey } from "../appModules/appModuleCatalog.js";
+import { APP_MODULES_WITH_DATABASES, type AppModuleKey } from "../appModules/appModuleCatalog.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { createItemWithClient } from "../chokePoint/itemWrites.js";
 import * as propertiesStore from "../chokePoint/propertiesStore.js";
@@ -30,13 +30,12 @@ import type { AppModuleLeakData, AppModuleLeakWorld } from "./appModuleLeakFixtu
 // created, the Inbox entries of a Journal day, and the approval requests of a run. Written through the production
 // stores on top of what `seedAppModuleLeakData` wrote, while the app module is on.
 
-/** One Journal day per app module, so a day holds only the entries of its own app module. */
-const JOURNAL_DAY_OF: Record<AppModuleKey, string> = {
-  books: "2026-12-01",
-  movies: "2026-12-02",
-  recipes: "2026-12-03",
-  transcripts: "2026-12-04",
-};
+/** One Journal day per app module that owns a database, so a day holds only the entries of its own app module. */
+function journalDayOf(key: AppModuleKey): string {
+  const index = APP_MODULES_WITH_DATABASES.findIndex((appModule) => appModule.key === key);
+  if (index < 0) throw new Error(`${key} owns no database, so it has no Journal day`);
+  return `2026-12-${String(index + 1).padStart(2, "0")}`;
+}
 
 const RESTORABLE_DAYS = 30;
 
@@ -193,7 +192,7 @@ export async function seedAppModuleLeakChannels(
   const { pool, tenantId } = world;
   const key = data.appModule;
   const suffix = randomUUID().slice(0, 8);
-  const period = JOURNAL_DAY_OF[key];
+  const period = journalDayOf(key);
   const inTenant = <T>(fn: () => Promise<T>): Promise<T> => runInTenant(tenantId, fn);
   const closedTarget = { databaseId: data.database.id, databaseKey: key };
   const personName = String(world.person.properties.name);

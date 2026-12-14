@@ -19,6 +19,7 @@ import { PEOPLE_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { setAppModulesForTest } from "../testSupport/appModuleFixtures.js";
 import { readSchemaState } from "../testSupport/schemaStateFixtures.js";
 import {
+  allAppModules,
   createRuntimeRolePool,
   createTestProjectItem,
   createTestTenant,
@@ -35,7 +36,7 @@ import type { DatabaseRow, PropertyRow, ViewRow } from "../types.js";
 
 const SEEDING_TEST_TIMEOUT_MS = 180_000;
 const APP_MODULE_DISABLED = { status: 403, code: "app_module_disabled" };
-const ALL_OFF: Record<AppModuleKey, boolean> = { books: false, movies: false, recipes: false, transcripts: false };
+const ALL_OFF = allAppModules(false);
 const SECRET = "Shelf note of a closed database";
 /** How long a change that must wait for a lock is given to show up as blocked in Postgres. */
 const LOCK_PATIENCE_MS = 10_000;

@@ -50,6 +50,7 @@ import { setInboxCardsInvalidationHook, type InboxCardsInvalidationEvent } from 
 import { readSempRefContext } from "../semp/sempRefReadContext.js";
 import { openInboxCardThread } from "../testSupport/inboxCardThreadFixtures.js";
 import {
+  allAppModules,
   createRuntimeRolePool,
   createTestTenant,
   getTestPool,
@@ -85,7 +86,7 @@ const RECORDED_AT = "2026-11-03T13:32:00.000Z";
 const INBOX_ITEM_DAY = "2026-11-05";
 const RECORDING_SECONDS = 1380;
 const VOICE_NOTE_SECONDS = 20;
-const ALL_OFF: Record<AppModuleKey, boolean> = { books: false, movies: false, recipes: false, transcripts: false };
+const ALL_OFF = allAppModules(false);
 const APP_MODULE_DISABLED = { status: 403, code: "app_module_disabled" };
 
 interface TenantFixture {

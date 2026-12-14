@@ -165,10 +165,11 @@ abstract class ScreenViewModel<State : Any, Action : Any, Effect : Any>(initialS
     }
 
     /**
-     * Whether the window reported an app module as switched off that was not off, without a break, since this screen
-     * opened: what a screen that cannot name its app module knows about why its data may be gone. `false` before the
-     * window reported anything and for the app modules that were off when the screen opened, as for
+     * Whether the window reported an app module that owns databases as switched off that was not off, without a break,
+     * since this screen opened: what a screen that cannot name its app module knows about why its data may be gone.
+     * `false` before the window reported anything and for the app modules that were off when the screen opened, as for
      * [finishIfSwitchedOff] with `sinceOpening`.
      */
-    protected fun anAppModuleWentOffSinceOpening(): Boolean = reportedOff?.any { it !in offAtOpening } == true
+    protected fun anAppModuleWentOffSinceOpening(): Boolean =
+        reportedOff?.any { it.ownsDatabases && it !in offAtOpening } == true
 }

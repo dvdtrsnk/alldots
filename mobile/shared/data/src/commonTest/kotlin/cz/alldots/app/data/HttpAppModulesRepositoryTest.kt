@@ -13,12 +13,13 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 private const val MODULES = """{"modules":[{"key":"books","enabled":true},{"key":"movies","enabled":false},
-    {"key":"recipes","enabled":true}]}"""
+    {"key":"recipes","enabled":true},{"key":"finance","enabled":true}]}"""
 
 private val STORED = listOf(
     AppModule(AppModuleKey.BOOKS, enabled = true),
     AppModule(AppModuleKey.MOVIES, enabled = false),
     AppModule(AppModuleKey.RECIPES, enabled = true),
+    AppModule(AppModuleKey.FINANCE, enabled = true),
 )
 
 class HttpAppModulesRepositoryTest {
@@ -87,6 +88,8 @@ class HttpAppModulesRepositoryTest {
             AppModuleKey.BOOKS to "books",
             AppModuleKey.MOVIES to "movies",
             AppModuleKey.RECIPES to "recipes",
+            AppModuleKey.TRANSCRIPTS to "transcripts",
+            AppModuleKey.FINANCE to "finance",
         )) {
             val recorder = recorder()
 

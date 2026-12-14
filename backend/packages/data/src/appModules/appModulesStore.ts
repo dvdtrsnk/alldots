@@ -42,11 +42,12 @@ export async function seedAppModules(client: PoolClient): Promise<void> {
  * without a row gets one, off, before anything is read: that insert waits for a concurrent insert of the same key, so
  * every named row exists and is then locked, and the value compared against is the one this call overwrites. After
  * commit, a call that changed a value announces it once (`appModules`, `overview`) and sends one `schema`
- * invalidation per database of each changed app module, and it refreshes the badge of the tenant's user (the pending
- * approvals it counts leave out those of a disabled app module): a `badgeCounts` invalidation and the device badge
- * job, queued in the same transaction. A changed `transcripts` value also queues, in the same transaction, the recompute
- * of the last contact of the people a transcript names (it counts transcripts only while that app module is on). A call
- * that changes nothing, or whose transaction rolls back, announces and queues nothing.
+ * invalidation per database of each changed app module (none for an app module that owns no database). When a changed
+ * app module owns a database, it also refreshes the badge of the tenant's user (the pending approvals it counts leave
+ * out those of a disabled app module): a `badgeCounts` invalidation and the device badge job, queued in the same
+ * transaction. A changed `transcripts` value also queues, in the same transaction, the recompute of the last contact of
+ * the people a transcript names (it counts transcripts only while that app module is on). A call that changes nothing,
+ * or whose transaction rolls back, announces and queues nothing.
  */
 export async function setAppModules(client: PoolClient, patch: AppModulesPatch): Promise<AppModuleState[]> {
   const named: { key: AppModuleKey; databaseModuleIds: readonly string[]; enabled: boolean }[] = [];
@@ -87,11 +88,13 @@ export async function setAppModules(client: PoolClient, patch: AppModulesPatch):
     );
     const databaseIds = [...databases.values()].map((database) => database.id);
     // The pending approvals that the badge counts, on the device and in the app, leave out those of a disabled app
-    // module, so a switch changes the badge.
-    const userId = await getTenantUserId(client);
-    if (userId !== null) {
-      await enqueueBadgeRefresh(client, userId);
-      publishBadgeCountsInvalidation(client, userId);
+    // module, so a switch of an app module that owns a database changes the badge. One that owns none changes no approval.
+    if (changed.some(({ databaseModuleIds }) => databaseModuleIds.length > 0)) {
+      const userId = await getTenantUserId(client);
+      if (userId !== null) {
+        await enqueueBadgeRefresh(client, userId);
+        publishBadgeCountsInvalidation(client, userId);
+      }
     }
     if (changed.some(({ key }) => key === "transcripts")) await enqueueTranscriptPeopleLastContactRecompute(client);
     runAfterCommit(client, () => {

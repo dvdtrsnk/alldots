@@ -21,6 +21,7 @@ import { FILES_MODULE_ID, PEOPLE_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { setAppModulesForTest } from "../testSupport/appModuleFixtures.js";
 import { actWhileHeld, actWhileParked } from "../testSupport/lockWaitFixtures.js";
 import {
+  allAppModules,
   createRuntimeRolePool,
   createTestProjectItem,
   createTestTenant,
@@ -39,7 +40,7 @@ import type { DatabaseRow, ItemRow, PropertyRow, ViewRow } from "../types.js";
 
 const SEEDING_TEST_TIMEOUT_MS = 180_000;
 const APP_MODULE_DISABLED = { status: 403, code: "app_module_disabled" };
-const ALL_OFF: Record<AppModuleKey, boolean> = { books: false, movies: false, recipes: false, transcripts: false };
+const ALL_OFF = allAppModules(false);
 const USER: Actor = { type: "user" };
 
 const PERSON: DatabaseReader = PERSON_READER;

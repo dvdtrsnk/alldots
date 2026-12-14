@@ -5,7 +5,7 @@ import { z } from "zod";
 import { runInTenant, type SempMessageRef } from "@alldots/shared";
 import { insertAgentRunEvent } from "../agentRuns/agentRunEventsStore.js";
 import { createAgentRun } from "../agentRuns/agentRunsStore.js";
-import { APP_MODULES, type AppModuleKey } from "../appModules/appModuleCatalog.js";
+import { APP_MODULES, APP_MODULES_WITH_DATABASES, type AppModuleKey } from "../appModules/appModuleCatalog.js";
 import { createUser } from "../auth/usersStore.js";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
@@ -72,9 +72,9 @@ function createdHeartbeatId(answer: { error: boolean; result: string }, what: st
 }
 
 /**
- * A tenant that holds the data of every app module of `APP_MODULES`, written through the production paths while every
- * app module is on, so a test can switch one off and ask every surface what it still tells about it. The caller owns
- * the pools.
+ * A tenant that holds the data of every app module of `APP_MODULES_WITH_DATABASES`, written through the production
+ * paths while every app module is on, so a test can switch one off and ask every surface what it still tells about it.
+ * An app module that owns no database has nothing to hold. The caller owns the pools.
  */
 export interface AppModuleLeakWorld {
   tenantId: string;
@@ -134,7 +134,7 @@ export function systemOf(data: Pick<AppModuleLeakData, "appModule" | "system">):
 /** What `seedAppModuleLeakData` wrote for one app module. Every value in `secrets` must vanish while it is off. */
 export interface AppModuleLeakData {
   appModule: AppModuleKey;
-  /** The first database the app module owns; the catalog gives each of the current ones a single database. */
+  /** The first database the app module owns; every app module that owns a database owns exactly one. */
   database: DatabaseRow;
   databases: DatabaseRow[];
   /** What belongs to the system project that owns the database; `null` for an app module whose database has none. */
@@ -308,14 +308,14 @@ export async function seedAppModuleLeakWorld(adminPool: Pool, pool: Pool): Promi
   const events = await database(EVENTS_MODULE_ID);
   const companies = await database(COMPANIES_MODULE_ID);
   const appModuleDatabases = new Map<AppModuleKey, DatabaseRow>();
-  for (const { key } of APP_MODULES) appModuleDatabases.set(key, await database(key));
+  for (const { key } of APP_MODULES_WITH_DATABASES) appModuleDatabases.set(key, await database(key));
   requireAffectedRows(
     await adminPool.query("UPDATE databases SET schema_locked = false WHERE id = ANY($1::uuid[])", [
       [people.id, files.id, ...[...appModuleDatabases.values()].map((owned) => owned.id)],
     ]),
     "the unlock of the databases that get relation properties",
   );
-  for (const { key } of APP_MODULES) {
+  for (const { key } of APP_MODULES_WITH_DATABASES) {
     const target = appModuleDatabases.get(key);
     if (!target) throw new Error(`The ${key} database was not looked up`);
     await inTenant(() =>
@@ -407,8 +407,8 @@ export async function seedAppModuleLeakWorld(adminPool: Pool, pool: Pool): Promi
  * heartbeat that watches the database, a pending proposal card, an Inbox type where one may target the database, and
  * the notifications of an automation problem that recovered once and failed again. An app module whose database has a
  * system project also gets what hangs off the project (a run, a heartbeat, guidance, an Event, a holder's relation to
- * it); the others get none of it. Nothing is written for a database the app module does not own; it is the caller's
- * world that decides which app modules are on.
+ * it); the others get none of it. Nothing is written for a database the app module does not own, and an app module
+ * that owns no database is refused; it is the caller's world that decides which app modules are on.
  */
 export async function seedAppModuleLeakData(world: AppModuleLeakWorld, key: AppModuleKey): Promise<AppModuleLeakData> {
   const { chokePoint, pool, tenantId } = world;

@@ -6,27 +6,33 @@ import XCTest
 final class OverviewRowsTests: XCTestCase {
 
     // MARK: - Main
-    func testTheMainRowsLeadToTheirTargetsInOrder() {
-        let rows = OverviewRows.main(OverviewContent(transcriptsEnabled: true))
-        XCTAssertEqual(rows.map(\.target), [.inbox, .mail, .recordings, .tasks, .finance])
-        XCTAssertEqual(Set(rows.map(\.identifier)).count, rows.count)
+    func testTheMainRowsLeadToTheirTargetsInOrderAndHaveTheAppModulesThatAreOn() {
+        let cases: [(transcripts: Bool, finance: Bool, targets: [OverviewTarget])] = [
+            (true, true, [.inbox, .mail, .recordings, .tasks, .finance]),
+            (false, true, [.inbox, .mail, .tasks, .finance]),
+            (true, false, [.inbox, .mail, .recordings, .tasks]),
+            (false, false, [.inbox, .mail, .tasks])
+        ]
+        for (transcripts, finance, targets) in cases {
+            let content = OverviewContent(transcriptsEnabled: transcripts, financeEnabled: finance)
+            let rows = OverviewRows.main(content)
+            XCTAssertEqual(rows.map(\.target), targets, "transcripts \(transcripts), finance \(finance)")
+            XCTAssertEqual(Set(rows.map(\.identifier)).count, rows.count)
+        }
     }
 
-    func testRecordingsLeaveTheMainRowsWhileTranscriptsAreOff() {
-        let rows = OverviewRows.main(OverviewContent(transcriptsEnabled: false))
-        XCTAssertEqual(rows.map(\.target), [.inbox, .mail, .tasks, .finance])
-        XCTAssertEqual(Set(rows.map(\.identifier)).count, rows.count)
-    }
-
-    func testTranscriptsAreOffUnlessTheOverviewSaysOtherwise() {
+    func testTheAppModulesAreOffUnlessTheOverviewSaysOtherwise() {
         XCTAssertFalse(OverviewContent().transcriptsEnabled)
-        XCTAssertFalse(OverviewRows.main(OverviewContent()).contains { $0.target == .recordings })
+        XCTAssertFalse(OverviewContent().financeEnabled)
+        XCTAssertEqual(OverviewRows.main(OverviewContent()).map(\.target), [.inbox, .mail, .tasks])
     }
 
     func testOnlyTheInboxAndTheMailCountAndOnlyWhenThereIsSomething() {
-        let busy = OverviewRows.main(OverviewContent(inboxPending: 9, mailUnread: 5, transcriptsEnabled: true))
+        let busy = OverviewRows.main(
+            OverviewContent(inboxPending: 9, mailUnread: 5, transcriptsEnabled: true, financeEnabled: true)
+        )
         XCTAssertEqual(busy.map(\.trailing), [.badge(9), .count(5), .none, .none, .none])
-        let quiet = OverviewRows.main(OverviewContent(transcriptsEnabled: true))
+        let quiet = OverviewRows.main(OverviewContent(transcriptsEnabled: true, financeEnabled: true))
         XCTAssertEqual(quiet.map(\.trailing), [.none, .none, .none, .none, .none])
     }
 

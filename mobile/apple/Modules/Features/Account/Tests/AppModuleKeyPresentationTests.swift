@@ -21,12 +21,15 @@ final class AppModuleKeyPresentationTests: XCTestCase {
     func testEachSwitchHasTheIdentifierOfItsAppModule() {
         XCTAssertEqual(
             AppModuleKey.allCases.map { AccountIdentifiers.modulesSwitchPrefix + $0.identifier },
-            ["modules.switch.books", "modules.switch.movies", "modules.switch.recipes", "modules.switch.transcripts"]
+            [
+                "modules.switch.books", "modules.switch.movies", "modules.switch.recipes",
+                "modules.switch.transcripts", "modules.switch.finance"
+            ]
         )
     }
 
-    func testTheNamesAreThoseOfTheCollectionsTheyOwn() {
-        XCTAssertEqual(AppModuleKey.allCases.map(\.name), ["Books", "Movies/TV", "Recipes", "Transcripts"])
+    func testTheNamesAreThoseOfTheAppModules() {
+        XCTAssertEqual(AppModuleKey.allCases.map(\.name), ["Books", "Movies/TV", "Recipes", "Transcripts", "Finance"])
     }
 
     func testEveryTextOfTheScreenIsInTheCatalogInCzechToo() throws {
@@ -35,6 +38,7 @@ final class AppModuleKeyPresentationTests: XCTestCase {
             "profile.row.modules", "modules.title", "modules.books.name", "modules.books.description",
             "modules.movies.name", "modules.movies.description", "modules.recipes.name",
             "modules.recipes.description", "modules.transcripts.name", "modules.transcripts.description",
+            "modules.finance.name", "modules.finance.description",
             "modules.off.title", "modules.off.message", "modules.off.confirm", "modules.off.cancel"
         ]
         for key in keys {

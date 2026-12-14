@@ -11,7 +11,6 @@ import {
   PERSON_READER,
   type DatabaseReader,
 } from "../agentGrants/agentDatabaseAccess.js";
-import { type AppModuleKey } from "../appModules/appModuleCatalog.js";
 import { createPatchAppModulesRouteHandler } from "../appModules/appModulesRoutes.js";
 import type { AppModulesPatch } from "../appModules/appModulesStore.js";
 import { listClosedAppModuleDatabaseIds } from "../appModules/closedAppModuleDatabases.js";
@@ -31,7 +30,13 @@ import { BOOKS_MODULE_ID, MOVIES_MODULE_ID } from "../seed/libraryModuleKeys.js"
 import { RECIPES_MODULE_ID } from "../seed/recipesModuleKeys.js";
 import { seedSystem } from "../seed/seedSystem.js";
 import { HEALTH_RECORDS_MODULE_ID, PEOPLE_MODULE_ID, TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
-import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
+import {
+  allAppModules,
+  createRuntimeRolePool,
+  createTestTenant,
+  getTestPool,
+  resetDatabase,
+} from "../testSupport/testDb.js";
 import type { DatabaseRow, ItemRow, PropertyRow } from "../types.js";
 
 // A disabled app module closes its databases to the signed-in person: a closed database and what is in it answer as
@@ -41,7 +46,7 @@ import type { DatabaseRow, ItemRow, PropertyRow } from "../types.js";
 const SEEDING_TEST_TIMEOUT_MS = 180_000;
 const FORBIDDEN = { status: 403, code: "forbidden" };
 const HIDDEN_ROLLUP = { value: null, hidden: true };
-const ALL_OFF: Record<AppModuleKey, boolean> = { books: false, movies: false, recipes: false, transcripts: false };
+const ALL_OFF = allAppModules(false);
 /** How long a change that must wait for a lock is given to show up as blocked in Postgres. */
 const LOCK_PATIENCE_MS = 10_000;
 /** How long a change that must not wait is given; a lock that is not meant to exist would block it for good. */

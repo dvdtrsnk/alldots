@@ -23,6 +23,14 @@ import kotlin.test.assertTrue
 private val CONTENT = RepositoryResult.Content(overviewData)
 private val SIGNED_IN = FakeAuthRepository(initial = SessionStatus.SignedIn(testSession))
 
+/** An app module whose switch the overview follows, and [shownOn]: the state with the flag that carries it set. */
+private class FollowedApp(val key: AppModuleKey, val shownOn: (OverviewState) -> OverviewState)
+
+private val FOLLOWED_APPS = listOf(
+    FollowedApp(AppModuleKey.TRANSCRIPTS) { it.copy(transcriptsEnabled = true) },
+    FollowedApp(AppModuleKey.FINANCE) { it.copy(financeEnabled = true) },
+)
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class OverviewViewModelTest : MainDispatcherTest() {
     private fun viewModel(
@@ -246,43 +254,75 @@ class OverviewViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
-    @Test fun `transcripts count as off until the window reports them on and follow every switch after that`() =
+    @Test fun `an app module counts as off until the window reports it on and follows every switch after that`() =
+        runTest(dispatcher) {
+            for (app in FOLLOWED_APPS) {
+                val enabled = MutableStateFlow(emptySet<AppModuleKey>())
+                val vm = withApps(ScriptedOverviewRepository({ CONTENT }), enabled)
+                runCurrent()
+                assertEquals(loaded, vm.state.value, "${app.key} before it is reported")
+
+                enabled.value = setOf(AppModuleKey.BOOKS, app.key)
+                runCurrent()
+                assertEquals(app.shownOn(loaded), vm.state.value, "${app.key} reported on")
+
+                enabled.value = setOf(AppModuleKey.BOOKS)
+                runCurrent()
+                assertEquals(loaded, vm.state.value, "${app.key} reported off")
+                vm.close()
+            }
+        }
+
+    @Test fun `the switches of the app modules the overview follows are independent of each other`() =
         runTest(dispatcher) {
             val enabled = MutableStateFlow(emptySet<AppModuleKey>())
             val vm = withApps(ScriptedOverviewRepository({ CONTENT }), enabled)
             runCurrent()
-            assertEquals(loaded, vm.state.value)
 
-            enabled.value = setOf(AppModuleKey.BOOKS, AppModuleKey.TRANSCRIPTS)
-            runCurrent()
-            assertEquals(loaded.copy(transcriptsEnabled = true), vm.state.value)
-
-            enabled.value = setOf(AppModuleKey.BOOKS)
-            runCurrent()
-            assertEquals(loaded, vm.state.value)
+            listOf(
+                setOf(AppModuleKey.TRANSCRIPTS) to loaded.copy(transcriptsEnabled = true),
+                setOf(AppModuleKey.FINANCE) to loaded.copy(financeEnabled = true),
+                setOf(AppModuleKey.TRANSCRIPTS, AppModuleKey.FINANCE) to
+                    loaded.copy(transcriptsEnabled = true, financeEnabled = true),
+                setOf(AppModuleKey.FINANCE, AppModuleKey.BOOKS) to loaded.copy(financeEnabled = true),
+                emptySet<AppModuleKey>() to loaded,
+            ).forEach { (reported, shown) ->
+                enabled.value = reported
+                runCurrent()
+                assertEquals(shown, vm.state.value, "reported on: $reported")
+            }
             vm.close()
         }
 
-    @Test fun `the switch of transcripts survives a failed load a retry and a refresh`() = runTest(dispatcher) {
-        val enabled = MutableStateFlow(setOf(AppModuleKey.TRANSCRIPTS))
-        val repository = ScriptedOverviewRepository(
-            { RepositoryResult.Failure(FailureKind.UNAVAILABLE) },
-            { CONTENT },
-            { CONTENT },
-        )
-        val vm = withApps(repository, enabled)
-        runCurrent()
-        val failed = OverviewState(OverviewPhase.ERROR, FailureKind.UNAVAILABLE, transcriptsEnabled = true)
-        assertEquals(failed, vm.state.value)
+    @Test fun `the switch of an app module survives a failed load a retry and a refresh`() = runTest(dispatcher) {
+        for (app in FOLLOWED_APPS) {
+            val enabled = MutableStateFlow(setOf(app.key))
+            val repository = ScriptedOverviewRepository(
+                { RepositoryResult.Failure(FailureKind.UNAVAILABLE) },
+                { CONTENT },
+                { CONTENT },
+            )
+            val vm = withApps(repository, enabled)
+            runCurrent()
+            assertEquals(
+                app.shownOn(OverviewState(OverviewPhase.ERROR, FailureKind.UNAVAILABLE)),
+                vm.state.value,
+                "${app.key} after a failed load",
+            )
 
-        vm.onAction(OverviewAction.Retry)
-        assertEquals(OverviewState(accountEmail = "a@b.cz", transcriptsEnabled = true), vm.state.value)
-        runCurrent()
-        assertEquals(loaded.copy(transcriptsEnabled = true), vm.state.value)
+            vm.onAction(OverviewAction.Retry)
+            assertEquals(
+                app.shownOn(OverviewState(accountEmail = "a@b.cz")),
+                vm.state.value,
+                "${app.key} while it is read again",
+            )
+            runCurrent()
+            assertEquals(app.shownOn(loaded), vm.state.value, "${app.key} after a retry")
 
-        vm.onAction(OverviewAction.Refresh)
-        runCurrent()
-        assertEquals(loaded.copy(transcriptsEnabled = true), vm.state.value)
-        vm.close()
+            vm.onAction(OverviewAction.Refresh)
+            runCurrent()
+            assertEquals(app.shownOn(loaded), vm.state.value, "${app.key} after a refresh")
+            vm.close()
+        }
     }
 }

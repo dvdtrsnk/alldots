@@ -18,12 +18,12 @@ import kotlinx.coroutines.launch
  * so of the page another device created for it. A note kept as text shows the Markdown its owner hands it
  * ([NoteEditorAction.ShowText]) in place, unless a change of its own has not reached the owner yet.
  *
- * A page of an item that is read and answered not found while an app module was switched off since the screen opened
- * ([switchedOff]) ends the screen, as the server hides the page of an item an app module owns: the state goes back to
- * its start, so nothing of the page and no error is shown, [NoteEditorEffect.Close] is sent once, and the ViewModel
- * closes. A page has no app module of its own to name, so the switch is the evidence: a page that is not found with
- * no app module switched off since it opened was deleted, and stays as it was. Only a page does: a Journal period or a
- * text its owner keeps is not an item an app module can close.
+ * A page of an item that is read and answered not found while an app module that owns databases was switched off since
+ * the screen opened ([switchedOff]) ends the screen, as the server hides the page of an item an app module owns: the
+ * state goes back to its start, so nothing of the page and no error is shown, [NoteEditorEffect.Close] is sent once,
+ * and the ViewModel closes. A page has no app module of its own to name, so the switch is the evidence: a page that is
+ * not found with no such app module switched off since it opened was deleted, and stays as it was. Only a page does: a
+ * Journal period or a text its owner keeps is not an item an app module can close.
  */
 class NoteEditorViewModel internal constructor(
     source: NoteEditorSource,

@@ -6,9 +6,15 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Pool } from "pg";
 import { z } from "zod";
 import { runInTenant } from "@alldots/shared";
-import { createRuntimeRolePool, getTenantZeroId, getTestPool, resetDatabase } from "@alldots/data/testSupport";
 import {
-  APP_MODULES,
+  allAppModules,
+  createRuntimeRolePool,
+  getTenantZeroId,
+  getTestPool,
+  resetDatabase,
+} from "@alldots/data/testSupport";
+import {
+  APP_MODULES_WITH_DATABASES,
   createChokePoint,
   createUser,
   createViewTypeRegistry,
@@ -20,6 +26,7 @@ import {
   seedSystem,
   withTransaction,
   type AppModuleKey,
+  type AppModuleWithDatabases,
   type ChokePoint,
   type DatabaseRow,
   type PasswordResetMailer,
@@ -34,11 +41,14 @@ import { createDispatcher } from "../app.js";
 // (the option operations are REST only). The switches are written by the production route, `PATCH /api/app-modules`;
 // a new tenant starts with every app module off.
 
+type DatabaseAppModuleKey = AppModuleWithDatabases["key"];
+
 const PASSWORD = "s3cret-password";
 const TARGET_KEY = "targetDatabase";
-const ALL_ON: Record<AppModuleKey, boolean> = { books: true, movies: true, recipes: true, transcripts: true };
-const MODULE_KEYS: readonly AppModuleKey[] = APP_MODULES.map(({ key }) => key);
-const OPTION_LABELS: Record<AppModuleKey, string> = {
+const ALL_ON = allAppModules(true);
+// An app module that owns no database has no option of the Inbox `targetDatabase` select.
+const MODULE_KEYS: readonly DatabaseAppModuleKey[] = APP_MODULES_WITH_DATABASES.map(({ key }) => key);
+const OPTION_LABELS: Record<DatabaseAppModuleKey, string> = {
   books: "Books",
   movies: "Movies",
   recipes: "Recipes",
@@ -322,7 +332,7 @@ describe("the options of the Inbox item type targets over REST and /mcp", () => 
 
     const WRITES: {
       name: string;
-      call: (key: AppModuleKey) => Promise<{ status: number; text: string }>;
+      call: (key: DatabaseAppModuleKey) => Promise<{ status: number; text: string }>;
       statusWhenOn: number;
     }[] = [
       {

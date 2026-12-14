@@ -59,6 +59,24 @@ class EnabledAppModulesTest {
         assertEquals(setOf(AppModuleKey.TRANSCRIPTS), api.on())
     }
 
+    @Test fun `Finance is on by its own entry whichever app modules are on and a list without it leaves it out`() =
+        runTest {
+            val api = api()
+            listOf(
+                listOf("transcripts" to true, "finance" to false) to setOf(AppModuleKey.TRANSCRIPTS),
+                listOf("transcripts" to false, "finance" to true) to setOf(AppModuleKey.FINANCE),
+                listOf("transcripts" to true, "finance" to true) to
+                    setOf(AppModuleKey.TRANSCRIPTS, AppModuleKey.FINANCE),
+                listOf("transcripts" to true) to setOf(AppModuleKey.TRANSCRIPTS),
+            ).forEach { (modules, on) ->
+                listed = modules.joinToString(prefix = """{"modules":[""", postfix = "]}") { (key, enabled) ->
+                    """{"key":"$key","enabled":$enabled}"""
+                }
+                api.loadedAppModules.refresh()
+                assertEquals(on, api.on(), listed)
+            }
+        }
+
     @Test fun `a list that is read again unchanged reports nothing new`() = runTest {
         val api = api()
         val reported = mutableListOf<Set<AppModuleKey>>()

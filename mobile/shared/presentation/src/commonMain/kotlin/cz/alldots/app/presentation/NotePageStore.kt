@@ -65,7 +65,10 @@ internal class NotePageStore(
         host.scope.coroutineContext.job.invokeOnCompletion { writer.launch { persist(ensurePage = false) } }
     }
 
-    /** Reads the page; a page not found that [gone] says an app module was switched off for ends the editor. */
+    /**
+     * Reads the page; a page not found that [gone] says an app module that owns databases was switched off for ends
+     * the editor.
+     */
     fun load() {
         loadJob?.cancel()
         waitJob?.cancel()
@@ -94,11 +97,11 @@ internal class NotePageStore(
      * the Markdown handed to the owner last (most often the owner's echo of it) or a change has not been handed to
      * the owner yet.
      *
-     * A page the server answers with not found ends the editor when [gone] says an app module was switched off since
-     * the editor opened, as the server answers so for the page of an item the module hides; a page that is not found
-     * with no app module switched off was deleted, and stays as it was. A Journal period without a page, which answers
-     * nothing, is not one. The answer counts only when nothing changed meanwhile, as for any other answer, so a change
-     * typed since is never dropped with the screen.
+     * A page the server answers with not found ends the editor when [gone] says an app module that owns databases was
+     * switched off since the editor opened, as the server answers so for the page of an item the module hides; a page
+     * that is not found with no such app module switched off was deleted, and stays as it was. A Journal period without
+     * a page, which answers nothing, is not one. The answer counts only when nothing changed meanwhile, as for any
+     * other answer, so a change typed since is never dropped with the screen.
      */
     fun reread(text: String? = null) {
         if (host.state.phase != NoteEditorPhase.CONTENT) return

@@ -6,7 +6,11 @@ import { z } from "zod";
 import { ModuleRegistry } from "@alldots/module-registry";
 import { runInTenant } from "@alldots/shared";
 import { PERSON_READER, type DatabaseReader } from "../agentGrants/agentDatabaseAccess.js";
-import { APP_MODULES, type AppModuleKey } from "../appModules/appModuleCatalog.js";
+import {
+  APP_MODULES_WITH_DATABASES,
+  type AppModuleKey,
+  type AppModuleWithDatabases,
+} from "../appModules/appModuleCatalog.js";
 import { createUser } from "../auth/usersStore.js";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
@@ -26,7 +30,13 @@ import { RECIPES_MODULE_ID } from "../seed/recipesModuleKeys.js";
 import { TRANSCRIPTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { seedSystem } from "../seed/seedSystem.js";
 import { setAppModulesForTest } from "../testSupport/appModuleFixtures.js";
-import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
+import {
+  allAppModules,
+  createRuntimeRolePool,
+  createTestTenant,
+  getTestPool,
+  resetDatabase,
+} from "../testSupport/testDb.js";
 import type { DatabaseRow, PropertyRow } from "../types.js";
 
 // The databases an Inbox item type may target are the options of its `targetDatabase` select. A reader the closed
@@ -39,10 +49,12 @@ import type { DatabaseRow, PropertyRow } from "../types.js";
 
 const SEEDING_TEST_TIMEOUT_MS = 180_000;
 const NOW = new Date("2026-12-11T10:00:00Z");
-const ALL_ON: Record<AppModuleKey, boolean> = { books: true, movies: true, recipes: true, transcripts: true };
-const ALL_OFF: Record<AppModuleKey, boolean> = { books: false, movies: false, recipes: false, transcripts: false };
-const MODULE_KEYS: readonly AppModuleKey[] = APP_MODULES.map(({ key }) => key);
-const OPTION_LABELS: Record<AppModuleKey, string> = {
+const ALL_ON = allAppModules(true);
+const ALL_OFF = allAppModules(false);
+/** The app modules whose database is an option of the `targetDatabase` select; an app module that owns none is not one. */
+type OptionModuleKey = AppModuleWithDatabases["key"];
+const MODULE_KEYS: readonly OptionModuleKey[] = APP_MODULES_WITH_DATABASES.map(({ key }) => key);
+const OPTION_LABELS: Record<OptionModuleKey, string> = {
   books: "Books",
   movies: "Movies",
   recipes: "Recipes",
@@ -331,6 +343,18 @@ describe("the options of the databases an Inbox item type may target", () => {
   });
 
   it.each(CHANNELS)(
+    "is not changed in $name by the switch of an app module that owns no database",
+    async ({ read }) => {
+      await setModules(ALL_ON);
+      const open = await read();
+
+      await setModules({ finance: false });
+
+      expect(await read()).toEqual(open);
+    },
+  );
+
+  it.each(CHANNELS)(
     "is left out of $name for every app module that is off, and for no other target",
     async ({ read }) => {
       await setModules(ALL_ON);
@@ -414,8 +438,8 @@ describe("a write that names the option of a database of a disabled app module",
    */
   const WRITES: {
     name: string;
-    write: (key: AppModuleKey) => Promise<unknown>;
-    whenOn: (key: AppModuleKey, outcome: { value?: unknown; error?: unknown }) => Promise<void>;
+    write: (key: OptionModuleKey) => Promise<unknown>;
+    whenOn: (key: OptionModuleKey, outcome: { value?: unknown; error?: unknown }) => Promise<void>;
   }[] = [
     {
       name: "adding an option with the label of the option",

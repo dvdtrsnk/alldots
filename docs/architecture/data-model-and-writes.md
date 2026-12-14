@@ -447,15 +447,18 @@ empties the write registries.
 
 ## App modules
 
-An app module is an optional part of Alldots (Books, Movies/TV, Recipes, Transcripts) that the signed-in person switches
-on or off. It is not a module-registry manifest: the `library` manifest declares both Books and Movies, and the
-`systemDatabases` manifest declares Transcripts next to the core databases. The decision
-and its gates are in
+An app module is an optional part of Alldots (Books, Movies/TV, Recipes, Transcripts, Finance) that the signed-in person
+switches on or off. It is not a module-registry manifest: the `library` manifest declares both Books and Movies, and the
+`systemDatabases` manifest declares Transcripts next to the core databases. Finance owns no database, so its switch is
+stored, listed and announced like any other and decides only what a client offers: it closes no database, and no
+`schema` invalidation follows it. The decision and its gates are in
 [a disabled app module closes its databases to every reader](../adr/2026-12-10-a-disabled-app-module-closes-its-databases-to-every-reader.md).
 
 - **Catalog** (`data/appModules/appModuleCatalog.ts`). `APP_MODULES` is a constant, ordered list of
   `{ key, databaseModuleIds }`: a canonical camelCase key and the `owner_module_id` values of the databases the app
-  module owns. `AppModuleKey` is the union of the keys. The catalog is code, so adding an app module is a code change.
+  module owns (none for Finance). `AppModuleKey` is the union of the keys. `APP_MODULES_WITH_DATABASES` is the entries
+  that own at least one database, in catalog order; the closed-database expression (`appModuleClosedSql`) is built from
+  it, so an app module without a database closes nothing. The catalog is code, so adding an app module is a code change.
 - **Table**. `tenant_app_modules (tenant_id, module_key, enabled, updated_at)` holds one row per catalog key per
   tenant, primary key `(tenant_id, module_key)`, under the same row-level security as every tenant table. The
   seed (`seedAppModules`, called by `seedSystem`) inserts every catalog key with `enabled = false`, so a new account
@@ -660,15 +663,17 @@ and its gates are in
     `transcript: null`, as an Event without a transcript does. The Journal day (`GET /api/journal/periods/:type/:period`
     with `day`) lists the Events of that same read, so it lists no transcript either.
 - **Realtime**. A call of `setAppModules` that changes at least one value publishes after commit the tenant-wide
-  scope `appModules` and `overview`, and one `schema` invalidation per database of each changed app module. It also
-  refreshes the badge of the tenant's person, because the pending approvals the badge counts leave out those of a
-  disabled app module: after commit a `badgeCounts` invalidation scoped to that person, and, in the call's own
-  transaction, the debounced device badge refresh job (`badge-refresh:<userId>`). A tenant without a person gets
-  neither. A changed `transcripts` value also queues, in that same transaction, the recompute of people's last contact
-  (the *Last contact* bullet below). A call that changes nothing, or whose transaction rolls back, publishes and queues
-  nothing. Those `schema` invalidations carry `appModuleSwitch`, which makes the realtime server send them without
-  checking the closed databases, so one about a database that has just closed arrives; every other invalidation about a
-  closed database is withheld ([Realtime](edges-io-and-errors.md#realtime)).
+  scope `appModules` and `overview`, and one `schema` invalidation per database of each changed app module (none for an
+  app module that owns no database). When a changed app module owns a database, it also refreshes the badge of the
+  tenant's person, because the pending approvals the badge counts leave out those of a disabled app module: after commit
+  a `badgeCounts` invalidation scoped to that person, and, in the call's own transaction, the debounced device badge
+  refresh job (`badge-refresh:<userId>`). A tenant without a person gets neither, and a change of Finance alone
+  publishes `appModules` and `overview` only. A changed `transcripts` value also queues, in that same transaction, the
+  recompute of people's last contact (the *Last contact* bullet below). A call that changes nothing, or whose
+  transaction rolls back, publishes and queues nothing. Those `schema` invalidations carry `appModuleSwitch`, which
+  makes the realtime server send them without checking the closed databases, so one about a database that has just
+  closed arrives; every other invalidation about a closed database is withheld
+  ([Realtime](edges-io-and-errors.md#realtime)).
 - **Problems and notifications** (`appModules/closedProblemSources.ts`). A `semp_problems` row whose `source_table` is
   `item_automation` names an item as its source (the Library metadata and the transcription failures). While that
   item's database is closed, the problem is left out of the active problems, the active count and the services' state

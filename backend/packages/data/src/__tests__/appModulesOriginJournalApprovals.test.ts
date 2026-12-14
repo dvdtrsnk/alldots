@@ -10,6 +10,7 @@ import { CORE_TASK_NAMES } from "@alldots/queue";
 import { getAgentRunDetail } from "../agentRuns/agentRunDetail.js";
 import { createListAgentRunsRouteHandler } from "../agentRuns/agentRunsListRouteHandler.js";
 import { getAgentRun } from "../agentRuns/agentRunsStore.js";
+import type { AppModuleKey } from "../appModules/appModuleCatalog.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
 import { withTransaction } from "../db/pool.js";
@@ -736,15 +737,22 @@ describe("the approval requests of a run", () => {
       await adminPool.query("SELECT graphile_worker.remove_job($1)", [jobKey()]);
     };
 
-    it("is refreshed once when a switch changes the pending approvals that it counts", async () => {
+    it.each<{ name: string; key: AppModuleKey; queued: string[] }>([
+      {
+        name: "is refreshed once when a switch of an app module that owns a database changes the approvals it counts",
+        key: "recipes",
+        queued: [CORE_TASK_NAMES.PUSH_BADGE_REFRESH],
+      },
+      { name: "is not refreshed by a switch of an app module that owns no database", key: "finance", queued: [] },
+    ])("$name ($key)", async ({ key, queued }) => {
       await dropJobs();
 
-      await setRecipes(false);
-      expect(await jobs()).toEqual([CORE_TASK_NAMES.PUSH_BADGE_REFRESH]);
+      await setAppModulesForTest(dataPool, world.tenantId, { [key]: false });
+      expect(await jobs()).toEqual(queued);
       await dropJobs();
-      await setRecipes(true);
+      await setAppModulesForTest(dataPool, world.tenantId, { [key]: true });
 
-      expect(await jobs()).toEqual([CORE_TASK_NAMES.PUSH_BADGE_REFRESH]);
+      expect(await jobs()).toEqual(queued);
     });
 
     it("is not refreshed by a PATCH that changes no switch", async () => {

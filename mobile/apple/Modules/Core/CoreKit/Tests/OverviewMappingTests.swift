@@ -28,12 +28,14 @@ final class OverviewMappingTests: XCTestCase {
     }
 
     @MainActor
-    func testOverviewMapsWhetherTranscriptsAreSwitchedOn() {
-        for enabled in [true, false] {
+    func testOverviewMapsWhichAppModulesAreSwitchedOnEachApartFromTheOther() {
+        let flags = [(true, true), (true, false), (false, true), (false, false)]
+        for (transcripts, finance) in flags {
             guard case .content(let content) = SharedOverviewScreenModel.state(
-                overviewState(.content, transcriptsEnabled: enabled)
+                overviewState(.content, transcriptsEnabled: transcripts, financeEnabled: finance)
             ) else { return XCTFail("Content expected") }
-            XCTAssertEqual(content.transcriptsEnabled, enabled)
+            XCTAssertEqual(content.transcriptsEnabled, transcripts)
+            XCTAssertEqual(content.financeEnabled, finance)
         }
     }
 
@@ -51,7 +53,8 @@ final class OverviewMappingTests: XCTestCase {
                     icon: nil, color: "#FF3B30"
                 )
             ],
-            transcriptsEnabled: true
+            transcriptsEnabled: true,
+            financeEnabled: true
         )
         XCTAssertEqual(
             SharedOverviewScreenModel.state(state),
@@ -71,7 +74,8 @@ final class OverviewMappingTests: XCTestCase {
                             icon: nil, color: "#FF3B30"
                         )
                     ],
-                    transcriptsEnabled: true
+                    transcriptsEnabled: true,
+                    financeEnabled: true
                 )
             )
         )
@@ -257,7 +261,8 @@ private extension OverviewMappingTests {
         accountName: String? = nil,
         projects: [SharedSDK.OverviewProjectItem] = [],
         collections: [SharedSDK.OverviewCollectionItem] = [],
-        transcriptsEnabled: Bool = false
+        transcriptsEnabled: Bool = false,
+        financeEnabled: Bool = false
     ) -> SharedSDK.OverviewState {
         SharedSDK.OverviewState(
             phase: phase,
@@ -270,7 +275,8 @@ private extension OverviewMappingTests {
             problemCount: 2,
             projects: projects,
             collections: collections,
-            transcriptsEnabled: transcriptsEnabled
+            transcriptsEnabled: transcriptsEnabled,
+            financeEnabled: financeEnabled
         )
     }
 

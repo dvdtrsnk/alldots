@@ -1,11 +1,16 @@
 package cz.alldots.app.core
 
-/** An app module the person switches on or off in Settings; [wireKey] is its canonical key on the server. */
-enum class AppModuleKey(val wireKey: String) {
+/**
+ * An app module the person switches on or off in Settings; [wireKey] is its canonical key on the server. An app module
+ * that [ownsDatabases] closes them to every reader while it is off; one that owns none only hides the entry points of
+ * the app.
+ */
+enum class AppModuleKey(val wireKey: String, val ownsDatabases: Boolean = true) {
     BOOKS("books"),
     MOVIES("movies"),
     RECIPES("recipes"),
     TRANSCRIPTS("transcripts"),
+    FINANCE("finance", ownsDatabases = false),
     ;
 
     companion object {

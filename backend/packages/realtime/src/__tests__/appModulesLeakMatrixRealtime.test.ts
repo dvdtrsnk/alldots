@@ -5,6 +5,7 @@ import type { Pool } from "pg";
 import { WebSocket, type RawData } from "ws";
 import {
   APP_MODULES,
+  APP_MODULES_WITH_DATABASES,
   createDocStore,
   setInvalidationHook,
   setInvalidationPublisher,
@@ -154,7 +155,7 @@ beforeAll(async () => {
   runtimePool = await createRuntimeRolePool(adminPool, "alldots_data");
   await resetDatabase(adminPool);
   world = await seedAppModuleLeakWorld(adminPool, runtimePool);
-  for (const { key } of APP_MODULES) fixtures.set(key, await seedAppModuleLeakData(world, key));
+  for (const { key } of APP_MODULES_WITH_DATABASES) fixtures.set(key, await seedAppModuleLeakData(world, key));
   await startServer();
 }, SEEDING_TEST_TIMEOUT_MS);
 
@@ -493,7 +494,7 @@ async function docBatchOf(f: AppModuleLeakData, pages: DocPage[], expected: read
   };
 }
 
-describe.each(APP_MODULES)("the app module $key", ({ key }) => {
+describe.each(APP_MODULES_WITH_DATABASES)("the app module $key", ({ key }) => {
   it(
     "tells a connected client nothing of a change made while it is off, and the same things again once it is on",
     async () => {

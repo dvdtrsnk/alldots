@@ -4,7 +4,7 @@ import type { Pool, PoolClient } from "pg";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { runAsSystem, runInTenant } from "@alldots/shared";
-import { APP_MODULES, type AppModuleKey } from "../appModules/appModuleCatalog.js";
+import { APP_MODULES_WITH_DATABASES, type AppModuleKey } from "../appModules/appModuleCatalog.js";
 import { setAppModules } from "../appModules/appModulesStore.js";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
@@ -239,7 +239,7 @@ function recordSchemaInvalidations(): Extract<InvalidationEvent, { scope: "schem
   return events;
 }
 
-describe.each(APP_MODULES)("the trash of the $key app module", ({ key, databaseModuleIds }) => {
+describe.each(APP_MODULES_WITH_DATABASES)("the trash of the $key app module", ({ key, databaseModuleIds }) => {
   const [moduleId] = databaseModuleIds;
 
   /** A trashed item of the app module's database, made while the app module is on. */

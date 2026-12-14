@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Pool, PoolClient } from "pg";
 import { runInTenant } from "@alldots/shared";
-import { APP_MODULES } from "../appModules/appModuleCatalog.js";
+import { APP_MODULES, type AppModuleKey } from "../appModules/appModuleCatalog.js";
 import { createGetAppModulesRouteHandler, createPatchAppModulesRouteHandler } from "../appModules/appModulesRoutes.js";
 import { getAppModules, seedAppModules, setAppModules, type AppModulesPatch } from "../appModules/appModulesStore.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
@@ -23,12 +23,24 @@ let adminPool: Pool;
 let runtimePool: Pool;
 let events: InvalidationEvent[];
 
-const ALL_OFF = [
-  { key: "books", enabled: false },
-  { key: "movies", enabled: false },
-  { key: "recipes", enabled: false },
-  { key: "transcripts", enabled: false },
-];
+interface ModuleState {
+  key: string;
+  enabled: boolean;
+}
+
+/** The list the routes answer when exactly `onKeys` are on: every catalog key, in catalog order. */
+function stateOf(...onKeys: readonly AppModuleKey[]): ModuleState[] {
+  return APP_MODULES.map(({ key }) => ({ key, enabled: onKeys.includes(key) }));
+}
+
+/** A list in the order of `storedRows` (by `module_key`), which is not the catalog order the routes answer in. */
+function inStoredOrder(list: readonly ModuleState[]): ModuleState[] {
+  return [...list].sort((a, b) => (a.key < b.key ? -1 : 1));
+}
+
+const ALL_OFF = stateOf();
+/** What each app module of the catalog owns, as a table row. */
+const CATALOG: readonly { key: AppModuleKey; databaseModuleIds: readonly string[] }[] = APP_MODULES;
 
 beforeAll(async () => {
   adminPool = getTestPool();
@@ -80,6 +92,10 @@ async function storedRows(tenantId: string): Promise<StoredRow[]> {
   return rows;
 }
 
+async function storedState(tenantId: string): Promise<ModuleState[]> {
+  return (await storedRows(tenantId)).map((row) => ({ key: row.module_key, enabled: row.enabled }));
+}
+
 async function databaseIdOf(tenantId: string, moduleId: string): Promise<string> {
   const database = await runInTenant(tenantId, () =>
     withTransaction(runtimePool, (client) => getDatabaseByModuleId(client, moduleId)),
@@ -89,12 +105,13 @@ async function databaseIdOf(tenantId: string, moduleId: string): Promise<string>
 }
 
 describe("app modules", () => {
-  it("lists books, movies, recipes and transcripts in that order, each owning the database of the same module id", () => {
+  it("lists books, movies, recipes, transcripts and finance in that order, each owning the database of the same module id but finance, which owns none", () => {
     expect(APP_MODULES).toEqual([
       { key: "books", databaseModuleIds: ["books"] },
       { key: "movies", databaseModuleIds: ["movies"] },
       { key: "recipes", databaseModuleIds: ["recipes"] },
       { key: "transcripts", databaseModuleIds: ["transcripts"] },
+      { key: "finance", databaseModuleIds: [] },
     ]);
   });
 
@@ -106,103 +123,74 @@ describe("app modules", () => {
       const answer = await getAppModulesRoute(tenant);
 
       expect(answer).toEqual({ status: 200, body: { modules: ALL_OFF } });
-      expect((await storedRows(tenant)).map((row) => ({ key: row.module_key, enabled: row.enabled }))).toEqual(ALL_OFF);
+      expect(await storedState(tenant)).toEqual(inStoredOrder(ALL_OFF));
     });
 
     it("keeps one row per catalog key and the stored values when the seed runs twice", async () => {
       const tenant = getTenantZeroId();
       await seedTenant(tenant);
-      await patchAppModulesRoute(tenant, { modules: { movies: true } });
+      await patchAppModulesRoute(tenant, { modules: { movies: true, finance: true } });
 
       await expect(provisionTenant(runtimePool, tenant)).resolves.toBe("already-provisioned");
       await runInTenant(tenant, () => withTransaction(runtimePool, (client) => seedAppModules(client)));
 
-      expect((await storedRows(tenant)).map((row) => [row.module_key, row.enabled])).toEqual([
-        ["books", false],
-        ["movies", true],
-        ["recipes", false],
-        ["transcripts", false],
-      ]);
+      expect(await storedState(tenant)).toEqual(inStoredOrder(stateOf("movies", "finance")));
     });
 
     it("reports a catalog key without a row as off, and a PATCH that names it inserts the row", async () => {
       const tenant = getTenantZeroId();
       await seedTenant(tenant);
-      await adminPool.query("DELETE FROM tenant_app_modules WHERE module_key = 'movies'");
+      await adminPool.query("DELETE FROM tenant_app_modules WHERE module_key = 'finance'");
 
       expect((await getAppModulesRoute(tenant)).body).toEqual({ modules: ALL_OFF });
 
-      const patched = await patchAppModulesRoute(tenant, { modules: { movies: true } });
+      const patched = await patchAppModulesRoute(tenant, { modules: { finance: true } });
 
-      expect(patched.body).toEqual({
-        modules: [
-          { key: "books", enabled: false },
-          { key: "movies", enabled: true },
-          { key: "recipes", enabled: false },
-          { key: "transcripts", enabled: false },
-        ],
-      });
-      expect((await storedRows(tenant)).map((row) => row.module_key)).toEqual([
-        "books",
-        "movies",
-        "recipes",
-        "transcripts",
-      ]);
+      expect(patched.body).toEqual({ modules: stateOf("finance") });
+      expect(await storedState(tenant)).toEqual(inStoredOrder(stateOf("finance")));
     });
   });
 
   describe("PATCH and GET", () => {
-    it("changes only the named app module and answers the same body to a following GET", async () => {
-      const tenant = getTenantZeroId();
-      await seedTenant(tenant);
-      const before = await storedRows(tenant);
+    it.each(CATALOG.map(({ key }) => ({ key })))(
+      "changes only $key when it is named, answers the same body to a following GET, and answers it again to the same PATCH",
+      async ({ key }) => {
+        const tenant = getTenantZeroId();
+        await seedTenant(tenant);
+        const before = await storedRows(tenant);
+        expect((await getAppModulesRoute(tenant)).body).toEqual({ modules: ALL_OFF });
 
-      const patched = await patchAppModulesRoute(tenant, { modules: { books: true } });
+        const patched = await patchAppModulesRoute(tenant, { modules: { [key]: true } });
 
-      expect(patched).toEqual({
-        status: 200,
-        body: {
-          modules: [
-            { key: "books", enabled: true },
-            { key: "movies", enabled: false },
-            { key: "recipes", enabled: false },
-            { key: "transcripts", enabled: false },
-          ],
-        },
-      });
-      expect(await getAppModulesRoute(tenant)).toEqual(patched);
-      const after = await storedRows(tenant);
-      expect(after.find((row) => row.module_key === "books")?.updated_at.getTime()).toBeGreaterThan(
-        before.find((row) => row.module_key === "books")?.updated_at.getTime() ?? Infinity,
-      );
-      for (const key of ["movies", "recipes", "transcripts"]) {
-        expect(after.find((row) => row.module_key === key)).toEqual(before.find((row) => row.module_key === key));
-      }
-    });
+        expect(patched).toEqual({ status: 200, body: { modules: stateOf(key) } });
+        expect(await getAppModulesRoute(tenant)).toEqual(patched);
+        const after = await storedRows(tenant);
+        expect(after.find((row) => row.module_key === key)?.updated_at.getTime()).toBeGreaterThan(
+          before.find((row) => row.module_key === key)?.updated_at.getTime() ?? Infinity,
+        );
+        for (const other of APP_MODULES.filter((appModule) => appModule.key !== key)) {
+          expect(after.find((row) => row.module_key === other.key)).toEqual(
+            before.find((row) => row.module_key === other.key),
+          );
+        }
+
+        expect(await patchAppModulesRoute(tenant, { modules: { [key]: true } })).toEqual(patched);
+        expect(await storedState(tenant)).toEqual(inStoredOrder(stateOf(key)));
+        expect((await patchAppModulesRoute(tenant, { modules: { [key]: false } })).body).toEqual({
+          modules: ALL_OFF,
+        });
+      },
+    );
 
     it("switches several app modules in one request and switches one back off", async () => {
       const tenant = getTenantZeroId();
       await seedTenant(tenant);
 
-      const both = await patchAppModulesRoute(tenant, { modules: { recipes: true, books: true } });
-      expect(both.body).toEqual({
-        modules: [
-          { key: "books", enabled: true },
-          { key: "movies", enabled: false },
-          { key: "recipes", enabled: true },
-          { key: "transcripts", enabled: false },
-        ],
-      });
+      const several = await patchAppModulesRoute(tenant, { modules: { finance: true, recipes: true, books: true } });
+      expect(several.body).toEqual({ modules: stateOf("books", "recipes", "finance") });
 
       const off = await patchAppModulesRoute(tenant, { modules: { books: false } });
-      expect(off.body).toEqual({
-        modules: [
-          { key: "books", enabled: false },
-          { key: "movies", enabled: false },
-          { key: "recipes", enabled: true },
-          { key: "transcripts", enabled: false },
-        ],
-      });
+      expect(off.body).toEqual({ modules: stateOf("recipes", "finance") });
     });
 
     it.each<[string, unknown, string]>([
@@ -265,31 +253,17 @@ describe("app modules", () => {
       await seedTenant(tenantA);
       await seedTenant(tenantB);
 
-      await patchAppModulesRoute(tenantA, { modules: { books: true, recipes: true } });
+      await patchAppModulesRoute(tenantA, { modules: { books: true, recipes: true, finance: true } });
       expect((await getAppModulesRoute(tenantB)).body).toEqual({ modules: ALL_OFF });
 
       await patchAppModulesRoute(tenantB, { modules: { movies: true } });
-      expect((await getAppModulesRoute(tenantA)).body).toEqual({
-        modules: [
-          { key: "books", enabled: true },
-          { key: "movies", enabled: false },
-          { key: "recipes", enabled: true },
-          { key: "transcripts", enabled: false },
-        ],
-      });
-      expect((await getAppModulesRoute(tenantB)).body).toEqual({
-        modules: [
-          { key: "books", enabled: false },
-          { key: "movies", enabled: true },
-          { key: "recipes", enabled: false },
-          { key: "transcripts", enabled: false },
-        ],
-      });
+      expect((await getAppModulesRoute(tenantA)).body).toEqual({ modules: stateOf("books", "recipes", "finance") });
+      expect((await getAppModulesRoute(tenantB)).body).toEqual({ modules: stateOf("movies") });
 
       const seenByB = await inTenantTransaction(tenantB, (client) =>
         client.query<{ tenant_id: string }>("SELECT tenant_id FROM tenant_app_modules"),
       );
-      expect(seenByB.rows.map((row) => row.tenant_id)).toEqual([tenantB, tenantB, tenantB, tenantB]);
+      expect(seenByB.rows.map((row) => row.tenant_id)).toEqual(APP_MODULES.map(() => tenantB));
       await expect(
         inTenantTransaction(tenantB, (client) =>
           client.query("UPDATE tenant_app_modules SET enabled = false WHERE tenant_id = $1", [tenantA]),
@@ -302,32 +276,34 @@ describe("app modules", () => {
           ]),
         ),
       ).rejects.toMatchObject({ code: "42501" });
-      expect((await storedRows(tenantA)).map((row) => [row.module_key, row.enabled])).toEqual([
-        ["books", true],
-        ["movies", false],
-        ["recipes", true],
-        ["transcripts", false],
-      ]);
+      expect(await storedState(tenantA)).toEqual(inStoredOrder(stateOf("books", "recipes", "finance")));
     });
   });
 
   describe("realtime invalidations", () => {
-    it("announces a committed change once as appModules and overview, plus a schema invalidation for the database of the changed app module", async () => {
-      const tenant = getTenantZeroId();
-      await seedTenant(tenant);
-      const booksDatabaseId = await databaseIdOf(tenant, "books");
-
-      await patchAppModulesRoute(tenant, { modules: { books: true } });
-
-      expect(events).toHaveLength(3);
-      expect(events).toEqual(
-        expect.arrayContaining([
+    it.each(CATALOG)(
+      "announces a committed switch of $key on, and later off, once as appModules and overview, plus a schema invalidation per database it owns",
+      async ({ key, databaseModuleIds }) => {
+        const tenant = getTenantZeroId();
+        await seedTenant(tenant);
+        const expected: InvalidationEvent[] = [
           { scope: "appModules" },
           { scope: "overview" },
-          { scope: "schema", databaseId: booksDatabaseId, appModuleSwitch: true },
-        ]),
-      );
-    });
+          ...(await Promise.all(databaseModuleIds.map((moduleId) => databaseIdOf(tenant, moduleId)))).map(
+            (databaseId): InvalidationEvent => ({ scope: "schema", databaseId, appModuleSwitch: true }),
+          ),
+        ];
+
+        await patchAppModulesRoute(tenant, { modules: { [key]: true } });
+        expect(events).toHaveLength(expected.length);
+        expect(events).toEqual(expect.arrayContaining(expected));
+        events.length = 0;
+
+        await patchAppModulesRoute(tenant, { modules: { [key]: false } });
+        expect(events).toHaveLength(expected.length);
+        expect(events).toEqual(expect.arrayContaining(expected));
+      },
+    );
 
     it("sends one schema invalidation per changed app module and none for an app module the call left as it was", async () => {
       const tenant = getTenantZeroId();
@@ -345,40 +321,17 @@ describe("app modules", () => {
       expect(events.filter((event) => event.scope === "overview")).toHaveLength(1);
     });
 
-    it("announces a change back off the same way", async () => {
-      const tenant = getTenantZeroId();
-      await seedTenant(tenant);
-      await patchAppModulesRoute(tenant, { modules: { recipes: true } });
-      events.length = 0;
-
-      await patchAppModulesRoute(tenant, { modules: { recipes: false } });
-
-      expect(events).toHaveLength(3);
-      expect(events).toContainEqual({
-        scope: "schema",
-        databaseId: await databaseIdOf(tenant, "recipes"),
-        appModuleSwitch: true,
-      });
-    });
-
     it("announces nothing for a PATCH that changes no value, a missing row set to off included", async () => {
       const tenant = getTenantZeroId();
       await seedTenant(tenant);
-      await adminPool.query("DELETE FROM tenant_app_modules WHERE module_key = 'recipes'");
+      await adminPool.query("DELETE FROM tenant_app_modules WHERE module_key IN ('recipes', 'finance')");
       await patchAppModulesRoute(tenant, { modules: { movies: true } });
       events.length = 0;
 
-      await patchAppModulesRoute(tenant, { modules: { books: false, movies: true, recipes: false } });
+      await patchAppModulesRoute(tenant, { modules: { books: false, movies: true, recipes: false, finance: false } });
 
       expect(events).toEqual([]);
-      expect((await getAppModulesRoute(tenant)).body).toEqual({
-        modules: [
-          { key: "books", enabled: false },
-          { key: "movies", enabled: true },
-          { key: "recipes", enabled: false },
-          { key: "transcripts", enabled: false },
-        ],
-      });
+      expect((await getAppModulesRoute(tenant)).body).toEqual({ modules: stateOf("movies") });
     });
 
     it("announces nothing before the commit, and nothing at all when the transaction rolls back", async () => {
@@ -448,12 +401,7 @@ describe("app modules", () => {
         expect(events.filter((event) => event.scope === "appModules")).toHaveLength(announced);
         expect(events).toHaveLength(announced * 3);
         expect((await getAppModulesRoute(tenant)).body).toEqual({
-          modules: [
-            { key: "books", enabled: finalEnabled },
-            { key: "movies", enabled: false },
-            { key: "recipes", enabled: false },
-            { key: "transcripts", enabled: false },
-          ],
+          modules: finalEnabled ? stateOf("books") : ALL_OFF,
         });
       },
     );
@@ -491,14 +439,7 @@ describe("app modules", () => {
 
       // The PATCH found books already on, so it flipped nothing and announces nothing.
       expect(events).toEqual([]);
-      expect((await getAppModulesRoute(tenant)).body).toEqual({
-        modules: [
-          { key: "books", enabled: true },
-          { key: "movies", enabled: false },
-          { key: "recipes", enabled: false },
-          { key: "transcripts", enabled: false },
-        ],
-      });
+      expect((await getAppModulesRoute(tenant)).body).toEqual({ modules: stateOf("books") });
     });
   });
 
@@ -512,12 +453,7 @@ describe("app modules", () => {
         withTransaction(runtimePool, (client) => setAppModules(client, patch)),
       );
 
-      expect(state).toEqual([
-        { key: "books", enabled: false },
-        { key: "movies", enabled: true },
-        { key: "recipes", enabled: false },
-        { key: "transcripts", enabled: false },
-      ]);
+      expect(state).toEqual(stateOf("movies"));
       expect(await runInTenant(tenant, () => getAppModules(runtimePool))).toEqual(state);
     });
 

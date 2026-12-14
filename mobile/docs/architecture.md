@@ -468,9 +468,9 @@ open that found the database remembers it for a retry; an item knows its module 
 expects it in. A collection also finishes when a quiet read of it finds the database gone; an item, as one deleted
 elsewhere, sets `deleted` and sends `Close`. The page of an item has no app module of its own to name (the server hides
 the page of an item an app module owns as not found, as for one that was deleted), so the note editor of a page finishes
-on a read that finds the page gone only when an app module was switched off since the editor opened
-(`ScreenViewModel.anAppModuleWentOffSinceOpening`), whether it is the first read, a retry or a reread, and a page found
-gone with no switch stays as it was. On Apple the collection screen and the note editor dismiss themselves on that effect
+on a read that finds the page gone only when an app module that owns databases was switched off since the editor
+opened (`ScreenViewModel.anAppModuleWentOffSinceOpening`), whether it is the first read, a retry or a reread, and a page
+found gone with no such switch stays as it was. On Apple the collection screen and the note editor dismiss themselves on that effect
 and the item screen on `deleted`; a screen that another covers (the stack of a tab holds more screens than it did when
 the screen appeared, `isCovered`) neither observes nor dismisses itself, so it leaves when it is revealed, and takes the
 state of its shared ViewModel the moment it appears (`takeCurrentState` of the collection, item and note editor screens,
@@ -500,7 +500,13 @@ stale. Transcripts
 flag is off, as the server answers not found to both and the page would fail as a whole, and it drops them from the
 page, and stops reading the recordings that are still being processed, when the flag goes off. The page keeps the
 recorder while it holds a take or a file (`MeetingState.showsRecorder(_:)`), so a take that is open when the flag goes off
-can still be stopped or thrown away.
+can still be stopped or thrown away. Finance (`AppModuleKey.FINANCE`, wire key `finance`) is the second, and the first
+that owns no database (`AppModuleKey.ownsDatabases` is `false`): while it is off the Overview has no Finance row
+(`OverviewState.financeEnabled`), and no other screen follows its switch. None of the gates of an app module's
+databases concern it: it has no database to close or to hold back offline, and the note editor, which receives its
+switch like every other, ignores it (`ScreenViewModel.anAppModuleWentOffSinceOpening`), so a page that is not found
+while only Finance went off was deleted and stays as it was. Its switch still counts as a switch of an app module for
+what the device kept, which every switch empties.
 
 A write the server refuses with `403` and the error code `app_module_disabled`, because it names a database of a
 switched-off app module (an upload of a recording while Transcripts is off), reads as `FailureKind.NOT_FOUND` and not
