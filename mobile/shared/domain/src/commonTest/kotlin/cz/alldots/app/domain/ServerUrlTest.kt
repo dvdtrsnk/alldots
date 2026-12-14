@@ -14,6 +14,14 @@ class ServerUrlTest {
     @Test fun `a port is kept`() =
         assertEquals("https://alldots.example:8443", normalizeServerUrl("alldots.example:8443"))
 
+    @Test fun `a plain path is kept`() {
+        assertEquals(
+            "https://mini.ts.net/alldots-preview/t1",
+            normalizeServerUrl("https://mini.ts.net/alldots-preview/t1/"),
+        )
+        assertEquals("http://localhost:4100/p", normalizeServerUrl("http://localhost:4100/p"))
+    }
+
     @Test fun `http is accepted only for a local address`() {
         assertEquals("http://localhost:3000", normalizeServerUrl("http://localhost:3000"))
         assertEquals("http://mini.local", normalizeServerUrl("http://mini.local"))
@@ -25,7 +33,9 @@ class ServerUrlTest {
         assertNull(normalizeServerUrl(""))
         assertNull(normalizeServerUrl("   "))
         assertNull(normalizeServerUrl("ftp://alldots.example"))
-        assertNull(normalizeServerUrl("alldots.example/path"))
+        assertNull(normalizeServerUrl("alldots.example/path?x=1"))
+        assertNull(normalizeServerUrl("alldots.example/pa th"))
+        assertNull(normalizeServerUrl("alldots.example/#top"))
         assertNull(normalizeServerUrl("alldots example"))
         assertNull(normalizeServerUrl("https://"))
     }

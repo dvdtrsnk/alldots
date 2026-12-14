@@ -144,11 +144,15 @@ final class PreviewSupport: ObservableObject {
         let login = models.makeLogin()
         login.send(.signIn(email: configuration.email, password: configuration.password))
         var sawSigningIn = false
+        var isCurrentState = true
         for await state in login.states() {
+            log.record("login state: \(state)")
+            // The first state is the one the model had before the sign-in, not its outcome.
+            defer { isCurrentState = false }
             if case .signingIn = state { sawSigningIn = true; continue }
-            guard sawSigningIn else { continue }
+            if isCurrentState { continue }
             if case .failed(let kind) = state { return kind }
-            return nil
+            if sawSigningIn { return nil }
         }
         return nil
     }

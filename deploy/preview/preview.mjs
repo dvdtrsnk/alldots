@@ -48,8 +48,12 @@ const PG_DATA = path.join(STATE_DIR, "pgdata");
 const PG_PORT = 54329;
 const PORT_MIN = 4100;
 const PORT_MAX = 4199;
-/** Tailscale serves the backend of local port `p` over HTTPS on `p + HTTPS_OFFSET`. */
-const HTTPS_OFFSET = 40000;
+/**
+ * The tailnet's access rules let the phone reach the Mini only on a few ports, so every preview shares the HTTPS port
+ * 443 and is told apart by a path, which `tailscale serve` strips before it reaches the backend.
+ */
+const SERVE_PORT = 443;
+const MOUNT_PREFIX = "/alldots-preview";
 const TAILSCALE = process.env.TAILSCALE_BIN ?? "/Applications/Tailscale.app/Contents/MacOS/Tailscale";
 const BB = process.env.BB_CLI ?? "bb";
 const GC_LABEL = "cz.alldots.preview-gc";
@@ -325,13 +329,24 @@ function serveStatus() {
   return run(TAILSCALE, ["serve", "status"]).stdout ?? "";
 }
 
-function serveOn(httpsPort, localPort) {
-  if (serveStatus().includes(`:${httpsPort} `)) return;
-  runOrFail(TAILSCALE, ["serve", "--bg", `--https=${httpsPort}`, `http://127.0.0.1:${localPort}`]);
+function mountPathFor(label) {
+  return `${MOUNT_PREFIX}/${label.toLowerCase()}`;
 }
 
-function serveOff(httpsPort) {
-  if (!serveStatus().includes(`:${httpsPort} `)) return;
+function serveOn(mountPath, localPort) {
+  const target = `http://127.0.0.1:${localPort}`;
+  if (serveStatus().split("\n").some((line) => line.includes(`${mountPath} `) && line.includes(target))) return;
+  runOrFail(TAILSCALE, ["serve", "--bg", `--https=${SERVE_PORT}`, `--set-path=${mountPath}`, target]);
+}
+
+function serveOff(mountPath) {
+  if (!serveStatus().split("\n").some((line) => line.includes(`${mountPath} `))) return;
+  run(TAILSCALE, ["serve", `--https=${SERVE_PORT}`, `--set-path=${mountPath}`, "off"]);
+}
+
+/** Removes the per-port publication earlier versions used. */
+function serveOffLegacy(httpsPort) {
+  if (!httpsPort || !serveStatus().includes(`:${httpsPort} `)) return;
   run(TAILSCALE, ["serve", `--https=${httpsPort}`, "off"]);
 }
 
@@ -460,9 +475,7 @@ async function up(args) {
         version: buildVersion(label, slug),
         iteration: 0,
         port,
-        httpsPort: port + HTTPS_OFFSET,
         database: `preview_${label.toLowerCase()}`,
-        url: `https://${tailnetHost()}:${port + HTTPS_OFFSET}`,
         email: `preview-${label.toLowerCase()}@alldots.test`,
         password: randomBytes(12).toString("hex"),
         setupToken: randomBytes(24).toString("hex"),
@@ -476,6 +489,10 @@ async function up(args) {
       saveRegistry(registry);
     }
     entry.worktree = worktree;
+    entry.mountPath = mountPathFor(entry.label);
+    entry.url = `https://${tailnetHost()}${entry.mountPath}`;
+    serveOffLegacy(entry.httpsPort);
+    delete entry.httpsPort;
 
     const digest = baselineDigest(worktree);
     const databaseReady = await databaseExists(worktree, registry, entry.database);
@@ -516,7 +533,7 @@ async function up(args) {
     }
     await bootstrapUser(entry);
     entry.userCreated = true;
-    serveOn(entry.httpsPort, entry.port);
+    serveOn(entry.mountPath, entry.port);
     entry.lastUpAt = new Date().toISOString();
     saveRegistry(registry);
 
@@ -568,7 +585,8 @@ async function list() {
 async function retire(registry, entry) {
   log(`retiring ${entry.label} (${entry.threadId})`);
   stopBackend(entry);
-  serveOff(entry.httpsPort);
+  serveOff(entry.mountPath ?? mountPathFor(entry.label));
+  serveOffLegacy(entry.httpsPort);
   if (existsSync(path.join(PG_BIN, "pg_ctl")) && pgCtl(["status"]).status === 0 && entry.worktree && existsSync(entry.worktree)) {
     await dropDatabase(entry.worktree, registry, entry.database);
   } else if (pgCtl(["status"]).status === 0) {

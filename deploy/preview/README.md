@@ -26,7 +26,7 @@ node deploy/preview/preview.mjs install-gc [--hours 6]
    like production, and waits for `/healthz`. The AI gateway, the agents worker and the transcriber are not started;
    no mailbox is connected, so nothing syncs.
 6. Creates the preview user through `POST /api/setup` (a 404 means the database already has one).
-7. Publishes the backend with `tailscale serve --https=<port + 40000>`, only on the tailnet.
+7. Publishes the backend with `tailscale serve --https=443 --set-path=/alldots-preview/<label>`, only on the tailnet. The tailnet access rules let a phone reach the Mini on a few ports only (443 among them), so previews share 443 and differ by path.
 8. On the first run of a thread, gives it the label `T<n>` (a counter that is never reused) and renames the thread to
    `(0.1.0-T<n>-<slug>) Earlier title`.
 
