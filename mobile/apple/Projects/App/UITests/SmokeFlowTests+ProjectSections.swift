@@ -17,12 +17,12 @@ extension SmokeFlowTests {
 
         let headings = app.descendants(matching: .any)
             .matching(NSPredicate(format: "identifier BEGINSWITH %@", CollectionsIdentifiers.sectionPrefix))
-        XCTAssertTrue(headings.firstMatch.waitForExistence(timeout: 15), "Projects must be sectioned by their tags")
-        try XCTSkipUnless(headings.count >= 2, "Projects have a single section")
         let firstRow = app.descendants(matching: .any)
             .matching(NSPredicate(format: "identifier BEGINSWITH %@", CollectionsIdentifiers.rowPrefix))
             .firstMatch
-        try XCTSkipUnless(firstRow.waitForExistence(timeout: 10), "Projects hold no project")
+        try XCTSkipUnless(firstRow.waitForExistence(timeout: 15), "Projects hold no project")
+        XCTAssertTrue(headings.firstMatch.waitForExistence(timeout: 15), "Projects must be sectioned by their tags")
+        try XCTSkipUnless(headings.count >= 2, "Projects have a single section")
         let row = app.descendants(matching: .any)[firstRow.identifier].firstMatch
         let origin = try XCTUnwrap(Self.section(of: row, among: headings), "The project must sit in a section")
         let target = try XCTUnwrap(

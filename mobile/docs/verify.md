@@ -101,7 +101,7 @@ an earlier step failed before it started.
 | `architecture` | Node.js 22 or newer | `node scripts/architecture.mjs`; `node --test` on every `scripts/*.test.mjs` (fails when there is none): `architecture.test.mjs` for the architecture rules; `toolchain.test.mjs` for the JDK and SwiftLint prerequisites of verify, the `xcodebuild` calls of verify's `apple` step against stand-in tools (the six builds in order, the build of the UI tests for the iOS Simulator, the macOS test, the simulator test and UI test runs with `--ios-simulator`, their NOT RUN rows without it, and a UI test run that passes no test failing), the JDK lookup of `kmp-framework`, the Gradle task `kmp-framework --build-only` runs for `iphoneos`, `iphonesimulator` and `macosx` in Debug and Release, its `--embed` folder check (`.app/Frameworks` against `.app/Contents/Frameworks`, a target that is no app refused) and its refusal of an SDK, configuration or architectures it builds no framework for |
 | `shared` | a JDK 17 to 23, macOS on Apple silicon, Xcode; with `--ios-simulator`, that simulator booted | `./gradlew sharedJvmTest sharedAppleTest detektAll -PdetektAutoFix=false`, plus `-Pmobile.iosSimulatorId=<UDID>` with `--ios-simulator` |
 | `android` | a JDK 17 to 23, Android SDK; with `--android-serial`, that device running | `./gradlew :android:app:assembleDebug :android:app:assembleRelease androidUnitTest :android:app:lintDebug detektAll -PdetektAutoFix=false`; with `--android-serial`, `ANDROID_SERIAL=<serial> ./gradlew connectedDebugAndroidTest` |
-| `apple` | macOS on Apple silicon, Xcode, a JDK 17 to 23, `tuist version` equal to `apple/.tuist-version`, `swiftlint version` equal to `swiftlint_version` in `apple/.swiftlint.yml`; with `--ios-simulator`, that simulator booted | `swiftlint lint --strict`; `tuist install`; `tuist generate --no-open`; `xcodebuild build` of the `Alldots` scheme for Debug and Release, each for `generic/platform=iOS Simulator`, `generic/platform=iOS` and `generic/platform=macOS`, with `CODE_SIGNING_ALLOWED=NO`; `xcodebuild build-for-testing` of the `AlldotsUITests` scheme for `generic/platform=iOS Simulator`, with `CODE_SIGNING_ALLOWED=NO`; `xcodebuild test` of the `Alldots` scheme on `platform=macOS,arch=arm64`; with `--ios-simulator`, `xcodebuild test` of the `Alldots` scheme on `id=<UDID>`, then `xcodebuild test` of the `AlldotsUITests` scheme on `id=<UDID>` |
+| `apple` | macOS on Apple silicon, Xcode, a JDK 17 to 23, `tuist version` equal to `apple/.tuist-version`, `swiftlint version` equal to `swiftlint_version` in `apple/.swiftlint.yml`; with `--ios-simulator`, that simulator booted | `swiftlint lint --strict`; `tuist install`; `tuist generate --no-open`; `xcodebuild build` of the `Alldots` scheme for Debug and Release, each for `generic/platform=iOS Simulator`, `generic/platform=iOS` and `generic/platform=macOS`, with `CODE_SIGNING_ALLOWED=NO`; `xcodebuild build-for-testing` of the `AlldotsUITests` scheme for `generic/platform=iOS Simulator`, with `CODE_SIGNING_ALLOWED=NO`; `xcodebuild build-for-testing` of the `Alldots` scheme for `platform=macOS,arch=arm64`, then `xcodebuild test-without-building` from a copy of its xctestrun that loads the frameworks from the app bundle; with `--ios-simulator`, `xcodebuild test` of the `Alldots` scheme on `id=<UDID>`, then `xcodebuild test` of the `AlldotsUITests` scheme on `id=<UDID>` |
 
 The Gradle commands run in `mobile/`, the architecture commands in `mobile/` and
 the Apple commands in `mobile/apple/`.
@@ -256,3 +256,27 @@ When `java` on `PATH` runs a Java outside the range, the message names it instea
 - start Xcode, while it is not running, with the variable:
   `open -a Xcode --env JAVA_HOME="$JAVA_HOME"` (`--env` adds a variable to the
   environment of the launched app, `man open`).
+
+## A dialog nobody answers stalls the Apple tests
+
+A Mac that runs verify unattended, as the BB Mac mini does, has no person to answer a
+system dialog, and two kinds of dialog hold the Apple tests until someone does.
+
+- **A crash dialog**, such as "Alldots cannot be opened because of a problem" with the
+  buttons Ignore and Report…, keeps `ReportCrash` waiting for its answer. After every UI
+  test, XCTest asks the crash reporter to finish its logs and waits 300 seconds for it,
+  so each UI test passes after about 307 seconds although its steps take a few seconds.
+  The test runner waits in `XCTCrashLogTracker.waitForPendingCrashlogs`, and `sample` of
+  the `ReportCrash agent` process shows `CFUserNotificationReceiveResponse`. Click
+  Ignore on the dialog, and the next UI test takes seconds again.
+  `defaults write com.apple.CrashReporter DialogType none` stops these dialogs for the
+  user; the crash reports are still written to `~/Library/Logs/DiagnosticReports`.
+- **A consent prompt**, such as "“Alldots” would like to access files on a removable
+  volume", blocks a sandboxed macOS test host that opens a file outside its bundle while
+  the source tree is on an external volume, as the worktrees of the BB Mac mini are: the
+  host stays in `open()`, and `xcodebuild` waits for it without end. The tests of
+  `AlldotsTests` therefore read what they need from their bundle, never from the source
+  tree: the entitlements files are a resource folder of that bundle
+  (`apple/Projects/App/Tests/Support/EntitlementsFiles.swift`). `verify` runs the macOS tests
+  from a copy of the xctestrun that loads the frameworks from the app bundle for the
+  same reason.
