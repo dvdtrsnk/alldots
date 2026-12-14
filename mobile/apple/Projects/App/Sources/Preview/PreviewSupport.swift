@@ -19,6 +19,7 @@ final class PreviewSupport: ObservableObject {
 
     // MARK: - Properties
     let configuration: PreviewConfiguration?
+    let log: PreviewLog
     private let answers: @Sendable (String) async -> Bool
     private var starting: Task<Void, Never>?
     private var isSigningIn = false
@@ -31,8 +32,10 @@ final class PreviewSupport: ObservableObject {
     init(
         configuration: PreviewConfiguration? = .current,
         answers: @escaping @Sendable (String) async -> Bool = PreviewSupport.healthz,
-        retryDelay: Duration = .seconds(2)
+        retryDelay: Duration = .seconds(2),
+        log: PreviewLog = PreviewLog()
     ) {
+        self.log = log
         self.configuration = configuration
         self.answers = answers
         self.retryDelay = retryDelay
@@ -58,15 +61,23 @@ final class PreviewSupport: ObservableObject {
     /// Reads the chosen deployment again, which the debug menu may have changed.
     func refresh(models: any ScreenModelFactory) {
         guard configuration != nil else { return }
-        selected = models.makeServerEnvironment().state.selected
+        let now = models.makeServerEnvironment().state.selected
+        if now != selected { log.record("chosen deployment is now \(String(describing: now))") }
+        selected = now
     }
 
     private func resolve(_ models: any ScreenModelFactory) async {
         guard let configuration else { return }
         let environment = models.makeServerEnvironment()
         selected = environment.state.selected
+        log.record("launch: chosen deployment \(String(describing: environment.state.selected))")
+        Task { await log.recordEnvironment(configuration: configuration) }
         guard environment.state.selected == .preview else { return }
-        if await reachable(configuration.serverURL) { return }
+        if await reachable(configuration.serverURL) {
+            log.record("preview backend answers; staying on it")
+            return
+        }
+        log.record("preview backend did not answer twice; going back to production")
         environment.send(.select(.production))
         for await state in environment.states() where state.selected == .production && !state.isSwitching { break }
         selected = .production
@@ -116,7 +127,9 @@ final class PreviewSupport: ObservableObject {
                 guard !Task.isCancelled, selected == .preview else { return }
             }
             signInStatus = "sign-in \(attempt + 1)/\(Self.signInAttempts) → \(configuration.serverURL)"
+            log.record("sign-in attempt \(attempt + 1)/\(Self.signInAttempts) as \(configuration.email)")
             let failure = await signIn(models: models, configuration: configuration)
+            log.record("sign-in attempt \(attempt + 1) ended: \(failure.map { "failed \($0)" } ?? "no failure")")
             guard failure == .unavailable else {
                 signInStatus = failure.map { "sign-in failed: \($0)" }
                 return

@@ -23,7 +23,12 @@ final class PreviewSupportTests: XCTestCase {
     }
 
     private func support(answers: @escaping @Sendable (String) async -> Bool) -> PreviewSupport {
-        PreviewSupport(configuration: configuration, answers: answers, retryDelay: .milliseconds(20))
+        PreviewSupport(
+            configuration: configuration,
+            answers: answers,
+            retryDelay: .milliseconds(20),
+            log: PreviewLog(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).log"))
+        )
     }
 
     // MARK: - Start

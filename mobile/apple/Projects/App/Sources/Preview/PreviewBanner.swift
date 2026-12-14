@@ -6,27 +6,32 @@ struct PreviewBanner: View {
 
     // MARK: - Dependencies
     @ObservedObject var support: PreviewSupport
+    @State private var showsLog = false
 
     // MARK: - Body
     var body: some View {
         if let text = support.bannerText {
             VStack(spacing: 2) {
-                Text(verbatim: text)
-                    .font(.caption2.weight(.bold))
-                    .foregroundStyle(.black)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 2)
-                    .background(Color.orange, in: Capsule())
-                    .accessibilityIdentifier(AppIdentifiers.previewBanner)
+                Button { showsLog = true } label: {
+                    Text(verbatim: text)
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 2)
+                        .background(Color.orange, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier(AppIdentifiers.previewBanner)
                 if let status = support.signInStatus {
                     Text(verbatim: status)
                         .font(.system(size: 9, design: .monospaced))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 6)
                         .background(Color.black.opacity(0.7), in: Capsule())
+                        .allowsHitTesting(false)
                 }
             }
-            .allowsHitTesting(false)
+            .sheet(isPresented: $showsLog) { PreviewLogView(log: support.log) }
         }
     }
 }
