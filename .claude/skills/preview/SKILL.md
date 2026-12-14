@@ -38,7 +38,9 @@ the user on the Mac mini, so look there when it is missing.
    ~/.bb/skills/alldots-roamrun/scripts/roamrun-build.sh --preview-json "$(git rev-parse --absolute-git-dir)/preview.json"
    ```
 
-   Call the build with `dangerouslyDisableSandbox: true` and a 600000 ms timeout; it takes 5 to 10 minutes. A change
+   Call the build with `dangerouslyDisableSandbox: true`, because signing the archive needs the Mac mini's keychain
+   and the upload goes out over the network, both of which the sandbox blocks, and with a 600000 ms timeout; it takes
+   5 to 10 minutes. A change
    that touches only the backend needs no build: tell the user the app already installed from this thread uses the new
    backend after step 2.
 4. **Report** the version RoamRun lists (`0.1.0-T12-slug`), the iteration, the OTA page

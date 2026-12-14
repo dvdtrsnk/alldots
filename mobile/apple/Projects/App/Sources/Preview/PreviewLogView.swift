@@ -12,7 +12,7 @@ struct PreviewLogView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                Text(verbatim: log.text.isEmpty ? "(empty)" : log.text)
+                logText
                     .font(.system(size: 11, design: .monospaced))
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -27,11 +27,20 @@ struct PreviewLogView: View {
                     Button { dismiss() } label: { Text("preview.log.close") }
                 }
                 ToolbarItem(placement: .primaryAction) {
-                    ShareLink(item: log.fileURL, preview: SharePreview(Text(verbatim: "preview.log"))) {
+                    ShareLink(item: log.fileURL, preview: SharePreview(Text("preview.log.title"))) {
                         Label { Text("preview.log.export") } icon: { Image(systemName: "square.and.arrow.up") }
                     }
                 }
             }
+        }
+    }
+
+    // MARK: - Content
+    @ViewBuilder private var logText: some View {
+        if log.text.isEmpty {
+            Text("preview.log.empty")
+        } else {
+            Text(verbatim: log.text)
         }
     }
 }
