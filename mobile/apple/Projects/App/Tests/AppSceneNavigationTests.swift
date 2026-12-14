@@ -114,10 +114,13 @@ final class AppSceneNavigationTests: XCTestCase {
 
         scene.navigation.openPasswordReset(try resetLink(token: "first"))
 
+        // On macOS the navigation state of the sheet's content outlives its window, so `isPresenting` stays true;
+        // what the stack presents tells whether its sheet is closed.
         try await eventually {
-            !calendar.navigator.isPresenting && window.presentsSheet && models.passwordResetTokens == ["first"]
+            calendar.navigator.presentingSheetOrCover == nil && window.presentsSheet
+                && models.passwordResetTokens == ["first"]
         }
-        XCTAssertFalse(calendar.navigator.isPresenting, "The stack's sheet must be closed")
+        XCTAssertNil(calendar.navigator.presentingSheetOrCover, "The stack's sheet must be closed")
         XCTAssertTrue(window.presentsSheet, "The window must show the Set a new password sheet instead")
         XCTAssertEqual(models.passwordResetTokens, ["first"])
         window.close()

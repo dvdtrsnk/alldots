@@ -25,6 +25,7 @@ struct PasswordResetLinks: ViewModifier {
                 AuthScreenFactory.passwordReset {
                     models.makePasswordReset(serverUrl: link.serverUrl, token: link.token)
                 }
+                .id(link.id)
             }
     }
 }

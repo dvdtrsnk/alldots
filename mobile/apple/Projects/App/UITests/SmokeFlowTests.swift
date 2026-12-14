@@ -215,7 +215,8 @@ final class SmokeFlowTests: XCTestCase {
         let edit = app.descendants(matching: .any)[JournalIdentifiers.inboxEditMenu].firstMatch
         XCTAssertTrue(openMenu(of: row, showing: edit), "A long press must open the item's menu")
         edit.tap()
-        let text = app.descendants(matching: .any)[JournalIdentifiers.inboxEditText].firstMatch
+        // The system alert does not pass the identifier on to its text field, so the field is the alert's own.
+        let text = app.alerts.textFields.firstMatch
         XCTAssertTrue(text.waitForExistence(timeout: 5), "The edit must offer the item's text")
         text.typeText(" edited")
         app.descendants(matching: .any)[JournalIdentifiers.inboxEditSave].firstMatch.tap()

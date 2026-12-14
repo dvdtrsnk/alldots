@@ -47,7 +47,12 @@ public enum AlldotsProject {
     /// that every module importing CoreKit loads; the host executable's path differs between iOS and macOS. Only the
     /// app's own tests link against the app executable (`BUNDLE_LOADER`). A module's tests link only the module: its
     /// project has no dependency on the app, so they may link before the app is built.
-    public static func tests(_ name: String, for target: String, dependencies: [TargetDependency] = []) -> Target {
+    public static func tests(
+        _ name: String,
+        for target: String,
+        dependencies: [TargetDependency] = [],
+        resources: ResourceFileElements? = nil
+    ) -> Target {
         .target(
             name: name,
             destinations: destinations,
@@ -56,6 +61,7 @@ public enum AlldotsProject {
             deploymentTargets: deploymentTargets,
             infoPlist: .default,
             sources: ["Tests/**"],
+            resources: resources,
             dependencies: [.target(name: target)] + dependencies,
             settings: .settings(base: appHost(linksAgainstApp: target == ProjectConfiguration.appName))
         )
