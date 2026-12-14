@@ -8,6 +8,6 @@
     "release-tag": "tsc -p tsconfig.json && node dist/cli.js"
   },
   "dependencies": {
-    "zod": "^4.1.11"
+    "zod": "^4.4.3"
   }
 }

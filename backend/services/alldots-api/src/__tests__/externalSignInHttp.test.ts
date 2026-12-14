@@ -77,6 +77,7 @@ interface NoticeRecorder {
 function noticeRecorder(options: { failing?: boolean } = {}): NoticeRecorder {
   const sendMail = vi.fn(async (_mail: unknown) => {
     if (options.failing) throw Object.assign(new Error("Message rejected"), { code: "EMESSAGE", responseCode: 554 });
+    return { envelope: { from: false as const, to: [] }, messageId: "<sent@example.test>" };
   });
   const production = new NodemailerPasswordResetMailer({ sendMail }, "from@example.test");
   const notices: SendExternalIdentityNoticeInput[] = [];

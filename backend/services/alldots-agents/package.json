@@ -9,9 +9,6 @@
     "build": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "@earendil-works/pi-agent-core": "1.5.2",
-    "@earendil-works/pi-ai": "1.5.2",
-    "@earendil-works/pi-schema": "1.5.2",
     "@alldots/agent-runtime": "workspace:*",
     "@alldots/ai-gateway-client": "workspace:*",
     "@alldots/block-model": "workspace:*",
@@ -20,8 +17,11 @@
     "@alldots/queue": "workspace:*",
     "@alldots/realtime": "workspace:*",
     "@alldots/shared": "workspace:*",
+    "@earendil-works/pi-agent-core": "1.5.2",
+    "@earendil-works/pi-ai": "1.5.2",
+    "@earendil-works/pi-schema": "1.5.2",
     "pg": "^8.23.0",
-    "sharp": "0.34.5"
+    "sharp": "0.35.5"
   },
   "devDependencies": {
     "@types/pg": "^8.23.1",
