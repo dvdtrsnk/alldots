@@ -90,7 +90,7 @@ CoreKitTests          -> CoreKit (its import of SharedSDK links the framework th
 DesignSystemTests     -> DesignSystem
 NoteEditorTests       -> NoteEditor, CoreKit
 <X>FeatureTests       -> <X>Feature, CoreKit   (one per feature module)
-AlldotsTests          -> Alldots, CoreKit, OverviewFeature, NavigatorUI
+AlldotsTests          -> Alldots, CoreKit, DesignSystem, OverviewFeature, SempFeature, NavigatorUI
 AlldotsUITests        -> Alldots (the app under test; it imports none of its modules)
 ```
 

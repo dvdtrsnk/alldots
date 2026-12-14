@@ -54,14 +54,4 @@ private extension MacSandboxEntitlementsTests {
     static let macFiles = ["Alldots.entitlements", "Alldots-Release.entitlements"]
     static let associatedDomains = "com.apple.developer.associated-domains"
     static let appleSignIn = "com.apple.developer.applesignin"
-
-    func entitlements(_ name: String) throws -> [String: Any] {
-        let file = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .appendingPathComponent("Entitlements/\(name)")
-        let data = try Data(contentsOf: file)
-        let plist = try PropertyListSerialization.propertyList(from: data, format: nil)
-        return try XCTUnwrap(plist as? [String: Any])
-    }
 }

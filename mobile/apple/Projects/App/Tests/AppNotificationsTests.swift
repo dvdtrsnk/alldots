@@ -127,13 +127,8 @@ final class AppNotificationsTests: XCTestCase {
     }
 
     func testTheIphoneAppMayReceivePushesInTheEnvironmentOfItsBuild() throws {
-        let file = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .appendingPathComponent("Entitlements/Alldots-iOS.entitlements")
-        let plist = try PropertyListSerialization.propertyList(from: Data(contentsOf: file), format: nil)
-        let entitlements = try XCTUnwrap(plist as? [String: Any])
-        XCTAssertEqual(entitlements["aps-environment"] as? String, "$(ALLDOTS_APS_ENVIRONMENT)")
+        let granted = try entitlements("Alldots-iOS.entitlements")
+        XCTAssertEqual(granted["aps-environment"] as? String, "$(ALLDOTS_APS_ENVIRONMENT)")
     }
 
     // MARK: - Reminders

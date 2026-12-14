@@ -134,7 +134,7 @@ let project = Project(
                 ]
             )
         ),
-        // The app's tests drive its NavigatorUI stacks directly.
+        // The app's tests drive its NavigatorUI stacks directly. They read the entitlements files from their bundle.
         AlldotsProject.tests(
             "\(app)Tests",
             for: app,
@@ -142,8 +142,10 @@ let project = Project(
                 .project(target: "CoreKit", path: "../../Modules/Core/CoreKit"),
                 .project(target: "DesignSystem", path: "../../Modules/Core/DesignSystem"),
                 .project(target: "OverviewFeature", path: "../../Modules/Features/Overview"),
+                .project(target: "SempFeature", path: "../../Modules/Features/Semp"),
                 .external(name: "NavigatorUI"),
-            ]
+            ],
+            resources: [.folderReference(path: "Entitlements")]
         ),
         // XCUITest drives the app from outside, by the accessibility identifiers the app and the features declare; it
         // compiles the identifier files of the app and of the features the UI tests drive, since it links none of their
