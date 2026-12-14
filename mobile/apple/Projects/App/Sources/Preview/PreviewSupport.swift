@@ -19,14 +19,20 @@ final class PreviewSupport: ObservableObject {
     private let answers: @Sendable (String) async -> Bool
     private var starting: Task<Void, Never>?
     private var isSigningIn = false
+    /// How many times a sign-in that could not reach the server is tried, with `retryDelay` between: the first request
+    /// of a phone whose VPN is still waking up often fails.
+    private static let signInAttempts = 8
+    private let retryDelay: Duration
 
     // MARK: - Init
     init(
         configuration: PreviewConfiguration? = .current,
-        answers: @escaping @Sendable (String) async -> Bool = PreviewSupport.healthz
+        answers: @escaping @Sendable (String) async -> Bool = PreviewSupport.healthz,
+        retryDelay: Duration = .seconds(2)
     ) {
         self.configuration = configuration
         self.answers = answers
+        self.retryDelay = retryDelay
     }
 
     // MARK: - Derived
@@ -100,14 +106,29 @@ final class PreviewSupport: ObservableObject {
         guard selected == .preview else { return }
         isSigningIn = true
         defer { isSigningIn = false }
+        for attempt in 0..<Self.signInAttempts {
+            if attempt > 0 {
+                try? await Task.sleep(for: retryDelay)
+                refresh(models: models)
+                guard !Task.isCancelled, selected == .preview else { return }
+            }
+            guard await signIn(models: models, configuration: configuration) == .unavailable else { return }
+        }
+    }
+
+    /// One sign-in; returns why it failed when the server could not be reached, which is worth another try, and `nil`
+    /// otherwise. The login model stays alive until the sign-in ends: releasing it closes the Kotlin ViewModel's work.
+    private func signIn(models: any ScreenModelFactory, configuration: PreviewConfiguration) async -> FailureKind? {
         let login = models.makeLogin()
         login.send(.signIn(email: configuration.email, password: configuration.password))
-        // The model must stay alive until the sign-in ends: releasing it closes the Kotlin ViewModel and its work.
         var sawSigningIn = false
         for await state in login.states() {
             if case .signingIn = state { sawSigningIn = true; continue }
-            if sawSigningIn { break }
+            guard sawSigningIn else { continue }
+            if case .failed(let kind) = state { return kind }
+            return nil
         }
+        return nil
     }
 
     // MARK: - Probe

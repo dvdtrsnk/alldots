@@ -23,7 +23,7 @@ final class PreviewSupportTests: XCTestCase {
     }
 
     private func support(answers: @escaping @Sendable (String) async -> Bool) -> PreviewSupport {
-        PreviewSupport(configuration: configuration, answers: answers)
+        PreviewSupport(configuration: configuration, answers: answers, retryDelay: .milliseconds(20))
     }
 
     // MARK: - Start
@@ -147,6 +147,25 @@ final class PreviewSupportTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(1_200))
         environment.publish(.init(selected: .preview, isSwitching: false))
         try await eventually { login.actions == [expected, expected] }
+    }
+
+    func testASignInThatCannotReachTheServerIsTriedAgainButARefusedOneIsNot() async throws {
+        let (models, _) = models(selected: .preview)
+        let login = ScriptedLoginScreenModel(state: .editing(resetRequested: false))
+        models.scriptedLogin = login
+        let support = support { _ in true }
+
+        let signingIn = Task { await support.signInIfNeeded(models: models) }
+        try await eventually { login.actions.count == 1 }
+        login.publish(.signingIn(provider: nil))
+        try await Task.sleep(for: .milliseconds(30))
+        login.publish(.failed(.unavailable))
+        try await eventually { login.actions.count == 2 }
+        login.publish(.signingIn(provider: nil))
+        try await Task.sleep(for: .milliseconds(30))
+        login.publish(.failed(.unauthorized))
+        await signingIn.value
+        XCTAssertEqual(login.actions.count, 2, "Refused credentials end the attempts")
     }
 
     func testNoSignInHappensOnceTheAppWentBackToProduction() async {
