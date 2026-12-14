@@ -5,17 +5,17 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
 class AppModuleKeyTest {
-    @Test fun `a database that carries the canonical key of an app module is owned by that app module`() {
+    @Test fun `every app module that owns databases owns the database that carries its own canonical key`() {
         val owners = mapOf(
             "books" to AppModuleKey.BOOKS,
             "movies" to AppModuleKey.MOVIES,
             "recipes" to AppModuleKey.RECIPES,
             "transcripts" to AppModuleKey.TRANSCRIPTS,
-            "finance" to AppModuleKey.FINANCE,
         )
-        assertEquals(AppModuleKey.entries.toSet(), owners.values.toSet(), "every app module is listed here")
+        val withDatabases = AppModuleKey.entries.filter { it.ownsDatabases }
+        assertEquals(withDatabases.toSet(), owners.values.toSet(), "every app module with databases is listed here")
         owners.forEach { (databaseKey, module) -> assertEquals(module, AppModuleKey.owningDatabase(databaseKey)) }
-        AppModuleKey.entries.forEach { assertEquals(it, AppModuleKey.owningDatabase(it.wireKey)) }
+        withDatabases.forEach { assertEquals(it, AppModuleKey.owningDatabase(it.wireKey)) }
     }
 
     @Test fun `Finance is the only app module that owns no database`() {
