@@ -18,9 +18,10 @@ final class PreviewSupport: ObservableObject {
     @Published var showsFallbackNotice = false
 
     // MARK: - Properties
-    let configuration: PreviewConfiguration?
+    private(set) var configuration: PreviewConfiguration?
     let log: PreviewLog
     private let answers: @Sendable (String) async -> Bool
+    private let reaching: @Sendable (PreviewConfiguration) async -> PreviewConfiguration
     private var starting: Task<Void, Never>?
     private var isSigningIn = false
     /// How many times a sign-in that could not reach the server is tried, with `retryDelay` between: the first request
@@ -32,12 +33,14 @@ final class PreviewSupport: ObservableObject {
     init(
         configuration: PreviewConfiguration? = .current,
         answers: @escaping @Sendable (String) async -> Bool = PreviewSupport.healthz,
+        reaching: @escaping @Sendable (PreviewConfiguration) async -> PreviewConfiguration = PreviewSupport.reaching,
         retryDelay: Duration = .seconds(2),
         log: PreviewLog = PreviewLog()
     ) {
         self.log = log
         self.configuration = configuration
         self.answers = answers
+        self.reaching = reaching
         self.retryDelay = retryDelay
     }
 
@@ -67,11 +70,13 @@ final class PreviewSupport: ObservableObject {
     }
 
     private func resolve(_ models: any ScreenModelFactory) async {
-        guard let configuration else { return }
+        guard let built = configuration else { return }
+        let configuration = await reaching(built)
+        self.configuration = configuration
         let environment = models.makeServerEnvironment()
         selected = environment.state.selected
         log.record("launch: chosen deployment \(String(describing: environment.state.selected))")
-        Task { await log.recordEnvironment(configuration: configuration) }
+        Task { [weak log] in await log?.recordEnvironment(configuration: configuration) }
         guard environment.state.selected == .preview else { return }
         if await reachable(configuration.serverURL) {
             log.record("preview backend answers; staying on it")
@@ -158,6 +163,11 @@ final class PreviewSupport: ObservableObject {
     }
 
     // MARK: - Probe
+    /// `configuration` with the address that answers, probed off the main thread.
+    nonisolated static func reaching(_ configuration: PreviewConfiguration) async -> PreviewConfiguration {
+        await Task.detached { PreviewConfiguration.reachable ?? configuration }.value
+    }
+
     nonisolated static func healthz(serverURL: String) async -> Bool {
         guard let url = URL(string: serverURL + "/healthz") else { return false }
         var request = URLRequest(url: url)

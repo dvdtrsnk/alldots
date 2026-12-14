@@ -26,6 +26,7 @@ final class PreviewSupportTests: XCTestCase {
         PreviewSupport(
             configuration: configuration,
             answers: answers,
+            reaching: { $0 },
             retryDelay: .milliseconds(20),
             log: PreviewLog(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).log"))
         )

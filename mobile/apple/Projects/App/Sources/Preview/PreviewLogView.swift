@@ -18,17 +18,17 @@ struct PreviewLogView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding()
             }
-            .navigationTitle(Text(verbatim: "Preview log"))
+            .navigationTitle(Text("preview.log.title"))
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button { dismiss() } label: { Text(verbatim: "Close") }
+                    Button { dismiss() } label: { Text("preview.log.close") }
                 }
                 ToolbarItem(placement: .primaryAction) {
                     ShareLink(item: log.fileURL, preview: SharePreview(Text(verbatim: "preview.log"))) {
-                        Label { Text(verbatim: "Export") } icon: { Image(systemName: "square.and.arrow.up") }
+                        Label { Text("preview.log.export") } icon: { Image(systemName: "square.and.arrow.up") }
                     }
                 }
             }

@@ -10,13 +10,14 @@ private const val DEVELOPMENT_URL = "https://api-dev.alldots.app"
  * The deployment the app signs in to and its base URL (its API is under `/api`).
  *
  * A build without [previewServerUrl] offers production and development and uses production until another one is
- * chosen. A preview build, which knows the address of its thread's backend, also offers [ServerEnvironment.PREVIEW]
- * and uses it until another one is chosen. A stored choice that names no offered deployment counts as none.
+ * chosen. A preview build, which knows how to get the address of its thread's backend, also offers
+ * [ServerEnvironment.PREVIEW] and uses it until another one is chosen; the address is asked for only when a request
+ * goes there, so that finding it may take its time. A stored choice that names no offered deployment counts as none.
  */
 class ServerEnvironments(
     private val storage: ServerEnvironmentStorage,
     private val auth: AuthRepository,
-    private val previewServerUrl: String? = null,
+    private val previewServerUrl: (() -> String)? = null,
 ) {
     /** The deployments the debug menu offers. */
     fun available(): List<ServerEnvironment> =
@@ -37,7 +38,7 @@ class ServerEnvironments(
         when (current()) {
             ServerEnvironment.PRODUCTION -> PRODUCTION_URL
             ServerEnvironment.DEVELOPMENT -> DEVELOPMENT_URL
-            ServerEnvironment.PREVIEW -> checkNotNull(previewServerUrl) { "PREVIEW is current without a server" }
+            ServerEnvironment.PREVIEW -> checkNotNull(previewServerUrl) { "PREVIEW is current without a server" }()
         }
 
     /**

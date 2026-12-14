@@ -9,13 +9,14 @@ import kotlin.test.assertEquals
 class ServerEnvironmentsTest {
     private fun stored(key: String?) = InMemoryServerEnvironmentStorage().apply { key?.let(::save) }
 
-    private val preview = "https://mini.example.ts.net:44100"
+    private val previewUrl = "https://mini.example.ts.net:44100"
+    private val preview: () -> String = { previewUrl }
 
     @Test fun `each deployment has its own server`() {
         val expected = mapOf(
             "production" to "https://api.alldots.app",
             "development" to "https://api-dev.alldots.app",
-            "preview" to preview,
+            "preview" to previewUrl,
         )
         for ((key, url) in expected) {
             assertEquals(url, ServerEnvironments(stored(key), RecordingAuth(), preview).serverUrl(), key)

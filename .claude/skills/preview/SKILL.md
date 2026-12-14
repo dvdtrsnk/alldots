@@ -16,6 +16,10 @@ they like; each run builds what is committed now. Do not run it to verify your o
 
 ## Steps
 
+`BB_THREAD_ID` is set by bb in every thread's shell and holds this thread's id (`bb status` shows it); the script
+`~/.bb/skills/alldots-roamrun/scripts/roamrun-build.sh` belongs to the `alldots-roamrun` skill, which bb installs for
+the user on the Mac mini, so look there when it is missing.
+
 1. **Commit what should be tried.** The app build is made from a committed ref; uncommitted changes are not in it.
 2. **Start or refresh the backend** from this thread's worktree (the checkout, not the main one):
 

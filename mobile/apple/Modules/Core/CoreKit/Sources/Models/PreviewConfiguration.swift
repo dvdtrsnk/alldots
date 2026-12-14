@@ -6,7 +6,7 @@ import Foundation
 public struct PreviewConfiguration: Equatable, Sendable {
 
     // MARK: - Properties
-    /// The preview backend's base URL, `https://host:port`; in `current` the first of the addresses that answers.
+    /// The preview backend's base URL, `https://host:port`; in `reachable` the first of the addresses that answers.
     public let serverURL: String
     /// The same backend on the Mac mini's own loopback, `http://127.0.0.1:port`, which only a simulator running on the
     /// Mini reaches; `nil` when the build has none.
@@ -19,9 +19,12 @@ public struct PreviewConfiguration: Equatable, Sendable {
     public let email: String
     public let password: String
 
-    /// The preview of this process, or `nil` in a normal build.
-    public static let current = PreviewConfiguration(info: Bundle.main.infoDictionary ?? [:])?
-        .reaching(PreviewConfiguration.answers)
+    /// The preview of this process as the build script wrote it, or `nil` in a normal build.
+    public static let current = PreviewConfiguration(info: Bundle.main.infoDictionary ?? [:])
+
+    /// `current` with the first of its addresses that answers; the first read probes them one after the other for up
+    /// to a few seconds, so it must not happen on the main thread.
+    public static let reachable = current?.reaching(PreviewConfiguration.answers)
 
     // MARK: - Init
     public init(
@@ -82,7 +85,7 @@ public struct PreviewConfiguration: Equatable, Sendable {
         return self
     }
 
-    /// Whether `serverURL` answers `/healthz` with 200 within a moment; blocks, and runs once at launch.
+    /// Whether `serverURL` answers `/healthz` with 200 within a moment; blocks the calling thread.
     static func answers(_ serverURL: String) -> Bool {
         guard let url = URL(string: serverURL + "/healthz") else { return false }
         var request = URLRequest(url: url)

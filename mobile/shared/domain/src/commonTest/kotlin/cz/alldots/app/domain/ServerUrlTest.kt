@@ -20,6 +20,7 @@ class ServerUrlTest {
             normalizeServerUrl("https://mini.ts.net/alldots-preview/t1/"),
         )
         assertEquals("http://localhost:4100/p", normalizeServerUrl("http://localhost:4100/p"))
+        assertEquals("https://mini.ts.net/alldots-preview/t1", normalizeServerUrl("mini.ts.net/alldots-preview/t1"))
     }
 
     @Test fun `http is accepted only for a local address`() {
