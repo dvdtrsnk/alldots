@@ -56,7 +56,7 @@ class ServerEnvironmentsTest {
         assertEquals(null, storage.load())
     }
 
-    @Test fun `leaving the preview signs out and stores production, unlike a build with no preview`() = runTest {
+    @Test fun `leaving the preview signs out and stores production`() = runTest {
         val storage = stored(null)
         var signOuts = 0
         val environments = ServerEnvironments(storage, RecordingAuth(onSignOut = { signOuts += 1 }), preview)

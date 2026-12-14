@@ -40,7 +40,8 @@ import {
   slugFromTitle,
 } from "./lib.mjs";
 
-const STATE_DIR = process.env.ALLDOTS_PREVIEW_STATE_DIR ?? path.join(homedir(), "Library", "Application Support", "alldots-preview");
+const STATE_DIR =
+  process.env.ALLDOTS_PREVIEW_STATE_DIR ?? path.join(homedir(), "Library", "Application Support", "alldots-preview");
 const REGISTRY = path.join(STATE_DIR, "registry.json");
 const LOCK_DIR = path.join(STATE_DIR, "registry.lock");
 const PG_BIN = path.join(STATE_DIR, "pgbin", "bin");
@@ -335,12 +336,22 @@ function mountPathFor(label) {
 
 function serveOn(mountPath, localPort) {
   const target = `http://127.0.0.1:${localPort}`;
-  if (serveStatus().split("\n").some((line) => line.includes(`${mountPath} `) && line.includes(target))) return;
+  if (
+    serveStatus()
+      .split("\n")
+      .some((line) => line.includes(`${mountPath} `) && line.includes(target))
+  )
+    return;
   runOrFail(TAILSCALE, ["serve", "--bg", `--https=${SERVE_PORT}`, `--set-path=${mountPath}`, target]);
 }
 
 function serveOff(mountPath) {
-  if (!serveStatus().split("\n").some((line) => line.includes(`${mountPath} `))) return;
+  if (
+    !serveStatus()
+      .split("\n")
+      .some((line) => line.includes(`${mountPath} `))
+  )
+    return;
   run(TAILSCALE, ["serve", `--https=${SERVE_PORT}`, `--set-path=${mountPath}`, "off"]);
 }
 
@@ -441,7 +452,10 @@ async function up(args) {
       log("building the backend");
       const buildLog = path.join(STATE_DIR, "logs", `build-${threadId}.log`);
       mkdirSync(path.dirname(buildLog), { recursive: true });
-      for (const command of [["install", "--frozen-lockfile"], ["run", "build"]]) {
+      for (const command of [
+        ["install", "--frozen-lockfile"],
+        ["run", "build"],
+      ]) {
         const result = run("pnpm", command, { cwd: path.join(worktree, "backend") });
         writeFileSync(buildLog, `${result.stdout ?? ""}${result.stderr ?? ""}`, { flag: "a" });
         if (result.status !== 0) fail(`pnpm ${command.join(" ")} failed; see ${buildLog}`);
@@ -587,7 +601,12 @@ async function retire(registry, entry) {
   stopBackend(entry);
   serveOff(entry.mountPath ?? mountPathFor(entry.label));
   serveOffLegacy(entry.httpsPort);
-  if (existsSync(path.join(PG_BIN, "pg_ctl")) && pgCtl(["status"]).status === 0 && entry.worktree && existsSync(entry.worktree)) {
+  if (
+    existsSync(path.join(PG_BIN, "pg_ctl")) &&
+    pgCtl(["status"]).status === 0 &&
+    entry.worktree &&
+    existsSync(entry.worktree)
+  ) {
     await dropDatabase(entry.worktree, registry, entry.database);
   } else if (pgCtl(["status"]).status === 0) {
     // The worktree is gone: any other worktree's `pg` serves, but none is guaranteed; the database is left for the next `up` of this label.
