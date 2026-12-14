@@ -1,3 +1,4 @@
+import DesignSystem
 import SwiftUI
 
 /// The preview log on screen with a button that exports its file, opened from the preview banner.
@@ -19,9 +20,7 @@ struct PreviewLogView: View {
                     .padding()
             }
             .navigationTitle(Text("preview.log.title"))
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
+            .inlineNavigationTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button { dismiss() } label: { Text("preview.log.close") }
@@ -35,7 +34,7 @@ struct PreviewLogView: View {
         }
     }
 
-    // MARK: - Content
+    // MARK: - Subviews
     @ViewBuilder private var logText: some View {
         if log.text.isEmpty {
             Text("preview.log.empty")
