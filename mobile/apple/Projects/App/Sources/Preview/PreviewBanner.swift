@@ -10,14 +10,23 @@ struct PreviewBanner: View {
     // MARK: - Body
     var body: some View {
         if let text = support.bannerText {
-            Text(verbatim: text)
-                .font(.caption2.weight(.bold))
-                .foregroundStyle(.black)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 2)
-                .background(Color.orange, in: Capsule())
-                .allowsHitTesting(false)
-                .accessibilityIdentifier(AppIdentifiers.previewBanner)
+            VStack(spacing: 2) {
+                Text(verbatim: text)
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(.black)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 2)
+                    .background(Color.orange, in: Capsule())
+                    .accessibilityIdentifier(AppIdentifiers.previewBanner)
+                if let status = support.signInStatus {
+                    Text(verbatim: status)
+                        .font(.system(size: 9, design: .monospaced))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 6)
+                        .background(Color.black.opacity(0.7), in: Capsule())
+                }
+            }
+            .allowsHitTesting(false)
         }
     }
 }

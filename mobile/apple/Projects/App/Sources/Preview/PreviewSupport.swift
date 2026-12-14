@@ -11,6 +11,9 @@ final class PreviewSupport: ObservableObject {
     // MARK: - Published Properties
     /// The deployment the app signs in to, as last read; `nil` until the first read.
     @Published private(set) var selected: ServerEnvironment?
+    /// What the preview's own sign-in is doing or why it ended, shown under the banner so that a failure is visible:
+    /// that sign-in runs on a model of its own, whose failure no form shows.
+    @Published private(set) var signInStatus: String?
     /// Whether the person was told that the app went back to production; the alert sets it to false when closed.
     @Published var showsFallbackNotice = false
 
@@ -112,7 +115,13 @@ final class PreviewSupport: ObservableObject {
                 refresh(models: models)
                 guard !Task.isCancelled, selected == .preview else { return }
             }
-            guard await signIn(models: models, configuration: configuration) == .unavailable else { return }
+            signInStatus = "sign-in \(attempt + 1)/\(Self.signInAttempts) → \(configuration.serverURL)"
+            let failure = await signIn(models: models, configuration: configuration)
+            guard failure == .unavailable else {
+                signInStatus = failure.map { "sign-in failed: \($0)" }
+                return
+            }
+            signInStatus = "server unreachable (\(attempt + 1)/\(Self.signInAttempts)) → \(configuration.serverURL)"
         }
     }
 
