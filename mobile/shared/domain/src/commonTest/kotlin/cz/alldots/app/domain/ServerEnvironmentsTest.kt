@@ -9,9 +9,64 @@ import kotlin.test.assertEquals
 class ServerEnvironmentsTest {
     private fun stored(key: String?) = InMemoryServerEnvironmentStorage().apply { key?.let(::save) }
 
+    private val previewUrl = "https://mini.example.ts.net:44100"
+    private val preview: () -> String = { previewUrl }
+
     @Test fun `each deployment has its own server`() {
-        assertEquals("https://api.alldots.app", ServerEnvironment.PRODUCTION.serverUrl)
-        assertEquals("https://api-dev.alldots.app", ServerEnvironment.DEVELOPMENT.serverUrl)
+        val expected = mapOf(
+            "production" to "https://api.alldots.app",
+            "development" to "https://api-dev.alldots.app",
+            "preview" to previewUrl,
+        )
+        for ((key, url) in expected) {
+            assertEquals(url, ServerEnvironments(stored(key), RecordingAuth(), preview).serverUrl(), key)
+        }
+    }
+
+    @Test fun `a build without a preview server offers no preview and treats a stored preview as none`() {
+        val environments = ServerEnvironments(stored("preview"), RecordingAuth())
+
+        assertEquals(listOf(ServerEnvironment.PRODUCTION, ServerEnvironment.DEVELOPMENT), environments.available())
+        assertEquals(ServerEnvironment.PRODUCTION, environments.current())
+        assertEquals("https://api.alldots.app", environments.serverUrl())
+    }
+
+    @Test fun `a preview build offers the preview and uses it until another deployment is chosen`() {
+        val expected = mapOf(
+            null to ServerEnvironment.PREVIEW,
+            "preview" to ServerEnvironment.PREVIEW,
+            "production" to ServerEnvironment.PRODUCTION,
+            "development" to ServerEnvironment.DEVELOPMENT,
+            "staging" to ServerEnvironment.PRODUCTION,
+        )
+        for ((key, environment) in expected) {
+            val environments = ServerEnvironments(stored(key), RecordingAuth(), preview)
+            assertEquals(ServerEnvironment.entries, environments.available(), "$key")
+            assertEquals(environment, environments.current(), "$key")
+        }
+    }
+
+    @Test fun `a switch to the preview is ignored where it is not offered`() = runTest {
+        val storage = stored(null)
+        var signOuts = 0
+        val environments = ServerEnvironments(storage, RecordingAuth(onSignOut = { signOuts += 1 }))
+
+        environments.switchTo(ServerEnvironment.PREVIEW)
+
+        assertEquals(0, signOuts)
+        assertEquals(null, storage.load())
+    }
+
+    @Test fun `leaving the preview signs out and stores production`() = runTest {
+        val storage = stored(null)
+        var signOuts = 0
+        val environments = ServerEnvironments(storage, RecordingAuth(onSignOut = { signOuts += 1 }), preview)
+
+        environments.switchTo(ServerEnvironment.PRODUCTION)
+
+        assertEquals(1, signOuts)
+        assertEquals("production", storage.load())
+        assertEquals(ServerEnvironment.PRODUCTION, environments.current())
     }
 
     @Test fun `the stored choice is the current deployment and production stands for none or an unknown one`() {

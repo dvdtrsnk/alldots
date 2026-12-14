@@ -42,6 +42,14 @@ public final class SharedScreenModelFactory {
         case .keychain: DefaultsServerEnvironmentStorage()
         case .memory: SharedSDK.InMemoryServerEnvironmentStorage()
         }
+        // Tests use the memory store and must not meet a preview that the build running them happens to carry.
+        // The address is looked up when the first request goes to the preview, off the main thread.
+        let previewServerUrl: (@Sendable () -> String)? = switch sessionStore {
+        case .keychain: PreviewConfiguration.current.map { built in
+            { @Sendable in (PreviewConfiguration.reachable ?? built).serverURL }
+        }
+        case .memory: nil
+        }
         let dataDirectory: String? = switch sessionStore {
         case .keychain: OfflineDirectory.path()
         case .memory: nil
@@ -57,7 +65,8 @@ public final class SharedScreenModelFactory {
             wake: deviceServices.wake,
             sleepAlarms: deviceServices.sleepAlarms,
             debugAlarms: deviceServices.debugAlarms,
-            serverEnvironments: environments
+            serverEnvironments: environments,
+            previewServerUrl: previewServerUrl
         )
     }
 }

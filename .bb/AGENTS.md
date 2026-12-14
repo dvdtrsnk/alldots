@@ -61,6 +61,7 @@ decision and needs no document. Load `adr-conventions` for the details.
 | `error-handling` | a `catch`, an error mapping, a rollback path, or any decision about what happens on failure |
 | `testing` | writing or changing any test, or claiming a change is covered |
 | `fix-review-findings` | addressing review-bot findings on a pull request |
+| `preview` | the user wants to try the branch on the phone or in the simulator: the thread's backend on the Mac mini and a RoamRun build |
 | `finish` | landing a finished branch: pull request, checks, review, merge |
 | `shared-viewmodel` | creating or changing a shared screen ViewModel, its state, actions or effects, or the code that hosts one on Android (`koinViewModel`, `CollectEffects`) or Apple (a CoreKit bridge, `SharedViewModelLease`, `@StateObject`) |
 | `kmp-shared` | anything under `mobile/shared/`, or what the `SharedSDK` framework exports to Swift |
@@ -220,6 +221,21 @@ did not start belongs to someone else:
   group you own.
 - Write scratch logs to a unique path (`mktemp`, or inside your own worktree),
   never a fixed `/tmp/<name>.log`.
+
+## Phases of the work
+
+The work on a branch is in one of three phases. **Unless the user says otherwise the phase is 1**; a phase above 1
+starts only because the user asked for it, and the user may go back from 2 to 1 and forth as often as they like.
+
+1. **Development and bug fixes.** Implement and fix under the rules of this file. Nothing here is specific to a phase.
+2. **Preview.** The user asked to try the work on the phone or in the simulator. Load the `preview` skill: it starts
+   the thread's own backend and database on the Mac mini and publishes a RoamRun build that talks to it. A preview
+   changes no repository state and is no step towards landing.
+3. **Finish.** The user said the work is done. Load the `finish` skill. It leaves the preview running; the Mini retires
+   it six hours after the thread is archived. Never start phase 3 on your own, and never merge without it.
+
+Phase 2 builds what is committed, so commit before it. A preview is a way to look at the branch, not evidence for the
+pull request: the checks of "Before you open a pull request" still apply.
 
 ## Landing a change
 

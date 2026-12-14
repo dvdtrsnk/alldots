@@ -21,7 +21,7 @@ struct ServerEnvironmentScreen: View {
         NavigationStack {
             Form {
                 Section {
-                    ForEach(ServerEnvironment.allCases, id: \.self) { environment in
+                    ForEach(ServerEnvironment.offered(), id: \.self) { environment in
                         row(environment)
                     }
                 } header: {

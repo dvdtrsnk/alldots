@@ -102,7 +102,9 @@ import kotlinx.coroutines.flow.merge
  * and [sleepAlarms] are the process's wake missions and sleep alarm sync of that [DevicePushSDK], which the sleep
  * screens of every window share; [debugAlarms] are the alarms of the debug tool, which ring through the same device
  * alarms. [serverEnvironments] keeps which deployment the sign-in goes to (the user defaults on Apple); the default is
- * production, forgotten with the process.
+ * production, forgotten with the process. [previewServerUrl] gives the address of a preview build's backend and is
+ * called when a request goes there; with it the sign-in goes there until another deployment is chosen, and without it
+ * that deployment is not offered.
  *
  * The sync socket of the window ([sync]) tells the calendar, invitation and mailbox screens of this SDK, and an
  * open event's or task's Podrobnosti sheet, when the server changed what they show; a change of any other item
@@ -122,6 +124,7 @@ class HomeSDK(
     sleepAlarms: SleepAlarmSync? = null,
     debugAlarms: DebugAlarms? = null,
     serverEnvironments: ServerEnvironmentStorage = InMemoryServerEnvironmentStorage(),
+    previewServerUrl: (() -> String)? = null,
 ) {
     private val repository = InMemoryPlaceholderRepository()
     private val offline: OfflineLayer? = dataDirectory?.let(OfflineLayer::shared)
@@ -152,7 +155,7 @@ class HomeSDK(
             LoadPlaceholderItems(repository),
             LoadPlaceholderItem(repository),
             auth,
-            ServerEnvironments(serverEnvironments, auth),
+            ServerEnvironments(serverEnvironments, auth, previewServerUrl),
         )
     private val collectionReads = HttpCollectionReads(auth.api)
     private val pageChanges = PageChanges(offline?.pages?.changed ?: emptyFlow())

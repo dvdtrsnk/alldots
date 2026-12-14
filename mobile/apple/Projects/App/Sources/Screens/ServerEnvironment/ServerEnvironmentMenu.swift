@@ -9,12 +9,14 @@ struct ServerEnvironmentMenu: ViewModifier {
     // MARK: - Dependencies
     let models: any ScreenModelFactory
     @ObservedObject var presentation: ServerEnvironmentPresentation
+    /// Runs when the sheet has closed, whatever was chosen in it.
+    let onClose: @MainActor () -> Void
 
     // MARK: - Body
     func body(content: Content) -> some View {
         let models = models
         content
-            .sheet(isPresented: $presentation.isPresented) {
+            .sheet(isPresented: $presentation.isPresented, onDismiss: onClose) {
                 AuthScreenFactory.serverEnvironment { models.makeServerEnvironment() }
             }
     }
@@ -24,7 +26,11 @@ struct ServerEnvironmentMenu: ViewModifier {
 extension View {
 
     /// Shows the debug menu sheet the sign-in form's hidden gesture opens.
-    func serverEnvironmentMenu(models: any ScreenModelFactory, navigation: NavigationContext) -> some View {
-        modifier(ServerEnvironmentMenu(models: models, presentation: navigation.serverEnvironment))
+    func serverEnvironmentMenu(
+        models: any ScreenModelFactory,
+        navigation: NavigationContext,
+        onClose: @escaping @MainActor () -> Void = {}
+    ) -> some View {
+        modifier(ServerEnvironmentMenu(models: models, presentation: navigation.serverEnvironment, onClose: onClose))
     }
 }

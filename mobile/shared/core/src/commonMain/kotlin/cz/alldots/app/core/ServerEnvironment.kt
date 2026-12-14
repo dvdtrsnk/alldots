@@ -1,7 +1,14 @@
 package cz.alldots.app.core
 
-/** The backend deployment the app signs in to; [key] is how [ServerEnvironmentStorage] keeps the choice. */
-enum class ServerEnvironment(val key: String) { PRODUCTION("production"), DEVELOPMENT("development") }
+/**
+ * The backend deployment the app signs in to; [key] is how [ServerEnvironmentStorage] keeps the choice. [PREVIEW] is the
+ * backend of one thread's preview on the Mac mini; only a preview build knows its address.
+ */
+enum class ServerEnvironment(val key: String) {
+    PRODUCTION("production"),
+    DEVELOPMENT("development"),
+    PREVIEW("preview"),
+}
 
 /**
  * Where the chosen [ServerEnvironment] survives a restart, as its [ServerEnvironment.key]. [load] is `null` while

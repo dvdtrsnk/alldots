@@ -23,7 +23,7 @@
     "allowedImports": ["androidx.lifecycle.ViewModel", "androidx.lifecycle.viewModelScope"]
   },
   "apple": {
-    "systemModules": ["AVFoundation", "AlarmKit", "AppIntents", "AuthenticationServices", "BackgroundTasks", "Combine", "CoreGraphics", "CoreHaptics", "CoreImage", "Foundation", "ImageIO", "MediaPlayer", "MessageUI", "PDFKit", "PhotosUI", "QuickLook", "Security", "SwiftUI", "Synchronization", "UniformTypeIdentifiers", "UserNotifications", "VideoToolbox", "VisionKit", "XCTest"],
+    "systemModules": ["AVFoundation", "AlarmKit", "AppIntents", "AuthenticationServices", "BackgroundTasks", "Combine", "CoreGraphics", "CoreHaptics", "CoreImage", "Foundation", "ImageIO", "MediaPlayer", "MessageUI", "Network", "PDFKit", "PhotosUI", "QuickLook", "Security", "SwiftUI", "Synchronization", "UniformTypeIdentifiers", "UserNotifications", "VideoToolbox", "VisionKit", "XCTest"],
     "externalModules": ["FactoryKit", "NavigatorUI"],
     "kotlinFrameworkTarget": "CoreKit",
     "targets": {
@@ -88,6 +88,9 @@
       "androidOnly": ["tab.home", "tab.settings"],
       "appleOnly": [
         "session.unreachable",
+        "preview.fallback.title",
+        "preview.fallback.message",
+        "preview.fallback.done",
         "alarm.scan",
         "alarm.stop",
         "NSAlarmKitUsageDescription",
@@ -240,6 +243,7 @@
         "serverEnvironment.section",
         "serverEnvironment.production",
         "serverEnvironment.development",
+        "serverEnvironment.preview",
         "serverEnvironment.footer",
         "serverEnvironment.done",
         "passwordReset.title",

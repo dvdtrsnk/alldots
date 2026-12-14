@@ -40,6 +40,12 @@ step from §4 on:
   the payload files from your worktree's git directory, which lies inside the
   main checkout's `.git` and so within reach of a process running there.
 
+## The thread's preview is not yours to stop
+
+If the thread has a preview (`node deploy/preview/preview.mjs list` shows it), leave it running: the user may still
+want to try the merged branch on the phone. The Mini retires it six hours after the thread is archived. Do not call
+`preview.mjs down`, and do not remove anything under `~/Library/Application Support/alldots-preview/`.
+
 ## Absolute rules — history is never rewritten
 
 Several bb threads run against this repository at the same time, each in its

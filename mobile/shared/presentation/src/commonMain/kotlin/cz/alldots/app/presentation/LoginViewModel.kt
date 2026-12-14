@@ -14,7 +14,6 @@ import cz.alldots.app.domain.ServerEnvironments
 import cz.alldots.app.domain.SignIn
 import cz.alldots.app.domain.SignInWithProvider
 import cz.alldots.app.domain.map
-import cz.alldots.app.domain.serverUrl
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
@@ -83,7 +82,7 @@ class LoginViewModel internal constructor(
         }
     }
 
-    private fun server(): String = environments.current().serverUrl
+    private fun server(): String = environments.serverUrl()
 
     private fun returned(action: LoginAction.BrowserReturned) {
         val browser = waiting as? Waiting.Browser ?: return
