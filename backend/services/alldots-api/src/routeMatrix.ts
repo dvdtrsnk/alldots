@@ -7,6 +7,7 @@ import { HEALTHZ_ROUTES } from "./routeMatrix/healthz.js";
 import { AUTH_ROUTES } from "./routeMatrix/auth.js";
 import { PUSH_SUBSCRIPTIONS_ROUTES } from "./routeMatrix/pushSubscriptions.js";
 import { NOTIFICATIONS_ROUTES } from "./routeMatrix/notifications.js";
+import { APP_PREFERENCES_ROUTES } from "./routeMatrix/appPreferences.js";
 import { NOTIFICATION_PREFERENCES_ROUTES } from "./routeMatrix/notificationPreferences.js";
 import { HEARTBEATS_ROUTES } from "./routeMatrix/heartbeats.js";
 import { SEMP_STATUS_ROUTES } from "./routeMatrix/sempStatus.js";
@@ -109,6 +110,7 @@ export const ROUTE_MATRIX: RouteMatrixEntry[] = [
   ...PUSH_SUBSCRIPTIONS_ROUTES,
   ...NOTIFICATIONS_ROUTES,
   ...NOTIFICATION_PREFERENCES_ROUTES,
+  ...APP_PREFERENCES_ROUTES,
   ...HEARTBEATS_ROUTES,
   ...SEMP_STATUS_ROUTES,
   ...SCHEMA_ROUTES,

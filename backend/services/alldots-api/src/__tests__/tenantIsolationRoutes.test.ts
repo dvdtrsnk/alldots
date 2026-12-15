@@ -2759,6 +2759,30 @@ const ROUTE_CASES: Record<string, RouteCase> = {
       await sendOk(b.member, PATCH("/api/notification-preferences", { approvals: true, badgeApprovals: true }));
     }
   },
+  "get app preferences": async () => {
+    await sendOk(a.member, PATCH("/api/app-preferences", { colorScheme: "dark", calendarHourHeight: 88 }));
+    try {
+      expect(JSON.parse(await sendOk(a.member, GET("/api/app-preferences")))).toMatchObject({
+        colorScheme: "dark",
+        calendarHourHeight: 88,
+      });
+      const foreign = await expectExcludesA(b.member, GET("/api/app-preferences"));
+      expect(JSON.parse(foreign.text)).toMatchObject({ colorScheme: "system", calendarHourHeight: null });
+    } finally {
+      await sendOk(a.member, PATCH("/api/app-preferences", { colorScheme: "system", calendarHourHeight: null }));
+    }
+  },
+  "patch app preferences": async () => {
+    const aBefore = await sendOk(a.member, GET("/api/app-preferences"));
+    try {
+      expect(
+        JSON.parse(await sendOk(b.member, PATCH("/api/app-preferences", { colorScheme: "light", sempBubbleY: 12 }))),
+      ).toMatchObject({ colorScheme: "light", sempBubbleY: 12 });
+      expect(await sendOk(a.member, GET("/api/app-preferences"))).toEqual(aBefore);
+    } finally {
+      await sendOk(b.member, PATCH("/api/app-preferences", { colorScheme: "system", sempBubbleY: null }));
+    }
+  },
   // The switches hold no ids, so these cases compare values: A switches an app module on, and B must read
   // its own switches and change only its own rows.
   "get app modules": async () => {
