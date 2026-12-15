@@ -28,6 +28,8 @@ export const FILTER_CONDITION_TYPES = [
   "relation_path_contains",
   "relation_is_empty",
   "relation_is_not_empty",
+  "relation_in_project_subtree",
+  "relation_path_in_project_subtree",
 ] as const;
 export type FilterConditionType = (typeof FILTER_CONDITION_TYPES)[number];
 
@@ -62,7 +64,14 @@ export type FilterCondition =
   | { type: "in"; property: string; value: string[] }
   | { type: "relation_contains" | "relation_not_contains"; property: string; value: string }
   | { type: "relation_path_contains"; path: [string, string]; value: string }
-  | { type: "relation_is_empty" | "relation_is_not_empty"; property: string };
+  | { type: "relation_is_empty" | "relation_is_not_empty"; property: string }
+  /** `property` is a relation to Projects; matches an item related to the project `value` or to any live project below it. */
+  | { type: "relation_in_project_subtree"; property: string; value: string }
+  /**
+   * `path[0]` is a relation of the item to an intermediate item, `path[1]` a relation of the intermediate item to
+   * Projects; matches an item whose intermediate item is related to the project `value` or to any live project below it.
+   */
+  | { type: "relation_path_in_project_subtree"; path: [string, string]; value: string };
 
 export type FilterNode =
   | FilterCondition
@@ -107,6 +116,14 @@ const filterConditionSchema = z.union([
     .object({ type: z.literal("relation_path_contains"), path: z.tuple([property, property]), value: z.uuid() })
     .strict(),
   z.object({ type: z.enum(["relation_is_empty", "relation_is_not_empty"]), property }).strict(),
+  z.object({ type: z.literal("relation_in_project_subtree"), property, value: z.uuid() }).strict(),
+  z
+    .object({
+      type: z.literal("relation_path_in_project_subtree"),
+      path: z.tuple([property, property]),
+      value: z.uuid(),
+    })
+    .strict(),
 ]);
 
 /**

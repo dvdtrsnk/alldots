@@ -48,21 +48,20 @@ export function companyRoutes(companyId: string): RelatedRoutes {
   ]);
 }
 
-/** Those set on the project itself and those of its events (transcript -> `event` -> `project`). */
-export function projectRoutes(projectId: string): RelatedRoutes {
+/**
+ * Those set on the project itself and those of its events (transcript -> `event` -> `project`). With
+ * `includeSubprojects` both reach the whole subtree: the recording's own `project` edge and the `project` edge of its
+ * event, so a recording that only an event of a subproject carries is in the row of its parent. Without it both name
+ * the project itself.
+ */
+export function projectRoutes(projectId: string, includeSubprojects: boolean): RelatedRoutes {
+  const own: FilterNode = includeSubprojects
+    ? { type: "relation_in_project_subtree", property: "project", value: projectId }
+    : { type: "relation_contains", property: "project", value: projectId };
+  const throughEvent: FilterNode = includeSubprojects
+    ? { type: "relation_path_in_project_subtree", path: ["event", "project"], value: projectId }
+    : { type: "relation_path_contains", path: ["event", "project"], value: projectId };
   return new Map<string, RelatedRoute>([
-    [
-      TRANSCRIPTS_MODULE_ID,
-      {
-        filter: {
-          type: "or",
-          nodes: [
-            { type: "relation_contains", property: "project", value: projectId },
-            { type: "relation_path_contains", path: ["event", "project"], value: projectId },
-          ],
-        },
-        via: "direct",
-      },
-    ],
+    [TRANSCRIPTS_MODULE_ID, { filter: { type: "or", nodes: [own, throughEvent] }, via: "direct" }],
   ]);
 }

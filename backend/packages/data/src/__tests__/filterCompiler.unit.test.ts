@@ -496,3 +496,400 @@ describe("a closed sensitive database (issue #2000)", () => {
     expect(() => compile(path, pathProperties(CLOSED, CLOSED))).not.toThrow();
   });
 });
+
+describe("relation_in_project_subtree", () => {
+  const projectsDatabase = "55555555-5555-4555-8555-555555555555";
+  const root = "11111111-1111-4111-8111-111111111111";
+  const treeRelation: FilterProperty = {
+    type: "relation",
+    relationDefinitionId: "tree-definition",
+    relationSide: "a",
+    targetDatabaseId: projectsDatabase,
+  };
+  const projectRelation = (side: "a" | "b", overrides: Partial<FilterProperty> = {}): FilterProperty => ({
+    type: "relation",
+    relationDefinitionId: "link-definition",
+    relationSide: side,
+    targetDatabaseId: projectsDatabase,
+    targetIsProjects: true,
+    targetRelationProperties: new Map([["subprojects", treeRelation]]),
+    ...overrides,
+  });
+  const node = (property = "project") =>
+    parseFilterNode({ type: "relation_in_project_subtree", property, value: root });
+  const compile = (property: FilterProperty, params: unknown[] = [], hideSatellites = false) =>
+    compileFilterNode(node(), properties([["project", property]]), params, undefined, undefined, hideSatellites);
+
+  it.each([
+    ["a", "item_a", "item_b"],
+    ["b", "item_b", "item_a"],
+  ] as const)(
+    "compiles on side %s to one existence check of the subtree, binding the definitions and the root",
+    (side, own, target) => {
+      const params: unknown[] = ["existing"];
+      const sql = compile(projectRelation(side), params);
+
+      expect(params).toEqual(["existing", "link-definition", "tree-definition", root]);
+      expect(sql.startsWith("EXISTS (SELECT 1 FROM item_relations r")).toBe(true);
+      expect(sql).toContain("r.relation_definition_id = $2");
+      expect(sql).toContain(`r.${own} = items.id`);
+      expect(sql).toContain(`r.${target} = ANY(ARRAY(WITH RECURSIVE project_subtree`);
+      expect(sql).toContain("edge.relation_definition_id = $3::uuid");
+      expect(sql).toContain("SELECT $4::uuid, 1, ARRAY[$4::uuid]");
+      expect(sql).not.toContain(root);
+      expect(sql).not.toContain("tree-definition");
+      expect(sql).not.toContain("link-definition");
+    },
+  );
+
+  it("is bounded by ten levels and by the path, follows live children only, and restates the tenant on every table", () => {
+    const sql = compile(projectRelation("b"));
+
+    expect(sql).toContain("project_subtree.depth < 10");
+    expect(sql).toContain("NOT child.id = ANY(project_subtree.path)");
+    expect(sql).toContain("child.deleted_at IS NULL");
+    expect(sql).toContain("r.tenant_id = app_tenant_default()");
+    expect(sql).toContain("edge.tenant_id = app_tenant_default()");
+    expect(sql).toContain("child.tenant_id = app_tenant_default()");
+  });
+
+  it("is uncorrelated: the recursive walk never names the item under test", () => {
+    const sql = compile(projectRelation("a"));
+    const walk = sql.slice(sql.indexOf("ARRAY(WITH RECURSIVE"));
+    expect(walk).not.toContain("items.id");
+    expect(walk).not.toContain("r.");
+  });
+
+  it("leaves out an edge to a satellite of a disabled app module for a reader, and no more", () => {
+    const hidden = compile(projectRelation("a"), [], true);
+    const open = compile(projectRelation("a"), [], false);
+
+    expect(hidden).toContain("sat_target.tenant_id = app_tenant_default()");
+    expect(hidden).toContain("sat_target.id = r.item_b");
+    expect(open).not.toContain("sat_target");
+  });
+
+  it.each([
+    ["a relation that does not point at Projects", projectRelation("a", { targetIsProjects: false })],
+    ["a relation whose target is not known to be Projects", projectRelation("a", { targetIsProjects: undefined })],
+    ["a relation without a definition", projectRelation("a", { relationDefinitionId: undefined })],
+    ["a relation without a side", projectRelation("a", { relationSide: undefined })],
+    ["a relation without a target database", projectRelation("a", { targetDatabaseId: undefined })],
+    ["a target without the properties of its database", projectRelation("a", { targetRelationProperties: undefined })],
+    [
+      "a target database that has no subprojects relation",
+      projectRelation("a", { targetRelationProperties: new Map() }),
+    ],
+    [
+      "a subprojects property that is no relation",
+      projectRelation("a", { targetRelationProperties: new Map([["subprojects", { type: "text" }]]) }),
+    ],
+    [
+      "a subprojects relation without a definition",
+      projectRelation("a", {
+        targetRelationProperties: new Map([["subprojects", { ...treeRelation, relationDefinitionId: undefined }]]),
+      }),
+    ],
+    [
+      "a subprojects relation that is side B",
+      projectRelation("a", {
+        targetRelationProperties: new Map([["subprojects", { ...treeRelation, relationSide: "b" as const }]]),
+      }),
+    ],
+    [
+      "a subprojects relation to another database",
+      projectRelation("a", {
+        targetRelationProperties: new Map([
+          ["subprojects", { ...treeRelation, targetDatabaseId: "66666666-6666-4666-8666-666666666666" }],
+        ]),
+      }),
+    ],
+  ])("refuses %s on the property, without adding a parameter", (_name, property) => {
+    const params: unknown[] = [];
+    expect(() => compile(property, params)).toThrow(
+      expect.objectContaining({ status: 400, details: { field: "project" } }),
+    );
+    expect(params).toEqual([]);
+  });
+
+  it("refuses a property that is no relation, and one the database does not have", () => {
+    expect(() => compile({ type: "text" })).toThrow(
+      expect.objectContaining({ status: 400, details: { field: "project" } }),
+    );
+    expect(() => compileFilterNode(node("nothing"), properties([["project", projectRelation("a")]]), [])).toThrow(
+      expect.objectContaining({ status: 400, details: { field: "nothing" } }),
+    );
+  });
+
+  it("refuses a relation into a closed database and compiles it into an open one, as the other relation conditions", () => {
+    const closed = new Set([projectsDatabase]);
+    const compileWith = (closedDatabaseIds: ReadonlySet<string>) =>
+      compileFilterNode(node(), properties([["project", projectRelation("a")]]), [], undefined, closedDatabaseIds);
+    expect(() => compileWith(closed)).toThrow(expect.objectContaining({ status: 403, code: "forbidden" }));
+    expect(() => compileWith(new Set())).not.toThrow();
+  });
+
+  it("accepts and rejects the same inputs as the shared schema", () => {
+    const cases: unknown[] = [
+      { type: "relation_in_project_subtree", property: "project", value: root },
+      { type: "not", node: { type: "relation_in_project_subtree", property: "project", value: root } },
+      { type: "relation_in_project_subtree", property: "project" },
+      { type: "relation_in_project_subtree", property: "project", value: "not-a-uuid" },
+      { type: "relation_in_project_subtree", property: "", value: root },
+      { type: "relation_in_project_subtree", property: "project", value: root, extra: true },
+      { type: "relation_in_project_subtree", path: ["project", "company"], value: root },
+    ];
+    for (const raw of cases) {
+      expect(dataSchema.safeParse(raw).success).toBe(sharedSchema.safeParse(raw).success);
+    }
+    expect(cases.map((raw) => dataSchema.safeParse(raw).success)).toEqual([
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+    ]);
+    expect(FILTER_CONDITION_TYPES).toContain("relation_in_project_subtree");
+    expect(sharedTypes).toContain("relation_in_project_subtree");
+  });
+});
+
+describe("relation_path_in_project_subtree", () => {
+  const projectsDatabase = "55555555-5555-4555-8555-555555555555";
+  const intermediateDatabase = "22222222-2222-4222-8222-222222222222";
+  const root = "11111111-1111-4111-8111-111111111111";
+  const treeRelation: FilterProperty = {
+    type: "relation",
+    relationDefinitionId: "tree-definition",
+    relationSide: "a",
+    targetDatabaseId: projectsDatabase,
+  };
+  /** The second hop: a relation of the intermediate items to Projects, with the tree relation of Projects. */
+  const toProjects = (side: "a" | "b", overrides: Partial<FilterProperty> = {}): FilterProperty => ({
+    type: "relation",
+    relationDefinitionId: "second-definition",
+    relationSide: side,
+    targetDatabaseId: projectsDatabase,
+    targetIsProjects: true,
+    targetRelationProperties: new Map([["subprojects", treeRelation]]),
+    ...overrides,
+  });
+  /** The first hop: a relation of the item under test to the intermediate items. */
+  const toIntermediate = (side: "a" | "b", second: FilterProperty, overrides: Partial<FilterProperty> = {}) =>
+    properties([
+      [
+        "event",
+        {
+          type: "relation",
+          relationDefinitionId: "first-definition",
+          relationSide: side,
+          targetDatabaseId: intermediateDatabase,
+          targetRelationProperties: properties([["project", second]]),
+          ...overrides,
+        },
+      ],
+    ]);
+  const node = parseFilterNode({ type: "relation_path_in_project_subtree", path: ["event", "project"], value: root });
+  const compile = (
+    props: FilterProperties,
+    params: unknown[] = [],
+    hideSatellites = false,
+    closedDatabaseIds?: ReadonlySet<string>,
+  ) => compileFilterNode(node, props, params, undefined, closedDatabaseIds, hideSatellites);
+
+  it.each([
+    ["a", "a"],
+    ["a", "b"],
+    ["b", "a"],
+    ["b", "b"],
+  ] as const)(
+    "binds every id and compiles one existence check through the live intermediate for sides %s then %s",
+    (firstSide, secondSide) => {
+      const params: unknown[] = ["existing"];
+      const sql = compile(toIntermediate(firstSide, toProjects(secondSide)), params);
+      const own = (side: string) => (side === "a" ? "item_a" : "item_b");
+      const target = (side: string) => (side === "a" ? "item_b" : "item_a");
+
+      expect(params).toEqual([
+        "existing",
+        "first-definition",
+        intermediateDatabase,
+        "second-definition",
+        "tree-definition",
+        root,
+      ]);
+      expect(sql.startsWith("EXISTS (")).toBe(true);
+      for (const id of params) expect(sql).not.toContain(String(id));
+      // The relation keys are resolved to definitions: no key reaches the SQL or the parameters.
+      expect(params).not.toContain("event");
+      expect(params).not.toContain("project");
+      expect(sql).toContain("CROSS JOIN LATERAL");
+      expect(sql).toContain("intermediate.database_id = $3::uuid");
+      expect(sql).toContain("intermediate.deleted_at IS NULL");
+      expect(sql).toContain("OFFSET 0");
+      expect(sql).toContain("path_first.relation_definition_id = $2");
+      expect(sql).toContain(`path_first.${own(firstSide)} = items.id`);
+      expect(sql).toContain(`intermediate.id = path_first.${target(firstSide)}`);
+      expect(sql).toContain("path_second.relation_definition_id = $4");
+      expect(sql).toContain(`path_second.${own(secondSide)} = path_intermediate.id`);
+      expect(sql).toContain(`path_second.${target(secondSide)} = ANY(ARRAY(WITH RECURSIVE project_subtree`);
+      expect(sql).toContain("edge.relation_definition_id = $5::uuid");
+      expect(sql).toContain("SELECT $6::uuid, 1, ARRAY[$6::uuid]");
+    },
+  );
+
+  it("ends the path in a subtree walk bounded by ten levels and the path, through live children only", () => {
+    const sql = compile(toIntermediate("a", toProjects("a")));
+
+    expect(sql).toContain("project_subtree.depth < 10");
+    expect(sql).toContain("NOT child.id = ANY(project_subtree.path)");
+    expect(sql).toContain("child.deleted_at IS NULL");
+  });
+
+  it("restates the tenant on every table it reads", () => {
+    const sql = compile(toIntermediate("a", toProjects("a")));
+
+    for (const alias of ["path_first", "intermediate", "path_second", "edge", "child"]) {
+      expect(sql, alias).toContain(`${alias}.tenant_id = app_tenant_default()`);
+    }
+  });
+
+  it("is uncorrelated in the walk: it never names the item under test, nor an alias of the path", () => {
+    const sql = compile(toIntermediate("b", toProjects("b")));
+    const walk = sql.slice(sql.indexOf("ARRAY(WITH RECURSIVE"));
+
+    expect(walk).not.toContain("items.id");
+    expect(walk).not.toContain("path_");
+    expect(walk).not.toContain("intermediate");
+  });
+
+  it("leaves out a satellite of a disabled app module at the intermediate item and at the project for a reader, and no more", () => {
+    const hidden = compile(toIntermediate("a", toProjects("a")), [], true);
+    const open = compile(toIntermediate("a", toProjects("a")), [], false);
+
+    // The project the second hop ends on, and the intermediate item the first hop reaches, are each checked.
+    expect(hidden).toContain("path_end.tenant_id = app_tenant_default() AND path_end.id = path_second.item_b");
+    expect(hidden).toContain("path_end.database_id");
+    expect(hidden).toContain("AND NOT (");
+    expect(hidden.match(/intermediate\.database_id/g)?.length).toBeGreaterThan(
+      open.match(/intermediate\.database_id/g)?.length ?? 0,
+    );
+    expect(open).not.toContain("path_end");
+    expect(open).not.toContain("AND NOT (");
+  });
+
+  it.each([
+    ["a second hop that does not point at Projects", toProjects("a", { targetIsProjects: false })],
+    ["a second hop whose target is not known to be Projects", toProjects("a", { targetIsProjects: undefined })],
+    [
+      "a second hop without the properties of the Projects database",
+      toProjects("a", { targetRelationProperties: undefined }),
+    ],
+    ["a Projects database that has no subprojects relation", toProjects("a", { targetRelationProperties: new Map() })],
+    [
+      "a subprojects property that is no relation",
+      toProjects("a", { targetRelationProperties: new Map([["subprojects", { type: "text" }]]) }),
+    ],
+    [
+      "a subprojects relation without a definition",
+      toProjects("a", {
+        targetRelationProperties: new Map([["subprojects", { ...treeRelation, relationDefinitionId: undefined }]]),
+      }),
+    ],
+    [
+      "a subprojects relation that is side B",
+      toProjects("a", {
+        targetRelationProperties: new Map([["subprojects", { ...treeRelation, relationSide: "b" as const }]]),
+      }),
+    ],
+    [
+      "a subprojects relation to another database",
+      toProjects("a", {
+        targetRelationProperties: new Map([
+          ["subprojects", { ...treeRelation, targetDatabaseId: "66666666-6666-4666-8666-666666666666" }],
+        ]),
+      }),
+    ],
+  ])("refuses %s on field filter, without adding a parameter", (_name, second) => {
+    const params: unknown[] = [];
+    expect(() => compile(toIntermediate("a", second), params)).toThrow(ValidationError);
+    expect(() => compile(toIntermediate("a", second), params)).toThrow(
+      expect.objectContaining({ status: 400, details: { field: "filter" } }),
+    );
+    expect(params).toEqual([]);
+  });
+
+  it.each([
+    ["an unknown first key", properties([])],
+    ["a scalar first key", properties([["event", { type: "text" }]])],
+    ["a first hop without a definition", toIntermediate("a", toProjects("a"), { relationDefinitionId: undefined })],
+    ["a first hop without a side", toIntermediate("a", toProjects("a"), { relationSide: undefined })],
+    ["a first hop without a target database", toIntermediate("a", toProjects("a"), { targetDatabaseId: undefined })],
+    [
+      "a first hop without the target's properties",
+      toIntermediate("a", toProjects("a"), { targetRelationProperties: undefined }),
+    ],
+    ["an unknown second key", toIntermediate("a", toProjects("a"), { targetRelationProperties: properties([]) })],
+    ["a scalar second key", toIntermediate("a", { type: "text" })],
+    ["a second hop without a definition", toIntermediate("a", toProjects("a", { relationDefinitionId: undefined }))],
+    ["a second hop without a side", toIntermediate("a", toProjects("a", { relationSide: undefined }))],
+  ] satisfies Array<[string, FilterProperties]>)(
+    "refuses %s on field filter, without adding a parameter",
+    (_name, props) => {
+      const params: unknown[] = [];
+      expect(() => compile(props, params)).toThrow(
+        expect.objectContaining({ status: 400, details: { field: "filter" } }),
+      );
+      expect(params).toEqual([]);
+    },
+  );
+
+  it("refuses a path whose first or second hop reaches a closed database, and compiles one over open databases", () => {
+    const CLOSED = "99999999-9999-4999-8999-999999999999";
+    const closed = new Set([CLOSED]);
+    const forbidden = { status: 403, code: "forbidden" };
+
+    expect(() =>
+      compile(toIntermediate("a", toProjects("a"), { targetDatabaseId: CLOSED }), [], false, closed),
+    ).toThrow(expect.objectContaining(forbidden));
+    expect(() =>
+      compile(toIntermediate("a", toProjects("a", { targetDatabaseId: CLOSED })), [], false, closed),
+    ).toThrow(expect.objectContaining(forbidden));
+    expect(() => compile(toIntermediate("a", toProjects("a")), [], false, closed)).not.toThrow();
+    expect(() =>
+      compile(toIntermediate("a", toProjects("a"), { targetDatabaseId: CLOSED }), [], false, new Set()),
+    ).not.toThrow();
+  });
+
+  it("accepts and rejects the same inputs as the shared schema, naming filter for a malformed one", () => {
+    const valid = { type: "relation_path_in_project_subtree", path: ["event", "project"], value: root };
+    const cases: unknown[] = [
+      valid,
+      { type: "not", node: valid },
+      { ...valid, path: [] },
+      { ...valid, path: ["event"] },
+      { ...valid, path: ["event", "project", "company"] },
+      { ...valid, path: ["", "project"] },
+      { ...valid, path: [1, "project"] },
+      { ...valid, path: "event.project" },
+      { ...valid, value: "not-a-uuid" },
+      { ...valid, value: null },
+      { ...valid, property: "project" },
+      { ...valid, extra: true },
+    ];
+    for (const [index, raw] of cases.entries()) {
+      const data = dataSchema.safeParse(raw);
+      expect(data.success, JSON.stringify(raw)).toBe(sharedSchema.safeParse(raw).success);
+      expect(data.success, JSON.stringify(raw)).toBe(index < 2);
+      if (!data.success) {
+        expect(() => parseFilterNode(raw)).toThrow(
+          expect.objectContaining({ status: 400, details: expect.objectContaining({ field: "filter" }) }),
+        );
+      }
+    }
+    expect(FILTER_CONDITION_TYPES).toContain("relation_path_in_project_subtree");
+    expect(sharedTypes).toContain("relation_path_in_project_subtree");
+  });
+});

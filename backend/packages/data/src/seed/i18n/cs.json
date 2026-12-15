@@ -52,6 +52,8 @@
   "property.projects.agents.name": "AGENT.md",
   "property.projects.systemActive.name": "Systémově aktivní",
   "property.projects.company.name": "Firma",
+  "property.projects.subprojects.name": "Podprojekty",
+  "property.projects.parent.name": "Nadřazený projekt",
   "property.projects.tasks.name": "Úkoly",
   "property.projects.people.name": "Lidé",
   "property.projects.files.name": "Soubory",

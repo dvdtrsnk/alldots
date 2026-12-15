@@ -30,6 +30,8 @@ export const FILTER_CONDITION_TYPES = [
   "relation_path_contains",
   "relation_is_empty",
   "relation_is_not_empty",
+  "relation_in_project_subtree",
+  "relation_path_in_project_subtree",
 ] as const;
 export type FilterConditionType = (typeof FILTER_CONDITION_TYPES)[number];
 
@@ -65,7 +67,11 @@ export type FilterCondition =
   /** `value` must be a UUID (`z.uuid()` in `filterConditionSchema`). */
   | { type: "relation_contains" | "relation_not_contains"; property: string; value: string }
   | { type: "relation_path_contains"; path: [string, string]; value: string }
-  | { type: "relation_is_empty" | "relation_is_not_empty"; property: string };
+  | { type: "relation_is_empty" | "relation_is_not_empty"; property: string }
+  /** `property` is a relation to Projects; `value` must be a UUID. */
+  | { type: "relation_in_project_subtree"; property: string; value: string }
+  /** `path[1]` is a relation of the items `path[0]` reaches to Projects; `value` must be a UUID. */
+  | { type: "relation_path_in_project_subtree"; path: [string, string]; value: string };
 
 export type FilterNode =
   | FilterCondition
@@ -76,27 +82,30 @@ export type FilterNode =
 const filterProperty = z.string().min(1);
 const filterScalarValue = z.union([z.string(), z.number(), z.boolean()]);
 
-const relationPathConditionSchema = z
-  .object({
-    type: z.literal("relation_path_contains"),
-    // Explicit length also supplies minItems/maxItems to the input JSON Schema.
-    path: z.tuple([filterProperty, filterProperty]).check(z.length(2)),
-    value: z.uuid(),
-  })
-  .strict();
+/** The filter conditions that name a path of two relations; a malformed one is attributed to `filter`. */
+type RelationPathConditionType = "relation_path_contains" | "relation_path_in_project_subtree";
+
+function relationPathConditionSchema<T extends RelationPathConditionType>(type: T) {
+  return z
+    .object({
+      type: z.literal(type),
+      // Explicit length also supplies minItems/maxItems to the input JSON Schema.
+      path: z.tuple([filterProperty, filterProperty]).check(z.length(2)),
+      value: z.uuid(),
+    })
+    .strict();
+}
 
 // Keeps the strict input visible to JSON Schema generation while attributing malformed paths to `filter`. `when` runs
-// the marker check after aborting tuple/type issues only for this condition, preserving other members' error fields.
-const relationPathCondition = relationPathConditionSchema.refine(() => false, {
-  when: ({ value, issues }) =>
-    issues.length > 0 &&
-    typeof value === "object" &&
-    value !== null &&
-    "type" in value &&
-    value.type === "relation_path_contains",
-  message: "Invalid relation path filter",
-  params: { relationPathFilter: true },
-});
+// the marker check after aborting tuple/type issues only for a path condition, preserving other members' error fields.
+function relationPathCondition<T extends RelationPathConditionType>(type: T) {
+  return relationPathConditionSchema(type).refine(() => false, {
+    when: ({ value, issues }) =>
+      issues.length > 0 && typeof value === "object" && value !== null && "type" in value && value.type === type,
+    message: "Invalid relation path filter",
+    params: { relationPathFilter: true },
+  });
+}
 
 const RELATIVE_DAYS_LIMIT = 36500;
 const relativeDays = z.number().int().min(-RELATIVE_DAYS_LIMIT).max(RELATIVE_DAYS_LIMIT);
@@ -147,8 +156,10 @@ const filterConditionSchema = z.union([
   z
     .object({ type: z.enum(["relation_contains", "relation_not_contains"]), property: filterProperty, value: z.uuid() })
     .strict(),
-  relationPathCondition,
+  relationPathCondition("relation_path_contains"),
   z.object({ type: z.enum(["relation_is_empty", "relation_is_not_empty"]), property: filterProperty }).strict(),
+  z.object({ type: z.literal("relation_in_project_subtree"), property: filterProperty, value: z.uuid() }).strict(),
+  relationPathCondition("relation_path_in_project_subtree"),
 ]);
 
 /**

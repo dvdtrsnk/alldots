@@ -10,6 +10,7 @@ import { getPropertyByKey } from "../chokePoint/propertiesStore.js";
 import { getRelationDefinitionByPropertyId, listRelationsForItem, otherSide } from "../chokePoint/relationsStore.js";
 import { itemDeleteWithClient } from "../chokePoint/itemTrash.js";
 import { rejectProposalWithClient } from "../inbox/proposalActions.js";
+import { parseIncludeSubprojectsParam } from "../projects/includeSubprojectsParam.js";
 import { createActionQueueAffinity, type ActionQueueAffinity } from "../scheduler/actions.js";
 import { PROCESSING_PROPOSALS_MODULE_ID } from "../seed/inboxPipelineKeys.js";
 import { lockItemAutomation } from "../library/itemAutomationStore.js";
@@ -365,7 +366,11 @@ function readTranscriptListCursor(raw: string | null): TranscriptListCursor | nu
   return parsed.data;
 }
 
-/** An unknown, foreign or non-live filter id matches nothing, so the list is empty rather than an error. */
+/**
+ * An unknown, foreign or non-live filter id matches nothing, so the list is empty rather than an error. `projectId`
+ * also matches the transcripts of every live project below it unless `includeSubprojects=false` (anything but `true`
+ * or `false` is a 400).
+ */
 export function createTranscriptListRouteHandler(pool: Pool) {
   return async (ctx: RouteLocale & RouteUrl): Promise<CustomRouteResult> => {
     const url = requestUrl(ctx.req);
@@ -386,6 +391,7 @@ export function createTranscriptListRouteHandler(pool: Pool) {
     const eventId = uuidParam("eventId");
     const personId = uuidParam("personId");
     const projectId = uuidParam("projectId");
+    const includeSubprojects = parseIncludeSubprojectsParam(url.searchParams);
     const rawPairing = url.searchParams.get("pairing");
     const pairing = rawPairing === null ? null : TRANSCRIPT_PAIRINGS.find((value) => value === rawPairing);
     if (pairing === undefined) throw new ValidationError("Invalid pairing", { field: "pairing" });
@@ -395,7 +401,7 @@ export function createTranscriptListRouteHandler(pool: Pool) {
         limit,
         order: rawOrder,
         cursor,
-        filters: { eventId, personId, projectId, pairing },
+        filters: { eventId, personId, projectId, includeSubprojects, pairing },
         locale: ctx.identity.user.locale,
       });
     });

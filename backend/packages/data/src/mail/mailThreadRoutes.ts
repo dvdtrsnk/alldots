@@ -4,6 +4,7 @@ import { lockItemForObservedMailFlags, updateItemWithClient } from "../chokePoin
 import { withTransaction } from "../db/pool.js";
 import { ConflictError, NotFoundError, ValidationError } from "../errors.js";
 import { createActionQueueAffinity } from "../scheduler/actions.js";
+import { parseIncludeSubprojectsParam } from "../projects/includeSubprojectsParam.js";
 import { parseMailSearchQuery } from "./search.js";
 import { hasInvalidMailSearchDate, listMailThreads, parseMailThreadListCursor } from "./mailThreadListQuery.js";
 import { getMailThreadDetail } from "./mailThreadDetail.js";
@@ -38,10 +39,13 @@ import { requestUrl } from "../customRoute.js";
 
 type MailThreadViewFilters = Pick<
   NonNullable<Parameters<typeof listMailThreads>[3]>,
-  "box" | "folderId" | "mailboxId" | "projectId" | "personId" | "unread"
+  "box" | "folderId" | "mailboxId" | "projectId" | "includeSubprojects" | "personId" | "unread"
 >;
 
-/** The filters naming one list view: the list's and the delta's query parameters. */
+/**
+ * The filters naming one list view: the list's and the delta's query parameters. `includeSubprojects` (`true` unless
+ * `false`) widens `projectId` to the live projects below it.
+ */
 function parseMailThreadViewFilters(url: URL): MailThreadViewFilters {
   const box = url.searchParams.get("box") ?? "inbox";
   if (box !== "inbox" && box !== "flagged" && box !== "sempDrafts")
@@ -59,6 +63,7 @@ function parseMailThreadViewFilters(url: URL): MailThreadViewFilters {
     folderId: uuidParam("folderId"),
     mailboxId: uuidParam("mailboxId"),
     projectId: uuidParam("projectId"),
+    includeSubprojects: parseIncludeSubprojectsParam(url.searchParams),
     personId: uuidParam("personId"),
     unread: rawUnread === "true",
   };
@@ -108,7 +113,9 @@ export function createMailThreadListRouteHandler(pool: Pool) {
  * the ids of those that are not, or no longer exist (`removed`), all read in one snapshot with the `cursor` to ask
  * from next. `reset: true` (with no rows) when `since` belongs to another counter, names a step the tenant never
  * reached, lies before a change of every row, or more than `MAIL_THREAD_CHANGES_LIMIT` threads changed since: the
- * client then reads the view's first page again. A malformed `since` is a 400.
+ * client then reads the view's first page again. A malformed `since` is a 400. `includeSubprojects` scopes the view
+ * as it does the list; a change of the project tree stamps the threads it moves between the views of the ancestor
+ * projects (`mailThreadChangeHooks.ts`), so the delta of a subtree view names them.
  */
 export function createMailThreadChangesRouteHandler(pool: Pool) {
   return async (ctx: RouteUrl) => {
@@ -155,12 +162,19 @@ export function createMailThreadDetailRouteHandler(pool: Pool) {
   };
 }
 
-/** Thread counts of the mailbox filter bar in one statement. */
+/**
+ * Thread counts of the mailbox filter bar in one statement. `includeSubprojects` (`true` unless `false`, anything else
+ * a 400) counts a project's threads together with those of every live project below it, as the list does for the
+ * project's id.
+ */
 export function createMailThreadFacetsRouteHandler(pool: Pool) {
-  return async (): Promise<CustomRouteResult<MailThreadFacets>> => ({
-    status: 200,
-    body: await withTransaction(pool, (client) => readMailThreadFacets(client)),
-  });
+  return async (ctx: RouteUrl): Promise<CustomRouteResult<MailThreadFacets>> => {
+    const includeSubprojects = parseIncludeSubprojectsParam(requestUrl(ctx.req).searchParams);
+    return {
+      status: 200,
+      body: await withTransaction(pool, (client) => readMailThreadFacets(client, { includeSubprojects })),
+    };
+  };
 }
 
 const readBodySchema = z.object({ read: z.boolean() }).strict();

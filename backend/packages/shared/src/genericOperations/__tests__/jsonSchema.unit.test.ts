@@ -19,25 +19,29 @@ it("advertises overviewHidden as an optional boolean of the database patch (issu
   expect(z.array(z.string()).optional().parse(patch.required) ?? []).not.toContain("overviewHidden");
 });
 const value = "11111111-1111-4111-8111-111111111111";
-const validLeaf = { type: "relation_path_contains", path: ["project", "company"], value };
-const invalidLeaves = [
-  { name: "missing path and value", leaf: { type: validLeaf.type } },
-  { name: "missing path", leaf: { type: validLeaf.type, value } },
-  { name: "missing value", leaf: { type: validLeaf.type, path: validLeaf.path } },
-  { name: "empty path", leaf: { ...validLeaf, path: [] } },
-  { name: "short path", leaf: { ...validLeaf, path: ["project"] } },
-  { name: "long path", leaf: { ...validLeaf, path: ["project", "company", "extra"] } },
-  { name: "non-array path", leaf: { ...validLeaf, path: "project.company" } },
-  { name: "empty first key", leaf: { ...validLeaf, path: ["", "company"] } },
-  { name: "empty second key", leaf: { ...validLeaf, path: ["project", ""] } },
-  { name: "non-string first key", leaf: { ...validLeaf, path: [0, "company"] } },
-  { name: "non-string second key", leaf: { ...validLeaf, path: ["project", null] } },
-  { name: "invalid UUID", leaf: { ...validLeaf, value: "not-a-uuid" } },
-  { name: "non-string UUID", leaf: { ...validLeaf, value: 123 } },
-  { name: "extra field", leaf: { ...validLeaf, extra: true } },
-];
+const PATH_CONDITION_TYPES = ["relation_path_contains", "relation_path_in_project_subtree"] as const;
+const PATH_CONDITION_CASES = PATH_CONDITION_TYPES.flatMap((type) =>
+  (["database.query", "view.query"] as const).map((operation) => ({ type, operation })),
+);
 
-describe.each(["database.query", "view.query"] as const)("%s generated relation-path input", (operation) => {
+describe.each(PATH_CONDITION_CASES)("$operation generated $type input", ({ type, operation }) => {
+  const validLeaf = { type, path: ["project", "company"], value };
+  const invalidLeaves = [
+    { name: "missing path and value", leaf: { type: validLeaf.type } },
+    { name: "missing path", leaf: { type: validLeaf.type, value } },
+    { name: "missing value", leaf: { type: validLeaf.type, path: validLeaf.path } },
+    { name: "empty path", leaf: { ...validLeaf, path: [] } },
+    { name: "short path", leaf: { ...validLeaf, path: ["project"] } },
+    { name: "long path", leaf: { ...validLeaf, path: ["project", "company", "extra"] } },
+    { name: "non-array path", leaf: { ...validLeaf, path: "project.company" } },
+    { name: "empty first key", leaf: { ...validLeaf, path: ["", "company"] } },
+    { name: "empty second key", leaf: { ...validLeaf, path: ["project", ""] } },
+    { name: "non-string first key", leaf: { ...validLeaf, path: [0, "company"] } },
+    { name: "non-string second key", leaf: { ...validLeaf, path: ["project", null] } },
+    { name: "invalid UUID", leaf: { ...validLeaf, value: "not-a-uuid" } },
+    { name: "non-string UUID", leaf: { ...validLeaf, value: 123 } },
+    { name: "extra field", leaf: { ...validLeaf, extra: true } },
+  ];
   const root = operationInputJsonSchema(operation);
   const binding = GENERIC_OPERATION_BINDINGS[operation];
   const identity = operation === "database.query" ? { databaseId: value } : { viewId: value };
@@ -86,7 +90,7 @@ describe.each(["database.query", "view.query"] as const)("%s generated relation-
         }
         return filter;
       }
-      const leaf = branch(filterSchema, "relation_path_contains");
+      const leaf = branch(filterSchema, type);
       const properties = objectSchema.parse(leaf.properties);
 
       it("advertises a strict object requiring type, path and value", () => {
@@ -152,7 +156,7 @@ const defaultHashes: Record<string, string> = {
   "view.create": "36aa0264276a030726acb27884011fce5794ef008bd8631b0ea98c1a10a39905",
   "view.patch": "05d1d585e3f374f01df68d7655042264277595efab379ef49b7d296080dd62b9",
   "view.delete": "223c2f3e249ffafdafdbcf3459986dd6028c7b12cc5a829ed1a9adee0fc77a0a",
-  "view.query": "64fc7f61b027e2723740f7d46f1575d37fc5b3b55863068f27871e001453abc6",
+  "view.query": "a6ff0868f845adc7d46c28304f060f0072e2c8f17688c44a80d71c437098ecf4",
   "viewItem.add": "9f727266494e74337329132cccb07f599b19262c1f6256476d009617ef29f7e4",
   "viewItem.remove": "a8a5c7f6c2b39b0b323103486d6ea32f4242a549061e203525ef784ecf8baf85",
   "viewItem.reorder": "26cba752c82a5a843530d17720c5149188a90812c601c7e5a8ce11e00f1fe750",
@@ -161,7 +165,7 @@ const defaultHashes: Record<string, string> = {
   "item.patch": "de8654df00fb2a71c7e6af5a91dd86627f10016f9012b598ab1cbd21d9cb49cd",
   "item.delete": "d6c9e966fecd84b2add61a085f59ddf1d655d12d61ad36eff683abb96accb1fb",
   "item.restore": "d6c9e966fecd84b2add61a085f59ddf1d655d12d61ad36eff683abb96accb1fb",
-  "database.query": "a24eadbdd8dff627075bd638ffdfde077cb4c637df626153b7ad810d29c55200",
+  "database.query": "31dae412cc0f1f2899c8ac729c7232e195e2e1871b2f6b27a34b68b7ea68a1c2",
   "relation.put": "d9c7f6a16947c530e7fedab1cc22b81f5b6eb9338451d6853bd6bf5a197ecfc4",
   "relation.set": "34c432f51073f989eebaf8ed5072e5e77b734f480bc54be9e3996f9ac1e2883f",
   "relation.delete": "e6400be906c5afb1a186ebd5cf51b74fea844017c9d98308a70c1f97506a73aa",
@@ -175,14 +179,14 @@ const defaultHashes: Record<string, string> = {
   "page.insert": "d284651aff522abffd1f21dabefe7ff196fca8e5c028ef37316f3c5d51ea0ac8",
   "page.replace": "f9ebb337c6fffa32c997dbe897847a45c251a851a7ae41d3916c739dd65a9b93",
   "page.changes": "f0ff5e6ad26a100a3ab35d676dcf5541d2a7906700cd94b225623e8f7865a384",
-  "item.count": "0f78f609c95811467884fff707dcc324cacda6ddf4bf768d9a22ea8e921e356d",
+  "item.count": "3f801a28913aa50979a8c40041fd5f8c6af2de182492184c7c4af5b5aa91fa52",
   "page.duplicate": "cf496713017be99d4da1acbc5863c5c057e45606f6d644070ca62c6708e990e6",
   "page.rename": "75be99147d9267ad2db8c9a90c6b2b76161ea30b7bbeb18d5a9c45aa41d667cb",
-  "database.facets": "235227f7c8f084dacb50f7f510123fec368bc59519700b48202c4cfae366ad56",
+  "database.facets": "e31ed47969fb5d1b16e14ee3423e7d9c1a5e5d4fa8a75ce2ebdba6bf53769a5e",
   "page.ensureJournalPeriod": "832c35c2d97c0677e49f6587e557825083481936b880a30f73d84b81ab40d3a9",
   "page.mergeJournalDuplicates": "a34df63d5931b36d578a6e20e17f36818f9853db2266f9e253b0dc73932ae387",
   search: "03349455db3b934f325d57653966fe9e6a03ffedfe7982c6388238cd7cbe4622",
-  "relation.related": "d6c9e966fecd84b2add61a085f59ddf1d655d12d61ad36eff683abb96accb1fb",
+  "relation.related": "9d84388f7bc43ee6800be2259074bc530ffc0781555c46c744f2ffa252d9556c",
   "page.convertToBlock": "460090728b8b2d2a93b3501fb6fa0e8d285d2e099d92314d53d701ad609eb924",
 };
 

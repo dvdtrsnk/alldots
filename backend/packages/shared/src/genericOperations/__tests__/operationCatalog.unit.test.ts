@@ -599,10 +599,21 @@ describe("relation.related input (issue #1839)", () => {
     expect(schema.safeParse({ itemId }).success).toBe(true);
   });
 
+  it.each([true, false])("accepts includeSubprojects %s and keeps it", (includeSubprojects) => {
+    expect(schema.parse({ itemId, includeSubprojects })).toEqual({ itemId, includeSubprojects });
+  });
+
+  it("leaves includeSubprojects out when it is not given, so the operation applies its own default", () => {
+    expect(schema.parse({ itemId })).toEqual({ itemId });
+  });
+
   it.each([
     ["no item id", {}],
     ["an item id that is not a uuid", { itemId: "not-a-uuid" }],
     ["an unknown key", { itemId, databaseId: itemId }],
+    ["includeSubprojects as a string", { itemId, includeSubprojects: "true" }],
+    ["includeSubprojects as a number", { itemId, includeSubprojects: 1 }],
+    ["includeSubprojects as null", { itemId, includeSubprojects: null }],
   ])("rejects %s", (_name, input) => {
     expect(schema.safeParse(input).success).toBe(false);
   });

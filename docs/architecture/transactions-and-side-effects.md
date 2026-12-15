@@ -60,6 +60,11 @@ concurrent writers are ordered. What may be written, and by whom, is in
 - `runAfterCommitKeyed(client, namespace, key, callback)` reserves one slot per key in the callback
   sequence; a later registration with the same key replaces the callback (first position, last
   payload). Relation invalidations use it to emit one event per item/property key.
+- A change below a project is announced to the project's ancestors by keyed relation invalidations of a namespace of
+  their own (`projects/projectTreeInvalidation.ts`), queued by the edge-changed, item delete and item restore hooks and
+  sent after commit, never for a write that rolls back or that the tree guard refuses. They read the ancestors in the
+  write's transaction, under the tree lock in shared mode (a move holds it exclusively, so it waits for these writers to
+  commit and they wait for it), and write no ancestor row (*The project tree* in [data-model-and-writes.md](data-model-and-writes.md#the-project-tree)).
 - Realtime relation messages stay under the `NOTIFY` payload limit
   (`backend/packages/realtime/src/pgNotifyPublisher.ts`): above 7000 serialized bytes `propertyKey`
   becomes `null`, which tells consumers to refetch all links of the item. A publication problem never
@@ -220,6 +225,13 @@ A change to any of these paths must keep the order:
 - **Page documents:** `loadDocWithClient` and `mutateDocWithClient` lock the document's stored rows
   `FOR UPDATE`; a document is locked after the rows that precede it above.
 - **Trash cascade:** root row (`lockItemById`) → cascade rows → per-row hooks.
+- **Project tree edge write:** the caller's item row (`relation.set` only) → the relation definition's cardinality
+  lock → the tenant's projects-tree lock → the edge rows. A delete takes the same locks before it deletes the row.
+- **Project announcements:** the write's own locks (item rows, the cardinality lock of a content edge's definition) → the
+  tenant's projects-tree lock in shared mode → the read of the ancestors, held to `COMMIT`. A writer of a content edge
+  to a project, a trash and a restore of a project take it; a tree edge write holds it exclusively already. A writer
+  that holds it shared and then writes a tree edge asks for the exclusive lock behind the definition's lock and can
+  deadlock with a move; Postgres fails one (`40P01`) and an API write retries it.
 - **Pre-commit:** every lock of the transaction body → the search-flush advisory lock → the tenant's
   `mail_thread_change_counters` row → its `mail_thread_changes` rows. The counter row is held from the flush to
   `COMMIT` and only ever waited for by a transaction that already finished its body, so it closes no cycle.
@@ -239,7 +251,8 @@ A change to any of these paths must keep the order:
 
 | Key | Held by |
 |---|---|
-| `hashtextextended(relation_definition_id::text, 0)` | relation cardinality trigger on every edge insert; try-locked by protected relation admissions |
+| `hashtextextended(relation_definition_id::text, 0)` | relation cardinality trigger on every edge insert; the project tree guard (`projects/projectTreeGuard.ts`), blocking, on every write and delete of a tree edge and on the proposal pre-checks of one; try-locked by protected relation admissions |
+| `projects-tree:<tenant uuid>` | exclusive: every write of an edge of the project tree (`projects/projectTreeGuard.ts`), after the relation definition's lock above, to the end of the transaction. Shared: the ancestor announcements of a content edge to a project and of the trash or restore of a project (`projects/projectTreeInvalidation.ts`), to the end of the transaction. Tenant from `app_tenant_default()` only |
 | `trash-purge:v1:<tenant uuid>` | `purgeExpiredTrashSubtree`, from entry to end of transaction; tenant from `app_tenant_default()` only |
 | `pages-database:<tenant>` | first creation of the hidden Pages database |
 | search-flush class + tenant hash | pre-commit search-lane flush |

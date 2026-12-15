@@ -102,6 +102,48 @@ describe("excludeFacetConditions (issue #1759)", () => {
     expect(excludeFacetConditions(either, project)).toBe(either);
   });
 
+  it("takes a project-subtree condition as a condition on its relation property, as any other condition on a property", () => {
+    const project: FacetTarget = { kind: "property", key: "project" };
+    const inSubtree: FilterNode = { type: "relation_in_project_subtree", property: "project", value: companyId };
+    expect(excludeFacetConditions(inSubtree, project)).toBeUndefined();
+    expect(excludeFacetConditions({ type: "and", nodes: [done, inSubtree] }, project)).toEqual({
+      type: "and",
+      nodes: [done],
+    });
+    expect(excludeFacetConditions(inSubtree, status)).toBe(inSubtree);
+    expectRefusedOnFilter({ type: "or", nodes: [inSubtree, done] }, project);
+    expectRefusedOnFilter({ type: "not", node: inSubtree }, project);
+  });
+
+  it("takes a path-into-a-subtree condition as a condition on its path, for a path facet only", () => {
+    const eventProject: FacetTarget = { kind: "path", path: ["event", "project"] };
+    const inSubtree: FilterNode = {
+      type: "relation_path_in_project_subtree",
+      path: ["event", "project"],
+      value: companyId,
+    };
+    const otherPath: FilterNode = {
+      type: "relation_path_in_project_subtree",
+      path: ["event", "company"],
+      value: companyId,
+    };
+    const through: FilterNode = { type: "relation_path_contains", path: ["event", "project"], value: companyId };
+
+    expect(excludeFacetConditions(inSubtree, eventProject)).toBeUndefined();
+    expect(excludeFacetConditions({ type: "and", nodes: [done, inSubtree, through, otherPath] }, eventProject)).toEqual(
+      {
+        type: "and",
+        nodes: [done, otherPath],
+      },
+    );
+    expect(excludeFacetConditions(inSubtree, projectCompany)).toBe(inSubtree);
+    // It names no property of its own: a property facet never takes it for one, not even the first relation.
+    expect(excludeFacetConditions(inSubtree, { kind: "property", key: "event" })).toBe(inSubtree);
+    expect(excludeFacetConditions(inSubtree, status)).toBe(inSubtree);
+    expectRefusedOnFilter({ type: "or", nodes: [inSubtree, done] }, eventProject);
+    expectRefusedOnFilter({ type: "not", node: inSubtree }, eventProject);
+  });
+
   it("takes a relative-date condition as a condition on its start property only", () => {
     const interval: FilterNode = { type: "date_relative", property: "date", endProperty: "endDate", preset: "today" };
     expect(excludeFacetConditions(interval, { kind: "property", key: "date" })).toBeUndefined();

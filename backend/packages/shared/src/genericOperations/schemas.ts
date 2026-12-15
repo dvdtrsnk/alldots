@@ -671,7 +671,13 @@ export const RelationListInputSchema = z
   .strict();
 export type RelationListInput = z.infer<typeof RelationListInputSchema>;
 
-export const RelationRelatedInputSchema = z.object({ itemId: canonicalUuid }).strict();
+/**
+ * `includeSubprojects` (default `true`) matters for a project only: its collections then hold the records of its
+ * subprojects as well, and `false` limits them to the project's own.
+ */
+export const RelationRelatedInputSchema = z
+  .object({ itemId: canonicalUuid, includeSubprojects: z.boolean().optional() })
+  .strict();
 export type RelationRelatedInput = z.infer<typeof RelationRelatedInputSchema>;
 
 export const PageEnsureInputSchema = z.object({ itemId: canonicalUuid }).strict();

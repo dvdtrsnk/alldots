@@ -290,6 +290,9 @@ empties the write registries.
 - Realtime relation invalidations collapse to one final event per item, property key and counterpart
   database per transaction (`runAfterCommitKeyed`). The counterpart database is in the key because the
   realtime server withholds an event whose other end is closed.
+- A relation of a database to itself keeps both properties in that database, so an item can hold edges on
+  both sides. The cardinality pre-check of a proposed edge (`assertRelationTargetLinkableWithClient`) counts only
+  the edges the target holds on the side it would take.
 
 ### Values derived from a project
 
@@ -301,6 +304,169 @@ empties the write registries.
 - A change of a project's `company` edge queues `derivedValuesInvalidate`, which announces the
   project's live Events after commit (`derived/projectDerivedValueInvalidation.ts`).
 - An Inbox card offers no field for a value derived from the project.
+
+### The project tree
+
+Projects form a tree through a relation of the Projects database to itself. Content is never copied or rewritten for
+it: a task, file or event keeps its direct project, and a parent reads the union through its subtree at query time. The
+decision and its rejected alternatives are in
+[projects form a tree through a self relation](../adr/2026-12-14-projects-form-a-tree-through-a-self-relation-and-a-parent-reads-its-subtree.md).
+
+- **Relation.** `Projects.subprojects` (side A, many) and `Projects.parent` (side B, at most one) are the two
+  properties of one `one_to_many` system relation, seeded in `seed/seedTenDatabases.ts`. An edge is stored from the
+  parent (item A) to the child (item B), written through the choke point like any edge, so related counts, search and
+  realtime come with it. A move is one `relation.set` on `parent`, which replaces the edge in its own transaction;
+  `null` clears it. A project without a parent is a root, level 1.
+- **Guard** (`projects/projectTreeGuard.ts`, a relation edge write hook and delete hook in `domainWriteHooks.ts`). It
+  runs inside the write's own transaction for every writer and every path that writes an edge from either property,
+  `relation.put`, `relation.set`, `createRelationIfAbsent`, the move of edges and the pre-check of a proposal included.
+  It refuses with a `ValidationError` whose `details.code` is the first reason that applies, in this order:
+  `projectParentSelf`; `projectSystemNotNestable` (a project carrying `systemActive`, true or false, as parent or child;
+  `details.projectId`); `projectParentCycle` (the parent lies below the child); `projectDepthExceeded` (the parent's
+  chain plus the child's subtree passes `PROJECT_TREE_MAX_DEPTH` = 10 levels, `details.maxDepth`). It measures the
+  stored tree, trashed projects included: a trashed project keeps its edges, so a decision taken against live projects
+  alone would let a restore close a cycle or pass the limit. Removing an edge refuses nothing. The hooks run for every
+  edge write of every relation: the guard returns before any query unless the relation points back at its own database
+  under the key `subprojects` or `parent`, and the announcement hook of the *Realtime* bullet reads one statement to
+  find out whether the relation reaches Projects, and the tree only for an edge that does.
+- **Locks.** Before it reads an ancestor or a descendant the hook takes the definition's cardinality lock
+  (`relationsStore.lockRelationDefinition`, the key the trigger takes on insert) and then the tenant's tree lock
+  (`lockProjectTree`, `projects-tree:<tenant>`), both until commit. The delete hook takes the same two before the edge
+  row is deleted, so a move holds them from its first write. The guard relies on READ COMMITTED, the default of
+  `withTransaction`: a write that waited for the locks reads what the one before it committed, so of two moves that are
+  fine alone and not together the second is refused. A writer of a tree edge must not raise the isolation level, since
+  a snapshot taken before the wait would hide the other move. A writer of a tree edge holds the tree lock exclusively and
+  the definition lock beside it, so between two moves the tree lock excludes nothing the definition lock does not; it
+  states the invariant, and the guard stays correct if a writer ever skips the trigger's lock. It does exclude the
+  writers that announce a project's ancestors (*Realtime* below): they take the same lock in shared mode
+  (`lockProjectTreeShared`), without the definition lock, so a move waits for each of them to commit and each of them
+  waits for a move that has not.
+- **Subtree read** (`projects/projectTree.ts`). The subtree of a project is the project and every project reachable
+  below it through live projects: a walk follows an edge only to a project that is not trashed, so the children of a
+  trashed project read as top level and nest under it again when it is restored, with no write. The project the walk
+  starts from is not checked. The walk is bounded by 10 levels and by the ids already on its path, so a cycle in stored
+  edges, which no write leaves, ends it. This is one set-based statement and not the iterative walk of `getItemPath`.
+  The ancestor read (`listProjectAncestorIds`) follows the same rule upwards and ends at a trashed ancestor, and
+  `listLiveProjectAncestors` (`projects/projectAncestors.ts`) reads the live ancestors of many projects at once, with
+  their names when asked, in one statement and not one per project. Only the guard measures the stored tree, trashed
+  projects included.
+- **Filter** `relation_in_project_subtree` `{ property, value }`: `property` is a relation to Projects, `value` a project
+  id; it matches an item related to that project or to any project of its subtree, and counts an item related to
+  several of them once. It compiles to one uncorrelated `WITH RECURSIVE` (`ARRAY(...)`, evaluated once per statement),
+  restates `tenant_id` on every table, and leaves out an edge to a satellite of a disabled app module as the other
+  relation conditions do. It is validated in `shared/genericOperations/filterSort.ts` and `data/views/filterTree.ts`.
+  The condition through an intermediate item has a subtree form of its own, `relation_path_in_project_subtree`
+  `{ path: [property, property], value }` (`relation_path_contains` stays the exact form): hop 1 is a relation
+  property of the item to an intermediate item (`Transcripts.event`), hop 2 a relation property of the intermediate
+  item to Projects (`Events.project`), and it matches an item whose live intermediate item is related to the project
+  `value` or to any live project below it, counted once however many intermediate items or projects of the subtree it
+  names. It compiles to the two-hop structure of `relation_path_contains` with the end of the path in the same
+  uncorrelated subtree walk, restates `tenant_id` on the relation and item tables of the path and of the walk, and
+  for a reader leaves out an edge to a satellite at the intermediate item and at the project. A hop 2 that is not a relation to Projects is a
+  `validation_failed` on `filter`, as is a malformed path, which both schemas name `filter`. The properties of hop 2
+  carry their Projects flag and tree relation from the same query that reads the target relations
+  (`views/filterProperties.ts`), so no further query is made.
+- **Related collections** (`GET /api/items/:id/related`, operation `relation.related`, one input schema for REST, agent
+  tools and `/mcp`). A project reads its collections through its subtree: the input takes `includeSubprojects`, `true`
+  when absent, and `false` limits every row to the project's own records. The data layer reads a project's own records
+  unless its option `includeSubprojects` is `true`, which is how the delete impact reads, so a caller below the
+  operation states the scope it wants. A row counts the distinct live records related to the project or to a live
+  project below it through a relation property that points at Projects, each record once however many projects of the
+  subtree it names, and its `filter` is `relation_in_project_subtree` on those properties (`relation_contains` with
+  `false`); the response shape does not change. A trashed record counts nothing, and neither do a trashed subproject
+  and everything below it. For a reader a record related only to a satellite of a disabled app module in the subtree
+  counts nothing either, as the filter leaves that edge out, so a row's count equals what its filter selects. Because Projects relates to itself, a project has one Projects row, its subprojects: every
+  live descendant, or with `false` its live direct children, selected through `parent`. The property on side A is left
+  out of the properties that point at a project, so the parent is never a row, a project never counts itself, and a
+  project that has only a parent has no Projects row. The Transcripts row names a recording by its own `project` edge
+  and by its event's project (`Transcripts.event`, then `Events.project`), both through the subtree
+  (`relation_in_project_subtree` and `relation_path_in_project_subtree`; with `false`, `relation_contains` and
+  `relation_path_contains` on the project alone), so a recording that only an event of a subproject carries is in the
+  row of its parent, at any depth. Every row of a project, the Transcripts row included, equals the project's own row
+  plus the own rows of its descendants, each record once (`projectTreeRelated.test.ts` checks it for tasks, events,
+  files, health records, transcripts and people). A recording takes its event's project onto its own `project` edge while the value
+  link is on (`transcriptProjectFromEvent`); the path through the event is what finds a recording whose project was set
+  to another one, or cleared, by hand. The only other route that goes through an intermediate item is the company's
+  (`companyRoutes`: a record reaches a company through its project); it asks for the company of the project itself,
+  which a subproject does not inherit, so it has no subtree form. The Threads row has no filter; a client opens the
+  thread list by the project id. A record that is not a project, the satellite rule and the reader's access are read as for any
+  record.
+- **Other reads of a project's content** take the same `includeSubprojects`, `true` when absent: the mail thread list,
+  its delta and its facets (`GET /api/mail/threads`, `/changes`, `/facets`) and the transcript list
+  (`GET /api/transcripts?projectId=`). The parameter's contract is in
+  [edges-io-and-errors.md](edges-io-and-errors.md#subtree-scope-of-project-reads). A `projectId` matches what is related
+  to the project or to a live project below it, to ten levels, and `false` keeps the project's own; a subproject's view
+  is not widened upward, and a trashed `projectId` starts the walk all the same, so the content of its live descendants
+  is found. The thread facets, which take no project id, count each thread for its project and for every live ancestor
+  of it, so a parent whose subprojects hold threads shows a count; a trashed project and everything below it counts for
+  no ancestor. No agent read tool takes a project id as a filter on content: the project id an agent tool carries is the
+  identity of its run, its access is per project and database, and the generic reads scope content with a filter node,
+  `relation_in_project_subtree` among them. The run list `GET /api/agent-runs?projectItemId=` names the project whose
+  agent ran and is not widened. A write that creates content is never widened: an item created in the parent's detail
+  belongs to the parent.
+- **Delete impact.** `GET /api/items/:id/delete-impact` of a project carries a top-level number `subprojects`, its live
+  direct children, which become standalone when it is deleted. A trashed child, a grandchild and the project's own
+  parent are not counted, and a reader does not count a child that is a satellite of a disabled app module. The field is
+  absent for every other kind of item, and the agent's `item.delete` approval snapshot does not carry it. Its `related`
+  rows hold the project's own records and, in the Projects row, its direct children.
+- **Trash and status.** Trashing a project trashes no subproject. An edge to a trashed project is not live: its children
+  read as top level in every tree read (`listProjectAncestorIds`, `listProjectDescendantIds`, the subtree filter, the
+  `parent` expansion) and nest under it again when it is restored, with no write to an edge or an item. A permanent
+  purge of a project removes its edges with its `item_relations` rows; its children stay as roots and keep their own
+  subprojects. Closing, archiving or reopening a project writes nothing to its subprojects, and a subproject's status
+  writes nothing to its parent: no hook cascades through the tree.
+- **Wire payload.** A project carries its parent only when the read asks for it:
+  `GET /api/items/:id?include=relations&relations.parent=`, or `include.relations` of a database query. `parent` is the
+  one live parent as the target a `Tasks.project` expansion gives, and an empty list for a root and for a trashed
+  parent, with no marker. `subprojects` lists live children only, at most 50 per item with its key in
+  `relationsTruncated` beyond that, so a client builds the tree from each project's `parent` and never from
+  `subprojects`. An expansion takes at most 5 relation keys, so a bare `include=relations` on Projects is 400
+  `validation_failed` and a client names the keys it needs. A project is created under a parent by naming `parent`
+  among the relations of the create.
+- **Realtime** (`projects/projectTreeInvalidation.ts`, registered in `domainWriteHooks.ts` as an edge-changed hook, an
+  item delete hook and an item restore hook). The counts of a project's collections are derived when they are read and
+  stored nowhere, so a change below a project is announced to its ancestors and no ancestor row is written: no item
+  version or `updatedAt` moves, no `item` event is sent for an ancestor and no `ifVersion` of a client conflicts. After
+  commit, a thin `relation` invalidation goes to each live ancestor of the project end of an edge that is created or
+  deleted (a metadata update and a repeated create announce nothing); the edge's own announcement names its two ends as
+  for any edge. Three cases:
+  - a project set under a parent, moved or cleared, from either side: the ancestors of the old and of the new parent,
+    with the Projects database as counterpart and `subprojects` as property key. The project's own counts do not
+    change, so nothing is announced for its subtree;
+  - a record whose edge to a project changes (`Tasks.project`, `Files.projects`, a one-way relation), from either side:
+    the ancestors of the project, with the record's database as counterpart and the key of the property on the
+    project's side, `null` for a relation that has none; a record moved from project C to D announces the ancestors of
+    both;
+  - a trash or restore of a project that has a live parent: each live ancestor, with the Projects database as
+    counterpart, `subprojects` as key and `delete` or `put` as op. A project without a parent, or whose parent is
+    trashed, announces nothing. The trash or restore of a content record announces nothing to its project's ancestors.
+
+  The event has no `userId`, so it reaches every socket of the tenant, and, as every relation invalidation, no
+  `updatedAt`, so a client cannot drop it as an echo of a row that did not change; a client that holds a project's
+  related counts fetches them again. It names the counterpart database, so the closed-database gate decides it as it
+  decides the edge's own events. Events are queued with `runAfterCommitKeyed` under a namespace of their own, one per
+  ancestor, property key and counterpart database, the last registered kept, so a write that rolls back or that the
+  guard refuses announces nothing. The ancestors are read in the writer's transaction, under the tree lock taken in
+  shared mode (`lockProjectTreeShared`) and held to the commit, for an edge of the tree, a content edge, a trash and a
+  restore alike. A move of an ancestor holds the lock exclusively until it commits and announces after that, so the
+  writer either reads the chain the move left, or the move waits until the writer committed and announces after the
+  record is visible; either way every ancestor of the new chain is told about the record after it is committed. Without
+  the lock a move that committed between the read and the writer's commit would announce an ancestor the writer never
+  names, to a client that refetches before the record exists. The price is that a write of an edge to a project, or a
+  trash or restore of a project, waits for a move that has not committed, and a move waits for each of them. A
+  transaction that writes a content edge and then an edge of the tree holds the lock shared and asks for it exclusive;
+  two such transactions, or one and a move, can wait for each other, Postgres fails one with a deadlock (`40P01`) and an
+  API write retries it. Derived values need no announcement: a project's `company` is not
+  inherited, so only the project's own `company` edge queues `derivedValuesInvalidate`.
+- **Mail.** The tree only decides between matches; signals stay each project's own. The rules that read it are the
+  deepest of several signal matches on one ancestor chain, a company's topmost active project, the path of names in the
+  project triage, and the stamps that keep the delta of a subtree view of the thread list exact
+  ([Inherited values](domain-mail-and-inbox.md#inherited-values), [Project signals](domain-mail-and-inbox.md#project-signals),
+  [Thread list changes](domain-mail-and-inbox.md#thread-list-changes)).
+- **Not inherited, by design.** A subproject takes nothing from its parent but the place in the tree: not AGENT.md and
+  guidance, heartbeats, MCP grants, database grants, mail signals (domains, addresses, keywords), `company` (the
+  derived `Events.company` stays with the event's direct project), status and deadline. A parent's related People are
+  those of its whole subtree, each counted once, while the mail signals of a project are its own only.
 
 ### Value links
 
@@ -314,7 +480,8 @@ empties the write registries.
 
 - `getItemPath` (`data/chokePoint/itemReads.ts`) walks ancestors iteratively, per level: a missing
   ancestor ends the walk (no error), a repeated database id ends it (cycle guard), and the chain
-  length is capped. Follow this shape for any new hierarchy walk.
+  length is capped. Follow this shape for any new hierarchy walk, except where a set-based read needs the whole
+  subtree in one statement (*The project tree*).
 - `item_origins.capture_time_basis` says how `captured_at` is known: `inboxCapture` (a verified
   capture instant) or `unknown` (`captured_at` is null). Readers check the basis before treating the
   value as a capture instant.
@@ -405,6 +572,7 @@ empties the write registries.
   bytes are removed after commit, best-effort, in both storage roots.
 - A purge hook failure rolls back that call; the sweep logs it and continues. The tenant erase runs
   no purge hook.
+- Trashing a project trashes no subproject, and purging one leaves its children as roots (*The project tree*).
 - A closed database (one of a disabled app module, see *App modules*) has no trash for the person and none for the
   sweep, and neither has what hangs under one of its items: a Pages subpage hosted by an item of a closed database, an
   item of an inline database that such an item owns, and that inline database itself once it is archived. They belong to
@@ -554,9 +722,11 @@ stored, listed and announced like any other and decides only what a client offer
     `relation.list`, in an expansion at the top level and nested, in the counts of `item.related` (its route filters
     compile like any filter), among the values of a facet over a relation and in the groups of a count by a relation.
     The relation conditions of a filter (`relation_is_empty`, `relation_is_not_empty`, `relation_contains`,
-    `relation_not_contains` and `relation_path_contains`, through the intermediate item and the item the path ends
-    on) ignore such an edge too, so a filter, a facet and a count agree with the relations the reader reads. A project
-    that is a satellite is no source of a value link (`include=links`) and no project of the derived values
+    `relation_not_contains`, `relation_in_project_subtree`, `relation_path_contains` and
+    `relation_path_in_project_subtree`, through the intermediate item and the item the path ends on) ignore such an
+    edge too, so a filter, a facet and a count agree with the relations
+    the reader reads.
+    A project that is a satellite is no source of a value link (`include=links`) and no project of the derived values
     (`include=derived`): a derived Company that only it leads to is left out. The satellite itself answers `item.get`,
     `relation.list` and `item.related` with `null`, which the services turn into the 404 of an item that does not
     exist, and every page operation refuses its page and the pages below it as a missing item. That answer follows
@@ -625,9 +795,10 @@ stored, listed and announced like any other and decides only what a client offer
     a switch), so a `PATCH` does not wait for a path read that has passed the requested item and answers from the state
     it read.
   - Delete impact (`GET /api/items/:id/delete-impact`). `computeDeleteImpact` runs as the person: an item of a closed
-    database and a satellite are left out of every count and list, and the item itself, when it is in a closed
-    database or is a satellite, answers 404. It reads in one repeatable-read transaction that is not retried, so a
-    `PATCH /api/app-modules` that commits during the read can make it answer 503 `transaction_conflict`.
+    database and a satellite are left out of every count and list, a project's `subprojects` included, and the item
+    itself, when it is in a closed database or is a satellite, answers 404. It reads in one repeatable-read transaction
+    that is not retried, so a `PATCH /api/app-modules` that commits during the read can make it answer 503
+    `transaction_conflict`.
   - Blobs (`GET /api/blobs/:id`, `isBlobHeldOnlyByHiddenItems` in `blobs/closedBlobs.ts`). A blob answers 404, as an
     unknown blob does, when at least one item references it and every referencing item, live or trashed, lies in a
     closed database, is a satellite or lies under an item of a closed database or under a satellite (a Pages subpage, or

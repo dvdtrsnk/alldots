@@ -1,7 +1,8 @@
+import type { PoolClient } from "pg";
 import { z } from "zod";
 import { appModuleSatelliteHiddenSql } from "../appModules/closedAppModuleDatabases.js";
-import type { Queryable } from "../db/pool.js";
 import { ITEM_AUTOMATION_ERROR_CODES, ITEM_AUTOMATION_STATUSES } from "../library/itemAutomationStore.js";
+import { getProjectTreeDefinitionId, projectSubtreeIdsSql } from "../projects/projectTree.js";
 import { DEFAULT_TIMEZONE } from "../systemSettings.js";
 import { parseStoredMeetingNotes, renderMeetingNotes } from "./meetingNotesRendering.js";
 import { resolveTranscriptDisplayName, resolveTranscriptSuggestedName } from "./transcriptDisplayName.js";
@@ -15,6 +16,8 @@ export interface TranscriptListFilters {
   /** A speaker (`speakers`) or a participant (`people`) of the transcript. */
   personId: string | null;
   projectId: string | null;
+  /** With `projectId`: also the transcripts of every live project below it. `false` keeps the project's own. */
+  includeSubprojects: boolean;
   pairing: TranscriptPairing | null;
 }
 
@@ -53,10 +56,13 @@ const rowSchema = z.object({
 });
 
 /**
- * `GET /api/transcripts` as one SQL statement. Every relation endpoint counts only when it is a live
+ * `GET /api/transcripts` as one SQL statement, after one lookup of the project tree's relation definition when
+ * `filters.projectId` is set with `includeSubprojects`. Every relation endpoint counts only when it is a live
  * item of the expected database, so an unknown, foreign or trashed filter target yields an empty list; so does the
- * system project of a disabled app module (a satellite), which the person cannot see. The switches are read without a
- * lock, as the listings do; the route's gate holds them.
+ * system project of a disabled app module (a satellite), which the person cannot see. The project filter matches a
+ * transcript whose project edge reaches the project or, with `includeSubprojects`, a live project below it; a
+ * trashed project's own edge still matches nothing. The switches are read without a lock, as the listings do; the
+ * route's gate holds them.
  *
  * Pairing precedence: `processing` while processing; `none` on `error`; `event` with a live Event
  * edge; `awaitingEvent` (oldest card by `created_at`, id) when a `proposed`/`needsClarification`
@@ -71,7 +77,7 @@ const rowSchema = z.object({
  * both directions. Keyset cursor is `(date, id)`; `limit + 1` rows tell whether a page follows.
  */
 export async function listTranscriptsPage(
-  client: Queryable,
+  client: PoolClient,
   input: {
     limit: number;
     order: "asc" | "desc";
@@ -83,6 +89,11 @@ export async function listTranscriptsPage(
   // `direction` and `after` come from the closed union `input.order`, never from request text.
   const direction = input.order === "asc" ? "ASC" : "DESC";
   const after = input.order === "asc" ? ">" : "<";
+  // `$8` is the tree's relation definition, `null` for the project's own transcripts: the walk finds no edge to follow.
+  const projectTreeDefinitionId =
+    input.filters.projectId !== null && input.filters.includeSubprojects
+      ? await getProjectTreeDefinitionId(client)
+      : null;
   const result = await client.query<{ row: unknown }>(
     `
 WITH schema_ids AS (
@@ -127,7 +138,8 @@ WITH schema_ids AS (
   WHERE t.tenant_id = app_tenant_default() AND t.database_id = (SELECT transcripts FROM schema_ids) AND t.deleted_at IS NULL
     AND ($4::uuid IS NULL OR EXISTS (SELECT 1 FROM linked l WHERE l.key = 'event' AND l.transcript_id = t.id AND l.target_id = $4::uuid))
     AND ($5::uuid IS NULL OR EXISTS (SELECT 1 FROM linked l WHERE l.key IN ('speakers', 'people') AND l.transcript_id = t.id AND l.target_id = $5::uuid))
-    AND ($7::uuid IS NULL OR EXISTS (SELECT 1 FROM linked l WHERE l.key = 'project' AND l.transcript_id = t.id AND l.target_id = $7::uuid))
+    AND ($7::uuid IS NULL OR EXISTS (SELECT 1 FROM linked l WHERE l.key = 'project' AND l.transcript_id = t.id
+      AND l.target_id IN (${projectSubtreeIdsSql(8, 7)})))
 ), paired AS (
   SELECT b.*, event.id AS event_id, event.name AS event_name, awaiting.id AS awaiting_id,
     CASE WHEN b.properties->>'status' = 'processing' THEN 'processing'
@@ -209,6 +221,7 @@ ORDER BY p.sort_at IS NULL, p.sort_at ${direction}, p.id ${direction}
       input.filters.personId,
       input.filters.pairing,
       input.filters.projectId,
+      projectTreeDefinitionId,
     ],
   );
   const rows = result.rows.map((row) => rowSchema.parse(row.row));
