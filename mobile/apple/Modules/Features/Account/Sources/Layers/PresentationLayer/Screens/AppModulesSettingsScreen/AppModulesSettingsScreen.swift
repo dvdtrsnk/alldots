@@ -21,20 +21,6 @@ struct AppModulesSettingsScreen: View {
         content
             .navigationTitle(Text("modules.title", bundle: .module))
             .inlineNavigationTitle()
-            .confirmationDialog(
-                Text(verbatim: offTitle),
-                isPresented: confirmingOff,
-                titleVisibility: .visible,
-                actions: {
-                    Button { viewModel.confirmOff() } label: { Text("modules.off.confirm", bundle: .module) }
-                        .accessibilityIdentifier(AccountIdentifiers.modulesConfirmOff)
-                    Button(role: .cancel) { viewModel.cancelOff() } label: {
-                        Text("modules.off.cancel", bundle: .module)
-                    }
-                    .accessibilityIdentifier(AccountIdentifiers.modulesCancelOff)
-                },
-                message: { Text("modules.off.message", bundle: .module) }
-            )
             .alert(
                 Text("profile.failed.title", bundle: .module),
                 isPresented: Binding(
@@ -72,25 +58,25 @@ private extension AppModulesSettingsScreen {
         Form {
             Section {
                 ForEach(viewModel.state.modules, id: \.key) { module in
-                    AppModuleRow(module: module) { viewModel.set(module.key, enabled: $0) }
+                    AppModuleRow(
+                        module: module,
+                        confirmingOff: confirmingOff(module.key),
+                        onConfirmOff: viewModel.confirmOff
+                    ) { viewModel.set(module.key, enabled: $0) }
                 }
             }
         }
         .formStyle(.grouped)
     }
 
-    /// Open while the person has been asked to confirm switching an app module off.
-    var confirmingOff: Binding<Bool> {
+    /// Each native dialog is presented by the switch that requested it.
+    func confirmingOff(_ key: AppModuleKey) -> Binding<Bool> {
         Binding(
-            get: { viewModel.confirmingOff != nil },
-            set: { if !$0, viewModel.confirmingOff != nil { viewModel.cancelOff() } }
+            get: { viewModel.confirmingOff == key },
+            set: { if !$0, viewModel.confirmingOff == key { viewModel.cancelOff() } }
         )
     }
 
-    var offTitle: String {
-        guard let key = viewModel.confirmingOff else { return "" }
-        return String(format: String(localized: "modules.off.title", bundle: .module), locale: .current, key.name)
-    }
 }
 
 // MARK: - Preview

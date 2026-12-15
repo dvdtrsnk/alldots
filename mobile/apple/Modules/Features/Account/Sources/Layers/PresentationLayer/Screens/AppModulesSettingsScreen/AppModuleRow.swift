@@ -8,11 +8,13 @@ struct AppModuleRow: View {
 
     // MARK: - Dependencies
     let module: AppModuleSwitch
+    let confirmingOff: Binding<Bool>
+    let onConfirmOff: () -> Void
     let onChange: (Bool) -> Void
 
     // MARK: - Body
     var body: some View {
-        Toggle(isOn: Binding(get: { module.enabled }, set: onChange)) {
+        HStack(spacing: Theme.Spacing.medium) {
             HStack(spacing: Theme.Spacing.medium) {
                 Image(systemName: module.key.symbol)
                     .font(.callout)
@@ -27,16 +29,49 @@ struct AppModuleRow: View {
                         .foregroundStyle(Theme.Colors.secondaryText)
                 }
             }
+            Spacer(minLength: Theme.Spacing.small)
+            toggle
         }
+    }
+
+    private var toggle: some View {
+        Toggle(isOn: Binding(get: { module.enabled }, set: onChange)) {
+            Text(verbatim: module.key.name)
+        }
+        .labelsHidden()
         .accessibilityIdentifier(AccountIdentifiers.modulesSwitchPrefix + module.key.identifier)
+        .confirmationDialog(
+            Text(verbatim: offTitle),
+            isPresented: confirmingOff,
+            titleVisibility: .visible,
+            actions: {
+                Button(action: onConfirmOff) { Text("modules.off.confirm", bundle: .module) }
+                    .accessibilityIdentifier(AccountIdentifiers.modulesConfirmOff)
+                Button(role: .cancel) { confirmingOff.wrappedValue = false } label: {
+                    Text("modules.off.cancel", bundle: .module)
+                }
+                .accessibilityIdentifier(AccountIdentifiers.modulesCancelOff)
+            },
+            message: { Text("modules.off.message", bundle: .module) }
+        )
+    }
+
+    private var offTitle: String {
+        String(format: String(localized: "modules.off.title", bundle: .module), locale: .current, module.key.name)
     }
 }
 
 // MARK: - Preview
 #Preview {
     Form {
-        AppModuleRow(module: AppModuleSwitch(key: .books, enabled: true), onChange: { _ in })
-        AppModuleRow(module: AppModuleSwitch(key: .movies, enabled: false), onChange: { _ in })
+        AppModuleRow(
+            module: AppModuleSwitch(key: .books, enabled: true),
+            confirmingOff: .constant(false), onConfirmOff: {}, onChange: { _ in }
+        )
+        AppModuleRow(
+            module: AppModuleSwitch(key: .movies, enabled: false),
+            confirmingOff: .constant(false), onConfirmOff: {}, onChange: { _ in }
+        )
     }
     .formStyle(.grouped)
 }
