@@ -10,10 +10,6 @@ struct AppModulesSettingsScreen: View {
     // MARK: - Dependencies
     @StateObject private var viewModel: AppModulesSettingsViewModel
 
-    @Namespace private var confirmationTransition
-    @Environment(\.accessibilityReduceMotion)
-    private var reduceMotion
-
     // MARK: - Init
     /// `viewModel` runs once per screen, when SwiftUI creates the state object.
     init(viewModel: @autoclosure @escaping () -> AppModulesSettingsViewModel) {
@@ -25,9 +21,6 @@ struct AppModulesSettingsScreen: View {
         content
             .navigationTitle(Text("modules.title", bundle: .module))
             .inlineNavigationTitle()
-            .overlay { confirmation }
-            .animation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(response: 0.42, dampingFraction: 0.86),
-                       value: viewModel.confirmingOff)
             .alert(
                 Text("profile.failed.title", bundle: .module),
                 isPresented: Binding(
@@ -67,62 +60,23 @@ private extension AppModulesSettingsScreen {
                 ForEach(viewModel.state.modules, id: \.key) { module in
                     AppModuleRow(
                         module: module,
-                        confirmationTransition: reduceMotion ? nil : confirmationTransition,
-                        isConfirming: viewModel.confirmingOff == module.key
+                        confirmingOff: confirmingOff(module.key),
+                        onConfirmOff: viewModel.confirmOff
                     ) { viewModel.set(module.key, enabled: $0) }
                 }
             }
         }
         .formStyle(.grouped)
-        .disabled(viewModel.confirmingOff != nil)
-        .accessibilityHidden(viewModel.confirmingOff != nil)
     }
 
-    @ViewBuilder var confirmation: some View {
-        if let key = viewModel.confirmingOff {
-            ZStack {
-                Color.black.opacity(Theme.Opacity.dimmed)
-                    .ignoresSafeArea()
-                    .onTapGesture { viewModel.cancelOff() }
-                    .accessibilityHidden(true)
-                confirmationCard
-                    .background(Theme.Colors.card, in: RoundedRectangle(cornerRadius: Theme.Radius.card))
-                    .modifier(ModuleConfirmationGeometry(
-                        id: key.identifier, namespace: reduceMotion ? nil : confirmationTransition
-                    ))
-                    .padding(Theme.Spacing.large)
-            }
-            .transition(.opacity)
-        }
+    /// Each native dialog is presented by the switch that requested it.
+    func confirmingOff(_ key: AppModuleKey) -> Binding<Bool> {
+        Binding(
+            get: { viewModel.confirmingOff == key },
+            set: { if !$0, viewModel.confirmingOff == key { viewModel.cancelOff() } }
+        )
     }
 
-    var confirmationCard: some View {
-        VStack(spacing: Theme.Spacing.large) {
-            Text(verbatim: offTitle)
-                .font(Theme.Typography.title)
-                .accessibilityAddTraits(.isHeader)
-            Text("modules.off.message", bundle: .module)
-            Button { viewModel.confirmOff() } label: { Text("modules.off.confirm", bundle: .module) }
-                .buttonStyle(.borderedProminent)
-                .accessibilityIdentifier(AccountIdentifiers.modulesConfirmOff)
-            Button(role: .cancel) { viewModel.cancelOff() } label: {
-                Text("modules.off.cancel", bundle: .module)
-            }
-            .keyboardShortcut(.cancelAction)
-            .accessibilityIdentifier(AccountIdentifiers.modulesCancelOff)
-        }
-        .multilineTextAlignment(.center)
-        .padding(Theme.Spacing.large)
-        .frame(maxWidth: Theme.Layout.formWidth)
-        .accessibilityElement(children: .contain)
-        .accessibilityAddTraits(.isModal)
-        .accessibilityAction(.escape) { viewModel.cancelOff() }
-    }
-
-    var offTitle: String {
-        guard let key = viewModel.confirmingOff else { return "" }
-        return String(format: String(localized: "modules.off.title", bundle: .module), locale: .current, key.name)
-    }
 }
 
 // MARK: - Preview
