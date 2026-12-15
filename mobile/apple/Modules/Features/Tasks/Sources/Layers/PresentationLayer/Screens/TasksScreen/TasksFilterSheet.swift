@@ -91,6 +91,8 @@ private extension TasksFilterSheet {
                         choice.pick(option.id)
                         expanded = false
                     }
+                    .accessibilityLabel(Text(option.path.joined(separator: ", ")))
+                    .accessibilityValue(Text(verbatim: String(option.count)))
                 }
             },
             label: {

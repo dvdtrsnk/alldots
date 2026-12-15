@@ -59,11 +59,11 @@ final class SubprojectsCopyTests: XCTestCase {
     // MARK: - Close offer
     func testTheCloseOfferCountsTheActiveSubprojectsInEnglish() {
         XCTAssertEqual(
-            CloseOfferAlert.message(for: CloseOffer(status: .done, count: 1)),
+            CloseOfferAlert.message(for: CloseOffer(count: 1)),
             "1 subproject below this project is still active."
         )
         XCTAssertEqual(
-            CloseOfferAlert.message(for: CloseOffer(status: .archived, count: 3)),
+            CloseOfferAlert.message(for: CloseOffer(count: 3)),
             "3 subprojects below this project are still active."
         )
     }

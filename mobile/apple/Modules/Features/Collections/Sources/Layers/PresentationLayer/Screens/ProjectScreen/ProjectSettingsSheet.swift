@@ -43,6 +43,7 @@ struct ProjectSettingsSheet: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button(action: close) { Text("project.settings.done", bundle: .module) }
+                        .accessibilityIdentifier(CollectionsIdentifiers.projectSettingsDone)
                 }
             }
         }
@@ -88,6 +89,8 @@ private extension ProjectSettingsSheet {
                     .listRowButton()
                     .foregroundStyle(.primary)
                     .disabled(!status.editable)
+                    .accessibilityAddTraits(selectedStatus == option.key ? .isSelected : [])
+                    .accessibilityIdentifier(CollectionsIdentifiers.projectStatusPrefix + option.key)
                 }
             }
         }

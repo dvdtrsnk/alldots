@@ -72,7 +72,7 @@ struct CollectionDropProviders: Equatable {
 
 /// Proposes a move, not a copy, so the system draws no plus badge on the dragged row: the row leaves its section. What
 /// a drag carries can be read only after the drop is accepted, so a drop of rows from this same section is accepted
-/// too and moves nothing.
+/// too and moves nothing, except a project that lies under another, which leaves its parent.
 private struct CollectionSectionDropDelegate: DropDelegate {
 
     // MARK: - Dependencies

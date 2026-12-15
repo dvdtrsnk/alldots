@@ -70,6 +70,8 @@ private extension MailFilterSheet {
                         count: project.count,
                         selected: state.projectId == project.id
                     ) { send(.setProject(project.id)) }
+                    .accessibilityLabel(Text(project.path.joined(separator: ", ")))
+                    .accessibilityValue(Text(verbatim: String(project.count)))
                 }
             } header: {
                 Text("mail.filter.project", bundle: .module)

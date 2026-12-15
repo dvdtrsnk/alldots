@@ -62,7 +62,6 @@ private extension SubprojectsSection {
         .listRowButton()
         .foregroundStyle(.primary)
         .accessibilityLabel(Text(label(of: line)))
-        .accessibilityValue(Text(level(of: line)))
         .accessibilityIdentifier(CollectionsIdentifiers.subprojectPrefix + line.id)
     }
 
@@ -71,11 +70,6 @@ private extension SubprojectsSection {
         guard line.project.closed else { return line.project.title }
         let format = String(localized: "project.subproject.closed", bundle: .module)
         return String(format: format, locale: .current, line.project.title)
-    }
-
-    /// The level in the tree, counted from the top-level project as the list of projects counts it.
-    func level(of line: SubprojectLine) -> String {
-        String(format: String(localized: "collection.tree.level", bundle: .module), locale: .current, line.depth + 1)
     }
 
     /// The switch is on for "Only this project", which is the project not standing for its subprojects.

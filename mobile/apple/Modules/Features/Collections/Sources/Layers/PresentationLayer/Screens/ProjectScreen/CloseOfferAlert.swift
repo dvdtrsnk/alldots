@@ -14,9 +14,10 @@ struct CloseOfferAlert: ViewModifier {
 
     // MARK: - Body
     func body(content: Content) -> some View {
-        content.alert(
+        let shown = Self.isShown(isEnabled: isEnabled, project: project)
+        return content.alert(
             Text("project.closeOffer.title", bundle: .module),
-            isPresented: Binding(get: { isShown }, set: { _ in }),
+            isPresented: Binding(get: { shown }, set: { _ in }),
             presenting: project?.closeOffer
         ) { _ in
             Button { send(.project(.closeSubprojects)) } label: {
@@ -37,12 +38,10 @@ struct CloseOfferAlert: ViewModifier {
     static func message(for offer: CloseOffer) -> String {
         String(localized: "project.closeOffer.message \(offer.count)", bundle: .module)
     }
-}
 
-// MARK: - Private
-private extension CloseOfferAlert {
-
-    var isShown: Bool {
+    /// Whether the alert is up: the screen is on top, the project holds an offer and its subprojects are not being
+    /// closed.
+    static func isShown(isEnabled: Bool, project: ProjectView?) -> Bool {
         isEnabled && project?.closeOffer != nil && project?.closing == false
     }
 }

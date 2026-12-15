@@ -128,26 +128,8 @@ final class SharedItemMappingTests: XCTestCase {
         )
         XCTAssertEqual(mapped.subprojects.map(\.id), ["b", "c"])
         XCTAssertFalse(mapped.includeSubprojects)
-        XCTAssertEqual(mapped.closeOffer, CloseOffer(status: .archived, count: 3))
+        XCTAssertEqual(mapped.closeOffer, CloseOffer(count: 3))
         XCTAssertTrue(mapped.closing)
-    }
-
-    @MainActor
-    func testItemMapsTheCloseOfferOfDoneAndDropsOneItCannotWord() {
-        let offer = { (status: String) in
-            SharedItemScreenModel.project(
-                SharedSDK.ProjectView(
-                    parent: nil,
-                    subprojects: [],
-                    includeSubprojects: true,
-                    closeOffer: SharedSDK.CloseOffer(status: status, count: 1),
-                    closing: false
-                )
-            )
-        }
-        XCTAssertEqual(offer("done").closeOffer, CloseOffer(status: .done, count: 1))
-        XCTAssertNil(offer("inProgress").closeOffer)
-        XCTAssertNil(offer("done").parent)
     }
 
     @MainActor

@@ -155,6 +155,56 @@ extension SmokeFlowTests {
         try Self.moveToTopLevel(child, under: parent, in: app)
     }
 
+    /// Setting a project to done while a project below it is active offers to close that too, and each answer does what
+    /// it says: "Just this project" leaves the subproject as it was, and "Close subprojects too" closes it. It puts a
+    /// project of the session under another through "Move under...", sets both to in progress for the flow, and puts
+    /// their statuses and the tree back through the app, so it needs the same session and projects as the drag and is
+    /// skipped without them.
+    @MainActor
+    func testClosingAParentOffersToCloseItsSubprojectsToo() throws {
+        let app = try Self.openAllProjects()
+        let (child, parent) = try Self.leafProjects(in: app)
+        try Self.moveUnder(child, parent: parent, in: app)
+
+        // The page of the parent is opened again once the subproject is active, so that it loads that status.
+        Self.element(parent, in: app).tap()
+        let childStatus = try Self.setSubprojectStatus("inProgress", of: child, in: app)
+        Self.goBack(in: app, until: CollectionsIdentifiers.collectionScreen)
+        let parentRow = Self.element(parent, in: app)
+        XCTAssertTrue(parentRow.waitForExistence(timeout: 10), "The list must show the parent again")
+        parentRow.tap()
+        let subproject = Self.element(CollectionsIdentifiers.subprojectPrefix + Self.id(of: child), in: app)
+        XCTAssertTrue(subproject.waitForExistence(timeout: 15), "The parent must list the project under it")
+        let parentStatus = try Self.setStatus("inProgress", in: app)
+        let active = subproject.label
+
+        Self.setDone(closeSubprojects: false, in: app)
+        XCTAssertEqual(subproject.label, active, "\"Just this project\" must leave the subproject as it is")
+        XCTAssertEqual(
+            try Self.setSubprojectStatus("inProgress", of: child, in: app),
+            "inProgress",
+            "\"Just this project\" must leave the subproject active"
+        )
+
+        _ = try Self.setStatus("inProgress", in: app)
+        Self.setDone(closeSubprojects: true, in: app)
+        XCTAssertTrue(
+            Self.waitUntil { subproject.label != active },
+            "\"Close subprojects too\" must close the subproject"
+        )
+
+        // The parent goes first: while the subproject is closed, putting the parent back to done or archived offers
+        // nothing.
+        _ = try Self.setStatus(parentStatus, in: app)
+        XCTAssertEqual(
+            try Self.setSubprojectStatus(childStatus, of: child, in: app),
+            "done",
+            "\"Close subprojects too\" must set the subproject to the status of its parent"
+        )
+        Self.goBack(in: app, until: CollectionsIdentifiers.collectionScreen)
+        try Self.moveToTopLevel(child, under: parent, in: app)
+    }
+
     // MARK: - Helpers
     /// Puts the project `source` under `parent` through "Move under...", and waits for the parent's chevron.
     @MainActor
@@ -178,6 +228,75 @@ extension SmokeFlowTests {
         XCTAssertTrue(topLevel.waitForExistence(timeout: 5), "A project under another must offer \"Top level\"")
         topLevel.tap()
         XCTAssertTrue(waitUntil { !element(toggle(of: parent), in: app).exists }, "The project must leave its parent")
+    }
+
+    /// Sets the open project to done and answers the offer to close its subprojects too: with "Close subprojects too"
+    /// when `closeSubprojects` is true, otherwise with "Just this project".
+    @MainActor
+    private static func setDone(closeSubprojects: Bool, in app: XCUIApplication) {
+        openSettings(in: app)
+        let done = element(CollectionsIdentifiers.projectStatusPrefix + "done", in: app)
+        done.tap()
+        let confirm = element(CollectionsIdentifiers.closeOfferConfirm, in: app)
+        let dismiss = element(CollectionsIdentifiers.closeOfferDismiss, in: app)
+        XCTAssertTrue(dismiss.waitForExistence(timeout: 15), "Done with an active subproject must offer to close it")
+        XCTAssertTrue(confirm.exists, "The offer must offer to close the subprojects too")
+        (closeSubprojects ? confirm : dismiss).tap()
+        XCTAssertTrue(waitUntil { !confirm.exists && !dismiss.exists }, "The offer must go once it is answered")
+        XCTAssertTrue(waitUntil { done.isSelected }, "The project must be done whichever way the offer is answered")
+        closeSettings(in: app)
+    }
+
+    /// Sets the subproject `child` of the open project to `status` in its own settings, comes back to the open
+    /// project, and returns the status the subproject had.
+    @MainActor
+    private static func setSubprojectStatus(
+        _ status: String,
+        of child: String,
+        in app: XCUIApplication
+    ) throws -> String {
+        let subproject = element(CollectionsIdentifiers.subprojectPrefix + id(of: child), in: app)
+        XCTAssertTrue(subproject.waitForExistence(timeout: 15), "The open project must list the project under it")
+        scrollAboveTabBar(subproject, in: app)
+        subproject.tap()
+        let before = try setStatus(status, in: app)
+        goBack(in: app, until: CollectionsIdentifiers.projectSubprojects)
+        return before
+    }
+
+    /// Sets the open project to `status` in its settings, which close again, and returns the status it had.
+    @MainActor
+    private static func setStatus(_ status: String, in app: XCUIApplication) throws -> String {
+        openSettings(in: app)
+        let options = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH %@", CollectionsIdentifiers.projectStatusPrefix))
+        let chosen = try XCTUnwrap(options.allElementsBoundByIndex.first { $0.isSelected }, "A project has a status")
+        let before = String(chosen.identifier.dropFirst(CollectionsIdentifiers.projectStatusPrefix.count))
+        if before != status {
+            let option = element(CollectionsIdentifiers.projectStatusPrefix + status, in: app)
+            option.tap()
+            XCTAssertTrue(waitUntil { option.isSelected }, "The status must show as chosen once it is written")
+        }
+        closeSettings(in: app)
+        return before
+    }
+
+    /// Opens the settings of the open project, and waits for the statuses they offer.
+    @MainActor
+    private static func openSettings(in app: XCUIApplication) {
+        let settings = element(CollectionsIdentifiers.projectSettings, in: app)
+        XCTAssertTrue(settings.waitForExistence(timeout: 15), "A project must offer its settings")
+        settings.tap()
+        let done = element(CollectionsIdentifiers.projectStatusPrefix + "done", in: app)
+        XCTAssertTrue(done.waitForExistence(timeout: 10), "The settings must offer the statuses")
+    }
+
+    @MainActor
+    private static func closeSettings(in app: XCUIApplication) {
+        let done = element(CollectionsIdentifiers.projectSettingsDone, in: app)
+        XCTAssertTrue(done.waitForExistence(timeout: 10), "The settings must offer to close")
+        done.tap()
+        XCTAssertTrue(waitUntil { !done.exists }, "The settings must close")
     }
 
     /// Scrolls the page up until `element` lies above the floating tab bar, at most five times: the element counts as

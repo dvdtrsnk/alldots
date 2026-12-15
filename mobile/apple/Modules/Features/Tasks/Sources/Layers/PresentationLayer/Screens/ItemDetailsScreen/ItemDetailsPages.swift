@@ -34,6 +34,7 @@ struct ProjectPickerPage: View {
                             Text("details.noProject", bundle: .module).foregroundStyle(Color.primary)
                         }
                     }
+                    .listRowButton()
                     .accessibilityIdentifier(TasksIdentifiers.detailsProjectNone)
                     ForEach(state.projectChoices) { project in
                         Button { choose(project.id) } label: {
@@ -46,6 +47,7 @@ struct ProjectPickerPage: View {
                                 }
                             }
                         }
+                        .listRowButton()
                         .accessibilityLabel(Text(project.path.joined(separator: ", ")))
                         .accessibilityIdentifier(TasksIdentifiers.detailsProjectRowPrefix + project.id)
                     }

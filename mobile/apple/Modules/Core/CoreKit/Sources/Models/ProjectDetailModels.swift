@@ -31,22 +31,13 @@ public struct SubprojectLine: Equatable, Sendable, Identifiable {
     }
 }
 
-/// The status a project was just given that ends it.
-public enum ProjectCloseStatus: String, Equatable, Sendable {
-
-    case done
-    case archived
-}
-
-/// The offer to close the subprojects too: the project was set to `status` while `count` of the projects below it are
-/// still active.
+/// The offer to close the subprojects too, made after the project was set to done or archived: `count` of the
+/// projects below it are still active.
 public struct CloseOffer: Equatable, Sendable {
 
-    public let status: ProjectCloseStatus
     public let count: Int
 
-    public init(status: ProjectCloseStatus, count: Int) {
-        self.status = status
+    public init(count: Int) {
         self.count = count
     }
 }

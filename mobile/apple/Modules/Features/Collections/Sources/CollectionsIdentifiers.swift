@@ -65,6 +65,9 @@ enum CollectionsIdentifiers {
     /// Followed by the database id.
     static let relatedPrefix = "item.related."
     static let projectSettings = "project.settings"
+    /// Followed by the status key, e.g. `project.settings.status.done`: one of the statuses the settings offer.
+    static let projectStatusPrefix = "project.settings.status."
+    static let projectSettingsDone = "project.settings.done"
     static let projectMailSignals = "project.settings.mailSignals"
     static let projectTags = "project.tags"
     /// The line of a nested project that names its parent and opens it.

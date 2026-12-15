@@ -268,7 +268,7 @@ extension SharedItemScreenModel {
             parent: project.parent.map(line),
             subprojects: project.subprojects.map { SubprojectLine(project: line($0.project), depth: Int($0.depth)) },
             includeSubprojects: project.includeSubprojects,
-            closeOffer: project.closeOffer.flatMap(closeOffer),
+            closeOffer: project.closeOffer.map(closeOffer),
             closing: project.closing
         )
     }
@@ -277,9 +277,7 @@ extension SharedItemScreenModel {
         ProjectLine(id: line.id, title: line.title, color: line.color, closed: line.closed)
     }
 
-    /// The offer to close the subprojects too; nil when its status is not one the screen can word (`done` or
-    /// `archived`), because it cannot be put to the person.
-    static func closeOffer(_ offer: SharedSDK.CloseOffer) -> CloseOffer? {
-        ProjectCloseStatus(rawValue: offer.status).map { CloseOffer(status: $0, count: Int(offer.count)) }
+    static func closeOffer(_ offer: SharedSDK.CloseOffer) -> CloseOffer {
+        CloseOffer(count: Int(offer.count))
     }
 }

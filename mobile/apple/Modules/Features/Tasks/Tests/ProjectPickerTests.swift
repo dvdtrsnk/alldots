@@ -1,19 +1,10 @@
-import CoreKit
 import XCTest
 
 @testable import TasksFeature
 
 /// The project picker of a task or an event: the words of its page. What the search finds is the shared layer's
-/// (`ItemDetailsViewModelTest`), so the page is only checked to be translated.
+/// (`ItemDetailsProjectSearchTest`), so the page is only checked to be translated.
 final class ProjectPickerTests: XCTestCase {
-
-    // MARK: - Path
-    func testTwoProjectsOfOneNameAreToldApartByTheirPaths() {
-        let painting = ProjectRef(id: "b", title: "Painting", parentId: "a", ancestors: ["Renovation"])
-        let otherPainting = ProjectRef(id: "d", title: "Painting")
-        XCTAssertEqual(ProjectPath.text(painting.path), "Renovation > Painting")
-        XCTAssertEqual(ProjectPath.text(otherPainting.path), "Painting")
-    }
 
     // MARK: - Catalog
     func testTheWordsOfThePickerAreTranslatedToEnglishAndCzech() throws {
