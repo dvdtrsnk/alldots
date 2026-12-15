@@ -269,7 +269,7 @@ private fun MailThreadsState.afterSearch(result: RepositoryResult<MailSearchResu
             failure = null,
             refreshing = false,
             hasMore = false,
-            threads = result.value.threads.map { it.toItem(subtreeOf) },
+            threads = result.value.threads.map { it.toItem() },
             fromCache = false,
             remoteSearch = MailRemoteSearchSummary(
                 unindexed = result.value.remote.unindexed,
@@ -295,7 +295,11 @@ private fun MailThreadsState.afterMore(next: MailThreadList?): MailThreadsState 
     if (next == null) {
         copy(loadingMore = false, actionFailed = true, actionRefusal = null)
     } else {
-        copy(loadingMore = false, hasMore = next.nextCursor != null, threads = next.threads.map { it.toItem() })
+        copy(
+            loadingMore = false,
+            hasMore = next.nextCursor != null,
+            threads = next.threads.map { it.toItem(subtreeOf) },
+        )
     }
 
 private fun MailThreadsState.afterFacets(result: RepositoryResult<MailFacets>?): MailThreadsState = when (result) {

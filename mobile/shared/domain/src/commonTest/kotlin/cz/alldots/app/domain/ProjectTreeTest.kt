@@ -182,7 +182,7 @@ class ProjectTreeTest {
         assertNull(forest.refusalOfMove("a1", "a"))
     }
 
-    @Test fun `a project or parent the tree does not know is not judged`() {
+    @Test fun `a project or parent the tree does not know is refused only for what is known of it`() {
         assertNull(forest.refusalOfMove("unknown", "a"))
         assertNull(forest.refusalOfMove("a", "unknown"))
         assertEquals(ProjectTreeRefusal.OWN_PARENT, forest.refusalOfMove("unknown", "unknown"))

@@ -9,10 +9,13 @@ import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** The value of a read that came through, or a failure that names the [FailureKind] it carried. */
+/** The value of a read that came through; any other result fails the assertion. */
 private fun <T> RepositoryResult<T>.content(): T = assertIs<RepositoryResult.Content<T>>(this).value
 
-/** A [CollectionReads] over the Projects database whose pages, item and related answers a test scripts. */
+/**
+ * A [CollectionReads] over the Projects database whose pages and item answer a test scripts, and which records the
+ * queries and the related calls it is asked.
+ */
 private class ProjectReads(
     val pages: MutableList<RepositoryResult<CollectionPage>> = mutableListOf(),
     var itemAnswer: RepositoryResult<CollectionItem> = RepositoryResult.Content(treeItem("p")),

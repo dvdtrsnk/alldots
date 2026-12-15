@@ -15,7 +15,7 @@ import kotlin.test.assertTrue
 private val PARENT = treeProject("p1", "Parent project")
 private val CHILD = treeProject("p2", "Child project", parentId = "p1")
 private val OTHER = treeProject("p3", "Other project")
-private const val ADDED = "Change oil"
+private const val ADDED = "Added task"
 
 /**
  * A task added in the Tasks list of a project that has a subproject. It belongs to the project of the list the person
@@ -92,7 +92,7 @@ class TasksCreatedInSubtreeTest : MainDispatcherTest() {
         runTest(dispatcher) {
             val parent = openAndAdd("p1")
 
-            assertEquals(listOf("Change oil", "Child task", "Parent task"), parent.titles())
+            assertEquals(listOf(ADDED, "Child task", "Parent task"), parent.titles())
             assertEquals(
                 mapOf(ADDED to false, "Child task" to true, "Parent task" to false),
                 parent.rows().associate { it.title to it.fromSubproject },
@@ -110,7 +110,7 @@ class TasksCreatedInSubtreeTest : MainDispatcherTest() {
         runTest(dispatcher) {
             openAndAdd("p1")
 
-            assertEquals(listOf("Change oil", "Parent task"), open("p1", includeSubprojects = false).titles())
+            assertEquals(listOf(ADDED, "Parent task"), open("p1", includeSubprojects = false).titles())
         }
 
     @Test fun `a task added to a parent whose list leaves its subprojects out is written to the parent alone`() =
@@ -122,7 +122,7 @@ class TasksCreatedInSubtreeTest : MainDispatcherTest() {
 
             assertEquals(addedTo("p1"), work.created)
             assertOneEdge("p1")
-            assertEquals(listOf("Change oil", "Parent task"), parent.titles())
+            assertEquals(listOf(ADDED, "Parent task"), parent.titles())
         }
 
     @Test fun `a task added after the list was switched to only this project is the parent's and not a subproject's`() =
@@ -134,12 +134,12 @@ class TasksCreatedInSubtreeTest : MainDispatcherTest() {
 
             assertEquals(addedTo("p1"), work.created)
             assertOneEdge("p1")
-            assertEquals(listOf("Change oil", "Parent task"), parent.titles())
+            assertEquals(listOf(ADDED, "Parent task"), parent.titles())
 
             parent.onAction(TasksAction.SetIncludeSubprojects(true))
 
             assertFalse(parent.row(ADDED).fromSubproject)
-            assertEquals(listOf("Change oil", "Child task", "Parent task"), parent.titles())
+            assertEquals(listOf(ADDED, "Child task", "Parent task"), parent.titles())
         }
 
     @Test fun `a task added to a parent with only this project on is not in the list of its subproject`() =
@@ -163,7 +163,7 @@ class TasksCreatedInSubtreeTest : MainDispatcherTest() {
     @Test fun `the task added to a subproject shows in the list of the subproject as its own`() = runTest(dispatcher) {
         val child = openAndAdd("p2")
 
-        assertEquals(listOf("Change oil", "Child task"), child.titles())
+        assertEquals(listOf(ADDED, "Child task"), child.titles())
         assertTrue(child.rows().none { it.fromSubproject })
         assertEquals("Child project", child.row(ADDED).projectTitle)
     }
@@ -174,7 +174,7 @@ class TasksCreatedInSubtreeTest : MainDispatcherTest() {
 
             val parent = open("p1")
 
-            assertEquals(listOf("Change oil", "Child task", "Parent task"), parent.titles())
+            assertEquals(listOf(ADDED, "Child task", "Parent task"), parent.titles())
             assertTrue(parent.row(ADDED).fromSubproject)
             assertEquals("Child project", parent.row(ADDED).projectTitle)
         }
@@ -192,9 +192,9 @@ class TasksCreatedInSubtreeTest : MainDispatcherTest() {
 
             assertEquals(addedTo("p2"), work.created)
             assertOneEdge("p2")
-            assertEquals(listOf("Change oil", "Child task"), child.titles())
+            assertEquals(listOf(ADDED, "Child task"), child.titles())
             assertEquals(listOf("Parent task"), open("p1", includeSubprojects = false).titles())
-            assertEquals(listOf("Change oil", "Child task", "Parent task"), open("p1").titles())
+            assertEquals(listOf(ADDED, "Child task", "Parent task"), open("p1").titles())
         }
 
     @Test fun `a task added after the list was filtered to a subproject is the subproject's`() = runTest(dispatcher) {
@@ -205,7 +205,7 @@ class TasksCreatedInSubtreeTest : MainDispatcherTest() {
 
         assertEquals(addedTo("p2"), work.created)
         assertOneEdge("p2")
-        assertEquals(listOf("Change oil", "Child task"), parent.titles())
+        assertEquals(listOf(ADDED, "Child task"), parent.titles())
     }
 
     @Test fun `a task added after the project filter was cleared belongs to no project, whatever its subprojects`() =

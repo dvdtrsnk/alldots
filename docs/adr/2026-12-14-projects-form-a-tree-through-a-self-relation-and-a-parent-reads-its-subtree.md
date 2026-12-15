@@ -250,7 +250,8 @@ and Android screens only render them
   mail threads (`MailThreadItem.fromSubproject`). The list names the project it stands for (`subtreeOf`: the project
   of the target, or the project of the mail list, and only while `includeSubprojects` is on), because a filter is
   opaque to the screen and the chip needs the project to compare with. An item tied to the project and to a subproject
-  is the project's own and shows no chip. The chip is one view (`SubprojectChip`) for the three lists.
+  is the project's own and shows no chip. The rows of a mail search show none either: the search covers the mailbox,
+  not the project. The chip is one view (`SubprojectChip`) for the three lists.
 - **The project filters show the path, and the project picker searches by it.** The Tasks and the mail filter list each
   project with the names above it, so two projects of the same name are told apart; these filter lists have no search
   field of their own. The project picker of a task or an event does search, by any name of the path, in the shared

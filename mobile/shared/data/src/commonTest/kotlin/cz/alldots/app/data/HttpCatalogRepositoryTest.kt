@@ -156,7 +156,7 @@ class HttpCatalogRepositoryTest {
     }
 
     @Test
-    fun aSystemProjectIsNotInThePickerButIsInTheTree() = runTest {
+    fun aSystemProjectIsNotInThePicker() = runTest {
         val data = work { nested(it) }
 
         val projects = assertIs<RepositoryResult.Content<List<ProjectRef>>>(data.catalog.projects()).value

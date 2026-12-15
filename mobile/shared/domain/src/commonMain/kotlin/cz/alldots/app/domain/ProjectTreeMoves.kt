@@ -5,8 +5,9 @@ import cz.alldots.app.core.ProjectTreeRefusal
 /**
  * Why [projectId] cannot be put under [parentId] (`null`, a top-level project, is always allowed), by the server's own
  * order of checks: itself, a system project on either side, a parent that lies below it, a tree that would pass
- * [PROJECT_TREE_MAX_DEPTH]. A project the tree does not know is not judged. Moving a project under the parent it
- * already has is no refusal.
+ * [PROJECT_TREE_MAX_DEPTH]. The cycle check needs both projects in the tree; a project or parent the tree does not
+ * know is otherwise judged by what is known of it: a parent that is the project itself, a system project on either
+ * side, the level of the parent. Moving a project under the parent it already has is no refusal.
  */
 fun ProjectTree.refusalOfMove(projectId: String, parentId: String?): ProjectTreeRefusal? {
     val project = node(projectId)

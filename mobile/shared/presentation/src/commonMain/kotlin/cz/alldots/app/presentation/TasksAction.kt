@@ -11,8 +11,8 @@ sealed interface TasksAction {
     data class SetFlaggedOnly(val flaggedOnly: Boolean) : TasksAction
 
     /**
-     * Whether the chosen project stands for its subprojects too (`true`) or only itself ("Only this project"); it
-     * changes nothing while no project is chosen.
+     * Whether a project stands for its subprojects too (`true`) or only itself ("Only this project"); the tasks of the
+     * chosen project and the count beside each project of the filter follow it.
      */
     data class SetIncludeSubprojects(val include: Boolean) : TasksAction
     data object ClearFilters : TasksAction

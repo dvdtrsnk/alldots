@@ -3,6 +3,7 @@ package cz.alldots.app.presentation
 import cz.alldots.app.domain.CollectionDatabase
 import cz.alldots.app.domain.CollectionItem
 import cz.alldots.app.domain.FieldValue
+import cz.alldots.app.domain.PROJECTS_DATABASE_KEY
 import cz.alldots.app.domain.PropertyKind
 import cz.alldots.app.domain.RelationTarget
 
@@ -38,8 +39,6 @@ internal fun CollectionItem.toRow(database: CollectionDatabase, subtreeOf: Strin
     )
 }
 
-private const val PROJECTS_KEY = "projects"
-
 /**
  * The project [this] is tied to when it is not tied to [subtreeOf] itself, which for an item in the list of that
  * project's subtree can only be one below it; `null` for a list that is not one, for an item of the project's own and
@@ -49,7 +48,7 @@ private fun CollectionItem.subprojectOf(database: CollectionDatabase, subtreeOf:
     if (subtreeOf == null) return null
     val projects = database.contextRelations()
         .flatMap { (values[it.key] as? FieldValue.Targets)?.targets.orEmpty() }
-        .filter { it.databaseKey == PROJECTS_KEY }
+        .filter { it.databaseKey == PROJECTS_DATABASE_KEY }
     return projects.takeIf { tied -> tied.none { it.id == subtreeOf } }?.firstOrNull()
 }
 

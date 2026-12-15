@@ -1,9 +1,7 @@
 package cz.alldots.app.presentation
 
 import cz.alldots.app.core.FailureKind
-import cz.alldots.app.domain.CollectionDatabase
 import cz.alldots.app.domain.CollectionItem
-import cz.alldots.app.domain.CollectionSchema
 import cz.alldots.app.domain.DeleteImpact
 import cz.alldots.app.domain.FieldValue
 import cz.alldots.app.domain.RepositoryResult
@@ -17,9 +15,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-
-private fun CollectionSchema.with(database: CollectionDatabase) =
-    copy(databases = databases.map { if (it.key == database.key) database else it })
 
 /** The detail of a project: where it sits in the tree, what it counts, and closing what is below it. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -36,7 +31,7 @@ class ItemProjectTest : MainDispatcherTest() {
         listOf(parentProject, childProject, grandchildProject, closedChild, otherProject)
 
     private fun TestScope.open(id: String = "a"): ItemViewModel {
-        fake.schemaAnswer = { RepositoryResult.Content(testSchema.with(nestedProjectsDb)) }
+        fake.schemaAnswer = { RepositoryResult.Content(testSchema.withDatabase(nestedProjectsDb)) }
         fake.itemAnswer = { requested -> everyone.first { it.id == requested }.let { RepositoryResult.Content(it) } }
         fake.queryAnswer = { _, _ -> page(*everyone.toTypedArray()) }
         val vm = factory.itemViewModel(id, "projects")
@@ -98,7 +93,7 @@ class ItemProjectTest : MainDispatcherTest() {
 
     @Test fun `a project whose list of projects fails to read is still a detail without its project view`() =
         runTest(dispatcher) {
-            fake.schemaAnswer = { RepositoryResult.Content(testSchema.with(nestedProjectsDb)) }
+            fake.schemaAnswer = { RepositoryResult.Content(testSchema.withDatabase(nestedProjectsDb)) }
             fake.itemAnswer = { RepositoryResult.Content(parentProject) }
             fake.queryAnswer = { _, _ -> failure(FailureKind.UNAVAILABLE) }
 
@@ -276,7 +271,7 @@ class ItemProjectTest : MainDispatcherTest() {
     }
 
     @Test fun `a status write of a project whose projects could not be read offers nothing`() = runTest(dispatcher) {
-        fake.schemaAnswer = { RepositoryResult.Content(testSchema.with(nestedProjectsDb)) }
+        fake.schemaAnswer = { RepositoryResult.Content(testSchema.withDatabase(nestedProjectsDb)) }
         fake.itemAnswer = { RepositoryResult.Content(parentProject) }
         fake.queryAnswer = { _, _ -> failure(FailureKind.UNAVAILABLE) }
         val vm = factory.itemViewModel("a", "projects")

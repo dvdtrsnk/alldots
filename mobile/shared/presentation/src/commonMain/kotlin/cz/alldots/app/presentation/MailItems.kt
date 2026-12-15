@@ -22,7 +22,10 @@ internal suspend fun <T> mailAttempt(call: suspend () -> RepositoryResult<T>): R
     null
 }
 
-/** The row of [this]; [subtreeOf] is the project whose subprojects' threads the list holds too, if it is such a list. */
+/**
+ * The row of [this]; [subtreeOf] is the project whose subprojects' threads the list holds too, if it is such a list (a
+ * search is not).
+ */
 internal fun MailThreadSummary.toItem(subtreeOf: String? = null) = MailThreadItem(
     threadId = threadId,
     subject = subject,

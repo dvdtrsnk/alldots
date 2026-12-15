@@ -144,14 +144,15 @@ class TasksSubprojectsTest : MainDispatcherTest() {
         vm.close()
     }
 
-    @Test fun `a task with no project is never from a subproject of the chosen one`() = runTest(dispatcher) {
-        val vm = tasks(TasksStart(projectId = "p-child"))
-        runCurrent()
+    @Test fun `a task of the chosen project itself is not from a subproject even when the project has a parent`() =
+        runTest(dispatcher) {
+            val vm = tasks(TasksStart(projectId = "p-child"))
+            runCurrent()
 
-        assertEquals(listOf("child"), vm.ids())
-        assertFalse(vm.rows().single().fromSubproject)
-        vm.close()
-    }
+            assertEquals(listOf("child"), vm.ids())
+            assertFalse(vm.rows().single().fromSubproject)
+            vm.close()
+        }
 
     @Test fun `clearing the filters leaves the choice of the subprojects as it is`() = runTest(dispatcher) {
         val vm = tasks(TasksStart(projectId = "p-parent"))

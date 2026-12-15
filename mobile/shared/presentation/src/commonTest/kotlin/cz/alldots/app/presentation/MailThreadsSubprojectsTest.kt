@@ -1,6 +1,8 @@
 package cz.alldots.app.presentation
 
 import cz.alldots.app.domain.MailBox
+import cz.alldots.app.domain.MailFacetOption
+import cz.alldots.app.domain.MailFacets
 import cz.alldots.app.domain.MailNamedRef
 import cz.alldots.app.domain.MailThreadList
 import cz.alldots.app.domain.MailThreadPage
@@ -154,14 +156,11 @@ class MailThreadsSubprojectsTest : MainDispatcherTest() {
 
     // The thread of a subproject, told from the project's own.
 
+    private fun threadOf(id: String, projectId: String?) =
+        mailThread(id).copy(project = projectId?.let { MailNamedRef(it, "Project $it") })
+
     private fun threadsOf(vararg projectIds: String?) = MailCall<MailThreadQuery, MailThreadPage>(
-        mailContent(
-            mailPage(
-                *projectIds.mapIndexed { index, id ->
-                    mailThread("t$index").copy(project = id?.let { MailNamedRef(it, "Project $it") })
-                }.toTypedArray(),
-            ),
-        ),
+        mailContent(mailPage(*projectIds.mapIndexed { index, id -> threadOf("t$index", id) }.toTypedArray())),
     )
 
     private fun MailThreadsViewModel.marks() = state.value.threads.map { it.fromSubproject }
@@ -194,6 +193,41 @@ class MailThreadsSubprojectsTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `the rows of every page carry the mark once more rows are loaded`() = runTest(dispatcher) {
+        val mail = ScriptedMailRepository(
+            threads = MailCall(
+                mailContent(mailPage(threadOf("t0", "pr1"), threadOf("t1", "pr0"), next = "c1")),
+                mailContent(mailPage(threadOf("t2", "pr2"), threadOf("t3", "pr0"))),
+            ),
+        )
+        val vm = viewModel(mail, MailListStart(projectId = "pr0"))
+        runCurrent()
+        assertEquals(listOf(true, false), vm.marks())
+
+        vm.onAction(MailThreadsAction.LoadMore)
+        runCurrent()
+
+        assertEquals(listOf("t0", "t1", "t2", "t3"), vm.state.value.threads.map { it.threadId })
+        assertEquals(listOf(true, false, true, false), vm.marks())
+        vm.close()
+    }
+
+    @Test fun `a search in the list of a project marks no thread because it is not scoped to the project`() =
+        runTest(dispatcher) {
+            val mail = ScriptedMailRepository(
+                searches = MailCall(mailContent(mailSearch(threadOf("s0", "pr1"), threadOf("s1", "elsewhere")))),
+            )
+            val vm = viewModel(mail, MailListStart(projectId = "pr0"))
+            runCurrent()
+
+            vm.onAction(MailThreadsAction.Search("invoice"))
+            runCurrent()
+
+            assertEquals(listOf("s0", "s1"), vm.state.value.threads.map { it.threadId })
+            assertEquals(listOf(false, false), vm.marks())
+            vm.close()
+        }
+
     @Test fun `the kept rows shown before the answer carry the mark too`() = runTest(dispatcher) {
         val query = MailThreadQuery(projectId = "pr0", includeSubprojects = true)
         val keptRows = MailThreadList(
@@ -208,6 +242,25 @@ class MailThreadsSubprojectsTest : MainDispatcherTest() {
         runCurrent()
 
         assertEquals(true, vm.state.value.threads.first().fromSubproject)
+        vm.close()
+    }
+
+    @Test fun `each project of the filter carries the names above it`() = runTest(dispatcher) {
+        val facets = MailFacets(
+            total = 4,
+            projectsTotal = 2,
+            projects = listOf(
+                MailFacetOption("pr0", "Parent project", null, 3),
+                MailFacetOption("pr1", "Child project", null, 1, ancestors = listOf("Parent project")),
+            ),
+        )
+        val vm = viewModel(ScriptedMailRepository(facets = MailCall(mailContent(facets))), MailListStart())
+        runCurrent()
+
+        assertEquals(
+            listOf("pr0" to emptyList(), "pr1" to listOf("Parent project")),
+            vm.state.value.facets.projects.map { it.id to it.ancestors },
+        )
         vm.close()
     }
 }

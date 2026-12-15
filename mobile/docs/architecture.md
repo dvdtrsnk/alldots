@@ -888,7 +888,8 @@ _Mobile_ section).
   (`SubprojectChip`): a `TaskRow` has `fromSubproject`, a `CollectionRow` of a related list has `subproject` and
   `subprojectColor`, a `MailThreadItem` has `fromSubproject`. The collection rows and the mail threads learn the
   project the list stands for from `subtreeOf` (`CollectionConfig`, `MailThreadsState`), since a filter is opaque to the
-  presentation layer; an item tied to that project and to a subproject is the project's own and has no chip. The notes
+  presentation layer; an item tied to that project and to a subproject is the project's own and has no chip, and the
+  rows of a mail search have none, since the search covers the mailbox, not the project. The notes
   of a project are never merged, so `showProjectNotes` has no flag, and a task added from a project's list belongs to
   that project.
 - The delete impact of a project (`DeleteImpact.subprojects`) is the one place that says how many subprojects the delete

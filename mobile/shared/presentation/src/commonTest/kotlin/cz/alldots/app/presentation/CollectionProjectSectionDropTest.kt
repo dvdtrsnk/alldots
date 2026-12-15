@@ -178,6 +178,33 @@ class CollectionProjectSectionDropTest : ProjectSectionsTestBase() {
             vm.close()
         }
 
+    @Test fun `a nested project dropped on a section whose value it already holds only leaves its parent`() =
+        runTest(dispatcher) {
+            val parent = treeProject("p1", "Parent project", tags = listOf("a", "b"))
+            all = listOf(parent, childProject, grandchildProject, otherProject)
+            matching = listOf(parent, childProject, otherProject)
+            val vm = open()
+            val cleared = treeProject("p2", "Child project", tags = listOf("a"))
+            all = listOf(parent, cleared, grandchildProject, otherProject)
+            matching = listOf(parent, cleared, otherProject)
+
+            vm.moveToSection("p2", "b", "a")
+            runCurrent()
+
+            assertEquals(listOf("parent:p2:null"), fake.writeOrder)
+            assertTrue(fake.updates.isEmpty())
+            assertEquals(
+                listOf(
+                    SECTION_A to listOf("p1@0", "p2@0"),
+                    SECTION_B to listOf("p1@0"),
+                    UNSORTED to listOf("p4@0"),
+                ),
+                vm.layout(),
+            )
+            assertNull(vm.state.value.writeFailure)
+            vm.close()
+        }
+
     @Test fun `a tagged project dropped on the unsorted section that shows it under its parent keeps its tags`() =
         runTest(dispatcher) {
             val untaggedParent = treeProject("p1", "Parent project")

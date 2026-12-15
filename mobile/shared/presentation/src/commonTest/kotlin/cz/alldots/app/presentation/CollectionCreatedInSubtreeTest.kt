@@ -15,7 +15,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-private const val ADDED = "Change oil"
+private const val ADDED = "Added task"
 
 /** What [FakeCollections.create] records for a task [ADDED] to [projectId]: one write with one relation. */
 private fun createdIn(projectId: String) =
@@ -115,7 +115,7 @@ class CollectionCreatedInSubtreeTest : ProjectSectionsTestBase() {
         runTest(dispatcher) {
             val parent = createIn("p1", includeSubprojects = true)
 
-            assertEquals(listOf("Change oil", "Child task", "Grandchild task", "Parent task"), parent.titles())
+            assertEquals(listOf(ADDED, "Child task", "Grandchild task", "Parent task"), parent.titles())
             assertEquals(
                 mapOf(
                     ADDED to null,
@@ -138,7 +138,7 @@ class CollectionCreatedInSubtreeTest : ProjectSectionsTestBase() {
         runTest(dispatcher) {
             createIn("p1", includeSubprojects = true)
 
-            assertEquals(listOf("Change oil", "Parent task"), openList("p1", includeSubprojects = false).titles())
+            assertEquals(listOf(ADDED, "Parent task"), openList("p1", includeSubprojects = false).titles())
         }
 
     @Test fun `a task created in the list of a parent that leaves its subprojects out is written to the parent`() =
@@ -146,10 +146,10 @@ class CollectionCreatedInSubtreeTest : ProjectSectionsTestBase() {
             val parent = createIn("p1", includeSubprojects = false)
 
             assertWrittenOnlyTo("p1")
-            assertEquals(listOf("Change oil", "Parent task"), parent.titles())
+            assertEquals(listOf(ADDED, "Parent task"), parent.titles())
             assertEquals(listOf("Child task", "Grandchild task"), openList("p2", includeSubprojects = true).titles())
             assertEquals(
-                listOf("Change oil", "Child task", "Grandchild task", "Parent task"),
+                listOf(ADDED, "Child task", "Grandchild task", "Parent task"),
                 openList("p1", includeSubprojects = true).titles(),
             )
         }
@@ -169,12 +169,12 @@ class CollectionCreatedInSubtreeTest : ProjectSectionsTestBase() {
         runTest(dispatcher) {
             val child = createIn("p2", includeSubprojects = true)
 
-            assertEquals(listOf("Change oil", "Child task", "Grandchild task"), child.titles())
+            assertEquals(listOf(ADDED, "Child task", "Grandchild task"), child.titles())
             assertEquals(null, child.chips().getValue(ADDED))
 
             val parent = openList("p1", includeSubprojects = true)
 
-            assertEquals(listOf("Change oil", "Child task", "Grandchild task", "Parent task"), parent.titles())
+            assertEquals(listOf(ADDED, "Child task", "Grandchild task", "Parent task"), parent.titles())
             assertEquals("Child project", parent.chips().getValue(ADDED))
         }
 
@@ -190,10 +190,10 @@ class CollectionCreatedInSubtreeTest : ProjectSectionsTestBase() {
             val child = createIn("p2", includeSubprojects = false)
 
             assertWrittenOnlyTo("p2")
-            assertEquals(listOf("Change oil", "Child task"), child.titles())
+            assertEquals(listOf(ADDED, "Child task"), child.titles())
             assertEquals(listOf("Parent task"), openList("p1", includeSubprojects = false).titles())
             assertEquals(
-                listOf("Change oil", "Child task", "Grandchild task", "Parent task"),
+                listOf(ADDED, "Child task", "Grandchild task", "Parent task"),
                 openList("p1", includeSubprojects = true).titles(),
             )
         }

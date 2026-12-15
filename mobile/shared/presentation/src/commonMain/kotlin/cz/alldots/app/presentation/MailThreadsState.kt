@@ -25,7 +25,10 @@ data class MailThreadItem(
     val projectName: String?,
     val companyName: String?,
     val hasSempDraft: Boolean,
-    /** The thread belongs to a project below the one the list is of, whose name [projectName] is. */
+    /**
+     * The thread belongs to a project below the one the list is of, whose name [projectName] is. A row of a search is
+     * never marked: the search is not scoped to a project.
+     */
     val fromSubproject: Boolean = false,
 )
 
