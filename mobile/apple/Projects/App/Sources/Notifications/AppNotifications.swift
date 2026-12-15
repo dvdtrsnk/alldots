@@ -30,7 +30,10 @@ final class AppNotifications {
     private let service: any DeviceNotificationService
     private let alarms: any SleepAlarmService
     private let taskAlarms: any TaskAlarmService
+    private let preferences: any AppPreferencesService
     private let center: any LocalNotificationCenter
+    /// The device's copy of the Sleep Focus switch, which the alarm's Stop button reads without a connection.
+    private let modeOff: SleepModeOff
     /// The wake missions and the sleep alarm sync of the device, which this owner gives to every scene.
     let deviceServices: DeviceServices
     private let environment: PushEnvironment
@@ -67,19 +70,21 @@ final class AppNotifications {
     /// What listens for changes of the kept data and of the device's clock, once `watchForChanges()` started it.
     private var watchers: [Task<Void, Never>] = []
     private var clockChanges: AnyCancellable?
-    /// What listens for the person's changes of the shortcut triggers.
-    private var triggerChanges: AnyCancellable?
     /// The wait after the last change of the kept data.
     private var pendingChange: Task<Void, Never>?
+    /// The wait after the last change of the preferences the device holds.
+    private var pendingPreferences: Task<Void, Never>?
 
     // MARK: - Init
     init(
         service: any DeviceNotificationService,
         alarms: any SleepAlarmService,
         taskAlarms: any TaskAlarmService,
+        preferences: any AppPreferencesService,
         center: any LocalNotificationCenter,
         environment: PushEnvironment,
         deviceServices: DeviceServices,
+        modeOff: SleepModeOff = .standard,
         changeDelay: Duration = .seconds(2),
         keepRunning: @escaping @MainActor (Task<Bool, Never>) -> Void = {
             BackgroundActivity.keepRunning(until: $0, reason: "Reconcile notifications")
@@ -90,8 +95,10 @@ final class AppNotifications {
         self.service = service
         self.alarms = alarms
         self.taskAlarms = taskAlarms
+        self.preferences = preferences
         self.center = center
         self.environment = environment
+        self.modeOff = modeOff
         self.changeDelay = changeDelay
         self.keepRunning = keepRunning
         self.now = now
@@ -100,6 +107,7 @@ final class AppNotifications {
     isolated deinit {
         watchers.forEach { $0.cancel() }
         pendingChange?.cancel()
+        pendingPreferences?.cancel()
     }
 
     // MARK: - Methods
@@ -120,14 +128,13 @@ final class AppNotifications {
         watchers.append(Task { [weak self] in
             for await _ in changes { self?.dataChanged() }
         })
+        let preferenceChanges = preferences.appPreferenceChanges()
+        watchers.append(Task { [weak self] in
+            for await _ in preferenceChanges { self?.preferencesChanged() }
+        })
         let center = NotificationCenter.default
         clockChanges = center.publisher(for: .NSSystemTimeZoneDidChange)
             .merge(with: center.publisher(for: .NSSystemClockDidChange))
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in
-                MainActor.assumeIsolated { _ = self?.reconcile() }
-            }
-        triggerChanges = center.publisher(for: SleepTriggerStore.didChange)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 MainActor.assumeIsolated { _ = self?.reconcile() }
@@ -217,6 +224,7 @@ final class AppNotifications {
         await center.setBadge(0)
         await alarms.removeSleepAlarms()
         await taskAlarms.removeTaskAlarms()
+        await preferences.forgetAppPreferences()
     }
 
     /// APNs issued `deviceToken` for this device. When the upload fails, the next reconcile asks for the token again.
@@ -258,6 +266,7 @@ extension AppNotifications {
             service: shared,
             alarms: shared,
             taskAlarms: shared,
+            preferences: shared,
             center: SystemNotificationCenter(),
             environment: AppNotifications.buildEnvironment(),
             deviceServices: shared.deviceServices
@@ -277,18 +286,34 @@ private extension AppNotifications {
 
     func reconcileOnce() async -> Bool {
         var planned = false
+        await preferences.syncAppPreferences()
         let ringing = await taskAlarms.syncTaskAlarms()?.ringing ?? []
+        let schedule = await service.sleepSchedule(from: now())
+        if let schedule, modeOff.isEnabled != schedule.turnsOffSleepFocus {
+            modeOff.isEnabled = schedule.turnsOffSleepFocus
+        }
         if await center.isAuthorized() {
             if !askedForToken {
                 askedForToken = true
                 registerForRemoteNotifications?()
             }
             planned = await resyncReminders(except: ringing)
-            await resyncTriggers()
+            if let schedule { await resyncTriggers(of: schedule) }
             await updateBadge()
         }
         await alarms.syncSleepAlarms()
         return planned
+    }
+
+    /// Writes the preferences the person changed on this device a short while after their last change, so a pinch or a
+    /// drag writes once.
+    func preferencesChanged() {
+        pendingPreferences?.cancel()
+        let delay = changeDelay
+        pendingPreferences = Task { [weak self] in
+            guard (try? await Task.sleep(for: delay)) != nil else { return }
+            await self?.preferences.syncAppPreferences()
+        }
     }
 
     func dataChanged() {
@@ -319,27 +344,17 @@ private extension AppNotifications {
     }
 
     /// Posts a notification for each night of each shortcut trigger the person set up, so an Apple Shortcut with a
-    /// Notification trigger can react to its code; keeps the ones it holds when the nights could not be read.
-    func resyncTriggers() async {
-        let start = now()
-        let triggers = SleepTriggerStore.standard.load()
-        var planned: [LocalNotification] = []
-        if !triggers.isEmpty {
-            guard let moments = await service.sleepMoments(from: start) else { return }
-            planned = SleepTriggerPlan.fires(
-                of: triggers,
-                for: moments,
-                after: start,
-                skipped: SleepTriggerStore.standard.skips()
-            ).map { fire in
-                LocalNotification(
-                    identifier: fire.identifier,
-                    title: SleepTriggerText.notificationTitle,
-                    body: SleepTriggerText.body(of: fire.trigger),
-                    userInfo: [:],
-                    date: fire.date
-                )
-            }
+    /// Notification trigger can react to its code. The triggers, the nights and the nights' skips come from the
+    /// server's data in `schedule`; the notifications it holds are kept when that could not be read.
+    func resyncTriggers(of schedule: SleepSchedule) async {
+        let planned = SleepTriggerPlan.fires(of: schedule.triggers, for: schedule.moments, after: now()).map { fire in
+            LocalNotification(
+                identifier: fire.identifier,
+                title: SleepTriggerText.notificationTitle,
+                body: SleepTriggerText.body(of: fire.trigger),
+                userInfo: [:],
+                date: fire.date
+            )
         }
         let held = await scheduledTriggers()
         let stale = held.filter { !planned.contains($0) }.map(\.identifier)

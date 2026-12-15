@@ -382,7 +382,20 @@ process over `HttpPushRepository` (`shared/data`: `POST /api/push-subscriptions`
   on macOS; `SleepAlarmLedger` (the user defaults) remembers which alarm is which ring.
   `AppNotifications` runs it when a scene shows its tabs or becomes active
   (`SleepAlarmUpkeep`) and on the silent push `kind: sleepResync`, and removes the alarms
-  on sign-out. A plan that cannot be read keeps the alarms the device holds.
+  on sign-out. A plan that cannot be read keeps the alarms the device holds. The wake
+  settings (the code switch and the codes), the Sleep Focus switch and the Shortcuts
+  triggers are properties of the server's sleep settings, written through the shared
+  ViewModels; the device's `WakeStorage` and `SleepModeOff` are copies that the sync and
+  `AppNotifications` replace from the plan they read
+  (`docs/adr/2026-12-15-mobile-the-server-holds-the-wake-settings-codes-and-shortcut-triggers.md`).
+- Appearance and layout preferences: the light, dark or system appearance, the height of an hour of the day view and of a
+  week of the month view, and the side and height of the Semp bubble are held per person on the server
+  (`/api/app-preferences`). The screens keep reading and writing their `@AppStorage` keys (`AppPreferenceKeys`); the
+  device's copy is `DefaultsAppPreferencesStorage`, and `AppPreferencesSync` (`shared/presentation`, on `DevicePushSDK`)
+  writes the fields changed on this device and takes the server's value for the rest
+  (`AppPreferencesRules`, `shared/domain`). `AppNotifications` runs it with every reconcile and a short while after a
+  change of one of the keys, and forgets the copy on sign-out
+  (`docs/adr/2026-12-15-mobile-appearance-and-layout-preferences-follow-the-person-through-the-server.md`).
 - Task alarms: a task whose reminder is set to Alarm on its details (`alarm` and
   `notifications` on) rings a system alarm at its reminder's moment instead of a
   notification. `PlanTaskAlarms` (`shared/domain`) picks the 20 soonest from the

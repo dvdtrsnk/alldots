@@ -19,9 +19,6 @@ struct SleepScreen: View {
     @State private var wakeSettingsShown = false
     /// The shortcut trigger whose editor sheet shows.
     @State private var triggerEditing: SleepTriggerEditing?
-    /// The shortcut triggers and the Sleep Focus switch the person changed, written by the done button, by pulling the
-    /// sheet down, and dropped by the close button.
-    @StateObject private var triggerDraft = SleepTriggerDraft()
     /// Whether the sheet already wrote or dropped what the person changed, so that its disappearing does not write it.
     @State private var settled = false
     /// The editor the sheet showed last, so that the sheet keeps its content while it slides away after the shared
@@ -49,7 +46,12 @@ struct SleepScreen: View {
         .accessibilityIdentifier(SleepIdentifiers.screen)
         .sheet(isPresented: presentation.editor) { editorSheet }
         .sheet(item: $triggerEditing) { editing in
-            SleepTriggerEditor(trigger: editing.trigger, isNew: editing.isNew, draft: triggerDraft)
+            SleepTriggerEditor(
+                trigger: editing.trigger,
+                isNew: editing.isNew,
+                triggers: state.shortcutTriggers,
+                send: send
+            )
         }
         .alert(
             Text("sleep.save.failed", bundle: .module),
@@ -118,8 +120,8 @@ private extension SleepScreen {
     @ViewBuilder
     func page(_ page: SleepPage) -> some View {
         switch page {
-        case .main: SleepMainPage(state: state, send: send, openWakeSettings: { wakeSettingsShown = true },
-            triggerEditing: $triggerEditing, triggerDraft: triggerDraft
+        case .main: SleepMainPage(
+            state: state, send: send, openWakeSettings: { wakeSettingsShown = true }, triggerEditing: $triggerEditing
         )
         case .night: SleepNightPage(state: state, send: send)
         case .remind, .sound, .goal: SleepPickerPage(state: state, send: send)
@@ -145,12 +147,11 @@ private extension SleepScreen {
         )
     }
 
-    /// Writes the changed settings and triggers once. The task keeps the view model alive until the write is over,
-    /// because the sheet is gone by then and releasing the view model would close the write.
+    /// Writes the changed settings, triggers and Focus switch once. The task keeps the view model alive until the
+    /// write is over, because the sheet is gone by then and releasing the view model would close the write.
     func commitChanges() {
         guard !settled else { return }
         settled = true
-        triggerDraft.commit()
         let viewModel = viewModel
         Task { await viewModel.commitSettings() }
     }

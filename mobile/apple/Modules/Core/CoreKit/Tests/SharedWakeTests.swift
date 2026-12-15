@@ -39,6 +39,7 @@ final class SharedWakeTests: XCTestCase {
         XCTAssertEqual(SharedWakeSettingsScreenModel.failure(.notAuthorized), .notAuthorized)
         XCTAssertEqual(SharedWakeSettingsScreenModel.failure(.limitReached), .limitReached)
         XCTAssertEqual(SharedWakeSettingsScreenModel.failure(.readFailed), .readFailed)
+        XCTAssertEqual(SharedWakeSettingsScreenModel.failure(.saveFailed), .saveFailed)
         XCTAssertEqual(SharedWakeSettingsScreenModel.failure(.deviceFailed), .deviceFailed)
     }
 
@@ -130,20 +131,25 @@ final class SharedWakeTests: XCTestCase {
 
     // MARK: - The real Kotlin ViewModels
     @MainActor
-    func testTheRealWakeSettingsViewModelKeepsACodeAndTheBridgeSeesIt() throws {
+    func testTheRealWakeSettingsViewModelRefusesAnEmptyCodeAndTheBridgeSeesIt() throws {
         let model = try XCTUnwrap(isolatedFactory().makeWakeSettings() as? SharedWakeSettingsScreenModel)
 
-        model.send(.setRequiresCode(true))
-        model.send(.addCode(" 123 "))
-
-        XCTAssertEqual(model.state.codes, ["123"])
-        XCTAssertEqual(model.state.mode, .active)
         model.send(.addCode("   "))
+
         XCTAssertEqual(model.state.failure, .emptyCode)
         model.send(.dismissFailure)
         XCTAssertNil(model.state.failure)
-        model.send(.removeCode("123"))
-        XCTAssertEqual(model.state.mode, .needsCode)
+    }
+
+    @MainActor
+    func testTheRealWakeSettingsViewModelTakesAChangeBackWhenTheServerCannotHoldIt() async throws {
+        let model = try XCTUnwrap(isolatedFactory().makeWakeSettings() as? SharedWakeSettingsScreenModel)
+
+        model.send(.addCode("123"))
+        let refused = await Self.firstState(of: model) { $0.failure == .saveFailed }
+
+        XCTAssertEqual(refused?.codes, [], "a device without a session keeps no code of its own")
+        XCTAssertEqual(refused?.mode, .off)
     }
 
     @MainActor
@@ -151,9 +157,10 @@ final class SharedWakeTests: XCTestCase {
         let model = try XCTUnwrap(isolatedFactory().makeWakeSettings() as? SharedWakeSettingsScreenModel)
 
         model.send(.setRequiresCode(true))
-        let changed = await Self.firstState(of: model) { $0.requiresCode }
+        let changed = await Self.firstState(of: model) { $0.failure == .saveFailed }
 
-        XCTAssertEqual(changed?.mode, .needsCode)
+        XCTAssertEqual(changed?.failure, .saveFailed)
+        XCTAssertEqual(changed?.requiresCode, false)
     }
 
     @MainActor
@@ -196,6 +203,7 @@ final class SharedWakeTests: XCTestCase {
             alarms: SharedSDK.UnavailableDeviceAlarms(),
             sleepAlarmLedger: SharedSDK.InMemorySleepAlarmLedger(),
             wakeStorage: storage,
+            appPreferencesStorage: SharedSDK.InMemoryAppPreferencesStorage(),
             dataDirectory: nil
         )
         let home = Self.homeSDK(over: push)

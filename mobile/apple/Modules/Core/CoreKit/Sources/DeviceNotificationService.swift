@@ -13,8 +13,9 @@ public protocol DeviceNotificationService: AnyObject {
     /// The reminders to schedule from `date` on, soonest first, replacing every one scheduled before.
     func reminders(from date: Date) async -> [DeviceReminder]?
 
-    /// The planned nights from the one whose wake time is not before `date`, for a week; empty while the plan is off.
-    func sleepMoments(from date: Date) async -> [SleepMoment]?
+    /// The planned nights from the one whose wake time is not before `date`, for a week (none while the plan is off),
+    /// with the shortcut triggers and the Sleep Focus switch of the sleep settings.
+    func sleepSchedule(from date: Date) async -> SleepSchedule?
 
     /// Yields each time the data the reminders are planned from may have changed: a write, a change the server
     /// announced, a connection that came back. It ends when the iterating task is cancelled.

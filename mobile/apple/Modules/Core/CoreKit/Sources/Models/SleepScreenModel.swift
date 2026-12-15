@@ -25,6 +25,7 @@ public enum SleepSwitch: Equatable, Sendable {
     case muteSemp
     case alarmSnooze
     case prepReminder
+    case turnsOffSleepFocus
 }
 
 /// The part of the snake on the sleep dial that a finger holds: one end of the night, or the whole of it.
@@ -72,7 +73,8 @@ public struct SleepPlanItem: Equatable, Identifiable, Sendable {
 }
 
 /// One resolved night. `night` is the date of the evening, `YYYY-MM-DD`; `planName` is nil for a night that follows
-/// no plan; `reminderMinutes` is the time of the preparation reminder, nil while the reminder is off.
+/// no plan; `reminderMinutes` is the time of the preparation reminder, nil while the reminder is off;
+/// `skippedTriggerIds` are the shortcut triggers turned off for this night only.
 public struct SleepNightItem: Equatable, Sendable {
 
     public let night: String
@@ -83,6 +85,7 @@ public struct SleepNightItem: Equatable, Sendable {
     public let alarm: Bool
     public let changed: Bool
     public let reminderMinutes: Int?
+    public let skippedTriggerIds: [String]
 
     public init(
         night: String,
@@ -92,7 +95,8 @@ public struct SleepNightItem: Equatable, Sendable {
         durationMinutes: Int,
         alarm: Bool,
         changed: Bool,
-        reminderMinutes: Int?
+        reminderMinutes: Int?,
+        skippedTriggerIds: [String] = []
     ) {
         self.night = night
         self.planName = planName
@@ -102,6 +106,7 @@ public struct SleepNightItem: Equatable, Sendable {
         self.alarm = alarm
         self.changed = changed
         self.reminderMinutes = reminderMinutes
+        self.skippedTriggerIds = skippedTriggerIds
     }
 }
 
@@ -178,6 +183,10 @@ public struct SleepState: Equatable, Sendable {
     public var goalMinutes: Int
     public var prepReminder: Bool
     public var prepReminderMinutes: Int
+    /// Whether the Sleep Focus is turned off when the alarm stops.
+    public var turnsOffSleepFocus: Bool
+    /// The Apple Shortcuts triggers the person set up, which the server keeps for every device.
+    public var shortcutTriggers: [SleepShortcutTrigger]
     public var goalOptions: [Int]
     public var reminderLeadOptions: [Int]
     public var plans: [SleepPlanItem]
@@ -202,6 +211,8 @@ public struct SleepState: Equatable, Sendable {
         goalMinutes: Int = 480,
         prepReminder: Bool = true,
         prepReminderMinutes: Int = 30,
+        turnsOffSleepFocus: Bool = false,
+        shortcutTriggers: [SleepShortcutTrigger] = [],
         goalOptions: [Int] = [],
         reminderLeadOptions: [Int] = [],
         plans: [SleepPlanItem] = [],
@@ -222,6 +233,8 @@ public struct SleepState: Equatable, Sendable {
         self.goalMinutes = goalMinutes
         self.prepReminder = prepReminder
         self.prepReminderMinutes = prepReminderMinutes
+        self.turnsOffSleepFocus = turnsOffSleepFocus
+        self.shortcutTriggers = shortcutTriggers
         self.goalOptions = goalOptions
         self.reminderLeadOptions = reminderLeadOptions
         self.plans = plans
@@ -249,6 +262,8 @@ public enum SleepAction: Equatable, Sendable {
     case discardSettings
     /// An action on the draft of a plan or a night.
     case draft(SleepDraftAction)
+    /// An action on the shortcut triggers.
+    case triggers(SleepTriggersAction)
     case resetNight
     case dismissSaveFailure
 }
@@ -270,6 +285,16 @@ public enum SleepDraftAction: Equatable, Sendable {
     case discard
     /// Writes the night's draft as the exception of the night the sheet is open for.
     case commitNight
+}
+
+/// What the person does to the shortcut triggers.
+public enum SleepTriggersAction: Equatable, Sendable {
+
+    /// Replaces the triggers with these, all of them; like a switch they show at once and are written only by
+    /// `commitSettings`. A list the settings cannot hold is refused as a save failure.
+    case replace([SleepShortcutTrigger])
+    /// Turns a trigger off for the night the sheet is open for, or on again; unlike a switch it is written at once.
+    case setSkipped(id: String, skipped: Bool)
 }
 
 /// The sleep sheet raises no effects: it closes itself.

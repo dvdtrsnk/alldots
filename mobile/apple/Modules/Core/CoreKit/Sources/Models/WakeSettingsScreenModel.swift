@@ -16,6 +16,7 @@ public enum WakeSettingsFailure: Equatable, Sendable {
     case notAuthorized
     case limitReached
     case readFailed
+    case saveFailed
     case deviceFailed
 }
 

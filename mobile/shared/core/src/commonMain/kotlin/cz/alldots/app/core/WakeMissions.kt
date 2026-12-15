@@ -18,8 +18,9 @@ data class WakeMission(
 )
 
 /**
- * Where the device keeps the wake settings and its missions across restarts. The settings belong to this device only,
- * like the alarms it rings. Every call comes on the main thread.
+ * Where the device keeps the wake settings and its missions across restarts. The settings are the device's copy of the
+ * ones the server holds, replaced whenever the sleep plan is read, so the alarms ring by them without a connection; the
+ * missions belong to this device only, like the alarms it rings. Every call comes on the main thread.
  */
 interface WakeStorage {
     fun loadSettings(): WakeSettings

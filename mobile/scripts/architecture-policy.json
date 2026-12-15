@@ -2082,6 +2082,7 @@
         "sleep.wake.failure.limitReached",
         "sleep.wake.failure.notAuthorized",
         "sleep.wake.failure.readFailed",
+        "sleep.wake.failure.saveFailed",
         "sleep.wake.footer.needsCode",
         "sleep.wake.footer.off",
         "sleep.wake.footer.on",
