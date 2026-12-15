@@ -54,22 +54,27 @@ private extension CollectionScreen {
 
     @ViewBuilder var content: some View {
         switch viewModel.state.phase {
-        case .loading:
+        case .loading where !isSearching:
             StatusView(.loading)
         case .error:
             StatusView(.failure(
                 message: Text(FailureKind.message(for: viewModel.state.failure)),
                 retry: { viewModel.send(.retry) }
             ))
-        case .content, .empty:
+        case .loading, .content, .empty:
             loaded
         }
     }
 
     var loaded: some View {
         let state = viewModel.state
-        let isDimmed = isSearching && query.isEmpty
+        let isDimmed = isSearching && query.isEmpty && !isClosingSearch
         return items(state)
+            .overlay {
+                if isSearching && !query.isEmpty && state.phase == .empty {
+                    ContentUnavailableView.search(text: query)
+                }
+            }
             .overlay {
                 Color.black
                     .opacity(isDimmed ? Theme.Opacity.selectedFill : 0)
@@ -147,7 +152,8 @@ private extension CollectionScreen {
     @ViewBuilder
     func items(_ state: CollectionState) -> some View {
         let appearance = appearance(state)
-        if state.phase == .empty && state.sections.allSatisfy({ $0.rows.isEmpty }) && state.layout != .board {
+        if state.phase == .empty && state.sections.allSatisfy({ $0.rows.isEmpty }) && state.layout != .board
+            && !isSearching {
             StatusView(.empty(message: Text("collection.empty", bundle: .module), systemImage: "tray"))
         } else {
             switch state.layout {
@@ -308,6 +314,7 @@ private extension CollectionScreen {
 
     func closeSearch() {
         isClosingSearch = true
+        query = ""
         searchFocused = false
         if !isKeyboardVisible { finishClosingSearch() }
     }
@@ -317,7 +324,6 @@ private extension CollectionScreen {
             isSearching = false
             isClosingSearch = false
         }
-        query = ""
     }
 
     func expansion(of section: CollectionSection) -> Binding<Bool> {

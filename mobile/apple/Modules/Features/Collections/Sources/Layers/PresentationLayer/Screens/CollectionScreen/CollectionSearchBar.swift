@@ -28,6 +28,14 @@ struct CollectionSearchBar: View {
                         focus.wrappedValue = false
                     }
                     .accessibilityIdentifier(CollectionsIdentifiers.searchField)
+                if !query.isEmpty {
+                    Button { query = "" } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(Theme.Colors.secondaryText)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(Text("field.clear", bundle: .module))
+                }
             }
             .padding(Theme.Spacing.medium)
             .glassEffect(in: .capsule)
@@ -44,5 +52,6 @@ struct CollectionSearchBar: View {
         .padding(.horizontal, Theme.Spacing.medium)
         .padding(.vertical, Theme.Spacing.small)
         .disabled(isClosing)
+        .hidesFloatingControls()
     }
 }
