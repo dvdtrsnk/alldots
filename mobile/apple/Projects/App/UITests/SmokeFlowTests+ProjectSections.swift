@@ -46,10 +46,11 @@ extension SmokeFlowTests {
     }
 
     // MARK: - Helpers
-    /// Lifts `element` with a long press and drops it on `target`, holding over it so the drop lands there.
+    /// Lifts `element` with a long press and drops it on `target`, holding over it so the drop lands there. A project
+    /// row has a context menu too, which a hold of a second or more opens instead of lifting the row.
     @MainActor
     static func drag(_ element: XCUIElement, onto target: XCUIElement) {
-        element.press(forDuration: 1.2, thenDragTo: target, withVelocity: .slow, thenHoldForDuration: 1)
+        element.press(forDuration: 0.6, thenDragTo: target, withVelocity: .slow, thenHoldForDuration: 1)
     }
 
     /// The identifier of the section heading right above `row`; nil when no heading is above it.

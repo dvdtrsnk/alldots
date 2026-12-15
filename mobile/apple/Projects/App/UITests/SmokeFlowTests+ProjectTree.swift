@@ -59,30 +59,39 @@ extension SmokeFlowTests {
 
     /// The list keeps its tag sections with the projects nested inside them, and a project that lies under another
     /// leaves it for another section by being dropped on that section's heading, the same drop that moves a project
-    /// with no parent, and back. It needs the same session and projects as the drag, and a second section to drop on,
-    /// so it is skipped without them.
+    /// with no parent, and back. The section to drop on is neither the project's own nor its parent's: a project is
+    /// drawn in the section of its parent, and a drop there only takes it out of the parent. It needs the same session
+    /// and projects as the drag, and three sections, one of them holding the project and another project (a section
+    /// without projects does not show, so there would be none to drop back on), so it is skipped without them.
     @MainActor
     func testANestedProjectDroppedOnASectionLeavesItsParentAndMovesToThatSection() throws {
         let app = try Self.openAllProjects()
         let headings = app.descendants(matching: .any)
             .matching(NSPredicate(format: "identifier BEGINSWITH %@", CollectionsIdentifiers.sectionPrefix))
         XCTAssertTrue(headings.firstMatch.waitForExistence(timeout: 15), "Projects must keep their tag sections")
-        try XCTSkipUnless(headings.count >= 2, "Projects have a single section")
+        try XCTSkipUnless(headings.count >= 3, "Projects have fewer than three sections")
         let (source, parent) = try Self.leafProjects(in: app)
         let origin = try XCTUnwrap(
             Self.section(of: Self.element(source, in: app), among: headings),
             "The project must sit in a section"
         )
+        let rows = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH %@", CollectionsIdentifiers.rowPrefix))
+        try XCTSkipUnless(
+            rows.allElementsBoundByIndex.filter { Self.section(of: $0, among: headings) == origin }.count >= 2,
+            "The section of the project holds no other project, so it would vanish when the project leaves it"
+        )
+        let parentSection = try XCTUnwrap(
+            Self.section(of: Self.element(parent, in: app), among: headings),
+            "The parent must sit in a section"
+        )
         let target = try XCTUnwrap(
-            headings.allElementsBoundByIndex.first { $0.identifier != origin && $0.isHittable }?.identifier,
-            "Another section must show"
+            headings.allElementsBoundByIndex
+                .first { $0.identifier != origin && $0.identifier != parentSection && $0.isHittable }?.identifier,
+            "A section other than the project's and its parent's must show"
         )
         try Self.moveUnder(source, parent: parent, in: app)
         let toggle = Self.element(Self.toggle(of: parent), in: app)
-        let parentSection = try XCTUnwrap(
-            Self.section(of: Self.element(parent, in: app), among: headings),
-            "The parent must be drawn inside a section"
-        )
         XCTAssertTrue(
             Self.waitUntil {
                 app.descendants(matching: .any).matching(identifier: source).allElementsBoundByIndex
@@ -122,13 +131,14 @@ extension SmokeFlowTests {
         XCTAssertTrue(Self.element(CollectionsIdentifiers.projectSubprojects, in: app).exists)
         let onlyThis = Self.element(CollectionsIdentifiers.projectOnlyThis, in: app)
         XCTAssertTrue(onlyThis.exists, "A project with subprojects must offer \"Only this project\"")
+        Self.scrollAboveTabBar(onlyThis, in: app)
         let before = onlyThis.value as? String
-        onlyThis.tap()
+        Self.tapSwitch(onlyThis)
         XCTAssertTrue(
             Self.waitUntil { (onlyThis.value as? String) != before },
             "\"Only this project\" must switch when tapped"
         )
-        onlyThis.tap()
+        Self.tapSwitch(onlyThis)
         XCTAssertTrue(Self.waitUntil { (onlyThis.value as? String) == before }, "...and switch back")
 
         subproject.tap()
@@ -168,6 +178,23 @@ extension SmokeFlowTests {
         XCTAssertTrue(topLevel.waitForExistence(timeout: 5), "A project under another must offer \"Top level\"")
         topLevel.tap()
         XCTAssertTrue(waitUntil { !element(toggle(of: parent), in: app).exists }, "The project must leave its parent")
+    }
+
+    /// Scrolls the page up until `element` lies above the floating tab bar, at most five times: the element counts as
+    /// hittable behind the bar, but a tap there lands on the bar's own buttons.
+    @MainActor
+    private static func scrollAboveTabBar(_ element: XCUIElement, in app: XCUIApplication) {
+        let limit = app.windows.firstMatch.frame.height * 0.8
+        for _ in 0..<5 where !(element.isHittable && element.frame.maxY < limit) {
+            app.swipeUp()
+        }
+    }
+
+    /// Taps the switch of a toggle row at its trailing edge: a tap in the middle of the row lands on its label, which
+    /// does not switch it.
+    @MainActor
+    private static func tapSwitch(_ toggle: XCUIElement) {
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
     }
 
     /// Goes back through the navigation bar until the element `identifier` shows, at most five times.
