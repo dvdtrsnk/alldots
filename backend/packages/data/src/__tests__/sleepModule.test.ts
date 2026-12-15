@@ -63,8 +63,12 @@ const EXPECTED_SHAPE = {
     property("name", "title"),
     property("prepReminder", "checkbox"),
     property("prepReminderMinutes", "number"),
+    property("shortcutTriggers", "json"),
     property("showInCalendar", "checkbox"),
     { ...property("systemActive", "checkbox"), owner: "system", locked: true },
+    property("turnsOffSleepFocus", "checkbox"),
+    property("wakeCodes", "json"),
+    property("wakeRequiresCode", "checkbox"),
   ]),
   sleepPlans: database("sleepPlans", "Sleep plans", [
     property("alarm", "checkbox"),
@@ -88,6 +92,7 @@ const EXPECTED_SHAPE = {
     property("alarm", "checkbox"),
     property("bedTime", "time"),
     property("night", "date"),
+    property("skippedTriggerIds", "json"),
     property("wakeTime", "time"),
   ]),
 };
@@ -98,6 +103,10 @@ const EXPECTED_SETTINGS = {
   muteSemp: true,
   alarmSnooze: true,
   showInCalendar: true,
+  wakeRequiresCode: false,
+  turnsOffSleepFocus: false,
+  wakeCodes: [],
+  shortcutTriggers: [],
   goalMinutes: 480,
   prepReminderMinutes: 30,
   alarmSound: "morning",
@@ -257,7 +266,7 @@ describe("sleep system module (issue #1776)", () => {
   );
 
   it(
-    "seeds one settings item with every checkbox true and the default values, the two default plans and no night",
+    "seeds one settings item with the default values, the two default plans and no night",
     async () => {
       const { tenantId } = await seededTenant("cs");
 

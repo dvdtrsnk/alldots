@@ -69,6 +69,7 @@ const nightProperties = z.object({
   bedTime: z.string().nullable().default(null),
   wakeTime: z.string().nullable().default(null),
   alarm: z.boolean().nullable().default(null),
+  skippedTriggerIds: z.array(z.string()).default([]),
 });
 
 async function sleepDatabaseId(client: PoolClient, moduleId: string): Promise<string> {
@@ -167,19 +168,24 @@ export function sleepNightsGet(pool: Pool) {
   };
 }
 
-/** A key the request omits is absent; null means "follow the plan". */
+/**
+ * A key the request omits is absent; null means "follow the plan". `skippedTriggerIds` has no plan to follow: it is
+ * the whole list of triggers turned off for the night.
+ */
 export interface SleepNightFields {
   bedTime?: string | null;
   wakeTime?: string | null;
   alarm?: boolean | null;
+  skippedTriggerIds?: string[];
 }
 
-const FIELD_KEYS = ["bedTime", "wakeTime", "alarm"] as const;
+const FIELD_KEYS = ["bedTime", "wakeTime", "alarm", "skippedTriggerIds"] as const;
 
 const nightPutBody = z.strictObject({
   bedTime: z.string().nullable().optional(),
   wakeTime: z.string().nullable().optional(),
   alarm: z.boolean().nullable().optional(),
+  skippedTriggerIds: z.array(z.string().min(1).max(64)).max(32).optional(),
 });
 
 function refusedBodyField(issue: z.core.$ZodIssue | undefined): string {
@@ -193,9 +199,10 @@ export function parseNightPutBody(body: unknown): SleepNightFields {
   const parsed = nightPutBody.safeParse(body);
   if (!parsed.success) {
     const field = refusedBodyField(parsed.error.issues[0]);
-    throw new ValidationError("The body must hold only bedTime, wakeTime and alarm, each a valid value or null", {
-      field,
-    });
+    throw new ValidationError(
+      "The body must hold only bedTime, wakeTime, alarm and skippedTriggerIds, each a valid value (a time or an alarm may be null)",
+      { field },
+    );
   }
   const fields: SleepNightFields = {};
   for (const key of ["bedTime", "wakeTime"] as const) {
@@ -208,6 +215,9 @@ export function parseNightPutBody(body: unknown): SleepNightFields {
     fields[key] = time;
   }
   if (parsed.data.alarm !== undefined) fields.alarm = parsed.data.alarm;
+  if (parsed.data.skippedTriggerIds !== undefined) {
+    fields.skippedTriggerIds = [...new Set(parsed.data.skippedTriggerIds)];
+  }
   return fields;
 }
 
@@ -221,6 +231,22 @@ async function lockNightException(client: PoolClient, databaseId: string, night:
     [databaseId, night],
   );
   return rows[0] ?? null;
+}
+
+type SleepNightFieldValue = NonNullable<SleepNightFields[(typeof FIELD_KEYS)[number]]> | null;
+
+/** A null field, and a list of skipped triggers with none in it, set nothing that the plan does not already say. */
+function followsPlan(value: SleepNightFieldValue): boolean {
+  return value === null || (Array.isArray(value) && value.length === 0);
+}
+
+/** An absent stored key equals null and an empty list; lists are the same when they hold the same ids. */
+function sameStoredValue(stored: unknown, value: SleepNightFieldValue): boolean {
+  if (Array.isArray(value)) {
+    const storedIds = Array.isArray(stored) ? stored : [];
+    return storedIds.length === value.length && value.every((id) => storedIds.includes(id));
+  }
+  return (stored ?? null) === value;
 }
 
 export interface SleepNightWriteOptions {
@@ -252,7 +278,7 @@ export async function upsertSleepNight(
   const existing = await lockNightException(client, databaseId, night);
   const provided = FIELD_KEYS.flatMap((key) => (fields[key] === undefined ? [] : [[key, fields[key]] as const]));
   if (!existing) {
-    if (provided.some(([, value]) => value !== null)) {
+    if (provided.some(([, value]) => !followsPlan(value))) {
       await createItemWithClient(
         client,
         { databaseId, properties: { night, ...Object.fromEntries(provided) } },
@@ -260,7 +286,7 @@ export async function upsertSleepNight(
       );
     }
   } else {
-    const differing = provided.filter(([key, value]) => (existing.properties[key] ?? null) !== value);
+    const differing = provided.filter(([key, value]) => !sameStoredValue(existing.properties[key], value));
     if (differing.length > 0) {
       await updateItemWithClient(
         client,

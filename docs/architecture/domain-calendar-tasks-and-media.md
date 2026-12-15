@@ -725,6 +725,15 @@ never locked by an Event trash (it must not wait for an open transcription match
 
 - Sleep settings, plans and night exceptions are three sensitive system databases (`sleep/sleepModuleManifest.ts`); the
   sleep resync push is described under [Reminders and resync pushes](#reminders-and-resync-pushes).
+- What a person sets for their sleep alarms lives on the server, never only on a device. The settings item holds
+  `wakeRequiresCode` and `wakeCodes` (the codes, such as a scanned QR code, that alone stop a sleep alarm),
+  `shortcutTriggers` (the Apple Shortcuts notifications posted around bedtime or the alarm: `id`, `anchor`
+  `bedtime|alarm`, `offsetMinutes` within 480, `code`, `kind` `custom|sleepModeOn`) and `turnsOffSleepFocus`. A night
+  exception holds `skippedTriggerIds`, the triggers turned off for that night only; `PUT /api/sleep/nights/:night`
+  takes it as the whole list, an empty list creates no exception, and it never makes a night `changed`. The write hooks
+  (`sleep/sleepWriteHooks.ts`) judge the shapes, and every write enqueues the sleep resync like any other sleep write.
+  A device keeps at most a copy of these for what must run without the app (the alarm's Stop button, the wake
+  guard); the server's value wins at the next read.
 - `keepWakeDaysInOnePlan` (create/update hook of `sleepPlans`) removes the written plan's wake days from other plans
   (`ORDER BY id FOR UPDATE`, repeated until two empty selects); a `40P01` from that select becomes `409`.
 - Push hold: `findSleepMuteUntil` (`sleep/sleepMuteWindow.ts`) returns the wake time when `enabled` and `muteSemp`. A

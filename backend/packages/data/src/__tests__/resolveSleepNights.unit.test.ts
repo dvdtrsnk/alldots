@@ -42,7 +42,7 @@ function resolve(overrides: Partial<ResolveSleepNightsInput> & { from: string; t
 }
 
 function exception(night: string, fields: Partial<Omit<SleepNightException, "night">>): SleepNightException {
-  return { night, bedTime: null, wakeTime: null, alarm: null, ...fields };
+  return { night, bedTime: null, wakeTime: null, alarm: null, skippedTriggerIds: [], ...fields };
 }
 
 function thrownBy(fn: () => unknown): unknown {
@@ -65,6 +65,7 @@ describe("resolveSleepNights (issue #1792)", () => {
         wakeTime: "08:30",
         alarm: false,
         changed: false,
+        skippedTriggerIds: [],
         bedAt: "2026-10-17T00:00:00+02:00",
         wakeAt: "2026-10-17T08:30:00+02:00",
         durationMinutes: 510,
@@ -83,6 +84,7 @@ describe("resolveSleepNights (issue #1792)", () => {
         wakeTime: "06:45",
         alarm: true,
         changed: false,
+        skippedTriggerIds: [],
         bedAt: "2026-10-15T23:00:00+02:00",
         wakeAt: "2026-10-16T06:45:00+02:00",
         durationMinutes: 465,
@@ -117,11 +119,21 @@ describe("resolveSleepNights (issue #1792)", () => {
       wakeTime: "07:30",
       alarm: false,
       changed: true,
+      skippedTriggerIds: [],
       bedAt: "2026-10-17T00:00:00+02:00",
       wakeAt: "2026-10-17T07:30:00+02:00",
       durationMinutes: 450,
       prepReminderAt: "2026-10-16T23:30:00+02:00",
     });
+  });
+
+  it("carries the shortcut triggers an exception turns off without marking the night changed", () => {
+    const [night] = resolve({
+      from: "2026-10-16",
+      nights: [exception("2026-10-16", { skippedTriggerIds: ["trigger-a", "trigger-b"] })],
+    });
+
+    expect(night).toMatchObject({ planId: WEEKEND.id, changed: false, skippedTriggerIds: ["trigger-a", "trigger-b"] });
   });
 
   it("takes only the alarm from an exception that overrides only it, also when it switches the plan's alarm off", () => {
@@ -187,6 +199,7 @@ describe("resolveSleepNights (issue #1792)", () => {
         wakeTime: "07:00",
         alarm: false,
         changed: true,
+        skippedTriggerIds: [],
         bedAt: "2026-10-13T23:00:00+02:00",
         wakeAt: "2026-10-14T07:00:00+02:00",
         durationMinutes: 480,
@@ -200,6 +213,7 @@ describe("resolveSleepNights (issue #1792)", () => {
         wakeTime: "07:00",
         alarm: false,
         changed: true,
+        skippedTriggerIds: [],
         bedAt: "2026-10-14T22:00:00+02:00",
         wakeAt: "2026-10-15T07:00:00+02:00",
         durationMinutes: 540,
