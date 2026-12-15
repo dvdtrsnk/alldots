@@ -81,7 +81,7 @@ class ServerEnvironmentViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
-    @Test fun `a closed menu ignores picks and publishes nothing while a running switch still ends`() = runTest(dispatcher) {
+    @Test fun `a closed menu publishes nothing and a running switch still ends`() = runTest(dispatcher) {
         val gate = CompletableDeferred<Unit>()
         val auth = FakeAuthRepository(signOutGate = gate)
         val vm = menu(auth)
