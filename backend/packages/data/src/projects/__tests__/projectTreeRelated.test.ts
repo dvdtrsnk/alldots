@@ -1,7 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Pool } from "pg";
 import { PERSON_READER, type DatabaseReader } from "../../agentGrants/agentDatabaseAccess.js";
-import { createPatchAppModulesRouteHandler } from "../../appModules/appModulesRoutes.js";
 import type { RelatedCollectionRow } from "../../chokePoint/relatedContributors.js";
 import type { RelatedReadOptions, RelatedResolver } from "../../chokePoint/relatedOps.js";
 import { withTransaction } from "../../db/pool.js";
@@ -11,6 +10,7 @@ import {
   type CollectionMetadataResolver,
 } from "../../manifest/collectionMetadata.js";
 import { loadFullModuleRegistry } from "../../manifest/fullModuleRegistry.js";
+import { setAppModulesForTest } from "../../testSupport/appModuleFixtures.js";
 import { createProjectTreeWorld, type ProjectTreeWorld } from "../../testSupport/projectTreeFixtures.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../../testSupport/testDb.js";
 import type { FilterNode } from "../../views/filterTree.js";
@@ -622,18 +622,11 @@ describe("the related collections of a project through its subtree", () => {
     });
 
     describe("of a project whose stored tree holds the system project of a disabled app module", () => {
-      async function setBooksModule(enabled: boolean): Promise<void> {
-        const answer = await world.run(() =>
-          createPatchAppModulesRouteHandler(pool)({ body: { modules: { books: enabled } } }),
-        );
-        expect(answer.status).toBe(200);
-      }
+      const setBooksModule = (enabled: boolean) => world.run(() => setAppModulesForTest(pool, { books: enabled }));
 
       /** The Books system project stored below `parent` and a file of it; the guard refuses it as a child, a raw edge does not. */
       async function storeBooksProjectBelow(parent: string): Promise<{ booksProject: string; booksFile: string }> {
-        const books = (await world.run(() => world.cp.listDatabases())).find((entry) => entry.key === "books");
-        const booksProject = books?.ownerProjectItemId;
-        if (!booksProject) throw new Error("Books has no owner project");
+        const booksProject = world.ownerProjectId("books");
         await world.insertRawTreeEdge(parent, booksProject);
         return { booksProject, booksFile: await world.newLinkedItem("files", "projects", booksProject) };
       }

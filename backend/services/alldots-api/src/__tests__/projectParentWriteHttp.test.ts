@@ -278,7 +278,7 @@ describe("PUT /api/items/:id/relations/parent and the subprojects side", () => {
       expect(await mine.world.edgeCount()).toBe(edgesBefore + 1);
     });
 
-    it("accepts a tree of exactly the deepest allowed height, written one level at a time over HTTP", async () => {
+    it("accepts over HTTP the edge that makes a tree exactly the deepest allowed height", async () => {
       const chain = await mine.world.newChain(MAX_TREE_DEPTH - 1);
       const last = await mine.world.newProject();
 

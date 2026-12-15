@@ -30,7 +30,7 @@ const facetsRow = z.object({
  * `$2` is the project tree's relation definition, or `null` for a project's own threads. With it each thread counts
  * for its project and for every live project above it, the scope the list gives a project's id with
  * `includeSubprojects=true`; the walk up ends at a trashed project, as the walk down of the list does. The depth
- * constant is the only interpolated value.
+ * constant is the only value interpolated besides the `mailThreadCopyCtes(1)` fragment.
  */
 const MAIL_THREAD_FACETS_SQL = `
 WITH RECURSIVE ${mailThreadCopyCtes(1)}, junk_labels AS (

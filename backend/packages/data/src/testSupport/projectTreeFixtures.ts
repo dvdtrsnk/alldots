@@ -19,11 +19,11 @@ import { withTenantTransaction } from "./tenantFixtures.js";
 export interface ProjectTreeWorld {
   tenantId: string;
   cp: ChokePoint;
-  /** The runtime-role pool every helper goes through. */
-  pool: Pool;
   projectsDatabaseId: string;
   /** The id of the system database `databaseKey` (for example `tasks`) of the tenant. */
   databaseId(databaseKey: string): string;
+  /** The system project that owns the system database `databaseKey` (for example `books`). */
+  ownerProjectId(databaseKey: string): string;
   /** `Projects.subprojects`, side A of the tree relation: the property of the parent. */
   subprojectsPropertyId: string;
   /** `Projects.parent`, side B of the tree relation, single-valued: the property of the child. */
@@ -101,6 +101,11 @@ export async function createProjectTreeWorld(pool: Pool, tenantId: string): Prom
     if (!found) throw new Error(`Missing database ${key}`);
     return found.id;
   };
+  const ownerProjectId = (key: string): string => {
+    const owner = databases.find((candidate) => candidate.key === key)?.ownerProjectItemId;
+    if (!owner) throw new Error(`Database ${key} has no owner project`);
+    return owner;
+  };
   const propertyCache = new Map<string, Promise<Awaited<ReturnType<ChokePoint["listProperties"]>>>>();
   const propertyId = async (databaseKey: string, key: string): Promise<string> => {
     const id = databaseId(databaseKey);
@@ -124,9 +129,9 @@ export async function createProjectTreeWorld(pool: Pool, tenantId: string): Prom
   const world: ProjectTreeWorld = {
     tenantId,
     cp,
-    pool,
     projectsDatabaseId: projects.id,
     databaseId,
+    ownerProjectId,
     subprojectsPropertyId,
     parentPropertyId,
     run,
@@ -181,9 +186,9 @@ export async function createProjectTreeWorld(pool: Pool, tenantId: string): Prom
       await run(() =>
         withTenantTransaction(pool, tenantId, async (client) => {
           const { rowCount } = await client.query(
-            `INSERT INTO item_relations (tenant_id, relation_definition_id, item_a, item_b)
-             SELECT $1, rd.id, $3, $4 FROM relation_definitions rd WHERE rd.property_id_a = $2`,
-            [tenantId, subprojectsPropertyId, parentId, childId],
+            `INSERT INTO item_relations (relation_definition_id, item_a, item_b)
+             SELECT rd.id, $2, $3 FROM relation_definitions rd WHERE rd.property_id_a = $1`,
+            [subprojectsPropertyId, parentId, childId],
           );
           if (rowCount !== 1) throw new Error("The raw tree edge was not stored");
         }),

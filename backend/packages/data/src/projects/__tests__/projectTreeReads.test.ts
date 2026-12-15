@@ -12,8 +12,8 @@ import {
   PROJECT_TREE_MAX_DEPTH,
 } from "../projectTree.js";
 
-// Seeding the system databases of two tenants is the slow part of this file.
-const SEEDING_TEST_TIMEOUT_MS = 180_000;
+// Seeding the system databases of one tenant is the slow part of this file.
+const SEEDING_TEST_TIMEOUT_MS = 120_000;
 
 let admin: Pool;
 let pool: Pool;

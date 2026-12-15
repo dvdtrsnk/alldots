@@ -480,8 +480,8 @@ describe("the guard of the project tree", () => {
             }),
           ),
         );
-      await write();
-      await write();
+      expect((await write()).inserted, "the first call writes the edge").toBe(true);
+      expect((await write()).inserted, "the repeat finds the edge present").toBe(false);
       expect(await world.subprojectsOf(parent)).toEqual([child]);
     });
 

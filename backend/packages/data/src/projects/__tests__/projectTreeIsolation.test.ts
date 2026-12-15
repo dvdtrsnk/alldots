@@ -9,7 +9,8 @@ import {
 } from "../../manifest/collectionMetadata.js";
 import { loadFullModuleRegistry } from "../../manifest/fullModuleRegistry.js";
 import { createProjectTreeWorld, type ProjectTreeWorld } from "../../testSupport/projectTreeFixtures.js";
-import { backendPid, waitForBackendBlockedBy } from "../../testSupport/lockWaits.js";
+import { holdTransaction, outcomeOf } from "../../testSupport/heldTransaction.js";
+import { waitForBackendBlockedBy } from "../../testSupport/lockWaits.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../../testSupport/testDb.js";
 import type { FilterNode } from "../../views/filterTree.js";
 import {
@@ -155,32 +156,21 @@ describe("the project tree of one tenant is unreachable for another", () => {
       const theirParent = await theirs.newProject();
       const theirChild = await theirs.newProject();
 
-      let release: () => void = () => {};
-      const gate = new Promise<void>((resolve) => {
-        release = resolve;
-      });
-      let markHeld: (pid: number) => void = () => {};
-      const held = new Promise<number>((resolve) => {
-        markHeld = resolve;
-      });
-      const holder = mine.run(() =>
-        withTransaction(pool, async (client) => {
-          await lockProjectTree(client);
-          markHeld(await backendPid(client));
-          await gate;
-        }),
+      const holder = await holdTransaction(
+        (fn) => mine.run(fn),
+        pool,
+        (client) => lockProjectTree(client),
       );
-      const pid = await held;
-      const mineWrite = errorOf(() => mine.setParent(myChild, myParent)).then((error) => error ?? "committed");
+      const mineWrite = outcomeOf(mine.setParent(myChild, myParent));
       try {
         // The other tenant's write goes through while this tenant's tree lock is held.
         await theirs.setParent(theirChild, theirParent);
         expect(await theirs.parentOf(theirChild)).toBe(theirParent);
-        await waitForBackendBlockedBy(admin, pid);
+        await waitForBackendBlockedBy(admin, holder.pid);
       } finally {
-        release();
+        holder.release();
       }
-      await holder;
+      await holder.done;
 
       expect(await mineWrite).toBe("committed");
       expect(await mine.parentOf(myChild)).toBe(myParent);

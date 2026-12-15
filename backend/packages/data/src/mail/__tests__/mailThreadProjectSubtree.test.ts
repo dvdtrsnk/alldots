@@ -516,17 +516,26 @@ describe("the mail thread views of a project and its subprojects", () => {
   });
 
   describe("another tenant", () => {
-    it("has no project of the other tenant to scope a list, its facets or its delta by", async () => {
+    it("has no project of the other tenant to scope a list or a delta by, and counts none of them in its facets", async () => {
       const [theirParent, theirChild] = await theirs.world.newChain(2);
       const theirThread = await newThread(theirs, theirChild!);
       expect((await listView(theirs, `projectId=${theirParent}`)).ids).toEqual([theirThread.threadId]);
 
+      const myProject = await mine.world.newProject();
       const missing = randomUUID();
       for (const query of ["", "&includeSubprojects=true", "&includeSubprojects=false"]) {
         const foreignView = await listView(mine, `projectId=${theirParent}${query}`);
         const missingView = await listView(mine, `projectId=${missing}${query}`);
         expect(foreignView.ids).toEqual([]);
         expect(foreignView.ids).toEqual(missingView.ids);
+
+        // A change of this tenant after both cursors, so each delta has a thread to judge against its project.
+        const created = await newThread(mine, myProject);
+        expect((await deltaOf(mine, foreignView.cursor, "")).threads).toEqual([created.threadId]);
+        const foreignDelta = await deltaOf(mine, foreignView.cursor, `projectId=${theirParent}${query}`);
+        const missingDelta = await deltaOf(mine, missingView.cursor, `projectId=${missing}${query}`);
+        expect(foreignDelta).toMatchObject({ reset: false, threads: [] });
+        expect(foreignDelta).toEqual(missingDelta);
       }
       const facets = await facetCounts(mine);
       expect(facets.has(theirParent!)).toBe(false);

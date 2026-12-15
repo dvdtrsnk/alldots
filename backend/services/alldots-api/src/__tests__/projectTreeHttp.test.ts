@@ -417,12 +417,14 @@ describe("the project tree over HTTP", () => {
     it("rebuilds the same tree after a parent is trashed and restored, with the same payload", async () => {
       const parent = await createProject("Parent project");
       const child = await createProject("Child project", parent);
+      const before = (await listProjects(["parent"])).get(child)?.relations?.parent;
+      expect(idsOf(before)).toEqual([parent]);
 
       await trash(parent);
       expect((await listProjects(["parent"])).get(child)?.relations?.parent).toEqual([]);
 
       await restore(parent);
-      expect(idsOf((await listProjects(["parent"])).get(child)?.relations?.parent)).toEqual([parent]);
+      expect((await listProjects(["parent"])).get(child)?.relations?.parent).toEqual(before);
     });
   });
 });

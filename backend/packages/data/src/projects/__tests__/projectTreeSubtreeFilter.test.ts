@@ -2,13 +2,13 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Pool } from "pg";
 import { PERSON_READER, type DatabaseReader } from "../../agentGrants/agentDatabaseAccess.js";
-import { createPatchAppModulesRouteHandler } from "../../appModules/appModulesRoutes.js";
 import { ValidationError } from "../../errors.js";
 import {
   createCollectionMetadataResolver,
   type CollectionMetadataResolver,
 } from "../../manifest/collectionMetadata.js";
 import { loadFullModuleRegistry } from "../../manifest/fullModuleRegistry.js";
+import { setAppModulesForTest } from "../../testSupport/appModuleFixtures.js";
 import { createProjectTreeWorld, type ProjectTreeWorld } from "../../testSupport/projectTreeFixtures.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../../testSupport/testDb.js";
 import type { FilterNode } from "../../views/filterTree.js";
@@ -263,19 +263,11 @@ describe("the filter relation_in_project_subtree", () => {
   });
 
   describe("respects the app modules a reader is hidden from", () => {
-    async function setBooksModule(enabled: boolean): Promise<void> {
-      const answer = await world.run(() =>
-        createPatchAppModulesRouteHandler(pool)({ body: { modules: { books: enabled } } }),
-      );
-      expect(answer.status).toBe(200);
-    }
+    /** Every app module is off after seeding, so each test ends with Books off again. */
+    const setBooksModule = (enabled: boolean) => world.run(() => setAppModulesForTest(pool, { books: enabled }));
 
     it("an edge to the system project of a disabled module is no edge for a reader, and is one for the system", async () => {
-      const books = await world
-        .run(() => world.cp.listDatabases())
-        .then((all) => all.find((entry) => entry.key === "books"));
-      const booksProject = books?.ownerProjectItemId;
-      if (!booksProject) throw new Error("Books has no owner project");
+      const booksProject = world.ownerProjectId("books");
       const file = await world.newLinkedItem("files", "projects", booksProject);
       const filter = inSubtree("projects", booksProject);
       try {
@@ -286,7 +278,7 @@ describe("the filter relation_in_project_subtree", () => {
         expect(await selected("files", filter, PERSON_READER)).toEqual([]);
         expect(await selected("files", filter)).toEqual([file]);
       } finally {
-        await setBooksModule(true);
+        await setBooksModule(false);
       }
     });
   });

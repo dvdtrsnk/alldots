@@ -7,17 +7,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Pool } from "pg";
 import { z } from "zod";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "@alldots/data/testSupport";
-import {
-  createChokePoint,
-  createUser,
-  createViewTypeRegistry,
-  hashPassword,
-  loadFullModuleRegistry,
-  LocalFsBlobStorageWriter,
-  seedSystem,
-  type ChokePoint,
-} from "@alldots/data";
-import { runInTenant } from "@alldots/shared";
+import { createProjectTreeWorld, type ProjectTreeWorld } from "@alldots/data/testSupport/projectTreeFixtures";
+import { createUser, hashPassword, loadFullModuleRegistry, LocalFsBlobStorageWriter } from "@alldots/data";
 import { createDispatcher } from "../app.js";
 
 // `GET /api/items/:id/related` of a project, as a signed-in person reads it: the collections of the whole subtree by
@@ -47,8 +38,8 @@ interface Answer {
 }
 
 interface Tenant {
-  id: string;
   headers: { Authorization: string };
+  world: ProjectTreeWorld;
 }
 
 let admin: Pool;
@@ -56,7 +47,6 @@ let runtime: Pool;
 let server: Server;
 let base: string;
 let storageDir: string;
-let chokePoint: ChokePoint;
 let mine: Tenant;
 let theirs: Tenant;
 /** The tree of `mine`: `parent` > `child` > `grandchild`, with records on each project. */
@@ -87,60 +77,6 @@ const rowOf = (rows: RelatedRow[], databaseKey: string): RelatedRow | undefined 
 const countsOf = (rows: RelatedRow[]): Record<string, number> =>
   Object.fromEntries(rows.map((row) => [row.databaseKey, row.count]));
 
-function inMine<T>(fn: () => Promise<T>): Promise<T> {
-  return runInTenant(mine.id, fn);
-}
-
-async function databaseId(key: string): Promise<string> {
-  const found = (await inMine(() => chokePoint.listDatabases())).find((database) => database.key === key);
-  if (!found) throw new Error(`Missing database ${key}`);
-  return found.id;
-}
-
-async function propertyId(databaseKey: string, key: string): Promise<string> {
-  const found = (await inMine(async () => chokePoint.listProperties(await databaseId(databaseKey)))).find(
-    (property) => property.key === key,
-  );
-  if (!found) throw new Error(`Missing property ${databaseKey}.${key}`);
-  return found.id;
-}
-
-async function newProject(under?: string): Promise<string> {
-  const id = (
-    await inMine(async () => chokePoint.createItem({ databaseId: await databaseId("projects"), properties: {} }))
-  ).id;
-  if (under !== undefined) {
-    await inMine(async () =>
-      chokePoint.setRelation({
-        relationPropertyId: await propertyId("projects", "parent"),
-        callerItemId: id,
-        targetItemId: under,
-      }),
-    );
-  }
-  return id;
-}
-
-/** A new record of `databaseKey` related to `projectId` through its relation property `relationKey`. */
-async function newRecordOn(
-  databaseKey: string,
-  relationKey: string,
-  projectId: string,
-  properties: Record<string, unknown> = {},
-): Promise<string> {
-  const id = (
-    await inMine(async () => chokePoint.createItem({ databaseId: await databaseId(databaseKey), properties }))
-  ).id;
-  await inMine(async () =>
-    chokePoint.createRelation({
-      relationPropertyId: await propertyId(databaseKey, relationKey),
-      callerItemId: id,
-      targetItemId: projectId,
-    }),
-  );
-  return id;
-}
-
 async function signIn(tenantId: string): Promise<Tenant> {
   const email = `${randomUUID()}@example.com`;
   await createUser(admin, { tenantId, email, passwordHash: await hashPassword(PASSWORD), locale: "en" });
@@ -151,7 +87,7 @@ async function signIn(tenantId: string): Promise<Tenant> {
   });
   expect(loggedIn.status).toBe(200);
   const { token } = z.object({ token: z.string() }).parse(await loggedIn.json());
-  return { id: tenantId, headers: { Authorization: `Bearer ${token}` } };
+  return { headers: { Authorization: `Bearer ${token}` }, world: await createProjectTreeWorld(runtime, tenantId) };
 }
 
 beforeAll(async () => {
@@ -176,20 +112,18 @@ beforeAll(async () => {
 
   mine = await signIn(await createTestTenant(admin));
   theirs = await signIn(await createTestTenant(admin));
-  for (const tenant of [mine, theirs]) {
-    await runInTenant(tenant.id, () => seedSystem(runtime, createViewTypeRegistry()));
-  }
-  chokePoint = createChokePoint(runtime);
 
-  parent = await newProject();
-  child = await newProject(parent);
-  grandchild = await newProject(child);
-  await newRecordOn("files", "projects", parent);
-  await newRecordOn("files", "projects", child);
-  await newRecordOn("files", "projects", grandchild);
-  await newRecordOn("events", "project", parent, { name: "Planning", date: "2026-12-15" });
-  await newRecordOn("events", "project", child, { name: "Review", date: "2026-12-16" });
-  person = await newRecordOn("people", "projects", child);
+  parent = await mine.world.newProject();
+  child = await mine.world.newProject();
+  grandchild = await mine.world.newProject();
+  await mine.world.setParent(child, parent);
+  await mine.world.setParent(grandchild, child);
+  await mine.world.newLinkedItem("files", "projects", parent);
+  await mine.world.newLinkedItem("files", "projects", child);
+  await mine.world.newLinkedItem("files", "projects", grandchild);
+  await mine.world.newLinkedItem("events", "project", parent, { name: "Planning", date: "2026-12-15" });
+  await mine.world.newLinkedItem("events", "project", child, { name: "Review", date: "2026-12-16" });
+  person = await mine.world.newLinkedItem("people", "projects", child);
 }, SEEDING_HOOK_TIMEOUT_MS);
 
 afterAll(async () => {

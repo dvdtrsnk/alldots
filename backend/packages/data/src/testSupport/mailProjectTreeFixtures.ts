@@ -52,7 +52,6 @@ export interface MailProjectTreeWorld {
   newCompany(name: string, web?: string): Promise<string>;
   /** `Projects.company` from the project's side; the company then holds the project in its `projects`. */
   addProjectToCompany(projectId: string, companyId: string): Promise<void>;
-  removeProjectFromCompany(projectId: string, companyId: string): Promise<void>;
   /** `Threads.company`, as the user writes it. */
   setThreadCompany(threadItemId: string, companyId: string): Promise<void>;
   /** The projects the thread holds as its own value (`Threads.project`), sorted. */
@@ -166,9 +165,6 @@ export async function createMailProjectTreeWorld(
     },
     async addProjectToCompany(projectId, companyId) {
       await run(() => cp.createRelation(edge(projectCompany, projectId, companyId), USER));
-    },
-    async removeProjectFromCompany(projectId, companyId) {
-      await run(() => cp.deleteRelation(edge(projectCompany, projectId, companyId), USER));
     },
     async setThreadCompany(threadItemId, companyId) {
       await run(() => cp.createRelation(edge(threadCompany, threadItemId, companyId), USER));

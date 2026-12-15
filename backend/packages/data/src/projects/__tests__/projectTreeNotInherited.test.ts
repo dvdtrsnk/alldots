@@ -44,10 +44,12 @@ import { createProjectTreeWorld, type ProjectTreeWorld } from "../../testSupport
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../../testSupport/testDb.js";
 import { getKeptDate } from "../projectKeptDateStore.js";
 
-// Task 7 of the project tree: a subproject takes nothing from its parent but its place in the tree, and a parent takes
-// nothing from its subprojects. Every test builds a parent with a child and a grandchild through production writes,
-// gives one of them the thing under test, and reads the same thing back for all three through the function the feature
-// itself reads it with: the owner must see its own data (the control) and the other two must see nothing of it.
+// A subproject takes nothing from its parent but its place in the tree, and a parent takes nothing from its
+// subprojects. The guidance, heartbeat, grant and event-company tests build a parent with a child and a grandchild
+// through production writes, give one of them the thing under test, and read the same thing back for all three through
+// the function the feature itself reads it with: the owner must see its own data (the control) and the other two must
+// see nothing of it. The status and deadline tests assert that nothing was written to any project but the one that
+// changed.
 // What the parent does read through its subtree (content) is in projectTreeRelated.test.ts and
 // projectTreeSubtreeFilter.test.ts; the mail signals are in mail/__tests__/projectMailSignalsTree.test.ts.
 

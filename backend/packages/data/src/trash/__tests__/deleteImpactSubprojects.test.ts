@@ -2,13 +2,13 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Pool } from "pg";
 import { PERSON_READER, type DatabaseReader } from "../../agentGrants/agentDatabaseAccess.js";
-import { createPatchAppModulesRouteHandler } from "../../appModules/appModulesRoutes.js";
 import { withTransaction } from "../../db/pool.js";
 import {
   createCollectionMetadataResolver,
   type CollectionMetadataResolver,
 } from "../../manifest/collectionMetadata.js";
 import { loadFullModuleRegistry } from "../../manifest/fullModuleRegistry.js";
+import { setAppModulesForTest } from "../../testSupport/appModuleFixtures.js";
 import { createProjectTreeWorld, type ProjectTreeWorld } from "../../testSupport/projectTreeFixtures.js";
 import {
   createRuntimeRolePool,
@@ -193,19 +193,10 @@ describe("the delete impact of a project (subprojects)", () => {
     });
 
     describe("of a project whose stored tree holds the system project of a disabled app module", () => {
-      async function setBooksModule(enabled: boolean): Promise<void> {
-        const answer = await mine.run(() =>
-          createPatchAppModulesRouteHandler(pool)({ body: { modules: { books: enabled } } }),
-        );
-        expect(answer.status).toBe(200);
-      }
+      const setBooksModule = (enabled: boolean) => mine.run(() => setAppModulesForTest(pool, { books: enabled }));
 
       it("does not count the satellite for a reader, and counts it for the system", async () => {
-        const books = await mine
-          .run(() => mine.cp.listDatabases())
-          .then((all) => all.find((entry) => entry.key === "books"));
-        const booksProject = books?.ownerProjectItemId;
-        if (!booksProject) throw new Error("Books has no owner project");
+        const booksProject = mine.ownerProjectId("books");
         const parent = await mine.newProject();
         await mine.setParent(await mine.newProject(), parent);
         // The tree guard refuses a system project as a child, so only a stored edge puts it under the parent.
