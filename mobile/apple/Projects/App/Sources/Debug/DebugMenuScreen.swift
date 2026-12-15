@@ -1,6 +1,6 @@
 import AuthFeature
-import DesignSystem
 import CoreKit
+import DesignSystem
 import SwiftUI
 
 /// The debug menu: the tools for trying platform features on a device. It is a page of the profile sheet's stack,
