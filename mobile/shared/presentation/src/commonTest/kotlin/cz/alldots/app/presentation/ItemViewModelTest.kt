@@ -532,7 +532,7 @@ class ItemViewModelTest : MainDispatcherTest() {
             vm.state.value.deletion
         )
         runCurrent()
-        assertEquals(ImpactView(listOf(ImpactEntry("files", 3)), 2, 1, 4, 0, 0, 0), vm.state.value.deletion?.impact)
+        assertEquals(ImpactView(listOf(ImpactEntry("files", 3)), 2, 1, 4, 0, 0, 0, 0), vm.state.value.deletion?.impact)
         vm.onAction(ItemAction.Deletion.Cancel)
         assertNull(vm.state.value.deletion)
         vm.onAction(ItemAction.Deletion.Request)

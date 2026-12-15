@@ -44,7 +44,14 @@ interface ItemRepository {
 
 /** The projects and people a task or an event can be filtered or tied by. */
 interface CatalogRepository {
+    /**
+     * The projects work can be tied to: neither done, archived nor a project a module keeps for itself, by name. Each
+     * knows its parent and the names above it, so a picker can show "Parent > Child".
+     */
     suspend fun projects(): RepositoryResult<List<ProjectRef>>
+
+    /** Every live project, closed and system ones too, as the tree they form. */
+    suspend fun projectTree(): RepositoryResult<ProjectTree>
 
     suspend fun people(): RepositoryResult<List<EntityRef>>
 }

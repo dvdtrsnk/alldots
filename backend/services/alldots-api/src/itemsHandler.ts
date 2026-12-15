@@ -4,6 +4,7 @@ import {
   computeDeleteImpact,
   createChokePoint,
   NotFoundError,
+  parseIncludeSubprojectsParam,
   PERSON_READER,
   ValidationError,
   withTransaction,
@@ -335,8 +336,12 @@ export function createItemRoutes(
       path: "/api/items/:id/related",
       handler: async (ctx) => {
         const id = requireUuidParam(ctx.params, "id");
+        // Read before the item is looked up, so a malformed value is refused whatever the item is. A project's
+        // collections reach its subprojects unless this is `false`; any other record ignores it.
+        const includeSubprojects = parseIncludeSubprojectsParam(requestUrl(ctx.req.url).searchParams);
         const related = await dispatchGenericOperation(service, "relation.related", restActor(ctx.identity.user.id), {
           itemId: id,
+          includeSubprojects,
         });
         return { status: 200, body: related };
       },

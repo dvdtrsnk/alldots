@@ -81,6 +81,27 @@ final class SharedItemActionMappingTests: XCTestCase {
     }
 
     @MainActor
+    func testItemMapsEachProjectAction() {
+        let action = SharedItemScreenModel.action
+        XCTAssertEqual(
+            action(.project(.setIncludeSubprojects(false))) as? NSObject,
+            SharedSDK.ItemActionProjectSetIncludeSubprojects(include: false)
+        )
+        XCTAssertEqual(
+            action(.project(.setIncludeSubprojects(true))) as? NSObject,
+            SharedSDK.ItemActionProjectSetIncludeSubprojects(include: true)
+        )
+        XCTAssertEqual(
+            action(.project(.closeSubprojects)) as? NSObject,
+            SharedSDK.ItemActionProjectCloseSubprojects.shared
+        )
+        XCTAssertEqual(
+            action(.project(.dismissCloseOffer)) as? NSObject,
+            SharedSDK.ItemActionProjectDismissCloseOffer.shared
+        )
+    }
+
+    @MainActor
     func testItemMapsEachPreviewDeletionAndNavigationAction() {
         let action = SharedItemScreenModel.action
         XCTAssertEqual(

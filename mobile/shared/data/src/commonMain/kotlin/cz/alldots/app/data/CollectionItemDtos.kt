@@ -173,7 +173,12 @@ internal data class RelatedDto(
     )
 }
 
-/** `GET /api/items/:id/delete-impact`. */
+/**
+ * `GET /api/items/:id/delete-impact`. For a project the server also lists its direct live children as the one
+ * `projects` row of [related], which is the same projects [subprojects] counts. The row is left out of the domain
+ * model, so a confirmation names the children once, as the projects the delete leaves without a parent, and not again
+ * as something the delete reaches.
+ */
 @Serializable
 internal data class DeleteImpactDto(
     val related: List<ImpactCollectionDto> = emptyList(),
@@ -183,15 +188,19 @@ internal data class DeleteImpactDto(
     val seriesInstanceCount: Int = 0,
     val attachmentCount: Int = 0,
     val hostEventCount: Int = 0,
+    val subprojects: Int = 0,
 ) {
     fun toDomain(): DeleteImpact = DeleteImpact(
-        related = related.map { ImpactCollection(it.databaseKey, it.count) },
+        related = related
+            .filterNot { subprojects > 0 && it.databaseKey == WorkKeys.PROJECTS }
+            .map { ImpactCollection(it.databaseKey, it.count) },
         nestedItems = subtreeItemCount,
         nestedPages = subtreePageCount,
         takenOverValues = linksToOwn.size,
         seriesInstances = seriesInstanceCount,
         attachments = attachmentCount,
         hostEvents = hostEventCount,
+        subprojects = subprojects,
     )
 }
 

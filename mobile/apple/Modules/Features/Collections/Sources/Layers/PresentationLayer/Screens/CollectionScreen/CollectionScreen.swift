@@ -5,8 +5,10 @@ import UniformTypeIdentifiers
 
 /// One collection of any database: a list, gallery or board of its items with search, quick filters, order and a
 /// filter sheet. A heading of the list collapses its rows when tapped, and where the list is sectioned by its
-/// database's section property (a project's tags) a row is moved to another section by dragging it there. Projects,
-/// People, Companies, Events and Files are this screen over different targets.
+/// database's section property (a project's tags) a row is moved to another section by dragging it there. The whole of
+/// Projects keeps those sections and nests its projects inside them, where a project is put under another by dragging
+/// it there or by "Move under...". Projects, People, Companies, Events and Files are this screen over different
+/// targets.
 struct CollectionScreen: View {
 
     // MARK: - Dependencies
@@ -100,6 +102,7 @@ private extension CollectionScreen {
             } message: { failure in
                 Text(FailureKind.message(for: failure.kind))
             }
+            .projectTreeDialogs(state.tree, send: viewModel.send)
             .alert(Text("collection.writeFailed", bundle: .module), isPresented: $isUnreadable) {
                 Button(role: .cancel) {} label: { Text("collection.writeFailed.ok", bundle: .module) }
             } message: {

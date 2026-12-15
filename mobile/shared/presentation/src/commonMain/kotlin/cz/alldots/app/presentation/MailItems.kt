@@ -22,7 +22,11 @@ internal suspend fun <T> mailAttempt(call: suspend () -> RepositoryResult<T>): R
     null
 }
 
-internal fun MailThreadSummary.toItem() = MailThreadItem(
+/**
+ * The row of [this]; [subtreeOf] is the project whose subprojects' threads the list holds too, if it is such a list (a
+ * search is not).
+ */
+internal fun MailThreadSummary.toItem(subtreeOf: String? = null) = MailThreadItem(
     threadId = threadId,
     subject = subject,
     lastMessageAt = lastMessageAt,
@@ -38,9 +42,13 @@ internal fun MailThreadSummary.toItem() = MailThreadItem(
     projectName = project?.name,
     companyName = company?.name,
     hasSempDraft = hasSempDraft,
+    fromSubproject = subtreeOf != null && project?.id?.let { it != subtreeOf } == true,
 )
 
-internal fun MailFacetOption.toOption() = MailFilterOption(id, name, color, count)
+internal fun MailFacetOption.toOption() = MailFilterOption(id, name, color, count, ancestors)
+
+/** The project whose subprojects' threads the list holds too: the one it is of, unless it is "only this project". */
+internal val MailThreadsState.subtreeOf: String? get() = projectId.takeIf { includeSubprojects }
 
 internal fun MailListBox.toDomain(): MailBox = when (this) {
     MailListBox.INBOX -> MailBox.INBOX
@@ -57,6 +65,7 @@ internal fun MailThreadsState.toQuery(cursor: String?) = MailThreadQuery(
     unreadOnly = filter == MailListFilter.UNREAD,
     search = search,
     cursor = cursor,
+    includeSubprojects = includeSubprojects,
 )
 
 internal fun MailAccount.toChip() = MailMailboxChip(id, name)
@@ -75,7 +84,7 @@ internal fun MailThreadsState.withCached(kept: MailThreadList) = copy(
     failure = null,
     refreshing = true,
     hasMore = kept.nextCursor != null,
-    threads = kept.threads.map { it.toItem() },
+    threads = kept.threads.map { it.toItem(subtreeOf) },
     remoteSearch = null,
     fromCache = true,
 )

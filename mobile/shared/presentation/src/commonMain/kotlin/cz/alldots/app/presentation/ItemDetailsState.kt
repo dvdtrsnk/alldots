@@ -71,7 +71,9 @@ data class ItemDetailsState(
     val projectLink: ValueLink? = null,
     val peopleLink: ValueLink? = null,
     val choices: ChoicesPhase = ChoicesPhase.IDLE,
+    /** The projects the person can pick, those whose path holds [projectSearch] when it is not blank. */
     val projectChoices: List<ProjectRef> = emptyList(),
+    val projectSearch: String = "",
     val personChoices: List<EntityRef> = emptyList(),
     val notice: FailureKind? = null,
     val attendance: ItemAttendance? = null,

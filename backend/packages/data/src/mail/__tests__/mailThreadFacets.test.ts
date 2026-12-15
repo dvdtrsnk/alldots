@@ -193,7 +193,9 @@ const facetsBody = z
 type FacetsBody = z.infer<typeof facetsBody>;
 
 async function facets(tenantId: string): Promise<FacetsBody> {
-  const answer = await runInTenant(tenantId, () => createMailThreadFacetsRouteHandler(runtime)());
+  const answer = await runInTenant(tenantId, () =>
+    createMailThreadFacetsRouteHandler(runtime)({ req: { url: "/api/mail/threads/facets" } }),
+  );
   expect(answer.status).toBe(200);
   return facetsBody.parse(answer.body);
 }

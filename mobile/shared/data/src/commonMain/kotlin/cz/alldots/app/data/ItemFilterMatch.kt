@@ -21,6 +21,12 @@ private const val OLDER_THAN_DAYS = 31
  * `relation_not_contains`, `relation_is_empty` and `relation_is_not_empty`. Any other node, a preset of a week or a
  * month, a range with an end property and a value of another shape match nothing, so the item waits for the server
  * rather than showing where it does not belong.
+ *
+ * `relation_in_project_subtree` (an item tied to a project or to any project below it) is read as the project itself:
+ * the device knows what the person tied a new item to, which is the project whose collection they were in, and not
+ * which projects lie below it, so an item tied to a subproject shows in the parent's list once the server has it.
+ * `relation_path_in_project_subtree` has no such reading (the item's event is not among what the device made up), so it
+ * matches nothing like any other node it does not know.
  */
 internal object ItemFilterMatch {
     /** Whether [item] (`properties`, `relations`) matches [filter]; no filter matches every item. [today] is a day. */
@@ -54,7 +60,7 @@ internal object ItemFilterMatch {
         }
 
     private fun relationCondition(type: String?, node: JsonObject, targets: List<String>): Boolean? = when (type) {
-        "relation_contains" -> node.text("value")?.let { it in targets } ?: false
+        "relation_contains", "relation_in_project_subtree" -> node.text("value")?.let { it in targets } ?: false
         "relation_not_contains" -> node.text("value")?.let { it !in targets } ?: false
         "relation_is_empty" -> targets.isEmpty()
         "relation_is_not_empty" -> targets.isNotEmpty()

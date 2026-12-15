@@ -16,7 +16,8 @@ extension XCTestCase {
         filter: SharedSDK.MailListFilter = .all,
         facets: SharedSDK.MailFacetsState = SharedSDK.MailFacetsState(phase: .idle, projectTotal: 0, projects: []),
         remoteSearch: SharedSDK.MailRemoteSearchSummary? = nil,
-        actionRefusal: SharedSDK.MailRefusal? = nil
+        actionRefusal: SharedSDK.MailRefusal? = nil,
+        includeSubprojects: Bool = true
     ) -> SharedSDK.MailThreadsState {
         SharedSDK.MailThreadsState(
             phase: phase,
@@ -32,6 +33,7 @@ extension XCTestCase {
             folderId: "f1",
             projectId: "p1",
             projectName: "Web",
+            includeSubprojects: includeSubprojects,
             mailboxes: [SharedSDK.MailMailboxChip(id: "m1", name: "Gmail")],
             reauthorization: [SharedSDK.MailAccountNotice(id: "m2", name: "Outlook", since: "2026-10-19T09:12:00Z")],
             facets: facets,

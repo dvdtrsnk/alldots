@@ -264,6 +264,14 @@ export async function tryLockRelationDefinition(client: PoolClient, definitionId
   return rows[0].locked;
 }
 
+/**
+ * The lock `enforce_relation_cardinality` takes on every edge insert, taken blocking and held to the end of the
+ * transaction, for a writer that must hold it before it reads what the insert depends on.
+ */
+export async function lockRelationDefinition(client: PoolClient, definitionId: string): Promise<void> {
+  await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))", [definitionId]);
+}
+
 /** Locks the addressed source side of a relation snapshot in deterministic edge order. */
 export async function lockRelationSnapshotEdgesNowait(
   client: PoolClient,

@@ -892,12 +892,20 @@ changed since (`mail/mailThreadChanges.ts`, hooks in `mail/mailThreadChangeHooks
 
 - `GET /api/mail/threads` answers `changesCursor` beside each page, read in the page's own `repeatable_read`
   snapshot. `GET /api/mail/threads/changes?since=<cursor>` takes the list's view filters (`box`, `folderId`,
-  `mailboxId`, `projectId`, `personId`, `unread`; no `q`, a search is not a view) and answers
+  `mailboxId`, `projectId` with `includeSubprojects`, `personId`, `unread`; no `q`, a search is not a view) and answers
   `{ cursor, threads, removed, reset }` in one `repeatable_read` snapshot: `threads` are the stamped threads still in
   the view, shaped as the list shapes them, `removed` the stamped ids that are not (moved out, merged away,
   deleted). A malformed or missing `since` is 400. `reset: true` (no rows) when the cursor names another counter
   epoch, a step the tenant never reached, a step before the last change of every row, or more than
   `MAIL_THREAD_CHANGES_LIMIT` (500) changed threads; the client then reads the first page again.
+- A project view is a subtree view. `projectId` matches a thread whose `Threads.project` edge reaches that project or,
+  unless `includeSubprojects=false` (`true` when absent, strictly `true` or `false`, else 400), any live project below
+  it, to ten levels; the delta takes the same filters, so a list and its changes agree on the scope, and the other
+  filters apply on top. A subproject's view is not widened upward. A thread has one project, so no thread is listed
+  twice. `GET /api/mail/threads/facets` has no project id: its `includeSubprojects` decides whether each visible thread
+  counts for its project alone or also for every live ancestor of it, so a parent whose subprojects hold threads
+  shows a count by default; a trashed project, and everything below it, counts for no ancestor. The totals do not
+  change.
 - The cursor is `{ epoch, step }` of the tenant's `mail_thread_change_counters` row. A transaction that changes a
   list row records the thread (`touchMailThreads`, or `touchAllMailThreads` for a change of every row) in a
   transaction-local set; its pre-commit flush (`runBeforeCommitOnce`) increments the counter row by one step and
@@ -918,6 +926,15 @@ changed since (`mail/mailThreadChanges.ts`, hooks in `mail/mailThreadChangeHooks
   threads); a person's `name`, `relationship`, trash or restore and a released or claimed `person_email_index`
   address (threads with mail from those addresses). A mailbox's `name`, `provider` or `addresses`, a folder's
   `specialPurpose`, and the trash or restore of either change every row: `touchAllMailThreads`.
+- A change of the project tree stamps the threads it moves between views, not every row. A create or delete of an edge
+  of the tree (`Projects.subprojects`/`parent`), from either side and by any writer, stamps the threads of the child
+  and of every live project below it, because they enter or leave the views of the child's ancestors with no change of
+  their own (a metadata update or a repeated create is skipped, and only a tree edge runs the walk). A trash or restore
+  of a project that has a parent edge stamps the threads of its live subtree for the same reason: a view's walk down
+  ends at a trashed project and goes on through it again once it is restored; the project's own threads are stamped as
+  for any trash. `touchAllMailThreads` would reset every cursor of the tenant and send no `mailThread` invalidation, so
+  open lists would not know to ask; a stamped thread publishes its own invalidation, which costs one per thread of the
+  moved subtree, and more than `MAIL_THREAD_CHANGES_LIMIT` threads answer `reset: true`.
 - Not stamped: the `links` value-link states of a row change without an edge change only (the mobile list does not
   read them). `mail_thread_changes` keeps one row per thread ever stamped, deleted ones included.
 
@@ -925,7 +942,13 @@ changed since (`mail/mailThreadChanges.ts`, hooks in `mail/mailThreadChangeHooks
 
 - `threadCompanyFromSender` / `threadProjectFromCompany` (`mail/threadLinkRules.ts`) are resolver link rules
   (`ModuleResolverLinkRuleDescriptor`): company from the first inbound message's sender domain matched against
-  `Companies.web`; project = the company's single `inProgress`/`longTerm` project. Ambiguity yields nothing.
+  `Companies.web`; project = the company's single `inProgress`/`longTerm` project or, when it has several and one of
+  them is a live ancestor of all the others, that topmost one (`topmostAncestorOfAll`, over the ancestors of all of
+  them in one statement, `projects/projectAncestors.ts`). Siblings under it are fine; siblings with no such ancestor,
+  unrelated projects and a chain that a trashed project breaks yield nothing, as does any other ambiguity.
+  `Projects.parent` is an edge input of `threadProjectFromCompany`, so a write of a tree edge by any writer queues its
+  recompute, and the threads a change of a project names (`affectedItemIds`) are those of the companies of the project
+  and of every live project below it.
 - `createThreadTask` (`mail/threadTasks.ts`) is the only writer of a task made from a thread: Tasks item,
   `Threads.tasks` edge, link `taskProjectFromThread`, and an `on` link of rule key `mailThreadTaskPeople` with
   the conversation's people (live People linked as sender/recipient, minus the tenant's own addresses).
@@ -970,12 +993,25 @@ changed since (`mail/mailThreadChanges.ts`, hooks in `mail/mailThreadChangeHooks
   guard → project `FOR SHARE` → its signals row `FOR SHARE` → each matching listed Threads item in id order (locked,
   rechecked open) → the edge through `createRelationWithClient` as the session's user, the write of a user's own
   project edit. Only the saved signals count there, and only the preview and the apply ever look at history.
+- A project's signals are its own: a subproject takes none from its parent and a parent none from its subprojects. The
+  project tree only decides between matches of one thread (`activeProjectsMatchingMailThread`): when several active
+  projects match and every other match is a live ancestor of the deepest, the deepest is returned alone, so the
+  single-match rule of the callers applies to it. A parent with two matching children, siblings, unrelated projects and
+  a chain that a trashed project breaks are not a chain, and all their matches are returned. The ancestors of the matches
+  are one statement (`projects/projectAncestors.ts`), run for two matches or more.
 - Live triage (`mailTriageThreadProject`, still 60 s after the first inbound live message) matches first, under the
-  mail-thread guard and the Threads item lock: exactly one matching `inProgress`/`longTerm` project is written by the
-  resolver link rule `threadProjectFromSignals` (no inputs, so nothing else queues it; source: the project, key
-  `mailSignals`) without a model call; several restrict the model's candidates to them; none leaves every active
-  project as before. A thread that inherited from its company before the task runs is left alone, and the company
-  rules leave a signal link alone.
+  mail-thread guard and the Threads item lock: exactly one matching `inProgress`/`longTerm` project, or the deepest of
+  several that lie on one ancestor chain, is written by the resolver link rule `threadProjectFromSignals` (no inputs, so
+  nothing else queues it; source: the project, key `mailSignals`) without a model call; other matches restrict the
+  model's candidates to them; none leaves every active project as before. A thread that inherited from its company
+  before the task runs is left alone, and the company rules leave a signal link alone.
+- The candidates the model sees are `{ id, name, status }` (`mailThreadProject`, one gateway call), where the
+  `name` of a project without a live parent is its stored name, uncut and with its whitespace as stored, and the
+  `name` of a subproject is its bounded path, `Parent > Child`: the names of its live ancestors from the top, of any
+  status, then its own, each cut to 60 characters with its whitespace collapsed and an empty name left out, so a path
+  of the ten levels a tree has stays under 700 characters. A trashed parent is not shown, since the child reads as a
+  root and keeps its stored name. The ancestors of all candidates, at most 50, are one statement. The answer is
+  checked against the candidate ids.
 
 ### Thread refs
 

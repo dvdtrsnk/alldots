@@ -3,7 +3,8 @@ import Foundation
 import SwiftUI
 
 /// What deleting an item reaches, worded for the confirmation: the item goes to the trash for 30 days, and every
-/// collection, nested item, page and taken-over value the deletion touches is named with its number.
+/// collection, nested item, page and taken-over value the deletion touches is named with its number. The subprojects of
+/// a project are not deleted with it: it says how many of them become standalone projects.
 struct DeletionSummary {
 
     // MARK: - Dependencies
@@ -23,6 +24,9 @@ struct DeletionSummary {
         reached += counted("delete.series", impact.seriesInstances)
         reached += counted("delete.attachments", impact.attachments)
         reached += counted("delete.hostEvents", impact.hostEvents)
+        if impact.subprojects > 0 {
+            reached.append(String(localized: "delete.subprojects \(impact.subprojects)", bundle: .module))
+        }
         let intro = String(
             format: String(localized: reached.isEmpty ? "delete.introAlone" : "delete.intro", bundle: .module),
             locale: .current,

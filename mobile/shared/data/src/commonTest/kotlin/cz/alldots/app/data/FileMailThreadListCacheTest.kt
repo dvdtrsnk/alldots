@@ -71,6 +71,16 @@ class FileMailThreadListCacheTest {
     }
 
     @Test
+    fun aProjectViewWithAndWithoutItsSubprojectsAreKeptApart() = runTest {
+        val cache = cache()
+        cache.write(MailThreadQuery(projectId = "pr1"), list("t1"))
+        cache.write(MailThreadQuery(projectId = "pr1", includeSubprojects = false), list("t2"))
+
+        assertEquals(list("t1"), cache.read(MailThreadQuery(projectId = "pr1")))
+        assertEquals(list("t2"), cache.read(MailThreadQuery(projectId = "pr1", includeSubprojects = false)))
+    }
+
+    @Test
     fun theViewIgnoresTheSearchAndThePageCursor() = runTest {
         val cache = cache()
         cache.write(MailThreadQuery(projectId = "pr1"), list("t1"))

@@ -14,6 +14,7 @@
     "./testSupport": "./src/testSupport/testDb.ts",
     "./testSupport/lockWaits": "./src/testSupport/lockWaits.ts",
     "./testSupport/mcpContractServers": "./src/testSupport/mcpContractServers.ts",
+    "./testSupport/projectTreeFixtures": "./src/testSupport/projectTreeFixtures.ts",
     "./testSupport/testOidcProvider": "./src/testSupport/testOidcProvider.ts"
   },
   "scripts": {

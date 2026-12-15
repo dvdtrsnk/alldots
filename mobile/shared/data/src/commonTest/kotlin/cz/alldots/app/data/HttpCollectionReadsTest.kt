@@ -263,6 +263,33 @@ class HttpCollectionReadsTest {
     }
 
     @Test
+    fun aRelatedScopeThatIncludesSubprojectsFiltersOnTheProjectSubtree() = runTest {
+        val (reads, recorder) = reads(schemaAnd("""{"items": []}"""))
+        val files = assertNotNull(reads.schema().content().database("files"))
+        reads.query(
+            files,
+            CollectionQuery(scope = CollectionScope.Related("projects", PROJECT_ITEM, includeSubprojects = true)),
+        ).content()
+        val filter = recorder.bodyJson(1).getValue("filter").obj()
+        assertEquals("relation_in_project_subtree", filter.getValue("type").jsonPrimitive.content)
+        assertEquals("projects", filter.getValue("property").jsonPrimitive.content)
+        assertEquals(PROJECT_ITEM, filter.getValue("value").jsonPrimitive.content)
+    }
+
+    @Test
+    fun aRelatedScopeThatLeavesSubprojectsOutFiltersOnTheDirectRelationOnly() = runTest {
+        val (reads, recorder) = reads(schemaAnd("""{"items": []}"""))
+        val files = assertNotNull(reads.schema().content().database("files"))
+        reads.query(
+            files,
+            CollectionQuery(scope = CollectionScope.Related("projects", PROJECT_ITEM, includeSubprojects = false)),
+        ).content()
+        val filter = recorder.bodyJson(1).getValue("filter").obj()
+        assertEquals("relation_contains", filter.getValue("type").jsonPrimitive.content)
+        assertEquals(PROJECT_ITEM, filter.getValue("value").jsonPrimitive.content)
+    }
+
+    @Test
     fun aMatchingScopePassesTheRelatedCollectionsFilterOn() = runTest {
         val (reads, recorder) = reads(schemaAnd("""{"items": []}"""))
         val files = reads.schema().content().database("files")!!
@@ -348,11 +375,24 @@ class HttpCollectionReadsTest {
                    {"databaseKey":"threads","databaseId":"t","count":1,"via":"direct","filter":null}]""",
             )
         }
-        val related = reads.related(PROJECT_ITEM).content()
+        val related = reads.related(PROJECT_ITEM, includeSubprojects = true).content()
         assertEquals("/api/items/$PROJECT_ITEM/related", recorder.requests.single().url.encodedPath)
         assertEquals(listOf(3, 1), related.map { it.count })
         assertTrue(assertNotNull(related.first().filter).json.contains("relation_contains"))
         assertNull(related.last().filter)
+    }
+
+    @Test
+    fun relatedCollectionsAskForTheSubtreeOfAProjectOrForItsOwnItemsOnly() = runTest {
+        val (reads, recorder) = reads { json("[]") }
+
+        reads.related(PROJECT_ITEM, includeSubprojects = true).content()
+        reads.related(PROJECT_ITEM, includeSubprojects = false).content()
+
+        assertEquals(
+            listOf("true", "false"),
+            recorder.requests.map { it.url.parameters["includeSubprojects"] },
+        )
     }
 
     @Test
@@ -403,6 +443,40 @@ class HttpCollectionReadsTest {
         val page = reads.page(PROJECT_ITEM).content()
         assertEquals("# Poznámky", page.markdown)
         assertEquals("abc", page.etag)
+    }
+
+    @Test
+    fun theDeleteImpactCountsTheSubprojectsAndAnAnswerWithoutTheCountHasNone() = runTest {
+        val (counted, _) = reads { json("""{"related":[],"subprojects":3}""") }
+        val (older, _) = reads { json("""{"related":[]}""") }
+
+        assertEquals(3, counted.deleteImpact(PROJECT_ITEM).content().subprojects)
+        assertEquals(0, older.deleteImpact(PROJECT_ITEM).content().subprojects)
+    }
+
+    @Test
+    fun theProjectsRowOfAProjectDeleteImpactIsItsSubprojectsAndIsStatedOnlyAsTheCount() = runTest {
+        val (reads, _) = reads {
+            json(
+                """{"related":[{"databaseKey":"files","count":2},{"databaseKey":"projects","count":3}],
+                    "subprojects":3}""",
+            )
+        }
+
+        val impact = reads.deleteImpact(PROJECT_ITEM).content()
+
+        assertEquals(listOf("files" to 2), impact.related.map { it.databaseKey to it.count })
+        assertEquals(3, impact.subprojects)
+    }
+
+    @Test
+    fun aProjectsRowOfAnItemThatIsNoParentProjectStaysARelatedCollection() = runTest {
+        val (reads, _) = reads { json("""{"related":[{"databaseKey":"projects","count":2}]}""") }
+
+        val impact = reads.deleteImpact(PROJECT_ITEM).content()
+
+        assertEquals(listOf("projects" to 2), impact.related.map { it.databaseKey to it.count })
+        assertEquals(0, impact.subprojects)
     }
 
     @Test

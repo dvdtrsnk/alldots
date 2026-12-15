@@ -86,7 +86,8 @@ enum WorkFormatting {
 
     // MARK: - Rows
     /// The line under a task's title: where it was moved from, or when it is, then its project and how it repeats.
-    /// The group already says today or tomorrow, so those days are left out of it.
+    /// The group already says today or tomorrow, so those days are left out of it. A task of a subproject names it in a
+    /// chip of its own, so the line leaves the project out.
     static func meta(
         for row: TaskRow,
         in group: TaskSectionKind,
@@ -100,7 +101,7 @@ enum WorkFormatting {
         } else {
             parts.append(contentsOf: whenParts(of: row, in: group, today: today, calendar: calendar, locale: locale))
         }
-        if let project = row.projectTitle { parts.append(project) }
+        if let project = row.projectTitle, !row.fromSubproject { parts.append(project) }
         if row.repeats != .never {
             let title = RepeatRuleFormatting.title(
                 row.repeats, rule: row.repeatRule, calendar: calendar, locale: locale

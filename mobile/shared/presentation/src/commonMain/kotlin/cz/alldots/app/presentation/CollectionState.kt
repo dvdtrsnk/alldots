@@ -1,6 +1,7 @@
 package cz.alldots.app.presentation
 
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.ProjectTreeRefusal
 
 enum class CollectionPhase { LOADING, CONTENT, EMPTY, ERROR }
 
@@ -45,9 +46,21 @@ data class CollectionRow(
     val subtitle: List<FieldContent>,
     val fileType: String?,
     val rating: Int? = null,
+    /**
+     * The name of the subproject the item comes from, when the list holds a project's subprojects' items and this one
+     * is tied to a project below it and not to the project itself; `null` for the project's own items and for any
+     * other list. [subprojectColor] is that project's `#RRGGBB` colour when it has one.
+     */
+    val subproject: String? = null,
+    val subprojectColor: String? = null,
 )
 
-/** A group of rows under one heading; [label] is empty for a heading the app words itself (a day, a month). */
+/**
+ * A group of rows under one heading; [label] is empty for a heading the app words itself (a day, a month). In the
+ * list of the whole Projects database, which nests, [tree] holds the rows of the section as the screen draws them: the
+ * projects of [rows] with the projects below each shown under it (see [ProjectTreeRow]); [rows] stays the flat list of
+ * the projects the section holds. [tree] is empty for every other list and for a section that holds no project.
+ */
 data class CollectionSection(
     val kind: SectionKind,
     val key: String,
@@ -56,6 +69,7 @@ data class CollectionSection(
     val rows: List<CollectionRow>,
     /** The icon of an area section: an SF Symbol name or an emoji; `null` for a section without one. */
     val icon: String? = null,
+    val tree: List<ProjectTreeRow> = emptyList(),
 )
 
 /** One choice of the filter sheet. [count] is `null` where the server counts nothing (a relative date). */
@@ -78,11 +92,58 @@ data class FilterGroup(
 data class FilterSheet(val loading: Boolean, val failure: Failed?, val groups: List<FilterGroup>)
 
 /**
+ * One project of a section of the all-projects page, drawn in a tree. [depth] is 0 for a project that is not under
+ * another project shown in the same section, which is a top-level project of the section whatever its place in the
+ * tree. [childCount] is the number of projects directly below it that the section shows when it is open, so 0 means no
+ * disclosure; [expanded] is whether they are shown now. A [dimmed] project does not match the quick filter, the search
+ * or the filters, and is shown only because a project below it does; it is always open. [hasParent] is whether the
+ * project lies under another one in the tree, shown in this section or not: only such a project can be put at the top
+ * level.
+ */
+data class ProjectTreeRow(
+    val row: CollectionRow,
+    val depth: Int,
+    val childCount: Int,
+    val expanded: Boolean,
+    val dimmed: Boolean,
+    val hasParent: Boolean,
+)
+
+/** A project a project can be put under, with the names from the top level down to it ("Parent > Child"). */
+data class MoveCandidate(val id: String, val title: String, val path: List<String>)
+
+/**
+ * The "Move under..." choice for the project [projectId], named [title]: every project it may go under (not itself,
+ * nothing below it, no system project), in tree order, narrowed to those whose path holds [search]. The top level is
+ * not a candidate; it is [CollectionAction.Tree.ClearParent], which [canClearParent] says is something new for the
+ * project, because it lies under another one.
+ */
+data class MovePicker(
+    val projectId: String,
+    val title: String,
+    val canClearParent: Boolean,
+    val search: String,
+    val candidates: List<MoveCandidate>,
+)
+
+/**
+ * What the all-projects page keeps besides its sections to nest projects: the "Move under..." choice, if one is open,
+ * and [refusal], the last move that was refused for the tree's own reason, which the screen shows until the next move
+ * or [CollectionAction.DismissWriteFailure]. It is set for the whole Projects database, whose projects nest, and for
+ * no other collection; the projects themselves are the [CollectionSection.tree] of each section.
+ */
+data class ProjectTreeView(
+    val picker: MovePicker?,
+    val refusal: ProjectTreeRefusal?,
+)
+
+/**
  * Everything one collection screen shows. [sectionsMovable] is true while the list is sectioned by the database's
  * section property (one [SectionKind.OPTION] section per value items hold, then [SectionKind.UNSORTED]) and a row can
  * be moved between those sections with [CollectionAction.MoveToSection]; [refreshing] is true while a new query runs
  * over the rows still on screen; [creating] while a new item or an uploaded file is saved; [writeFailure] is the last
- * write that failed.
+ * write that failed. [tree] is set for the whole Projects database, which nests: its list is still sectioned by the
+ * section property, and each section draws its projects as a tree ([CollectionSection.tree]).
  */
 data class CollectionState(
     val phase: CollectionPhase = CollectionPhase.LOADING,
@@ -107,4 +168,5 @@ data class CollectionState(
     val canUpload: Boolean = false,
     val creating: Boolean = false,
     val writeFailure: Failed? = null,
+    val tree: ProjectTreeView? = null,
 )

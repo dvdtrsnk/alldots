@@ -4,6 +4,7 @@ import type { ItemDeleteHook, ItemRestoreHook, ItemUpdateHook, RelationEdgeChang
 import type { DatabaseRow } from "../types.js";
 import { EMAILS_MODULE_ID, FOLDERS_MODULE_ID, MAILBOXES_MODULE_ID } from "../seed/emailModuleKeys.js";
 import { COMPANIES_MODULE_ID, PEOPLE_MODULE_ID, PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
+import { getProjectTreeDefinitionId, projectSubtreeIdsSql } from "../projects/projectTree.js";
 import { touchAllMailThreads, touchMailThreads } from "./mailThreadChanges.js";
 
 /**
@@ -34,11 +35,44 @@ const LINKED_THREADS_SQL = `SELECT t.id AS thread_id FROM item_relations r
   JOIN mail_threads t ON t.tenant_id = r.tenant_id AND t.item_id = CASE WHEN r.item_a = $1 THEN r.item_b ELSE r.item_a END
   WHERE r.tenant_id = app_tenant_default() AND (r.item_a = $1 OR r.item_b = $1)`;
 
+/**
+ * Joins the threads that have an edge to one of the projects `subtree.ids` (a `uuid[]`): the Threads items
+ * `Threads.project` points from. An edge between two projects names no thread, as only a Threads item joins.
+ */
+const THREADS_OF_SUBTREE_JOINS = `JOIN item_relations r ON r.tenant_id = app_tenant_default()
+    AND (r.item_a = ANY(subtree.ids) OR r.item_b = ANY(subtree.ids))
+  JOIN mail_threads t ON t.tenant_id = r.tenant_id
+    AND t.item_id = CASE WHEN r.item_a = ANY(subtree.ids) THEN r.item_b ELSE r.item_a END`;
+
+/**
+ * The threads of a project that has a parent and of every live project below it: the list rows that enter or leave
+ * a view of an ancestor project when the project is trashed or restored (`$1` the tree's relation definition, `$2`
+ * the project). Without a parent edge no ancestor's view holds the project, so no row is returned.
+ */
+const PROJECT_SUBTREE_THREADS_SQL = `SELECT DISTINCT t.id AS thread_id
+  FROM (SELECT ARRAY(${projectSubtreeIdsSql(1, 2)}) AS ids
+    WHERE EXISTS (SELECT 1 FROM item_relations edge WHERE edge.tenant_id = app_tenant_default()
+      AND edge.relation_definition_id = $1::uuid AND edge.item_b = $2::uuid)) subtree
+  ${THREADS_OF_SUBTREE_JOINS}`;
+
 /** Threads with a message from one of the person's indexed addresses (the list's sender person). */
 const PERSON_THREADS_SQL = `SELECT DISTINCT m.thread_id FROM person_email_index pei
   JOIN mail_message_meta m ON m.tenant_id = pei.tenant_id
     AND lower(btrim(m.envelope->'from'->>'address', E' \\t\\n\\r')) = pei.email
   WHERE pei.tenant_id = app_tenant_default() AND pei.item_id = $1 AND m.thread_id IS NOT NULL`;
+
+/**
+ * Records the rows a trash or restore of a project moves between the views of its ancestors. The project's own
+ * threads are recorded by `touchForItem`; the threads of the projects below it enter or leave an ancestor's view
+ * (`includeSubprojects`) with no change of their own: a view's walk down ends at a trashed project and goes on
+ * through it once it is restored.
+ */
+async function touchProjectSubtree(client: PoolClient, database: DatabaseRow, projectId: string): Promise<void> {
+  if (database.ownerModuleId !== PROJECTS_MODULE_ID) return;
+  const definitionId = await getProjectTreeDefinitionId(client);
+  if (definitionId === null) return;
+  touchMailThreads(client, await threadIdsOf(client, PROJECT_SUBTREE_THREADS_SQL, [definitionId, projectId]));
+}
 
 /** Records the list rows a change of the item reaches. */
 async function touchForItem(client: PoolClient, database: DatabaseRow, itemId: string): Promise<void> {
@@ -83,16 +117,22 @@ export const mailThreadChangeItemUpdateHook: ItemUpdateHook = async ({
 
 export const mailThreadChangeItemDeleteHook: ItemDeleteHook = async ({ client, database, item }) => {
   await touchForItem(client, database, item.id);
+  await touchProjectSubtree(client, database, item.id);
 };
 
 export const mailThreadChangeItemRestoreHook: ItemRestoreHook = async ({ client, database, item }) => {
   await touchForItem(client, database, item.id);
+  await touchProjectSubtree(client, database, item.id);
 };
 
 /**
  * The threads whose list rows an edge change reaches, by the property on each side (`$1` the definition, `$2` and `$3`
  * its items): an Emails item's folder or people, a Threads item's project or company. With `$4` the edge's metadata changed and nothing else (an update, or a create of an edge that
  * existed); that only reaches a row through a Sent folder edge, whose UID decides whether the copy is received.
+ *
+ * An edge of the project tree (`$3` the child, the `parent` side) also reaches the threads of the child and of every
+ * live project below it: they enter or leave the views of the child's ancestors when it is put under a project, moved
+ * or cleared, and no thread row changes for it. The tree walk runs only for such an edge.
  */
 const EDGE_THREADS_SQL = `WITH sides AS (
   SELECT side.item_id, side.other_id, p.key, d.owner_module_id AS module
@@ -112,7 +152,14 @@ WHERE s.module = 'emails' AND (
       AND f.properties->>'specialPurpose' = 'sent'))))
 UNION
 SELECT t.id FROM sides s JOIN mail_threads t ON t.tenant_id = app_tenant_default() AND t.item_id = s.item_id
-WHERE s.module = 'threads' AND s.key IN ('project', 'company') AND NOT $4::boolean`;
+WHERE s.module = 'threads' AND s.key IN ('project', 'company') AND NOT $4::boolean
+UNION
+SELECT tree.thread_id FROM sides s
+CROSS JOIN LATERAL (
+  SELECT t.id AS thread_id FROM (SELECT ARRAY(${projectSubtreeIdsSql(1, 3)}) AS ids) subtree
+  ${THREADS_OF_SUBTREE_JOINS}
+) tree
+WHERE s.module = 'projects' AND s.key = 'parent' AND NOT $4::boolean`;
 
 export const mailThreadChangeEdgeChangedHook: RelationEdgeChangedHook = async (context) => {
   const metadataOnly = context.op === "update" || context.repeated === true;

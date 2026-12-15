@@ -52,6 +52,8 @@
   "property.projects.agents.name": "AGENT.md",
   "property.projects.systemActive.name": "System active",
   "property.projects.company.name": "Company",
+  "property.projects.subprojects.name": "Subprojects",
+  "property.projects.parent.name": "Parent project",
   "property.projects.tasks.name": "Tasks",
   "property.projects.people.name": "People",
   "property.projects.files.name": "Files",

@@ -86,7 +86,8 @@ final class SharedTasksMappingTests: XCTestCase {
             repeatRule: nil,
             overdue: true,
             missed: true,
-            skipped: true
+            skipped: true,
+            fromSubproject: false
         )
         let mapped = Tasks.state(
             tasksState(.content, groups: [SharedSDK.TaskGroup(kind: .today, rows: [row])])
@@ -112,17 +113,63 @@ final class SharedTasksMappingTests: XCTestCase {
     }
 
     @MainActor
+    func testTasksMapsATaskOfASubprojectWithItsChipAndTheOwnOnesWithout() {
+        let row = { (fromSubproject: Bool) in
+            SharedSDK.TaskRow(
+                id: "t1",
+                title: "Paint the wall",
+                done: false,
+                flagged: false,
+                date: nil,
+                timeFrom: nil,
+                timeTo: nil,
+                movedFrom: nil,
+                projectTitle: "Painting",
+                projectColor: "#34C759",
+                repeat: .none,
+                repeatRule: nil,
+                overdue: false,
+                missed: false,
+                skipped: false,
+                fromSubproject: fromSubproject
+            )
+        }
+        let map = { (fromSubproject: Bool) in
+            Tasks.state(
+                self.tasksState(
+                    .content,
+                    groups: [SharedSDK.TaskGroup(kind: .today, rows: [row(fromSubproject)])]
+                )
+            ).groups[0].rows[0]
+        }
+        XCTAssertTrue(map(true).fromSubproject)
+        XCTAssertEqual(map(true).projectTitle, "Painting")
+        XCTAssertFalse(map(false).fromSubproject)
+    }
+
+    @MainActor
+    func testTasksMapsWhetherTheListHoldsTheSubprojects() {
+        XCTAssertTrue(Tasks.state(tasksState(.content)).includeSubprojects)
+        XCTAssertFalse(Tasks.state(tasksState(.content, includeSubprojects: false)).includeSubprojects)
+    }
+
+    @MainActor
     func testTasksMapsTheFilterOptions() {
         let state = Tasks.state(
             tasksState(
                 .content,
-                projectOptions: [SharedSDK.TaskFilterOption(id: "p1", title: "iOS", color: "#007AFF", count: 2)]
+                projectOptions: [
+                    SharedSDK.TaskFilterOption(
+                        id: "p1", title: "iOS", color: "#007AFF", count: 2, ancestors: ["Agency"]
+                    )
+                ]
             )
         )
-        XCTAssertEqual(
-            state.projectOptions,
-            [CoreKit.TaskFilterOption(id: "p1", title: "iOS", color: "#007AFF", count: 2)]
+        let option = CoreKit.TaskFilterOption(
+            id: "p1", title: "iOS", color: "#007AFF", count: 2, ancestors: ["Agency"]
         )
+        XCTAssertEqual(state.projectOptions, [option])
+        XCTAssertEqual(state.projectOptions.first?.path, ["Agency", "iOS"])
     }
 
     // MARK: - Tasks actions and effects
@@ -139,6 +186,14 @@ final class SharedTasksMappingTests: XCTestCase {
             Tasks.action(.setFlaggedOnly(true)) as? SharedSDK.TasksActionSetFlaggedOnly
         )
         XCTAssertTrue(flagged.flaggedOnly)
+        let withSubprojects = try XCTUnwrap(
+            Tasks.action(.setIncludeSubprojects(true)) as? SharedSDK.TasksActionSetIncludeSubprojects
+        )
+        XCTAssertTrue(withSubprojects.include)
+        let ownOnly = try XCTUnwrap(
+            Tasks.action(.setIncludeSubprojects(false)) as? SharedSDK.TasksActionSetIncludeSubprojects
+        )
+        XCTAssertFalse(ownOnly.include)
         XCTAssertTrue(Tasks.action(.clearFilters) is SharedSDK.TasksActionClearFilters)
         XCTAssertTrue(Tasks.action(.retry) is SharedSDK.TasksActionRetry)
         XCTAssertTrue(Tasks.action(.refresh) is SharedSDK.TasksActionRefresh)
@@ -186,6 +241,7 @@ private extension SharedTasksMappingTests {
         hideDone: Bool = false,
         projectId: String? = nil,
         flaggedOnly: Bool = false,
+        includeSubprojects: Bool = true,
         groups: [SharedSDK.TaskGroup] = [],
         openCount: Int32 = 0,
         projectOptions: [SharedSDK.TaskFilterOption] = [],
@@ -199,6 +255,7 @@ private extension SharedTasksMappingTests {
             hideDone: hideDone,
             projectId: projectId,
             flaggedOnly: flaggedOnly,
+            includeSubprojects: includeSubprojects,
             groups: groups,
             openCount: openCount,
             projectOptions: projectOptions,

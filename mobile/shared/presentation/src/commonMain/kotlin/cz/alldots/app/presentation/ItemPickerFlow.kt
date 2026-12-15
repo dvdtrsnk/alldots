@@ -55,7 +55,9 @@ internal class ItemPickerFlow(
                         picker = picker.copy(
                             loading = false,
                             failure = null,
-                            candidates = answered.value.map { TargetView(it.id, it.databaseKey, it.title, it.color) },
+                            candidates = answered.value.map {
+                                TargetView(it.id, it.databaseKey, it.title, it.color, it.path)
+                            },
                         ),
                     )
                 }

@@ -9,6 +9,12 @@ sealed interface TasksAction {
     /** `null` is every project. */
     data class SetProject(val projectId: String?) : TasksAction
     data class SetFlaggedOnly(val flaggedOnly: Boolean) : TasksAction
+
+    /**
+     * Whether a project stands for its subprojects too (`true`) or only itself ("Only this project"); the tasks of the
+     * chosen project and the count beside each project of the filter follow it.
+     */
+    data class SetIncludeSubprojects(val include: Boolean) : TasksAction
     data object ClearFilters : TasksAction
 
     /** Loads the tasks again behind the failure screen. */

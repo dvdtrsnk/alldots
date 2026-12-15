@@ -29,6 +29,7 @@ struct CollectionRowView: View {
                     if let rating = row.rating {
                         RatingStars(rating: rating)
                     }
+                    subprojectChip
                 }
                 Spacer(minLength: Theme.Spacing.small)
                 if showsStatus, let group = row.group {
@@ -49,6 +50,19 @@ private extension CollectionRowView {
 
     var subtitle: String {
         appearance.format.subtitle(row.subtitle)
+    }
+
+    /// The name of the subproject an item of a project's list comes from, in the subproject's color.
+    @ViewBuilder var subprojectChip: some View {
+        if let subproject = row.subproject {
+            SubprojectChip(name: subproject, tint: Color(hex: row.subprojectColor) ?? Theme.Colors.accent)
+                .accessibilityLabel(Text(subprojectLabel(subproject)))
+                .accessibilityIdentifier(CollectionsIdentifiers.subprojectChipPrefix + row.id)
+        }
+    }
+
+    func subprojectLabel(_ project: String) -> String {
+        String(format: String(localized: "collection.row.fromSubproject", bundle: .module), locale: .current, project)
     }
 }
 

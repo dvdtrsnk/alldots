@@ -102,7 +102,7 @@ const GROUP_SELECT_KEYS: ReadonlySet<string> = new Set(["status", "type", "relat
 export type FacetTarget = { kind: "property"; key: string } | { kind: "path"; path: [string, string] };
 
 function isFacetCondition(node: FilterCondition, facet: FacetTarget): boolean {
-  if (node.type === "relation_path_contains") {
+  if (node.type === "relation_path_contains" || node.type === "relation_path_in_project_subtree") {
     return facet.kind === "path" && node.path[0] === facet.path[0] && node.path[1] === facet.path[1];
   }
   return facet.kind === "property" && node.property === facet.key;

@@ -2,9 +2,9 @@ import CoreKit
 import DesignSystem
 import SwiftUI
 
-/// The layout of a project over the generic item: its status, title, deadline and tags, its notes, the agent that
-/// works in it, its tasks and the collections connected to it. The tasks, the mail, the notes and the agent are
-/// screens of other features, reached through the router.
+/// The layout of a project over the generic item: its status, title, deadline and tags, the project above it, its
+/// notes, the agent that works in it, its tasks, the projects below it and the collections connected to it. The tasks,
+/// the mail, the notes and the agent are screens of other features, reached through the router.
 struct ProjectContent: View {
 
     // MARK: - Dependencies
@@ -32,6 +32,9 @@ struct ProjectContent: View {
             Section(header: Text("project.tasks", bundle: .module)) {
                 destination("project.tasks.all", symbol: "checkmark.circle", to: .tasks)
             }
+            if let project = state.project {
+                SubprojectsSection(project: project, send: send, open: { show(.project($0)) })
+            }
             RelatedSection(related: state.related, send: send)
             // A project of a system module (it carries `systemActive`) is deactivated in its settings, never deleted.
             if field("systemActive")?.content ?? .empty == .empty {
@@ -52,6 +55,7 @@ struct ProjectContent: View {
                     .accessibilityIdentifier(CollectionsIdentifiers.projectSettings)
             }
         }
+        .closeOfferAlert(state.project, isEnabled: !isShowingSettings, send: send)
         .sheet(isPresented: $isShowingSettings) {
             ProjectSettingsSheet(
                 state: state,
@@ -73,6 +77,9 @@ private extension ProjectContent {
 
     var titleBlock: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.small) {
+            if let parent = state.project?.parent {
+                ProjectParentButton(parent: parent) { show(.project(parent.id)) }
+            }
             statusButton
             TextField(text: $titleDraft, axis: .vertical) { Text("item.title.placeholder", bundle: .module) }
                 .font(.largeTitle.bold())

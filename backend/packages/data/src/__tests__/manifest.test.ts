@@ -773,7 +773,8 @@ describe("number filter presets in the schema projection (issue #1622)", () => {
 function filterKeys(node: FilterNode): string[][] {
   if (node.type === "and" || node.type === "or") return node.nodes.flatMap(filterKeys);
   if (node.type === "not") return filterKeys(node.node);
-  if (node.type === "relation_path_contains") return [[node.path[0]], [node.path[0], node.path[1]]];
+  if (node.type === "relation_path_contains" || node.type === "relation_path_in_project_subtree")
+    return [[node.path[0]], [node.path[0], node.path[1]]];
   if (node.type === "date_relative" && node.endProperty !== undefined) return [[node.property], [node.endProperty]];
   return [[node.property]];
 }

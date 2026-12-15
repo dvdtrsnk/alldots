@@ -66,6 +66,20 @@ final class WorkFormattingTests: XCTestCase {
         XCTAssertEqual(plain(meta(row, .week)), "čt 22. 10. 10:00–12:00 · Půlmaraton · ↻ every day")
     }
 
+    func testATaskOfASubprojectLeavesItsProjectToTheChipAndKeepsTheRestOfTheLine() {
+        let own = TaskRow(
+            id: "t", title: "A", date: "2026-10-22", timeFrom: "10:00", projectTitle: "Painting", repeats: .daily
+        )
+        let fromChild = TaskRow(
+            id: "t", title: "A", date: "2026-10-22", timeFrom: "10:00", projectTitle: "Painting", repeats: .daily,
+            fromSubproject: true
+        )
+        XCTAssertEqual(plain(meta(own, .week)), "čt 22. 10. 10:00 · Painting · ↻ every day")
+        XCTAssertEqual(plain(meta(fromChild, .week)), "čt 22. 10. 10:00 · ↻ every day")
+        let alone = TaskRow(id: "t", title: "A", projectTitle: "Painting", fromSubproject: true)
+        XCTAssertEqual(meta(alone, .noDate), "")
+    }
+
     func testTheGroupAlreadySaysTodayOrTomorrow() {
         let row = TaskRow(
             id: "t", title: "A", date: today, timeFrom: "14:00", timeTo: "15:30", projectTitle: "Účetnictví"

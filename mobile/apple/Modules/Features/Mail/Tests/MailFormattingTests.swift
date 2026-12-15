@@ -116,4 +116,24 @@ final class MailFormattingTests: XCTestCase {
         )
         XCTAssertEqual(Set([inherited, byUser, derived].map(MailLinkTexts.title)).count, 3)
     }
+
+    func testThePersonTagJoinsTheRelationshipAndTheProjectOrElseTheCompany() {
+        XCTAssertEqual(
+            MailFormatting.personTag(relationship: "Client", project: "Alpha", company: "Acme", fromSubproject: false),
+            "Client \u{00B7} Alpha"
+        )
+        XCTAssertEqual(
+            MailFormatting.personTag(relationship: nil, project: nil, company: "Acme", fromSubproject: false),
+            "Acme"
+        )
+        XCTAssertNil(MailFormatting.personTag(relationship: nil, project: nil, company: nil, fromSubproject: false))
+    }
+
+    func testAThreadOfASubprojectLeavesTheProjectToItsOwnChip() {
+        XCTAssertEqual(
+            MailFormatting.personTag(relationship: "Client", project: "Alpha", company: "Acme", fromSubproject: true),
+            "Client \u{00B7} Acme"
+        )
+        XCTAssertNil(MailFormatting.personTag(relationship: nil, project: "Alpha", company: nil, fromSubproject: true))
+    }
 }

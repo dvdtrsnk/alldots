@@ -112,6 +112,8 @@ export interface MoveFixtureMessage {
   subject?: string;
   /** IMAP only; default: next counter value. */
   uid?: number;
+  /** IMAP flags of the copy: `\Seen` makes it read; none by default, so the copy is unread. */
+  flags?: readonly string[];
 }
 
 /**
@@ -154,6 +156,7 @@ export function createMoveFixtureIngest(runtime: Pool, storage: BlobStorageWrite
             to: [{ name: "Me", address: MOVE_FIXTURE_OWN_ADDRESS }],
           },
           bodyHtml: `<p>${message.id}</p>`,
+          ...(message.flags === undefined ? {} : { flags: [...message.flags] }),
           ...(message.mailbox.kind === "gmail" ? { providerMessageId } : { folderUid: uid }),
           attachments: [],
           storage,

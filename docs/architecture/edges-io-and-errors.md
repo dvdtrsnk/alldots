@@ -129,6 +129,26 @@ same generic catalog.
   `GET /api/items/:id/page/changes` and `GET /api/items/:id/page.md` (the HTTP binding of `page.get`
   with `format: "markdown"`). `page.createSubpage` is on `core.item.write`.
 
+### Subtree scope of project reads
+
+- A read that scopes content by a project takes the query parameter `includeSubprojects`: `GET /api/items/:id/related`
+  of a project, `GET /api/mail/threads`, `/changes` and `/facets` under it, and `GET /api/transcripts`. Absent means
+  `true`, the project and its live subtree; `false` is the project's own content. What the subtree is and what each read
+  counts is in [data-model-and-writes.md](data-model-and-writes.md#the-project-tree). The response shapes are the same
+  either way.
+- One parser serves every one of these reads (`parseIncludeSubprojectsParam`, exported by `@alldots/data`). Absent means
+  `true`; otherwise exactly one occurrence that is the literal `true` or `false` is accepted. Anything else (`1`, `TRUE`,
+  an empty value, a repeated parameter whatever its occurrences say) is 400 `validation_failed` with `details.field`
+  `includeSubprojects`, decided before the read. A value that does not apply (an item that is not a project, a list
+  without `projectId`) is validated all the same and changes nothing.
+- `GET /api/items/:id/related` parses it in the handler right after the id and before the item is looked up, so a bad
+  value is 400 for an unknown and a foreign id alike, and a valid value on a foreign id answers as a random id does, 404
+  `not_found`. The parsed boolean is the optional `includeSubprojects` of the operation `relation.related`, whose schema
+  REST, agent tools and `/mcp` share; a caller that sends none (an agent tool) gets the application service's default,
+  `true`.
+- The mail and transcript reads parse it in their route handlers with the same function. Their list of an unknown or
+  foreign `projectId` is empty, as it is for a random id.
+
 ## Realtime
 
 ### Channels and tenant envelope

@@ -38,9 +38,9 @@ extension AppCollectionsRouter: CollectionsRouting {
         context.showItem(itemId: itemId, databaseKey: "events", from: tab)
     }
 
-    func showProjectMail(projectId: String) {
+    func showProjectMail(projectId: String, includeSubprojects: Bool) {
         leaveSheet()
-        context.showMail(MailListStart(projectId: projectId), in: tab)
+        context.showMail(MailListStart(projectId: projectId, includeSubprojects: includeSubprojects), in: tab)
     }
 
     func showProjectMailSignals(projectId: String) {
@@ -48,9 +48,9 @@ extension AppCollectionsRouter: CollectionsRouting {
         context.push(.projectMailSignals(projectId: projectId), in: tab)
     }
 
-    func showProjectTasks(projectId: String) {
+    func showProjectTasks(projectId: String, includeSubprojects: Bool) {
         leaveSheet()
-        context.showTasks(TasksStart(tab: .all, projectId: projectId), in: tab)
+        context.showTasks(TasksStart(tab: .all, projectId: projectId, includeSubprojects: includeSubprojects), in: tab)
     }
 
     func showProjectNotes(projectId: String) {

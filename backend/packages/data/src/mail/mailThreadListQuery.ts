@@ -2,6 +2,7 @@ import type { PoolClient } from "pg";
 import { z } from "zod";
 import { getValueLinksForItems, type ValueLinkEntry } from "../chokePoint/valueLinkReads.js";
 import { NotFoundError, ValidationError } from "../errors.js";
+import { getProjectTreeDefinitionId, projectSubtreeIdsSql } from "../projects/projectTree.js";
 import {
   mailThreadHasSempDraft,
   mailThreadPredicates,
@@ -265,6 +266,11 @@ export async function listMailThreads(
   cursor: { at: string; id: string } | null,
   filters: MailThreadFilters & {
     projectId?: string | null;
+    /**
+     * With `projectId`: also the threads of every live project below it (default `true`); `false` keeps the project's
+     * own threads. Without `projectId` it changes nothing.
+     */
+    includeSubprojects?: boolean;
     personId?: string | null;
     /** Detail-only mode: one thread in any box or folder, drafts included. The list never sets it. */
     threadId?: string | null;
@@ -299,13 +305,17 @@ export async function listMailThreads(
     `($5::uuid IS NULL OR ${mailThreadPredicates.inMailbox(5)})`,
   ];
   if (filters.unread) predicates.push(mailThreadPredicates.unread);
+  // `$11` is the tree's relation definition, `null` for the project's own threads: the walk then finds no edge to follow.
+  const projectTreeDefinitionId =
+    filters.projectId && filters.includeSubprojects !== false ? await getProjectTreeDefinitionId(client) : null;
   predicates.push(
-    `($6::uuid IS NULL OR EXISTS (SELECT 1 FROM thread_project tp WHERE tp.thread_id = l.thread_id AND tp.project_id = $6))`,
+    `($6::uuid IS NULL OR EXISTS (SELECT 1 FROM thread_project tp WHERE tp.thread_id = l.thread_id
+      AND tp.project_id IN (${projectSubtreeIdsSql(11, 6)})))`,
   );
   predicates.push(
     `($7::uuid IS NULL OR EXISTS (SELECT 1 FROM message_person mp WHERE mp.thread_id = l.thread_id AND mp.person_id = $7))`,
   );
-  const search = filters.search ? matchesSearch(filters.search, 11, filters.searchMessageItemIds) : null;
+  const search = filters.search ? matchesSearch(filters.search, 12, filters.searchMessageItemIds) : null;
   if (search) predicates.push(search.sql);
   const queryPage = (window: readonly string[] | null) =>
     client.query<{ thread: unknown; thread_item_id: string | null; activity_key: string }>(
@@ -402,6 +412,7 @@ ORDER BY p.activity DESC NULLS LAST, p.thread_id DESC
         filters.threadId ?? null,
         filters.threadIds ?? null,
         window ?? filters.changedThreadIds ?? null,
+        projectTreeDefinitionId,
         ...(search?.params ?? []),
       ],
     );

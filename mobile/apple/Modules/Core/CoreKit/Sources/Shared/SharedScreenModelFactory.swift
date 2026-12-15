@@ -114,7 +114,8 @@ extension SharedScreenModelFactory: ScreenModelFactory {
         let shared = SharedSDK.TasksStart(
             tab: start.tab.shared,
             hideDone: start.hideDone,
-            projectId: start.projectId
+            projectId: start.projectId,
+            includeSubprojects: start.includeSubprojects
         )
         return SharedTasksScreenModel(sdk.tasksViewModel(today: { IsoDay.today() }, start: shared))
     }

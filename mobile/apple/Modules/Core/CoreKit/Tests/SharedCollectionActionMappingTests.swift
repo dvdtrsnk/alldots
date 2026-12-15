@@ -63,6 +63,29 @@ final class SharedCollectionActionMappingTests: XCTestCase {
     }
 
     @MainActor
+    func testCollectionMapsEachProjectTreeAction() {
+        let action = { SharedCollectionScreenModel.action(.tree($0)) as? NSObject }
+        XCTAssertEqual(
+            action(.toggleExpanded(projectId: "a")),
+            SharedSDK.CollectionActionTreeToggleExpanded(projectId: "a")
+        )
+        XCTAssertEqual(
+            action(.move(projectId: "b", parentId: "a")),
+            SharedSDK.CollectionActionTreeMove(projectId: "b", parentId: "a")
+        )
+        XCTAssertEqual(action(.clearParent(projectId: "b")), SharedSDK.CollectionActionTreeClearParent(projectId: "b"))
+        XCTAssertEqual(
+            action(.openMovePicker(projectId: "b")),
+            SharedSDK.CollectionActionTreeOpenMovePicker(projectId: "b")
+        )
+        XCTAssertEqual(
+            action(.searchMovePicker("par")),
+            SharedSDK.CollectionActionTreeSearchMovePicker(text: "par")
+        )
+        XCTAssertEqual(action(.closeMovePicker), SharedSDK.CollectionActionTreeCloseMovePicker.shared)
+    }
+
+    @MainActor
     func testCollectionMapsEachWriteAction() {
         let action = { SharedCollectionScreenModel.action(.write($0)) as? NSObject }
         XCTAssertEqual(action(.create(title: "New")), SharedSDK.CollectionActionWriteCreate(title: "New"))
@@ -101,11 +124,32 @@ final class SharedCollectionActionMappingTests: XCTestCase {
         )
         XCTAssertEqual(
             target(.ofItem(databaseKey: "files", relationKey: "projects", itemId: "p1")) as? NSObject,
-            SharedSDK.CollectionTargetOfItem(databaseKey: "files", relationKey: "projects", itemId: "p1")
+            SharedSDK.CollectionTargetOfItem(
+                databaseKey: "files",
+                relationKey: "projects",
+                itemId: "p1",
+                includeSubprojects: false
+            )
+        )
+        XCTAssertEqual(
+            target(.ofItem(databaseKey: "events", relationKey: "project", itemId: "p1", includeSubprojects: true))
+                as? NSObject,
+            SharedSDK.CollectionTargetOfItem(
+                databaseKey: "events",
+                relationKey: "project",
+                itemId: "p1",
+                includeSubprojects: true
+            )
         )
         XCTAssertEqual(
             target(.matching(databaseKey: nil, databaseId: "db", filterJson: "{}")) as? NSObject,
-            SharedSDK.CollectionTargetMatching(databaseKey: nil, databaseId: "db", filterJson: "{}")
+            SharedSDK.CollectionTargetMatching(databaseKey: nil, databaseId: "db", filterJson: "{}", subtreeOf: nil)
+        )
+        XCTAssertEqual(
+            target(.matching(databaseKey: "events", databaseId: "db", filterJson: "{}", subtreeOf: "p1")) as? NSObject,
+            SharedSDK.CollectionTargetMatching(
+                databaseKey: "events", databaseId: "db", filterJson: "{}", subtreeOf: "p1"
+            )
         )
     }
 
@@ -123,7 +167,20 @@ final class SharedCollectionActionMappingTests: XCTestCase {
 
     func testFieldContentMapsEveryContent() {
         let option = SharedSDK.OptionView(key: "a", label: "A", color: nil, icon: nil)
-        let target = SharedSDK.TargetView(id: "t", databaseKey: "companies", title: "Novák Web", color: "#5856D6")
+        let target = SharedSDK.TargetView(
+            id: "t",
+            databaseKey: "companies",
+            title: "Novák Web",
+            color: "#5856D6",
+            path: []
+        )
+        let nested = SharedSDK.TargetView(
+            id: "c",
+            databaseKey: "projects",
+            title: "Child",
+            color: nil,
+            path: ["Parent", "Child"]
+        )
         XCTAssertEqual(CoreKit.FieldContent(SharedSDK.FieldContentEmpty.shared), .empty)
         XCTAssertEqual(CoreKit.FieldContent(SharedSDK.FieldContentText(text: "x")), .text("x"))
         XCTAssertEqual(CoreKit.FieldContent(SharedSDK.FieldContentNumber(number: 1.5)), .number(1.5))
@@ -138,6 +195,18 @@ final class SharedCollectionActionMappingTests: XCTestCase {
         XCTAssertEqual(
             CoreKit.FieldContent(SharedSDK.FieldContentTargets(targets: [target])),
             .targets([FieldTarget(id: "t", databaseKey: "companies", title: "Novák Web", color: "#5856D6")])
+        )
+        XCTAssertEqual(
+            CoreKit.FieldContent(SharedSDK.FieldContentTargets(targets: [nested])),
+            .targets([
+                FieldTarget(
+                    id: "c",
+                    databaseKey: "projects",
+                    title: "Child",
+                    color: nil,
+                    path: ["Parent", "Child"]
+                )
+            ])
         )
         let blob = SharedSDK.FieldContentBlob(
             blobId: "b", filename: "a.pdf", mimeType: "application/pdf", byteSize: 2_048

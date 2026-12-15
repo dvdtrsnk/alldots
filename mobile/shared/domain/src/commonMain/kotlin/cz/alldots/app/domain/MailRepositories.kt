@@ -7,8 +7,11 @@ package cz.alldots.app.domain
 interface MailRepository {
     suspend fun threads(query: MailThreadQuery): RepositoryResult<MailThreadPage>
 
-    /** The thread counts of the filter, over every visible thread. */
-    suspend fun facets(): RepositoryResult<MailFacets>
+    /**
+     * The thread counts of the filter, over every visible thread. With [includeSubprojects] a project counts the
+     * threads of the projects below it as well, as its list shows them.
+     */
+    suspend fun facets(includeSubprojects: Boolean): RepositoryResult<MailFacets>
 
     suspend fun summary(): RepositoryResult<MailSummary>
 

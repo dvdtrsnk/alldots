@@ -801,6 +801,22 @@
         }
       }
     },
+    "mail.filter.onlyThis" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jen tento projekt"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Only this project"
+          }
+        }
+      }
+    },
     "mail.filter.project" : {
       "localizations" : {
         "cs" : {
@@ -1565,6 +1581,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Move back to inbox"
+          }
+        }
+      }
+    },
+    "mail.row.fromSubproject" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Z podprojektu %@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "From subproject %@"
           }
         }
       }

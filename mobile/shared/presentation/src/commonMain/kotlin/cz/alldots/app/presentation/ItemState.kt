@@ -53,7 +53,7 @@ data class PickerView(
 
 data class ImpactEntry(val databaseKey: String?, val count: Int)
 
-/** What deleting the item reaches, to be stated before it is confirmed. */
+/** What deleting the item reaches, to be stated before it is confirmed. [subprojects] become top-level projects. */
 data class ImpactView(
     val related: List<ImpactEntry>,
     val nestedItems: Int,
@@ -62,6 +62,33 @@ data class ImpactView(
     val seriesInstances: Int,
     val attachments: Int,
     val hostEvents: Int,
+    val subprojects: Int,
+)
+
+/** A project as the detail of a project lists it: the one above it, or one below it. */
+data class ProjectLine(val id: String, val title: String, val color: String?, val closed: Boolean)
+
+/** A project below the one the detail shows; [depth] is 1 for a direct subproject, 2 for one of its own, and so on. */
+data class SubprojectLine(val project: ProjectLine, val depth: Int)
+
+/**
+ * The offer to close the subprojects too: the project was set to [status] (`done` or `archived`) while [count] of the
+ * projects below it are still active. [CloseOffer] stays until it is taken, dismissed, or nothing below is active.
+ */
+data class CloseOffer(val status: String, val count: Int)
+
+/**
+ * What a project's detail shows beside its fields: its [parent] (`null` for a top-level project), every project below
+ * it as [subprojects] (parents before their children, in the list's order), and whether its related collections count
+ * the subprojects' items as well ([includeSubprojects]; `false` is "Only this project"). [closeOffer] is the offer to
+ * close the subprojects too, and [closing] is true while they are being closed.
+ */
+data class ProjectView(
+    val parent: ProjectLine?,
+    val subprojects: List<SubprojectLine>,
+    val includeSubprojects: Boolean,
+    val closeOffer: CloseOffer?,
+    val closing: Boolean,
 )
 
 /** The delete confirmation: it first reads the impact, then waits for the person. */
@@ -75,7 +102,8 @@ data class ItemWriteFailure(val propertyKey: String?, val kind: FailureKind?)
  * deleted or hidden because its app module was switched off. [writeFailure] is the last write that failed;
  * [choiceFailure] is the last write of a choice itself (added and set, renamed, recolored or removed) that did not go
  * through, kept apart so that only the place that manages choices shows it. The next write clears both. [swatches] are
- * the colours a choice can be given, in the order they are offered.
+ * the colours a choice can be given, in the order they are offered. [project] is set for a project whose neighbours
+ * could be read.
  */
 data class ItemState(
     val phase: ItemPhase = ItemPhase.LOADING,
@@ -87,6 +115,7 @@ data class ItemState(
     val preview: PreviewView? = null,
     val picker: PickerView? = null,
     val deletion: DeletionView? = null,
+    val project: ProjectView? = null,
     val saving: Boolean = false,
     val writeFailure: ItemWriteFailure? = null,
     val choiceFailure: ItemWriteFailure? = null,

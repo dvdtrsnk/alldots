@@ -35,11 +35,11 @@ class CollectionViewModelTest : MainDispatcherTest() {
         key: String? = "projects",
         relationKey: String? = null,
         relatedItemId: String? = null,
+        includeSubprojects: Boolean = false,
     ): CollectionViewModel {
         val target = when {
             relationKey != null && relatedItemId != null -> CollectionTarget.OfItem(
-                key.orEmpty(), relationKey,
-                relatedItemId
+                key.orEmpty(), relationKey, relatedItemId, includeSubprojects,
             )
             else -> CollectionTarget.Whole(key, null)
         }
@@ -145,6 +145,22 @@ class CollectionViewModelTest : MainDispatcherTest() {
         assertEquals(Triple("a.pdf", "application/pdf", "projects" to "p1"), fake.uploads.single())
         vm.close()
     }
+
+    @Test fun `a related list of a project that takes its subprojects reads the scope with the flag on`() =
+        runTest(dispatcher) {
+            val vm = open(key = "files", relationKey = "projects", relatedItemId = "p1", includeSubprojects = true)
+            val scope = fake.queries.single().scope
+            assertEquals(CollectionScope.Related("projects", "p1", includeSubprojects = true), scope)
+            vm.close()
+        }
+
+    @Test fun `a related list of a project that leaves its subprojects out reads the scope with the flag off`() =
+        runTest(dispatcher) {
+            val vm = open(key = "files", relationKey = "projects", relatedItemId = "p1", includeSubprojects = false)
+            val scope = fake.queries.single().scope
+            assertEquals(CollectionScope.Related("projects", "p1", includeSubprojects = false), scope)
+            vm.close()
+        }
 
     @Test fun `searching asks the server and keeps the rows on screen meanwhile`() = runTest(dispatcher) {
         fake.queryAnswer = { _, _ -> page(alpha, beta) }

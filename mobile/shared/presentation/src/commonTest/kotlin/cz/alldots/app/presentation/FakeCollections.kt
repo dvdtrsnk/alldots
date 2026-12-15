@@ -16,6 +16,7 @@ import cz.alldots.app.domain.FacetResult
 import cz.alldots.app.domain.FieldValue
 import cz.alldots.app.domain.FilterTree
 import cz.alldots.app.domain.PageContent
+import cz.alldots.app.domain.ProjectMoveOutcome
 import cz.alldots.app.domain.PropertyKind
 import cz.alldots.app.domain.PropertyOption
 import cz.alldots.app.domain.QuickFilter
@@ -88,6 +89,17 @@ val projectsDb = CollectionDatabase(
     pickerFilter = FilterTree("""{"type":"is_empty","property":"x"}"""),
 )
 
+/** The Projects database of a server whose projects nest: with a `parent` relation and the `systemActive` flag. */
+val nestedProjectsDb = projectsDb.copy(
+    properties = projectsDb.properties + listOf(
+        property("parent", PropertyKind.RELATION, target = PROJECTS),
+        property("systemActive", PropertyKind.CHECKBOX, system = true),
+    ),
+)
+
+/** The nested Projects database of a server that sections its list by tag, as the real one does. */
+val sectionedProjects = nestedProjectsDb.copy(facetBarProperty = "tags")
+
 val peopleDb = CollectionDatabase(
     id = PEOPLE_DB,
     key = "people",
@@ -133,6 +145,27 @@ val filesDb = CollectionDatabase(
     pickerFilter = null,
 )
 
+const val TASKS_DB = "db-tasks"
+
+/** The Tasks database: a task has a name and is tied to its project through the `project` relation. */
+val tasksDb = CollectionDatabase(
+    id = TASKS_DB,
+    key = "tasks",
+    name = "Tasks",
+    icon = "checklist",
+    color = "#FF9500",
+    searchPlaceholder = null,
+    properties = listOf(
+        property("name", PropertyKind.TITLE, filterable = false),
+        property("project", PropertyKind.RELATION, target = PROJECTS),
+    ),
+    quickFilters = emptyList(),
+    defaultSort = SortSpec(null, "createdAt", descending = true),
+    dateLabels = null,
+    collectionFilter = null,
+    pickerFilter = null,
+)
+
 val testSchema = CollectionSchema("2026-10-16", listOf(projectsDb, peopleDb, filesDb))
 
 fun projectItem(
@@ -152,6 +185,23 @@ fun projectItem(
         putAll(extra)
     }
     return CollectionItem(id, PROJECTS, values, origins, "2026-10-01", "v-$id")
+}
+
+/** A project of the nested Projects database, under [parentId] when it has one, holding the [tags] it names. */
+fun treeProject(
+    id: String,
+    title: String,
+    parentId: String? = null,
+    status: String? = "inProgress",
+    system: Boolean = false,
+    tags: List<String> = emptyList(),
+): CollectionItem {
+    val extra = buildMap<String, FieldValue> {
+        parentId?.let { put("parent", FieldValue.Targets(listOf(RelationTarget(it, "projects", "Above $id", null)))) }
+        if (system) put("systemActive", FieldValue.Flag(true))
+        if (tags.isNotEmpty()) put("tags", FieldValue.Choices(tags))
+    }
+    return projectItem(id, title, status, extra = extra)
 }
 
 fun fileItem(id: String, title: String, type: String = "pdf"): CollectionItem = CollectionItem(
@@ -195,6 +245,8 @@ class FakeCollections : CollectionReads, CollectionWrites {
     }
     var unitAnswer: suspend () -> RepositoryResult<Unit> = { RepositoryResult.Content(Unit) }
     var setRelationAnswer: suspend () -> RepositoryResult<Unit> = { RepositoryResult.Content(Unit) }
+    var moveProjectAnswer: suspend () -> RepositoryResult<ProjectMoveOutcome> =
+        { RepositoryResult.Content(ProjectMoveOutcome.Moved) }
     var replacePageAnswer: suspend () -> RepositoryResult<PageContent> = {
         RepositoryResult.Content(PageContent("saved", "e1"))
     }
@@ -206,6 +258,11 @@ class FakeCollections : CollectionReads, CollectionWrites {
     var removeOptionAnswer: suspend (String) -> RepositoryResult<Unit> = { RepositoryResult.Content(Unit) }
 
     val queries = mutableListOf<CollectionQuery>()
+    val relatedCalls = mutableListOf<Pair<String, Boolean>>()
+    val projectMoves = mutableListOf<Pair<String, String?>>()
+
+    /** The writes of items in the order they were asked for: `parent:<id>:<parent>` and `update:<id>:<version>`. */
+    val writeOrder = mutableListOf<String>()
     val facetQueries = mutableListOf<Pair<CollectionQuery, List<String>>>()
     val calls = mutableListOf<String>()
     val updates = mutableListOf<Triple<String, String, Map<String, FieldValue?>>>()
@@ -240,7 +297,13 @@ class FakeCollections : CollectionReads, CollectionWrites {
         return itemAnswer(itemId)
     }
 
-    override suspend fun related(itemId: String) = relatedAnswer()
+    override suspend fun related(
+        itemId: String,
+        includeSubprojects: Boolean,
+    ): RepositoryResult<List<RelatedCollection>> {
+        relatedCalls += itemId to includeSubprojects
+        return relatedAnswer()
+    }
     override suspend fun deleteImpact(itemId: String) = impactAnswer()
     override suspend fun page(itemId: String) = pageAnswer()
     override suspend fun blob(blobId: String) = blobAnswer()
@@ -261,12 +324,19 @@ class FakeCollections : CollectionReads, CollectionWrites {
         changes: Map<String, FieldValue?>,
     ): RepositoryResult<CollectionItem> {
         updates += Triple(itemId, version, changes)
+        writeOrder += "update:$itemId:$version"
         return updateAnswer()
     }
 
     override suspend fun setRelation(itemId: String, propertyKey: String, targetId: String?): RepositoryResult<Unit> {
         calls += "set:$itemId:$propertyKey:$targetId"
         return setRelationAnswer()
+    }
+
+    override suspend fun moveProject(projectId: String, parentId: String?): RepositoryResult<ProjectMoveOutcome> {
+        projectMoves += projectId to parentId
+        writeOrder += "parent:$projectId:$parentId"
+        return moveProjectAnswer()
     }
 
     override suspend fun link(itemId: String, propertyKey: String, targetId: String): RepositoryResult<Unit> {

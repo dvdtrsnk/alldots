@@ -8,24 +8,28 @@ public enum MailListBox: Equatable, Hashable, Sendable {
     case sempDrafts
 }
 
-/// The thread list a screen starts with: everything of the person, or the threads of a project, a folder.
+/// The thread list a screen starts with: everything of the person, or the threads of a project, a folder. The list of
+/// a project holds the threads of its subprojects too unless `includeSubprojects` is false.
 public struct MailListStart: Equatable, Hashable, Sendable {
 
     public var projectId: String?
     public var box: MailListBox
     public var mailboxId: String?
     public var folderId: String?
+    public var includeSubprojects: Bool
 
     public init(
         projectId: String? = nil,
         box: MailListBox = .inbox,
         mailboxId: String? = nil,
-        folderId: String? = nil
+        folderId: String? = nil,
+        includeSubprojects: Bool = true
     ) {
         self.projectId = projectId
         self.box = box
         self.mailboxId = mailboxId
         self.folderId = folderId
+        self.includeSubprojects = includeSubprojects
     }
 }
 

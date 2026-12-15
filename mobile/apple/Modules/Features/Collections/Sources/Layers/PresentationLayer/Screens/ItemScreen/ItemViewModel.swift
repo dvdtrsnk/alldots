@@ -44,18 +44,26 @@ final class ItemViewModel: ObservableObject {
         if current != state { state = current }
     }
 
-    /// The screens of other features a project's own rows reach.
+    /// The screens a project's own rows reach: those of other features, and the projects above and below it. The tasks,
+    /// the mail and the files hold the subprojects' too unless the person chose "Only this project", and its notes
+    /// are the project's own whatever was chosen.
     func showProject(_ destination: ProjectDestination) {
         switch destination {
-        case .tasks: router.showProjectTasks(projectId: itemId)
-        case .mail: router.showProjectMail(projectId: itemId)
+        case .tasks: router.showProjectTasks(projectId: itemId, includeSubprojects: includesSubprojects)
+        case .mail: router.showProjectMail(projectId: itemId, includeSubprojects: includesSubprojects)
         case .mailSignals: router.showProjectMailSignals(projectId: itemId)
         case .notes: router.showProjectNotes(projectId: itemId)
         case .agent: router.showProjectAgent(projectId: itemId)
         case .files:
             router.showCollection(
-                .ofItem(databaseKey: DatabaseKey.files, relationKey: DatabaseKey.projects, itemId: itemId)
+                .ofItem(
+                    databaseKey: DatabaseKey.files,
+                    relationKey: DatabaseKey.projects,
+                    itemId: itemId,
+                    includeSubprojects: includesSubprojects
+                )
             )
+        case .project(let id): router.showItem(itemId: id, databaseKey: DatabaseKey.projects)
         }
     }
 }
@@ -64,10 +72,22 @@ final class ItemViewModel: ObservableObject {
 enum ProjectDestination: Equatable {
 
     case tasks, mail, mailSignals, notes, agent, files
+    /// The parent of the project, or one of its subprojects.
+    case project(String)
 }
 
 // MARK: - Private
 private extension ItemViewModel {
+
+    /// Whether what the project's screen opens counts the subprojects' items: until the person says otherwise.
+    var includesSubprojects: Bool { state.project?.includeSubprojects ?? true }
+
+    /// A project's related rows hold its subprojects' items unless the person chose "Only this project", and the list
+    /// names the subproject each of them comes from: this is the project the list stands for, `nil` for any other item.
+    func subtreeOfProject(isProject: Bool) -> String? {
+        guard isProject, includesSubprojects else { return nil }
+        return itemId
+    }
 
     func route(_ effect: ItemEffect) {
         switch effect {
@@ -88,11 +108,20 @@ private extension ItemViewModel {
     func openCollection(databaseId: String, databaseKey: String?, filterJson: String?) {
         let isProject = state.header?.databaseKey == DatabaseKey.projects
         switch databaseKey {
-        case DatabaseKey.tasks where isProject: router.showProjectTasks(projectId: itemId)
-        case DatabaseKey.threads where isProject: router.showProjectMail(projectId: itemId)
+        case DatabaseKey.tasks where isProject:
+            router.showProjectTasks(projectId: itemId, includeSubprojects: includesSubprojects)
+        case DatabaseKey.threads where isProject:
+            router.showProjectMail(projectId: itemId, includeSubprojects: includesSubprojects)
         default:
             guard let filterJson else { return }
-            router.showCollection(.matching(databaseKey: databaseKey, databaseId: databaseId, filterJson: filterJson))
+            router.showCollection(
+                .matching(
+                    databaseKey: databaseKey,
+                    databaseId: databaseId,
+                    filterJson: filterJson,
+                    subtreeOf: subtreeOfProject(isProject: isProject)
+                )
+            )
         }
     }
 }

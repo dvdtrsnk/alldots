@@ -48,6 +48,9 @@ public enum Theme {
         public static let pressed: Double = 0.5
         /// The fill of a selected chip in its own color.
         public static let selectedFill: Double = 0.18
+        /// What is shown only for the sake of what lies below it, such as a row that does not match the filter but
+        /// holds a row that does.
+        public static let dimmed: Double = 0.5
     }
 
     // MARK: - Spacing

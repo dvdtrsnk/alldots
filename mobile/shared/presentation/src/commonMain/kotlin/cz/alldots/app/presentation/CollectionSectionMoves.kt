@@ -8,7 +8,7 @@ import cz.alldots.app.domain.CollectionWrites
 import cz.alldots.app.domain.FieldValue
 import cz.alldots.app.domain.PropertyKind
 import cz.alldots.app.domain.ValueKind
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
@@ -35,7 +35,7 @@ internal fun sectionsByValue(
     property: CollectionProperty,
     status: CollectionProperty?,
 ): List<CollectionSection> {
-    val statusRank = status?.options.orEmpty().withIndex().associate { (index, option) -> option.key to index }
+    val statusRank = statusRanks(status)
     fun List<CollectionRow>.byStatus() = sortedBy { row -> row.group?.key?.let(statusRank::get) ?: statusRank.size }
     val byKey = linkedMapOf<String, Pair<OptionView, MutableList<CollectionRow>>>()
     property.optionViews().forEach { byKey[it.key] = it to mutableListOf() }
@@ -58,6 +58,10 @@ internal fun sectionsByValue(
     return held + CollectionSection(SectionKind.UNSORTED, "", "", null, unsorted.byStatus())
 }
 
+/** The place of each option of [status] in the order of its options (a project's long-term, in-progress, done...). */
+internal fun statusRanks(status: CollectionProperty?): Map<String, Int> =
+    status?.options.orEmpty().withIndex().associate { (index, option) -> option.key to index }
+
 /**
  * The value of [property] an item holding [held] has after it is moved from the section keyed [from] to the section
  * keyed [to] (`""` is the unsorted section): `null` clears the property, and a single select holds only [to].
@@ -71,70 +75,105 @@ internal fun movedChoices(property: CollectionProperty, held: List<String>, from
 
 /**
  * Moving items between the sections of the section property: a move is shown at once and its new value written. A
- * move of an item whose earlier move is still being written is ignored, because it would write over that move's
- * version. A refused write puts the item back, unless a newer read replaced it meanwhile, and a system property or a
- * derived value is refused without a write.
+ * move of an item whose earlier write is still running is ignored, because it would write over that write's version.
+ * A refused write puts the item back, unless a newer read replaced it meanwhile, and a system property or a derived
+ * value is refused without a write.
+ *
+ * A project that lies under another project (the all-projects list nests) leaves its parent when it is moved to a
+ * section, in the order that keeps a refusal harmless: the parent is cleared first, and the section's value is
+ * written only once the server has that. Both halves are shown at once. A clearing that is refused or fails is undone,
+ * is shown as the failure of a move under a project is, and writes nothing else, so the project keeps its tags. A
+ * clearing that went through is never written back: when the tag write fails after it, the project stays at the top
+ * level with the tags it had, that failure is shown, and the list is read again. Without a connection both writes wait
+ * in the ordered queue, the clearing before the value, and the queue drops each of them on its own when the server
+ * refuses it later, so a clearing refused only then does not keep the value from being written. A project that has no
+ * parent is moved as every other item is, and a drop on the section it came from changes nothing. A project that lies
+ * under another one and is dropped on the section it came from only leaves its parent and writes no tags, even when
+ * it is shown in that section only because its parent is, and holds none of the section's value: it then stays where
+ * its own tags put it, which may be another section. The same holds for a drop whose value the project holds already.
  */
 internal class CollectionSectionMoves(
     private val host: FlowHost<CollectionState, CollectionEffect>,
     private val writes: CollectionWrites,
     private val loaded: () -> CollectionLoaded?,
     private val show: (CollectionLoaded) -> Unit,
+    private val tree: CollectionTreeFlow,
+    private val writing: WritingItems,
 ) {
-    private val jobs = mutableMapOf<String, Job>()
-
     fun move(action: CollectionAction.MoveToSection) {
         val current = loaded() ?: return
         val property = current.opened.database.sectionProperty()
         val item = current.items.firstOrNull { it.id == action.itemId }
         if (property == null || item == null) return
+        val leaves = current.leaves(item.id)
         when {
-            action.from == action.to || jobs[item.id]?.isActive == true -> Unit
+            writing.isWriting(item.id) -> Unit
+            action.from == action.to && !leaves -> Unit
             !host.state.sectionsMovable || item.origins[property.key]?.kind == ValueKind.DERIVED ->
                 host.update { it.copy(writeFailure = Failed(FailureKind.REJECTED)) }
-            else -> write(current.opened.database, property, item, action)
+            else -> write(current.opened.database, property, item, action, leaves)
         }
     }
 
     fun cancel() {
-        jobs.values.forEach { it.cancel() }
-        jobs.clear()
+        writing.cancel()
     }
+
+    /** Whether the project [id] lies under another one in what is loaded. */
+    private fun CollectionLoaded.leaves(id: String): Boolean = projects?.tree?.parentOf(id) != null
 
     private fun write(
         database: CollectionDatabase,
         property: CollectionProperty,
         item: CollectionItem,
         action: CollectionAction.MoveToSection,
+        leaves: Boolean,
     ) {
         val held = (item.values[property.key] as? FieldValue.Choices)?.keys.orEmpty()
         val value = movedChoices(property, held, action.from, action.to)
         val values = if (value == null) item.values - property.key else item.values + (property.key to value)
         val moved = item.copy(values = values)
-        replace(item.id) { moved }
-        jobs[item.id] = host.scope.launch {
-            val saved = answer { writes.update(database, item.id, item.version, mapOf(property.key to value)) }
-            ensureActive()
-            when (saved) {
-                is Answer.Done -> replace(item.id) { saved.value }
-                is Answer.Rejected -> {
-                    replace(item.id) { shown -> if (shown == moved) item else shown }
-                    host.update { it.copy(writeFailure = Failed(saved.kind)) }
-                }
+        // A project that lies under a parent shown in the section it is dropped on is shown there whatever its own tags
+        // are, so a drop on the very section it came from only takes it out of its parent, and so does a drop that
+        // would leave it holding what it holds already. Only another section's drop has a value to write.
+        val keepsValue = leaves &&
+            (action.from == action.to || held.toSet() == (value as? FieldValue.Choices)?.keys.orEmpty().toSet())
+        if (!keepsValue) replace(item.id) { moved }
+        val afterwards: suspend () -> Unit = {
+            if (!keepsValue) writeValue(database, property, item, moved, value)
+        }
+        val left = leaves && tree.leaveParent(item.id, afterwards) { putBack(item, moved) }
+        if (!left) writing.started(item.id, host.scope.launch { afterwards() })
+    }
+
+    /** Writes the new [value] of [property] of [item], shown as [moved]; a refusal puts [item] back. */
+    private suspend fun writeValue(
+        database: CollectionDatabase,
+        property: CollectionProperty,
+        item: CollectionItem,
+        moved: CollectionItem,
+        value: FieldValue?,
+    ) {
+        val saved = answer { writes.update(database, item.id, item.version, mapOf(property.key to value)) }
+        currentCoroutineContext().ensureActive()
+        when (saved) {
+            is Answer.Done -> replace(item.id) { saved.value }
+            is Answer.Rejected -> {
+                putBack(item, moved)
+                host.update { it.copy(writeFailure = Failed(saved.kind)) }
             }
         }
+    }
+
+    /** Shows [item] again in place of [moved], unless a newer read replaced [moved] meanwhile. */
+    private fun putBack(item: CollectionItem, moved: CollectionItem) {
+        replace(item.id) { shown -> if (shown == moved) item else shown }
     }
 
     /** Shows the loaded item [id] as [next] makes it; an item no longer loaded is left alone. */
     private fun replace(id: String, next: (CollectionItem) -> CollectionItem) {
         val current = loaded() ?: return
         if (current.items.none { it.id == id }) return
-        show(
-            CollectionLoaded(
-                current.opened,
-                current.items.map { if (it.id == id) next(it) else it },
-                current.nextCursor,
-            ),
-        )
+        show(current.withItems(current.items.map { if (it.id == id) next(it) else it }))
     }
 }

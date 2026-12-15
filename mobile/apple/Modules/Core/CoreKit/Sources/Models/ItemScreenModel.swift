@@ -147,6 +147,8 @@ public struct ImpactView: Equatable, Sendable {
     public let seriesInstances: Int
     public let attachments: Int
     public let hostEvents: Int
+    /// The projects directly below a project that become top-level projects when it is deleted.
+    public let subprojects: Int
 
     public init(
         related: [ImpactEntry],
@@ -155,7 +157,8 @@ public struct ImpactView: Equatable, Sendable {
         takenOverValues: Int,
         seriesInstances: Int,
         attachments: Int,
-        hostEvents: Int
+        hostEvents: Int,
+        subprojects: Int = 0
     ) {
         self.related = related
         self.nestedItems = nestedItems
@@ -164,6 +167,7 @@ public struct ImpactView: Equatable, Sendable {
         self.seriesInstances = seriesInstances
         self.attachments = attachments
         self.hostEvents = hostEvents
+        self.subprojects = subprojects
     }
 }
 
@@ -208,6 +212,8 @@ public struct ItemState: Equatable, Sendable {
     public var preview: PreviewView?
     public var picker: PickerView?
     public var deletion: DeletionView?
+    /// What only a project has; nil for any other item.
+    public var project: ProjectView?
     public var saving: Bool
     /// The last write that failed; the item screen shows it as an alert.
     public var writeFailure: ItemWriteFailure?
@@ -228,6 +234,7 @@ public struct ItemState: Equatable, Sendable {
         preview: PreviewView? = nil,
         picker: PickerView? = nil,
         deletion: DeletionView? = nil,
+        project: ProjectView? = nil,
         saving: Bool = false,
         writeFailure: ItemWriteFailure? = nil,
         choiceFailure: ItemWriteFailure? = nil,
@@ -243,6 +250,7 @@ public struct ItemState: Equatable, Sendable {
         self.preview = preview
         self.picker = picker
         self.deletion = deletion
+        self.project = project
         self.saving = saving
         self.writeFailure = writeFailure
         self.choiceFailure = choiceFailure
@@ -262,6 +270,7 @@ public enum ItemAction: Equatable, Sendable {
     case page(Page)
     case preview(Preview)
     case deletion(Deletion)
+    case project(Project)
     case navigate(Navigate)
 
     /// Writes to the item's properties and values.
@@ -314,6 +323,18 @@ public enum ItemAction: Equatable, Sendable {
         case request
         case cancel
         case confirm
+    }
+
+    /// What only a project does: its subprojects.
+    public enum Project: Equatable, Sendable {
+
+        /// Counts what is tied to the projects below this one as well (true, the default) or only what is tied to it
+        /// ("Only this project"); the related collections are read again.
+        case setIncludeSubprojects(Bool)
+        /// Sets the status the project was just given on every subproject that is still active, one write each.
+        case closeSubprojects
+        /// Leaves the active subprojects as they are.
+        case dismissCloseOffer
     }
 
     public enum Navigate: Equatable, Sendable {

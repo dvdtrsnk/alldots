@@ -8,6 +8,7 @@ import {
 } from "../agentGrants/agentDatabaseAccess.js";
 import { appModuleSatelliteHiddenSql, isAppModuleSatellite } from "../appModules/closedAppModuleDatabases.js";
 import { compareCollections, type CollectionMetadataResolver } from "../manifest/collectionMetadata.js";
+import { getProjectTreeDefinitionId, projectSubtreeIdsSql } from "../projects/projectTree.js";
 import { THREADS_MODULE_ID } from "../seed/emailModuleKeys.js";
 import { COMPANIES_MODULE_ID, PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import type { DatabaseRow } from "../types.js";
@@ -23,6 +24,11 @@ import { companyRoutes, projectRoutes, type RelatedRoute, type RelatedRoutes } f
 /** What the read needs of the manifests; a resolver that declares no related order declares none. */
 export type RelatedResolver = Pick<CollectionMetadataResolver, "resolve" | "relatedOrder">;
 
+export interface RelatedReadOptions {
+  /** Whether a project's rows reach the projects below it. Only a project reads differently; false when absent. */
+  includeSubprojects?: boolean;
+}
+
 interface DirectCollectionRow {
   database_id: string;
   count: number;
@@ -35,23 +41,29 @@ interface DirectCollectionRow {
  * one-directional relation is found from its target side too. A relation with no property on the
  * other side cannot be selected by that database's filter and gives no row. Trashed records do not
  * count; the caller drops archived databases. `liveCondition` adds a condition on the counted record, aliased `live`.
+ *
+ * `$3` is the Projects tree relation definition when the viewed record is a project, else null. The property
+ * on its side A (`subprojects`) is left out: read from a project it finds the project's parent, which is never a
+ * related row. `isViewed` is the condition that an edge end is the viewed record: the record itself, or, for a project
+ * read through its subtree, the project or any live project below it.
  */
-const directCollectionsSql = (liveCondition: string): string => `
+const directCollectionsSql = (liveCondition: string, isViewed: (column: string) => string): string => `
   WITH pointing AS (
     SELECT p.database_id, p.key, rd.id AS definition_id, (rd.property_id_a = p.id) AS is_side_a
     FROM properties p
     JOIN relation_definitions rd ON rd.property_id_a = p.id OR rd.property_id_b = p.id
     WHERE p.type = 'relation' AND p.config ->> 'targetDatabaseId' = $1::text
+      AND ($3::uuid IS NULL OR NOT (rd.id = $3::uuid AND rd.property_id_a = p.id))
   ),
   hits AS (
     SELECT pointing.database_id, pointing.key, edge.item_a AS item_id
     FROM pointing
-    JOIN item_relations edge ON edge.relation_definition_id = pointing.definition_id AND edge.item_b = $2::uuid
+    JOIN item_relations edge ON edge.relation_definition_id = pointing.definition_id AND ${isViewed("edge.item_b")}
     WHERE pointing.is_side_a
     UNION ALL
     SELECT pointing.database_id, pointing.key, edge.item_b AS item_id
     FROM pointing
-    JOIN item_relations edge ON edge.relation_definition_id = pointing.definition_id AND edge.item_a = $2::uuid
+    JOIN item_relations edge ON edge.relation_definition_id = pointing.definition_id AND ${isViewed("edge.item_a")}
     WHERE NOT pointing.is_side_a
   )
   SELECT hits.database_id::text AS database_id,
@@ -62,8 +74,33 @@ const directCollectionsSql = (liveCondition: string): string => `
     ${liveCondition}
   GROUP BY hits.database_id`;
 
-function directFilter(propertyKeys: readonly string[], itemId: string): FilterNode {
-  const nodes: FilterNode[] = propertyKeys.map((property) => ({ type: "relation_contains", property, value: itemId }));
+/** The viewed record is exactly the edge end. */
+const isViewedItself = (column: string): string => `${column} = $2::uuid`;
+
+/**
+ * The viewed project, or a live project below it, is the edge end; one uncorrelated walk, evaluated once. For a reader
+ * the end is also not a satellite of a disabled app module, which a stored tree may hold although the guard refuses to
+ * write one: the reader reads an edge to a satellite as one that does not exist, as the filter
+ * `relation_in_project_subtree` does for the row, so the count and what the row selects stay equal.
+ */
+const isViewedOrBelow =
+  (hideSatellites: boolean) =>
+  (column: string): string =>
+    `${column} = ANY(ARRAY(${projectSubtreeIdsSql(3, 2)}))${
+      hideSatellites
+        ? ` AND EXISTS (SELECT 1 FROM items sat_end
+             WHERE sat_end.tenant_id = app_tenant_default() AND sat_end.id = ${column}
+               AND NOT ${appModuleSatelliteHiddenSql({ itemId: "sat_end.id", databaseId: "sat_end.database_id" })})`
+        : ""
+    }`;
+
+/** Selects the records whose relation holds the viewed record, or, with `subtree`, a project of its subtree. */
+function directFilter(propertyKeys: readonly string[], itemId: string, subtree: boolean): FilterNode {
+  const nodes: FilterNode[] = propertyKeys.map((property) =>
+    subtree
+      ? { type: "relation_in_project_subtree", property, value: itemId }
+      : { type: "relation_contains", property, value: itemId },
+  );
   return nodes.length === 1 ? nodes[0]! : { type: "or", nodes };
 }
 
@@ -90,9 +127,9 @@ async function countSelected(
   return count;
 }
 
-function routesOf(viewed: DatabaseRow, itemId: string): RelatedRoutes {
+function routesOf(viewed: DatabaseRow, itemId: string, includeSubprojects: boolean): RelatedRoutes {
   if (viewed.key === COMPANIES_MODULE_ID) return companyRoutes(itemId);
-  if (viewed.key === PROJECTS_MODULE_ID) return projectRoutes(itemId);
+  if (viewed.key === PROJECTS_MODULE_ID) return projectRoutes(itemId, includeSubprojects);
   return new Map();
 }
 
@@ -139,6 +176,13 @@ function compareRows(
  * a client opens it by the record's id. Contributor rows (`relatedContributors.ts`) replace the row of
  * their database.
  *
+ * A project has one Projects row, its subprojects: the live direct children, or with `includeSubprojects` every live
+ * project below it. Its parent is never a related row. With `includeSubprojects` every other row counts, and its
+ * filter selects, the records related to the project or to a live project below it, each once
+ * (`relation_in_project_subtree`); a trashed project and what lies below it count nothing. Without it, which is how a
+ * caller that wants what the project itself holds reads (the delete impact), a row holds the records related to the
+ * project alone. Any other record is read the same either way.
+ *
  * `null` when the item does not exist, is trashed, or belongs to another tenant, indistinguishably.
  */
 export async function listRelatedWithClient(
@@ -146,6 +190,7 @@ export async function listRelatedWithClient(
   itemId: string,
   resolver: RelatedResolver,
   reader?: DatabaseReader,
+  options: RelatedReadOptions = {},
 ): Promise<RelatedCollectionRow[] | null> {
   const [item] = await itemsStore.getItemsByIds(client, [itemId]);
   if (!item) return null;
@@ -159,12 +204,18 @@ export async function listRelatedWithClient(
   const databasesById = new Map(databases.map((database) => [database.id, database]));
 
   const rows = new Map<string, RelatedCollectionRow>();
-  const directParams: unknown[] = [viewed.id, item.id];
+  const isProject = viewed.key === PROJECTS_MODULE_ID;
+  const subtree = isProject && options.includeSubprojects === true;
+  const treeDefinitionId = isProject ? await getProjectTreeDefinitionId(client) : null;
+  const directParams: unknown[] = [viewed.id, item.id, treeDefinitionId];
   const hideSatellites =
     reader === undefined
       ? ""
       : `AND NOT ${appModuleSatelliteHiddenSql({ itemId: "live.id", databaseId: "live.database_id" })}`;
-  const { rows: direct } = await client.query<DirectCollectionRow>(directCollectionsSql(hideSatellites), directParams);
+  const { rows: direct } = await client.query<DirectCollectionRow>(
+    directCollectionsSql(hideSatellites, subtree ? isViewedOrBelow(reader !== undefined) : isViewedItself),
+    directParams,
+  );
   for (const row of direct) {
     const database = databasesById.get(row.database_id);
     if (!database) continue;
@@ -173,13 +224,13 @@ export async function listRelatedWithClient(
       databaseId: database.id,
       count: row.count,
       via: "direct",
-      filter: directFilter(row.property_keys, item.id),
+      filter: directFilter(row.property_keys, item.id, subtree),
     });
   }
 
   const unreadable = reader !== undefined ? await listUnreadableDatabaseIds(client, reader) : new Set<string>();
 
-  const routes = routesOf(viewed, item.id);
+  const routes = routesOf(viewed, item.id, subtree);
   for (const [databaseKey, route] of routes) {
     const database = databases.find((candidate) => candidate.key === databaseKey);
     if (!database || unreadable.has(database.id)) continue;

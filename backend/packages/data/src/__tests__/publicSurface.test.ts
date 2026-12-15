@@ -843,6 +843,7 @@ const EXPECTED_RUNTIME_EXPORTS = [
   "parseEventRecurrenceRule",
   "parseFilterNode",
   "parseHeartbeatRule",
+  "parseIncludeSubprojectsParam",
   "parseJournalPeriodKey",
   "parseOccurrenceId",
   "parseRollupConfig",

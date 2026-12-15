@@ -58,6 +58,12 @@ sealed interface ItemDetailsAction {
     /** Moves a repeating task to its next day without keeping this one, unlike [Skip] (won't do). */
     data object SkipOccurrence : ItemDetailsAction
 
+    /**
+     * Narrows [ItemDetailsState.projectChoices] to the projects whose path ("Parent > Child") holds [text], ignoring
+     * case, so a project is found by its own name and by the name of any project above it; blank shows them all.
+     */
+    data class SearchProjects(val text: String) : ItemDetailsAction
+
     /** `null` is no project. */
     data class SelectProject(val projectId: String?) : ItemDetailsAction
     data class TogglePerson(val personId: String) : ItemDetailsAction

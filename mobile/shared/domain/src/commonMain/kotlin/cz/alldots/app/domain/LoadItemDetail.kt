@@ -7,12 +7,16 @@ import kotlinx.coroutines.coroutineScope
 /** A collection connected to an item, with the database it holds. */
 data class RelatedDetail(val database: CollectionDatabase, val count: Int, val filter: FilterTree?)
 
-/** One item with its database and the collections connected to it. */
+/**
+ * One item with its database and the collections connected to it. A project also carries [projects], the projects
+ * around it, when they could be read.
+ */
 data class ItemDetail(
     val item: CollectionItem,
     val database: CollectionDatabase,
     val related: List<RelatedDetail>,
     val today: String,
+    val projects: ProjectContext? = null,
 )
 
 /**
@@ -22,16 +26,26 @@ data class ItemDetail(
  *
  * [databaseKeyHint] is the key of the database the caller expects the item to belong to; it saves one read, because
  * the relations to expand are known before the item is. Without it, or with a wrong one, the item is read twice.
+ *
+ * For a project, [includeSubprojects] decides whether its related collections count what is tied to the projects below
+ * it too, and the projects around it are read for its subprojects; a failed read of those leaves them out, as it does
+ * the related collections.
  */
 class LoadItemDetail(private val reads: CollectionReads) {
-    suspend operator fun invoke(itemId: String, databaseKeyHint: String?): RepositoryResult<ItemDetail> {
+    private val loadProjects = LoadProjectContext(reads)
+
+    suspend operator fun invoke(
+        itemId: String,
+        databaseKeyHint: String?,
+        includeSubprojects: Boolean = true,
+    ): RepositoryResult<ItemDetail> {
         val schema = when (val loaded = reads.schema()) {
             is RepositoryResult.Failure -> return loaded
             is RepositoryResult.Content -> loaded.value
         }
         val hinted = databaseKeyHint?.let(schema::database)
         return coroutineScope {
-            val relatedCall = async { reads.related(itemId) }
+            val relatedCall = async { reads.related(itemId, includeSubprojects) }
             val itemResult = readItem(itemId, hinted, schema)
             val related = (relatedCall.await() as? RepositoryResult.Content)?.value.orEmpty()
             when (itemResult) {
@@ -47,6 +61,11 @@ class LoadItemDetail(private val reads: CollectionReads) {
                                 schema.databaseById(row.databaseId)?.let { RelatedDetail(it, row.count, row.filter) }
                             },
                             schema.today,
+                            if (database.nestsProjects) {
+                                (loadProjects(database) as? RepositoryResult.Content)?.value
+                            } else {
+                                null
+                            },
                         ),
                     )
                 }

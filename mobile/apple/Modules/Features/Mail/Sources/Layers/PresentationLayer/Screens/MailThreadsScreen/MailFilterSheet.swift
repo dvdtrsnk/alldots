@@ -2,8 +2,8 @@ import CoreKit
 import DesignSystem
 import SwiftUI
 
-/// The sheet that narrows the thread list to a project. The counts are the number of threads each choice
-/// leaves; they come from the server together with the names.
+/// The sheet that narrows the thread list to a project, with the switch that leaves out its subprojects. The counts are
+/// the number of threads each choice leaves; they come from the server together with the names.
 struct MailFilterSheet: View {
 
     // MARK: - Dependencies
@@ -65,19 +65,32 @@ private extension MailFilterSheet {
                 ) { send(.setProject(nil)) }
                 ForEach(state.facets.projects) { project in
                     row(
-                        verbatim: project.name,
+                        verbatim: ProjectPath.text(project.path),
                         color: project.color,
                         count: project.count,
                         selected: state.projectId == project.id
                     ) { send(.setProject(project.id)) }
+                    .accessibilityLabel(Text(project.path.joined(separator: ", ")))
+                    .accessibilityValue(Text(verbatim: String(project.count)))
                 }
             } header: {
                 Text("mail.filter.project", bundle: .module)
             } footer: {
                 Text("mail.filter.footer", bundle: .module)
             }
+            if state.projectId != nil {
+                Section {
+                    Toggle(isOn: ownThreadsOnly) { Text("mail.filter.onlyThis", bundle: .module) }
+                        .accessibilityIdentifier(MailIdentifiers.filterOnlyThis)
+                }
+            }
         }
         .groupedListStyle()
+    }
+
+    /// On for "Only this project": the chosen project stands for itself and not for the projects below it.
+    var ownThreadsOnly: Binding<Bool> {
+        Self.ownThreadsOnly(of: state, send: send)
     }
 
     func row(
@@ -114,6 +127,20 @@ private extension MailFilterSheet {
                 .font(.footnote.weight(.bold))
                 .foregroundStyle(Theme.Colors.accent)
                 .opacity(selected ? 1 : 0)
+        }
+    }
+}
+
+// MARK: - Switch
+extension MailFilterSheet {
+
+    /// The binding of the switch for `state`: what it shows, and the action that its being turned on or off sends.
+    static func ownThreadsOnly(
+        of state: MailThreadsState,
+        send: @escaping (MailThreadsAction) -> Void
+    ) -> Binding<Bool> {
+        OnlyThisProjectSwitch.binding(includeSubprojects: state.includeSubprojects) {
+            send(.setIncludeSubprojects($0))
         }
     }
 }

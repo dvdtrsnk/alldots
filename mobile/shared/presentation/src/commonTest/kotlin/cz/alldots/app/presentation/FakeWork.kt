@@ -15,6 +15,8 @@ import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.ItemChanges
 import cz.alldots.app.domain.ItemRepository
 import cz.alldots.app.domain.NewTask
+import cz.alldots.app.domain.ProjectNode
+import cz.alldots.app.domain.ProjectTree
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.Schedule
 import cz.alldots.app.domain.TaskRepository
@@ -67,6 +69,9 @@ class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
     ) -> RepositoryResult<WorkItem> = { item, _ -> RepositoryResult.Content(item) }
     var onDelete: suspend (ItemKind, String) -> RepositoryResult<Unit> = { _, _ -> RepositoryResult.Content(Unit) }
     var projectAnswer: RepositoryResult<List<ProjectRef>> = RepositoryResult.Content(listOf(WORK_PROJECT, HOME_PROJECT))
+    var projectTreeAnswer: RepositoryResult<ProjectTree> = RepositoryResult.Content(
+        ProjectTree.of(listOf(WORK_PROJECT, HOME_PROJECT).map { ProjectNode(it.id, it.title, it.parentId, it.color) }),
+    )
     var peopleAnswer: RepositoryResult<List<EntityRef>> = RepositoryResult.Content(listOf(EntityRef("u1", "Karel")))
 
     val scopes = mutableListOf<TaskScope>()
@@ -170,6 +175,8 @@ class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
             catalogCalls += 1
             return projectAnswer
         }
+
+        override suspend fun projectTree(): RepositoryResult<ProjectTree> = projectTreeAnswer
 
         override suspend fun people(): RepositoryResult<List<EntityRef>> = peopleAnswer
     }

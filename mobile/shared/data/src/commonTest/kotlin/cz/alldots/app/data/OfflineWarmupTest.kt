@@ -150,7 +150,7 @@ class OfflineWarmupTest {
         val expected = listOf(
             "GET /api/schema",
             "GET /api/databases?limit=200",
-            "POST /api/databases/db-projects/query {\"limit\":200}",
+            "POST /api/databases/db-projects/query {\"include\":{\"relations\":{\"parent\":[]}},\"limit\":200}",
             "POST /api/databases/db-people/query {\"limit\":200}",
             "POST /api/databases/db-calendars/query {\"include\":{\"relations\":{\"account\":[\"addresses\"]}}}",
             "POST /api/databases/db-invitations/query {}",

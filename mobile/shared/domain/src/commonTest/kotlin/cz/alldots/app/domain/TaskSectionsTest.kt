@@ -102,4 +102,46 @@ class TaskSectionsTest {
         assertTrue(TaskFilter(projectId = "p2").isActive)
         assertTrue(TaskFilter(flaggedOnly = true).isActive)
     }
+
+    private val tree = ProjectTree.of(
+        listOf(
+            ProjectNode("p1", "Parent project", null),
+            ProjectNode("p2", "Child project", "p1"),
+            ProjectNode("p3", "Grandchild project", "p2"),
+            ProjectNode("p4", "Other project", null),
+        ),
+    )
+    private val ofParent = task("a", null, project = ProjectRef("p1", "Parent project"))
+    private val ofChild = task("b", null, project = ProjectRef("p2", "Child project"), flagged = true)
+    private val ofGrandchild = task("c", null, project = ProjectRef("p3", "Grandchild project"))
+    private val ofOther = task("d", null, project = ProjectRef("p4", "Other project"))
+    private val tasks = listOf(ofParent, ofChild, ofGrandchild, ofOther, task("e", null))
+
+    @Test fun `a filter with a subtree takes the tasks of every project below the chosen one`() {
+        val filter = TaskFilter(projectId = "p1", subtree = tree)
+        assertEquals(listOf(ofParent, ofChild, ofGrandchild), tasks.filter(filter::matches))
+    }
+
+    @Test fun `a filter on a subproject does not reach up to its parent`() {
+        val filter = TaskFilter(projectId = "p2", subtree = tree)
+        assertEquals(listOf(ofChild, ofGrandchild), tasks.filter(filter::matches))
+    }
+
+    @Test fun `a filter without a subtree is the project alone`() {
+        assertEquals(listOf(ofParent), tasks.filter(TaskFilter(projectId = "p1")::matches))
+    }
+
+    @Test fun `the subtree and the flag both have to hold`() {
+        val filter = TaskFilter(projectId = "p1", flaggedOnly = true, subtree = tree)
+        assertEquals(listOf(ofChild), tasks.filter(filter::matches))
+    }
+
+    @Test fun `a chosen project the tree does not know stands for itself`() {
+        val unknown = task("f", null, project = ProjectRef("p9", "Elsewhere"))
+        assertEquals(listOf(unknown), (tasks + unknown).filter(TaskFilter(projectId = "p9", subtree = tree)::matches))
+    }
+
+    @Test fun `a subtree without a chosen project narrows nothing`() {
+        assertEquals(tasks, tasks.filter(TaskFilter(subtree = tree)::matches))
+    }
 }

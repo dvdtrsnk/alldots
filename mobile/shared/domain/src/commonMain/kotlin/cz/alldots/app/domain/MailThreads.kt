@@ -9,7 +9,11 @@ data class MailNamedRef(val id: String, val name: String)
 /** The boxes the thread list offers; `INBOX` is the default list without drafts and junk. */
 enum class MailBox { INBOX, FLAGGED, SEMP_DRAFTS }
 
-/** What the thread list is asked for; [cursor] continues a list after the last thread of the page before. */
+/**
+ * What the thread list is asked for; [cursor] continues a list after the last thread of the page before. The threads
+ * of a project include those of the projects below it unless [includeSubprojects] is `false`; the list, its changes and
+ * its cached copy all follow it, so a list of one scope never takes the changes of the other.
+ */
 data class MailThreadQuery(
     val box: MailBox = MailBox.INBOX,
     val mailboxId: String? = null,
@@ -18,6 +22,7 @@ data class MailThreadQuery(
     val unreadOnly: Boolean = false,
     val search: String = "",
     val cursor: String? = null,
+    val includeSubprojects: Boolean = true,
 )
 
 /** Who ended a value link that a value had taken over from its source. */
@@ -70,8 +75,17 @@ data class MailThreadChanges(
     val reset: Boolean,
 )
 
-/** A project of the filter with the number of threads it holds. */
-data class MailFacetOption(val id: String, val name: String, val color: String?, val count: Int)
+/**
+ * A project of the filter with the number of threads it holds. [ancestors] are the names above the project, the
+ * top-level project's first and its parent's last; empty for a top-level project.
+ */
+data class MailFacetOption(
+    val id: String,
+    val name: String,
+    val color: String?,
+    val count: Int,
+    val ancestors: List<String> = emptyList(),
+)
 
 /** The thread counts of the filter: [total] over everything, one option per project. */
 data class MailFacets(

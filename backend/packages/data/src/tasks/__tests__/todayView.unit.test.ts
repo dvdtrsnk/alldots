@@ -17,6 +17,7 @@ function conditions(node: FilterNode): string[] {
     case "not_equals":
       return [`${node.type} ${node.property} ${String(node.value)}`];
     case "relation_path_contains":
+    case "relation_path_in_project_subtree":
       return [`${node.type} ${node.path.join(".")}`];
     default:
       return [`${node.type} ${node.property}`];

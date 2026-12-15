@@ -3,6 +3,7 @@ package cz.alldots.app.presentation
 import androidx.lifecycle.viewModelScope
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.ItemKind
+import cz.alldots.app.core.ProjectRef
 import cz.alldots.app.core.TaskRepeat
 import cz.alldots.app.core.TaskStatus
 import cz.alldots.app.domain.CalendarChanges
@@ -21,6 +22,7 @@ import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.Schedule
 import cz.alldots.app.domain.ScheduleRules
 import cz.alldots.app.domain.WorkItem
+import cz.alldots.app.domain.pathMatches
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
@@ -103,7 +105,7 @@ class ItemDetailsViewModel internal constructor(
         when (action) {
             ItemDetailsAction.Retry -> load(silent = false)
             ItemDetailsAction.DismissNotice -> update { it.copy(notice = null) }
-            ItemDetailsAction.LoadChoices -> loadChoices()
+            ItemDetailsAction.LoadChoices, is ItemDetailsAction.SearchProjects -> chooseProjects(action)
             ItemDetailsAction.Delete -> delete { dependencies.items.delete(it.kind, it.id) }
             ItemDetailsAction.DeleteFollowing -> delete { dependencies.items.deleteFollowing(it) }
             is ItemDetailsAction.ApplyScope -> answerScope(action.scope)
@@ -310,7 +312,15 @@ class ItemDetailsViewModel internal constructor(
         }
     }
 
-    private fun loadChoices() {
+    /**
+     * The picker of the sheet: its first request reads the projects and the people it offers, once, and a search
+     * narrows the projects it shows to the ones whose path holds the text.
+     */
+    private fun chooseProjects(action: ItemDetailsAction) {
+        if (action is ItemDetailsAction.SearchProjects) {
+            update { it.searching(action.text, choices?.projects.orEmpty()) }
+            return
+        }
         if (choicesJob?.isActive == true || choices != null) return
         update { it.copy(choices = ChoicesPhase.LOADING) }
         choicesJob = viewModelScope.launch {
@@ -345,7 +355,7 @@ class ItemDetailsViewModel internal constructor(
                     choicesFailed -> ChoicesPhase.ERROR
                     else -> previous.choices
                 },
-                projectChoices = picked?.projects.orEmpty(),
+                projectChoices = picked?.projects.orEmpty().matching(previous.projectSearch),
                 personChoices = picked?.people.orEmpty(),
                 attendance = meeting?.shown,
                 sentAnswer = meeting?.sentReply,
@@ -353,6 +363,13 @@ class ItemDetailsViewModel internal constructor(
         }
     }
 }
+
+/** The projects whose path holds [search], ignoring case; every project for a blank search. */
+private fun List<ProjectRef>.matching(search: String): List<ProjectRef> = filter { it.path.pathMatches(search) }
+
+/** The sheet with the project picker narrowed to [search] over [projects]. */
+private fun ItemDetailsState.searching(search: String, projects: List<ProjectRef>): ItemDetailsState =
+    copy(projectSearch = search, projectChoices = projects.matching(search))
 
 /** Writes [change] to [target], with [following] to the later occurrences of its series too. */
 private suspend fun ItemRepository.guardedUpdate(

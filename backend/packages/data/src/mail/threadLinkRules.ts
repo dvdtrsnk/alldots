@@ -3,8 +3,15 @@ import { z } from "zod";
 import { getDatabase, getDatabaseByKey } from "../chokePoint/databasesStore.js";
 import { getItemsByIds } from "../chokePoint/itemsStore.js";
 import { getPropertyByKey } from "../chokePoint/propertiesStore.js";
-import { getRelationDefinitionByPropertyId, listRelationsForItem, otherSide } from "../chokePoint/relationsStore.js";
+import {
+  getRelationDefinitionByPropertyId,
+  listRelationsForItem,
+  listRelationsForItems,
+  otherSide,
+} from "../chokePoint/relationsStore.js";
 import { listValueLinksByItemIds, listValueLinksBySourceItem } from "../chokePoint/valueLinksStore.js";
+import { listLiveProjectAncestors, topmostAncestorOfAll } from "../projects/projectAncestors.js";
+import { listProjectDescendantIds, PROJECT_PARENT_KEY } from "../projects/projectTree.js";
 import type { LinkRuleResolution, LinkRuleResolver } from "../valueLinks/linkResolver.js";
 import { enqueueLinkPropagation } from "../valueLinks/linkPropagation.js";
 import { COMPANIES_MODULE_ID, PEOPLE_MODULE_ID, PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
@@ -140,6 +147,17 @@ async function companiesWithHost(client: PoolClient): Promise<Array<{ id: string
     });
 }
 
+/** `relatedLiveItems` of several items at once: the live items related to any of `itemIds`, each once. */
+async function relatedLiveItemsOfAny(client: PoolClient, databaseKey: string, propertyKey: string, itemIds: string[]) {
+  const database = await getDatabaseByKey(client, databaseKey);
+  const property = database ? await getPropertyByKey(client, database.id, propertyKey) : null;
+  const definition = property ? await getRelationDefinitionByPropertyId(client, property.id) : null;
+  if (!definition) return [];
+  const edges = await listRelationsForItems(client, definition.id, itemIds);
+  const wanted = new Set(itemIds);
+  return getItemsByIds(client, [...new Set(edges.map((edge) => (wanted.has(edge.itemA) ? edge.itemB : edge.itemA)))]);
+}
+
 function onlyOne<T>(values: T[]): T | null {
   return values.length === 1 ? (values[0] ?? null) : null;
 }
@@ -176,18 +194,33 @@ async function resolveThreadCompany(client: PoolClient, threadItemId: string): P
     : NO_RESOLUTION;
 }
 
-/** The one active project of the thread's single company (inherited or user-entered); otherwise none. */
+/**
+ * The only one of `projectIds`; of several, the one that is a live ancestor of all the others, so that they all lie in
+ * its subtree; otherwise none (siblings, unrelated projects, or a chain a trashed project breaks). One statement for
+ * several projects, none for fewer than two.
+ */
+async function onlyOrTopmostProject(client: PoolClient, projectIds: string[]): Promise<string | null> {
+  if (projectIds.length < 2) return onlyOne(projectIds);
+  return topmostAncestorOfAll(projectIds, await listLiveProjectAncestors(client, projectIds));
+}
+
+/**
+ * The one active project of the thread's single company (inherited or user-entered), or, when the company has several
+ * and one of them is an ancestor of all the others, that topmost one; otherwise none.
+ */
 async function resolveThreadProject(client: PoolClient, threadItemId: string): Promise<LinkRuleResolution> {
   const company = onlyOne(await relatedLiveItems(client, THREADS_MODULE_ID, "company", threadItemId));
   if (!company) return NO_RESOLUTION;
-  const project = onlyOne(
-    (await relatedLiveItems(client, COMPANIES_MODULE_ID, "projects", company.id)).filter((candidate) => {
-      const status = candidate.properties.status;
-      return typeof status === "string" && ACTIVE_PROJECT_STATUSES.has(status);
-    }),
+  const active = (await relatedLiveItems(client, COMPANIES_MODULE_ID, "projects", company.id)).filter((candidate) => {
+    const status = candidate.properties.status;
+    return typeof status === "string" && ACTIVE_PROJECT_STATUSES.has(status);
+  });
+  const projectId = await onlyOrTopmostProject(
+    client,
+    active.map((project) => project.id),
   );
-  return project
-    ? { values: [project.id], sources: [{ kind: "item", sourceItemId: company.id, sourcePropertyKey: "projects" }] }
+  return projectId
+    ? { values: [projectId], sources: [{ kind: "item", sourceItemId: company.id, sourcePropertyKey: "projects" }] }
     : NO_RESOLUTION;
 }
 
@@ -242,6 +275,24 @@ async function threadItemIdsBySender(
 
 async function threadItemIdsOfCompany(client: PoolClient, companyId: string): Promise<string[]> {
   return (await relatedLiveItems(client, THREADS_MODULE_ID, "company", companyId)).map((thread) => thread.id);
+}
+
+/**
+ * The threads of the companies of `projectId` and of every live project below it. A change of the project's place in
+ * the tree can change the answer for the company of any project of its subtree, as that project can come to lie below
+ * another project of the company or stop lying below one. The other changes of a project concern its own companies,
+ * which the subtree includes.
+ */
+async function threadItemIdsOfProjectSubtree(client: PoolClient, projectId: string): Promise<string[]> {
+  const subtree = [projectId, ...(await listProjectDescendantIds(client, projectId))];
+  const companies = await relatedLiveItemsOfAny(client, PROJECTS_MODULE_ID, "company", subtree);
+  const threads = await relatedLiveItemsOfAny(
+    client,
+    THREADS_MODULE_ID,
+    "company",
+    companies.map((company) => company.id),
+  );
+  return threads.map((thread) => thread.id);
 }
 
 async function personAddresses(client: PoolClient, personId: string): Promise<string[]> {
@@ -303,6 +354,7 @@ export const threadProjectLinkResolver: LinkRuleResolver = {
     edges: [
       { databaseKey: THREADS_MODULE_ID, relationKey: "company" },
       { databaseKey: COMPANIES_MODULE_ID, relationKey: "projects" },
+      { databaseKey: PROJECTS_MODULE_ID, relationKey: PROJECT_PARENT_KEY },
     ],
     properties: [{ databaseKey: PROJECTS_MODULE_ID, propertyKey: "status" }],
   },
@@ -312,12 +364,8 @@ export const threadProjectLinkResolver: LinkRuleResolver = {
     if (databaseKey === THREADS_MODULE_ID) return pageOf([changedItemId], afterId, limit);
     if (databaseKey === COMPANIES_MODULE_ID)
       return pageOf(await threadItemIdsOfCompany(client, changedItemId), afterId, limit);
-    if (databaseKey === PROJECTS_MODULE_ID) {
-      const companies = await relatedLiveItems(client, PROJECTS_MODULE_ID, "company", changedItemId);
-      const threads: string[] = [];
-      for (const company of companies) threads.push(...(await threadItemIdsOfCompany(client, company.id)));
-      return pageOf(threads, afterId, limit);
-    }
+    if (databaseKey === PROJECTS_MODULE_ID)
+      return pageOf(await threadItemIdsOfProjectSubtree(client, changedItemId), afterId, limit);
     return [];
   },
 };

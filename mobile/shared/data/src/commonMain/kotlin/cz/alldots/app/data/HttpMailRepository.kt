@@ -13,6 +13,8 @@ import cz.alldots.app.domain.MailThreadChangesRepository
 import cz.alldots.app.domain.MailThreadDetail
 import cz.alldots.app.domain.MailThreadPage
 import cz.alldots.app.domain.MailThreadQuery
+import cz.alldots.app.domain.PROJECT_PARENT_KEY
+import cz.alldots.app.domain.ProjectTree
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.map
 import cz.alldots.app.domain.then
@@ -52,12 +54,17 @@ class HttpMailRepository internal constructor(
                 MailThreadChanges(changes.cursor, changes.threads.map { it.toDomain() }, changes.removed, changes.reset)
             }
 
-    override suspend fun facets(): RepositoryResult<MailFacets> =
-        api.send(HttpMethod.Get, "/api/mail/threads/facets").decode<MailFacetsDto>()
-            .then { counts -> names(PROJECTS_KEY).map { projectNames -> counts.toDomain(projectNames) } }
+    override suspend fun facets(includeSubprojects: Boolean): RepositoryResult<MailFacets> =
+        api.send(
+            HttpMethod.Get,
+            "/api/mail/threads/facets",
+            listOf(INCLUDE_SUBPROJECTS to includeSubprojects.toString()),
+        )
+            .decode<MailFacetsDto>()
+            .then { counts -> projectNames().map { projectNames -> counts.toDomain(projectNames) } }
 
     override suspend fun projectName(projectId: String): RepositoryResult<String?> =
-        names(PROJECTS_KEY).map { projectNames -> projectNames[projectId]?.name }
+        projectNames().map { projectNames -> projectNames[projectId]?.name }
 
     override suspend fun summary(): RepositoryResult<MailSummary> =
         api.send(HttpMethod.Get, "/api/mail/summary").decode<MailSummaryDto>().map { it.toDomain() }
@@ -87,23 +94,38 @@ class HttpMailRepository internal constructor(
     private suspend fun move(threadId: String, action: String): RepositoryResult<MailOutcome<Unit>> =
         api.send(HttpMethod.Post, "${threadPath(threadId)}/$action", body = EMPTY_BODY).mailOutcome { ignoreBody() }
 
-    /** The name and color of every item of the system database [key], by id. */
-    private suspend fun names(key: String): RepositoryResult<Map<String, MailNameAndColor>> =
-        items.databaseId(key).then { id -> items.queryAll(id, ItemQuery()) }.map { all ->
-            all.associate { it.id to MailNameAndColor(it.properties.text("name"), it.properties.text("color")) }
-        }
+    /**
+     * The name and color of every project, by id, and the names above it: the projects are read with their `parent`
+     * relation, which tells same named projects of different parents apart. A project whose parent is trashed has none.
+     */
+    private suspend fun projectNames(): RepositoryResult<Map<String, MailNameAndColor>> =
+        items.databaseId(PROJECTS_KEY)
+            .then { id -> items.queryAll(id, ItemQuery(relations = mapOf(PROJECT_PARENT_KEY to emptyList()))) }
+            .map { all ->
+                val tree = ProjectTree.of(all.map { it.toProjectNode() })
+                all.associate {
+                    val above = tree.ancestorsOf(it.id).mapNotNull { id -> tree.node(id)?.title }
+                    it.id to MailNameAndColor(it.properties.text("name"), it.properties.text("color"), above)
+                }
+            }
 }
 
-private data class MailNameAndColor(val name: String?, val color: String?)
+private data class MailNameAndColor(val name: String?, val color: String?, val ancestors: List<String>)
 
 /** The filters that name the list view, as the list and its changes take them. */
 private fun MailThreadQuery.viewParameters(): List<Pair<String, String>> = buildList {
     add("box" to box.wire())
     mailboxId?.let { add("mailboxId" to it) }
     folderId?.let { add("folderId" to it) }
-    projectId?.let { add("projectId" to it) }
+    projectId?.let {
+        add("projectId" to it)
+        add(INCLUDE_SUBPROJECTS to includeSubprojects.toString())
+    }
     if (unreadOnly) add("unread" to "true")
 }
+
+/** The query parameter that widens a project's threads to those of its subprojects; the server's default is `true`. */
+private const val INCLUDE_SUBPROJECTS = "includeSubprojects"
 
 private fun threadPath(threadId: String) = "/api/mail/threads/${threadId.encodeURLPathPart()}"
 
@@ -124,5 +146,5 @@ private fun MailFacetsDto.toDomain(projectNames: Map<String, MailNameAndColor>) 
 
 private fun MailFacetItemDto.option(names: Map<String, MailNameAndColor>): MailFacetOption? {
     val known = names[id] ?: return null
-    return known.name?.let { MailFacetOption(id, it, known.color, count) }
+    return known.name?.let { MailFacetOption(id, it, known.color, count, known.ancestors) }
 }

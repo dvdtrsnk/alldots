@@ -7,6 +7,21 @@ sealed interface ItemAction {
     data object Refresh : ItemAction
     data object DismissWriteFailure : ItemAction
 
+    /** What only a project has: its subprojects. */
+    sealed interface Project : ItemAction {
+        /**
+         * Counts what is tied to the projects below this one as well (`true`, the default) or only what is tied to it
+         * ("Only this project"); the related collections are read again.
+         */
+        data class SetIncludeSubprojects(val include: Boolean) : Project
+
+        /** Sets the status the project was just given on every subproject that is still active, one write each. */
+        data object CloseSubprojects : Project
+
+        /** Leaves the active subprojects as they are. */
+        data object DismissCloseOffer : Project
+    }
+
     /** Writes to the item's properties and values. */
     sealed interface Edit : ItemAction {
         /** Writes the title, sent when the person submits it. */

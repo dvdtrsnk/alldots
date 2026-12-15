@@ -132,6 +132,7 @@ internal fun viewKey(view: MailThreadQuery): String = listOf(
     "mailbox=${view.mailboxId.orEmpty()}",
     "folder=${view.folderId.orEmpty()}",
     "project=${view.projectId.orEmpty()}",
+    "subprojects=${view.includeSubprojects}",
     "unread=${view.unreadOnly}",
 ).joinToString("&")
 

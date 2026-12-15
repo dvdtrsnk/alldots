@@ -324,7 +324,12 @@ export async function assertRelationTargetLinkableWithClient(
   const targetIsSideB = edgeContext.reldef.propertyIdA === input.relationPropertyId;
   const { cardinality } = edgeContext.reldef;
   if (cardinality === "one_to_one" || (cardinality === "one_to_many" && targetIsSideB)) {
-    const edges = await relationsStore.listRelationsForItem(client, edgeContext.reldef.id, input.targetItemId);
+    // Only the edges the target holds on the side it would take: in a relation of a database to itself the target may
+    // also hold the other side.
+    const targetId = input.targetItemId.toLowerCase();
+    const edges = (await relationsStore.listRelationsForItem(client, edgeContext.reldef.id, targetId)).filter(
+      (edge) => (targetIsSideB ? edge.itemB : edge.itemA) === targetId,
+    );
     const existing =
       input.callerItemId === undefined
         ? null

@@ -123,11 +123,11 @@ final class CollectionsNavigationTests: XCTestCase {
         router.showItem(itemId: "p1", databaseKey: "projects")
         router.showCollection(projects)
         router.showEvent(itemId: "e1")
-        router.showProjectMail(projectId: "p1")
+        router.showProjectMail(projectId: "p1", includeSubprojects: true)
         router.showProjectMailSignals(projectId: "p1")
         router.showProjectNotes(projectId: "p1")
         router.showProjectAgent(projectId: "p1")
-        router.showProjectTasks(projectId: "p1")
+        router.showProjectTasks(projectId: "p1", includeSubprojects: true)
         XCTAssertEqual(overview.dismissals, 8)
         XCTAssertEqual(overview.pushed.count, 7)
         XCTAssertEqual(overview.sheets, [.details(ItemDetailsTarget(kind: .event, id: "e1", tab: .overview))])
@@ -138,9 +138,31 @@ final class CollectionsNavigationTests: XCTestCase {
         let context = NavigationContext()
         let overview = StackSpy()
         context.register(overview, for: .overview)
-        AppCollectionsRouter(context: context, tab: .overview).showProjectTasks(projectId: "p1")
+        AppCollectionsRouter(context: context, tab: .overview).showProjectTasks(
+            projectId: "p1",
+            includeSubprojects: true
+        )
         XCTAssertEqual(overview.pushed, [.tasks(TasksStart(tab: .all, projectId: "p1"), tab: .overview)])
         XCTAssertTrue(overview.sheets.isEmpty)
+    }
+
+    @MainActor
+    func testTheTasksOfAProjectOnlyHoldItsOwnWhenTheDetailAsksForThat() {
+        let context = NavigationContext()
+        let overview = StackSpy()
+        context.register(overview, for: .overview)
+        AppCollectionsRouter(context: context, tab: .overview).showProjectTasks(
+            projectId: "p1",
+            includeSubprojects: false
+        )
+        XCTAssertEqual(
+            overview.pushed,
+            [.tasks(TasksStart(tab: .all, projectId: "p1", includeSubprojects: false), tab: .overview)]
+        )
+        XCTAssertNotEqual(
+            overview.pushed,
+            [.tasks(TasksStart(tab: .all, projectId: "p1"), tab: .overview)]
+        )
     }
 
     @MainActor
@@ -179,12 +201,30 @@ final class CollectionsNavigationTests: XCTestCase {
         let calendarStack = StackSpy()
         context.register(overview, for: .overview)
         context.register(calendarStack, for: .calendar)
-        AppCollectionsRouter(context: context, tab: .calendar).showProjectMail(projectId: "p1")
+        AppCollectionsRouter(context: context, tab: .calendar).showProjectMail(
+            projectId: "p1",
+            includeSubprojects: true
+        )
         XCTAssertEqual(
             calendarStack.pushed,
             [.mailList(MailListStart(projectId: "p1"), title: nil, tab: .calendar)]
         )
         XCTAssertTrue(overview.pushed.isEmpty)
+    }
+
+    @MainActor
+    func testTheMailOfAProjectOnlyHoldItsOwnWhenTheDetailAsksForThat() {
+        let context = NavigationContext()
+        let overview = StackSpy()
+        context.register(overview, for: .overview)
+        AppCollectionsRouter(context: context, tab: .overview).showProjectMail(
+            projectId: "p1",
+            includeSubprojects: false
+        )
+        XCTAssertEqual(
+            overview.pushed,
+            [.mailList(MailListStart(projectId: "p1", includeSubprojects: false), title: nil, tab: .overview)]
+        )
     }
 
     @MainActor

@@ -79,6 +79,20 @@ enum MailFormatting {
         return palette[Int(hash % UInt32(palette.count))]
     }
 
+    /// The sender's relationship and the project (or the company) of a thread, as one tag; nil when there is none. A
+    /// thread of a subproject names the project in its own chip, so the tag leaves the project out and keeps the
+    /// company.
+    static func personTag(
+        relationship: String?,
+        project: String?,
+        company: String?,
+        fromSubproject: Bool
+    ) -> String? {
+        let place = fromSubproject ? company : project ?? company
+        let parts = [relationship, place].compactMap(\.self)
+        return parts.isEmpty ? nil : parts.joined(separator: " \u{00B7} ")
+    }
+
     // MARK: - Files
     /// The capital letters after the last dot of the name, or a bullet when there is none.
     static func fileExtension(_ filename: String) -> String {

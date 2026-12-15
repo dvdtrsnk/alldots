@@ -591,7 +591,9 @@ export function createGenericApplicationService(
 
     /** Same not-found for unknown, trashed or foreign items as `listRelations`. */
     async listRelatedCollections(actor, input) {
-      const related = await chokePoint.listRelatedCollections(input.itemId, resolver, readerOf(actor));
+      const related = await chokePoint.listRelatedCollections(input.itemId, resolver, readerOf(actor), {
+        includeSubprojects: input.includeSubprojects ?? true,
+      });
       if (!related)
         throw new NotFoundError(`Item ${input.itemId} not found`, { resource: "item", itemId: input.itemId });
       return related;

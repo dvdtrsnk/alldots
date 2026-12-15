@@ -27,6 +27,14 @@ private fun pending(route: QueuedRoute, method: HttpMethod, path: String, body: 
 private fun patchOf(id: String, properties: String) =
     pending(QueuedRoute.PATCH_ITEM, HttpMethod.Patch, "/api/items/$id", """{"properties":$properties}""")
 
+/** A queued write of `parent` of the project [id] to [parent], or to none. */
+private fun moveUnder(id: String, parent: String?) = pending(
+    QueuedRoute.SET_RELATION,
+    HttpMethod.Put,
+    "/api/items/$id/relations/parent",
+    """{"targetItemId":${parent?.let { "\"$it\"" } ?: "null"}}""",
+)
+
 private fun okAnswer(json: String) = ApiResponse.Success(200, json)
 
 private fun parsed(json: String): JsonObject = ApiJson.parseToJsonElement(json).jsonObject
@@ -272,6 +280,52 @@ class QueuedWriteProjectionTest {
         assertEquals(listOf("p1" to "Garden", "p2" to "House"), people(set("""{"targetItemIds":["p1","p2"]}""")))
         val unknown = pending(QueuedRoute.ADD_RELATION, HttpMethod.Put, "/api/items/i1/relations/people/p9")
         assertEquals(listOf("p9" to ""), people(unknown))
+    }
+
+    @Test fun `a queued move of a project shows as its parent in the kept projects page`() {
+        val titles = context(titles = mapOf("p1" to "Parent project"))
+        val read = ApiRequest(
+            HttpMethod.Post,
+            "/api/databases/db-projects/query",
+            body = """{"include":{"relations":{"parent":[]}}}""",
+        )
+        val page = okAnswer(
+            """{"items":[
+               {"id":"p1","databaseId":"db-projects","properties":{"name":"Parent project"},"relations":{"parent":[]}},
+               {"id":"c1","databaseId":"db-projects","properties":{"name":"Child project"},
+                "relations":{"parent":[{"id":"p0","title":"Old parent"}]}}]}""",
+        )
+        val none = emptyList<String?>()
+        fun parents(vararg writes: PendingWrite): Map<String?, List<String?>> =
+            project(read, page, *writes, context = titles).json().items().associate { project ->
+                project.text("id") to project.getValue("relations").jsonObject.getValue("parent").jsonArray.map {
+                    it.text("id")
+                }
+            }
+        fun expected(vararg parents: Pair<String, List<String?>>): Map<String?, List<String?>> = parents.toMap()
+
+        assertEquals(expected("p1" to none, "c1" to listOf("p0")), parents())
+        assertEquals(expected("p1" to none, "c1" to listOf("p1")), parents(moveUnder("c1", "p1")))
+        assertEquals(expected("p1" to none, "c1" to none), parents(moveUnder("c1", null)))
+        assertEquals(
+            expected("p1" to listOf("c1"), "c1" to listOf("p0")),
+            parents(moveUnder("p1", "c1")),
+        )
+    }
+
+    @Test fun `the last of two queued moves of a project decides its parent`() {
+        val titles = context(titles = mapOf("p1" to "Parent project"))
+        val kept = okAnswer(
+            """{"id":"c1","databaseId":"db-projects","properties":{"name":"Child project"},
+               "relations":{"parent":[]}}""",
+        )
+        val read = ApiRequest(HttpMethod.Get, "/api/items/c1")
+        fun parent(vararg writes: PendingWrite) = project(read, kept, *writes, context = titles).json()
+            .getValue("relations").jsonObject.getValue("parent").jsonArray.map { it.text("id") to it.text("title") }
+
+        assertEquals(listOf("p1" to "Parent project"), parent(moveUnder("c1", "p1")))
+        assertEquals(emptyList(), parent(moveUnder("c1", "p1"), moveUnder("c1", null)))
+        assertEquals(listOf("p1" to "Parent project"), parent(moveUnder("c1", null), moveUnder("c1", "p1")))
     }
 
     @Test fun `a stored occurrence takes its new id and stops being read only`() {

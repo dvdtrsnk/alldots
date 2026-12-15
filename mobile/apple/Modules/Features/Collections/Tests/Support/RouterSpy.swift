@@ -13,6 +13,9 @@ final class RouterSpy: CollectionsRouting {
     var events: [String] = []
     var tasks: [String] = []
     var mail: [String] = []
+    /// The `includeSubprojects` each of `tasks` and of `mail` was asked with, in the same order.
+    var tasksIncludeSubprojects: [Bool] = []
+    var mailIncludeSubprojects: [Bool] = []
     var mailSignals: [String] = []
     var notes: [String] = []
     var agents: [String] = []
@@ -24,8 +27,15 @@ final class RouterSpy: CollectionsRouting {
 
     func showCollection(_ target: CollectionTarget) { collections.append(target) }
     func showEvent(itemId: String) { events.append(itemId) }
-    func showProjectTasks(projectId: String) { tasks.append(projectId) }
-    func showProjectMail(projectId: String) { mail.append(projectId) }
+    func showProjectTasks(projectId: String, includeSubprojects: Bool) {
+        tasks.append(projectId)
+        tasksIncludeSubprojects.append(includeSubprojects)
+    }
+
+    func showProjectMail(projectId: String, includeSubprojects: Bool) {
+        mail.append(projectId)
+        mailIncludeSubprojects.append(includeSubprojects)
+    }
     func showProjectMailSignals(projectId: String) { mailSignals.append(projectId) }
     func showProjectNotes(projectId: String) { notes.append(projectId) }
     func showProjectAgent(projectId: String) { agents.append(projectId) }

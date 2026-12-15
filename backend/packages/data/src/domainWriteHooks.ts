@@ -11,6 +11,12 @@ import {
 import { inboxTypeLockWriteHook, inboxTypeLockChangedHook } from "./inbox/inboxTypeLockHook.js";
 import { inboxTypeEdgeChangedHook } from "./inbox/inboxTypeEdgeHook.js";
 import { prepareProjectWrite, projectWriteTransform } from "./projects/projectWriteTransform.js";
+import { projectTreeEdgeDeleteHook, projectTreeEdgeWriteHook } from "./projects/projectTreeGuard.js";
+import {
+  projectTreeEdgeChangedHook,
+  projectTreeItemDeleteHook,
+  projectTreeItemRestoreHook,
+} from "./projects/projectTreeInvalidation.js";
 import { booksPreWriteTransform } from "./library/booksPreWriteTransform.js";
 import { libraryCoverPreWriteTransform, prepareLibraryCoverWrite } from "./library/libraryCoverHooks.js";
 import { BOOKS_MODULE_ID, MOVIES_MODULE_ID } from "./seed/libraryModuleKeys.js";
@@ -459,6 +465,8 @@ const itemDeleteHooks: readonly ItemDeleteHook[] = [
   transcriptProblemDeleteHook,
   remindersResyncDeleteHook,
   proposalReferenceItemDeleteHook,
+  // A trashed project leaves the subtrees of its ancestors.
+  projectTreeItemDeleteHook,
 ];
 
 /** Per restored row of the cascade; a restore sends no invitation. */
@@ -490,6 +498,8 @@ const itemRestoreHooks: readonly ItemRestoreHook[] = [
   eventPushItemRestoreHook,
   // A Processing proposals card returns to `proposed` when the item it refers to comes back.
   proposalReferenceItemRestoreHook,
+  // A restored project joins the subtrees of its ancestors again.
+  projectTreeItemRestoreHook,
 ];
 
 /** Per row actually removed by the purge. */
@@ -509,6 +519,8 @@ const relationEdgeWriteHooks: readonly RelationEdgeWriteHook[] = [
   eventParticipantEdgeWriteHook,
   // A user's or agent's move of an Event into a read-only account calendar.
   accountCalendarEventEdgeWriteHook,
+  // A parent edge of the project hierarchy, from either side, for every writer.
+  projectTreeEdgeWriteHook,
 ];
 
 const relationEdgeDeleteHooks: readonly RelationEdgeDeleteHook[] = [
@@ -517,6 +529,8 @@ const relationEdgeDeleteHooks: readonly RelationEdgeDeleteHook[] = [
   inboxSourceEdgeDeleteHook,
   // A user's or agent's move of an Event out of a read-only account calendar.
   accountCalendarEventEdgeDeleteHook,
+  // Clearing or replacing a parent edge of the project hierarchy takes the tree's locks before the edge row goes.
+  projectTreeEdgeDeleteHook,
 ];
 
 const relationEdgeChangedHooks: readonly RelationEdgeChangedHook[] = [
@@ -537,6 +551,8 @@ const relationEdgeChangedHooks: readonly RelationEdgeChangedHook[] = [
   // After `linkRuleEdgeHook`, which recomputes the links that are `on`.
   taskSourceEventLinkDetachEdgeChangedHook,
   projectDerivedValueEdgeChangedHook,
+  // An edge that reaches a project announces the project's ancestors, whose collections count what lies below them.
+  projectTreeEdgeChangedHook,
   // Each reported create or delete of an Inbox type edge (a repeated create included) queues the Inbox tick and
   // the recompute of the item's Journal day.
   inboxTypeEdgeChangedHook,

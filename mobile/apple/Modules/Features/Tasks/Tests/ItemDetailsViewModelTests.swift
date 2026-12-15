@@ -30,7 +30,8 @@ final class ItemDetailsViewModelTests: XCTestCase {
         let model = ScriptedItemDetailsScreenModel(state: ItemDetailsState(phase: .content))
         let viewModel = ItemDetailsViewModel(model: model)
         let actions: [ItemDetailsAction] = [
-            .retry, .dismissNotice, .loadChoices, .setTitle("A"), .toggleDone, .setDescription("B"), .setPlace("C"),
+            .retry, .dismissNotice, .loadChoices, .searchProjects("par"), .setTitle("A"), .toggleDone,
+            .setDescription("B"), .setPlace("C"),
             .setFlagged(true), .setReminder(.alarm), .setDate("2026-10-16"), .setDate(nil), .setTimed(true),
             .setEnded(false),
             .setTimeFrom("09:00"), .setTimeTo("10:00"), .setAllDay(true), .setRepeat(.weekly), .selectProject("p1"),

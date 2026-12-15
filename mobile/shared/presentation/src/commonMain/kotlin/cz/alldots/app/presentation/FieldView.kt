@@ -6,8 +6,17 @@ enum class FieldKind { TEXT, LONG_TEXT, NUMBER, SELECT, MULTI_SELECT, DATE, TIME
 /** A choice of a select property, its label already in the language of the signed-in person. */
 data class OptionView(val key: String, val label: String, val color: String?, val icon: String? = null)
 
-/** An item another item points at. [databaseKey] is `null` for a database a person created. */
-data class TargetView(val id: String, val databaseKey: String?, val title: String, val color: String?)
+/**
+ * An item another item points at. [databaseKey] is `null` for a database a person created. [path] is, for a project a
+ * picker offers, the names from its top-level project down to it, itself last; it is empty for anything else.
+ */
+data class TargetView(
+    val id: String,
+    val databaseKey: String?,
+    val title: String,
+    val color: String?,
+    val path: List<String> = emptyList(),
+)
 
 /** What a property holds, ready to draw; nothing in it is display text the app has to translate. */
 sealed interface FieldContent {
