@@ -7,7 +7,10 @@ import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SleepNight
 import cz.alldots.app.domain.SleepPlan
 import cz.alldots.app.domain.SleepSettings
+import cz.alldots.app.domain.SleepShortcutTrigger
 import cz.alldots.app.domain.SleepSound
+import cz.alldots.app.domain.SleepTriggerAnchor
+import cz.alldots.app.domain.SleepTriggerKind
 import kotlinx.serialization.json.JsonObject
 
 internal val WEEKDAYS = listOf("mon", "tue", "wed", "thu", "fri", "sat", "sun")
@@ -17,6 +20,8 @@ internal val SOUNDS = mapOf(
     "piano" to SleepSound.PIANO,
     "vibrateOnly" to SleepSound.VIBRATE_ONLY,
 )
+internal val TRIGGER_ANCHORS = mapOf("bedtime" to SleepTriggerAnchor.BEDTIME, "alarm" to SleepTriggerAnchor.ALARM)
+internal val TRIGGER_KINDS = mapOf("custom" to SleepTriggerKind.CUSTOM, "sleepModeOn" to SleepTriggerKind.SLEEP_MODE_ON)
 
 internal fun RepositoryResult<List<SleepStoredItem>>.mapSettings(): RepositoryResult<SleepSettings> = when (this) {
     is RepositoryResult.Failure -> this
@@ -47,24 +52,36 @@ internal inline fun <reified T> JsonObject.narrow(): T? = try {
     null
 }
 
-internal fun SleepStoredItem.toSettings(): SleepSettings? {
-    val values = properties.narrow<SleepSettingsProperties>()
-    val sound = values?.let { SOUNDS[it.alarmSound] }
-    return if (values == null || sound == null) {
+internal fun SleepStoredItem.toSettings(): SleepSettings? = properties.narrow<SleepSettingsProperties>()?.toDomain(id)
+
+private fun SleepSettingsProperties.toDomain(itemId: String): SleepSettings? {
+    val sound = SOUNDS[alarmSound]
+    val triggers = shortcutTriggers.mapNotNull { it.toDomain() }
+    return if (sound == null || triggers.size != shortcutTriggers.size) {
         null
     } else {
         SleepSettings(
-            itemId = id,
-            enabled = values.enabled,
-            showInCalendar = values.showInCalendar,
-            muteSemp = values.muteSemp,
+            itemId = itemId,
+            enabled = enabled,
+            showInCalendar = showInCalendar,
+            muteSemp = muteSemp,
             alarmSound = sound,
-            alarmSnooze = values.alarmSnooze,
-            goalMinutes = values.goalMinutes,
-            prepReminder = values.prepReminder,
-            prepReminderMinutes = values.prepReminderMinutes,
+            alarmSnooze = alarmSnooze,
+            goalMinutes = goalMinutes,
+            prepReminder = prepReminder,
+            prepReminderMinutes = prepReminderMinutes,
+            wakeRequiresCode = wakeRequiresCode,
+            wakeCodes = wakeCodes,
+            turnsOffSleepFocus = turnsOffSleepFocus,
+            shortcutTriggers = triggers,
         )
     }
+}
+
+private fun SleepTriggerProperties.toDomain(): SleepShortcutTrigger? {
+    val anchor = TRIGGER_ANCHORS[anchor]
+    val kind = TRIGGER_KINDS[kind]
+    return if (anchor == null || kind == null) null else SleepShortcutTrigger(id, anchor, offsetMinutes, code, kind)
 }
 
 internal fun SleepStoredItem.toPlan(): SleepPlan? {
@@ -92,6 +109,6 @@ internal fun SleepNightDto.toDomain(): SleepNight? {
     return if (day == null || bed == null || wake == null) {
         null
     } else {
-        SleepNight(day, planId, planName, bed, wake, alarm, changed, durationMinutes)
+        SleepNight(day, planId, planName, bed, wake, alarm, changed, durationMinutes, skippedTriggerIds)
     }
 }

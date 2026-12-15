@@ -47,8 +47,9 @@ enum class SleepAlarmSyncResult {
  * Keeps the system alarms of the device in step with the sleep plan, for the whole process rather than one window:
  * every night whose alarm is on rings on its wake day while the plan is on, as a plain alarm or, while the wake
  * settings ask for a code, as a wake mission with watch alarms after it. Which alarms that means is decided by
- * `PlanSleepAlarms`; this class reads the plan, hands the decision to the device and keeps the ledger and the missions
- * that tell the device's alarms apart. One run at a time: a run asked for meanwhile waits and reads again. A failed
+ * `PlanSleepAlarms`; this class reads the plan and the wake settings from the server, keeps the wake settings as
+ * this device's copy, hands the decision to the device and keeps the ledger and the missions that tell the device's
+ * alarms apart. One run at a time: a run asked for meanwhile waits and reads again. A failed
  * read keeps what the device holds, and cancellation is rethrown.
  */
 class SleepAlarmSync internal constructor(
@@ -81,10 +82,12 @@ class SleepAlarmSync internal constructor(
             if (authorization == DeviceAlarmAuthorization.UNSUPPORTED) SleepAlarmSyncResult.UNSUPPORTED else run()
         }
 
+    /** Keeps the server's wake settings as this device's copy, and rings by them. */
     private suspend fun hold(nights: SleepAlarmNights): SleepAlarmSyncResult = onDevice {
+        wake.changeSettings { nights.wake }
         val device = alarms.heldAlarms() ?: return@onDevice SleepAlarmSyncResult.DEVICE_FAILED
         val held = HeldSleepAlarms(ledger.load(), device, wake.missions.value)
-        apply(PlanSleepAlarms(nights, held, now(), zone(), WakeCodes.active(wake.settings.value)))
+        apply(PlanSleepAlarms(nights, held, now(), zone(), WakeCodes.active(nights.wake)))
     }
 
     /**

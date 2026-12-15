@@ -10,7 +10,10 @@ import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SleepNightChange
 import cz.alldots.app.domain.SleepPlanChange
 import cz.alldots.app.domain.SleepSettingsChange
+import cz.alldots.app.domain.SleepShortcutTrigger
 import cz.alldots.app.domain.SleepSound
+import cz.alldots.app.domain.SleepTriggerAnchor
+import cz.alldots.app.domain.SleepTriggerKind
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.MockRequestHandleScope
 import io.ktor.client.engine.mock.respond
@@ -251,6 +254,119 @@ class HttpSleepRepositoryTest {
         assertEquals(setOf("goalMinutes", "alarmSound"), properties.keys)
         assertEquals("450", properties.getValue("goalMinutes").jsonPrimitive.content)
         assertEquals("birds", properties.getValue("alarmSound").jsonPrimitive.content)
+    }
+
+    private fun settingsWith(extra: String) =
+        SETTINGS_ITEM.replace("\"systemActive\":true", "\"systemActive\":true,$extra")
+
+    private fun repositoryHolding(settings: String) = repository {
+        when (it.path()) {
+            "/api/databases/db-set/query" -> json("""{"items":[$settings]}""")
+            else -> reads(it)
+        }
+    }
+
+    @Test
+    fun theOverviewReadsTheWakeCodesTheFocusSwitchAndTheShortcutTriggers() = runTest {
+        val stored = settingsWith(
+            """"wakeRequiresCode":true,"wakeCodes":["123","456"],"turnsOffSleepFocus":true,""" +
+                """"shortcutTriggers":[""" +
+                """{"id":"t1","anchor":"alarm","offsetMinutes":-15,"code":"wind-down","kind":"custom"},""" +
+                """{"id":"t2","anchor":"bedtime","offsetMinutes":0,"code":"sleep-on","kind":"sleepModeOn"}]""",
+        )
+
+        val overview = (repositoryHolding(stored).overview(null) as RepositoryResult.Content).value
+
+        val settings = overview.settings
+        assertEquals(true, settings.wakeRequiresCode)
+        assertEquals(listOf("123", "456"), settings.wakeCodes)
+        assertEquals(true, settings.turnsOffSleepFocus)
+        assertEquals(
+            listOf(
+                SleepShortcutTrigger("t1", SleepTriggerAnchor.ALARM, -15, "wind-down", SleepTriggerKind.CUSTOM),
+                SleepShortcutTrigger("t2", SleepTriggerAnchor.BEDTIME, 0, "sleep-on", SleepTriggerKind.SLEEP_MODE_ON),
+            ),
+            settings.shortcutTriggers,
+        )
+    }
+
+    @Test
+    fun settingsWithoutTheWakeFieldsHoldNoCodeAndNoTrigger() = runTest {
+        val settings = (repositoryHolding(SETTINGS_ITEM).overview(null) as RepositoryResult.Content).value.settings
+
+        assertEquals(false, settings.wakeRequiresCode)
+        assertEquals(emptyList(), settings.wakeCodes)
+        assertEquals(false, settings.turnsOffSleepFocus)
+        assertEquals(emptyList(), settings.shortcutTriggers)
+    }
+
+    @Test
+    fun aTriggerOfAnUnknownAnchorOrKindIsInvalidData() = runTest {
+        val unknownAnchor =
+            """"shortcutTriggers":[{"id":"t1","anchor":"noon","offsetMinutes":0,"code":"x","kind":"custom"}]"""
+        val unknownKind =
+            """"shortcutTriggers":[{"id":"t1","anchor":"alarm","offsetMinutes":0,"code":"x","kind":"other"}]"""
+        for (extra in listOf(unknownAnchor, unknownKind)) {
+            val result = repositoryHolding(settingsWith(extra)).overview(null)
+
+            assertEquals(FailureKind.INVALID_DATA, assertIs<RepositoryResult.Failure>(result).kind, extra)
+        }
+    }
+
+    @Test
+    fun aSettingsChangeWritesTheWakeCodesTheFocusSwitchAndTheTriggersWithTheirStoredKeys() = runTest {
+        val repo = repository { request ->
+            when {
+                request.method == HttpMethod.Get && request.path() == "/api/items/set1" -> json(SETTINGS_ITEM)
+                request.method == HttpMethod.Patch && request.path() == "/api/items/set1" -> json(SETTINGS_ITEM)
+                else -> reads(request)
+            }
+        }
+        val trigger =
+            SleepShortcutTrigger("t2", SleepTriggerAnchor.BEDTIME, 30, "sleep-on", SleepTriggerKind.SLEEP_MODE_ON)
+
+        val result = repo.updateSettings(
+            "set1",
+            SleepSettingsChange(
+                wakeRequiresCode = true,
+                wakeCodes = listOf("123"),
+                turnsOffSleepFocus = true,
+                shortcutTriggers = listOf(trigger),
+            ),
+        )
+
+        assertEquals(RepositoryResult.Content(Unit), result)
+        val properties = sent(1).getValue("properties").jsonObject
+        assertEquals(setOf("wakeRequiresCode", "wakeCodes", "turnsOffSleepFocus", "shortcutTriggers"), properties.keys)
+        assertEquals("""["123"]""", properties.getValue("wakeCodes").toString())
+        assertEquals(
+            """[{"id":"t2","anchor":"bedtime","offsetMinutes":30,"code":"sleep-on","kind":"sleepModeOn"}]""",
+            properties.getValue("shortcutTriggers").toString(),
+        )
+    }
+
+    @Test
+    fun aNightReadsTheTriggersItTurnsOffAndAChangeWritesThem() = runTest {
+        val skipping =
+            NIGHT.replace("\"prepReminderAt\":null", "\"prepReminderAt\":null,\"skippedTriggerIds\":[\"t1\"]")
+        val repo = repository { json("""{"night":$skipping}""") }
+
+        val result = repo.changeNight(CalendarDay(2026, 10, 16), SleepNightChange(skippedTriggerIds = listOf("t1")))
+
+        val night = (assertIs<RepositoryResult.Content<*>>(result).value as cz.alldots.app.domain.SleepNight)
+        assertEquals(listOf("t1"), night.skippedTriggerIds)
+        assertEquals(setOf("skippedTriggerIds"), sent(0).keys)
+        assertEquals("""["t1"]""", sent(0).getValue("skippedTriggerIds").toString())
+    }
+
+    @Test
+    fun aNightWithoutTheFieldTurnsNothingOff() = runTest {
+        val repo = repository { json("""{"nights":[$NIGHT]}""") }
+
+        val day = CalendarDay(2026, 10, 16)
+        val nights = (repo.nights(day, day) as RepositoryResult.Content).value
+
+        assertEquals(emptyList(), nights.single().skippedTriggerIds)
     }
 
     @Test

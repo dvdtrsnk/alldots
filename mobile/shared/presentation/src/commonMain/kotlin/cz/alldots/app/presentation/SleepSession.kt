@@ -232,6 +232,8 @@ private fun SleepState.withData(data: SleepOverview, editing: SleepDraftEdit?, n
         goalMinutes = goal,
         prepReminder = settings.prepReminder,
         prepReminderMinutes = settings.prepReminderMinutes,
+        turnsOffSleepFocus = settings.turnsOffSleepFocus,
+        shortcutTriggers = settings.shortcutTriggers.map { it.toItem() },
         goalOptions = SleepRules.GOALS,
         reminderLeadOptions = SleepRules.REMINDER_LEADS,
         plans = plans.map { it.toItem() },

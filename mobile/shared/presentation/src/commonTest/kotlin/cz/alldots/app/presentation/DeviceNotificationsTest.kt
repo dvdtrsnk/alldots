@@ -13,10 +13,13 @@ import cz.alldots.app.domain.CalendarDay
 import cz.alldots.app.domain.CalendarEntryKind
 import cz.alldots.app.domain.LoadAppBadge
 import cz.alldots.app.domain.LoadDeviceReminders
-import cz.alldots.app.domain.LoadSleepMoments
+import cz.alldots.app.domain.LoadSleepSchedule
 import cz.alldots.app.domain.PushRepository
 import cz.alldots.app.domain.RegisterPushSubscription
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.SleepShortcutTrigger
+import cz.alldots.app.domain.SleepTriggerAnchor
+import cz.alldots.app.domain.SleepTriggerKind
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
@@ -195,14 +198,16 @@ class DeviceNotificationsTest {
     }
 
     @Test fun `the planned nights come with their bedtime and wake time in the device's zone`() = runTest {
-        val night = sleepFridayNight()
+        val trigger = SleepShortcutTrigger("t1", SleepTriggerAnchor.ALARM, -15, "wind-down", SleepTriggerKind.CUSTOM)
+        val night = sleepFridayNight().copy(skippedTriggerIds = listOf("t1"))
+        val settings = sleepSettings().copy(turnsOffSleepFocus = true, shortcutTriggers = listOf(trigger))
         val withNight = FakeSleepRepository(
-            sleepContent(sleepOverview()),
+            sleepContent(sleepOverview(settings = settings)),
             nightsAnswer = RepositoryResult.Content(listOf(night)),
         )
-        val off = FakeSleepRepository(sleepContent(sleepOverview(settings = sleepSettings().copy(enabled = false))))
+        val off = FakeSleepRepository(sleepContent(sleepOverview(settings = settings.copy(enabled = false))))
         val failing = FakeSleepRepository(
-            sleepContent(sleepOverview()),
+            sleepContent(sleepOverview(settings = settings)),
             nightsAnswer = RepositoryResult.Failure(FailureKind.UNAVAILABLE),
         )
         fun notifications(sleep: FakeSleepRepository) = DeviceNotifications(
@@ -211,22 +216,33 @@ class DeviceNotificationsTest {
             LoadAppBadge(ScriptedPush(), StoredPrefs),
             emptyFlow(),
             zone = { TimeZone.UTC },
-            loadSleepMoments = LoadSleepMoments(sleep),
+            loadSleepSchedule = LoadSleepSchedule(sleep),
+        )
+        val items = listOf(
+            SleepTriggerItem("t1", SleepTriggerMoment.ALARM, -15, "wind-down", SleepTriggerType.CUSTOM),
         )
 
-        val moment = notifications(withNight).sleepMoments("${night.night}T00:00:00Z").orEmpty().single()
+        val schedule = notifications(withNight).sleepSchedule("${night.night}T00:00:00Z")
 
-        val expected = DeviceSleepMoment(
+        val moment = DeviceSleepMoment(
             "${night.night}",
             "${night.night}T23:00:00Z",
             "${night.night.plusDays(1)}T06:45:00Z",
             true,
+            listOf("t1"),
         )
-        assertEquals(expected, moment)
-        assertEquals(emptyList(), notifications(off).sleepMoments("${night.night}T00:00:00Z"))
-        assertNull(notifications(withNight).sleepMoments("later"))
-        assertNull(notifications(failing).sleepMoments("${night.night}T00:00:00Z"))
-        assertEquals(emptyList(), notifications(withNight).sleepMoments("${night.night.plusDays(1)}T12:00:00Z"))
-        assertNull(notifications().sleepMoments("${night.night}T00:00:00Z"))
+        assertEquals(DeviceSleepSchedule(listOf(moment), items, true), schedule)
+        assertEquals(
+            DeviceSleepSchedule(emptyList(), items, true),
+            notifications(off).sleepSchedule("${night.night}T00:00:00Z"),
+            "the triggers and the focus switch come with the settings also while the plan is off",
+        )
+        assertNull(notifications(withNight).sleepSchedule("later"))
+        assertNull(notifications(failing).sleepSchedule("${night.night}T00:00:00Z"))
+        assertEquals(
+            emptyList(),
+            notifications(withNight).sleepSchedule("${night.night.plusDays(1)}T12:00:00Z")?.moments,
+        )
+        assertNull(notifications().sleepSchedule("${night.night}T00:00:00Z"))
     }
 }

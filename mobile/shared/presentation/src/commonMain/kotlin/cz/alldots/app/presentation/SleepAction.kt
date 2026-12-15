@@ -1,7 +1,7 @@
 package cz.alldots.app.presentation
 
 /** The switches of the overview. The alarm of a plan or a night is a switch of its draft ([SleepAction.SetDraftAlarm]). */
-enum class SleepSwitch { ENABLED, MUTE_SEMP, ALARM_SNOOZE, PREP_REMINDER }
+enum class SleepSwitch { ENABLED, MUTE_SEMP, ALARM_SNOOZE, PREP_REMINDER, TURNS_OFF_SLEEP_FOCUS }
 
 /** The part of the snake on the sleep dial that a finger holds: one end of the night, or the whole of it. */
 enum class SleepDialHandle { BED, WAKE, WHOLE }
@@ -64,6 +64,22 @@ sealed interface SleepAction {
 
         /** Writes the night's draft as the exception of the night the sheet is open for. */
         data object CommitNight : Draft
+    }
+
+    /** What the person does to the shortcut triggers. */
+    sealed interface Triggers : SleepAction {
+        /**
+         * Replaces the shortcut triggers with [triggers], all of them; like a switch the change is shown at once and
+         * written only by [CommitSettings]. A list the settings cannot hold (too many, a repeated id, an offset beyond
+         * eight hours, a blank code) is refused as a save failure.
+         */
+        data class Replace(val triggers: List<SleepTriggerItem>) : Triggers
+
+        /**
+         * Turns the shortcut trigger [triggerId] off for the night the sheet is open for ([skipped]), or on again.
+         * Unlike a switch of the overview it is written at once, since the night view has no done button of its own.
+         */
+        data class SetSkipped(val triggerId: String, val skipped: Boolean) : Triggers
     }
 
     /** Writes the settings the person changed since they were read; nothing is written when none changed. */

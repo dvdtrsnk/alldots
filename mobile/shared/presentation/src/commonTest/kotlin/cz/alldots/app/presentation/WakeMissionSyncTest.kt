@@ -62,10 +62,21 @@ class WakeMissionSyncTest : MainDispatcherTest() {
     private val wake = WakeMissions(storage, device)
     private var now = Instant.parse("2026-11-25T08:30:00Z")
 
+    /** The wake settings the server holds with the sleep settings; a run adopts them as this device's copy. */
+    private var serverWake = WakeSettings()
+
     private fun sync(vararg nights: SleepNight, enabled: Boolean = true) = SleepAlarmSync(
         LoadSleepAlarmNights(
             FakeSleepRepository(
-                sleepContent(sleepOverview(settings = sleepSettings().copy(enabled = enabled))),
+                sleepContent(
+                    sleepOverview(
+                        settings = sleepSettings().copy(
+                            enabled = enabled,
+                            wakeRequiresCode = serverWake.requiresCode,
+                            wakeCodes = serverWake.codes,
+                        ),
+                    ),
+                ),
                 nightsAnswer = cz.alldots.app.domain.RepositoryResult.Content(nights.toList()),
             ),
         ),
@@ -76,8 +87,9 @@ class WakeMissionSyncTest : MainDispatcherTest() {
         zone = { WAKE_ZONE },
     )
 
-    private fun requireCode(vararg codes: String) =
-        wake.changeSettings { WakeSettings(requiresCode = true, codes = codes.toList()) }
+    private fun requireCode(vararg codes: String) {
+        serverWake = WakeSettings(requiresCode = true, codes = codes.toList())
+    }
 
     @Test fun `with a code every ring is a mission whose watch alarms are armed when it is close`() =
         runTest(dispatcher) {
@@ -102,7 +114,7 @@ class WakeMissionSyncTest : MainDispatcherTest() {
         }
 
     @Test fun `without a code the rings are plain alarms that do not open the guard`() = runTest(dispatcher) {
-        wake.changeSettings { WakeSettings(requiresCode = true, codes = listOf("  ", "")) }
+        serverWake = WakeSettings(requiresCode = true, codes = listOf("  ", ""))
 
         sync(nightOn(WAKE_DAY)).sync()
 
@@ -195,7 +207,7 @@ class WakeMissionSyncTest : MainDispatcherTest() {
         requireCode("123")
         sync(nightOn(WAKE_DAY)).sync()
 
-        wake.changeSettings { it.copy(requiresCode = false) }
+        serverWake = serverWake.copy(requiresCode = false)
         sync(nightOn(WAKE_DAY)).sync()
 
         assertTrue(wake.missions.value.isEmpty())
@@ -288,13 +300,50 @@ class WakeMissionSyncTest : MainDispatcherTest() {
 
     @Test fun `only what changes is written`() = runTest(dispatcher) {
         requireCode("123")
-        requireCode("123")
-        assertEquals(1, storage.settingsSaves)
 
         sync(nightOn(WAKE_DAY)).sync()
         val saves = storage.missionSaves
         sync(nightOn(WAKE_DAY)).sync()
 
         assertEquals(saves, storage.missionSaves, "a run that changes nothing writes nothing")
+        assertEquals(1, storage.settingsSaves, "the same settings from the server are not kept again")
+    }
+
+    @Test fun `the wake settings of the server replace the copy of this device`() = runTest(dispatcher) {
+        wake.changeSettings { WakeSettings(requiresCode = true, codes = listOf("stale")) }
+        requireCode("fresh")
+
+        sync(nightOn(WAKE_DAY)).sync()
+
+        assertEquals(WakeSettings(true, listOf("fresh")), wake.settings.value)
+        assertEquals(WakeSettings(true, listOf("fresh")), storage.loadSettings())
+        assertEquals(listOf("fresh"), wake.missions.value.single().codes)
+    }
+
+    @Test fun `the wake settings of the server are adopted also while the sleep plan is off`() = runTest(dispatcher) {
+        wake.changeSettings { WakeSettings(requiresCode = true, codes = listOf("stale")) }
+        requireCode("fresh")
+
+        sync(enabled = false).sync()
+
+        assertEquals(WakeSettings(true, listOf("fresh")), wake.settings.value)
+        assertTrue(wake.missions.value.isEmpty())
+    }
+
+    @Test fun `the copy of this device stays when the server cannot be read`() = runTest(dispatcher) {
+        wake.changeSettings { WakeSettings(requiresCode = true, codes = listOf("kept")) }
+        val unreadable = SleepAlarmSync(
+            LoadSleepAlarmNights(FakeSleepRepository(sleepUnavailable())),
+            device,
+            ledger,
+            wake,
+            now = { now },
+            zone = { WAKE_ZONE },
+        )
+
+        val result = unreadable.sync()
+
+        assertEquals(SleepAlarmSyncResult.READ_FAILED, result)
+        assertEquals(WakeSettings(true, listOf("kept")), wake.settings.value)
     }
 }
