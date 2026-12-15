@@ -62,7 +62,7 @@ private class StubReads(
         return itemAnswer
     }
 
-    override suspend fun related(itemId: String) = relatedAnswer
+    override suspend fun related(itemId: String, includeSubprojects: Boolean) = relatedAnswer
     override suspend fun deleteImpact(
         itemId: String
     ) = RepositoryResult.Content(DeleteImpact(emptyList(), 0, 0, 0, 0, 0, 0))

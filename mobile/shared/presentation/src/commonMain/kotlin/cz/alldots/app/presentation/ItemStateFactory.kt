@@ -4,9 +4,14 @@ import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.DeleteImpact
 import cz.alldots.app.domain.FieldValue
 import cz.alldots.app.domain.ItemDetail
+import cz.alldots.app.domain.ProjectContext
 
-/** The state of a loaded item; what is open on top of it (page, preview, picker, deletion) carries over. */
-internal fun itemState(detail: ItemDetail, previous: ItemState): ItemState {
+/**
+ * The state of a loaded item; what is open on top of it (page, preview, picker, deletion) carries over, and so does
+ * the offer to close subprojects, as long as one of them is still active. [includeSubprojects] is what the detail's
+ * related collections were read with.
+ */
+internal fun itemState(detail: ItemDetail, previous: ItemState, includeSubprojects: Boolean = true): ItemState {
     val database = detail.database
     val title = (database.title?.let { detail.item.values[it.key] } as? FieldValue.Text)?.text.orEmpty()
     return previous.copy(
@@ -26,7 +31,29 @@ internal fun itemState(detail: ItemDetail, previous: ItemState): ItemState {
             val related = it.database
             RelatedView(related.id, related.key, related.name, related.icon, related.color, it.count)
         },
+        project = detail.projects?.let { projectView(detail.item.id, it, previous.project, includeSubprojects) },
         saving = false,
+    )
+}
+
+private fun projectView(
+    projectId: String,
+    context: ProjectContext,
+    previous: ProjectView?,
+    includeSubprojects: Boolean,
+): ProjectView {
+    val tree = context.tree
+    fun line(id: String) = tree.node(id)?.let { ProjectLine(it.id, it.title, it.color, it.closed) }
+    val level = tree.levelOf(projectId)
+    val active = tree.descendantsOf(projectId).count { tree.node(it)?.closed == false }
+    return ProjectView(
+        parent = tree.parentOf(projectId)?.let(::line),
+        subprojects = tree.descendantsOf(projectId).mapNotNull { id ->
+            line(id)?.let { SubprojectLine(it, tree.levelOf(id) - level) }
+        },
+        includeSubprojects = includeSubprojects,
+        closeOffer = previous?.closeOffer?.takeIf { active > 0 }?.copy(count = active),
+        closing = previous?.closing ?: false,
     )
 }
 
@@ -40,4 +67,5 @@ internal fun DeleteImpact.toView() = ImpactView(
     seriesInstances = seriesInstances,
     attachments = attachments,
     hostEvents = hostEvents,
+    subprojects = subprojects,
 )

@@ -7,12 +7,16 @@ import cz.alldots.app.domain.MailLinkKind
 /** The boxes of the thread list; a folder or an account narrows one of them. */
 enum class MailListBox { INBOX, FLAGGED, SEMP_DRAFTS }
 
-/** The thread list a screen starts with: everything of the person, or the threads of a project, a folder. */
+/**
+ * The thread list a screen starts with: everything of the person, or the threads of a project, a folder. The list of a
+ * project holds the threads of its subprojects too unless [includeSubprojects] is `false`.
+ */
 data class MailListStart(
     val projectId: String? = null,
     val box: MailListBox = MailListBox.INBOX,
     val mailboxId: String? = null,
     val folderId: String? = null,
+    val includeSubprojects: Boolean = true,
 )
 
 /** Where a link of a value comes from: taken over from [sourceTitles], taken over and since changed, or derived. */

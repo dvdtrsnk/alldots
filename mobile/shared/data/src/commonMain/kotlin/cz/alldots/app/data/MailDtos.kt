@@ -2,6 +2,7 @@ package cz.alldots.app.data
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonElement
 
 // The wire shapes of `/api/mail/*`. Unknown fields are ignored; an unknown value of an enum is an unreadable answer.
 
@@ -273,5 +274,9 @@ internal data class MailOauthCompleteDto(val mailboxId: String)
 @Serializable
 internal data class ApiErrorDto(val error: ApiErrorCodeDto? = null, val code: String? = null)
 
+/**
+ * The error of an error answer. [details] is whatever the route adds to it, kept as it came: a refusal with a reason
+ * of its own carries it as `details.code`, and a route whose details are not an object must not lose [code] by it.
+ */
 @Serializable
-internal data class ApiErrorCodeDto(val code: String? = null)
+internal data class ApiErrorCodeDto(val code: String? = null, val details: JsonElement? = null)

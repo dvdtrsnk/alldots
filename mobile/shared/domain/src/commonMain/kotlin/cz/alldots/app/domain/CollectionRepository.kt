@@ -25,8 +25,12 @@ interface CollectionReads {
      */
     suspend fun item(itemId: String, expand: List<String>): RepositoryResult<CollectionItem>
 
-    /** The collections connected to the item, in the order the item's database declares. */
-    suspend fun related(itemId: String): RepositoryResult<List<RelatedCollection>>
+    /**
+     * The collections connected to the item, in the order the item's database declares. For a project,
+     * [includeSubprojects] counts and selects what is tied to the project or to any project below it; `false` is the
+     * project's own items. It changes nothing for any other item.
+     */
+    suspend fun related(itemId: String, includeSubprojects: Boolean): RepositoryResult<List<RelatedCollection>>
 
     /** What deleting the item would reach; it changes nothing. */
     suspend fun deleteImpact(itemId: String): RepositoryResult<DeleteImpact>
@@ -40,7 +44,7 @@ interface CollectionReads {
  * The writing half of the generic item API, with the choices of a property that the items' values pick from; each
  * method answers an expected failure as a value.
  */
-interface CollectionWrites : PropertyWrites {
+interface CollectionWrites : PropertyWrites, ProjectTreeWrites {
     /** Creates an item with its title and, optionally, one relation (a file of a project). */
     suspend fun create(
         database: CollectionDatabase,

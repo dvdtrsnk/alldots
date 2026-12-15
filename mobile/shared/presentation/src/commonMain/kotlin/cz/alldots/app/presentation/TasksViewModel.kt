@@ -23,11 +23,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-/** Where the Tasks screen starts: a tab and, for the list a project links to, a filter. */
+/**
+ * Where the Tasks screen starts: a tab and, for the list a project links to, a filter. The list of a project holds the
+ * tasks of its subprojects too unless [includeSubprojects] is `false`.
+ */
 data class TasksStart(
     val tab: TasksTab = TasksTab.TODAY,
     val hideDone: Boolean = false,
     val projectId: String? = null,
+    val includeSubprojects: Boolean = true,
 )
 
 /** What the Tasks screen is made of: the task repository, its writes and the catalog of projects. */
@@ -52,6 +56,7 @@ class TasksViewModel internal constructor(
         tab = start.tab,
         hideDone = start.hideDone,
         projectId = start.projectId,
+        includeSubprojects = start.includeSubprojects,
     ),
 ) {
     private var loaded: List<WorkItem> = emptyList()
@@ -77,7 +82,7 @@ class TasksViewModel internal constructor(
                 load(silent = false)
             }
             TasksAction.ToggleHideDone, is TasksAction.SetProject, is TasksAction.SetFlaggedOnly,
-            TasksAction.ClearFilters,
+            is TasksAction.SetIncludeSubprojects, TasksAction.ClearFilters,
             -> update { shaped(it.after(action)) }
             TasksAction.Retry -> load(silent = false)
             TasksAction.Refresh -> load(silent = true)
@@ -127,7 +132,9 @@ class TasksViewModel internal constructor(
         val prepared = if (known) {
             RepositoryResult.Content(catalog)
         } else {
-            dependencies.catalog.projects().map { projects -> TasksCatalog(projects) }
+            dependencies.catalog.projects().then { projects ->
+                dependencies.catalog.projectTree().map { tree -> TasksCatalog(projects, tree) }
+            }
         }
         return prepared.then { ready ->
             catalog = ready

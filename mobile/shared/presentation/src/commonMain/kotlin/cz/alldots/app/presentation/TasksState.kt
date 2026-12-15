@@ -32,17 +32,29 @@ data class TaskRow(
     val missed: Boolean,
     /** The person decided not to do the task: a cross where a done one has a check. */
     val skipped: Boolean = false,
+    /** The task belongs to a project below the one the list is filtered to, whose name [projectTitle] is. */
+    val fromSubproject: Boolean = false,
 )
 
 data class TaskGroup(val kind: TaskSectionKind, val rows: List<TaskRow>)
 
-/** One choice of the filter sheet and the number of tasks it leaves. */
-data class TaskFilterOption(val id: String, val title: String, val color: String?, val count: Int)
+/**
+ * One choice of the filter sheet and the number of tasks it leaves. [ancestors] are the names above the project, the
+ * top-level project's first, so two projects of one name under different parents can be told apart as "Parent > Child".
+ */
+data class TaskFilterOption(
+    val id: String,
+    val title: String,
+    val color: String?,
+    val count: Int,
+    val ancestors: List<String> = emptyList(),
+)
 
 /**
- * The Tasks screen. The filter is [projectId] and [flaggedOnly]; [groups] are what it leaves, grouped by
- * day, and [matchesNothing] says a filter hid every task. [notice] is a failed write; the list shows what the server
- * holds again.
+ * The Tasks screen. The filter is [projectId] and [flaggedOnly]; with [includeSubprojects] the project stands for the
+ * projects below it too, which is what the count of each of [projectOptions] follows. [groups] are what the filter
+ * leaves, grouped by day, and [matchesNothing] says a filter hid every task. [notice] is a failed write; the list
+ * shows what the server holds again.
  */
 data class TasksState(
     val phase: TasksPhase = TasksPhase.LOADING,
@@ -51,6 +63,7 @@ data class TasksState(
     val hideDone: Boolean = false,
     val projectId: String? = null,
     val flaggedOnly: Boolean = false,
+    val includeSubprojects: Boolean = true,
     val groups: List<TaskGroup> = emptyList(),
     val openCount: Int = 0,
     val projectOptions: List<TaskFilterOption> = emptyList(),

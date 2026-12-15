@@ -7,7 +7,9 @@ import cz.alldots.app.domain.CollectionProperty
 import cz.alldots.app.domain.CollectionReads
 import cz.alldots.app.domain.CollectionWrites
 import cz.alldots.app.domain.FieldValue
+import cz.alldots.app.domain.PROJECT_PARENT_KEY
 import cz.alldots.app.domain.PageContent
+import cz.alldots.app.domain.ProjectMoveOutcome
 import cz.alldots.app.domain.PropertyKind
 import cz.alldots.app.domain.PropertyOption
 import cz.alldots.app.domain.RepositoryResult
@@ -74,10 +76,16 @@ class HttpCollectionWrites(private val api: AuthenticatedApi, private val reads:
         return decodeItem(api.send(HttpMethod.Patch, itemPath(itemId), body = body.toString()))
     }
 
-    override suspend fun setRelation(itemId: String, propertyKey: String, targetId: String?): RepositoryResult<Unit> {
+    override suspend fun setRelation(itemId: String, propertyKey: String, targetId: String?): RepositoryResult<Unit> =
+        sendRelation(itemId, propertyKey, targetId).ignoreBody()
+
+    override suspend fun moveProject(projectId: String, parentId: String?): RepositoryResult<ProjectMoveOutcome> =
+        sendRelation(projectId, PROJECT_PARENT_KEY, parentId).projectMoveOutcome()
+
+    private suspend fun sendRelation(itemId: String, propertyKey: String, targetId: String?): ApiResponse {
         val body = buildJsonObject { put("targetItemId", targetId?.let(::JsonPrimitive) ?: JsonNull) }
         val path = "${itemPath(itemId)}/relations/${propertyKey.encodeURLPathPart()}"
-        return api.send(HttpMethod.Put, path, body = body.toString()).ignoreBody()
+        return api.send(HttpMethod.Put, path, body = body.toString())
     }
 
     override suspend fun link(itemId: String, propertyKey: String, targetId: String): RepositoryResult<Unit> =

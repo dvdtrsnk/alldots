@@ -196,6 +196,13 @@ internal object RelationFilter {
     fun contains(property: String, itemId: String): JsonObject =
         scalar("relation_contains", property, JsonPrimitive(itemId))
 
+    /**
+     * `relation_in_project_subtree`: the relation [property], which points at Projects, holds the project [itemId] or
+     * any live project below it.
+     */
+    fun inProjectSubtree(property: String, itemId: String): JsonObject =
+        scalar("relation_in_project_subtree", property, JsonPrimitive(itemId))
+
     fun isEmpty(property: String): JsonObject = condition("relation_is_empty", property)
 
     /** `relation_path_contains`: a relation of the item, then a relation of the items it reaches, holds [itemId]. */

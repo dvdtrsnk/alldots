@@ -50,6 +50,7 @@ class ItemViewModel internal constructor(
     private val page = ItemPageFlow(host, reads, writes, itemId)
     private val preview = ItemPreviewFlow(host, reads)
     private val deletion = ItemDeletionFlow(host, reads, writes, itemId)
+    private val project = ItemProjectFlow(host, writes, itemId, { detail }) { load(quiet = true) }
     private val picker = ItemPickerFlow(host, findTargets, writes, itemId, { detail?.database }, ::mutate)
     private val choices = ItemChoiceFlow(host, reads, writes, { detail }, ::isBlocked) { key, call ->
         mutate(key, choice = true, call = call)
@@ -77,6 +78,7 @@ class ItemViewModel internal constructor(
             is ItemAction.Page -> page.handle(action)
             is ItemAction.Preview -> preview.handle(action)
             is ItemAction.Deletion -> deletion.handle(action)
+            is ItemAction.Project -> project.handle(action)
             is ItemAction.Navigate -> navigate(action)
         }
     }
@@ -89,7 +91,7 @@ class ItemViewModel internal constructor(
             update { ItemState() }
         }
         loadJob = viewModelScope.launch {
-            val answered = answer { loadDetail(itemId, databaseKeyHint) }
+            val answered = answer { loadDetail(itemId, databaseKeyHint, project.includeSubprojects) }
             ensureActive()
             when (answered) {
                 // An item another window or device deleted closes its screen, as a delete made here does.
@@ -107,7 +109,7 @@ class ItemViewModel internal constructor(
                 // An item read before the switch, arriving after it, is not shown.
                 is Answer.Done -> if (!finishIfSwitchedOff(AppModuleKey.owningDatabase(answered.value.database.key))) {
                     detail = answered.value
-                    update { itemState(answered.value, it) }
+                    update { itemState(answered.value, it, project.includeSubprojects) }
                     if (quiet) page.reread() else page.load()
                 }
             }
@@ -123,7 +125,9 @@ class ItemViewModel internal constructor(
             is ItemAction.Edit.SetFlag ->
                 write(action.propertyKey, mapOf(action.propertyKey to FieldValue.Flag(action.on)))
             is ItemAction.Edit.SetChoices ->
-                write(action.propertyKey, mapOf(action.propertyKey to choiceValue(action.keys)))
+                write(action.propertyKey, mapOf(action.propertyKey to choiceValue(action.keys))) {
+                    project.offerClose(action.propertyKey, action.keys)
+                }
             is ItemAction.Edit.Choice -> choices.handle(action)
             is ItemAction.Edit.Unlink -> mutate(action.propertyKey) { writes.unlinkValue(itemId, action.propertyKey) }
             is ItemAction.Edit.Relink -> mutate(action.propertyKey) { writes.relinkValue(itemId, action.propertyKey) }
@@ -142,14 +146,19 @@ class ItemViewModel internal constructor(
         }
     }
 
-    /** Writes [changes] of the item; a property the person cannot edit (system-owned, derived) is refused. */
-    private fun write(propertyKey: String?, changes: Map<String, FieldValue?>) {
+    /**
+     * Writes [changes] of the item; a property the person cannot edit (system-owned, derived) is refused. [afterDone]
+     * runs once the write went through, before the item is read again.
+     */
+    private fun write(propertyKey: String?, changes: Map<String, FieldValue?>, afterDone: () -> Unit = {}) {
         val current = detail
         if (current == null || changes.isEmpty()) return
         if (changes.keys.any { isBlocked(current, it) }) {
             update { it.copy(writeFailure = ItemWriteFailure(propertyKey, FailureKind.REJECTED)) }
         } else {
-            mutate(propertyKey) { writes.update(current.database, itemId, current.item.version, changes) }
+            mutate(propertyKey, choice = false, afterDone = afterDone) {
+                writes.update(current.database, itemId, current.item.version, changes)
+            }
         }
     }
 
@@ -166,8 +175,16 @@ class ItemViewModel internal constructor(
     private fun mutate(propertyKey: String?, call: suspend () -> RepositoryResult<Any?>) =
         mutate(propertyKey, choice = false, call = call)
 
-    /** [mutate], where the failure of a [choice] write is its [ItemState.choiceFailure]. */
-    private fun mutate(propertyKey: String?, choice: Boolean, call: suspend () -> RepositoryResult<Any?>) {
+    /**
+     * [mutate], where the failure of a [choice] write is its [ItemState.choiceFailure] and [afterDone] runs when the
+     * write went through.
+     */
+    private fun mutate(
+        propertyKey: String?,
+        choice: Boolean,
+        afterDone: () -> Unit = {},
+        call: suspend () -> RepositoryResult<Any?>,
+    ) {
         if (writeJob?.isActive == true) return
         update { it.copy(saving = true, writeFailure = null, choiceFailure = null) }
         writeJob = viewModelScope.launch {
@@ -179,6 +196,8 @@ class ItemViewModel internal constructor(
                     if (choice) it.copy(saving = false, choiceFailure = failure)
                     else it.copy(saving = false, writeFailure = failure)
                 }
+            } else {
+                afterDone()
             }
             load(quiet = true)
         }

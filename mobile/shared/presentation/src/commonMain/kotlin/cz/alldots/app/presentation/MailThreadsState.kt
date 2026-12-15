@@ -25,6 +25,8 @@ data class MailThreadItem(
     val projectName: String?,
     val companyName: String?,
     val hasSempDraft: Boolean,
+    /** The thread belongs to a project below the one the list is of, whose name [projectName] is. */
+    val fromSubproject: Boolean = false,
 )
 
 /** A mailbox chip of the list. */
@@ -33,8 +35,17 @@ data class MailMailboxChip(val id: String, val name: String)
 /** A mailbox that cannot sync until the person signs in again; [since] is when the last sync failed first. */
 data class MailAccountNotice(val id: String, val name: String, val since: String?)
 
-/** A project of the filter sheet with the number of threads it holds. */
-data class MailFilterOption(val id: String, val name: String, val color: String?, val count: Int)
+/**
+ * A project of the filter sheet with the number of threads it holds. [ancestors] are the names above the project, the
+ * top-level project's first, so same named projects under different parents can be told apart as "Parent > Child".
+ */
+data class MailFilterOption(
+    val id: String,
+    val name: String,
+    val color: String?,
+    val count: Int,
+    val ancestors: List<String> = emptyList(),
+)
 
 /**
  * What the provider search added to a search: [unindexed] hits the mail providers hold that the local index does not
@@ -54,6 +65,8 @@ data class MailFacetsState(
 
 /**
  * The thread list. [search] is what the server was asked for, [projectName] names the chosen context.
+ * [includeSubprojects] says whether the list of a project, and the counts of the filter sheet, include the threads of
+ * its subprojects.
  * A failed first load is [MailThreadsPhase.ERROR]; a failed refresh or "more" keeps the list and raises
  * [actionFailed]. [hasMore] says another page follows; [loadingMore] is `true` while it is fetched. [actionRefusal]
  * names the reason the server gave for refusing a read mark.
@@ -79,6 +92,7 @@ data class MailThreadsState(
     val folderId: String? = null,
     val projectId: String? = null,
     val projectName: String? = null,
+    val includeSubprojects: Boolean = true,
     val mailboxes: List<MailMailboxChip> = emptyList(),
     val reauthorization: List<MailAccountNotice> = emptyList(),
     val facets: MailFacetsState = MailFacetsState(),
@@ -98,6 +112,12 @@ sealed interface MailThreadsAction {
 
     /** `null` is every project. */
     data class SetProject(val projectId: String?) : MailThreadsAction
+
+    /**
+     * Whether the list of a project, and the counts beside it, hold the threads of its subprojects (`true`) or only
+     * its own (`false`, "Only this project").
+     */
+    data class SetIncludeSubprojects(val include: Boolean) : MailThreadsAction
     data object ClearContext : MailThreadsAction
     data class ToggleRead(val threadId: String) : MailThreadsAction
     data object DismissFailure : MailThreadsAction

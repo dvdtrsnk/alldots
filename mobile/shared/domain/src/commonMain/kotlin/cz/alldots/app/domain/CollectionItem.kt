@@ -1,7 +1,16 @@
 package cz.alldots.app.domain
 
-/** An item another item points at. [databaseKey] is `null` for a database a person created. */
-data class RelationTarget(val id: String, val databaseKey: String?, val title: String, val color: String?)
+/**
+ * An item another item points at. [databaseKey] is `null` for a database a person created. [path] is, for a project
+ * a picker offers, the names from its top-level project down to it, itself last; it is empty for anything else.
+ */
+data class RelationTarget(
+    val id: String,
+    val databaseKey: String?,
+    val title: String,
+    val color: String?,
+    val path: List<String> = emptyList(),
+)
 
 /** The bytes a `file` or `image` value points at, described by the server without downloading them. */
 data class BlobRef(val blobId: String, val byteSize: Long, val mimeType: String, val filename: String?)
@@ -74,4 +83,9 @@ data class DeleteImpact(
     val seriesInstances: Int,
     val attachments: Int,
     val hostEvents: Int,
+    /**
+     * The live projects directly below a project, which become top-level projects when it is deleted; 0 otherwise.
+     * They are not also a row of [related]: a project's delete impact leaves out the `projects` row that names them.
+     */
+    val subprojects: Int = 0,
 )

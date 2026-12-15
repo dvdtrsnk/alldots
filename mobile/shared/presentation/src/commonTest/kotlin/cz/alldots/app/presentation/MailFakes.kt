@@ -89,7 +89,7 @@ internal class ScriptedMailRepository(
     val threads: MailCall<MailThreadQuery, MailThreadPage> = MailCall(mailContent(mailPage())),
     val changes: MailCall<Pair<MailThreadQuery, String>, MailThreadChanges> =
         MailCall(mailContent(MailThreadChanges("c-next", emptyList(), emptyList(), reset = false))),
-    val facets: MailCall<Unit, MailFacets> = MailCall(mailContent(mailFacets())),
+    val facets: MailCall<Boolean, MailFacets> = MailCall(mailContent(mailFacets())),
     val projectNames: MailCall<String, String?> = MailCall(mailContent(null)),
     val summary: MailCall<Unit, MailSummary> = MailCall(mailContent(mailSummary())),
     val thread: MailCall<String, MailThreadDetail> = MailCall(mailContent(mailDetail())),
@@ -108,7 +108,7 @@ internal class ScriptedMailRepository(
 
     override suspend fun threadChanges(query: MailThreadQuery, since: String) = changes.answer(query to since)
 
-    override suspend fun facets() = facets.answer(Unit)
+    override suspend fun facets(includeSubprojects: Boolean) = facets.answer(includeSubprojects)
 
     override suspend fun projectName(projectId: String) = projectNames.answer(projectId)
 

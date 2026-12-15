@@ -14,6 +14,8 @@ internal data class CollectionConfig(
     val databaseId: String?,
     val scope: CollectionScope,
     val ownerModuleId: String? = null,
+    /** The project whose subprojects' items the list holds too, for the chip that names the subproject of a row. */
+    val subtreeOf: String? = null,
 )
 
 /** What the person chose on screen; every query is built from this and the database. */

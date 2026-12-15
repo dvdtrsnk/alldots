@@ -47,6 +47,7 @@ class MailThreadsViewModel internal constructor(
         mailboxId = start.mailboxId,
         folderId = start.folderId,
         projectId = start.projectId,
+        includeSubprojects = start.includeSubprojects,
     ),
 ) {
     private var loadJob: Job? = null
@@ -82,6 +83,7 @@ class MailThreadsViewModel internal constructor(
             is MailThreadsAction.SelectFilter -> change { it.copy(filter = action.filter) }
             is MailThreadsAction.SelectMailbox -> change { it.togglingMailbox(action.mailboxId) }
             is MailThreadsAction.SetProject -> change { it.withProject(action.projectId) }
+            is MailThreadsAction.SetIncludeSubprojects -> includeSubprojects(action.include)
             MailThreadsAction.ClearContext -> change { it.withoutContext() }
             is MailThreadsAction.ToggleRead -> toggleRead(action.threadId)
             MailThreadsAction.DismissFailure -> update { it.copy(actionFailed = false, actionRefusal = null) }
@@ -165,11 +167,18 @@ class MailThreadsViewModel internal constructor(
         }
     }
 
+    /** Counts the subprojects of the chosen project too, or not; a change reads the list and its facets again. */
+    private fun includeSubprojects(include: Boolean) {
+        if (state.value.includeSubprojects == include) return
+        change { it.copy(includeSubprojects = include) }
+        loadFacets()
+    }
+
     private fun loadFacets() {
         facetsJob?.cancel()
         update { it.copy(facets = it.facets.copy(phase = MailFacetsPhase.LOADING)) }
         facetsJob = viewModelScope.launch {
-            val result = mailAttempt { mail.facets() }
+            val result = mailAttempt { mail.facets(state.value.includeSubprojects) }
             ensureActive()
             update { it.afterFacets(result) }
         }
@@ -245,7 +254,7 @@ private fun MailThreadsState.afterLoad(result: RepositoryResult<MailThreadList>?
             failure = null,
             refreshing = false,
             hasMore = result.value.nextCursor != null,
-            threads = result.value.threads.map { it.toItem() },
+            threads = result.value.threads.map { it.toItem(subtreeOf) },
             remoteSearch = null,
             fromCache = false,
         )
@@ -260,7 +269,7 @@ private fun MailThreadsState.afterSearch(result: RepositoryResult<MailSearchResu
             failure = null,
             refreshing = false,
             hasMore = false,
-            threads = result.value.threads.map { it.toItem() },
+            threads = result.value.threads.map { it.toItem(subtreeOf) },
             fromCache = false,
             remoteSearch = MailRemoteSearchSummary(
                 unindexed = result.value.remote.unindexed,

@@ -95,9 +95,13 @@ class HttpCollectionReads(private val api: AuthenticatedApi) : CollectionReads {
         }
     }
 
-    override suspend fun related(itemId: String): RepositoryResult<List<RelatedCollection>> {
+    override suspend fun related(
+        itemId: String,
+        includeSubprojects: Boolean,
+    ): RepositoryResult<List<RelatedCollection>> {
         val path = "/api/items/${itemId.encodeURLPathPart()}/related"
-        return when (val result = api.send(HttpMethod.Get, path).decode<List<RelatedDto>>()) {
+        val query = listOf("includeSubprojects" to includeSubprojects.toString())
+        return when (val result = api.send(HttpMethod.Get, path, query).decode<List<RelatedDto>>()) {
             is RepositoryResult.Failure -> result
             is RepositoryResult.Content -> RepositoryResult.Content(result.value.map(RelatedDto::toDomain))
         }

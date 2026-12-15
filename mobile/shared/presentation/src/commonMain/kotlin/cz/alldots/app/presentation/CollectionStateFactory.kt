@@ -5,31 +5,57 @@ import cz.alldots.app.domain.CollectionDatabase
 import cz.alldots.app.domain.CollectionItem
 import cz.alldots.app.domain.FacetResult
 import cz.alldots.app.domain.OpenedCollection
+import cz.alldots.app.domain.ProjectContext
 
 internal fun CollectionDatabase.header() = CollectionHeader(id, key, name, icon, color, searchPlaceholder)
 
-/** What the last answers hold: the database, the loaded items and where the next page starts. */
-internal class CollectionLoaded(val opened: OpenedCollection, val items: List<CollectionItem>, val nextCursor: String?)
+/**
+ * What the last answers hold: the database, the loaded items and where the next page starts. The project tree holds
+ * all its matching items at once, so it has no next page, and [projects] are every project of the database, matching
+ * or not, which give the tree its shape; any other collection has none.
+ */
+internal class CollectionLoaded(
+    val opened: OpenedCollection,
+    val items: List<CollectionItem>,
+    val nextCursor: String?,
+    val projects: ProjectContext? = null,
+) {
+    /** The same answer with [items] in place of its own: an item changed or moved. */
+    fun withItems(items: List<CollectionItem>) = CollectionLoaded(opened, items, nextCursor, projects)
+
+    /** The same answer with [projects] in place of its own: a project moved. */
+    fun withProjects(projects: ProjectContext) = CollectionLoaded(opened, items, nextCursor, projects)
+}
 
 /**
- * What the screen shows for [loaded] under [inputs], with the sheet's [facets]; the filter sheet, creation and write
- * failure carry over. A list or gallery of a database that declares a section property is sectioned by its values
- * whatever it is ordered by; a board always keeps its status columns.
+ * What the screen shows for [loaded] under [inputs], with the sheet's [facets] and the project [tree] when the
+ * collection has one; the filter sheet, creation and write failure carry over. A list or gallery of a database that
+ * declares a section property is sectioned by its values whatever it is ordered by; a board always keeps its status
+ * columns. The list of the projects of a database that nests (`tree`) shows the projects of each of those sections as
+ * a tree, and the gallery and the board keep them flat. [subtreeOf] is the project whose subprojects' items the list
+ * holds, if it is such a list.
  */
 internal fun collectionState(
     loaded: CollectionLoaded,
     inputs: Inputs,
     facets: List<FacetResult>,
     previous: CollectionState,
+    tree: CollectionTreeFlow? = null,
+    subtreeOf: String? = null,
 ): CollectionState {
     val opened = loaded.opened
     val database = opened.database
-    val rows = loaded.items.map { it.toRow(database) }
+    val rows = loaded.items.map { it.toRow(database, subtreeOf) }
     val layouts = database.layouts()
     val layout = inputs.layout?.takeIf { it in layouts } ?: database.defaultLayout(layouts)
     val first = inputs.sortOf(database).firstOrNull()
     val axis = inputs.axis ?: first?.let(database::axisOf)
     val sectioned = database.sectionProperty()?.takeIf { layout != CollectionLayout.BOARD }
+    val sections = sectioned?.let { sectionsByValue(loaded.items, rows, it, database.groupProperty()) }
+        ?: sectionsOf(rows, database, layout, axis, opened.today)
+    val movable = sectioned != null && !sectioned.system
+    val nested = tree != null && movable && layout == CollectionLayout.LIST
+    val shown = if (nested) tree.nest(loaded, sections) else sections
     return CollectionState(
         phase = if (rows.isEmpty()) CollectionPhase.EMPTY else CollectionPhase.CONTENT,
         header = database.header(),
@@ -41,16 +67,16 @@ internal fun collectionState(
         descending = if (inputs.axis != null) inputs.descending else first?.descending ?: false,
         layouts = layouts,
         layout = layout,
-        sections = sectioned?.let { sectionsByValue(loaded.items, rows, it, database.groupProperty()) }
-            ?: sectionsOf(rows, database, layout, axis, opened.today),
+        sections = shown,
         filterSheet = previous.filterSheet?.copy(groups = filterGroups(database, facets, inputs.selections)),
-        sectionsMovable = sectioned != null && !sectioned.system,
+        sectionsMovable = movable,
         activeFilterCount = inputs.selections.count,
         hasMore = loaded.nextCursor != null,
         canCreate = database.title != null && database.uploadProperty() == null,
         canUpload = database.uploadProperty() != null,
         creating = previous.creating,
         writeFailure = previous.writeFailure,
+        tree = tree?.view(loaded),
     )
 }
 

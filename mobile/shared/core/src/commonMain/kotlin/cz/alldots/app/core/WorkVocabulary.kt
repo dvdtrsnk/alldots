@@ -57,8 +57,21 @@ enum class LinkedValue { PROJECT, PEOPLE }
 /** A thing an item points at: a person, a file, an event, a company. [color] is a `#RRGGBB` string when it has one. */
 data class EntityRef(val id: String, val title: String, val color: String? = null)
 
-/** A project a task or an event can be tied to. [color] is a `#RRGGBB` string when it has one. */
-data class ProjectRef(val id: String, val title: String, val color: String? = null)
+/**
+ * A project a task or an event can be tied to. [color] is a `#RRGGBB` string when it has one. [parentId] is the project
+ * it is nested under, `null` for a top-level project; [ancestors] are the names above it, the top-level project's first
+ * and its own parent's last, empty for a top-level project, so a list can show the path "Parent > Child".
+ */
+data class ProjectRef(
+    val id: String,
+    val title: String,
+    val color: String? = null,
+    val parentId: String? = null,
+    val ancestors: List<String> = emptyList(),
+) {
+    /** The names from the top-level project down to this one, itself last. */
+    val path: List<String> get() = ancestors + title
+}
 
 /** Where a followed value comes from ([sourceTitle]) and, once broken, whether Semp broke it ([brokenBySemp]). */
 data class ValueLink(val state: LinkState, val sourceTitle: String? = null, val brokenBySemp: Boolean = false)

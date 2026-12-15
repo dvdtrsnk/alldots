@@ -9,6 +9,12 @@ sealed interface TasksAction {
     /** `null` is every project. */
     data class SetProject(val projectId: String?) : TasksAction
     data class SetFlaggedOnly(val flaggedOnly: Boolean) : TasksAction
+
+    /**
+     * Whether the chosen project stands for its subprojects too (`true`) or only itself ("Only this project"); it
+     * changes nothing while no project is chosen.
+     */
+    data class SetIncludeSubprojects(val include: Boolean) : TasksAction
     data object ClearFilters : TasksAction
 
     /** Loads the tasks again behind the failure screen. */

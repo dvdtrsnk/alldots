@@ -166,11 +166,40 @@ class HttpMailRepositoryTest {
         assertEquals(HttpMethod.Get, sent.method)
         val expected = mapOf(
             "box" to "sempDrafts", "mailboxId" to "m1", "folderId" to "f1", "projectId" to "pr1",
-            "unread" to "true", "since" to "k1",
+            "includeSubprojects" to "true", "unread" to "true", "since" to "k1",
         )
         assertEquals(expected, sent.url.parameters.names().associateWith { sent.query(it).orEmpty() })
         assertEquals(MailThreadChanges("k2", changes.threads, listOf("gone"), reset = false), changes)
         assertEquals(THREAD, changes.threads.single().threadId)
+    }
+
+    @Test
+    fun theListAsksForTheSubprojectsOfAProjectUnlessTheViewLeavesThemOut() = runTest {
+        val server = server(::routes)
+
+        server.mail().threads(MailThreadQuery(projectId = "pr1"))
+        server.mail().threads(MailThreadQuery(projectId = "pr1", includeSubprojects = false))
+
+        assertEquals(listOf("true", "false"), server.requests.map { it.query("includeSubprojects") })
+    }
+
+    @Test
+    fun theListSendsNoSubprojectScopeWithoutAProject() = runTest {
+        val server = server(::routes)
+
+        server.mail().threads(MailThreadQuery(includeSubprojects = false))
+
+        assertNull(server.requests.single().query("includeSubprojects"))
+    }
+
+    @Test
+    fun theChangesOfAProjectViewCarryTheSubprojectScopeOfTheListAndTheyCarryNoneWithoutAProject() = runTest {
+        val server = server { ok("""{"cursor":"k3","threads":[],"removed":[],"reset":false}""") }
+
+        server.mail().threadChanges(MailThreadQuery(projectId = "pr1", includeSubprojects = false), "k1")
+        server.mail().threadChanges(MailThreadQuery(includeSubprojects = false), "k1")
+
+        assertEquals(listOf("false", null), server.requests.map { it.query("includeSubprojects") })
     }
 
     @Test
@@ -199,7 +228,7 @@ class HttpMailRepositoryTest {
 
         val sent = server.requests.single()
         assertEquals("inbox", sent.query("box"))
-        listOf("mailboxId", "folderId", "projectId", "unread", "q", "cursor").forEach {
+        listOf("mailboxId", "folderId", "projectId", "includeSubprojects", "unread", "q", "cursor").forEach {
             assertNull(sent.query(it), it)
         }
     }
@@ -225,19 +254,48 @@ class HttpMailRepositoryTest {
     }
 
     @Test
-    fun theFacetsAskWithoutParametersAndGetTheirNamesFromTheItemsDroppingWhatHasNone() = runTest {
+    fun theFacetsCanLeaveSubprojectsOut() = runTest {
         val server = server(::routes)
 
-        val answer = server.mail().facets()
+        server.mail().facets(includeSubprojects = false)
+
+        val sent = server.requests.first { it.url.encodedPath == "/api/mail/threads/facets" }
+        assertEquals("false", sent.query("includeSubprojects"))
+    }
+
+    @Test
+    fun theFacetsAskOnlyForTheSubprojectScopeAndGetTheirNamesFromTheItemsDroppingWhatHasNone() = runTest {
+        val server = server(::routes)
+
+        val answer = server.mail().facets(includeSubprojects = true)
         val facets = assertIs<RepositoryResult.Content<MailFacets>>(answer).value
 
         val sent = server.requests.first { it.url.encodedPath == "/api/mail/threads/facets" }
-        assertTrue(sent.url.parameters.isEmpty())
+        val parameters = sent.url.parameters.entries().map { it.key to it.value.single() }
+        assertEquals(listOf("includeSubprojects" to "true"), parameters)
         assertEquals(MailFacets(9, 7, listOf(MailFacetOption("pr1", "Web", "#FF9500", 3))), facets)
         assertEquals(
             listOf("/api/mail/threads/facets", "/api/databases", "/api/databases/$PROJECTS_DB/query"),
             server.requests.map { it.url.encodedPath },
         )
+    }
+
+    @Test
+    fun aProjectOfTheFilterCarriesTheNamesAboveItFromTheParentRelationItAskedFor() = runTest {
+        val nested = """{"items":[
+            {"id":"pr0","databaseId":"$PROJECTS_DB","properties":{"name":"Agency"},"relations":{"parent":[]}},
+            {"id":"pr1","databaseId":"$PROJECTS_DB","properties":{"name":"Web","color":"#FF9500"},
+             "relations":{"parent":[{"id":"pr0","title":"Agency"}]}}]}"""
+        val server = server { request ->
+            if (request.url.encodedPath == "/api/databases/$PROJECTS_DB/query") ok(nested) else routes(request)
+        }
+
+        val answer = server.mail().facets(includeSubprojects = true)
+        val facets = assertIs<RepositoryResult.Content<MailFacets>>(answer).value
+
+        assertEquals(listOf("Agency"), facets.projects.single().ancestors)
+        val asked = server.requests.indexOfFirst { it.url.encodedPath == "/api/databases/$PROJECTS_DB/query" }
+        assertTrue(server.bodies[asked].contains("\"parent\""), "the parent relation is asked for")
     }
 
     @Test

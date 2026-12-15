@@ -4,7 +4,6 @@ import androidx.lifecycle.viewModelScope
 import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.CollectionItem
-import cz.alldots.app.domain.CollectionPage
 import cz.alldots.app.domain.CollectionReads
 import cz.alldots.app.domain.CollectionWrites
 import cz.alldots.app.domain.FacetResult
@@ -34,6 +33,12 @@ import kotlinx.coroutines.launch
  * schema is read, by the database key or by [CollectionTarget.ownerModuleId], which a collection opened by its id (as
  * the overview opens one) carries; the database the first open finds is remembered for a retry. A collection whose
  * target names neither is attributed to its app module only once its schema read has answered with the database.
+ *
+ * The whole Projects database also comes as a tree ([CollectionState.tree]): projects nest under one another through
+ * their parent, and the tree needs every project to know where each one belongs, so that collection reads its whole
+ * list and every project besides, and has no next page. A project that matches while the project above it does not is
+ * shown under it, dimmed. Putting a project under another, or at the top level, is [CollectionAction.Tree.Move] and
+ * [CollectionAction.Tree.ClearParent].
  */
 class CollectionViewModel internal constructor(
     private val config: CollectionConfig,
@@ -64,8 +69,12 @@ class CollectionViewModel internal constructor(
     private val host =
         FlowHost<CollectionState, CollectionEffect>(viewModelScope, { state.value }, { update(it) }, { emit(it) })
     private val adding = CollectionWriteFlow(host, writes, config, { loaded?.opened?.database }, ::query)
+    private val reader = CollectionReader(reads, config)
+    private val writing = WritingItems()
+    private val tree = CollectionTreeFlow(host, writes, { loaded }, ::show, ::query, writing)
     private val sections = CollectionSectionChanges(
-        CollectionSectionMoves(host, writes, { loaded }, ::show),
+        tree,
+        CollectionSectionMoves(host, writes, { loaded }, ::show, tree, writing),
         CollectionSectionEdits(
             host,
             { openCollection(config.databaseKey, config.databaseId) },
@@ -98,7 +107,10 @@ class CollectionViewModel internal constructor(
             is CollectionAction.SelectLayout -> relayout(action.layout)
             CollectionAction.LoadMore -> loadMore()
             is CollectionAction.OpenItem -> emit(CollectionEffect.OpenItem(action.id, loaded?.opened?.database?.key))
-            CollectionAction.DismissWriteFailure -> update { it.copy(writeFailure = null) }
+            CollectionAction.DismissWriteFailure -> {
+                update { it.copy(writeFailure = null) }
+                tree.dismissRefusal()
+            }
             is CollectionAction.Filter -> filter(action)
             is CollectionAction.Write -> adding.handle(action)
             is CollectionAction.SectionChange -> sections.handle(action)
@@ -112,6 +124,7 @@ class CollectionViewModel internal constructor(
         sheetJob?.cancel()
         adding.cancel()
         sections.cancel()
+        tree.reset()
         loaded = null
         facets = emptyList()
         update { CollectionState() }
@@ -128,7 +141,7 @@ class CollectionViewModel internal constructor(
                     owner = AppModuleKey.owningDatabase(database.key)
                     val chip = database.quickFilters.firstOrNull { it.isDefault } ?: database.quickFilters.firstOrNull()
                     inputs = Inputs(quickKey = chip?.key)
-                    val page = answer { reads.query(database, inputs.queryOf(config, database, null)) }
+                    val page = reader.read(inputs, database, null)
                     ensureActive()
                     publish(opening.value, page, previous = emptyList())
                 }
@@ -144,7 +157,7 @@ class CollectionViewModel internal constructor(
         update { it.copy(refreshing = true) }
         loadJob = viewModelScope.launch {
             val database = current.opened.database
-            val page = answer { reads.query(database, inputs.queryOf(config, database, null)) }
+            val page = reader.read(inputs, database, null)
             ensureActive()
             publish(current.opened, page, previous = emptyList())
             if (state.value.filterSheet != null) loadFacets()
@@ -165,7 +178,7 @@ class CollectionViewModel internal constructor(
         val current = loaded ?: return
         if (layout !in state.value.layouts) return
         inputs = inputs.copy(layout = layout)
-        update { collectionState(current, inputs, facets, it) }
+        update { collectionState(current, inputs, facets, it, tree, config.subtreeOf) }
     }
 
     private fun loadMore() {
@@ -176,7 +189,7 @@ class CollectionViewModel internal constructor(
         update { it.copy(loadingMore = true) }
         moreJob = viewModelScope.launch {
             val database = current.opened.database
-            val page = answer { reads.query(database, inputs.queryOf(config, database, cursor)) }
+            val page = reader.read(inputs, database, cursor)
             ensureActive()
             when (page) {
                 is Answer.Rejected -> update { it.copy(loadingMore = false) }
@@ -225,10 +238,10 @@ class CollectionViewModel internal constructor(
     /** Shows [now] as the loaded answer, as a move between sections changes one of its items. */
     private fun show(now: CollectionLoaded) {
         loaded = now
-        update { collectionState(now, inputs, facets, it) }
+        update { collectionState(now, inputs, facets, it, tree, config.subtreeOf) }
     }
 
-    private fun publish(opened: OpenedCollection, page: Answer<CollectionPage>, previous: List<CollectionItem>) {
+    private fun publish(opened: OpenedCollection, page: Answer<CollectionRead>, previous: List<CollectionItem>) {
         val module = AppModuleKey.owningDatabase(opened.database.key)
         when (page) {
             // Not found for rows already shown, or for a first read the app module went off under, is the database
@@ -241,9 +254,10 @@ class CollectionViewModel internal constructor(
             }
             // Rows read before the switch, arriving after it, are not shown.
             is Answer.Done -> if (!finishIfSwitchedOff(module)) {
-                val now = CollectionLoaded(opened, previous + page.value.items, page.value.nextCursor)
+                val read = page.value
+                val now = CollectionLoaded(opened, previous + read.page.items, read.page.nextCursor, read.projects)
                 loaded = now
-                update { collectionState(now, inputs, facets, it) }
+                update { collectionState(now, inputs, facets, it, tree, config.subtreeOf) }
             }
         }
     }

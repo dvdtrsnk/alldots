@@ -4,8 +4,13 @@ package cz.alldots.app.domain
 sealed interface CollectionScope {
     data object Everything : CollectionScope
 
-    /** The items whose relation [propertyKey] contains [itemId] (the files of a project, the people of a company). */
-    data class Related(val propertyKey: String, val itemId: String) : CollectionScope
+    /**
+     * The items whose relation [propertyKey] contains [itemId] (the files of a project, the people of a company).
+     * With [includeSubprojects], [itemId] is a project and a relation to any project below it counts as well; it is
+     * set only for a project, whose relation the server's subtree condition knows.
+     */
+    data class Related(val propertyKey: String, val itemId: String, val includeSubprojects: Boolean = false) :
+        CollectionScope
 
     /** The items a filter selects, such as the one a related collection of an item carries. */
     data class Matching(val filter: FilterTree) : CollectionScope
