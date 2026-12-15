@@ -12,25 +12,35 @@ struct CloseOfferAlert: ViewModifier {
     let isEnabled: Bool
     let send: (ItemAction) -> Void
 
+    // MARK: - State
+    /// A button answered the alert. It stays set until the shared state has taken the offer back, so that the alert is
+    /// not brought up again by a render that comes before that. Both buttons send their own action, so the alert's
+    /// dismissal sends nothing itself.
+    @State private var answered = false
+
     // MARK: - Body
     func body(content: Content) -> some View {
         let shown = Self.isShown(isEnabled: isEnabled, project: project)
-        return content.alert(
-            Text("project.closeOffer.title", bundle: .module),
-            isPresented: Binding(get: { shown }, set: { _ in }),
-            presenting: project?.closeOffer
-        ) { _ in
-            Button { send(.project(.closeSubprojects)) } label: {
-                Text("project.closeOffer.confirm", bundle: .module)
+        return content
+            .alert(
+                Text("project.closeOffer.title", bundle: .module),
+                isPresented: Binding(get: { shown && !answered }, set: { if !$0 { answered = true } }),
+                presenting: project?.closeOffer
+            ) { _ in
+                Button { send(.project(.closeSubprojects)) } label: {
+                    Text("project.closeOffer.confirm", bundle: .module)
+                }
+                .accessibilityIdentifier(CollectionsIdentifiers.closeOfferConfirm)
+                Button(role: .cancel) { send(.project(.dismissCloseOffer)) } label: {
+                    Text("project.closeOffer.dismiss", bundle: .module)
+                }
+                .accessibilityIdentifier(CollectionsIdentifiers.closeOfferDismiss)
+            } message: { offer in
+                Text(Self.message(for: offer))
             }
-            .accessibilityIdentifier(CollectionsIdentifiers.closeOfferConfirm)
-            Button(role: .cancel) { send(.project(.dismissCloseOffer)) } label: {
-                Text("project.closeOffer.dismiss", bundle: .module)
+            .onChange(of: shown) { _, isShown in
+                if !isShown { answered = false }
             }
-            .accessibilityIdentifier(CollectionsIdentifiers.closeOfferDismiss)
-        } message: { offer in
-            Text(Self.message(for: offer))
-        }
     }
 
     // MARK: - Methods

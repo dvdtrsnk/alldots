@@ -126,6 +126,15 @@ class QueryAllItemsTest {
         assertEquals(2, reads.queries.size)
     }
 
+    @Test fun `a page without items ends the read even when it names a next cursor`() = runTest {
+        val reads = ProjectReads(
+            pages = mutableListOf(page(treeItem("a"), next = "c1"), page(next = "c2"), page(treeItem("never"))),
+        )
+        val all = QueryAllItems(reads)(database, CollectionQuery())
+        assertEquals(listOf("a"), all.content().map { it.id })
+        assertEquals(listOf<String?>(null, "c1"), reads.queries.map { it.cursor })
+    }
+
     @Test fun `a list longer than the limit is cut there and no further page is asked`() = runTest {
         val full = (1..200).map { treeItem("i$it") }.toTypedArray()
         val reads = ProjectReads(pages = MutableList(6) { page(*full, next = "more") })

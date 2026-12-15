@@ -105,7 +105,10 @@ beforeAll(async () => {
       maxFileSizeBytes: 1048576,
     }),
   );
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("expected a bound TCP address");
   base = `http://127.0.0.1:${address.port}`;
@@ -129,9 +132,14 @@ beforeAll(async () => {
 afterAll(async () => {
   const failures: unknown[] = [];
   for (const close of [
-    () => new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve()))),
-    () => runtime.end(),
-    () => admin.end(),
+    // A failed `beforeAll` leaves what it did not reach unset; closing only what exists keeps that failure visible.
+    async () => {
+      if (server?.listening) {
+        await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+      }
+    },
+    async () => runtime?.end(),
+    async () => admin?.end(),
     () => rm(storageDir, { recursive: true, force: true }),
   ]) {
     try {

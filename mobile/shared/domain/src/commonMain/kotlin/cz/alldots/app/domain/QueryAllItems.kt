@@ -7,7 +7,8 @@ private const val QUERY_ALL_PAGE_SIZE = 200
 
 /**
  * Every item a query selects, page after page, for a screen that needs the whole answer (the project tree). The first
- * page that fails fails the read; a list longer than [QUERY_ALL_LIMIT] is cut there.
+ * page that fails fails the read; a list longer than [QUERY_ALL_LIMIT] is cut there. A page without items ends the read
+ * even when it names a next cursor, so a server that keeps answering with one cannot hold the read forever.
  */
 class QueryAllItems(private val reads: CollectionReads) {
     suspend operator fun invoke(
@@ -23,7 +24,7 @@ class QueryAllItems(private val reads: CollectionReads) {
                 is RepositoryResult.Content -> read.value
             }
             items += page.items
-            cursor = page.nextCursor
+            cursor = page.nextCursor.takeIf { page.items.isNotEmpty() }
         } while (cursor != null && items.size < QUERY_ALL_LIMIT)
         return RepositoryResult.Content(items.take(QUERY_ALL_LIMIT))
     }
