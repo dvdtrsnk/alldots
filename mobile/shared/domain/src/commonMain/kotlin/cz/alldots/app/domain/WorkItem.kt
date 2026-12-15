@@ -132,5 +132,15 @@ sealed interface ItemChange {
 /** What a person can pick for the project and the people of an item. */
 data class Choices(val projects: List<ProjectRef>, val people: List<EntityRef>)
 
-/** A task to create: it lands on [date] (`null` is no date) and in [projectId] when one is named. */
-data class NewTask(val title: String, val date: String?, val projectId: String?)
+/**
+ * A task to create: it lands on [date] (`null` is no date), at [timeFrom] (only with a day) when it has one, and in
+ * [projectId] when one is named.
+ */
+data class NewTask(
+    val title: String,
+    val date: String?,
+    val projectId: String?,
+    val timeFrom: String? = null,
+    val flagged: Boolean = false,
+    val description: String = "",
+)

@@ -9,16 +9,40 @@ enum TasksIdentifiers {
     static let rowPrefix = "tasks.row."
     static let checkPrefix = "tasks.check."
     static let detailsPrefix = "tasks.details."
-    static let hideDone = "tasks.hideDone"
+    /// The glass menu button of the navigation bar that holds the filters.
     static let filter = "tasks.filter"
-    static let clearFilters = "tasks.clearFilters"
-    static let add = "tasks.add"
-    static let newTitle = "tasks.newTitle"
-    static let filterSheet = "tasks.filterSheet"
-    /// The switch of the filter sheet that leaves out the subprojects of the chosen project.
+    static let filterProject = "tasks.filter.project"
+    static let filterFlagged = "tasks.filter.flagged"
+    /// The switch of the filter menu that leaves out the subprojects of the chosen project.
     static let filterOnlyThis = "tasks.filter.onlyThis"
-    /// Followed by the task's id: the chip with the name of the subproject a task comes from.
-    static let subprojectChipPrefix = "tasks.subproject."
+    static let filterClear = "tasks.filter.clear"
+    /// The button that clears the filters when they leave no task.
+    static let clearFilters = "tasks.clearFilters"
+    /// The glass menu button of the navigation bar with the switch of the done tasks.
+    static let moreMenu = "tasks.moreMenu"
+    static let showDone = "tasks.showDone"
+    static let search = "tasks.search"
+    /// The check mark of the navigation bar that ends the writing of a task.
+    static let doneButton = "tasks.doneButton"
+    /// The row with the dashed circle that opens the card of a new task.
+    static let addRow = "tasks.addRow"
+    /// The empty area under the list, which opens the card of a new task too.
+    static let addArea = "tasks.addArea"
+    /// Followed by the task's id: the label with the name of the project a task is in.
+    static let projectLabelPrefix = "tasks.project."
+
+    static let editor = "tasks.editor"
+    static let editorTitle = "tasks.editor.title"
+    static let editorNotes = "tasks.editor.notes"
+    static let editorDetails = "tasks.editor.details"
+    static let editorDate = "tasks.editor.date"
+    static let editorDateCustom = "tasks.editor.date.custom"
+    static let editorDatePicker = "tasks.editor.date.picker"
+    static let editorTime = "tasks.editor.time"
+    static let editorTimeCustom = "tasks.editor.time.custom"
+    static let editorTimePicker = "tasks.editor.time.picker"
+    static let editorProject = "tasks.editor.project"
+    static let editorFlag = "tasks.editor.flag"
 
     static let detailsScreen = "taskDetails.screen"
     static let detailsTitle = "taskDetails.title"

@@ -1,0 +1,127 @@
+import SharedSDK
+import XCTest
+
+@testable import CoreKit
+
+private typealias Tasks = SharedTasksScreenModel
+
+/// Checks every action and effect of the Tasks bridge against the Kotlin value it becomes.
+final class SharedTasksActionMappingTests: XCTestCase {
+
+    // MARK: - Actions
+    @MainActor
+    func testTasksMapsTheActionsOfTheFiltersTheSearchAndTheReload() throws {
+        let select = try XCTUnwrap(Tasks.action(.selectTab(.all)) as? SharedSDK.TasksActionSelectTab)
+        XCTAssertEqual(select.tab, .all)
+        XCTAssertTrue(Tasks.action(.toggleHideDone) is SharedSDK.TasksActionToggleHideDone)
+        let project = try XCTUnwrap(Tasks.action(.setProject("p1")) as? SharedSDK.TasksActionSetProject)
+        XCTAssertEqual(project.projectId, "p1")
+        let noProject = try XCTUnwrap(Tasks.action(.setProject(nil)) as? SharedSDK.TasksActionSetProject)
+        XCTAssertNil(noProject.projectId)
+        let flagged = try XCTUnwrap(
+            Tasks.action(.setFlaggedOnly(true)) as? SharedSDK.TasksActionSetFlaggedOnly
+        )
+        XCTAssertTrue(flagged.flaggedOnly)
+        let withSubprojects = try XCTUnwrap(
+            Tasks.action(.setIncludeSubprojects(true)) as? SharedSDK.TasksActionSetIncludeSubprojects
+        )
+        XCTAssertTrue(withSubprojects.include)
+        let ownOnly = try XCTUnwrap(
+            Tasks.action(.setIncludeSubprojects(false)) as? SharedSDK.TasksActionSetIncludeSubprojects
+        )
+        XCTAssertFalse(ownOnly.include)
+        XCTAssertTrue(Tasks.action(.clearFilters) is SharedSDK.TasksActionClearFilters)
+        let search = try XCTUnwrap(Tasks.action(.search("umýt")) as? SharedSDK.TasksActionSearch)
+        XCTAssertEqual(search.text, "umýt")
+        XCTAssertTrue(Tasks.action(.retry) is SharedSDK.TasksActionRetry)
+        XCTAssertTrue(Tasks.action(.refresh) is SharedSDK.TasksActionRefresh)
+    }
+
+    @MainActor
+    func testTasksMapsTheActionsThatChangeATask() throws {
+        let toggle = try XCTUnwrap(Tasks.action(.toggleDone(taskId: "t1")) as? SharedSDK.TasksActionToggleDone)
+        XCTAssertEqual(toggle.taskId, "t1")
+        let skip = try XCTUnwrap(Tasks.action(.skip(taskId: "t1")) as? SharedSDK.TasksActionSkipTask)
+        XCTAssertEqual(skip.taskId, "t1")
+        let rename = try XCTUnwrap(
+            Tasks.action(.rename(taskId: "t1", title: "Nový")) as? SharedSDK.TasksActionRename
+        )
+        XCTAssertEqual([rename.taskId, rename.title], ["t1", "Nový"])
+        let notes = try XCTUnwrap(
+            Tasks.action(.setNotes(taskId: "t1", notes: "Poznámka")) as? SharedSDK.TasksActionSetNotes
+        )
+        XCTAssertEqual([notes.taskId, notes.notes], ["t1", "Poznámka"])
+        let flag = try XCTUnwrap(
+            Tasks.action(.flag(taskId: "t1", flagged: true)) as? SharedSDK.TasksActionFlagTask
+        )
+        XCTAssertEqual(flag.taskId, "t1")
+        XCTAssertTrue(flag.flagged)
+        let reschedule = try XCTUnwrap(
+            Tasks.action(
+                .reschedule(taskId: "t1", date: "2026-10-17", timeFrom: "14:00", timeTo: nil)
+            ) as? SharedSDK.TasksActionReschedule
+        )
+        XCTAssertEqual([reschedule.taskId, reschedule.date, reschedule.timeFrom], ["t1", "2026-10-17", "14:00"])
+        XCTAssertNil(reschedule.timeTo)
+        let unscheduled = try XCTUnwrap(
+            Tasks.action(
+                .reschedule(taskId: "t1", date: nil, timeFrom: nil, timeTo: nil)
+            ) as? SharedSDK.TasksActionReschedule
+        )
+        XCTAssertNil(unscheduled.date)
+        let move = try XCTUnwrap(
+            Tasks.action(.moveToProject(taskId: "t1", projectId: "p1")) as? SharedSDK.TasksActionMoveToProject
+        )
+        XCTAssertEqual([move.taskId, move.projectId], ["t1", "p1"])
+        let leave = try XCTUnwrap(
+            Tasks.action(.moveToProject(taskId: "t1", projectId: nil)) as? SharedSDK.TasksActionMoveToProject
+        )
+        XCTAssertNil(leave.projectId)
+    }
+
+    @MainActor
+    func testTasksMapsAddingATaskAndOpeningItsDetails() throws {
+        let add = try XCTUnwrap(
+            Tasks.action(
+                .add(
+                    title: "Nový",
+                    notes: "Poznámka",
+                    date: "2026-10-16",
+                    timeFrom: "15:00",
+                    projectId: "p1",
+                    flagged: true,
+                    openDetails: true
+                )
+            ) as? SharedSDK.TasksActionAdd
+        )
+        XCTAssertEqual([add.title, add.notes, add.date, add.timeFrom, add.projectId], [
+            "Nový", "Poznámka", "2026-10-16", "15:00", "p1"
+        ])
+        XCTAssertTrue(add.flagged)
+        XCTAssertTrue(add.openDetails)
+        let bare = try XCTUnwrap(
+            Tasks.action(
+                .add(
+                    title: "Nový", notes: "", date: nil, timeFrom: nil, projectId: nil,
+                    flagged: false, openDetails: false
+                )
+            ) as? SharedSDK.TasksActionAdd
+        )
+        XCTAssertNil(bare.date)
+        XCTAssertNil(bare.projectId)
+        XCTAssertFalse(bare.flagged)
+        XCTAssertFalse(bare.openDetails)
+        let open = try XCTUnwrap(Tasks.action(.openDetails(taskId: "t1")) as? SharedSDK.TasksActionOpenDetails)
+        XCTAssertEqual(open.taskId, "t1")
+        XCTAssertTrue(Tasks.action(.dismissNotice) is SharedSDK.TasksActionDismissNotice)
+    }
+
+    // MARK: - Effects
+    @MainActor
+    func testTasksMapsEachEffect() {
+        XCTAssertEqual(
+            Tasks.effect(SharedSDK.TasksEffectOpenDetails(taskId: "t1")),
+            .openDetails(taskId: "t1")
+        )
+    }
+}

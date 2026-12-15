@@ -237,6 +237,34 @@ class WorkRepositoriesTest {
     }
 
     @Test
+    fun createWritesTheNotesTheStartTimeAndTheFlagOfATaskWithADay() = runTest {
+        val data = work { standard(it) }
+
+        data.tasks.create(
+            NewTask("Nova", "2026-10-16", null, timeFrom = "15:00", flagged = true, description = "Dve vety."),
+        )
+
+        val properties = Json.parseToJsonElement(bodies.first { it.contains("\"properties\"") })
+            .jsonObject.getValue("properties").jsonObject
+        assertEquals("15:00", properties.getValue("timeFrom").jsonPrimitive.content)
+        assertEquals("true", properties.getValue("flagged").jsonPrimitive.content)
+        assertEquals("Dve vety.", properties.getValue("description").jsonPrimitive.content)
+    }
+
+    @Test
+    fun createSendsNoTimeFlagOrNotesForATaskWithoutThem() = runTest {
+        val data = work { standard(it) }
+
+        data.tasks.create(NewTask("Nova", "2026-10-16", null))
+
+        val properties = Json.parseToJsonElement(bodies.first { it.contains("\"properties\"") })
+            .jsonObject.getValue("properties").jsonObject
+        assertTrue("timeFrom" !in properties)
+        assertTrue("flagged" !in properties)
+        assertTrue("description" !in properties)
+    }
+
+    @Test
     fun aTaskRemindsAsItsNotificationsAndAlarmSwitchesSayAndAnAlarmAloneRemindsOfNothing() = runTest {
         val cases = listOf(
             "" to TaskReminder.OFF,

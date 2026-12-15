@@ -27,9 +27,36 @@ sealed interface TasksAction {
     /** The task will not be done: a quick second tap on its check mark. */
     data class SkipTask(val taskId: String) : TasksAction
     data class Rename(val taskId: String, val title: String) : TasksAction
+    data class SetNotes(val taskId: String, val notes: String) : TasksAction
+    data class FlagTask(val taskId: String, val flagged: Boolean) : TasksAction
 
-    /** A new task for today, in the chosen project. A blank title adds nothing. */
-    data class Add(val title: String) : TasksAction
+    /** A new day and times for a task (`null` is none); an end that does not come after the start is dropped. */
+    data class Reschedule(
+        val taskId: String,
+        val date: String?,
+        val timeFrom: String?,
+        val timeTo: String?,
+    ) : TasksAction
+
+    /** `null` takes the task out of its project. */
+    data class MoveToProject(val taskId: String, val projectId: String?) : TasksAction
+
+    /** The text of the search field; an empty text clears the search. */
+    data class Search(val text: String) : TasksAction
+
+    /**
+     * A new task. A blank [title] adds nothing, and a [timeFrom] without a [date] is dropped. With [openDetails] the
+     * Podrobnosti of the created task open once it is stored.
+     */
+    data class Add(
+        val title: String,
+        val notes: String,
+        val date: String?,
+        val timeFrom: String?,
+        val projectId: String?,
+        val flagged: Boolean,
+        val openDetails: Boolean,
+    ) : TasksAction
     data class OpenDetails(val taskId: String) : TasksAction
     data object DismissNotice : TasksAction
 }

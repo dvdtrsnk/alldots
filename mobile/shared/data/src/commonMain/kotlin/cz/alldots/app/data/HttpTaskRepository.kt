@@ -28,6 +28,9 @@ internal class HttpTaskRepository(
                 put(WorkKeys.NAME, task.title)
                 put(WorkKeys.STATUS, "notDone")
                 if (task.date != null) put(WorkKeys.DATE, task.date)
+                if (task.timeFrom != null) put(WorkKeys.TIME_FROM, task.timeFrom)
+                if (task.flagged) put(WorkKeys.FLAGGED, true)
+                if (task.description.isNotEmpty()) put(WorkKeys.DESCRIPTION, task.description)
             }
             val relations = task.projectId?.let { mapOf(WorkKeys.PROJECT to listOf(it)) } ?: emptyMap()
             writes.create(database, properties, relations)

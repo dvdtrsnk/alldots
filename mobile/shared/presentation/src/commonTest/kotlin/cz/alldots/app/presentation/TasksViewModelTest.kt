@@ -54,6 +54,8 @@ class TasksViewModelTest : MainDispatcherTest() {
         val late = vm.rows(TaskSectionKind.TODAY).last()
         assertEquals("2026-10-13", late.movedFrom)
         assertEquals("Alldots iOS", late.projectTitle)
+        assertEquals("p-work", late.projectId)
+        assertNull(vm.rows(TaskSectionKind.TODAY).first { it.id == "b" }.projectId)
         assertEquals("#007AFF", late.projectColor)
         assertNull(vm.rows(TaskSectionKind.TODAY).first { it.id == "b" }.projectColor)
         assertFalse(late.overdue)
@@ -130,7 +132,6 @@ class TasksViewModelTest : MainDispatcherTest() {
         runCurrent()
 
         vm.onAction(TasksAction.SelectTab(TasksTab.PLANNED))
-        assertEquals(TasksPhase.LOADING, vm.state.value.phase)
         runCurrent()
         vm.onAction(TasksAction.SelectTab(TasksTab.PLANNED))
         runCurrent()
@@ -407,8 +408,8 @@ class TasksViewModelTest : MainDispatcherTest() {
         val vm = tasks(TasksStart(projectId = "p-work"))
         runCurrent()
 
-        vm.onAction(TasksAction.Add("   "))
-        vm.onAction(TasksAction.Add(" Koupit mléko "))
+        vm.onAction(vm.typed("   "))
+        vm.onAction(vm.typed(" Koupit mléko "))
         runCurrent()
 
         assertEquals(1, fake.created.size)
@@ -424,13 +425,13 @@ class TasksViewModelTest : MainDispatcherTest() {
         val vm = tasks()
         runCurrent()
 
-        vm.onAction(TasksAction.Add("Nový"))
+        vm.onAction(vm.typed("Nový"))
         runCurrent()
         assertEquals(FailureKind.UNAVAILABLE, vm.state.value.notice)
 
         fake.onCreate = { error("boom") }
         vm.onAction(TasksAction.DismissNotice)
-        vm.onAction(TasksAction.Add("Nový"))
+        vm.onAction(vm.typed("Nový"))
         runCurrent()
         assertEquals(FailureKind.UNAVAILABLE, vm.state.value.notice)
         vm.close()

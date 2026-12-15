@@ -47,12 +47,16 @@ public struct TaskRow: Equatable, Sendable, Identifiable {
 
     public let id: String
     public let title: String
+    /// The task's notes as written, empty for none.
+    public let notes: String
     public let done: Bool
     public let flagged: Bool
     public let date: String?
     public let timeFrom: String?
     public let timeTo: String?
     public let movedFrom: String?
+    /// The id of the project the task is in; `nil` without one.
+    public let projectId: String?
     public let projectTitle: String?
     /// The project's `#RRGGBB` colour, which its area gives it.
     public let projectColor: String?
@@ -69,12 +73,14 @@ public struct TaskRow: Equatable, Sendable, Identifiable {
     public init(
         id: String,
         title: String,
+        notes: String = "",
         done: Bool = false,
         flagged: Bool = false,
         date: String? = nil,
         timeFrom: String? = nil,
         timeTo: String? = nil,
         movedFrom: String? = nil,
+        projectId: String? = nil,
         projectTitle: String? = nil,
         projectColor: String? = nil,
         repeats: TaskRepeat = .never,
@@ -86,12 +92,14 @@ public struct TaskRow: Equatable, Sendable, Identifiable {
     ) {
         self.id = id
         self.title = title
+        self.notes = notes
         self.done = done
         self.flagged = flagged
         self.date = date
         self.timeFrom = timeFrom
         self.timeTo = timeTo
         self.movedFrom = movedFrom
+        self.projectId = projectId
         self.projectTitle = projectTitle
         self.projectColor = projectColor
         self.repeats = repeats
@@ -146,7 +154,7 @@ public enum TasksPhase: Equatable, Sendable {
     case failure(FailureKind?)
 }
 
-/// The Tasks screen: the filter and the tab the person chose, and what they leave of the tasks.
+/// The Tasks screen: the filter, the search and the tab the person chose, and what they leave of the tasks.
 public struct TasksState: Equatable, Sendable {
 
     public var phase: TasksPhase
@@ -157,6 +165,14 @@ public struct TasksState: Equatable, Sendable {
     /// Whether the chosen project stands for its subprojects too (true) or only itself ("Only this project").
     public var includeSubprojects: Bool
     public var filterActive: Bool
+    /// The text the tasks are narrowed to, trimmed; empty for no search.
+    public var search: String
+    /// A tab whose tasks are still on their way while the list shows the ones it had.
+    public var switching: Bool
+    /// The day (`yyyy-MM-dd`) a task added here starts on; `nil` is no day.
+    public var newTaskDate: String?
+    /// A task is being created or changed and the server has not answered yet.
+    public var saving: Bool
     public var groups: [TaskGroup]
     public var openCount: Int
     public var projectOptions: [TaskFilterOption]
@@ -173,6 +189,10 @@ public struct TasksState: Equatable, Sendable {
         flaggedOnly: Bool = false,
         includeSubprojects: Bool = true,
         filterActive: Bool = false,
+        search: String = "",
+        switching: Bool = false,
+        newTaskDate: String? = nil,
+        saving: Bool = false,
         groups: [TaskGroup] = [],
         openCount: Int = 0,
         projectOptions: [TaskFilterOption] = [],
@@ -187,6 +207,10 @@ public struct TasksState: Equatable, Sendable {
         self.flaggedOnly = flaggedOnly
         self.includeSubprojects = includeSubprojects
         self.filterActive = filterActive
+        self.search = search
+        self.switching = switching
+        self.newTaskDate = newTaskDate
+        self.saving = saving
         self.groups = groups
         self.openCount = openCount
         self.projectOptions = projectOptions
@@ -206,14 +230,31 @@ public enum TasksAction: Equatable, Sendable {
     /// project is chosen.
     case setIncludeSubprojects(Bool)
     case clearFilters
+    /// The text of the search field; an empty text clears the search.
+    case search(String)
     case retry
     case refresh
     case toggleDone(taskId: String)
     /// The quick second tap on a task's check mark: the task will not be done.
     case skip(taskId: String)
     case rename(taskId: String, title: String)
-    /// A new task for today in the chosen project; a blank title adds nothing.
-    case add(title: String)
+    case setNotes(taskId: String, notes: String)
+    case flag(taskId: String, flagged: Bool)
+    /// A new day and times (`nil` is none); an end that does not come after the start is dropped.
+    case reschedule(taskId: String, date: String?, timeFrom: String?, timeTo: String?)
+    /// `nil` takes the task out of its project.
+    case moveToProject(taskId: String, projectId: String?)
+    /// A new task; a blank title adds nothing and a start time without a day is dropped. With `openDetails` the
+    /// details of the created task open once it is stored.
+    case add(
+        title: String,
+        notes: String,
+        date: String?,
+        timeFrom: String?,
+        projectId: String?,
+        flagged: Bool,
+        openDetails: Bool
+    )
     case openDetails(taskId: String)
     case dismissNotice
 }

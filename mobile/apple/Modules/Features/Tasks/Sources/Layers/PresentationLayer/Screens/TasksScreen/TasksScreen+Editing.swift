@@ -1,0 +1,77 @@
+import CoreKit
+import SwiftUI
+
+// MARK: - Actions
+extension TasksScreen {
+
+    private var preset: TaskDraft {
+        TaskDraft(date: viewModel.state.newTaskDate, projectId: viewModel.state.projectId)
+    }
+
+    func beginNew() {
+        commit()
+        session = EditSession(target: .new, draft: preset)
+        focus = .title
+    }
+
+    func beginEditing(_ row: TaskRow) {
+        commit()
+        session = EditSession(target: .existing(row), draft: TaskDraft(row: row))
+        focus = .title
+    }
+
+    /// Ends the open card: a new task with a title is created, an existing one is changed by what differs.
+    func commit() {
+        guard let open = session else { return }
+        session = nil
+        focus = nil
+        switch open.target {
+        case .new:
+            if let add = open.draft.addAction() { viewModel.send(add) }
+        case .existing(let row):
+            open.draft.actions(changing: row).forEach(viewModel.send)
+        }
+    }
+
+    /// Return in the title: a new task is created and the card opens again, empty; an existing one is changed.
+    func submit() {
+        guard let open = session else { return }
+        guard case .new = open.target else { return commit() }
+        guard let add = open.draft.addAction() else { return commit() }
+        viewModel.send(add)
+        session = EditSession(target: .new, draft: preset)
+        focus = .title
+    }
+
+    /// The Podrobnosti of the task in the card, which a new task gets by being created first.
+    func openDetails() {
+        guard let open = session else { return }
+        switch open.target {
+        case .new:
+            guard let add = open.draft.addAction(openDetails: true) else { return }
+            session = nil
+            focus = nil
+            viewModel.send(add)
+        case .existing(let row):
+            commit()
+            viewModel.send(.openDetails(taskId: row.id))
+        }
+    }
+
+    /// A tick, which first ends the card that is open.
+    func checked(_ action: TasksAction) {
+        commit()
+        viewModel.send(action)
+    }
+
+    func tapEmptyArea() {
+        if session == nil { beginNew() } else { commit() }
+    }
+
+    func scrollToCard(_ proxy: ScrollViewProxy) {
+        Task {
+            try? await Task.sleep(for: .milliseconds(350))
+            withAnimation { proxy.scrollTo(Self.cardId, anchor: .bottom) }
+        }
+    }
+}

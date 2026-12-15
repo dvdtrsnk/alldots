@@ -16,12 +16,16 @@ enum class TasksPhase { LOADING, CONTENT, ERROR }
 data class TaskRow(
     val id: String,
     val title: String,
+    /** The task's notes as written, empty for none. */
+    val notes: String = "",
     val done: Boolean,
     val flagged: Boolean,
     val date: String?,
     val timeFrom: String?,
     val timeTo: String?,
     val movedFrom: String?,
+    /** The id of the project the task is in, `null` without one. */
+    val projectId: String? = null,
     val projectTitle: String?,
     /** The project's `#RRGGBB` colour, which its area gives it; `null` without a project or a colour. */
     val projectColor: String? = null,
@@ -53,8 +57,10 @@ data class TaskFilterOption(
 /**
  * The Tasks screen. The filter is [projectId] and [flaggedOnly]; with [includeSubprojects] the project stands for the
  * projects below it too, which is what the count of each of [projectOptions] follows. [groups] are what the filter
- * leaves, grouped by day, and [matchesNothing] says a filter hid every task. [notice] is a failed write; the list
- * shows what the server holds again.
+ * leaves, grouped by day, and [matchesNothing] says a filter or the [search] text hid every task. [switching] is a
+ * tab whose tasks are still on their way, while the list shows the ones it had. [newTaskDate] is the day a task added
+ * here starts on (`null` is no day). [saving] is a task being created or changed that the server has not answered
+ * yet. [notice] is a failed write; the list shows what the server holds again.
  */
 data class TasksState(
     val phase: TasksPhase = TasksPhase.LOADING,
@@ -64,6 +70,10 @@ data class TasksState(
     val projectId: String? = null,
     val flaggedOnly: Boolean = false,
     val includeSubprojects: Boolean = true,
+    val search: String = "",
+    val switching: Boolean = false,
+    val newTaskDate: String? = null,
+    val saving: Boolean = false,
     val groups: List<TaskGroup> = emptyList(),
     val openCount: Int = 0,
     val projectOptions: List<TaskFilterOption> = emptyList(),

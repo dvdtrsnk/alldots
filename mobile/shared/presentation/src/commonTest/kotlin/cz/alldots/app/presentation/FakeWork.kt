@@ -200,3 +200,14 @@ data class InviteesCall(
     val onlyOccurrence: Boolean,
     val mailboxId: String?,
 )
+
+/** The Add the native card sends when the person only typed [title] into a card that holds the list's presets. */
+internal fun TasksViewModel.typed(title: String) = TasksAction.Add(
+    title = title,
+    notes = "",
+    date = state.value.newTaskDate,
+    timeFrom = null,
+    projectId = state.value.projectId,
+    flagged = false,
+    openDetails = false,
+)
