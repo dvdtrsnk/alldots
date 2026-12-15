@@ -30,7 +30,7 @@ public enum LoginState: Equatable, Sendable {
 
 public enum LoginAction: Equatable, Sendable {
 
-    /// Signs in at the chosen deployment. With `email` exactly `0000` nothing is sent and nothing shown: the tenth such
+    /// Signs in at the chosen deployment. With `email` exactly `0000` nothing is sent and nothing shown: the fifth such
     /// sign-in in a row opens the debug menu instead (`LoginEffect.openDebugMenu`).
     case signIn(email: String, password: String)
     case forgotPassword(email: String)

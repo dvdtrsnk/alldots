@@ -69,9 +69,6 @@ public struct PreviewConfiguration: Equatable, Sendable {
     /// Differs for every build, so that a deployment chosen on an earlier build is not kept by the next one.
     public var stamp: String { "\(label)-\(iteration)" }
 
-    /// The text of the banner a preview build shows while it uses the preview backend.
-    public var bannerText: String { "PREVIEW \(label) · \(iteration)" }
-
     // MARK: - Address choice
     /// This configuration with `serverURL` set to the first of its addresses `answers` says is reachable, the public
     /// one first; unchanged when none answers, so that the caller sees the unreachable backend as it is.

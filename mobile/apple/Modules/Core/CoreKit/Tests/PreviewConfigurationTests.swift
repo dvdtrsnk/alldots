@@ -23,7 +23,6 @@ final class PreviewConfigurationTests: XCTestCase {
         XCTAssertEqual(configuration.iteration, 3)
         XCTAssertEqual(configuration.email, "preview-t12@alldots.test")
         XCTAssertEqual(configuration.stamp, "T12-3")
-        XCTAssertEqual(configuration.bannerText, "PREVIEW T12 · 3")
     }
 
     func testAcceptsAnIntegerIterationAndDropsATrailingSlash() throws {

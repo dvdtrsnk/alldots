@@ -75,7 +75,10 @@ extension ProfileSheet {
                 router: router
             )
         case .debug:
-            DebugMenuScreen(openAlarms: { router.showDebugAlarms() })
+            DebugMenuScreen(
+                openAlarms: { router.showDebugAlarms() },
+                makeServerEnvironment: { models.makeServerEnvironment() }
+            )
         case .debugAlarms:
             DebugAlarmScreen(
                 makeModel: { models.makeDebugAlarms() },

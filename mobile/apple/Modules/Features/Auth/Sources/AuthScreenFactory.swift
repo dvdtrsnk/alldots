@@ -22,6 +22,13 @@ public enum AuthScreenFactory {
         ServerEnvironmentScreen(viewModel: ServerEnvironmentViewModel(model: makeModel()))
     }
 
+    /// The deployments the app signs in to as a section of the host app's form, for its in-app debug menu.
+    public static func serverEnvironmentSection(
+        makeModel: @escaping @MainActor () -> any ServerEnvironmentScreenModel
+    ) -> some View {
+        ServerEnvironmentSection(viewModel: ServerEnvironmentViewModel(model: makeModel()))
+    }
+
     /// The "Set a new password" sheet of a password-reset link; it closes itself.
     public static func passwordReset(
         makeModel: @escaping @MainActor () -> any PasswordResetScreenModel

@@ -70,7 +70,6 @@ struct AppScene: View {
                     await composition.notifications?.signedOut()
                 }
         }
-        .overlay(alignment: .top) { PreviewBanner(support: composition.preview) }
         .modifier(PreviewFallbackNotice(support: composition.preview))
         .task { await composition.preview.start(models: composition.models) }
         .passwordResetLinks(models: composition.models, navigation: composition.navigation)

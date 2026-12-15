@@ -41,19 +41,17 @@ final class PreviewSupportTests: XCTestCase {
         await support.signInIfNeeded(models: models)
 
         XCTAssertNil(support.selected)
-        XCTAssertNil(support.bannerText)
         XCTAssertEqual(models.serverEnvironmentModels, 0)
         XCTAssertEqual(environment.actions, [])
     }
 
-    func testAnAnsweringPreviewShowsTheBanner() async {
+    func testAnAnsweringPreviewStaysSelected() async {
         let (models, environment) = models(selected: .preview)
         let support = support { _ in true }
 
         await support.start(models: models)
 
         XCTAssertEqual(support.selected, .preview)
-        XCTAssertEqual(support.bannerText, "PREVIEW T12 · 3")
         XCTAssertEqual(environment.actions, [])
         XCTAssertFalse(support.showsFallbackNotice)
     }
@@ -69,7 +67,6 @@ final class PreviewSupportTests: XCTestCase {
         await support.start(models: models)
 
         XCTAssertEqual(support.selected, .development)
-        XCTAssertNil(support.bannerText)
         let count = await asked.count
         XCTAssertEqual(count, 0)
     }
@@ -100,7 +97,6 @@ final class PreviewSupportTests: XCTestCase {
 
         XCTAssertEqual(support.selected, .production)
         XCTAssertTrue(support.showsFallbackNotice)
-        XCTAssertNil(support.bannerText)
     }
 
     // MARK: - Sign-in
@@ -139,11 +135,9 @@ final class PreviewSupportTests: XCTestCase {
         defer { watching.cancel() }
         try await Task.sleep(for: .milliseconds(300))
         XCTAssertEqual(login.actions, [], "Production is chosen: nobody is signed in")
-        XCTAssertNil(support.bannerText)
 
         environment.publish(.init(selected: .preview, isSwitching: false))
         try await eventually { login.actions == [expected] }
-        XCTAssertEqual(support.bannerText, "PREVIEW T12 · 3")
         login.publish(.signingIn(provider: nil))
         login.publish(.editing(resetRequested: false))
         try await Task.sleep(for: .milliseconds(1_500))
