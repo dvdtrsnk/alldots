@@ -17,6 +17,9 @@ struct CollectionScreen: View {
     // MARK: - State
     @State private var query = ""
     @State private var isSearching = false
+    @State private var isClosingSearch = false
+    @State private var isKeyboardVisible = false
+    @FocusState private var searchFocused: Bool
     @Environment(\.accessibilityReduceMotion)
     private var reduceMotion
     @State private var isNaming = false
@@ -65,18 +68,21 @@ private extension CollectionScreen {
 
     var loaded: some View {
         let state = viewModel.state
+        let isDimmed = isSearching && query.isEmpty
         return items(state)
             .overlay {
-                if isSearching && query.isEmpty {
-                    Color.black.opacity(Theme.Opacity.selectedFill)
-                        .ignoresSafeArea()
-                        .transition(.opacity)
-                }
+                Color.black
+                    .opacity(isDimmed ? Theme.Opacity.selectedFill : 0)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(isDimmed)
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: isDimmed)
             }
             .safeAreaInset(edge: .bottom) {
                 if isSearching {
                     CollectionSearchBar(
                         query: $query,
+                        focus: $searchFocused,
+                        isClosing: isClosingSearch,
                         placeholder: state.header?.searchPlaceholder ?? "",
                         submit: { viewModel.send(.search(query)) },
                         close: closeSearch
@@ -91,8 +97,10 @@ private extension CollectionScreen {
                 }
             }
             .collectionSearchNavigationHidden(isSearching)
-            .animation(reduceMotion ? nil : .easeInOut, value: isSearching)
-            .animation(reduceMotion ? nil : .easeInOut, value: query.isEmpty)
+            .onCollectionKeyboardVisibilityChange { visible in
+                isKeyboardVisible = visible
+                if !visible && isClosingSearch { finishClosingSearch() }
+            }
             .onChange(of: query) { _, text in
                 viewModel.send(.search(text))
             }
@@ -232,7 +240,7 @@ private extension CollectionScreen {
     @ToolbarContentBuilder
     func toolbar(_ state: CollectionState) -> some ToolbarContent {
         PlainToolbarItem(placement: .collectionSearchLeading) {
-            Button { isSearching = true } label: {
+            Button(action: openSearch) {
                 Image(systemName: "magnifyingglass")
             }
             .accessibilityLabel(Text("picker.search", bundle: .module))
@@ -294,9 +302,26 @@ private extension CollectionScreen {
 // MARK: - Actions
 private extension CollectionScreen {
 
+    func openSearch() {
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25), completionCriteria: .removed) {
+            isSearching = true
+        } completion: {
+            if isSearching && !isClosingSearch { searchFocused = true }
+        }
+    }
+
     func closeSearch() {
+        isClosingSearch = true
+        searchFocused = false
+        if !isKeyboardVisible { finishClosingSearch() }
+    }
+
+    func finishClosingSearch() {
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) {
+            isSearching = false
+            isClosingSearch = false
+        }
         query = ""
-        isSearching = false
     }
 
     func expansion(of section: CollectionSection) -> Binding<Bool> {
@@ -366,24 +391,4 @@ private extension CollectionScreen {
         Binding(get: { state.layout }, set: { viewModel.send(.selectLayout($0)) })
     }
 
-    func layoutName(_ layout: CollectionLayout) -> Text {
-        switch layout {
-        case .list: Text("collection.layout.list", bundle: .module)
-        case .gallery: Text("collection.layout.gallery", bundle: .module)
-        case .board: Text("collection.layout.board", bundle: .module)
-        }
-    }
-
-    func layoutSymbol(_ layout: CollectionLayout) -> String {
-        switch layout {
-        case .list: "list.bullet"
-        case .gallery: "square.grid.2x2"
-        case .board: "rectangle.split.3x1"
-        }
-    }
-
-    func sortSymbol(_ axis: SortAxis, _ state: CollectionState) -> String {
-        guard state.selectedSort == axis else { return "" }
-        return state.descending ? "arrow.down" : "arrow.up"
-    }
 }

@@ -12,6 +12,21 @@ extension View {
             self
         #endif
     }
+
+    /// Tracks keyboard presentation so search can restore its navigation after keyboard dismissal.
+    public func onCollectionKeyboardVisibilityChange(_ changed: @escaping (Bool) -> Void) -> some View {
+        #if os(iOS)
+            onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+                changed(true)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in
+                changed(false)
+            }
+        #else
+            self
+        #endif
+    }
+
 }
 
 // MARK: - Search toolbar placement

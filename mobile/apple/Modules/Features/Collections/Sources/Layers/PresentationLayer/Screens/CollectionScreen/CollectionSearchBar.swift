@@ -6,7 +6,8 @@ struct CollectionSearchBar: View {
 
     // MARK: - State
     @Binding var query: String
-    @FocusState private var isFocused: Bool
+    let focus: FocusState<Bool>.Binding
+    let isClosing: Bool
 
     // MARK: - Properties
     let placeholder: String
@@ -20,21 +21,18 @@ struct CollectionSearchBar: View {
                 Image(systemName: "magnifyingglass")
                     .foregroundStyle(Theme.Colors.secondaryText)
                 TextField(placeholder, text: $query)
-                    .focused($isFocused)
+                    .focused(focus)
                     .submitLabel(.search)
                     .onSubmit {
                         submit()
-                        isFocused = false
+                        focus.wrappedValue = false
                     }
                     .accessibilityIdentifier(CollectionsIdentifiers.searchField)
             }
             .padding(Theme.Spacing.medium)
             .glassEffect(in: .capsule)
 
-            Button {
-                isFocused = false
-                close()
-            } label: {
+            Button(action: close) {
                 Image(systemName: "xmark")
                     .frame(width: Theme.Layout.buttonHeight, height: Theme.Layout.buttonHeight)
             }
@@ -45,6 +43,6 @@ struct CollectionSearchBar: View {
         }
         .padding(.horizontal, Theme.Spacing.medium)
         .padding(.vertical, Theme.Spacing.small)
-        .task { isFocused = true }
+        .disabled(isClosing)
     }
 }
