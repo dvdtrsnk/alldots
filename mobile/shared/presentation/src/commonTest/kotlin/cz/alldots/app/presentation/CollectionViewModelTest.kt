@@ -185,6 +185,30 @@ class CollectionViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `search bypasses quick and facet filters and clearing restores them`() = runTest(dispatcher) {
+        val vm = open()
+        vm.onAction(CollectionAction.Filter.Toggle("status", "done"))
+        vm.onAction(CollectionAction.Filter.ToggleDate("date", "thisWeek"))
+        runCurrent()
+        val filtered = fake.queries.last()
+        assertTrue(filtered.quickFilter != null)
+        assertEquals(2, filtered.selections.size)
+
+        vm.onAction(CollectionAction.Search("Beta"))
+        runCurrent()
+        val searching = fake.queries.last()
+        assertEquals("Beta", searching.search)
+        assertNull(searching.quickFilter)
+        assertTrue(searching.selections.isEmpty())
+        assertEquals(filtered.scope, searching.scope)
+        vm.onAction(CollectionAction.Search(""))
+        runCurrent()
+        assertEquals(filtered.quickFilter, fake.queries.last().quickFilter)
+        assertEquals(filtered.selections, fake.queries.last().selections)
+        assertNull(fake.queries.last().search)
+        vm.close()
+    }
+
     @Test fun `a quick filter replaces the filter and takes its own order`() = runTest(dispatcher) {
         val vm = open()
         vm.onAction(CollectionAction.SelectQuickFilter("all"))

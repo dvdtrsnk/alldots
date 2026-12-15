@@ -49,6 +49,35 @@ extension SmokeFlowTests {
         )
     }
 
+    /// Search opens with keyboard focus, survives submission, and closes back to its toolbar entry.
+    @MainActor
+    func testCollectionSearchOpensSubmitsClosesAndReopens() throws {
+        let app = XCUIApplication()
+        app.launch()
+        let people = app.descendants(matching: .any)[OverviewIdentifiers.collectionPrefix + "people"].firstMatch
+        try XCTSkipUnless(people.waitForExistence(timeout: 15), "Requires a signed-in session")
+        Self.scrollUntilHittable(people, in: app)
+        people.tap()
+        let search = app.buttons[CollectionsIdentifiers.searchButton].firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 15))
+        search.tap()
+        let field = app.textFields[CollectionsIdentifiers.searchField].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+        field.typeText("collection search no match\n")
+        XCTAssertTrue(field.exists)
+        let close = app.buttons[CollectionsIdentifiers.closeSearch].firstMatch
+        XCTAssertTrue(close.exists)
+        close.tap()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(search.waitForExistence(timeout: 10))
+        search.tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        XCTAssertEqual(field.value as? String, field.placeholderValue)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+        close.tap()
+    }
+
     // MARK: - Helpers
     /// Swipes the screen up until `element` can be tapped, at most ten times.
     @MainActor

@@ -16,6 +16,9 @@ struct CollectionScreen: View {
 
     // MARK: - State
     @State private var query = ""
+    @State private var isSearching = false
+    @Environment(\.accessibilityReduceMotion)
+    private var reduceMotion
     @State private var isNaming = false
     @State private var isImporting = false
     /// A picked file whose bytes could not be read.
@@ -63,17 +66,34 @@ private extension CollectionScreen {
     var loaded: some View {
         let state = viewModel.state
         return items(state)
-            .searchable(
-                text: $query,
-                placement: Self.searchPlacement,
-                prompt: Text(state.header?.searchPlaceholder ?? "")
-            )
-            .onSubmit(of: .search) { viewModel.send(.search(query)) }
+            .overlay {
+                if isSearching && query.isEmpty {
+                    Color.black.opacity(Theme.Opacity.selectedFill)
+                        .ignoresSafeArea()
+                        .transition(.opacity)
+                }
+            }
+            .safeAreaInset(edge: .bottom) {
+                if isSearching {
+                    CollectionSearchBar(
+                        query: $query,
+                        placeholder: state.header?.searchPlaceholder ?? "",
+                        submit: { viewModel.send(.search(query)) },
+                        close: closeSearch
+                    )
+                    .transition(.opacity)
+                }
+            }
+            .collectionSearchNavigationHidden(isSearching)
+            .animation(reduceMotion ? nil : .easeInOut, value: isSearching)
+            .animation(reduceMotion ? nil : .easeInOut, value: query.isEmpty)
             .onChange(of: query) { _, text in
-                if text.isEmpty { viewModel.send(.search("")) }
+                viewModel.send(.search(text))
             }
             .refreshable { viewModel.send(.refresh) }
-            .toolbar { toolbar(state) }
+            .toolbar {
+                if !isSearching { toolbar(state) }
+            }
             .sheet(isPresented: filterSheetBinding) {
                 if let sheet = state.filterSheet {
                     FilterSheetView(sheet: sheet, hasActiveFilters: state.activeFilterCount > 0, send: viewModel.send)
@@ -205,6 +225,13 @@ private extension CollectionScreen {
 
     @ToolbarContentBuilder
     func toolbar(_ state: CollectionState) -> some ToolbarContent {
+        PlainToolbarItem(placement: .primaryAction) {
+            Button { isSearching = true } label: {
+                Image(systemName: "magnifyingglass")
+            }
+            .accessibilityLabel(Text("picker.search", bundle: .module))
+            .accessibilityIdentifier(CollectionsIdentifiers.searchButton)
+        }
         if state.header != nil || !state.quickFilters.isEmpty {
             PlainToolbarItem(placement: .primaryAction) {
                 CollectionFilterMenu(state: state, send: viewModel.send)
@@ -259,13 +286,9 @@ private extension CollectionScreen {
 // MARK: - Actions
 private extension CollectionScreen {
 
-    /// On iPhone the search field stays under the title, as the design draws it, instead of hiding until a pull.
-    static var searchPlacement: SearchFieldPlacement {
-        #if os(iOS)
-        .navigationBarDrawer(displayMode: .always)
-        #else
-        .automatic
-        #endif
+    func closeSearch() {
+        query = ""
+        isSearching = false
     }
 
     func expansion(of section: CollectionSection) -> Binding<Bool> {
