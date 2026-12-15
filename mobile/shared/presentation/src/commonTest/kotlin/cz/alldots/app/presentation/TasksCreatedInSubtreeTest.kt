@@ -208,7 +208,7 @@ class TasksCreatedInSubtreeTest : MainDispatcherTest() {
         assertEquals(listOf(ADDED, "Child task"), parent.titles())
     }
 
-    @Test fun `a task added after the project filter was cleared belongs to no project, whatever its subprojects`() =
+    @Test fun `a task added after the project filter was cleared belongs to no project whatever its subprojects`() =
         runTest(dispatcher) {
             val parent = open("p1")
             parent.onAction(TasksAction.ClearFilters)
